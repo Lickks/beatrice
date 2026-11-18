@@ -1087,7 +1087,8 @@ export class Session {
    * and keeps the session open, or observes closePromise and is rejected.
    */
   closeIfIdle(): Promise<boolean> {
-    if (this.status !== 'active' || this.closePromise || this.isTurnRunning()) {
+    if (this.status !== 'active' || this.closePromise || this.isTurnRunning() ||
+      this.listBackgroundTasks().length > 0) {
       return Promise.resolve(false);
     }
     this.terminationStarted = true;

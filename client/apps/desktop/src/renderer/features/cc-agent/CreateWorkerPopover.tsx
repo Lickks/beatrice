@@ -141,6 +141,8 @@ export function CreateWorkerPopover({
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
   const [prefs, setPrefs] = useState<WorkerCreationPrefs>(DEFAULT_WORKER_CREATION_PREFS);
   const [prefsRestored, setPrefsRestored] = useState(false);
+  const [rememberedModel, setRememberedModel] = useState(false);
+  const [modelPickerOpenRequest, setModelPickerOpenRequest] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
@@ -328,6 +330,7 @@ export function CreateWorkerPopover({
   useEffect(() => {
     if (!open) {
       setPrefsRestored(false);
+      setRememberedModel(false);
       return;
     }
     const stored = readWorkerCreationPrefs();
@@ -344,6 +347,7 @@ export function CreateWorkerPopover({
     setPrefs(stored);
     setAgent(restoredAgent);
     setModel(agentPrefs.model);
+    setRememberedModel(selection?.agent === restoredAgent);
     setEffort(agentPrefs.effort);
     setFast(agentPrefs.fast);
     setProviderSource(deviceId ? null : agentPrefs.providerId);
@@ -361,9 +365,18 @@ export function CreateWorkerPopover({
     }
   }, [selectedWorkerPermissionMode, supportsWorkerPermissionModeSelection]);
 
+  const savedModelUnavailable =
+    prefsRestored &&
+    rememberedModel &&
+    !modelCatalogLoading &&
+    (activeCaps !== null || activeCapabilitiesState.error !== null) &&
+    (!currentModel || (
+      providerSource !== null && narrowProviderSource(providerSource, model) !== providerSource
+    ));
+
   // capabilities 可能尚未加载或模型被移除；加载后把当前选择收敛到可用模型和 effort。
   useEffect(() => {
-    if (!open || !prefsRestored || modelCatalogLoading) return;
+    if (!open || !prefsRestored || modelCatalogLoading || savedModelUnavailable) return;
     const models = activeModels;
     if (models.length === 0) return;
     let selected = models.find((m) => m.id === model);
@@ -397,6 +410,7 @@ export function CreateWorkerPopover({
     prefsRestored,
     providerSource,
     routeEffortMetaFor,
+    savedModelUnavailable,
   ]);
 
   useEffect(() => {
@@ -409,6 +423,7 @@ export function CreateWorkerPopover({
   const updateAgent = useCallback(
     (nextAgent: 'claude-code' | 'codex') => {
       if (nextAgent === agent) return;
+      setRememberedModel(false);
       // 切走前把当前 agent 的 live 编辑(模型/effort/Fast/来源)快照进内存 prefs:
       // 恢复读的是 prefs,不快照会把「改了还没提交就切了个 tab」的编辑静默回滚到
       // 打开弹窗时的旧值(codex review)。只更新内存态,localStorage 仍只在提交时
@@ -437,6 +452,7 @@ export function CreateWorkerPopover({
 
   const updateModel = useCallback(
     (nextModel: string) => {
+      setRememberedModel(false);
       setModel(nextModel);
       // flat 面板换模型(device-link 退化路径):effort 同样按路由来源档位表收敛,
       // 与收敛 effect / 提交同口径,不留显示与派发不一致的窗口。
@@ -461,6 +477,7 @@ export function CreateWorkerPopover({
   const handleProviderChange = useCallback(
     (providerId: string | null, modelId?: string, reconciledEffort?: Effort) => {
       const nextModel = modelId ?? model;
+      setRememberedModel(false);
       const narrowed = narrowProviderSource(providerId, nextModel);
       // 「钉/重选当前生效来源」与「切到恰好提供同一模型的另一来源」必须区分
       // (codex review):前者保留表单 live 值(仅把生效来源钉成显式);后者是真实
@@ -610,6 +627,7 @@ export function CreateWorkerPopover({
     activeRole.length <= 32 &&
     !customRoleError &&
     !worktreeNameError &&
+    !savedModelUnavailable &&
     !remoteModelListBlocked &&
     (!requireWorkerPermissionModeSupport || !remoteWorkerPermissionModeUnsupported) &&
     !!currentModel;
@@ -857,6 +875,8 @@ export function CreateWorkerPopover({
               )}
               <ModelSelector
                 modelId={model}
+                openRequest={modelPickerOpenRequest}
+                ariaContext={savedModelUnavailable ? t('orca.createWorker.savedModelUnavailable') : undefined}
                 effort={effort}
                 onModelChange={updateModel}
                 onEffortChange={updateEffort}
@@ -907,6 +927,17 @@ export function CreateWorkerPopover({
                   agent: agent === 'codex' ? 'Codex' : 'Claude Code',
                 })}
               </p>
+            ) : savedModelUnavailable ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-11 text-[var(--error-fg)]" role="status">
+                <span>{t('orca.createWorker.savedModelUnavailable')}</span>
+                <button
+                  type="button"
+                  className="font-medium underline focus-visible:outline"
+                  onClick={() => setModelPickerOpenRequest((previous) => previous + 1)}
+                >
+                  {t('orca.createWorker.reselectModel')}
+                </button>
+              </div>
             ) : null}
           </div>
         </div>

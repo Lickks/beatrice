@@ -36,7 +36,7 @@ import {
 } from './autoReviewUserIntent.js';
 import { createMessage as createDbMessage } from '../localDb/ipc/messages.js';
 import { touchUserSendInDb } from '../localDb/ipc/sessions.js';
-import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
+import { isUnexpectedWorkerStreamEnd, type InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
 import type { SuppressedTurnErrorOwner } from './autoResumeBookkeeping.js';
 import type { HostSendFailureCode, HostSendOutcome } from '../maker-host/send-outcome.js';
 import type {
@@ -980,6 +980,27 @@ function sendFailureLogFields(result: AgentInputSendFailure): Record<string, unk
 }
 
 export class AgentInputCoordinator {
+  private readonly directWorkerReceipts = new WeakMap<object, {
+    generation: number;
+    item: AgentInputQueuedMessage;
+    signal: AbortSignal;
+  }>();
+
+  rememberDirectWorkerInput(
+    runtime: object,
+    generation: number,
+    item: AgentInputQueuedMessage,
+    signal: AbortSignal,
+  ): () => void {
+    const receipt = { generation, item, signal };
+    if (!signal.aborted && item.createOpts.orcaRole === 'worker' && item.origin?.kind === 'orca') {
+      this.directWorkerReceipts.set(runtime, receipt);
+    }
+    return () => {
+      if (this.directWorkerReceipts.get(runtime) === receipt) this.directWorkerReceipts.delete(runtime);
+    };
+  }
+
   private readonly states = new Map<string, SessionInputState>();
   private readonly steerAbortControllers = new Map<string, Map<string, AbortController>>();
   /**
@@ -3286,6 +3307,19 @@ export class AgentInputCoordinator {
       return;
     }
     const active = state.activeTurn;
+    const runtime = this.deps.getTurnSessionIdentity?.(sessionId);
+    let directWorkerItem: AgentInputQueuedMessage | undefined;
+    if (runtime && meta?.sessionInstanceId && meta.sessionInstanceId === readSessionInstanceId(runtime)) {
+      const receipt = this.directWorkerReceipts.get(runtime);
+      if (receipt && receipt.generation === meta.sessionTurnGeneration) {
+        this.directWorkerReceipts.delete(runtime);
+        if (!active && !receipt.signal.aborted && !state.queuePaused && !state.queueAbortPending &&
+          !state.pendingQueue.length && !state.recovery && type === 'error' &&
+          isUnexpectedWorkerStreamEnd({ ...signals, message })) {
+          directWorkerItem = receipt.item;
+        }
+      }
+    }
     state.staleLiveIdleSinceMs = null;
     this.clearAbortReconcileRetry(state);
     state.queueAbortPending = false;
@@ -3305,13 +3339,14 @@ export class AgentInputCoordinator {
         this.emit(sessionId);
         return;
       }
-      if (active?.persisted) {
+      if (active?.persisted || directWorkerItem) {
+        const item = active?.item ?? directWorkerItem ?? null;
         state.activeTurn = null;
         state.stickyError = null;
-        const schedulerItem = active.item && isSchedulerOriginItem(active.item);
+        const schedulerItem = item && isSchedulerOriginItem(item);
         const resumableCandidate = this.isResumableTurnErrorCandidate(sessionId, message, signals);
         resetErrorContinue(state);
-        const outcome = this.setActiveTurnRecovery(state, active.item, {
+        const outcome = this.setActiveTurnRecovery(state, item, {
           allowSchedulerAutoResume: Boolean(schedulerItem && resumableCandidate),
           persistedFailure: true,
         });
@@ -3337,8 +3372,8 @@ export class AgentInputCoordinator {
         // 用低调提示表达(autoResumePending)。两种结果都只 emit 一次,不让用户先看到一帧
         // 红横幅再被撤掉。
         const takeover =
-          outcome === 'kept' && active.item
-            ? this.notifyResumableTurnError(sessionId, active.item, message, signals)
+          outcome === 'kept' && item
+            ? this.notifyResumableTurnError(sessionId, item, message, signals)
             : null;
         if (takeover) {
           state.autoResumePending = takeover;
@@ -3349,7 +3384,7 @@ export class AgentInputCoordinator {
           // 人工 Retry。只有真正被普通自动续跑接管的窗口才保留 recovery；仍在历史里
           // 的失败输入只授予隐藏续跑资格。
           if (schedulerItem) {
-            this.setActiveTurnRecovery(state, active.item, { persistedFailure: true });
+            this.setActiveTurnRecovery(state, item, { persistedFailure: true });
             this.markPendingExternalTerminalDone(sessionId, state);
             this.emit(sessionId);
             this.scheduleDrainAfterExternalTurnSettles(

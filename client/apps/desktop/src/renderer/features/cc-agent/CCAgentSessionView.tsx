@@ -97,6 +97,7 @@ import {
   ErrorTailErrorBanner,
   InterruptedTurnBanner,
 } from '@/components/chat/InterruptedTurnBanner';
+import { supersededAutoResumeFailure } from '@/features/scheduler/lib/failedScheduleDismissal';
 import { UnreadFailedScheduleBanner } from '@/components/chat/UnreadFailedScheduleBanner';
 import { useReadFailedScheduleRuns } from '@/features/scheduler/hooks/useReadFailedScheduleRuns';
 import { useAutomationScheduleSessionInfo } from './hooks/useAutomationScheduleSessionIndex';
@@ -4768,6 +4769,10 @@ export function CCAgentSessionView({
               !interruptedFromSession &&
               scheduleSessionInfo?.hasFailedRun &&
               scheduleSessionInfo.latestFailedRun &&
+              !supersededAutoResumeFailure(
+                scheduleSessionInfo.latestFailedRun,
+                session && session.id === sessionId ? session.userSendAt : undefined,
+              ) &&
               !syntheticContinuationPending &&
               !error &&
               !credentialSwitchWait &&

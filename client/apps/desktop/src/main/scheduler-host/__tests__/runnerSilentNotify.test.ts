@@ -152,6 +152,7 @@ function createRunnerHarness(
   };
   const logger: Logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
   const maker = {
+    getSession: vi.fn(() => session),
     createSession: vi.fn(async () => session),
     getSessionMeta: vi.fn(async () => null),
     isSessionAlive: vi.fn(() => false),

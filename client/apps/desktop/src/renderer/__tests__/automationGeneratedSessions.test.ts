@@ -657,28 +657,21 @@ describe('automation-generated sessions', () => {
       expect(view.totalCount).toBe(1);
     });
 
-    it('caps lifted alerts at five and counts only alerts in the overflow label', () => {
-      const alerts = ['run-0', 'run-1', 'run-2', 'run-3', 'run-4', 'run-5'];
+    it('keeps all unread runs visible except the run the group header opens', () => {
+      const alerts = ['run-0', 'run-1', 'run-2', 'run-3', 'run-4', 'run-5', 'run-6'];
       const view = getAutomationGroupChildView(alertGroup(8), {
         notifications: new Set(alerts),
         showAll: false,
         collapsed: true,
         alertSessionIds: new Set(alerts),
+        headerSessionId: 'run-3',
       });
-      expect(view.visibleSessions).toHaveLength(5);
-      expect(view.isOverflowing).toBe(true);
-      expect(view.hiddenCount).toBe(1);
-      // 「显示全部 N 个」的 N 是告警数,不是整组运行数(收起态列表语义就是告警)。
+      expect(view.visibleSessions.map((session) => session.id)).toEqual(
+        alerts.filter((sessionId) => sessionId !== 'run-3'),
+      );
+      expect(view.isOverflowing).toBe(false);
+      expect(view.hiddenCount).toBe(0);
       expect(view.totalCount).toBe(6);
-
-      const expanded = getAutomationGroupChildView(alertGroup(8), {
-        notifications: new Set(alerts),
-        showAll: true,
-        collapsed: true,
-        alertSessionIds: new Set(alerts),
-      });
-      expect(expanded.visibleSessions.map((session) => session.id)).toEqual(alerts);
-      expect(expanded.isOverflowing).toBe(false);
     });
 
     it('ignores a frozen expanded layout so collapsing cannot drag non-alert runs back', () => {
@@ -886,7 +879,7 @@ describe('automation-generated sessions', () => {
     expect(source).toContain('scheduleFocusPath(group.scheduleId)');
     // 组头点击:展开打开最新一条;收起且整组是红时打开贡献红点的那条。
     expect(source).toContain('resolveCollapsedGroupHeaderSessionId({');
-    expect(source).toContain('onSessionClick(targetId)');
+    expect(source).toContain('onSessionClick(headerSessionId)');
     expect(source).toContain('getAutomationGroupLatestSession(group)');
     expect(source).toContain('visibleSessionIds: visibleSessions.map((session) => session.id)');
     // 自动任务只是展示分组，展开后的每条运行仍须保留普通会话行的移动菜单与搜索高亮。

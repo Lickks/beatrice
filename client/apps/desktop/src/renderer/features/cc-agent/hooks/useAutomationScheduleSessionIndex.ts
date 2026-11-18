@@ -240,6 +240,8 @@ export function useAutomationScheduleSessionIndex(
           const candidate = {
             runId: run.runId,
             firedAt: run.firedAt ?? 0,
+            finishedAt: run.finishedAt,
+            autoResumeFailed: run.autoResumeFailed,
             failureKind: run.failureKind,
           };
           if (!latestFailedRun || compareFailedScheduleRuns(candidate, latestFailedRun) > 0)

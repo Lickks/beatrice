@@ -8586,6 +8586,8 @@
         "saveAria": "保存自动化",
         "createAria": "创建自动化",
         "namePlaceholder": "为这个自动化命名",
+        "expandPrompt": "展开编辑",
+        "collapsePrompt": "收起编辑",
         "promptPlaceholder": "示例：在 Sentry 中查找新崩溃并总结关键回归。"
       },
       "executionMode": {
@@ -9992,6 +9994,8 @@
       "agentLabel": "Agent",
       "modelLabel": "模型",
       "permissionLabel": "权限模式",
+      "savedModelUnavailable": "上次选择的模型或来源已不可用。",
+      "reselectModel": "重新选择",
       "noAvailableModels": "没有可用的 {{agent}} 模型，请在设置中检查供应商连接和凭证。",
       "effortLabel": "推理强度",
       "initialTaskLabel": "初始任务",

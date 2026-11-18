@@ -204,38 +204,17 @@ export interface AutomationGroupChildViewOptions {
   notifications: ReadonlySet<string>;
   runningSessionIds?: ReadonlySet<string>;
   showAll: boolean;
+  headerSessionId?: string;
   activeSessionId?: string;
   frozenVisibleSessionIds?: readonly string[] | null;
-  /** 收起态默认展示条数,默认 5(和普通对话一致)。 */
+  /** 展开时历史列表默认展示的条数。 */
   minVisibleCount?: number;
-  /** 轴 1(文件夹开/关)的收起态。收起时只渲染 alertSessionIds 命中的运行,见下方 ⚠️。 */
   collapsed?: boolean;
-  /**
-   * 收起态仍要保留可见的**未处理告警**运行 id,来源是
-   * `sidebar/projectCollapsedAttention.ts` 的 `resolveCollapsedAttention().errorSessionIds`
-   * —— 与组头红点、项目折叠头红点同一份判据。
-   */
+  /** 未读、错误和待回复的运行在收起时仍可见。 */
   alertSessionIds?: ReadonlySet<string>;
 }
 
-/**
- * 计算自动化分组组头底下要展示哪些子运行。
- *
- * 展开态(showAll=false 且无冻结快照)复用与普通对话列表同源的
- * `getSessionListCollapseView`:默认前 N 条(默认 5)+ 需关注(未读)/运行中 + 当前打开的
- * 运行始终可见,超出由「显示全部」一次展开。**全部运行(含被组头代表的最新一条)都参与折叠并各自成行**,让最新未读也单独可见,
- * 与「显示全部」一致;组头点击打开哪条由组件单独算(getAutomationGroupPrimarySession),
- * 与列表行是"两个入口指向同一 session",不互斥。
- *
- * ⚠️ 收起态(options.collapsed)**不是空列表**:组内带未处理告警的运行会被提上来单独
- * 成行。原因是「组头只代表最新一条」+「收起时子行整片不渲染」叠起来会藏掉告警 ——
- * 项目折叠头按全部子任务汇总出红点,用户展开项目却在任何一行上都看不到它
- * (实测:一条被 App 重启打断、turn 从未收尾的定时任务运行)。告警行与组头红点同源
- * (alertSessionIds ← resolveCollapsedAttention),所以不可能出现「汇总说有、列表没有」。
- * 这也是折叠上限里「需关注的条目始终显示」那条不变量本来就该覆盖的路径。
- * 收起态刻意不套 active 豁免:此时列表的语义是"只列要你处理的",
- * 把非告警运行放进来会让收起形同失效。
- */
+/** 展开时列历史并保留常规列表的折叠规则，收起时露出除组头所代表任务外的全部未读和待处理运行。 */
 export function getAutomationGroupChildView(
   group: AutomationSessionGroup,
   options: AutomationGroupChildViewOptions,
@@ -248,23 +227,15 @@ export function getAutomationGroupChildView(
     hiddenCount: 0,
   });
 
-  // 收起:只提告警行。必须排在 frozen 之前 —— 冻结快照是展开态"前 N 条"防跳动用的,
-  // 收起态套上去会把非告警运行一起带回来。也必须排在下方的 showAll 短路之前:
-  // showAll 是两套列表共用的轴 2 状态,漏排会让收起态点过的「显示全部」把展开态
-  // 直接渲染成整组历史(见 AutomationSessionGroupItem 切折叠时的复位注释)。
   if (options.collapsed) {
-    const alertIds = options.alertSessionIds;
-    const alertRuns = alertIds?.size ? allRuns.filter((session) => alertIds.has(session.id)) : [];
-    const limit = options.showAll
-      ? alertRuns.length
-      : Math.max(0, options.minVisibleCount ?? SESSION_LIST_COLLAPSE_MIN_VISIBLE_COUNT);
-    const visibleSessions = alertRuns.slice(0, limit);
+    const visibleSessions = allRuns.filter(
+      (session) => session.id !== options.headerSessionId && options.alertSessionIds?.has(session.id),
+    );
     return {
       visibleSessions,
-      isOverflowing: alertRuns.length > visibleSessions.length,
-      // 收起态的「显示全部 N 个」N = 告警行总数(此时列表语义就是告警,不是整组)。
-      totalCount: alertRuns.length,
-      hiddenCount: alertRuns.length - visibleSessions.length,
+      isOverflowing: false,
+      totalCount: visibleSessions.length,
+      hiddenCount: 0,
     };
   }
 

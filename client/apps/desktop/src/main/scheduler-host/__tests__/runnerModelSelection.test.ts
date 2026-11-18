@@ -357,8 +357,13 @@ describe('MakerScheduleRunner model selection', () => {
           }),
         }),
       });
-      const update = vi.fn(async () => undefined);
-      harness.runner.attachScheduler({ update, isRunSilenced: () => false } as unknown as Scheduler);
+      const update = vi.fn(async (_id: string, _changes: unknown) => undefined);
+      harness.runner.attachScheduler({
+        update,
+        updateFromCurrent: async (id: string, buildPatch: (current: Schedule) => Promise<unknown>) =>
+          update(id, await buildPatch({ ...schedule, targetSessionId: undefined })),
+        isRunSilenced: () => false,
+      } as unknown as Scheduler);
       const schedule = baseSchedule({ agentKind: 'codex', modelAgentKind: 'pi', model: 'shared-model',
         targetSessionId: h.session.id, persistentSession: true, effort: 'ultra', fastMode: true });
       const saved = structuredClone(schedule);

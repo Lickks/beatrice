@@ -8584,6 +8584,8 @@
         "saveAria": "自動化を保存",
         "createAria": "自動化を作成",
         "namePlaceholder": "この自動化に名前を付ける",
+        "expandPrompt": "プロンプトを拡大",
+        "collapsePrompt": "元の表示に戻す",
         "promptPlaceholder": "例: Sentry で新しいクラッシュを見つけ、主要なリグレッションを要約する。"
       },
       "executionMode": {
@@ -9990,6 +9992,8 @@
       "agentLabel": "Agent",
       "modelLabel": "モデル",
       "permissionLabel": "権限モード",
+      "savedModelUnavailable": "前回選んだモデルまたは接続先を使用できません。",
+      "reselectModel": "別のモデルを選ぶ",
       "noAvailableModels": "利用可能な {{agent}} モデルがありません。設定でプロバイダーの接続と認証情報を確認してください。",
       "effortLabel": "推論強度",
       "initialTaskLabel": "初期タスク",

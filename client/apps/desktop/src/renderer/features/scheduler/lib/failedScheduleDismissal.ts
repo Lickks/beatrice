@@ -1,7 +1,11 @@
+import { toMillis } from '@cindy/maker-shared/schedule-model';
+
 /** 与数据库最新失败查询一致的快照顺序；已读状态不参与比较。 */
 export interface FailedScheduleRunSnapshot {
   runId: string;
   firedAt: number;
+  finishedAt?: number;
+  autoResumeFailed?: boolean;
   /** 只决定提示文案（前置检查受阻 / 限流 / 执行失败），不参与先后比较。 */
   failureKind?: 'precheck' | 'rate-limit' | 'execution';
 }
@@ -21,6 +25,14 @@ export function compareFailedScheduleRuns(
   b: FailedScheduleRunSnapshot,
 ): number {
   return a.firedAt - b.firedAt || (a.runId > b.runId ? 1 : a.runId < b.runId ? -1 : 0);
+}
+
+export function supersededAutoResumeFailure(
+  run: FailedScheduleRunSnapshot,
+  userSendAt: Parameters<typeof toMillis>[0],
+): boolean {
+  return run.autoResumeFailed === true && run.finishedAt !== undefined
+    && toMillis(userSendAt) > run.finishedAt;
 }
 
 export function failedScheduleDismissalPrefix(ownerId: string, sessionId: string): string {

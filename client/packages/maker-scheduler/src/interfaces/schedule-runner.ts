@@ -10,6 +10,8 @@ export interface ChildRunInput {
 export interface FireContext {
   runId: string;
   firedAt: number;
+  /** The host may fence dispatch to the owner captured before asynchronous preparation. */
+  assertOwner?: () => void;
   /**
    * Internal caller validity, checked at the accepted -> vendor-dispatch boundary.
    * Never persisted; false = the deadline expired while this run was preparing.

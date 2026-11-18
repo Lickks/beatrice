@@ -177,6 +177,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
       'agent 也能通过 beatrice_scheduler 的 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
+      '保存自动化时校验显式模型和绑定任务。脚本失败的运行详情保留标准错误末尾。',
       '任务用的项目从已有的 Server 工作区里选,引擎可以是 Claude Code 或 Codex;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
       '调度数据存在桌面本地 SQLite,有独立 Scheduler Host 进程管理生命周期:客户端没开着的时段不会触发。',
     ].join(' '),
