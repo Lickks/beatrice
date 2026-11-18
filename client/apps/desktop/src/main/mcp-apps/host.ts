@@ -866,7 +866,7 @@ export class McpAppsHost {
     const appModes = view.bridge.getAppCapabilities()?.availableDisplayModes;
     if (
       !view.context.availableDisplayModes?.includes(mode) ||
-      (appModes && !appModes.includes(mode))
+      (mode !== 'inline' && appModes && !appModes.includes(mode))
     )
       return;
     view.context = { ...view.context, displayMode: mode };
