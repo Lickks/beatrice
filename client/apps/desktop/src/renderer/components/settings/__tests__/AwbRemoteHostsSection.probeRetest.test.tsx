@@ -54,7 +54,8 @@ it('删除一台主机后,没变的另一台不会被重新探测', async () => 
   const rows = screen.getAllByRole('listitem');
   const rowA = rows.find((row) => within(row).queryByText('host-a'));
   if (!rowA) throw new Error('host-a row not found');
-  const removeButton = within(rowA).getByLabelText('settings.remote.button.remove');
+  const removeButton = within(rowA).getByLabelText<HTMLButtonElement>('settings.remote.button.remove');
+  await waitFor(() => expect(removeButton.disabled).toBe(false));
   fireEvent.click(removeButton);
 
   await waitFor(() =>

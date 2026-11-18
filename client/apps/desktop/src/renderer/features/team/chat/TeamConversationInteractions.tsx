@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { answerKey } from '@cindy/maker-shared/interaction';
 import { AskUserQuestionPrompt } from '@/components/new-chat/AskUserQuestionPrompt';
 import { PlanActionCard } from '@/components/new-chat/PlanActionCard';
 import { PlanViewerCard } from '@/components/new-chat/PlanViewerCard';
@@ -77,15 +78,21 @@ export function TeamConversationInteractions({ chatId, engine, onChanged, childr
       pending={{ requestId: String(pending.request_id), questions }}
       onAnswer={(_id, answers) => {
         if (engine === 'codex') {
-          const native = Object.fromEntries(questions.map((question, index) => {
-            const source = (input?.questions as Array<{ id?: string }>)[index];
-            const answer = answers[question.question] ?? '';
+          const native = Object.fromEntries(questions.map((question) => {
+            const key = answerKey(question);
+            const answer = answers[key] ?? answers[question.question] ?? '';
             let values: string[];
             try { const parsed = JSON.parse(answer); values = Array.isArray(parsed) ? parsed : answer ? [answer] : []; } catch { values = answer ? [answer] : []; }
-            return [source.id ?? question.question, { answers: values }];
+            return [key, { answers: values }];
           }));
           void reply({ answers: native });
-        } else void reply({ kind: 'ask_user_question', answers });
+        } else {
+          const native = Object.fromEntries(questions.flatMap((question) => {
+            const answer = answers[answerKey(question)] ?? answers[question.question];
+            return answer === undefined ? [] : [[question.question, answer]];
+          }));
+          void reply({ kind: 'ask_user_question', answers: native });
+        }
       }}
     />}
     {pending && kind === 'plan_review' && <TeamPlanReview

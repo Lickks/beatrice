@@ -119,7 +119,7 @@ describe('EmployeeWorkspaceTab', () => {
     await waitFor(() => expect(screen.getByTestId('browser').dataset.workdir).toBe('ssh://lab-02/home/deploy'));
     expect(sshHome).toHaveBeenCalledWith('emp1', 'lab-02');
     fireEvent.click(screen.getByText('workspace.openTerminal'));
-    expect(screen.getByTestId('terminal').dataset.workdir).toBe('ssh://lab-02/home/deploy');
+    expect((await screen.findByTestId('terminal')).dataset.workdir).toBe('ssh://lab-02/home/deploy');
     await waitFor(() =>
       expect(events().slice(-2)).toEqual([
         { action: 'dir', title: 'lab-02', ssh: { host: 'lab-02', dir: '/home/deploy' } },
@@ -141,7 +141,7 @@ describe('EmployeeWorkspaceTab', () => {
     expect(screen.getAllByText('lab-02:/srv/board').length).toBeGreaterThan(0);
     expect(screen.getByTestId('browser').dataset.workdir).toBe('ssh://lab-02/srv/board');
     fireEvent.click(screen.getByText('workspace.openTerminal'));
-    expect(screen.getByTestId('terminal').dataset.workdir).toBe('ssh://lab-02/srv/board');
+    expect((await screen.findByTestId('terminal')).dataset.workdir).toBe('ssh://lab-02/srv/board');
     expect(screen.getByTestId('terminal').dataset.host).toBe(HOST);
     fireEvent.click(screen.getByText('workspace.scratch'));
     expect(screen.getByTestId('browser').dataset.workdir).toBe('awb://tp-a-b');
