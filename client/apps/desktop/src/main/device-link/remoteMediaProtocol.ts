@@ -359,6 +359,10 @@ async function handleRemoteMedia(
  * 不重复实现取件逻辑。仅面向图片:stream 型条目(视频/音频/超大文件)不会由
  * 图片动作触达,返回非 2xx 时抛错交由调用方包装。
  */
+export function fetchRemoteMediaForSave(url: string): Promise<Response> {
+  return handleRemoteMedia(url, null);
+}
+
 export async function fetchRemoteMediaImageBytes(
   url: string,
 ): Promise<{ buffer: Buffer; mimeType: string }> {

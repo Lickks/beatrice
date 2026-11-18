@@ -19,6 +19,8 @@
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 
+import { saveMediaStream, type MediaSaveStreamPorts } from './mediaSaveStream';
+import { extractMediaPathQuery, parseRemoteMediaUrl } from '../shared/remoteMediaUrl';
 import { isIpcErrorCode } from '../shared/ipc-errors';
 import { throwIpcError } from './utils/ipcValidate';
 import { normalizeBase64Payload, parseDataUrl } from './cindy-media/dataUrl';
@@ -282,6 +284,7 @@ export interface LightboxMediaDeps {
   fetchRemoteImage(url: string): Promise<{ buffer: Buffer; mimeType?: string }>;
   /** 取远程会话媒体字节(cindy-remote-media://,复用协议取件管线)。 */
   fetchRemoteMediaImage(url: string): Promise<{ buffer: Buffer; mimeType: string }>;
+  streamSave?: MediaSaveStreamPorts;
   /** 临时目录(远程图"用默认应用打开"落临时文件)。 */
   getTempDir(): string;
   fileExists(absPath: string): boolean;
@@ -467,7 +470,16 @@ export function createLightboxMediaHandlers(deps: LightboxMediaDeps): LightboxMe
       // 且文件名扩展要从实际 mime 推(remote url 无路径语义)。
       let remoteBytes: { buffer: Buffer; mimeType?: string } | null = null;
       let suggested: string;
-      if (source.kind === 'remote-media') {
+      const remoteUrl = source.kind === 'remote-media' ? parseRemoteMediaUrl(source.url)?.origUrl : undefined;
+      const videoPath = remoteUrl ? extractMediaPathQuery(remoteUrl) ?? remoteUrl : source.kind === 'http' ? source.url : '';
+      const videoExt = /\.(mp4|webm|mov|m4v|mkv)(?:[?#]|$)/i.exec(videoPath)?.[1]?.toLowerCase();
+      const streamPorts = deps.streamSave;
+      const streamSource = streamPorts && videoExt && (source.kind === 'remote-media' || source.kind === 'http')
+        ? source
+        : undefined;
+      if (streamSource) {
+        suggested = `video-${deps.now()}.${videoExt}`;
+      } else if (source.kind === 'remote-media') {
         try {
           remoteBytes = await deps.fetchRemoteMediaImage(source.url);
         } catch (err) {
@@ -486,7 +498,9 @@ export function createLightboxMediaHandlers(deps: LightboxMediaDeps): LightboxMe
       if (canceled || !filePath) return { canceled: true };
 
       try {
-        if (localAbsPath) {
+        if (streamSource && streamPorts) {
+          await saveMediaStream(streamSource, filePath, streamPorts);
+        } else if (localAbsPath) {
           await deps.copyFile(localAbsPath, filePath);
         } else if (remoteBytes) {
           await deps.writeFile(filePath, remoteBytes.buffer);

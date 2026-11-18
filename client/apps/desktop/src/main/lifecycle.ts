@@ -47,7 +47,7 @@ import {
   isDestroyedSocketReadError,
   isTransientNetworkError,
 } from './logger';
-import { noteQuitDisposersCompleted, noteShutdownBegin } from './startup-diagnostics';
+import { noteExpectedExit, noteQuitDisposersCompleted, noteShutdownBegin, WINDOWS_SESSION_END_REASON } from './startup-diagnostics';
 import { isGhostSandboxWebContentsId } from './beatrice-brain/runtime/electronSandboxAdapter';
 import { isRsbNativePopupWebContentsId } from './rsb-browser-bridge/native-popup-surfaces';
 import { isResourceUsageWebContentsId } from './resource-usage-window/registry.js';
@@ -709,6 +709,12 @@ export function installQuitHandler(timeoutMs = 2000): void {
       log.error(desc);
     }
   });
+
+  if (process.platform === 'win32') {
+    const onSessionEnd = () => noteExpectedExit(WINDOWS_SESSION_END_REASON);
+    for (const window of BrowserWindow.getAllWindows()) window.on('session-end', onSessionEnd);
+    app.on('browser-window-created', (_event, window) => window.on('session-end', onSessionEnd));
+  }
 
   // 真硬崩 (segfault / kill -9) JS 层无能为力 —— 子进程靠 stdin EOF 检测父进程
   // 死亡然后自死 (Codex Rust app-server 的 lines.next_line() 收 None 退出循环)。

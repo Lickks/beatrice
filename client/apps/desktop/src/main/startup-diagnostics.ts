@@ -19,6 +19,7 @@
  *      - `exited`          → 正常退出(info)
  *      - `shutdown-begin`  → 开始了 shutdown 但没跑完就死了(warn)
  *      - `running`         → 无任何退出记录 = native crash / 外部 kill / hang(error)
+ *        (例外:停在睡眠中、之后系统重启过 → 系统结束了进程,info,不报崩溃)
  *    per-pid 文件天然容忍 dev 多实例共库与 packaged 单例锁 loser 实例——pid 还活着
  *    的标记跳过不动,不会把并存实例误判成崩溃,也不会互相踩写。
  *
@@ -38,6 +39,7 @@
 
 import { app, crashReporter } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createLogger } from './logger';
 
@@ -49,6 +51,12 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 const DUMP_SCAN_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /** dump 清单最多列几个(按 mtime 降序),防日志刷屏。 */
 const DUMP_LIST_CAP = 10;
+
+/**
+ * Windows 结束会话(关机 / 重启 / 注销)时 lifecycle 写入的 shutdownReason。系统随后几秒内
+ * 就会终止进程,标记常停在 shutdown-begin;下次启动据此认作系统行为而非崩溃(issue #9600)。
+ */
+export const WINDOWS_SESSION_END_REASON = 'session-end';
 
 export type RunMarkerState = 'running' | 'shutdown-begin' | 'exited';
 
@@ -67,6 +75,8 @@ export interface RunMarker {
   disposedAt?: string;
   exitCode?: number;
   exitedAt?: string;
+  /** 系统挂起(睡眠)的时刻;收到 resume 后清掉。缺失 = 最后一次已知状态是醒着。 */
+  suspendedAt?: string;
 }
 
 export type PreviousRunReportKind =
@@ -74,6 +84,7 @@ export type PreviousRunReportKind =
   | 'crash-exit' // exited + exitCode !== 0 — 经过 lifecycle 的崩溃退出
   | 'shutdown-incomplete' // shutdown-begin — 开始 shutdown 但没跑完
   | 'abnormal' // running — 无任何退出记录(crash / kill / hang)
+  | 'ended-asleep' // running 且停在睡眠中,之后系统重启过 — 系统结束了进程,不是崩溃
   | 'still-running' // pid 还活着 — 并存实例,跳过
   | 'corrupt'; // 标记文件解析失败(多半是崩溃瞬间写了一半)
 
@@ -81,6 +92,20 @@ export interface PreviousRunReport {
   kind: PreviousRunReportKind;
   file: string;
   marker?: RunMarker;
+}
+
+function endedWhileAsleep(marker: RunMarker, bootTimeMs: number | null): boolean {
+  if (marker.state !== 'running' || !marker.suspendedAt || bootTimeMs === null) return false;
+  const suspendedAtMs = Date.parse(marker.suspendedAt);
+  const heartbeatAtMs = Date.parse(marker.heartbeatAt);
+  if (!Number.isFinite(suspendedAtMs) || !Number.isFinite(heartbeatAtMs)) return false;
+  const interval = marker.heartbeatIntervalMs > 0 ? marker.heartbeatIntervalMs : HEARTBEAT_INTERVAL_MS;
+  return heartbeatAtMs <= suspendedAtMs + interval && bootTimeMs > suspendedAtMs;
+}
+
+function defaultBootTimeMs(): number | null {
+  const uptimeSec = os.uptime();
+  return Number.isFinite(uptimeSec) && uptimeSec > 0 ? Date.now() - uptimeSec * 1000 : null;
 }
 
 export interface RunMarkerStoreDeps {
@@ -91,6 +116,8 @@ export interface RunMarkerStoreDeps {
   now?: () => Date;
   /** 探活钩子,默认 process.kill(pid, 0);测试注入 */
   isPidAlive?: (pid: number) => boolean;
+  /** 本次系统启动时刻(epoch ms),读不到返回 null;默认由 os.uptime() 推算。测试注入 */
+  bootTimeMs?: () => number | null;
   warn?: (msg: string, err?: unknown) => void;
 }
 
@@ -114,6 +141,7 @@ export class RunMarkerStore {
   private readonly version: string;
   private readonly now: () => Date;
   private readonly isPidAlive: (pid: number) => boolean;
+  private readonly bootTimeMs: () => number | null;
   private readonly warn: (msg: string, err?: unknown) => void;
   private current: RunMarker | null = null;
   private writeFailureLogged = false;
@@ -124,6 +152,7 @@ export class RunMarkerStore {
     this.version = deps.version;
     this.now = deps.now ?? (() => new Date());
     this.isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
+    this.bootTimeMs = deps.bootTimeMs ?? defaultBootTimeMs;
     this.warn = deps.warn ?? ((msg, err) => log.warn(msg, err));
   }
 
@@ -169,6 +198,20 @@ export class RunMarkerStore {
   heartbeat(): void {
     if (!this.current) return;
     this.current.heartbeatAt = this.now().toISOString();
+    this.persist();
+  }
+
+  /** 系统即将挂起:记下时刻。进程若在睡眠中被系统重启结束,下次启动据此不报崩溃。 */
+  markSuspended(): void {
+    if (!this.current) return;
+    this.current.suspendedAt = this.now().toISOString();
+    this.persist();
+  }
+
+  /** 系统已唤醒:清掉挂起时刻,之后的死亡照常按崩溃判断。 */
+  markResumed(): void {
+    if (!this.current?.suspendedAt) return;
+    delete this.current.suspendedAt;
     this.persist();
   }
 
@@ -235,7 +278,7 @@ export class RunMarkerStore {
           ? (marker.exitCode != null && marker.exitCode !== 0 ? 'crash-exit' : 'clean')
           : marker.state === 'shutdown-begin'
             ? 'shutdown-incomplete'
-            : 'abnormal';
+            : endedWhileAsleep(marker, this.bootTimeMs()) ? 'ended-asleep' : 'abnormal';
       reports.push({ kind, file, marker });
       this.remove(file);
     }
@@ -324,6 +367,13 @@ function logPreviousRunReports(reports: PreviousRunReport[]): boolean {
         );
         break;
       case 'shutdown-incomplete': {
+        if (m!.shutdownReason === WINDOWS_SESSION_END_REASON) {
+          log.info(
+            `[exit-diagnosis] previous run ended with the Windows session (shutdown / restart / sign-out): ` +
+              `pid=${m!.pid} v=${m!.version} shutdownAt=${m!.shutdownAt ?? '?'} lastHeartbeatAt=${m!.heartbeatAt}`,
+          );
+          break;
+        }
         hadAbnormal = true;
         const disposersCompleted = m!.disposedAt ? 'yes' : 'no';
         const detail = m!.disposedAt
@@ -336,6 +386,13 @@ function logPreviousRunReports(reports: PreviousRunReport[]): boolean {
         );
         break;
       }
+      case 'ended-asleep':
+        log.info(
+          `[exit-diagnosis] previous run was asleep when the system restarted or shut down ` +
+            `(e.g. an OS update restart from standby): pid=${m!.pid} v=${m!.version} ` +
+            `suspendedAt=${m!.suspendedAt} lastHeartbeatAt=${m!.heartbeatAt}`,
+        );
+        break;
       case 'abnormal': {
         hadAbnormal = true;
         // 心跳跑在 main event loop:若进程死前 event loop 已被卡死(hang),
@@ -453,6 +510,16 @@ export function getPreviousRunReports(): readonly PreviousRunReport[] {
 /** lifecycle.beginShutdown → 记录 shutdown 入口。init 前调用是 no-op。 */
 export function noteShutdownBegin(reason: string): void {
   _store?.markShutdownBegin(reason);
+}
+
+/** powerMonitor 'suspend' → 记录挂起时刻。init 前调用是 no-op。 */
+export function noteSystemSuspend(): void {
+  _store?.markSuspended();
+}
+
+/** powerMonitor 'resume' → 清掉挂起时刻。 */
+export function noteSystemResume(): void {
+  _store?.markResumed();
 }
 
 /** runQuitDisposers 全链完成 → 记录 disposedAt。 */

@@ -45,9 +45,13 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
   const { menuPos, setMenuPos, portalContainer, restoreVideoFocus } = useVideoContextMenu(videoRef, src);
   const lastMenuCloseAt = useRef(0);
 
+  const currentSrc = useRef(src);
+  currentSrc.current = src;
+
   const handleClose = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
+    if (videoRef.current) releaseVideo(videoRef.current);
     setIsVisible(false);
     setTimeout(() => onClose(), 200);
   }, [onClose]);
@@ -59,10 +63,11 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
+    if (!el.hasAttribute('src')) el.setAttribute('src', currentSrc.current);
     const unregister = registerMedia(el);
     return () => {
       unregister();
-      el.pause();
+      releaseVideo(el);
     };
   }, []);
 
@@ -92,6 +97,15 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
   }, []);
 
   const canRevealInFolder = src.startsWith('xdt-video://') || src.startsWith('cindy-media://');
+  const canSaveRemote = /^(https?:|cindy-remote-media:)/i.test(src);
+  const canOpenMenu = canRevealInFolder || canSaveRemote;
+  async function handleSaveVideo(): Promise<void> {
+    try {
+      await window.electronAPI.saveMediaAs({ url: src });
+    } catch {
+      toast.warning(t('chat.media.videoUnavailable'));
+    }
+  }
 
   async function handleRevealInFolder(): Promise<void> {
     const res = await window.electronAPI.showItemInFolder({ url: src });
@@ -181,7 +195,7 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         onContextMenu={(e) => {
-          if (!canRevealInFolder) return;
+          if (!canOpenMenu) return;
           e.preventDefault();
           e.stopPropagation();
           setMenuPos({ x: e.clientX, y: e.clientY });
@@ -193,7 +207,7 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
           handleClose();
         }}
       />
-      {canRevealInFolder ? (
+      {canOpenMenu ? (
         <DropdownMenu
           modal={!portalContainer}
           open={menuPos !== null}
@@ -223,6 +237,7 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
             style={portalContainer ? { pointerEvents: 'auto' } : undefined}
             onCloseAutoFocus={restoreVideoFocus}
           >
+            {canRevealInFolder && <>
             <DropdownMenuItem onClick={handleCopyVideo}>
               <Copy className="mr-2 h-4 w-4" />
               {t('chat.media.copyVideo')}
@@ -231,6 +246,8 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
               <FolderOpen className="mr-2 h-4 w-4" />
               {t('chat.media.revealVideo')}
             </DropdownMenuItem>
+            </>}
+            {canSaveRemote && <DropdownMenuItem onClick={() => void handleSaveVideo()}>{t('chat.media.saveAs')}</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -239,4 +256,10 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
   );
 
   return createPortal(overlay, document.body);
+}
+
+function releaseVideo(video: HTMLVideoElement): void {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
 }
