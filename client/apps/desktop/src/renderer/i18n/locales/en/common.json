@@ -10731,6 +10731,7 @@
     "updateRequired": "This computer does not support MCP Apps yet. Update Beatrice on that computer and try again.",
     "appName": "MCP App",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
+    "openFullscreen": "Fullscreen",
     "exitFullscreen": "Exit Fullscreen"
   },
   "addPackage": {

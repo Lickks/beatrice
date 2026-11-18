@@ -89,6 +89,7 @@ export interface BrowserChromeProps {
   onCopyLink: () => void;
   /** 原生 popup view 必须在 renderer portal 打开时暂时让出层叠空间。 */
   onOverlayOpenChange?: (open: boolean) => void;
+  onRestorePageFocus?: () => void;
 }
 
 /** Imperative ref —— 父组件(BrowserTabBody)用 keydown 监听 Cmd/Ctrl+L,调
@@ -118,12 +119,14 @@ export const BrowserChrome = forwardRef<BrowserChromeHandle, BrowserChromeProps>
       onOpenInSystemBrowser,
       onCopyLink,
       onOverlayOpenChange,
+      onRestorePageFocus,
     },
     ref,
   ) {
     const { t } = useTranslation();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuHiddenCloseRef = useRef(false);
+  const pageFocusBeforeMenu = useRef<HTMLElement | null>(null);
   const handleMoreMenuOpenChange = useCallback(
     (open: boolean) => {
       if (open) moreMenuHiddenCloseRef.current = false;
@@ -330,6 +333,12 @@ export const BrowserChrome = forwardRef<BrowserChromeHandle, BrowserChromeProps>
             type="button"
             title={t('rightSidebar.browser.moreTools')}
             aria-label={t('rightSidebar.browser.moreTools')}
+            onPointerDown={(event) => {
+              if (event.button === 0 && !event.ctrlKey && !moreMenuOpen) {
+                pageFocusBeforeMenu.current = document.activeElement as HTMLElement | null;
+              }
+            }}
+            onKeyDown={() => { pageFocusBeforeMenu.current = null; }}
             className={cn(
               'flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
               'text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground',
@@ -403,6 +412,7 @@ function ChromeIconButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
+      onMouseDown={(event) => event.preventDefault()}
       title={tooltip}
       aria-label={tooltip}
       aria-busy={spinning || undefined}

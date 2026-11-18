@@ -53,6 +53,7 @@ import {
   buildManagedConfig,
   MANAGED_CDP_PORT,
   MANAGED_PROFILE,
+  REAL_MANAGED_PROFILE,
   managedBrowserGuardIdentity,
   type ManagedBrowserConfigOptions,
 } from './browser-managed-config.js';
@@ -239,6 +240,10 @@ const externalChromeBackend = new ExternalChromeBackend(
     createRuntime: createManagedRuntime,
     cdpHttpUrl: () => currentGuardIdentity().cdpHttpUrl,
     managedUserDataDir: () => currentGuardIdentity().managedUserDataDir,
+    // The failed-stop teardown may only run for a request that targeted this
+    // browser: the MCP stop tool threads a resolved profile name, and a stale
+    // one 404s before dispatch — that error must never kill the active browser.
+    managedProfileName: () => lastManagedIdentity.useRealProfile ? REAL_MANAGED_PROFILE : MANAGED_PROFILE,
     // The vendored stop can only signal a process it launched. On Windows the
     // spawned browser is a short-lived launcher, so once it exits the runtime
     // has no PID left while the real browser keeps the CDP port — every later

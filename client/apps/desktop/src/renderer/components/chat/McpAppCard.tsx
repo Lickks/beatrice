@@ -64,6 +64,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
   const [mode, setMode] = useState('inline');
   const [border, setBorder] = useState(true);
   const [visible, setVisible] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const localeRef = useRef(locale);
   localeRef.current = locale;
@@ -87,8 +88,17 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
   }, []);
 
   useEffect(() => {
+    if (visible || mode === 'fullscreen') {
+      setMounted(true);
+      return;
+    }
+    const unload = window.setTimeout(() => setMounted(false), 2_000);
+    return () => window.clearTimeout(unload);
+  }, [visible, mode]);
+
+  useEffect(() => {
     const element = root.current;
-    if (!element || !visible) return;
+    if (!element || !mounted) return;
     let disposed = false;
     let frame: HTMLIFrameElement | undefined;
     let localViewId: string | undefined;
@@ -110,6 +120,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       (message) => {
         if (disposed) return;
         if (message.method === 'ui/notifications/initialized') setLoading(false);
+        if (message.method === 'ui/notifications/sandbox-escape') setMode('inline');
         if (message.method === 'ui/notifications/size-changed') {
           const value = message.params?.height;
           if (typeof value === 'number' && Number.isFinite(value))
@@ -191,12 +202,23 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
           window.removeEventListener('message', receive);
         });
     };
-  }, [sessionId, clientId, attempt, appTitle, visible]);
+  }, [sessionId, clientId, attempt, appTitle, mounted]);
 
   useEffect(() => {
-    if (root.current)
-      void controllerRef.current?.context(hostContext(locale, root.current)).catch(() => {});
+    const syncContext = () => {
+      if (root.current)
+        void controllerRef.current?.context(hostContext(locale, root.current)).catch(() => {});
+    };
+    syncContext();
+    const theme = new MutationObserver(syncContext);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    return () => theme.disconnect();
   }, [locale]);
+
+  const switchMode = (next: 'inline' | 'fullscreen') => {
+    if (next === 'inline') setMode('inline');
+    void controllerRef.current?.displayMode(next).catch(() => {});
+  };
   useLayoutEffect(() => {
     if (mode !== 'fullscreen') return;
     const dialog = card.current;
@@ -228,19 +250,24 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       aria-label={appTitle}
       onCancel={(event) => {
         event.preventDefault();
-        void controllerRef.current?.displayMode('inline').catch(() => {});
+        switchMode('inline');
       }}
     >
-      <div className="flex min-h-9 items-center justify-between gap-3 px-3 text-13 text-[var(--text-secondary)]">
+      <div className="flex min-h-8 items-center justify-between gap-2 px-3 text-12 text-[var(--text-secondary)]">
         <span>{title ? t('mcpApps.cardTitle', { title }) : appTitle}</span>
         {loading && visible && <Spinner size={16} />}
+        {mode === 'inline' && !loading && !error && (
+          <Button variant="secondary" size="sm" onClick={() => switchMode('fullscreen')}>
+            {t('mcpApps.openFullscreen')}
+          </Button>
+        )}
         {mode === 'fullscreen' && (
           <Button
             data-exit-fullscreen
             variant="secondary"
             size="sm"
             onClick={() => {
-              void controllerRef.current?.displayMode('inline').catch(() => {});
+              switchMode('inline');
             }}
           >
             {t('mcpApps.exitFullscreen')}
@@ -267,6 +294,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
         style={{
           height: error ? 0 : mode === 'fullscreen' ? undefined : height,
           flex: mode === 'fullscreen' ? 1 : undefined,
+          visibility: loading ? 'hidden' : undefined,
         }}
       />
     </dialog>

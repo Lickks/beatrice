@@ -6,6 +6,7 @@ import {
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
 import { z } from 'zod';
+import { buildPageTextFnSource, type PageTextSpec } from '@cindy/browser-control-runtime/dom-read';
 
 import {
   INLINE_IMAGE_TARGET_BYTES,
@@ -93,6 +94,7 @@ const ACTIONS = [
   'requests',
   'responseBody',
   'extract',
+  'read',
   'recipe',
   'siteguide',
   'saveRecipe',
@@ -505,7 +507,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       target: z.enum(['sandbox', 'host', 'node']).optional(),
       node: z.string().optional(),
       targetUrl: z.string().optional(),
-      url: z.string().optional().describe('navigate/open/wait 等操作使用的 URL'),
+      url: z.string().optional().describe('navigate/open/read 等操作使用的 URL'),
+      pages: z.array(z.string()).min(1).max(4).optional().describe('仅 read 使用，临时打开的 HTTP(S) 地址'),
+      offset: z.number().int().nonnegative().optional().describe('仅 read 使用，可见文本起始字符'),
       targetId: z.string().optional().describe('tab 引用;优先使用 tabs/open 返回的 suggestedTargetId/tabId/label'),
       label: z.string().optional().describe('tab label'),
       limit: z.number().int().positive().optional(),
@@ -772,9 +776,11 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               try {
                 // Bundled recipes predate validation metadata; their guide
                 // supplies the owning site. Never guess from a host substring.
-                const sites = persisted.validation ? [persisted.validation.site] :
+                let sites = persisted.validation ? [persisted.validation.site] :
                   [...siteGuideRegistryFrom(await resolveUserLayer(deps)).values()]
                     .filter((g) => g.guide.recipes?.includes(id)).map((g) => g.guide.site);
+                const owner = persisted.match?.[0];
+                if (sites.length > 1 && owner && sites.includes(owner)) sites = [owner];
                 if (sites.length === 1) {
                   const saved = await deps.saveUserRecipe({ site: sites[0],
                     recipe: { ...persisted, validation: { site: sites[0], state: 'suspended' } } });
@@ -827,6 +833,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
                 // input constraints (e.g. "id must be passed as a string") that the
                 // bare input-name list cannot express.
                 description: r?.recipe.description,
+                ...(r?.recipe.recommendationPaths ? { recommendationPaths: r.recipe.recommendationPaths } : {}),
                 ...(r?.recipe.validation ? { state: r.recipe.validation.state } : {}),
                 ...(r?.recipe.access ? { access: r.recipe.access } : {}),
                 ...(r?.recipe.adapter ? { parameters: spec } : {}),
@@ -966,6 +973,45 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               { type: 'text', text: resultText({ ok: saved.ok, action: 'saveRecipe', path: saved.path, message: saved.message }) },
             ],
             isError: !saved.ok,
+          };
+        }
+
+        if (args.action === 'read') {
+          if (args.frame || (args.url && args.pages)) {
+            return errorResult('read', 'read 不支持 frame，url 和 pages 只能提供一项');
+          }
+          const urls = args.pages ?? (args.url ? [args.url] : []);
+          if (urls.some(url => !isHttpUrl(url))) return errorResult('read', 'read 只打开 HTTP(S) 地址');
+          const readTab = async (targetId?: string) => {
+            const text: PageTextSpec = {
+              selector: args.selector,
+              offset: args.offset ?? 0,
+              maxChars: Math.min(args.maxChars ?? 12_000, 20_000),
+            };
+            return runtime.call({
+              action: 'act',
+              profile: args.profile,
+              targetId,
+              request: { kind: 'evaluate', fn: buildPageTextFnSource(text), domRead: { kind: 'text', text } },
+            } as BrowserControlRequest);
+          };
+          const items = urls.length === 0 ? [await readTab(args.targetId)] : await Promise.all(
+            urls.map(async url => {
+              const opened = await runtime.call({ action: 'open', profile: args.profile, url });
+              const targetId = opened.ok ? readTargetId(opened) : undefined;
+              if (!targetId)
+                return { ...opened, ok: false, message: opened.message ?? '没有取得临时标签页 ID' };
+              try {
+                return await readTab(targetId);
+              } finally {
+                await runtime.call({ action: 'close', profile: args.profile, targetId }).catch(() => {});
+              }
+            }),
+          );
+          const ok = items.every(item => item.ok);
+          return {
+            content: [{ type: 'text', text: resultText({ ok, action: 'read', data: items }) }],
+            isError: !ok,
           };
         }
 

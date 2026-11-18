@@ -42,6 +42,7 @@ export interface ExternalChromeBackendOptions {
    * cleanup. May be lazy so it follows the isolated vs copied-logins profile.
    */
   managedUserDataDir?: MaybeLazy<string | undefined>;
+  managedProfileName?: MaybeLazy<string | undefined>;
   createProxyAuth?: (
     route: BrowserProxyRoute,
     logger: BackendLogger,
@@ -640,6 +641,13 @@ export class ExternalChromeBackend implements BrowserBackend {
   private async stopBrowser(request: BackendRequest): Promise<BackendResult> {
     const result = await this.runtime.call(this.withoutProxy(request));
     if (!result.ok) {
+      const profile = this.options.managedProfileName;
+      const ownProfile = typeof profile === 'function' ? profile() : profile;
+      if ((!request.profile || request.profile === ownProfile) && await this.terminateManagedPortOwner()) {
+        await this.disposeAuth();
+        this.resetStoppedRuntime();
+        return actionWithProxy({ ok: true, action: 'stop', status: 200, data: { stopped: true } }, undefined);
+      }
       this.routeBlocked = true;
       return actionWithProxy(result, this.route);
     }
@@ -775,6 +783,10 @@ export class ExternalChromeBackend implements BrowserBackend {
   private async stopCurrentRuntime(): Promise<BackendResult> {
     const stopped = await this.runtime.call({ action: 'stop' });
     if (!stopped.ok) {
+      if (await this.terminateManagedPortOwner()) {
+        await this.disposeAuth();
+        return { ok: true, action: 'stop', status: 200, data: { stopped: true } };
+      }
       this.routeBlocked = true;
       this.logger.warn('managed browser route transition stop failed', {
         errorCode: stopped.errorCode,
@@ -821,6 +833,7 @@ export class ExternalChromeBackend implements BrowserBackend {
       this.logger.warn('managed browser cleanup after failed start threw', redactBrowserProxyText(err));
     }
     if (this.runtime === runtime) {
+      if (!stoppedSafely) stoppedSafely = await this.terminateManagedPortOwner();
       if (stoppedSafely) {
         this.resetStoppedRuntime(true);
       } else {
