@@ -2,8 +2,8 @@
  * Stable application-session identity shared by auth, local data and secret stores.
  *
  * Only the mode is persisted. A cloud owner is accepted only after auth has
- * verified a real membership for the current process; local mode always uses
- * the reserved owner below and never masquerades as a server user id.
+ * verified a real membership. In product mode, local storage belongs to the
+ * verified Beatrice Server account. Account-free mode uses the reserved owner.
  */
 import { app } from 'electron';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 
 import { createLogger } from './logger.js';
 import { createOverrideSettingsFile } from './maker-host/override-settings-file.js';
+import { isAwbProductModeEnabled } from '../shared/awbProductMode.js';
 import type { DataOwnerPushStamp } from '../shared/dataOwnerPush.js';
 
 export type AppSessionMode = 'signed-out' | 'local' | 'cloud';
@@ -78,6 +79,7 @@ const store = createOverrideSettingsFile<PersistedAppSessionSettings>({
 });
 
 let active: ActiveAppSession | null = null;
+let useAccountFreeMockProfile = false;
 let boundaryDepth = 0;
 
 function ensureLoaded(): ActiveAppSession {
@@ -85,7 +87,8 @@ function ensureLoaded(): ActiveAppSession {
   const persistedMode = store.read().activeMode;
   // Cloud is only an intent at process start. It becomes an active session
   // after auth verifies the persisted refresh token and supplies its owner.
-  const initialMode: AppSessionMode = persistedMode === 'local' ? 'local' : 'signed-out';
+  const initialMode: AppSessionMode =
+    persistedMode === 'local' && (useAccountFreeMockProfile || !isAwbProductModeEnabled()) ? 'local' : 'signed-out';
   active = {
     mode: initialMode,
     dataOwnerId: initialMode === 'local' ? LOCAL_DATA_OWNER_ID : null,
@@ -99,6 +102,7 @@ function ensureLoaded(): ActiveAppSession {
  * account-free, as if "Skip login" had been chosen once. Any saved choice wins.
  */
 export function startFreshProfileInLocalMode(): boolean {
+  useAccountFreeMockProfile = true;
   if (active || fs.existsSync(settingsFilePath())) return false;
   store.writePatch({ activeMode: 'local' });
   return true;
@@ -156,18 +160,21 @@ export function isAppSessionBoundaryPending(): boolean {
 
 /**
  * Commit a stable session after its required runtime is ready.
- * Cloud commits require a verified membership id; local uses the reserved id.
+ * Signed-in callers supply a verified owner. Account-free local mode has no account.
  */
 export function commitActiveAppSession(
   mode: AppSessionMode,
-  cloudOwnerId?: string | null,
+  verifiedOwnerId?: string,
 ): ActiveAppSession {
   const previous = ensureLoaded();
   let dataOwnerId: string | null = null;
   if (mode === 'local') {
-    dataOwnerId = LOCAL_DATA_OWNER_ID;
+    if (isAwbProductModeEnabled() && !verifiedOwnerId) {
+      throw new Error('Beatrice app session requires a verified data owner');
+    }
+    dataOwnerId = verifiedOwnerId ?? LOCAL_DATA_OWNER_ID;
   } else if (mode === 'cloud') {
-    const normalized = cloudOwnerId?.trim();
+    const normalized = verifiedOwnerId?.trim();
     if (!normalized) throw new Error('cloud app session requires a verified data owner');
     dataOwnerId = normalized;
   }

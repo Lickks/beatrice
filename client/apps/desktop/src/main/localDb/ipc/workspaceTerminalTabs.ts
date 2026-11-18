@@ -17,7 +17,7 @@
  */
 
 import { ipcMain } from 'electron';
-import { asc, eq, like, or } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 
 import { getDbClient } from '../client/current.js';
 import { workspaceTerminalTabs } from '../schema.js';
@@ -84,24 +84,6 @@ function serializeState(value: unknown): string {
     );
   }
   return json;
-}
-
-/**
- * 换 AWB 账号时调用：删掉本地 `workspace_terminal_tabs` 里所有 Server 侧的行
- * （workspaceKey 以 `awb://` 或 `ssh://` 开头 —— 两种前缀都落在 Beatrice Server 上，
- * 换账号后旧账号的页签行对新账号没有意义，留着只会显示"幽灵页签"）。本机终端
- * （无 scheme 的裸路径）不受影响。main/awb/ipc.ts 的登录流程在判完归属标记之后调。
- */
-export async function deleteRemoteWorkspaceTerminalTabs(): Promise<void> {
-  const db = getDbClient().drizzle;
-  await db
-    .delete(workspaceTerminalTabs)
-    .where(
-      or(
-        like(workspaceTerminalTabs.workspaceKey, 'awb://%'),
-        like(workspaceTerminalTabs.workspaceKey, 'ssh://%'),
-      ),
-    );
 }
 
 export function registerWorkspaceTerminalTabsIpc(): void {

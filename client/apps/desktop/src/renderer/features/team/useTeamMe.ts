@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/contexts/AuthContext';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 
 import { teamApi } from './api';
 import { setPreferredTimezone } from './timezone';
@@ -32,6 +33,11 @@ export interface TeamMe {
 let cache: { key: string; promise: Promise<TeamMe | null> } | null = null;
 const listeners = new Set<(me: TeamMe) => void>();
 
+export function resetTeamMe(): void {
+  cache = null;
+  setPreferredTimezone(undefined);
+}
+
 function remember(me: TeamMe | null): TeamMe | null {
   if (me?.id) setPreferredTimezone(me.timezone);
   return me;
@@ -40,12 +46,17 @@ function remember(me: TeamMe | null): TeamMe | null {
 /** 不在组件里时取一次（同一份缓存）；`key` 是登录账号 id，`fresh` 时重新问服务端（要按最新的 onboarded_at 拿主意时） */
 export function loadTeamMe(key: string, fresh = false): Promise<TeamMe | null> {
   if (fresh || cache?.key !== key) {
+    const owner = getDataOwnerGeneration();
     const promise = teamApi
       .get<TeamMe>('/team/v1/me')
       .catch(() => null)
       .then((me) => {
-        if (!me?.id && cache?.promise === promise) cache = null; // 失败不缓存，下次再取
-        return remember(me?.id ? me : null);
+        if (!isDataOwnerGenerationCurrent(owner)) return null;
+        if (cache?.promise === promise) {
+          if (!me?.id) cache = null;
+          else remember(me);
+        }
+        return me?.id ? me : null;
       });
     cache = { key, promise };
   }
@@ -54,12 +65,16 @@ export function loadTeamMe(key: string, fresh = false): Promise<TeamMe | null> {
 
 /** 改个人资料（只改传的键），成功后所有 useTeamMe 跟着更新 */
 export async function saveTeamMe(patch: Pick<TeamMe, 'profile_description' | 'timezone' | 'solo_team_tools' | 'solo_quota_auto_resume' | 'team_quota_auto_retry'>): Promise<TeamMe> {
-  return publish(await teamApi.patch<TeamMe>('/team/v1/me', patch));
+  const owner = getDataOwnerGeneration();
+  const me = await teamApi.patch<TeamMe>('/team/v1/me', patch);
+  return isDataOwnerGenerationCurrent(owner) ? publish(me) : me;
 }
 
 /** 记下走完 / 跳过了新建团队空间流程（可重入） */
 export async function completeOnboarding(): Promise<TeamMe> {
-  return publish(await teamApi.post<TeamMe>('/team/v1/me/onboarding/complete', {}));
+  const owner = getDataOwnerGeneration();
+  const me = await teamApi.post<TeamMe>('/team/v1/me/onboarding/complete', {});
+  return isDataOwnerGenerationCurrent(owner) ? publish(me) : me;
 }
 
 function publish(me: TeamMe): TeamMe {

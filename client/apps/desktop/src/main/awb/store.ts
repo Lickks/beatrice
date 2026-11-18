@@ -30,15 +30,10 @@ export interface AwbSessionCredentials {
 export interface AwbConnectionState {
   profile: AwbSessionCredentials | null;
   lastControlPlaneUrl: string | null;
+  /** The legacy store's known endpoint, captured before any new account updates the address. */
+  legacyRecoveryControlPlaneUrl: string | null;
   lastOkAt: number | null;
   lastError: string | null;
-  /**
-   * 本地 `workspace_terminal_tabs` 表当前记的是哪个账号的页签，`${controlPlaneUrl}|${operator}`。
-   * 与 profile 无关地跨登出存活（见 clearAwbSessionCredentials）——它答的是"表里的行
-   * 是谁的"，不是"现在登的是谁"。旧文件没有这个字段时读成 null（老用户升级不清任何行，
-   * 由 ipc.ts 的登录流程识别 null 并直接记成当前身份）。
-   */
-  terminalTabsOwner: string | null;
   /** 登录态被 Server 作废时记下原因，下次登录成功清掉。 */
   signedOutReason: AwbSignedOutReason | null;
 }
@@ -46,9 +41,9 @@ export interface AwbConnectionState {
 const EMPTY_STATE: AwbConnectionState = {
   profile: null,
   lastControlPlaneUrl: null,
+  legacyRecoveryControlPlaneUrl: null,
   lastOkAt: null,
   lastError: null,
-  terminalTabsOwner: null,
   signedOutReason: null,
 };
 
@@ -139,14 +134,16 @@ function readRaw(): AwbConnectionState {
   try {
     const raw = JSON.parse(text) as Partial<AwbConnectionState> & Record<string, unknown>;
     const profile = raw.profile ? parseStoredAwbSessionCredentials(raw.profile) : null;
+    const lastControlPlaneUrl = storedControlPlaneUrl(raw, 'lastControlPlaneUrl')
+      ?? tryNormalizeAwbControlPlaneUrl(profile?.controlPlaneUrl);
     return {
       profile,
-      lastControlPlaneUrl:
-        storedControlPlaneUrl(raw, 'lastControlPlaneUrl') ??
-        tryNormalizeAwbControlPlaneUrl(profile?.controlPlaneUrl),
+      lastControlPlaneUrl,
+      legacyRecoveryControlPlaneUrl: 'legacyRecoveryControlPlaneUrl' in raw
+        ? storedControlPlaneUrl(raw, 'legacyRecoveryControlPlaneUrl')
+        : lastControlPlaneUrl,
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
-      terminalTabsOwner: typeof raw.terminalTabsOwner === 'string' ? raw.terminalTabsOwner : null,
       signedOutReason:
         typeof raw.signedOutReason === 'string' && SIGNED_OUT_REASONS.has(raw.signedOutReason)
           ? (raw.signedOutReason as AwbSignedOutReason)
@@ -204,6 +201,14 @@ export function readAwbSessionCredentials(): AwbSessionCredentials | null {
   return readAwbState().profile;
 }
 
+/** Account identity for desktop storage; stays stable across token refresh and node moves. */
+export function awbDataOwnerId(credentials: Pick<AwbSessionCredentials, 'user' | 'controlPlaneUrl'>): string {
+  const endpoint = tryNormalizeAwbControlPlaneUrl(credentials.controlPlaneUrl)
+    ?? resolveAwbControlPlaneUrl(undefined, readAwbState().lastControlPlaneUrl);
+  if (!endpoint) throw new Error('Beatrice Server address required for desktop data ownership');
+  return `awb-${createHash('sha256').update(JSON.stringify([endpoint, credentials.user])).digest('hex')}`;
+}
+
 export function readAwbPublic(): AwbPublicSnapshot {
   const state = readAwbState();
   const p = state.profile;
@@ -224,7 +229,7 @@ export function readAwbPublic(): AwbPublicSnapshot {
 
 export function awbCacheEndpointId(credentials: AwbSessionCredentials): string {
   const fingerprint = createHash('sha256')
-    .update(`${credentials.nodeId.trim()}\n${credentials.operator.trim()}`)
+    .update(JSON.stringify([awbDataOwnerId(credentials), credentials.nodeId, credentials.operator]))
     .digest('hex')
     .slice(0, 24);
   return `awb:${fingerprint}`;
@@ -259,7 +264,7 @@ export function isAwbCredentialsContextCurrent(
 }
 
 /**
- * 身份是否还是同一个(operator + node),而不是"凭据有没有换过一次"。
+ * 身份是否还是同一个(Server + 账号 + 节点),而不是"凭据有没有换过一次"。
  * node token TTL 只有 15 分钟,续期会 bump generation —— 跨越一次续期的长回合
  * 用 `isAwbCredentialsContextCurrent` 判会被当成换了账号。跨 turn 的长任务判
  * 身份用这个;单次 RPC 那种秒级操作继续用 generation 就够。
@@ -269,19 +274,6 @@ export function isAwbCredentialsIdentityCurrent(
 ): boolean {
   const credentials = readAwbSessionCredentials();
   return credentials ? awbCacheEndpointId(credentials) === context.endpointId : false;
-}
-
-/** 本地终端页签当前记在哪个账号名下；旧文件 / 从未登录过时为 null。 */
-export function readAwbTerminalTabsOwner(): string | null {
-  return readAwbState().terminalTabsOwner;
-}
-
-/** 登录流程判完「删不删 workspace_terminal_tabs 的 awb:// / ssh:// 行」之后调用，
- *  把标记更新成当前身份。不是凭证变更，不 bump generation、不广播。 */
-export function setAwbTerminalTabsOwner(owner: string | null): void {
-  const next: AwbConnectionState = { ...readAwbState(), terminalTabsOwner: owner };
-  cache = next;
-  writeStateToDiskNow(next);
 }
 
 export function readAwbCredentialsGeneration(): number {
@@ -379,16 +371,13 @@ function writeState(next: AwbConnectionState, bump = false): void {
 
 export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): AwbPublicSnapshot {
   const controlPlaneUrl = resolveAwbControlPlaneUrl(credentials);
-  // terminalTabsOwner 与凭证无关地跨登入存活——这里只是换了 profile，不是这个
-  // 标记的写点（写点是 ipc.ts 的登录流程,判完删不删行之后）。
-  const terminalTabsOwner = readAwbState().terminalTabsOwner;
   writeState(
     {
       profile: { ...credentials, controlPlaneUrl },
       lastControlPlaneUrl: controlPlaneUrl,
+      legacyRecoveryControlPlaneUrl: readAwbState().legacyRecoveryControlPlaneUrl,
       lastOkAt: null,
       lastError: null,
-      terminalTabsOwner,
       signedOutReason: null,
     },
     true,
@@ -401,14 +390,11 @@ export function clearAwbSessionCredentials(
   signedOutReason: AwbSignedOutReason | null = null,
 ): AwbPublicSnapshot {
   const state = readAwbState();
-  // terminalTabsOwner 同样跨登出存活：它记的是"表里的行是谁的"，登出不动那些行，
-  // 标记也不该被登出抹掉——否则下次登录（哪怕是同账号重登）永远读到 null，
-  // 换号该删的行反而删不掉。
   writeState(
     {
       ...EMPTY_STATE,
       lastControlPlaneUrl: state.lastControlPlaneUrl,
-      terminalTabsOwner: state.terminalTabsOwner,
+      legacyRecoveryControlPlaneUrl: state.legacyRecoveryControlPlaneUrl,
       signedOutReason,
     },
     true,

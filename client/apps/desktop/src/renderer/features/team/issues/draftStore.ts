@@ -34,6 +34,11 @@ export const issueDrafts = {
   delete(spaceId: string) {
     if (map.delete(spaceId)) notify();
   },
+  clearAll() {
+    if (map.size === 0) return;
+    map.clear();
+    notify();
+  },
   subscribe(fn: () => void) {
     listeners.add(fn);
     return () => void listeners.delete(fn);

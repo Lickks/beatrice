@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 
 import { DesktopNotificationSync } from '@/components/notifications/DesktopNotificationSync';
@@ -11,12 +12,12 @@ export function ProtectedRoute() {
   if (!canEnterApp) return <Navigate to="/login" replace />;
   // Owner changes must remount the protected tree so transient New Maker
   // drafts and other route-local state cannot leak across data namespaces.
-  // Team 实时同步、角落通知放在 key 外面：登录期间一直挂着，哪个页面（含隐藏侧栏的应用设置）都不漏事件。
+  // 实时同步和通知跨页面常驻，账号变化时与主界面一起重新挂载。
   return (
-    <>
+    <Fragment key={dataOwnerId ?? 'signed-out'}>
       <TeamRealtimeSync />
       <DesktopNotificationSync />
-      <Outlet key={dataOwnerId ?? 'signed-out'} />
-    </>
+      <Outlet />
+    </Fragment>
   );
 }

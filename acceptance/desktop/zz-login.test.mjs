@@ -1,8 +1,9 @@
-// 登录 / 账号状态：D-01、D-02。
+// 登录 / 账号状态：D-01、D-02、D-2279。
 import assert from 'node:assert/strict';
 import {
-  CP_URL, PASSWORD, USER, acc, accName, admin, after, app, detach, ensureLoggedIn, node, onLoginPage,
-  openProfileSettings, refocusWindow, test,
+  CP_URL, PASSWORD, USER, acc, accName, admin, after, app, deleteSession, detach, ensureLoggedIn, go,
+  newSession, node, onLoginPage, openProfileSettings, refocusWindow, sessionRow, sidebarProject, test,
+  waitProjectInSidebar,
 } from './desktop.mjs';
 
 // node --test 不会自动退出：CDP 的 WebSocket 连接一直开着会把进程挂住，
@@ -61,15 +62,6 @@ test(acc.case('D-01', '服务器地址或密码填错提示登录失败，填对
     await page.getByPlaceholder('账号').fill(username);
     await page.getByPlaceholder('密码').fill(tmpPassword);
     await page.getByTestId('login-awb-submit').click();
-    await page.waitForTimeout(3000);
-    const stuckError = await page.getByTestId('login-error-text').innerText().catch(() => '');
-    assert.equal(
-      /DbClient not ready/i.test(stuckError),
-      false,
-      '产品 bug（与 D-02 同一处）：在一个已经登过别的账号的桌面实例里登录任何全新建的账号，' +
-        `固定收到「${stuckError}」，见 main/authManager.ts accountSwitchTeardown 附近注释。` +
-        '这一步本该验证「填对密码进主界面」，被这个 bug 挡住，判红。',
-    );
     await page.waitForFunction(() => !location.hash.startsWith('#/login'), { timeout: 15_000 });
     assert.equal(await onLoginPage(page), false, '填对密码后应进入主界面');
     await page.getByRole('button', { name: '新建' }).first().waitFor({ state: 'visible', timeout: 10_000 });
@@ -110,16 +102,6 @@ test(acc.case('D-02', '管理员禁用账号后客户端回到登录页或给出
     await page.getByPlaceholder('账号').fill(username);
     await page.getByPlaceholder('密码').fill(tmpPassword);
     await page.getByTestId('login-awb-submit').click();
-    await page.waitForTimeout(3000);
-    const stuckError = await page.getByTestId('login-error-text').innerText().catch(() => '');
-    assert.equal(
-      /DbClient not ready/i.test(stuckError),
-      false,
-      '产品 bug（非本用例目标）：在同一个未重启的桌面实例里从 marcus 登出后登录一个全新建的临时账号，' +
-        `固定收到「${stuckError}」，登录被彻底挡住——main/authManager.ts 里 accountSwitchTeardown 附近的注释` +
-        '也明确写了这个失败模式（新账号会一直卡在 DbClient not ready 直到重启）。这挡住了 D-02 本该验证的' +
-        '「禁用后客户端反应」，本用例到此为止判红。',
-    );
     await page.waitForFunction(() => !location.hash.startsWith('#/login'), { timeout: 15_000 });
     assert.equal(await onLoginPage(page), false, '临时账号应能正常登录');
 
@@ -147,5 +129,116 @@ test(acc.case('D-02', '管理员禁用账号后客户端回到登录页或给出
       await admin('admin_operator_delete', { name: username }).catch(() => {});
     }
     await ensureLoggedIn(page);
+  }
+});
+
+
+test(acc.case('D-2279', '同一窗口 A → B → A 只显示当前账号的会话、项目和团队空间'), async () => {
+  const { page } = await app();
+  const accounts = [];
+  let sessionId;
+  let activeAccount;
+  let space;
+
+  async function createAccount() {
+    const username = accName('tmp').replace(/-/g, '_');
+    const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+    const account = { username, password: String(created.initial_password), project: accName('private-project') };
+    accounts.push(account);
+    const client = await node(account.username, account.password);
+    await client.must('workspace_create', { name: account.project });
+    return { ...account, client };
+  }
+
+  async function leave() {
+    await openProfileSettings(page);
+    await page.getByRole('button', { name: '退出登录' }).first().click();
+    await page.getByTestId('login-panel-awb').waitFor({ timeout: 15_000 });
+    activeAccount = undefined;
+  }
+
+  async function signIn(account) {
+    activeAccount = account.username;
+    await page.getByTestId('login-awb-server-url').fill(CP_URL);
+    await page.getByPlaceholder('账号').fill(account.username);
+    await page.getByPlaceholder('密码').fill(account.password);
+    await page.getByTestId('login-awb-submit').click();
+    await page.getByRole('link', { name: `设置，当前用户：${account.username}` })
+      .first().waitFor({ timeout: 25_000 });
+    await go(page, '#/cc-agent/new');
+  }
+
+  async function requestSpace(method, client, id, body) {
+    const response = await fetch(`${CP_URL}/team/v1/spaces${id ? `/${id}` : ''}`, {
+      method,
+      headers: { Authorization: `Bearer ${client.token}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.ok(response.ok, `${method} 团队空间失败：${response.status}`);
+    return response.status === 204 ? null : (await response.json()).result;
+  }
+
+  async function assertSpaceInSwitcher(name, visible) {
+    await page.getByRole('button', { name: '切换模式', exact: true }).first().click();
+    await page.getByRole('menuitem').first().waitFor();
+    const item = page.getByRole('menuitem', { name: new RegExp(name) });
+    if (visible) await item.waitFor({ state: 'visible' });
+    else assert.equal(await item.count(), 0, '另一个账号的团队空间不应出现在切换器');
+    await page.keyboard.press('Escape');
+  }
+
+  let accountA;
+  try {
+    accountA = await createAccount();
+    const accountB = await createAccount();
+    const name = accName('private-space');
+    space = await requestSpace('POST', accountA.client, null, { name, slug: name });
+
+    await leave();
+    await signIn(accountA);
+    await waitProjectInSidebar(page, accountA.project);
+    sessionId = await newSession(page, accountA.project, 'acc：请只回复 OK');
+    await sessionRow(page, sessionId).waitFor({ state: 'visible' });
+    await assertSpaceInSwitcher(name, true);
+
+    await leave();
+    await signIn(accountB);
+    await waitProjectInSidebar(page, accountB.project);
+    assert.equal(await sidebarProject(page, accountA.project).count(), 0);
+    assert.equal(await sessionRow(page, sessionId).count(), 0);
+    await assertSpaceInSwitcher(name, false);
+
+    await leave();
+    await signIn(accountA);
+    await waitProjectInSidebar(page, accountA.project);
+    await sessionRow(page, sessionId).waitFor({ state: 'visible' });
+    assert.equal(await sidebarProject(page, accountB.project).count(), 0);
+    await assertSpaceInSwitcher(name, true);
+  } finally {
+    const failures = [];
+    const cleanup = async (operation) => {
+      try { await operation(); } catch (error) { failures.push(error); }
+    };
+    if (sessionId) await cleanup(async () => {
+      if (activeAccount !== accountA.username) {
+        if (!(await onLoginPage(page))) await leave();
+        await signIn(accountA);
+      }
+      await go(page, '#/cc-agent/new');
+      await deleteSession(page, sessionId);
+    });
+    if (activeAccount && !(await onLoginPage(page))) await cleanup(leave);
+    if (space) await cleanup(async () => {
+      const client = await node(accountA.username, accountA.password);
+      await requestSpace('DELETE', client, space.id);
+    });
+    for (const { username } of accounts) {
+      await cleanup(() => admin('admin_operator_node_data_cleanup', {
+        name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'],
+      }));
+      await cleanup(() => admin('admin_operator_delete', { name: username }));
+    }
+    await cleanup(() => ensureLoggedIn(page));
+    if (failures.length) throw new AggregateError(failures, '换账号用例收尾失败');
   }
 });

@@ -1,7 +1,7 @@
 export {
   registerAwbIpc,
+  clearAndRevokeAwbSession,
   getAwbHttpClientOrNull,
-  runPendingAwbGhostTerminalTabsCleanup,
   AWB_CHANGED_CHANNEL,
 } from './ipc.js';
 export {

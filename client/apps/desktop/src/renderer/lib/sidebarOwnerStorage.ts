@@ -1,3 +1,5 @@
+import { isAwbDataOwnerId } from '../../shared/awbProfile';
+
 const OWNER_CLAIM_KEY = 'cc-agent.sidebar.identityOwnerClaim.v1';
 const LEGACY_ENVELOPE_SCHEMA_VERSION = 1;
 const PINNED_ORDER_KEY = 'cc-agent.sidebar.pinnedSessionOrder';
@@ -351,8 +353,12 @@ export function writeSidebarOwnerStorage(
   const authority = readOwnerAuthority(ownerId);
   if (!storage || !authority) return false;
   try {
-    const state = readClaimState(storage);
     const scopedKey = sidebarOwnerStorageKey(baseKey, ownerId);
+    if (isAwbDataOwnerId(ownerId)) {
+      storage.setItem(scopedKey, value);
+      return true;
+    }
+    const state = readClaimState(storage);
     const hasScopedValue = storage.getItem(scopedKey) !== null;
     const plan = scopedWritePlan(state, ownerId, authority, hasScopedValue);
     if (plan === 'blocked') return false;

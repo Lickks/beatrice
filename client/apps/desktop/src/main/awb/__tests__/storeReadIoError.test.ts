@@ -120,9 +120,9 @@ describe('readRaw I/O 错误 vs 内容损坏', () => {
           nodeExpiresAt: Date.now() + 900_000,
         },
         lastControlPlaneUrl: null,
+        legacyRecoveryControlPlaneUrl: null,
         lastOkAt: null,
         lastError: null,
-        terminalTabsOwner: null,
       }),
     );
     __testing.resetCache();

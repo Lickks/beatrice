@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
 
-const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
+const STORAGE_KEY = 'beatrice.team.commentDrafts.v1:test';
 const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, { content: string }>;
 
 describe('comment drafts persistence', () => {

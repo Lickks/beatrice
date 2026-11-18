@@ -17,7 +17,11 @@
  * recent_workdirs 表。
  */
 
-import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  isDataOwnerPushCurrent,
+} from '@/contexts/dataOwnerGeneration';
 
 export interface RecentWorkdirEntry {
   /** 绝对路径(写入时已 trim,跟 sessions.workingDir 形态一致)。 */
@@ -62,17 +66,17 @@ export const recentWorkdirsStore = {
   async ensure(): Promise<void> {
     if (cache) return;
     if (!inflight) {
-      inflight = fetchList()
-        .then((data) => {
+      const owner = getDataOwnerGeneration();
+      const request = fetchList().then((data) => {
+        if (inflight === request && isDataOwnerGenerationCurrent(owner)) {
           cache = data;
-          inflight = null;
           notify();
-          return data;
-        })
-        .catch((e) => {
-          inflight = null;
-          throw e;
-        });
+        }
+        return data;
+      }).finally(() => {
+        if (inflight === request) inflight = null;
+      });
+      inflight = request;
     }
     await inflight;
   },
@@ -99,11 +103,12 @@ export const recentWorkdirsStore = {
       ? window.electronAPI?.localDb?.recentWorkdirs
       : undefined);
     if (!api) return;
+    const owner = getDataOwnerGeneration();
     try {
       await api.remove({ path });
     } catch {
       // 删除失败(极少:DB 忙等)→ 重拉恢复,别让 UI 停留在假状态。
-      void this.forceRefresh().catch(() => {});
+      if (isDataOwnerGenerationCurrent(owner)) void this.forceRefresh().catch(() => {});
     }
   },
 

@@ -14,6 +14,7 @@ vi.mock('../controlPlaneUrl', async () => {
 
 import {
   awbCacheEndpointId,
+  awbDataOwnerId,
   clearAwbSessionCredentials,
   onAwbSessionCredentialsChanged,
   readAwbPublic,
@@ -49,6 +50,23 @@ describe('awbCacheEndpointId', () => {
     expect(awbCacheEndpointId({ ...base, operator: 'bob' })).not.toBe(a);
     expect(awbCacheEndpointId({ ...base, nodeId: 'node-b' })).not.toBe(a);
   });
+});
+
+it('keeps one desktop owner across node migration and separates servers and account IDs', () => {
+  const account = { ...base, controlPlaneUrl: 'https://cp.example.test/' };
+  const owner = awbDataOwnerId(account);
+  expect(owner).toMatch(/^awb-[a-f0-9]{64}$/);
+  expect(awbDataOwnerId({ ...account, controlPlaneUrl: 'https://cp.example.test' })).toBe(owner);
+  for (const other of [
+    { ...account, user: 'recreated-account' },
+    { ...account, controlPlaneUrl: 'https://other.example.test' },
+  ]) {
+    expect(awbDataOwnerId(other)).not.toBe(owner);
+    expect(awbCacheEndpointId(other)).not.toBe(awbCacheEndpointId(account));
+  }
+  const moved = { ...account, nodeId: 'node-b', nodeAccessToken: 'fresh-token' };
+  expect(awbDataOwnerId(moved)).toBe(owner);
+  expect(awbCacheEndpointId(moved)).not.toBe(awbCacheEndpointId(account));
 });
 
 describe('AWB session credentials change subscription', () => {

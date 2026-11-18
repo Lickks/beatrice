@@ -21,7 +21,9 @@
  *     workspace 增删)同走这条门。挂载本身永不绕过 TTL。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
+
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 
 import { createLogger } from '@/lib/logger';
 import { sshProjectDisplayName, sshScratchWorkspaceName } from '../../shared/awbProfile';
@@ -51,13 +53,13 @@ export const KNOWN_AWB_PROJECTS_TTL_MS = 60_000;
 let cache: KnownAwbProject[] = [];
 let cacheUpdatedAt = 0;
 let inflight: Promise<void> | null = null;
-const listeners = new Set<(rows: KnownAwbProject[]) => void>();
+const listeners = new Set<() => void>();
 let hookSubscriberCount = 0;
 let awbChangeUnsubscribe: (() => void) | null = null;
 let importProgressUnsubscribe: (() => void) | null = null;
 
 function notify(): void {
-  for (const fn of listeners) fn(cache);
+  for (const fn of listeners) fn();
 }
 
 function unwrap(res: unknown): unknown {
@@ -138,11 +140,12 @@ function rpcOrLast(method: 'workspace_list' | 'ssh_host_list', last: unknown): P
 
 async function fetchOnce(): Promise<void> {
   const gen = ++fetchGeneration;
+  const owner = getDataOwnerGeneration();
   const [workspaces, hosts] = await Promise.all([
     rpcOrLast('workspace_list', lastWorkspaces),
     rpcOrLast('ssh_host_list', lastHosts),
   ]);
-  if (gen !== fetchGeneration) return; // 已经被更晚发起的一轮取代,结果作废。
+  if (gen !== fetchGeneration || !isDataOwnerGenerationCurrent(owner)) return;
   lastWorkspaces = workspaces;
   lastHosts = hosts;
   cache = [
@@ -231,30 +234,38 @@ function unsubscribeFromImportProgress(): void {
   importProgressUnsubscribe = null;
 }
 
-export function useKnownAwbProjects(): KnownAwbProject[] {
-  const [rows, setRows] = useState<KnownAwbProject[]>(cache);
+export function resetKnownAwbProjects(): void {
+  fetchGeneration += 1;
+  cache = [];
+  cacheUpdatedAt = 0;
+  inflight = null;
+  lastWorkspaces = null;
+  lastHosts = null;
+  notify();
+}
 
-  const onChange = useCallback((next: KnownAwbProject[]) => setRows(next), []);
-
-  useEffect(() => {
-    listeners.add(onChange);
-    hookSubscriberCount += 1;
-    if (hookSubscriberCount === 1) {
-      subscribeToAwbWorkspaceChanges();
-      subscribeToImportProgress();
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  hookSubscriberCount += 1;
+  if (hookSubscriberCount === 1) {
+    subscribeToAwbWorkspaceChanges();
+    subscribeToImportProgress();
+  }
+  void ensureFresh();
+  return () => {
+    listeners.delete(listener);
+    hookSubscriberCount -= 1;
+    if (hookSubscriberCount === 0) {
+      unsubscribeFromAwbWorkspaceChanges();
+      unsubscribeFromImportProgress();
     }
-    void ensureFresh();
-    return () => {
-      listeners.delete(onChange);
-      hookSubscriberCount -= 1;
-      if (hookSubscriberCount === 0) {
-        unsubscribeFromAwbWorkspaceChanges();
-        unsubscribeFromImportProgress();
-      }
-    };
-  }, [onChange]);
+  };
+}
 
-  return rows;
+const getSnapshot = (): KnownAwbProject[] => cache;
+
+export function useKnownAwbProjects(): KnownAwbProject[] {
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 export { parseSshProjectWorkingDir } from '../../shared/awbProfile';

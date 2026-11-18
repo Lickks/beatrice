@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const seen = vi.hoisted(() => ({ base: '' }));
-vi.mock('../../awb/controlPlane.js', () => ({ getAwbControlPlaneUrl: () => seen.base, refreshAwbSession: vi.fn() }));
+vi.mock('../../awb/controlPlane.js', () => ({ captureAwbAccount: () => () => ({}), getAwbControlPlaneUrl: () => seen.base, refreshAwbSession: vi.fn() }));
 vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({ nodeAccessToken: 't' }),
   resolveAwbControlPlaneUrl: () => seen.base,

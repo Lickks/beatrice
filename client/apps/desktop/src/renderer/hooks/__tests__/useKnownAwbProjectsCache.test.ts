@@ -202,6 +202,39 @@ describe('useKnownAwbProjects fetch discipline', () => {
     hook.unmount();
   });
 
+  it('expires AWB and SSH snapshots on account switch even when the new account is offline', async () => {
+    let finishOld!: (value: unknown) => void;
+    const oldReply = new Promise((resolve) => { finishOld = resolve; });
+    installAwbBridge(vi.fn(async (method) => method === 'workspace_list'
+      ? { workspaces: [{ name: 'account-a' }] }
+      : { hosts: [{ id: 'remote', projects: [{ name: 'account-a-ssh', dir: '/private' }] }] }));
+    const { getDataOwnerGeneration, setDataOwnerGeneration } = await import('@/contexts/dataOwnerGeneration');
+    const { refreshKnownAwbProjects, resetKnownAwbProjects, useKnownAwbProjects } = await import('../useKnownAwbProjects');
+    setDataOwnerGeneration('account-a', 1);
+    const hook = renderHook(useKnownAwbProjects);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(hook.result.current.map((project) => project.name)).toEqual(['account-a', 'account-a-ssh']);
+
+    setRpc(() => oldReply);
+    const oldRefresh = refreshKnownAwbProjects();
+    hook.unmount();
+    act(() => {
+      setDataOwnerGeneration('account-b', 3);
+      resetKnownAwbProjects();
+    });
+    expect(getDataOwnerGeneration().dataOwnerId).toBe('account-b');
+    setRpc(async () => { throw new Error('connect ECONNREFUSED'); });
+    const newHook = renderHook(useKnownAwbProjects);
+    expect(newHook.result.current).toEqual([]);
+    await act(async () => {
+      finishOld({ workspaces: [{ name: 'late-account-a' }] });
+      await oldRefresh;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(newHook.result.current).toEqual([]);
+    newHook.unmount();
+  });
+
   it('awb:changed 广播让挂载中的实例丢缓存重拉并更新', async () => {
     const { changedListeners } = installAwbBridge(okRpc());
     const { useKnownAwbProjects } = await import('../useKnownAwbProjects');

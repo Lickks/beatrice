@@ -1,5 +1,9 @@
 /** Shared, credential-free AWB session types. Credentials remain in desktop main. */
 
+export function isAwbDataOwnerId(ownerId: string): boolean {
+  return /^awb-[a-f0-9]{64}$/.test(ownerId);
+}
+
 export const AWB_REMOTE_HOST_ID = 'awb';
 export const AWB_DEFAULT_WORKDIR = 'awb://default';
 

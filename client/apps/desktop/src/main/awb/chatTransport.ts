@@ -13,6 +13,7 @@ import {
   isAwbRemoteHostId,
   parseAwbWorkdir,
 } from '../../shared/awbProfile.js';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
 import type { WorkflowProgress } from '../../shared/workflow-progress.js';
 import type { TaskOutputTail } from '../../shared/task-output.js';
@@ -127,6 +128,7 @@ export async function readAwbSessionIdBinding(
 async function persistDesktopAwbBinding(
   desktopSessionId: string,
   awbSessionId: string,
+  assertOwnerCurrent: () => void,
 ): Promise<void> {
   const encoded = encodeAwbSdkSessionId(awbSessionId);
   try {
@@ -136,10 +138,13 @@ async function persistDesktopAwbBinding(
     const { broadcastSessionPatched } = await import('../localDb/ipc/sessions.js');
     // 只记绑定,不推 updatedAt:打开会话、回收后重连每次都会走到这里,
     // 推了侧栏「最近聊天时间」就会跳到「刚刚」。
-    await getDbClient()
+    assertOwnerCurrent();
+    const db = getDbClient();
+    await db
       .drizzle.update(sessions)
       .set({ sdkSessionId: encoded, awbSessionId })
       .where(eq(sessions.id, desktopSessionId));
+    assertOwnerCurrent();
     broadcastSessionPatched(desktopSessionId, { sdkSessionId: encoded });
   } catch (err) {
     log.warn('persist desktop AWB binding failed', {
@@ -271,11 +276,20 @@ export async function ensureAwbServerSession(
   // 不做 workspace_list 探测：Server session_create 对不存在的工作区返回
   // 404 且不会自动创建（createIfMissing:false 语义由 Server 侧保证），
   // 探测是纯 RPC 开销（每次 send 都会走到这里）。
+  const scope = activeOwnerScopeKey();
+  const assertOwnerCurrent = () => {
+    if (activeOwnerScopeKey() !== scope || isAppSessionBoundaryPending()) {
+      throw new AwbHttpError('Beatrice 账号已切换，请重试', 'account_changed');
+    }
+  };
+  assertOwnerCurrent();
   const c = client();
 
   const remember = async (awbSessionId: string, source: string): Promise<string> => {
+    assertOwnerCurrent();
     sessionMap.set(desktopSessionId, { awbSessionId, workspace });
-    await persistDesktopAwbBinding(desktopSessionId, awbSessionId);
+    await persistDesktopAwbBinding(desktopSessionId, awbSessionId, assertOwnerCurrent);
+    assertOwnerCurrent();
     log.info('mapped desktop session → AWB', {
       desktopSessionId,
       awbSessionId,
@@ -309,6 +323,7 @@ export async function ensureAwbServerSession(
       });
       return null;
     }
+    assertOwnerCurrent();
     const name = String(sess.workspace_name || '').trim();
     if (name && name !== workspace) {
       log.warn('AWB session workspace mismatch; creating new binding', {
@@ -363,15 +378,18 @@ export async function ensureAwbServerSession(
       const reused = await tryReuse(cached.awbSessionId, 'memory');
       if (reused) return reused;
     }
+    assertOwnerCurrent();
     sessionMap.delete(desktopSessionId);
   }
 
   const binding = await readDesktopAwbBinding(desktopSessionId);
+  assertOwnerCurrent();
   if (binding.awbSessionId) {
     const reused = await tryReuse(binding.awbSessionId, 'db');
     if (reused) return reused;
   }
 
+  assertOwnerCurrent();
   const sess = await c.rpc<{ id: string }>('session_create', {
     workspace,
     title: desktopSessionId.slice(0, 48),

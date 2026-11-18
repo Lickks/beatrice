@@ -12,7 +12,9 @@ import { useTranslation } from 'react-i18next';
 
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { clearWorkersCache } from '@/features/cc-agent/hooks/useWorkers';
-import { commentDrafts } from '@/features/team/comments/drafts';
+import { commentDrafts, setCommentDraftOwner } from '@/features/team/comments/drafts';
+import { issueDrafts } from '@/features/team/issues/draftStore';
+import { resetTeamMe } from '@/features/team/useTeamMe';
 import { teamQueryClient } from '@/features/team/query/client';
 import { setSelectedMachineOwner } from '@/features/device-link/selectedMachineStore';
 import { createLogger } from '@/lib/logger';
@@ -50,6 +52,9 @@ import { setComposerDraftOwner } from '@/lib/composerDraftStore';
 import { setPendingHandoffOwner } from '@/state/pendingFirstMessage';
 import { invalidateProvidersSnapshot } from '@/lib/providersSnapshotStore';
 import { preloadLocalCatalogSnapshot } from '@/lib/localCatalogSnapshot';
+import { resetKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
+import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
+import { remoteSshHostsStore } from '@/lib/remoteSshHostsStore';
 import { getDataOwnerGeneration, setDataOwnerGeneration } from './dataOwnerGeneration';
 
 /**
@@ -117,12 +122,19 @@ function publishDataOwnerGeneration(
   }
   setDataOwnerGeneration(dataOwnerId, ownerGeneration);
   setSelectedMachineOwner(dataOwnerId);
-  if (previousOwnerId !== dataOwnerId) invalidateProvidersSnapshot();
+  if (ownerChanged) {
+    resetKnownAwbProjects();
+    recentWorkdirsStore.reset();
+    remoteSshHostsStore.reset();
+    invalidateProvidersSnapshot();
+  }
 }
 
-/** 换账号 / 登出：Team 的查询缓存属于上一个账号，全部丢掉（Team 的服务端数据只缓存在这一处） */
+/** Discard Team data and drafts when the committed account changes. */
 function clearTeamCaches() {
   teamQueryClient.clear();
+  resetTeamMe();
+  issueDrafts.clearAll();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -292,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionsStore.reset();
         clearWorkersCache();
         clearTeamCaches();
+        setCommentDraftOwner(state.dataOwnerId);
       }
       // Any renderer may receive the rollback projection before the initiating
       // IPC promise rejects. Reconcile without consuming the operation marker;
@@ -442,7 +455,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionsStore.reset();
         clearWorkersCache();
         clearTeamCaches();
-        commentDrafts.clearAll();
+        setCommentDraftOwner(null);
         setUser(null);
         setMode('signed-out');
         setDataOwnerId(null);
@@ -479,10 +492,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await runDataOwnerBoundary(() => authServiceRef.current!.logout());
+    if (getDataOwnerGeneration().dataOwnerId) return;
     sessionsStore.reset();
     clearWorkersCache();
     clearTeamCaches();
-    commentDrafts.clearAll();
   }, [runDataOwnerBoundary]);
 
   const enterLocalMode = useCallback(async () => {

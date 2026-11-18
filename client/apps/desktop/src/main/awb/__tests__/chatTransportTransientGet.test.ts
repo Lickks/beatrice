@@ -7,8 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpc = vi.hoisted(() => vi.fn());
 const dbUpdateSet = vi.hoisted(() => vi.fn());
+const ownerScope = vi.hoisted(() => ({ value: 'account-a' }));
 const dbSelectRows = vi.hoisted(() => ({ current: [] as Array<Record<string, unknown>> }));
 
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => ownerScope.value,
+  isAppSessionBoundaryPending: () => false,
+}));
 vi.mock('../controlPlane.js', () => ({ createAwbNodeClient: () => ({ rpc }) }));
 vi.mock('../store.js', () => ({ readAwbSessionCredentials: () => ({ token: 't', baseUrl: 'http://node' }) }));
 vi.mock('../../logger.js', () => ({
@@ -39,6 +44,7 @@ function boundRow(): Array<Record<string, unknown>> {
 
 describe('ensureAwbServerSession 复用已绑定会话', () => {
   beforeEach(() => {
+    ownerScope.value = 'account-a';
     rpc.mockReset();
     dbUpdateSet.mockReset();
     dbSelectRows.current = boundRow();
@@ -64,5 +70,16 @@ describe('ensureAwbServerSession 复用已绑定会话', () => {
     });
     await expect(ensureAwbServerSession('desk-missing', 'awb://demo', 'claude-code')).resolves.toBe('sess_new');
     expect(rpc.mock.calls.map((c) => c[0])).toContain('session_create');
+  });
+
+  it('rejects a delayed server binding before it writes to the incoming account DB', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const operation = ensureAwbServerSession('shared-legacy-id', 'awb://demo', 'claude');
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith('session_get', { session_id: 'sess_old' }));
+    ownerScope.value = 'account-b';
+    finish({ id: 'sess_old', engine: 'claude', workspace_name: 'demo' });
+    await expect(operation).rejects.toMatchObject({ code: 'account_changed' });
+    expect(dbUpdateSet).not.toHaveBeenCalled();
   });
 });

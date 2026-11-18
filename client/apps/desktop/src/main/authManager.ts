@@ -107,7 +107,7 @@ import { createCredentialStoreHealth } from './authCredentialStoreHealth';
 import { getAwbProductMode } from '../shared/awbProductMode.js';
 import { readAwbLocalProfile, syncAwbProfile } from './awb/profile.js';
 import type { AwbSessionCredentials } from './awb/store.js';
-import { readAwbSessionCredentials } from './awb/store.js';
+import { awbDataOwnerId, readAwbSessionCredentials } from './awb/store.js';
 
 const log = createLogger('authManager');
 
@@ -1468,6 +1468,7 @@ function clearAuth(
      * namespace during teardown.
      */
     deferSessionCommit?: boolean;
+    nextDataOwnerId?: string;
   } = {},
 ): void {
   const notify = opts.notify ?? true;
@@ -1518,7 +1519,7 @@ function clearAuth(
   // clearAuth 必须保持同步(大量调用方依赖立即 notify),但 promise rejection 仍要吞掉并记日志。
   clearPerAccountIntegrationsInBackground();
   if (!opts.deferSessionCommit) {
-    commitActiveAppSession(opts.nextMode ?? 'signed-out');
+    commitActiveAppSession(opts.nextMode ?? 'signed-out', opts.nextDataOwnerId);
   }
   if (notify) {
     notifyRenderer();
@@ -1698,16 +1699,24 @@ export function hasNoPersistedAuthCredentials(): boolean {
   );
 }
 
-/** Enter the account-free local session after the host has torn down old runtime state. */
+/** Commit the local session after the previous runtime has been torn down. */
 export function enterLocalMode(): AuthState {
   browserAuthorizationSlot.cancelActive();
   // Local mode has a different data owner. Drop process-local generic OAuth
   // tokens before switching the committed owner so cloud credentials cannot
   // be reused by the account-free session.
   getProviderSecretStore().invalidateCaches();
-  clearAuth({ notify: false, nextMode: 'local' });
-  // 产品模式：AWB session credentials 存在时用管理端 operator 身份填充（登录页登录 / 冷启动恢复共用）。
-  tryRestoreAwbOperatorIdentity();
+  if (getAwbProductMode().enabled) {
+    const credentials = readAwbSessionCredentials();
+    if (!credentials) throw new Error('请先登录 Beatrice Server');
+    const ownerId = awbDataOwnerId(credentials);
+    const user = buildAwbOperatorUser(credentials);
+    clearAuth({ notify: false, nextMode: 'local', nextDataOwnerId: ownerId });
+    currentUser = user;
+    syncAwbOperatorProfile(ownerId);
+  } else {
+    clearAuth({ notify: false, nextMode: 'local' });
+  }
   notifyRenderer();
   notifyAuthListeners();
   return snapshotAuthState();
@@ -1719,7 +1728,7 @@ export function enterLocalMode(): AuthState {
  */
 function buildAwbOperatorUser(profile: AwbSessionCredentials): CurrentUser {
   const op = profile.operator;
-  const local = readAwbLocalProfile(profile.user);
+  const local = readAwbLocalProfile(profile);
   const name = local?.displayName || profile.displayName || op;
   return {
     id: `awb:${op}`,
@@ -1739,59 +1748,22 @@ function buildAwbOperatorUser(profile: AwbSessionCredentials): CurrentUser {
   };
 }
 
-function tryRestoreAwbOperatorIdentity(): void {
-  if (!getAwbProductMode().enabled) return;
-  try {
-    const profile = readAwbSessionCredentials();
-    if (!profile) return;
-    currentUser = buildAwbOperatorUser(profile);
-    syncAwbOperatorProfile(currentUser.id);
-  } catch (err) {
-    log.warn('AWB operator identity restore failed', err);
-  }
-}
-
-/** 进入 / 恢复 AWB 身份后和 Server 对一次个人资料，本机资料变了就重建身份并广播。 */
-function syncAwbOperatorProfile(id: string): void {
+function syncAwbOperatorProfile(ownerId: string): void {
+  const scope = getActiveAppSession().generation;
   void syncAwbProfile().then((changed) => {
-    const profile = readAwbSessionCredentials();
-    if (!changed || !profile || currentUser?.id !== id) return;
-    currentUser = buildAwbOperatorUser(profile);
-    notifyRenderer();
-    notifyAuthListeners();
-  });
+    if (changed && getActiveAppSession().generation === scope && getCurrentDataOwnerId() === ownerId) {
+      refreshAwbOperatorProfile();
+    }
+  }).catch((error) => log.warn('AWB operator profile sync failed', error));
 }
 
-/** 个人资料保存后（awb/profile.ts 已写好本机那份）刷新 AWB 身份并广播。 */
+/** Refresh the profile for the committed Beatrice Server account. */
 export function refreshAwbOperatorProfile(): void {
   const profile = readAwbSessionCredentials();
-  if (!profile || !currentUser?.id.startsWith('awb:')) return;
+  if (!profile || !currentUser?.id.startsWith('awb:') || awbDataOwnerId(profile) !== getCurrentDataOwnerId()) return;
   currentUser = buildAwbOperatorUser(profile);
   notifyRenderer();
   notifyAuthListeners();
-}
-
-/** 登出 AWB：清掉合成身份（保持本地会话，回到未登录卡片）。 */
-export function clearAwbOperatorIdentity(): void {
-  if (!currentUser || !currentUser.id.startsWith('awb:')) return;
-  currentUser = null;
-  notifyRenderer();
-  notifyAuthListeners();
-}
-
-/**
- * 产品模式：冷启动 / 会话已就绪路径的身份恢复。
- * local 会话已持久化在 app-session.json 时，冷启动不会走 enterLocalMode
- * （见 awb/productBootstrap），AWB operator 身份因此丢失 —— renderer 收
- * 到 user:null，侧栏显示未登录、设置页退出按钮被 LogoutSection 隐藏。
- * 这里补一次恢复并广播，让 renderer 拿到 awb: operator 身份。
- * 幂等：profile 不存在 / 产品模式关闭时为无操作。
- */
-export function restoreAwbOperatorIdentity(): AuthState {
-  tryRestoreAwbOperatorIdentity();
-  notifyRenderer();
-  notifyAuthListeners();
-  return snapshotAuthState();
 }
 
 /** Leave local mode without deleting its owner-scoped data. */
@@ -2096,6 +2068,12 @@ export async function initialize(options: AuthInitializeOptions = {}): Promise<A
   // restoring the outgoing owner's credentials and turns from disk.
   if (isAppSessionBoundaryPending()) {
     return snapshotLoggedOutAuthState(true);
+  }
+  if (getAwbProductMode().enabled) {
+    if (getActiveAppSession().mode === 'local' || !readAwbSessionCredentials()) {
+      return snapshotAuthState();
+    }
+    return enterLocalMode();
   }
   // Local mode is a committed account-free session. It must win before any
   // persisted cloud refresh token is inspected or any auth network call runs.

@@ -14,10 +14,11 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
+import { dataOwnerStorageKey } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
 import { TeamHttpError, teamRequest } from '../team/teamHttp.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
-import { readAwbSessionCredentials } from './store.js';
+import { awbDataOwnerId, readAwbSessionCredentials, type AwbSessionCredentials } from './store.js';
 
 const log = createLogger('awb/profile');
 
@@ -41,14 +42,15 @@ interface ServerProfile {
   avatar_missing: boolean;
 }
 
-function filePath(): string {
-  return path.join(app.getPath('userData'), FILE_NAME);
+function filePath(credentials: AwbSessionCredentials): string {
+  return path.join(app.getPath('userData'), 'owners', dataOwnerStorageKey(awbDataOwnerId(credentials)), FILE_NAME);
 }
 
 /** 本机资料；不是这个账号的、文件坏了都当没有。 */
-export function readAwbLocalProfile(user: string): AwbLocalProfile | null {
+export function readAwbLocalProfile(credentials: AwbSessionCredentials): AwbLocalProfile | null {
+  const user = credentials.user;
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath(), 'utf8')) as Partial<AwbLocalProfile>;
+    const raw = JSON.parse(fs.readFileSync(filePath(credentials), 'utf8')) as Partial<AwbLocalProfile>;
     if (raw.user !== user || typeof raw.displayName !== 'string' || typeof raw.avatar !== 'string')
       return null;
     return {
@@ -62,8 +64,8 @@ export function readAwbLocalProfile(user: string): AwbLocalProfile | null {
   }
 }
 
-function writeLocal(profile: AwbLocalProfile): void {
-  atomicWriteFileSync(filePath(), `${JSON.stringify(profile)}\n`);
+function writeLocal(credentials: AwbSessionCredentials, profile: AwbLocalProfile): void {
+  atomicWriteFileSync(filePath(credentials), `${JSON.stringify(profile)}\n`);
 }
 
 function fromServer(user: string, server: ServerProfile): AwbLocalProfile {
@@ -107,7 +109,7 @@ export async function saveAwbProfile(changes: {
 }): Promise<{ synced: boolean }> {
   const creds = readAwbSessionCredentials();
   if (!creds) throw new TeamHttpError('not signed in', 'not_configured', 401);
-  const before = readAwbLocalProfile(creds.user) ?? {
+  const before = readAwbLocalProfile(creds) ?? {
     user: creds.user,
     displayName: creds.displayName,
     avatar: '',
@@ -125,14 +127,14 @@ export async function saveAwbProfile(changes: {
     : {};
   if (changes.displayName !== undefined) body.display_name = next.displayName;
   if (changes.avatar !== undefined) body.avatar = next.avatar;
-  writeLocal(next);
+  writeLocal(creds, next);
   try {
     const server = await teamRequest<ServerProfile>('PATCH', PROFILE_PATH, body);
-    writeLocal(await settle(creds.user, server, before));
+    writeLocal(creds, await settle(creds.user, server, before));
     return { synced: true };
   } catch (error) {
     if (rejectedByServer(error)) {
-      writeLocal(before);
+      writeLocal(creds, before);
       throw error;
     }
     log.warn('profile saved locally; server sync deferred', {
@@ -146,7 +148,12 @@ export async function saveAwbProfile(changes: {
 export async function syncAwbProfile(): Promise<boolean> {
   const creds = readAwbSessionCredentials();
   if (!creds) return false;
-  const local = readAwbLocalProfile(creds.user);
+  const local = readAwbLocalProfile(creds);
+  const owner = awbDataOwnerId(creds);
+  const isCurrent = () => {
+    const current = readAwbSessionCredentials();
+    return !!current && awbDataOwnerId(current) === owner;
+  };
   try {
     const server = local?.pending
       ? await teamRequest<ServerProfile>('PATCH', PROFILE_PATH, {
@@ -155,11 +162,11 @@ export async function syncAwbProfile(): Promise<boolean> {
         })
       : await teamRequest<ServerProfile>('GET', PROFILE_PATH);
     // 请求期间换了账号：不写
-    if (readAwbSessionCredentials()?.user !== creds.user) return false;
+    if (!isCurrent()) return false;
     const next = await settle(creds.user, server, local);
-    if (readAwbSessionCredentials()?.user !== creds.user) return false;
-    if (same(readAwbLocalProfile(creds.user), next)) return false;
-    writeLocal(next);
+    if (!isCurrent()) return false;
+    if (same(readAwbLocalProfile(creds), next)) return false;
+    writeLocal(creds, next);
     return true;
   } catch (error) {
     log.warn('profile sync skipped', {

@@ -13,7 +13,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { gunzip } from 'node:zlib';
 
-import { getAwbControlPlaneUrl, refreshAwbSession } from '../awb/controlPlane.js';
+import { captureAwbAccount, getAwbControlPlaneUrl, refreshAwbSession } from '../awb/controlPlane.js';
 import { readAwbSessionCredentials, resolveAwbControlPlaneUrl } from '../awb/store.js';
 
 export class TeamHttpError extends Error {
@@ -120,13 +120,20 @@ function parseEnvelope<T>(res: RawResponse): T {
 }
 
 async function withRefresh<T>(send: (endpoint: TeamEndpoint) => Promise<T>): Promise<T> {
+  const endpoint = currentTeamEndpoint();
+  const readCurrent = captureAwbAccount();
+  let result: T;
   try {
-    return await send(currentTeamEndpoint());
+    result = await send(endpoint);
   } catch (error) {
     if (!(error instanceof TeamHttpError) || error.status !== 401 || error.code === 'not_configured') throw error;
+    readCurrent();
     await refreshAwbSession();
-    return send(currentTeamEndpoint());
+    readCurrent();
+    result = await send(currentTeamEndpoint());
   }
+  readCurrent();
+  return result;
 }
 
 export function assertTeamPath(path: unknown): string {

@@ -1,6 +1,6 @@
 /**
  * 评论和对话输入框草稿（照 Multica comment-draft-store / chat-input）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage（每次改动同步写；打字的防抖在编辑器层，见 CommentEditor），
- * 按「团队空间 + 任务 + 回复目标 / 正在编辑的评论」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
+ * 按「账号 + 团队空间 + 任务 + 回复目标 / 正在编辑的评论」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
  *   const draft = useCommentDraft(key);
@@ -34,6 +34,7 @@ export const draftKeys = {
 };
 
 const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
+let ownerId: string | null = null;
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const EMPTY: CommentDraft = { content: '', annotations: [], attachments: [], updatedAt: 0 };
 
@@ -43,8 +44,9 @@ const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments'
   !d.content.trim() && !d.annotations.length && !d.attachments.length;
 
 function load(): Record<string, CommentDraft> {
+  if (!ownerId) return {};
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as Record<string, Partial<CommentDraft>>;
+    const raw = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:${ownerId}`) || '{}') as Record<string, Partial<CommentDraft>>;
     const cutoff = Date.now() - TTL_MS;
     const out: Record<string, CommentDraft> = {};
     for (const [k, v] of Object.entries(raw)) {
@@ -65,11 +67,23 @@ const listeners = new Set<() => void>();
 const all = () => (drafts ??= load());
 /** 每清空（发出 / 丢弃）一次加一：清空前开始的上传传完后不再落进新草稿（照 Multica upload-coordinator 的代次校验） */
 const generations = new Map<string, number>();
+let lastGeneration = 0;
+let baseGeneration = 0;
+
+export function setCommentDraftOwner(nextOwnerId: string | null): void {
+  if (nextOwnerId === ownerId) return;
+  if (ownerId) commentDrafts.clearAll();
+  ownerId = nextOwnerId;
+  drafts = null;
+  baseGeneration = ++lastGeneration;
+  generations.clear();
+  listeners.forEach((listener) => listener());
+}
 
 function save(map: Record<string, CommentDraft>) {
   drafts = map;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+    if (ownerId) localStorage.setItem(`${STORAGE_KEY}:${ownerId}`, JSON.stringify(drafts));
   } catch {
     // 存不下就只留在内存
   }
@@ -111,7 +125,7 @@ export const commentDrafts = {
     write(key, { ...cur, annotations: cur.annotations.filter((a) => a.id !== id) });
   },
   /** 这份草稿当前的代次；上传开始时记下，传完交给 addAttachments */
-  generation: (key: string): number => generations.get(key) ?? 0,
+  generation: (key: string): number => generations.get(key) ?? baseGeneration,
   /** 传好的附件进草稿；草稿在上传期间被清空过（代次变了）就丢掉 */
   addAttachments(key: string, blobs: UploadedBlob[], generation: number) {
     if (!blobs.length || generation !== this.generation(key)) return;
@@ -128,11 +142,13 @@ export const commentDrafts = {
     write(key, { ...cur, attachments: cur.attachments.filter((a) => a.id !== id) });
   },
   clear(key: string) {
-    generations.set(key, this.generation(key) + 1);
+    generations.set(key, ++lastGeneration);
     if (all()[key]) write(key, { content: '', annotations: [], attachments: [] });
   },
   /** 退出登录（照 Multica clearClientSessionData） */
   clearAll() {
+    baseGeneration = ++lastGeneration;
+    generations.clear();
     save({});
   },
   /** 团队空间删了 / 我不在里面了（照 Multica clearWorkspaceStorage） */
@@ -168,5 +184,6 @@ export function editAnnotationAtSource(key: string, id: string): boolean {
 
 /** 测试用：丢掉内存缓存，下次从 localStorage 重读（模拟「关窗口再打开」） */
 export function resetCommentDraftsForTest() {
+  ownerId = 'test';
   drafts = null;
 }

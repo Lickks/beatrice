@@ -1,8 +1,10 @@
+import { activeOwnerScopeKey } from '../appSessionState.js';
 import type { AwbSignedOutReason } from '../../shared/awbProfile.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { scopedEmployeeTicket } from './nodeScope.js';
 import { bakedInAwbControlPlaneUrl, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import {
+  awbDataOwnerId,
   readAwbSessionCredentials,
   readAwbState,
   resolveAwbControlPlaneUrl,
@@ -99,7 +101,7 @@ export async function loginAwb(
   return controlRequest('/auth/login', null, { username: operator, password }, controlPlaneUrl);
 }
 
-let refreshFlight: Promise<AwbSessionCredentials> | null = null;
+let refreshFlight: { token: string; promise: Promise<AwbSessionCredentials> } | null = null;
 
 /** 控制面换票 401 的码 → 给用户看的原因；`auth_invalid` 等其余码都是票过期。 */
 export function signedOutReasonForCode(code: string | undefined): AwbSignedOutReason {
@@ -108,29 +110,47 @@ export function signedOutReasonForCode(code: string | undefined): AwbSignedOutRe
   return 'expired';
 }
 
-export function refreshAwbSession(): Promise<AwbSessionCredentials> {
-  if (refreshFlight) return refreshFlight;
-  refreshFlight = (async () => {
+export function captureAwbAccount(): () => AwbSessionCredentials {
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) throw new AwbHttpError('AWB session not configured', 'not_configured');
+  const owner = awbDataOwnerId(credentials);
+  const scope = activeOwnerScopeKey();
+  return () => {
     const current = readAwbSessionCredentials();
-    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
-    const controlPlaneUrl = resolveAwbControlPlaneUrl(current);
+    if (!current || activeOwnerScopeKey() !== scope || awbDataOwnerId(current) !== owner) {
+      throw new AwbHttpError('Beatrice 账号已切换，请重试', 'account_changed');
+    }
+    return current;
+  };
+}
+
+export async function refreshAwbSession(): Promise<AwbSessionCredentials> {
+  const readCurrent = captureAwbAccount();
+  const current = readCurrent();
+  if (refreshFlight?.token === current.nodeAccessToken) return refreshFlight.promise;
+  const controlPlaneUrl = resolveAwbControlPlaneUrl(current);
+  const promise = (async () => {
     let refreshed: AwbSessionCredentials;
     try {
       refreshed = await controlRequest('/auth/node-token', current.nodeAccessToken, {}, controlPlaneUrl);
     } catch (error) {
-      // 控制面对换票回 401 = 这枚票被确定性作废，重试救不回来；网络错误、5xx 不算。
       if (error instanceof AwbHttpError && error.status === 401) {
+        readCurrent();
         const { expireAwbSession } = await import('./ipc.js');
         await expireAwbSession(signedOutReasonForCode(error.code), current.nodeAccessToken);
       }
       throw error;
     }
+    if (readCurrent().nodeAccessToken !== current.nodeAccessToken || refreshed.user !== current.user) {
+      throw new AwbHttpError('Beatrice 账号已切换，请重试', 'account_changed');
+    }
     saveAwbSessionCredentials(refreshed);
     return refreshed;
   })().finally(() => {
-    refreshFlight = null;
+    if (refreshFlight?.promise === promise) refreshFlight = null;
   });
-  return refreshFlight;
+  refreshFlight = { token: current.nodeAccessToken, promise };
+  return promise;
 }
 
 /** 通知控制面作废 `credentials` 这枚票；调用方可能已先清了本地凭证，所以票由调用方传入。 */
@@ -143,6 +163,7 @@ export async function logoutAwbSession(credentials: AwbSessionCredentials): Prom
     method: 'POST',
     authenticated: true,
     body: {},
+    timeoutMs: 5_000,
   });
 }
 
@@ -165,11 +186,7 @@ export async function getPersonalUsageTaskRanking(startDate: unknown, endDate: u
 
 async function requestPersonalUsage(path: string, body: Record<string, unknown>): Promise<unknown> {
   if (scopedEmployeeTicket()) throw new AwbHttpError('个人历史仅供登录用户本人查询', 'forbidden', 403);
-  const client = new AwbHttpClient(() => {
-    const current = readAwbSessionCredentials();
-    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
-    return { baseUrl: resolveAwbControlPlaneUrl(current), accessToken: current.nodeAccessToken };
-  }, refreshAwbSession);
+  const client = createAccountClient((current) => resolveAwbControlPlaneUrl(current));
   const response = await client.requestJson<{ result: unknown }>(path, {
     method: 'POST', authenticated: true, body, timeoutMs: 120_000,
   });
@@ -180,11 +197,7 @@ async function requestPersonalUsage(path: string, body: Record<string, unknown>)
 /** 组长报表只使用登录用户票，员工工位票不得借用组长身份。 */
 export async function getNodeUsage(params: Record<string, unknown>): Promise<unknown> {
   if (scopedEmployeeTicket()) throw new AwbHttpError('节点用量仅供登录组长查询', 'forbidden', 403);
-  const client = new AwbHttpClient(() => {
-    const current = readAwbSessionCredentials();
-    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
-    return { baseUrl: resolveAwbControlPlaneUrl(current), accessToken: current.nodeAccessToken };
-  }, refreshAwbSession);
+  const client = createAccountClient((current) => resolveAwbControlPlaneUrl(current));
   const access = params.view === 'access';
   const response = await client.requestJson<{ result: unknown }>(access ? '/me/node-usage/access' : '/me/node-usage', {
     method: access ? 'GET' : 'POST', authenticated: true,
@@ -197,13 +210,18 @@ export function createAwbNodeClient(): AwbHttpClient {
   // 员工工位作用域里（ADR-0028）连员工归属节点、带那张工位票
   const scoped = scopedEmployeeTicket();
   if (scoped) return new AwbHttpClient(() => scoped.ticket().endpoint, () => scoped.ticket().refresh());
-  const credentials = readAwbSessionCredentials();
-  if (!credentials) throw new AwbHttpError('AWB session not configured', 'not_configured');
+  return createAccountClient((current) => current.nodeUrl);
+}
+
+function createAccountClient(baseUrl: (current: AwbSessionCredentials) => string): AwbHttpClient {
+  const readCurrent = captureAwbAccount();
   return new AwbHttpClient(() => {
-    const current = readAwbSessionCredentials();
-    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
-    return { baseUrl: current.nodeUrl, accessToken: current.nodeAccessToken };
-  }, refreshAwbSession);
+    const current = readCurrent();
+    return { baseUrl: baseUrl(current), accessToken: current.nodeAccessToken };
+  }, () => {
+    readCurrent();
+    return refreshAwbSession();
+  });
 }
 
 export const __testing = {

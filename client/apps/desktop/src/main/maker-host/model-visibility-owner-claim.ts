@@ -14,6 +14,7 @@ import { hasExclusiveSharedLegacyUserDataAccess } from '../ownerNamespaceMigrati
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { readBoundedFileNoFollowSync } from '../utils/readBoundedFile.js';
 import { MAKER_INVOKE } from '../maker-ipc/channels.js';
+import { isAwbDataOwnerId } from '../../shared/awbProfile.js';
 import type { ModelVisibilityLegacyOwnerClaim } from '../../shared/modelVisibility.js';
 
 const MARKER_FILE = 'model-visibility-renderer-legacy-owner.v1.json';
@@ -70,6 +71,16 @@ export function claimLegacyModelVisibilityOwner(): ModelVisibilityLegacyOwnerCla
     return {
       ...stamp,
       canWriteOwnerScoped: false,
+      claimed: false,
+      claimedByOtherOwner: false,
+      canInitialize: false,
+    };
+  }
+
+  if (isAwbDataOwnerId(stamp.dataOwnerId)) {
+    return {
+      ...stamp,
+      canWriteOwnerScoped: true,
       claimed: false,
       claimedByOtherOwner: false,
       canInitialize: false,

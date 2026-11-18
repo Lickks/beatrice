@@ -106,7 +106,6 @@ export function UserProfileCard() {
 
   const handleAwbLogout = async () => {
     try {
-      await window.electronAPI?.awb?.logout();
       await exitLocalMode();
       toast.success(t('settings.awb.loggedOut', { defaultValue: '已登出 Beatrice Server' }));
     } catch (e) {

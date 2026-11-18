@@ -419,7 +419,7 @@ import {
   startAutoConnectHostsBackground,
 } from './remote-ssh';
 // AWB (Beatrice Server) — Token+HTTP remote; product path, not SSH.
-import { registerAwbIpc, runPendingAwbGhostTerminalTabsCleanup } from './awb';
+import { clearAndRevokeAwbSession, registerAwbIpc } from './awb';
 import { registerTeamIpc } from './team/ipc';
 import {
   registerHookControlIpc,
@@ -1077,7 +1077,7 @@ function isChatEmbeddingAvailable(): boolean {
  * `isAuthenticated` 的含义是"当前有一个已签入、有归属的账号"，两条路都算：
  *   - cloud 会话（上游 Cindy 云账号）
  *   - AWB 产品模式下的 local 会话 —— AWB 登录只合成 `awb:<operator>` 身份，不建 cloud
- *     会话，而 local 会话又只在持有 AWB session 凭据时才进入（见 awb/productBootstrap），
+ *     会话，而 local 会话又只在持有 AWB session 凭据时才进入（见 authManager），
  *     所以"产品模式 + local"等价于"operator 已签入"
  * 上游本地模式（未开产品模式）没有账号归属，保持关闭。
  */
@@ -1788,8 +1788,49 @@ registerAccessibilitySupportIpc();
 registerLoginItemIpc();
 // AWB connection-pack IPC (import/test/clear) does not need Maker / agent binaries.
 // Register early so Settings can import profiles before splash finishes provisioning.
-// registerMakerIpcsAfterSplash() still calls registerAwbIpc() again — it is idempotent.
-registerAwbIpc();
+let awbLogout: ReturnType<typeof logoutAwbLocalSession> | null = null;
+
+async function logoutAwbLocalSession() {
+  const releaseBoundary = beginAppSessionBoundary();
+  try {
+    const result = await clearAndRevokeAwbSession();
+    if (getActiveAppSession().mode === 'local') {
+      await teardownAuthAccountBoundary('exit-local-mode');
+      localDbCloseDb();
+      authManager.exitLocalMode();
+    }
+    return result;
+  } finally {
+    releaseBoundary();
+  }
+}
+
+function signOutAwbAccount() {
+  awbLogout ??= logoutAwbLocalSession().finally(() => { awbLogout = null; });
+  return awbLogout;
+}
+
+// registerMakerIpcsAfterSplash() also calls registerAwbIpc; only the first call registers it.
+registerAwbIpc(
+  () => isAwbProductModeEnabled() ? signOutAwbAccount() : clearAndRevokeAwbSession(),
+  enterMainLocalSession,
+);
+
+async function enterMainLocalSession(): Promise<authManager.AuthState> {
+  if (getActiveAppSession().mode === 'local') return authManager.getAuthState();
+  await authManager.waitForSessionInvalidation();
+  if (getActiveAppSession().mode === 'local') return authManager.getAuthState();
+  if (isAppSessionBoundaryPending()) {
+    throwIpcError('PRECONDITION_FAILED', '账号正在切换，请稍后重试');
+  }
+  const releaseBoundary = beginAppSessionBoundary();
+  try {
+    await teardownAuthAccountBoundary('enter-local-mode');
+    return authManager.enterLocalMode();
+  } finally {
+    releaseBoundary();
+  }
+}
 registerTeamIpc();
 
 // ── 资源用量面板 IPC ─────────────────────────────────────────────────
@@ -4470,6 +4511,10 @@ const registerIpcHandlers = () => {
   });
 
   ipcMain.handle('auth:logout', async () => {
+    if (isAwbProductModeEnabled()) {
+      await signOutAwbAccount();
+      return;
+    }
     const releaseBoundary = beginAppSessionBoundary();
     try {
       await teardownAuthAccountBoundary('logout');
@@ -4479,54 +4524,20 @@ const registerIpcHandlers = () => {
     }
   });
 
-  ipcMain.handle('auth:enter-local', async () => {
-    if (getActiveAppSession().mode === 'local') {
-      return authManager.getAuthState();
-    }
-    await authManager.waitForSessionInvalidation();
-    const releaseBoundary = beginAppSessionBoundary();
-    try {
-      await teardownAuthAccountBoundary('enter-local-mode');
-      return authManager.enterLocalMode();
-    } finally {
-      releaseBoundary();
-    }
-  });
+  ipcMain.handle('auth:enter-local', enterMainLocalSession);
 
   // 账号被停用 / 在别处退出时，停在主界面不动也要尽快发现（见 sessionLiveness）。
   void import('./awb/sessionLiveness.js').then(({ startAwbSessionLiveness }) =>
     startAwbSessionLiveness(),
   );
 
-  // AWB product mode (C1): if still signed-out after auth handlers are up,
-  // enter local mode so cloud login is not a hard gate for Workbench.
-  void import('./awb/productBootstrap.js')
-    .then(({ maybeEnterAwbLocalMode }) =>
-      maybeEnterAwbLocalMode(
-        async () => {
-          if (getActiveAppSession().mode === 'local') return authManager.getAuthState();
-          await authManager.waitForSessionInvalidation();
-          const releaseBoundary = beginAppSessionBoundary();
-          try {
-            await teardownAuthAccountBoundary('enter-local-mode');
-            return authManager.enterLocalMode();
-          } finally {
-            releaseBoundary();
-          }
-        },
-        // local 会话已持久化时的身份恢复（不进 enterLocalMode 的分支）
-        () => authManager.restoreAwbOperatorIdentity(),
-      ),
-    )
-    .catch((err) => {
-      createLogger('awb/product-bootstrap').warn('failed to schedule local bootstrap', {
-        err: String(err),
-      });
-    });
-
   ipcMain.handle('auth:exit-local', async () => {
     if (getActiveAppSession().mode !== 'local') {
       throwIpcError('PRECONDITION_FAILED', 'Local mode is not active.');
+    }
+    if (isAwbProductModeEnabled()) {
+      await signOutAwbAccount();
+      return authManager.getAuthState();
     }
     const releaseBoundary = beginAppSessionBoundary();
     try {
@@ -7182,18 +7193,10 @@ app.on('ready', async () => {
         });
         return;
       }
-      // AWB「退出登录→登录新账号」这条主路径会落在 auth:exit-local 已经拆掉本地
-      // DbClient、auth:enter-local 还没重建完的窗口里,把幽灵终端页签清理延后到了
-      // 这里(见 awb/ipc.ts runPendingAwbGhostTerminalTabsCleanup)。DbClient 刚确认
-      // 就绪,先补跑一次;没有待处理目标时是零开销的直接返回。放在 unchanged/worker/
-      // inproc-fallback 三个分支之前统一处理一次,这三个分支都要经过这里。失败只记
-      // 日志、不阻断后续 scheduler / embedding 等启动钩子——只是清理,不是就绪的前提。
-      try {
-        await runPendingAwbGhostTerminalTabsCleanup();
-      } catch (err) {
-        dbClientLog.warn('[DbClient] pending AWB ghost terminal tab cleanup failed (non-fatal):', {
-          error: err instanceof Error ? err.message : String(err),
-        });
+      if (isAwbProductModeEnabled()) {
+        void import('./awb/legacyConversationRecovery.js')
+          .then(({ startAwbLegacyConversationRecovery }) => startAwbLegacyConversationRecovery(userId))
+          .catch((error) => dbClientLog.warn('failed to start legacy conversation recovery', error));
       }
       if (dbClientTakeover.mode === 'unchanged') {
         // 副窗口会再次走 localDb.ensureReady；同 owner 的 lifecycle client 已由首个

@@ -79,9 +79,9 @@ describe('comment drafts', () => {
     expect(commentDrafts.get(key).content).toBe('hello');
     expect(commentDrafts.get(key).annotations).toHaveLength(MAX_REPLY_ANNOTATIONS);
 
-    const stale = JSON.parse(localStorage.getItem('beatrice.team.commentDrafts.v1')!);
+    const stale = JSON.parse(localStorage.getItem('beatrice.team.commentDrafts.v1:test')!);
     stale[key].updatedAt = Date.now() - 31 * 24 * 3600 * 1000;
-    localStorage.setItem('beatrice.team.commentDrafts.v1', JSON.stringify(stale));
+    localStorage.setItem('beatrice.team.commentDrafts.v1:test', JSON.stringify(stale));
     resetCommentDraftsForTest();
     expect(commentDrafts.get(key).content).toBe('');
     commentDrafts.clear(fresh);

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import type { AgentKind } from '@cindy/maker-core';
 
 import type { AwbPublicSnapshot, AwbSignedOutReason } from '../../shared/awbProfile.js';
-import { getActiveAppSession } from '../appSessionState.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
@@ -21,10 +22,8 @@ import {
   readAwbSessionCredentials,
   readAwbPublic,
   readAwbState,
-  readAwbTerminalTabsOwner,
   resolveAwbControlPlaneUrl,
   saveAwbSessionCredentials,
-  setAwbTerminalTabsOwner,
 } from './store.js';
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
 import { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } from './modelCatalogSnapshot.js';
@@ -41,8 +40,6 @@ import {
 } from './fsBridge.js';
 import { disposeRemoteTerminalSessions } from '../maker-ipc/terminal-handlers.js';
 import { dropEmployeeTickets } from './nodeScope.js';
-import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
-import { isDbClientNotReadyError } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
 import { onAwbReachabilityChange } from './reachability.js';
 import { cancelQuotaAutoResume } from './quotaAutoResume.js';
@@ -52,58 +49,13 @@ const log = createLogger('awb/ipc');
 export const AWB_CHANGED_CHANNEL = 'awb:changed';
 
 let registered = false;
+let loginPending = false;
 
-/**
- * 幽灵终端页签清理延后到本地 DbClient 就绪之后再补跑的目标身份
- * (`${controlPlaneUrl}|${operator}`)。只有一个槛位：更晚的一次登录会直接覆盖
- * 它——反正 deleteRemoteWorkspaceTerminalTabs() 是不分账号的一次性删表,谁的
- * 登录把它清干净都一样,没必要按账号排队。
- */
-let pendingGhostTerminalTabsCleanupOwner: string | null = null;
-
-function currentAwbOwnerKey(): string | null {
-  const credentials = readAwbSessionCredentials();
-  if (!credentials) return null;
-  return `${resolveAwbControlPlaneUrl(credentials, readAwbState().lastControlPlaneUrl)}|${credentials.operator}`;
-}
-
-/**
- * 删掉上一个身份留下的 awb:// / ssh:// 终端页签行,成功后把归属标记写成
- * `targetOwner`。本地 DbClient 尚未就绪(「退出登录→登录新账号」这条主路径:
- * auth:exit-local 已经 teardown、auth:enter-local 还没重建完)时不重试等、
- * 也不吞掉——记下目标,交给 `runPendingAwbGhostTerminalTabsCleanup` 在 DbClient
- * 就绪后补跑;owner 标记这里不写,身份仍算"未清理",不会漏删。除此以外的真实
- * 失败原样往上抛,不静默吞掉。
- */
-async function cleanupGhostTerminalTabsOrDefer(targetOwner: string): Promise<void> {
-  try {
-    await deleteRemoteWorkspaceTerminalTabs();
-  } catch (err) {
-    if (!isDbClientNotReadyError(err)) throw err;
-    pendingGhostTerminalTabsCleanupOwner = targetOwner;
-    log.warn(
-      'ghost terminal tab cleanup deferred: local DbClient not ready yet, retrying once it comes up',
-      { error: err instanceof Error ? err.message : String(err) },
-    );
-    return;
+function assertAwbLoginAllowed(): void {
+  if (isAwbProductModeEnabled()
+    && (getActiveAppSession().mode !== 'signed-out' || isAppSessionBoundaryPending())) {
+    throwIpcError('PRECONDITION_FAILED', '请先退出当前账号');
   }
-  setAwbTerminalTabsOwner(targetOwner);
-}
-
-/**
- * 挂在本地 DbClient 就绪钩子(registerLocalDbIpc 的 onReady)上,每次 DbClient
- * 变为就绪都会调一次。没有待处理目标时是零开销的直接返回。
- *
- * 就绪之后先核对「当前 AWB 身份」是否还是当初调度这次清理时的目标——等待期间
- * 用户可能又登出/登了别的账号,那次目标已经过期,交给（已经覆盖了这个槛位的）
- * 更新的那次登录自己的调度去处理,这里不删、不写标记。
- */
-export async function runPendingAwbGhostTerminalTabsCleanup(): Promise<void> {
-  const target = pendingGhostTerminalTabsCleanupOwner;
-  if (!target) return;
-  pendingGhostTerminalTabsCleanupOwner = null;
-  if (currentAwbOwnerKey() !== target) return;
-  await cleanupGhostTerminalTabsOrDefer(target);
 }
 
 function broadcast(snap: AwbPublicSnapshot): void {
@@ -171,7 +123,27 @@ export function broadcastAwbWorkspaceChanged(): void {
   broadcast(readAwbPublic());
 }
 
-export function registerAwbIpc(): void {
+export async function clearAndRevokeAwbSession() {
+  const credentials = readAwbSessionCredentials();
+  const snapshot = await clearLocalAwbSession(null);
+  let revoked = false;
+  if (credentials) {
+    try {
+      await logoutAwbSession(credentials);
+      revoked = true;
+    } catch {
+      // 服务端不可达或票已被吊销时，本地仍然可以退出。
+    }
+  }
+  const { setTeamUnreadCount } = await import('../appBadgeService.js');
+  setTeamUnreadCount(0);
+  return { revoked, snapshot };
+}
+
+export function registerAwbIpc(
+  logout = clearAndRevokeAwbSession,
+  enterAccount?: () => Promise<unknown>,
+): void {
   if (registered) return;
   registered = true;
 
@@ -189,6 +161,7 @@ export function registerAwbIpc(): void {
     'awb:login',
     async (event, operatorRaw: unknown, passwordRaw: unknown, serverUrlRaw: unknown) => {
       assertTrustedAppRendererEvent(event);
+      assertAwbLoginAllowed();
       const operator = typeof operatorRaw === 'string' ? operatorRaw.trim() : '';
       const password = typeof passwordRaw === 'string' ? passwordRaw : '';
       if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
@@ -201,6 +174,9 @@ export function registerAwbIpc(): void {
           e instanceof InvalidAwbControlPlaneUrlError ? e.message : '服务器地址无效';
         throwIpcError('INVALID_PARAMS', message);
       }
+      if (loginPending) throwIpcError('PRECONDITION_FAILED', '登录正在进行中');
+      loginPending = true;
+      const scope = getActiveAppSession().generation;
       try {
         const previous = readAwbSessionCredentials();
         const previousUrl = previous
@@ -216,10 +192,14 @@ export function registerAwbIpc(): void {
         const credentials = await loginAwb(operator, password, controlPlaneUrl);
         const { clearAwbSessionMap } = await import('./chatTransport.js');
         const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
+        assertAwbLoginAllowed();
+        if (getActiveAppSession().generation !== scope) {
+          throwIpcError('PRECONDITION_FAILED', 'Beatrice 账号已切换，请重试');
+        }
         // 身份（controlPlaneUrl + operator）真的换了才关远端终端 —— 掉线后用新密码
         // 重登同一账号不该打断正在跑的 shell。旧凭证为空（首次登录 / 登出后干净登录）
         // 时 previous 就是 null，不用管：要关的终端登出那一步已经关过了。
-        if (previous && (previousUrl !== controlPlaneUrl || previous.operator !== credentials.operator)) {
+        if (previous && (previousUrl !== controlPlaneUrl || previous.user !== credentials.user || previous.operator !== credentials.operator)) {
           disposeRemoteTerminalSessions();
           // 员工工位票是上一个账号的管理权限签出来的
           dropEmployeeTickets();
@@ -229,18 +209,9 @@ export function registerAwbIpc(): void {
         resetAwbModelCatalogSnapshot();
         awbWebSocketWatchRegistry.stopAll();
         await clearAwbSessionMap();
-        // 本地终端页签表按 workspaceKey 分桶,不认 operator —— 登录后账号变了就把
-        // 上一个账号留下的 awb:// / ssh:// 页签行清掉,否则新账号打开同名工作区会
-        // 看到"幽灵页签"。标记为 null(老用户升级,字段刚上线)只记身份不删行,
-        // 不需要经过 cleanupGhostTerminalTabsOrDefer(没有行要删,不碰 DbClient)。
-        const terminalTabsOwner = `${controlPlaneUrl}|${credentials.operator}`;
-        const priorTerminalTabsOwner = readAwbTerminalTabsOwner();
-        if (priorTerminalTabsOwner === null) {
-          setAwbTerminalTabsOwner(terminalTabsOwner);
-        } else if (priorTerminalTabsOwner !== terminalTabsOwner) {
-          await cleanupGhostTerminalTabsOrDefer(terminalTabsOwner);
-        }
+        assertAwbLoginAllowed();
         const snap = saveAwbSessionCredentials(credentials);
+        if (isAwbProductModeEnabled()) await enterAccount?.();
         broadcast(snap);
         return snap;
       } catch (e) {
@@ -251,32 +222,15 @@ export function registerAwbIpc(): void {
           throwIpcError('LOGIN_FAILED', `${e.message}${e.code ? ` (${e.code})` : ''}`);
         }
         throwIpcError('LOGIN_FAILED', e instanceof Error ? e.message : String(e));
+      } finally {
+        loginPending = false;
       }
     },
   );
 
   ipcMain.handle('awb:logout', async (event) => {
     assertTrustedAppRendererEvent(event);
-    const credentials = readAwbSessionCredentials();
-    // 先清本地再通知服务端：服务端登出会立刻作废这枚票，期间在途请求换票失败时
-    // 本地已经没有这枚票，不会被 expireAwbSession 当成「在别处退出」弹窗。
-    const snap = await clearLocalAwbSession(null);
-    let revoked = false;
-    if (credentials) {
-      try {
-        await logoutAwbSession(credentials);
-        revoked = true;
-      } catch {
-        // 服务端不可达 / token 已吊销：本地照常清理，不阻塞登出。
-      }
-    }
-    // 产品身份（账号卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
-    const { clearAwbOperatorIdentity } = await import('../authManager.js');
-    clearAwbOperatorIdentity();
-    // 上一个账号的 Team 收件箱未读不留在角标上（登录后外壳会重新同步）
-    const { setTeamUnreadCount } = await import('../appBadgeService.js');
-    setTeamUnreadCount(0);
-    return { revoked, snapshot: snap };
+    return logout();
   });
 
   ipcMain.handle('awb:test-connection', async (event) => {
@@ -315,6 +269,7 @@ export function registerAwbIpc(): void {
     if (!credentials) throwIpcError('INVALID_PARAMS', 'AWB session not configured');
     const params =
       paramsRaw && typeof paramsRaw === 'object' ? (paramsRaw as Record<string, unknown>) : {};
+    const scope = getActiveAppSession().generation;
     const method = methodRaw.trim();
     const allowedMethods = new Set([
       'agent_capabilities',
@@ -355,6 +310,9 @@ export function registerAwbIpc(): void {
           ? await getPersonalUsageTaskRanking(params.start_date, params.end_date)
         : method === 'node_usage' ? await getNodeUsage(params)
         : await client.rpc(method, params);
+      if (scope !== getActiveAppSession().generation || !readAwbSessionCredentials()) {
+        throw new AwbHttpError('Beatrice 账号已切换，请重试', 'account_changed');
+      }
       markAwbOk();
       if (method === 'workspace_create') broadcast(readAwbPublic());
       // 渲染进程开机就会拉一次目录 —— 顺手记下来,让 main 侧的 createOpts 对账
@@ -384,7 +342,7 @@ export function registerAwbIpc(): void {
       return { result };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      markAwbError(msg);
+      if (scope === getActiveAppSession().generation && readAwbSessionCredentials()) markAwbError(msg);
       if (e instanceof AwbHttpError) {
         throwIpcError('INTERNAL', `${e.message} [${e.code}]`);
       }

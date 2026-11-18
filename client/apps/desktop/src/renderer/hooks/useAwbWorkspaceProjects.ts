@@ -10,6 +10,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  type DataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { createLogger } from '@/lib/logger';
 import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../shared/awbProductMode';
@@ -105,11 +110,9 @@ export function isAwbForeignUserWorkspace(input: {
  * 只能干等(典型是首条 `/learn` 这类桌面斜杠命令的派发闸)。列表按账号,同一时刻所有
  * 实例看到的本该是同一份,所以新实例直接用它起步,后台照常重拉覆盖。
  *
- * 换账号时由 `awb:changed` 清空(login / logout 都会广播)。清空与广播之间有一个极短
- * 窗口,恰在此时挂载的实例会读到上一个账号的列表;后果是一次本该拦下的派发被放行,
- * 随后在 Server 侧失败 —— 权衡见这段注释,不要在这里堆账号分桶。
+ * 快照仅在同一个账号会话内复用。
  */
-let cachedWorkspaceNames: string[] | null = null;
+let cachedWorkspaceNames: { owner: DataOwnerGeneration; names: string[] } | null = null;
 
 /**
  * 刷新时机全部由事件驱动:导入本地文件夹(进度事件)、删除工作区与 learn 工作区
@@ -127,7 +130,9 @@ export function useAwbWorkspaceProjects(enabled = true): {
   const productMode = awbRequireRemoteWorkspace();
   const active = enabled && productMode;
 
-  const seeded = active ? cachedWorkspaceNames : null;
+  const seeded = active && cachedWorkspaceNames && isDataOwnerGenerationCurrent(cachedWorkspaceNames.owner)
+    ? cachedWorkspaceNames.names
+    : null;
   const [names, setNames] = useState<string[]>(() => seeded ?? []);
   const [status, setStatus] = useState<AwbWorkspaceProjectsStatus>(() =>
     seeded ? 'ready' : 'idle',
@@ -147,7 +152,10 @@ export function useAwbWorkspaceProjects(enabled = true): {
     }
 
     const requestId = ++requestIdRef.current;
+    const owner = getDataOwnerGeneration();
     let cancelled = false;
+    const isCurrent = () => !cancelled && requestId === requestIdRef.current
+      && isDataOwnerGenerationCurrent(owner);
     // Soft loading: keep previous rows visible while refreshing.
     setStatus((prev) => (prev === 'ready' && hasRowsRef.current ? prev : 'loading'));
     setError(null);
@@ -159,9 +167,9 @@ export function useAwbWorkspaceProjects(enabled = true): {
           throw new Error('AWB bridge unavailable');
         }
         const snap = await api.get();
+        if (!isCurrent()) return;
         if (!snap?.configured) {
-          if (cancelled || requestId !== requestIdRef.current) return;
-          cachedWorkspaceNames = [];
+          cachedWorkspaceNames = { owner, names: [] };
           setNames([]);
           hasRowsRef.current = false;
           setStatus('ready');
@@ -173,9 +181,9 @@ export function useAwbWorkspaceProjects(enabled = true): {
           // 拉不到就当没有 SSH 项目:scratch 工作区多露一行,好过整个下拉打不开。
           api.rpc('ssh_host_list', {}).catch(() => null),
         ]);
-        if (cancelled || requestId !== requestIdRef.current) return;
+        if (!isCurrent()) return;
         const next = parseAwbWorkspaceListResult(res, sshScratchWorkspaceNames(hosts));
-        cachedWorkspaceNames = next;
+        cachedWorkspaceNames = { owner, names: next };
         setNames(next);
         hasRowsRef.current = next.length > 0;
         setStatus('ready');
@@ -183,7 +191,7 @@ export function useAwbWorkspaceProjects(enabled = true): {
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         log.warn('workspace_list failed', { err: msg });
-        if (cancelled || requestId !== requestIdRef.current) return;
+        if (!isCurrent()) return;
         setNames([]);
         hasRowsRef.current = false;
         setStatus('error');

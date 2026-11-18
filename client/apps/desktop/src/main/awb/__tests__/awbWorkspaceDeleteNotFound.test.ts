@@ -90,10 +90,8 @@ vi.mock('../store.js', () => ({
   readAwbSessionCredentials: () => ({ operator: 'alice', controlPlaneUrl: 'http://cp.example' }),
   readAwbPublic: vi.fn(() => ({ configured: true })),
   readAwbState: () => ({ lastControlPlaneUrl: null }),
-  readAwbTerminalTabsOwner: () => null,
   resolveAwbControlPlaneUrl: () => 'http://cp.example',
   saveAwbSessionCredentials: vi.fn(),
-  setAwbTerminalTabsOwner: vi.fn(),
 }));
 
 vi.mock('../importLocalFolder.js', () => ({ importLocalFolderAsWorkspace: vi.fn() }));

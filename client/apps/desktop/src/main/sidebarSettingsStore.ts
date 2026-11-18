@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isAwbDataOwnerId } from '../shared/awbProfile.js';
 import { isDataOwnerPushStamp, type DataOwnerPushStamp } from '../shared/dataOwnerPush.js';
 import { isIpcError } from '../shared/ipc-errors.js';
 import { normalizeProjectKey, projectKeyComparisonKey } from '../shared/projectKeys.js';
@@ -569,7 +570,7 @@ function currentPinnedOrderIsAuthoritative(): boolean {
  */
 function claimLegacyRendererSidebarOwner(): SidebarLegacyRendererOwnerClaim {
   const stamp = getActiveDataOwnerPushStamp();
-  if (!stamp.dataOwnerId || isAppSessionBoundaryPending()) {
+  if (!stamp.dataOwnerId || isAppSessionBoundaryPending() || isAwbDataOwnerId(stamp.dataOwnerId)) {
     return { ...stamp, claimed: false, canInitialize: false, pinnedLegacyConsumed: false };
   }
 

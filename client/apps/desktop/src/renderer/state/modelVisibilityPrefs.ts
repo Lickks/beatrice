@@ -29,6 +29,7 @@
  * 实时重算(设置页与聊天页可能同时挂载:设置里改完、返回聊天,ModelSelector 不重挂也能刷新)。
  */
 
+import { isAwbDataOwnerId } from '../../shared/awbProfile';
 import { useSyncExternalStore } from 'react';
 
 import { isModelVisible } from '@cindy/model-providers';
@@ -119,8 +120,8 @@ function migrateLegacyVisibility(ownerId: string, ownerGeneration: number): Migr
     ) {
       return BLOCKED_MIGRATION;
     }
-    if (claim.claimedByOtherOwner === true) {
-      // 旧快照永久属于另一账号；写入本 owner 的完成标记，后续无需依赖全局 marker 继续读写。
+    if (isAwbDataOwnerId(ownerId) || claim.claimedByOtherOwner === true) {
+      // Beatrice 账号从独立设置开始；上游的旧快照有其它归属时也只写本账号。
       window.localStorage.setItem(migrationCompleteKey, '1');
       return {
         readyForWrites: window.localStorage.getItem(migrationCompleteKey) === '1',

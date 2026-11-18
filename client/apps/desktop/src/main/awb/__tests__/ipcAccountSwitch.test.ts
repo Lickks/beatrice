@@ -1,18 +1,4 @@
-/**
- * `awb:login` / `awb:logout` 的换号清场行为。
- *
- * 这两个 handler 直接内联在 registerAwbIpc 里,没有拆成独立可测函数 —— 走
- * ipcMain.handle 捕获模式(同 right-sidebar-window/__tests__/ipc.test.ts),
- * 把 ipc.ts 依赖的每个模块都换成受控 stub,只对本次新增的三处收口断言:
- *   1. 登出总是关远端终端 + 作废模型目录快照;
- *   2. 登录只在身份(controlPlaneUrl + operator)真的变了才关远端终端,
- *      旧凭证为空(首次登录)不关 —— 登出那一步已经关过;
- *   3. 本地终端页签归属标记:null 不删、不同身份删 awb/ssh 行、相同身份不动。
- *
- * vi.mock 工厂会被整体 hoist 到文件最顶端,工厂体内不能引用后面才声明的
- * 顶层变量(会撞 TDZ)——所有受控状态与 spy 必须先经 vi.hoisted() 声明。
- */
-
+// AWB 登录、登出、过期以及换号时的在途请求边界。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const H = vi.hoisted(() => {
@@ -29,15 +15,17 @@ const H = vi.hoisted(() => {
     credentialsChanged: null as (() => void) | null,
     snapshots: [] as unknown[],
     storedPrevious: null as {
+      user?: string;
       operator: string;
       controlPlaneUrl?: string;
       nodeAccessToken?: string;
       nodeId?: string;
     } | null,
+    generation: 1,
+    boundaryPending: false,
     sessionMode: 'local' as 'local' | 'signed-out',
     invalidateSession: vi.fn<(reason: string) => Promise<void>>(async () => {}),
     storedLastControlPlaneUrl: null as string | null,
-    storedTerminalTabsOwner: null as string | null,
     loginAwb: vi.fn(),
     personalUsage: vi.fn(),
     nodeUsage: vi.fn(),
@@ -46,15 +34,12 @@ const H = vi.hoisted(() => {
     bumpAwbCredentialsGeneration: vi.fn(),
     saveAwbSessionCredentials: vi.fn(),
     clearAwbSessionCredentials: vi.fn(),
-    setAwbTerminalTabsOwner: vi.fn(),
     recordAwbModelCatalog: vi.fn(),
     resetAwbModelCatalogSnapshot: vi.fn(),
     clearAwbScanResultCache: vi.fn(),
     disposeRemoteTerminalSessions: vi.fn(),
-    deleteRemoteWorkspaceTerminalTabs: vi.fn(async () => {}),
     clearAwbSessionMap: vi.fn(async () => {}),
     awbWatchStopAll: vi.fn(),
-    clearAwbOperatorIdentity: vi.fn(),
   };
 });
 
@@ -112,7 +97,6 @@ vi.mock('../store.js', () => ({
   readAwbSessionCredentials: () => H.storedPrevious,
   readAwbPublic: () => ({ configured: !!H.storedPrevious, operator: H.storedPrevious?.operator ?? null, nodeId: H.storedPrevious?.nodeId ?? null }),
   readAwbState: () => ({ lastControlPlaneUrl: H.storedLastControlPlaneUrl }),
-  readAwbTerminalTabsOwner: () => H.storedTerminalTabsOwner,
   resolveAwbControlPlaneUrl: (
     credentials: { controlPlaneUrl?: string } | null | undefined,
     last: string | null,
@@ -123,10 +107,6 @@ vi.mock('../store.js', () => ({
     // 的逻辑,在测试里看到的是登录之后真实生效的身份,不是登录之前那个 stale 值。
     H.storedPrevious = { operator: c.operator, controlPlaneUrl: c.controlPlaneUrl };
     return { configured: true, operator: c.operator, controlPlaneUrl: c.controlPlaneUrl ?? '' };
-  },
-  setAwbTerminalTabsOwner: (owner: string | null) => {
-    H.storedTerminalTabsOwner = owner;
-    H.setAwbTerminalTabsOwner(owner);
   },
 }));
 
@@ -159,10 +139,6 @@ vi.mock('../../maker-ipc/terminal-handlers.js', () => ({
   disposeRemoteTerminalSessions: () => H.disposeRemoteTerminalSessions(),
 }));
 
-vi.mock('../../localDb/ipc/workspaceTerminalTabs.js', () => ({
-  deleteRemoteWorkspaceTerminalTabs: () => H.deleteRemoteWorkspaceTerminalTabs(),
-}));
-
 vi.mock('../chatTransport.js', () => ({ clearAwbSessionMap: () => H.clearAwbSessionMap() }));
 
 vi.mock('../../file-browser/awb-watch.js', () => ({
@@ -170,19 +146,18 @@ vi.mock('../../file-browser/awb-watch.js', () => ({
 }));
 
 vi.mock('../../authManager.js', () => ({
-  clearAwbOperatorIdentity: () => H.clearAwbOperatorIdentity(),
   invalidateSession: (reason: string) => H.invalidateSession(reason),
 }));
 
 vi.mock('../../appSessionState.js', () => ({
-  getActiveAppSession: () => ({ mode: H.sessionMode }),
+  getActiveAppSession: () => ({ mode: H.sessionMode, generation: H.generation }),
+  isAppSessionBoundaryPending: () => H.boundaryPending,
 }));
 
 import { ipcMain } from 'electron';
 import {
   expireAwbSession,
   registerAwbIpc,
-  runPendingAwbGhostTerminalTabsCleanup,
 } from '../ipc.js';
 
 function getHandler(channel: string) {
@@ -203,8 +178,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   H.storedPrevious = null;
   H.storedLastControlPlaneUrl = null;
-  H.storedTerminalTabsOwner = null;
   H.sessionMode = 'local';
+  H.generation = 1;
+  H.boundaryPending = false;
   H.snapshots.length = 0;
 });
 
@@ -281,6 +257,7 @@ describe('awb:logout', () => {
 });
 
 describe('awb:login 换身份 vs 同身份', () => {
+  beforeEach(() => { H.sessionMode = 'signed-out'; });
   it('旧账号存在且身份(operator)变了 → 关远端终端', async () => {
     H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
     H.loginAwb.mockResolvedValue({
@@ -306,7 +283,7 @@ describe('awb:login 换身份 vs 同身份', () => {
   });
 
   it('掉线用新密码重登同一账号同一地址 → 不关远端终端', async () => {
-    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
+    H.storedPrevious = { user: NEW_CREDENTIALS_BASE.user, operator: 'alice', controlPlaneUrl: 'http://cp.example' };
     H.loginAwb.mockResolvedValue({
       ...NEW_CREDENTIALS_BASE,
       operator: 'alice',
@@ -342,116 +319,37 @@ describe('awb:login 换身份 vs 同身份', () => {
   });
 });
 
-describe('awb:login 终端页签归属标记', () => {
-  it('标记为 null(老用户升级)→ 直接记成当前身份,不删任何行', async () => {
-    H.storedPrevious = null;
-    H.storedTerminalTabsOwner = null;
-    H.loginAwb.mockResolvedValue({
-      ...NEW_CREDENTIALS_BASE,
-      operator: 'alice',
-      controlPlaneUrl: 'http://cp.example',
-    });
-    const handler = getHandler('awb:login');
-    await handler({}, 'alice', 'pw', 'http://cp.example');
-    expect(H.deleteRemoteWorkspaceTerminalTabs).not.toHaveBeenCalled();
-    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledWith('http://cp.example|alice');
-  });
-
-  it('标记 ≠ 新身份 → 删 awb:// / ssh:// 行,再更新标记', async () => {
-    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
-    H.storedTerminalTabsOwner = 'http://cp.example|alice';
-    H.loginAwb.mockResolvedValue({
-      ...NEW_CREDENTIALS_BASE,
-      operator: 'bob',
-      controlPlaneUrl: 'http://cp.example',
-    });
-    const handler = getHandler('awb:login');
-    await handler({}, 'bob', 'pw', 'http://cp.example');
-    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(1);
-    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledWith('http://cp.example|bob');
-  });
-
-  it('标记 = 新身份 → 不删、不改标记', async () => {
-    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
-    H.storedTerminalTabsOwner = 'http://cp.example|alice';
-    H.loginAwb.mockResolvedValue({
-      ...NEW_CREDENTIALS_BASE,
-      operator: 'alice',
-      controlPlaneUrl: 'http://cp.example',
-    });
-    const handler = getHandler('awb:login');
-    await handler({}, 'alice', 'new-pw', 'http://cp.example');
-    expect(H.deleteRemoteWorkspaceTerminalTabs).not.toHaveBeenCalled();
-    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
-  });
+it('waits for the current desktop account to sign out before starting another login', async () => {
+  const handler = getHandler('awb:login');
+  const login = () => handler({}, 'bob', 'pw', 'http://cp.example');
+  await expect(login()).rejects.toThrow('请先退出当前账号');
+  H.sessionMode = 'signed-out';
+  H.boundaryPending = true;
+  await expect(login()).rejects.toThrow('请先退出当前账号');
+  expect(H.loginAwb).not.toHaveBeenCalled();
 });
 
-describe('awb:login 换身份时本地 DbClient 尚未就绪(退出本地模式→重新登录边界)——清理延后补跑', () => {
-  // 复现:「退出登录」经 auth:exit-local 先 teardown 本地 DbClient,重新登录一个
-  // 全新 / 不同的 operator 时,这段幽灵页签清理会在 DbClient 重建完成前(auth:enter-local
-  // 还没跑到)抢先执行,撞上 getDbClient() 抛出的 "DbClient not ready"。删除只是清理,
-  // 不该拖垮整次登录,但也不能一遇到就永久跳过 —— 「退出登录→登录另一个账号」是主路径,
-  // 每次都会落在这个窗口里,直接跳过等于这条路径上的清理永远失效。正确做法是把这次
-  // 清理延后到 DbClient 真正就绪之后,由 runPendingAwbGhostTerminalTabsCleanup 补跑。
-  async function loginBobWhileDbClientNotReady() {
-    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
-    H.storedTerminalTabsOwner = 'http://cp.example|alice';
-    H.loginAwb.mockResolvedValue({
-      ...NEW_CREDENTIALS_BASE,
-      operator: 'bob',
-      controlPlaneUrl: 'http://cp.example',
-    });
-    H.deleteRemoteWorkspaceTerminalTabs.mockRejectedValueOnce(new Error('DbClient not ready'));
-    const handler = getHandler('awb:login');
-    return handler({}, 'bob', 'pw', 'http://cp.example');
-  }
-
-  it('1. 未就绪时登录:登录成功,此时不删、不写回标记', async () => {
-    const result = await loginBobWhileDbClientNotReady();
-    expect(result).toMatchObject({ operator: 'bob' });
-    // 尝试过一次(撞上 DbClient not ready),但没有删成功。
-    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(1);
-    // owner 标记不写回:身份仍算"未清理",留给 DbClient 就绪后补跑,不会漏删。
-    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
-  });
-
-  it('2. 之后新账号的 DbClient 就绪:幽灵页签被删掉,owner 标记写回新身份', async () => {
-    await loginBobWhileDbClientNotReady();
-    // 模拟 registerLocalDbIpc 的 onReady 钩子在 DbClient 就绪后调用补跑;
-    // 这次 deleteRemoteWorkspaceTerminalTabs 没有预设失败,走默认实现(成功)。
-    await runPendingAwbGhostTerminalTabsCleanup();
-    // 登录时失败一次 + 补跑成功一次 = 2 次。
-    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(2);
-    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledTimes(1);
-    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledWith('http://cp.example|bob');
-  });
-
-  it('3. 就绪后发现账号已经又换了:不删、不改标记', async () => {
-    await loginBobWhileDbClientNotReady();
-    // 等待期间身份又变了(比如又登出/登了第三个账号)——这里不走完整登录流程,
-    // 只改受控的"当前身份"状态,单独隔离出「补跑时核对身份」这一步的行为。
-    H.storedPrevious = { operator: 'charlie', controlPlaneUrl: 'http://cp.example' };
-    await runPendingAwbGhostTerminalTabsCleanup();
-    // 补跑发现当前身份不是 bob,直接放弃这次目标,不会再调用删除。
-    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(1);
-    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
-  });
-
-  it('删除幽灵页签撞到非瞬时错误 → 仍按原有行为让登录失败,不会被当成"未就绪"延后', async () => {
-    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
-    H.storedTerminalTabsOwner = 'http://cp.example|alice';
-    H.loginAwb.mockResolvedValue({
-      ...NEW_CREDENTIALS_BASE,
-      operator: 'bob',
-      controlPlaneUrl: 'http://cp.example',
-    });
-    H.deleteRemoteWorkspaceTerminalTabs.mockRejectedValueOnce(new Error('disk full'));
-    const handler = getHandler('awb:login');
-    await expect(handler({}, 'bob', 'pw', 'http://cp.example')).rejects.toThrow();
-    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
-  });
+it('never publishes a login that completed after another account entered the app', async () => {
+  H.sessionMode = 'signed-out';
+  let finish!: (value: unknown) => void;
+  H.loginAwb.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const login = getHandler('awb:login')({}, 'bob', 'pw', 'http://cp.example');
+  H.sessionMode = 'local';
+  finish({ ...NEW_CREDENTIALS_BASE, operator: 'bob', controlPlaneUrl: 'http://cp.example' });
+  await expect(login).rejects.toThrow('请先退出当前账号');
+  expect(H.saveAwbSessionCredentials).not.toHaveBeenCalled();
 });
 
+it('drops a project list from the previous desktop account', async () => {
+  H.storedPrevious = { operator: 'alice', nodeAccessToken: 'old-token' };
+  let finish!: (value: unknown) => void;
+  H.nodeRpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const request = getHandler('awb:rpc')({}, 'workspace_list', {});
+  H.generation += 2;
+  H.storedPrevious = { operator: 'bob', nodeAccessToken: 'new-token' };
+  finish({ workspaces: [{ name: 'alice-private' }] });
+  await expect(request).rejects.toThrow('Beatrice 账号已切换');
+});
 
 it('routes personal history through the control plane rather than the current node RPC', async () => {
   H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };
