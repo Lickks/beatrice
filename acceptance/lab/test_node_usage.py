@@ -10,6 +10,9 @@ def test_node_leader_report(cp: Cp, tmp_account):
     leader, member = tmp_account(), tmp_account()
     login, ordinary = leader.login(), member.login()
     home = leader.node_id
+    avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGJQAAAABJRU5ErkJggg=="
+    profile = http("PATCH", f"{CP_URL}/team/v1/me/profile", token=ordinary.token, json_body={"avatar": avatar})
+    assert profile.ok, profile.body
     before = cp.must("admin_node_usage_leader_get", {"node_id": home})["leader_id"]
     def request(node, view):
         return http("POST", f"{CP_URL}/me/node-usage", token=node.token, json_body=view)
@@ -30,6 +33,8 @@ def test_node_leader_report(cp: Cp, tmp_account):
         assert report.result["node"]["id"] == home
         assert report.result["granularity"] == "hour"
         assert "tasks" not in report.result
+        assert isinstance(report.result["daily_by_engine_model"], list)
+        assert report.result["avatars"][member.user_id] == avatar
         cp.must("admin_node_usage_leader_set", {"node_id": home, "user_id": None})
         assert request(login, {"view": "quota"}).status == 403
     finally:

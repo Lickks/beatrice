@@ -546,7 +546,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         from awb_cp.personal_usage import authenticated_user
         from awb_cp.node_usage import read
         return _result(lambda: read(service, authenticated_user(service, _bearer(authorization)),
-            body.model_dump(), lambda nid, method, params: _node_admin_call(nid, method, params, timeout=AGGREGATE_TIMEOUT)))
+            body.model_dump(), lambda nid, method, params: _node_admin_call(nid, method, params, timeout=AGGREGATE_TIMEOUT),
+            include_avatars=True))
 
     @app.post("/auth/logout")
     def logout(authorization: str | None = Header(default=None)) -> Any:

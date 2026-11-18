@@ -973,7 +973,7 @@ class NodeOperations:
         return self.admin.platform_settings_get()
 
     def usage_overview(self, params: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"days", "start_date", "end_date"}
+        allowed = {"days", "start_date", "end_date", "model_days"}
         unknown = set(params) - allowed
         if unknown:
             raise NodeOpsError("unsupported usage fields: " + ", ".join(sorted(unknown)), "bad_params")
@@ -981,6 +981,7 @@ class NodeOperations:
             days=int(params.get("days") or 30),
             start_date=params.get("start_date"),
             end_date=params.get("end_date"),
+            model_days=params.get("model_days") is True,
         )
 
     def compliance_overview(self, params: dict[str, Any]) -> dict[str, Any]:

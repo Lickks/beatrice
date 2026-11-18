@@ -25,6 +25,7 @@ def quota(uid):
 def history(uid):
     return {"granularity": "day", "totals": {"total_tokens": 40, "turns": 2},
         "daily": [{"day": "2026-11-17", "total_tokens": 40}], "models": [],
+        "daily_by_engine_model": [{"day": "2026-11-17", "engine": "codex", "model": "gpt-x", "input_tokens": 40}],
         "per_operator": [{"operator": uid, "total_tokens": 40, "daily": [], "private_key": "SECRET"}]}
 
 
@@ -81,6 +82,8 @@ def test_history_never_discloses_sessions(personal_app):
     result = read(svc, user, {"view": "history", "start_date": "2026-11-01", "end_date": "2026-11-17", "member_id": user["id"]}, call)
     assert result["member_history"] == {"daily_by_engine_model": []}
     assert result["current"]["members"][0]["user_id"] == user["id"]
+    assert result["daily_by_engine_model"][0]["model"] == "gpt-x"
+    assert "avatars" not in result
     assert all(s not in json.dumps(result) for s in ["PRIVATE", "SECRET", "session", "resume"])
 
 
@@ -108,8 +111,15 @@ def test_http_scope_and_mutation_denied(personal_app, monkeypatch):
 
 
 @pytest.mark.parametrize("view", ["quota", "history"])
-def test_http_node_and_epoch(personal_app, monkeypatch, view):
-    client, svc, user, _, home, token = personal_app
+def test_http_node_and_epoch(personal_app, monkeypatch, object_store, view):
+    from awb_cp import models
+    from test_avatar_store import DATA_URL, PNG, SHA
+    client, svc, user, other, home, token = personal_app
+    outsider = svc.create_user(username="avatar-outsider", password="pass-test", node_id=other)["user"]
+    with svc.store._session() as session:
+        for user_id in (user["id"], outsider["id"]):
+            session.get(models.User, user_id).avatar = DATA_URL
+    assert object_store.objects[f"avatars/{SHA}"][0] == PNG
     leader_config(svc, home, user_id=user["id"], save=True)
     def request(req, *, timeout):
         assert "current" in req.full_url
@@ -119,7 +129,10 @@ def test_http_node_and_epoch(personal_app, monkeypatch, view):
     monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", request)
     params = {"view": view, **({"start_date": "2026-11-01", "end_date": "2026-11-17"} if view == "history" else {})}
     headers = {"Authorization": "Bearer " + token}
-    assert client.post("/me/node-usage", headers=headers, json=params).status_code == 200
+    response = client.post("/me/node-usage", headers=headers, json=params)
+    assert response.status_code == 200
+    if view == "history":
+        assert response.json()["result"]["avatars"] == {user["id"]: DATA_URL}
     svc.store.bump_user_session_epoch(user["id"])
     assert client.post("/me/node-usage", headers=headers, json=params).status_code == 401
 
@@ -150,6 +163,9 @@ def test_member_breakdown_matches_node_ledger_including_internal_calls(tmp_path)
     assert sum(r["total_tokens"] for r in personal["daily_by_engine_model"]) == 30
     assert sum(r["total_tokens"] for r in node["daily_by_engine_model"]) == 100
     assert node["tasks"] == [] and node["task_daily"] == []
+    report = store.usage_overview(days=30, model_days=True)
+    assert report["totals"]["total_tokens"] == sum(row["total_tokens"] for row in report["daily_by_engine_model"])
+    assert {row["model"] for row in report["daily_by_engine_model"]} == {"gpt-x", "helper"}
 
 
 def test_returned_account_merges_old_and_new_ledger_rows(personal_app):

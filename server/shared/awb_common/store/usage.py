@@ -1213,6 +1213,7 @@ class UsageMixin:
         days: int = 30,
         start_date: str | None = None,
         end_date: str | None = None,
+        model_days: bool = False,
     ) -> dict[str, Any]:
         """Global token usage across all operators: totals + daily + models + per-operator.
 
@@ -1268,6 +1269,14 @@ class UsageMixin:
             totals = _row1(s, _SQL_ALL_TOTALS, window)
             daily_rows = _rows(s, _SQL_ALL_BUCKET.format(bucket=bucket), window)
             model_rows = _rows(s, _SQL_ALL_MODELS, window)
+            model_day_rows = _rows(
+                s,
+                "SELECT SUBSTR(created_at, 1, 10) AS day, engine, " + _MODEL + " AS model, " + _SUMS_BARE
+                + " FROM turns WHERE created_at >= :since AND created_at < :until "
+                "AND SUBSTR(created_at, 1, 10) >= :hw "
+                "GROUP BY SUBSTR(created_at, 1, 10), engine, " + _MODEL,
+                window,
+            ) if model_days else []
             op_day_rows = _rows(s, _SQL_ALL_OP_BUCKET.format(bucket=bucket), window)
             # 账号名在 Python 侧解析（见 _operator_names）：SQL 里不写方言函数。
             op_names = _operator_names(s)
@@ -1288,6 +1297,13 @@ class UsageMixin:
                 day_until = min(frontier, until)
                 sum_daily = _summary_day_map(s, day_from=since, day_until=day_until)
                 sum_models = _summary_model_rows(s, day_from=since, day_until=day_until)
+                if model_days:
+                    model_day_rows.extend(_rows(
+                        s,
+                        "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
+                        "WHERE day >= :day_from AND day < :day_until GROUP BY day, engine, model",
+                        {"day_from": since, "day_until": day_until},
+                    ))
                 sum_op_days = _summary_op_day_rows(s, day_from=since, day_until=day_until)
                 sum_totals = _summary_totals(s, day_from=since, day_until=day_until)
                 raw_session_ids = _raw_session_ids(s, since=since, until=until, hw=hw)
@@ -1380,4 +1396,5 @@ class UsageMixin:
             # 不跨引擎，所以多这一维不会把同一个模型拆成两条。
             "models": [_model_entry({"engine": str(r["engine"])}, r) for r in model_rows],
             "per_operator": per_operator,
+            **({"daily_by_engine_model": _history_block(model_day_rows, [])["daily_by_engine_model"]} if model_days else {}),
         }

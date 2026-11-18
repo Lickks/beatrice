@@ -1793,7 +1793,7 @@ def _owner_user(session: Session, ident: RunIdentity) -> dict[str, Any]:
 
 
 @_tool("node_usage_get", "user", "Read your node's usage as its currently assigned leader. Human sessions only; "
-       "quota is each member's current budget window (Claude and Codex combined; administrator schedule), history stays on this node. "
+       "quota is each member's current budget window (Claude and Codex combined; administrator schedule), history stays on this node and includes daily totals by engine and model. "
        "Read-only; never exposes conversations or grants quota editing. Use view=quota, or history with both dates.", {
     "view": _p("string", "Report type", enum=["quota", "history"]),
     "start_date": _p("string", "History start, YYYY-MM-DD", maxLength=10),

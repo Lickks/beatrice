@@ -43,14 +43,14 @@ export type History = {
   granularity: 'day' | 'hour';
   member_count: number;
   current: Report;
-  previous: Report | null;
+  daily_by_engine_model: unknown[];
+  avatars: Record<string, string>;
   member_history: { daily_by_engine_model: unknown[] } | null;
 };
 export type QuotaState = 'unavailable' | 'unlimited' | 'exhausted' | 'near' | 'available';
 export function quotaState(q: QuotaMember): QuotaState {
-  if (!q.available || q.token_quota_limit == null || q.token_quota_used == null)
-    return 'unavailable';
-  if (q.token_quota_limit === 0) return 'unlimited';
+  if (!q.available || q.token_quota_used == null) return 'unavailable';
+  if (q.token_quota_limit == null || q.token_quota_limit === 0) return 'unlimited';
   if (q.token_quota_resets_at == null) return 'unavailable';
   if (q.token_quota_used >= q.token_quota_limit) return 'exhausted';
   return q.token_quota_used / q.token_quota_limit >= 0.8 ? 'near' : 'available';

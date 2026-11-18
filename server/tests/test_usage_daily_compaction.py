@@ -136,10 +136,10 @@ def test_compaction前后usage_overview逐字段一致() -> None:
     expected = _seed_mixed_history(store, op, session)
 
     days = 280
-    before = store.usage_overview(days=days)
+    before = store.usage_overview(days=days, model_days=True)
     result = compact_usage_days(store)
     assert result["compacted_days"] >= 2
-    after = store.usage_overview(days=days)
+    after = store.usage_overview(days=days, model_days=True)
 
     assert before["totals"].keys() == after["totals"].keys()
     for field, want in expected.items():
@@ -151,6 +151,10 @@ def test_compaction前后usage_overview逐字段一致() -> None:
     # 逐字段一致（compaction 前后）
     for field in before["totals"]:
         assert before["totals"][field] == pytest.approx(after["totals"][field]), field
+
+    key = lambda row: (row["day"], row["engine"], row["model"])
+    assert sorted(before["daily_by_engine_model"], key=key) == sorted(after["daily_by_engine_model"], key=key)
+    assert sum(row["total_tokens"] for row in after["daily_by_engine_model"]) == after["totals"]["total_tokens"]
 
     # 模型维度：封闭日的 m-b[1m] 与 m-b 在读侧归一成同一行
     models = {(m["engine"], m["model"]): m for m in after["models"]}

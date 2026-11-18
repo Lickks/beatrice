@@ -15,27 +15,6 @@ vi.mock('../nodeUsageModel', async (original) => ({
   nodeUsageRequest: state.rpc,
   nodeUsageDay: () => '2026-11-17',
 }));
-vi.mock('@/components/ui/select', () => ({
-  SelectField: ({
-    ariaLabel,
-    value,
-    onValueChange,
-    options,
-  }: {
-    ariaLabel: string;
-    value: string;
-    onValueChange: (v: string) => void;
-    options: { value: string; label: string; disabled?: boolean }[];
-  }) => (
-    <select aria-label={ariaLabel} value={value} onChange={(e) => onValueChange(e.target.value)}>
-      {options.map((o) => (
-        <option key={o.value} value={o.value} disabled={o.disabled}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  ),
-}));
 vi.mock('@/components/ui/date-picker', () => ({
   DateField: ({
     ariaLabel,
@@ -43,9 +22,9 @@ vi.mock('@/components/ui/date-picker', () => ({
     onChange,
   }: {
     ariaLabel: string;
-    value: string;
+    value: string | null;
     onChange: (v: string) => void;
-  }) => <input aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} />,
+  }) => <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />,
 }));
 const quotas = {
   node: { id: 'node-a', name: 'Node A' },
@@ -80,8 +59,8 @@ const report = {
   granularity: 'day',
   member_count: 2,
   current: {
-    totals: { total_tokens: 100, turns: 5 },
-    daily: [{ day: '2026-11-17', total_tokens: 100, turns: 5 }],
+    totals: { total_tokens: 110, turns: 5 },
+    daily: [{ day: '2026-11-17', total_tokens: 100, turns: 5 }, { day: '2026-11-01', total_tokens: 10 }],
     models: [],
     members: [
       {
@@ -90,12 +69,17 @@ const report = {
         name: 'Alice',
         kind: 'human',
         current: true,
-        total_tokens: 100,
+        total_tokens: 110,
         turns: 5,
-        daily: [],
+        daily: [{ day: '2026-11-17', total_tokens: 100 }, { day: '2026-11-01', total_tokens: 10 }],
       },
     ],
   },
+  daily_by_engine_model: [
+    { day: '2026-11-17', engine: 'codex', model: 'gpt-x', input_tokens: 100 },
+    { day: '2026-11-01', engine: 'claude', model: 'sonnet', input_tokens: 10 },
+  ],
+  avatars: { a: 'data:image/png;base64,YXZhdGFy' },
   previous: null,
   member_history: null,
 };
@@ -106,28 +90,27 @@ afterEach(() => {
   cleanup();
   state.rpc.mockReset();
 });
-it('shows current quota independently of history dates and filters attention/unavailable rows', async () => {
+it('shows the shared charts, the MinIO-backed portrait and independent quota per member', async () => {
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByText('85%');
-  expect(screen.getAllByText('nodeUsage.unavailable').length).toBeGreaterThan(0);
-  const alice = screen.getByRole('button', { name: 'Alice' }).closest('tr')!;
-  expect(within(alice).getByText('85%')).toBeTruthy();
-  expect(within(alice).getByText('100')).toBeTruthy();
-  fireEvent.change(screen.getByRole('combobox', { name: 'nodeUsage.currentQuota' }), {
-    target: { value: 'attention' },
+  await screen.findByText('usageHistory.daily.title');
+  let alice = screen.getByRole('button', { name: 'Alice' }).closest('tr')!;
+  expect(within(alice).getByText('15 / 100')).toBeTruthy();
+  expect(within(alice).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('15');
+  expect(alice.querySelector('img')?.getAttribute('src')).toBe(report.avatars.a);
+  expect(screen.queryByText('usageHistory.byAgent.title')).toBeNull();
+  expect(screen.queryByText('usageHistory.tasks.title')).toBeNull();
+  fireEvent.change(screen.getByRole('textbox', { name: 'usageHistory.range.date' }), {
+    target: { value: '2026-11-01' },
   });
-  expect(screen.queryByText('Bob')).toBeNull();
-  fireEvent.change(screen.getByRole('combobox', { name: 'nodeUsage.range' }), {
-    target: { value: '7' },
-  });
-  await waitFor(() =>
-    expect(state.rpc.mock.calls.filter((c) => c[0].view === 'history')).toHaveLength(2),
-  );
-  expect(state.rpc.mock.calls.filter((c) => c[0].view === 'quota')).toHaveLength(1);
+  alice = screen.getByRole('button', { name: 'Alice' }).closest('tr')!;
+  expect(within(alice).getByText('10')).toBeTruthy();
+  expect(within(alice).getByText('15 / 100')).toBeTruthy();
+  expect(state.rpc.mock.calls.filter(c => c[0].view === 'history')).toHaveLength(1);
+  expect(state.rpc.mock.calls.filter(c => c[0].view === 'quota')).toHaveLength(1);
 });
 it('selects a member through the authenticated report, with no caller-supplied node scope', async () => {
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByText('85%');
+  await screen.findByText('15%');
   fireEvent.click(screen.getAllByRole('button', { name: 'Alice' })[0]);
   await waitFor(() =>
     expect(state.rpc).toHaveBeenCalledWith(
@@ -142,7 +125,7 @@ it('permission revocation clears node reports through the scope callback', async
   const onDenied = vi.fn();
   render(<NodeUsageSection onDenied={onDenied} />);
   await waitFor(() => expect(onDenied).toHaveBeenCalled());
-  expect(screen.queryByText('85%')).toBeNull();
+  expect(screen.queryByText('15%')).toBeNull();
 });
 
 it('does not assign a digital employee an independent member budget', async () => {
@@ -162,11 +145,8 @@ it('does not assign a digital employee an independent member budget', async () =
       : { ...report, current: { ...report.current, members: [employee] } },
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByText('85%');
-  fireEvent.click(screen.getByRole('radio', { name: 'nodeUsage.ai' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Digital colleague' }));
-  await screen.findByText('nodeUsage.aiQuotaHint');
-  expect(screen.queryByText('85%')).toBeNull();
+  await screen.findByText('15%');
+  expect(screen.queryByRole('button', { name: 'Digital colleague' })).toBeNull();
 });
 
 it('ignores earlier report data and paginates the same member list', async () => {
@@ -197,11 +177,10 @@ it('ignores earlier report data and paginates the same member list', async () =>
         },
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  const chart = await screen.findByRole('img', { name: 'nodeUsage.trend' });
-  expect(chart.querySelector('polyline')).toBeNull();
+  await screen.findByText('nodeUsage.byMember');
   expect(screen.queryByRole('columnheader', { name: /changeVsDates/ })).toBeNull();
   expect(screen.queryByText('Former member')).toBeNull();
-  expect(screen.getAllByRole('table')).toHaveLength(1);
+  expect(screen.getAllByRole('table')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Extra 8' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'nodeUsage.nextPage' }));
   expect(screen.getByRole('button', { name: 'Extra 8' })).toBeTruthy();

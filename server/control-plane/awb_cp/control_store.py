@@ -12,7 +12,7 @@ from typing import Any, Iterator
 
 from sqlalchemy import Engine, bindparam, delete, func, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from awb_common.credentials import hash_password, verify_password_hash
 from awb_common.db import (
@@ -1300,6 +1300,7 @@ class ControlStore:
         with self._session() as session:
             rows = session.execute(
                 select(m.User, m.UserNodeAssignment.node_id, m.UserNodeAssignment.revision)
+                .options(defer(m.User.avatar))
                 .outerjoin(m.UserNodeAssignment, m.UserNodeAssignment.user_id == m.User.id)
                 .order_by(m.User.username)
             ).all()
@@ -1307,6 +1308,13 @@ class ControlStore:
                 self._public_user(user, home_node_id=node_id, assignment_revision=revision)
                 for user, node_id, revision in rows
             ]
+
+    def get_user_avatars(self, user_ids: set[str]) -> dict[str, str]:
+        if not user_ids:
+            return {}
+        with self._session() as session:
+            rows = session.execute(select(m.User.id, m.User.avatar).where(m.User.id.in_(user_ids)))
+            return {user_id: avatar for user_id, avatar in rows if avatar}
 
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]:
         # 正从这个节点迁走、还没翻归属的账号不下发：迁移冻结阶段已把它从源节点

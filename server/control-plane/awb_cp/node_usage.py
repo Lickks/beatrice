@@ -50,7 +50,9 @@ def require_leader(service: Any, user: dict) -> dict:
     return result["node"]
 
 
-def read(service: Any, user: dict, params: dict, call: Callable) -> dict:
+def read(
+    service: Any, user: dict, params: dict, call: Callable, *, include_avatars: bool = False,
+) -> dict:
     node = require_leader(service, user)
     if params.get("view") not in ("quota", "history"):
         raise ValidationError("view must be quota or history")
@@ -93,13 +95,19 @@ def read(service: Any, user: dict, params: dict, call: Callable) -> dict:
         raise ValidationError("时间范围必须在 1–280 天内")
     old_end = start - timedelta(days=1)
     old_start = start - timedelta(days=days)
-    def report(a: date, b: date) -> dict:
-        return call(nid, "usage_overview", {"start_date": a.isoformat(), "end_date": b.isoformat()})
-    data = report(start, end)
-    try:
-        prev = report(old_start, old_end)
-    except Exception:
-        prev = None
+    def report(a: date, b: date, *, model_days: bool) -> dict:
+        return call(nid, "usage_overview", {
+            "start_date": a.isoformat(), "end_date": b.isoformat(), "model_days": model_days,
+        })
+
+    data = report(start, end, model_days=True)
+    prev = None
+    # 桌面按一份连续历史做日期筛选，不需要再查一个完整的对照窗口。
+    if not include_avatars:
+        try:
+            prev = report(old_start, old_end, model_days=False)
+        except Exception:
+            pass
     user_by_ref = {str(ref): u for u in users for ref in (u["id"], u["username"])}
     def sanitize(raw: dict | None) -> dict | None:
         if raw is None:
@@ -136,17 +144,24 @@ def read(service: Any, user: dict, params: dict, call: Callable) -> dict:
             target["daily"] = [by_day[day] for day in sorted(by_day)]
         return {"totals": raw["totals"], "daily": raw["daily"], "models": raw.get("models", []),
                 "members": sorted(merged.values(), key=lambda row: row.get("total_tokens") or 0, reverse=True)}
-    selected = params.get("member_id")
+    current_report = sanitize(data)
+    previous_report = sanitize(prev)
     member_history = None
     if selected:
-        current_report = sanitize(data)
         allowed_ids = {r["user_id"] for r in current_report["members"]} | {u["id"] for u in current}
-        allowed_ids |= {r["user_id"] for r in (sanitize(prev) or {}).get("members", [])}
+        allowed_ids |= {r["user_id"] for r in (previous_report or {}).get("members", [])}
         if selected not in allowed_ids:
             raise TeamForbidden("该成员不在节点报表范围内", "node_usage_forbidden")
         history = call(nid, "user_node_usage_models", {"user_id": selected, "days": 280})
         # 不向组长下发会话标题、session id、resume 标识或任务明细。
         member_history = {"daily_by_engine_model": history["daily_by_engine_model"]}
+    avatars = {}
+    if include_avatars and not selected:
+        member_ids = {u["id"] for u in current}
+        member_ids.update(row["user_id"] for row in current_report["members"] if row["user_id"])
+        avatars = service.store.get_user_avatars(member_ids)
     require_leader(service, user)
     return {"node": node, "updated_at": updated, "start_date": start.isoformat(), "end_date": end.isoformat(),
-            "granularity": data["granularity"], "member_count": len(current), "current": sanitize(data), "previous": sanitize(prev), "member_history": member_history}
+            "granularity": data["granularity"], "member_count": len(current), "current": current_report,
+            "daily_by_engine_model": data["daily_by_engine_model"], "previous": previous_report,
+            "member_history": member_history, **({"avatars": avatars} if include_avatars else {})}
