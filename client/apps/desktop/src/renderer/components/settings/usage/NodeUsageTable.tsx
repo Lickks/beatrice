@@ -294,7 +294,7 @@ export function NodeUsageTable({
                     aria-sort={order === 'quota' ? 'descending' : undefined}
                     className={heading + ' min-w-[180px]'}
                   >
-                    {header(t('nodeUsage.usedLimit'), 'quota')}
+                    {header(t('nodeUsage.quotaReadings'), 'quota')}
                   </th>
                   <th scope="col" className={heading}>
                     {t('nodeUsage.remaining')}
@@ -329,7 +329,7 @@ export function NodeUsageTable({
                     t('nodeUsage.compareDates', { dates: comparison })
                   }
                 >
-                  {header(t('nodeUsage.compareDates', { dates: comparison }), 'delta')}
+                  {header(t('nodeUsage.changeVsDates', { dates: comparison }), 'delta')}
                 </th>
               )}
               <th scope="col" className={heading}>
