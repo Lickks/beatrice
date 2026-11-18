@@ -15,7 +15,7 @@ Multica 怎么做的，照着做；有充分理由偏离时，把理由记进 AD
 - **先读文档**：<https://multica.ai/docs/zh>，本地同一份在
   `.multica-upstream/apps/docs/content/docs/*.zh.mdx`，目录顺序见同目录 `meta.zh.json`
 - **再查源码**：`.multica-upstream/`（独立 clone，gitignore，不进历史，只读参照）。
-  当前基线 `8a7f58330`（2026-11-04）。跟进新版：在该目录 `git fetch && git checkout <新提交>`
+  当前基线 `cb190810a`（2026-11-18）。跟进新版：在该目录 `git fetch && git checkout <新提交>`
   后更新此处版本号
 
 按主题查阅的入口：
