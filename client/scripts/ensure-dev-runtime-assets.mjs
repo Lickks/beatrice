@@ -176,7 +176,7 @@ function ensureLfsAssets() {
 }
 
 async function main() {
-  await ensureAgentBinaries();
+  if (!process.argv.includes('--sqlite-vec-only')) await ensureAgentBinaries();
   ensureLfsAssets();
   log(`当前平台 ${platformKey()} 的 Dev 运行资产正常。`);
 }

@@ -8,7 +8,8 @@ run_in_container() {
     cd client
     npm_config_nodedir=/usr/local bun run install:deps
     node scripts/ensure-deps.mjs
-    node scripts/ensure-dev-runtime-assets.mjs
+    # AWB 桌面冒烟在服务端跑两个引擎，只校验客户端自己的 SQLite 扩展。
+    node scripts/ensure-dev-runtime-assets.mjs --sqlite-vec-only
     bun run --filter desktop build:remote-bundles
     return
   fi
@@ -17,6 +18,8 @@ run_in_container() {
   export AWB_ACC_NO_BACKGROUND_THROTTLE=1 XDT_DEV_SAFE_STORAGE_BASIC=1
   export ACC_APP_CHECKOUT="$PWD" ACC_CDP_URL=http://127.0.0.1:9222
   export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
+  # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
+  export LANGUAGE=zh_CN:zh
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
@@ -43,6 +46,7 @@ run_in_container() {
       const { browser, page } = await attach();
       try {
         await page.getByTestId("login-panel-awb").waitFor({ timeout: 60000 });
+        await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
       } finally {
         await browser.close();
       }
@@ -109,12 +113,13 @@ fi
 
 state="${ACC_LINUX_STATE_DIR:-$HOME/beatrice-desktop-linux}"
 reports="${ACC_LINUX_REPORT_DIR:-$state/runs}"
-mkdir -p "$state/cache" "$reports"
+mkdir -p "$state/cache/electron-gyp" "$reports"
 out=$(mktemp -d "$reports/$(date '+%Y%m%d-%H%M%S').XXXXXX")
 echo "Linux 桌面日志和报告 $out"
 args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-2g}"
   --memory-swap "${ACC_LINUX_MEMORY_SWAP:-4g}" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
+  -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
   -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
