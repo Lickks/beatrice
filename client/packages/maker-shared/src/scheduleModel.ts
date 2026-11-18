@@ -586,3 +586,5 @@ function readString(value: Record<string, unknown>, key: string): string | null 
   const raw = value[key];
   return typeof raw === 'string' && raw.length > 0 ? raw : null;
 }
+
+export const SCHEDULE_AUTO_RESUME_FAILURE = 'scheduled task auto-resume failed';

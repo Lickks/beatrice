@@ -1,3 +1,4 @@
+import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -25,6 +26,7 @@ const LEGACY_PROTOCOL = 'xdt-maker-script/1' as const;
 type ScriptProtocol = typeof PROTOCOL | typeof LEGACY_PROTOCOL;
 
 const OUTPUT_CAP = 64 * 1024;
+const SCRIPT_ERROR_TAIL_LIMIT = 1_000;
 const FRAME_CAP = 256 * 1024;
 const RESULT_CAP = 8 * 1024;
 const MAX_INFLIGHT_CALLS = 16;
@@ -145,6 +147,7 @@ export class ScriptScheduleRunner {
   }
 
   async fire(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
+    ctx.assertOwner?.();
     try {
       return await this.fireInner(schedule, ctx);
     } catch (error) {
@@ -183,22 +186,28 @@ export class ScriptScheduleRunner {
     const { workspace, rel } = parseAwbWorkdirParts(schedule.workingDir ?? '');
     const startedAt = Date.now();
     try {
+      ctx.assertOwner?.();
       const res = await client.rpc<{
         exitCode?: number;
         stdout?: string;
         stderr?: string;
+        stderrTail?: string;
         timedOut?: boolean;
+        spawnError?: string;
         error?: string;
       }>('workspace_exec', {
         workspace,
         cmd: config.command,
         cwd: rel || undefined,
+        stderr_tail_bytes: 4_096,
       });
       const exitCode = typeof res?.exitCode === 'number' ? res.exitCode : null;
-      if (res?.error || (exitCode !== 0 && exitCode !== 2)) {
-        throw new Error(
-          res?.error ?? `script exited with code ${exitCode ?? 'unknown'}: ${res?.stderr ?? ''}`,
-        );
+      if (res?.timedOut) throw new Error('script timed out');
+      const execError = res?.spawnError ?? res?.error;
+      if (execError) throw new Error(redactSensitiveText(execError));
+      if (exitCode !== 0 && exitCode !== 2) {
+        const stderrTail = redactSensitiveText(res?.stderrTail ?? res?.stderr ?? '').slice(-SCRIPT_ERROR_TAIL_LIMIT);
+        throw new Error(`script exited with code ${exitCode ?? 'unknown'}: ${stderrTail}`);
       }
       return {
         sessionId: '',
@@ -330,6 +339,7 @@ export class ScriptScheduleRunner {
     const granted = new Set(config.capabilities);
     const startedAt = Date.now();
     let child: ChildProcess;
+    ctx.assertOwner?.();
     try {
       child = spawn(config.command, {
         shell: true,
@@ -351,6 +361,11 @@ export class ScriptScheduleRunner {
 
     let stdoutBuffer = '';
     let stderr = '';
+    let stderrTail = '';
+    const collectStderr = (chunk: string): void => {
+      stderr = capAppend(stderr, chunk, OUTPUT_CAP);
+      stderrTail = (stderrTail + chunk).slice(-SCRIPT_ERROR_TAIL_LIMIT);
+    };
     // chunk 边界可能正好切在一个多字节 UTF-8 字符中间(中文/emoji 常见)——逐 chunk
     // 独立 toString('utf8') 会把被截断的字节解成替换字符(U+FFFD),即使后续 chunk
     // 补全了剩余字节也回不去了(codex review 第七轮发现:CJK resultText/call
@@ -577,7 +592,7 @@ export class ScriptScheduleRunner {
       }
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr = capAppend(stderr, stderrDecoder.write(chunk), OUTPUT_CAP);
+      collectStderr(stderrDecoder.write(chunk));
     });
 
     writeFrame({
@@ -642,7 +657,7 @@ export class ScriptScheduleRunner {
     // 子进程已经没了,decoder 里可能还压着一段没消费的多字节尾巴——在读取
     // stdoutBuffer/stderr 前先 flush,否则被截断的最后一个字符会丢失/半解码。
     stdoutBuffer += stdoutDecoder.end();
-    stderr = capAppend(stderr, stderrDecoder.end(), OUTPUT_CAP);
+    collectStderr(stderrDecoder.end());
 
     // 终态前有界收干净在途 broker 调用。broker 不支持取消——脚本已发出的写操作
     // (sessions.dispatch/jira.add_comment)只能等它落地,不等就抛终态的话,run
@@ -678,7 +693,7 @@ export class ScriptScheduleRunner {
             : exit.spawnError
               ? new Error(`script spawn failed: ${exit.spawnError}`)
               : exit.code !== 0
-                ? new Error(`script exited with code ${exit.code}: ${stderr.slice(0, 1_000)}`)
+                ? new Error(`script exited with code ${exit.code}: ${redactSensitiveText(stderrTail)}`)
                 : null);
       if (preTerminalError) {
         await drainInflightCalls();

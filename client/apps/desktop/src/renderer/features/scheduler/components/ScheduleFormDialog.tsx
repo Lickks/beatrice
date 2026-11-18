@@ -1,9 +1,10 @@
 import { ErrorNotice } from '@/components/ui/error-notice';
+import { Button } from '@/components/ui/button';
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, FolderOpen, Info, Play, Sparkles, X } from 'lucide-react';
+import { Check, FolderOpen, Info, Maximize2, Minimize2, Play, Sparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -257,6 +258,25 @@ export function ScheduleFormDialog({
   const [selectedTemplate, setSelectedTemplate] = useState<ScheduleTemplate | null>(null);
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [promptDirty, setPromptDirty] = useState(false);
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const promptExpandButtonRef = useRef<HTMLButtonElement>(null);
+  const expandedPromptRef = useRef<HTMLTextAreaElement>(null);
+  const restorePromptFocus = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      restorePromptFocus.current = false;
+      setPromptExpanded(false);
+    } else if (promptExpanded) {
+      expandedPromptRef.current?.focus();
+    } else if (restorePromptFocus.current) {
+      promptExpandButtonRef.current?.focus();
+      restorePromptFocus.current = false;
+    }
+  }, [open, promptExpanded]);
+  const collapsePrompt = () => {
+    restorePromptFocus.current = true;
+    setPromptExpanded(false);
+  };
   const isEdit = !!initial;
   // 仅编辑已存在的 project schedule 时才进入"项目自动化"模式（写 schedules.json + 锁项目 + 隐藏模板）；
   // 普通新建（包括项目分组"+"带 workingDir 预填）一律走用户级路径，UI 与顶部"新建自动化"对齐。
@@ -682,6 +702,20 @@ export function ScheduleFormDialog({
     }
   };
 
+  const promptInput = (expanded: boolean) => (
+    <textarea
+      ref={expanded ? expandedPromptRef : undefined}
+      value={form.prompt}
+      onChange={(event) => {
+        if (selectedTemplate) setPromptDirty(true);
+        setField('prompt', event.target.value);
+      }}
+      aria-label={t('scheduler.editor.fields.prompt')}
+      placeholder={t('scheduler.editor.promptDialog.promptPlaceholder')}
+      className="h-full w-full resize-none overflow-y-auto bg-transparent text-sm leading-[1.43] text-[var(--settings-input-text)] outline-none placeholder-[var(--settings-input-placeholder)] select-text"
+    />
+  );
+
   return (
     <Dialog.Root open={open} onOpenChange={(v) => !submitting && onOpenChange(v)}>
       <Dialog.Portal>
@@ -695,14 +729,21 @@ export function ScheduleFormDialog({
           aria-describedby={undefined}
           onPointerDownOutside={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}
-          onEscapeKeyDown={(e) => submitting && e.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            if (promptExpanded) {
+              event.preventDefault();
+              collapsePrompt();
+            } else if (submitting) {
+              event.preventDefault();
+            }
+          }}
           className={cn(
             'modal-panel fixed left-1/2 top-1/2 z-[10000] -translate-x-1/2 -translate-y-1/2',
             'flex max-h-[88vh] w-[760px] flex-col overflow-hidden',
           )}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <header className="flex h-[72px] shrink-0 items-center gap-4 pt-[22px] pr-4 pb-[14px] pl-6">
+          <header className={cn(promptExpanded && 'sr-only', "flex h-[72px] shrink-0 items-center gap-4 pt-[22px] pr-4 pb-[14px] pl-6")}>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <Dialog.Title className="text-24 font-normal leading-[1.33] text-[var(--msg-assistant-text)]">
                 {isProjectAutomationMode
@@ -721,7 +762,7 @@ export function ScheduleFormDialog({
                   : t('scheduler.editor.promptDialog.subtitle')}
               </p>
             </div>
-            {!isEdit && !isProjectAutomationMode && (
+            {!promptExpanded && !isEdit && !isProjectAutomationMode && (
               <div className="flex h-[34px] shrink-0 items-center gap-0.5 rounded-full bg-[var(--chat-input-chip-bg)] p-[3px] dark:border dark:border-[var(--cmd-palette-border)] dark:bg-[var(--cmd-palette-bg)]">
                 <button
                   type="button"
@@ -757,7 +798,7 @@ export function ScheduleFormDialog({
                 </button>
               </div>
             )}
-            <button
+            {!promptExpanded && <button
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label={t('scheduler.button.close')}
@@ -769,10 +810,23 @@ export function ScheduleFormDialog({
               )}
             >
               <X size={16} />
-            </button>
+            </button>}
           </header>
 
-          {!isEdit && !isProjectAutomationMode && mode === 'gallery' ? (
+          {promptExpanded ? (
+            <div className="flex h-[76vh] min-h-0 flex-col gap-4 p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="min-w-0 text-lg font-medium">{t('scheduler.editor.fields.prompt')}</h2>
+                <Button type="button" variant="secondary" size="sm" onClick={collapsePrompt}>
+                  <Minimize2 size={14} aria-hidden />
+                  {t('scheduler.editor.promptDialog.collapsePrompt')}
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1 rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-4">
+                {promptInput(true)}
+              </div>
+            </div>
+          ) : !isEdit && !isProjectAutomationMode && mode === 'gallery' ? (
             // 固定高度对齐表单模式"默认(未勾前置检查)"的常态内容高,空白/模板两个 tab 来回切不跳变。
             // 546 = pt18 + 名称块68(label16+gap8+input44) + gap18 + 计划行34 + gap18 + 运行会话行34
             //     + gap18 + 前置检查行34 + gap18 + 提示词块264(label16+gap8+编辑框240) + pb22。
@@ -1505,24 +1559,23 @@ export function ScheduleFormDialog({
                 弹窗整体高度随内容自适应,超过 max-h 时由 body 滚动承接 */}
             {!isScriptMode && (
             <div className="flex shrink-0 flex-col gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">{t('scheduler.editor.fields.prompt')}</span>
+                <Button
+                  ref={promptExpandButtonRef}
+                  type="button"
+                  variant="secondary"
+                  tone="quiet"
+                  size="xxs"
+                  onClick={() => setPromptExpanded(true)}
+                >
+                  <Maximize2 size={12} aria-hidden />
+                  {t('scheduler.editor.promptDialog.expandPrompt')}
+                </Button>
               </div>
               <div className="flex h-[240px] flex-col overflow-hidden rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)]">
                 <div className="min-h-0 flex-1 p-4">
-                  <textarea
-                    value={form.prompt}
-                    onChange={(e) => {
-                      if (selectedTemplate) setPromptDirty(true);
-                      setField('prompt', e.target.value);
-                    }}
-                    placeholder={t('scheduler.editor.promptDialog.promptPlaceholder')}
-                    className={cn(
-                      'h-full w-full resize-none overflow-y-auto bg-transparent text-sm leading-[1.43] outline-none',
-                      'text-[var(--settings-input-text)] placeholder-[var(--settings-input-placeholder)]',
-                      'select-text',
-                    )}
-                  />
+                  {promptInput(false)}
                 </div>
                 <div className="flex h-[52px] shrink-0 items-center gap-0 border-t border-[var(--settings-input-border)] px-2.5 py-2">
                   <div className="flex min-w-0 flex-1 items-center gap-0">

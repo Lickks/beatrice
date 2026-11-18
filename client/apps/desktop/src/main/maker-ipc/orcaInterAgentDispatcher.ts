@@ -133,6 +133,7 @@ export interface OrcaInterAgentSendToSessionInternalParams {
   onAcceptedRollback?: () => void | Promise<void>;
   onAcceptedCommit?: () => void | Promise<void>;
   origin?: AgentInputQueuedMessage['origin'];
+  resumeWithStoredPermissionMode?: boolean;
 }
 
 /** Orca dispatcher 内部日志接口，保持测试和宿主 logger 可替换。 */
@@ -155,6 +156,10 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   getSessionMeta: (sessionId: string) => Promise<TSessionMeta | null>;
   getSessionRowSnapshot: (sessionId: string) => Promise<OrcaInterAgentSessionRowSnapshot | null>;
   getLiveSession: (sessionId: string) => PersistedUserMessageSession | null | undefined;
+  directWorkerRecovery?: {
+    getInputAbortSignal(sessionId: string): AbortSignal;
+    rememberDirectWorkerInput(runtime: object, generation: number, item: AgentInputQueuedMessage, signal: AbortSignal): () => void;
+  };
   shouldQueueNewTurn: (sessionId: string) => boolean;
   /** Uses the input coordinator's steer guards and preserves uncertain-delivery ownership. */
   steerControlInput?: (
@@ -167,6 +172,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
     sessionId: string,
     meta: TSessionMeta,
   ) => Promise<AgentInputCreateOpts>;
+  hydrateActiveOrcaSession?: (sessionId: string, meta: TSessionMeta) => Promise<void>;
   ensureQueueRestored?: (sessionId: string) => Promise<boolean>;
   reserveNextInput?: (sessionId: string, item: AgentInputQueuedMessage) => void;
   enqueueQueuedMessage: (sessionId: string, item: AgentInputQueuedMessage) => void;
@@ -175,7 +181,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   ) => Promise<OrcaInterAgentSendToSessionInternalResult>;
   createDbMessage: (
     sessionId: string,
-    message: { clientId: string; role: 'user'; content: string },
+    message: { clientId: string; role: 'user'; content: string; agentMeta?: { origin: AgentInputQueuedMessage['origin'] } },
   ) => Promise<unknown>;
   beginDirectTurnChangeSet: (sessionId: string, clientId: string) => Promise<void>;
   abortDirectTurnChangeSet: (sessionId: string) => void;
@@ -325,16 +331,31 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     const agentMessageText = formatAgentMessage(params.source, params.rawContent, params.workerId, senderLabel);
     const persistedContent = formatOrcaCommunicationMessage(params.source, params.rawContent);
     let acceptedDidRun = false;
+    let revokeDirectReceipt: (() => void) | undefined;
     const runAccepted = async (): Promise<void> => {
       acceptedDidRun = true;
+      const recovery = params.source === 'lead' ? deps.directWorkerRecovery : undefined;
+      const runtime = recovery && deps.getLiveSession(params.targetSessionId);
+      const generation = runtime?.getTurnGeneration?.();
+      const signal = recovery?.getInputAbortSignal(params.targetSessionId);
       await params.onAccepted?.();
+      if (recovery && runtime && generation !== undefined && signal && !signal.aborted) {
+        const createOpts = await deps.buildCreateOptsForQueuedSession(params.targetSessionId, meta);
+        const item = buildQueuedOrcaInterAgentMessage({
+          clientId, agentMessageText, persistedContent, rawContent: params.rawContent,
+          senderLabel, createOpts, files: imageFiles,
+        });
+        revokeDirectReceipt = recovery.rememberDirectWorkerInput(runtime, generation, item, signal);
+      }
     };
     const rollbackAcceptedForRequeue = async (): Promise<void> => {
+      revokeDirectReceipt?.();
       if (!acceptedDidRun) return;
       await runAcceptedRollback(params.onAcceptedRollback, params.targetSessionId, clientId, log);
       acceptedDidRun = false;
     };
     const failureResult = async (dispatchOutcome: CollabDispatchFailureOutcome): Promise<DispatchOrcaInterAgentMessageResult> => {
+      revokeDirectReceipt?.();
       if (acceptedDidRun) {
         await runAcceptedRollback(params.onAcceptedRollback, params.targetSessionId, clientId, log);
       }
@@ -518,7 +539,11 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     }
 
     try {
+      await deps.hydrateActiveOrcaSession?.(params.targetSessionId, meta);
       const live = deps.getLiveSession(params.targetSessionId);
+      if (live?.isTurnRunning?.() || deps.hasSendToSessionLock(params.targetSessionId)) {
+        return enqueueQueuedMessage('orca inter-agent message queued after runtime preparation');
+      }
       if (live) {
         const result = await sendPersistedUserMessageToSession(deps, {
           session: live,
@@ -527,6 +552,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           clientId,
           source: params.meta.source,
           context: params.meta.context,
+          origin: { kind: 'orca', senderLabel, displayText: params.rawContent },
           onAccepted: runAccepted,
         });
         if (result.dispatched) {
@@ -555,6 +581,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         onAccepted: runAccepted,
         onAcceptedRollback: params.onAcceptedRollback,
         onAcceptedCommit: params.onAcceptedCommit,
+        resumeWithStoredPermissionMode: true,
         origin: {
           kind: 'orca',
           senderLabel: await resolveSenderLabel(),
@@ -647,10 +674,11 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
     clientId?: string;
     source: string;
     context: string;
+    origin?: AgentInputQueuedMessage['origin'];
     onAccepted?: () => void | Promise<void>;
   },
 ): Promise<CollabDirectDispatchResult> {
-  const { session, dbContent, agentMessage, clientId = deps.createId(), source, context, onAccepted } = params;
+  const { session, dbContent, agentMessage, clientId = deps.createId(), source, context, origin, onAccepted } = params;
   let turnChangeSetStarted = false;
   const result = await resolveCollabDispatchResult(
     () => session.send(agentMessage, {
@@ -662,6 +690,7 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
           clientId,
           role: 'user',
           content: dbContent,
+          ...(origin ? { agentMeta: { origin } } : {}),
         });
         await deps.beginDirectTurnChangeSet(session.id, clientId);
         turnChangeSetStarted = true;

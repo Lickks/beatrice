@@ -10,7 +10,7 @@ import os
 import select
 import subprocess
 import time
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 
 def kill_process(proc: subprocess.Popen[bytes]) -> None:
@@ -37,6 +37,7 @@ def read_pipes_bounded(
     deadline: float,
     max_bytes: int,
     stop_on_overflow: bool,
+    on_chunk: Callable[[int, bytes], None] | None = None,
 ) -> tuple[list[bytes], str | None]:
     """Read every stream to EOF, keeping at most ``max_bytes`` in total.
 
@@ -60,6 +61,8 @@ def read_pipes_bounded(
             if not chunk:
                 live.discard(fd)
                 continue
+            if on_chunk is not None:
+                on_chunk(index[fd], chunk)
             room = max_bytes - kept
             if len(chunk) > room:
                 if stop_on_overflow:

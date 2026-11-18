@@ -1,3 +1,5 @@
+import { SCHEDULE_AUTO_RESUME_FAILURE } from '@cindy/maker-shared/schedule-model';
+import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 /**
  * Phase 3: MakerScheduleRunner
  *
@@ -229,6 +231,7 @@ export interface SchedulerQueueDeps {
   getLastUserActionAt?(sessionId: string): number | null;
   /** 目标会话当前是否忙(turn 运行中 / 队列有积压 / 凭证切换等待中)。 */
   isSessionBusy(sessionId: string): boolean;
+  hasPendingInput?(sessionId: string): boolean;
   /**
    * 重启后内存还没有读回排队快照时，shouldQueueNewTurn 会把它当成忙。
    * 指定模型的任务会因此直接顺延，永远走不到入队时的恢复。
@@ -548,7 +551,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
   ): Promise<FireResult | undefined> {
     const restore = this.deps.schedulerQueue?.ensureQueueRestored;
     if (!restore) return undefined;
-    throwIfFireAborted(ctx.signal, 'queue snapshot restore');
+    assertFireCurrent(ctx, 'queue snapshot restore');
     let restored = false;
     try {
       restored = await restore(sessionId);
@@ -560,7 +563,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       });
       restored = false;
     }
-    throwIfFireAborted(ctx.signal, 'queue snapshot restore');
+    assertFireCurrent(ctx, 'queue snapshot restore');
     if (restored) return undefined;
     if (this.canDefer(schedule)) {
       return this.deferFire(schedule, sessionId, 'queue-restore-pending');
@@ -610,9 +613,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
    * 事件流进行中不能关;这里在 run 终态(done/error 已收)之后关,不冲突。
    */
   async fire(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
-    const holder: EphemeralSessionHolder = {};
+    const ownerScope = captureDataOwnerBroadcastScope();
+    const holder: EphemeralSessionHolder = { ownerScope };
     try {
-      throwIfFireAborted(ctx.signal, 'runner entry');
+      assertFireCurrent(ctx, 'runner entry');
       return await this.fireInner(schedule, ctx, holder);
     } finally {
       holder.releaseAgentSwitchLock?.();
@@ -627,19 +631,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       holder.headlessGhostSetupTurn?.close();
       holder.releaseUnattendedTurn?.();
       holder.releaseUnattendedTurn = undefined;
-      if (
-        holder.sessionId &&
-        !holder.keepAlive &&
-        (holder.closeOnAbort || !isSessionInTurn(holder.sessionId))
-      ) {
-        try {
-          await this.deps.maker.closeSession(holder.sessionId);
-        } catch (err) {
-          this.deps.logger.warn?.('[runner] ephemeral session close failed (non-fatal)', {
-            sessionId: holder.sessionId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+      if (holder.sessionId && !holder.keepAlive && isDataOwnerBroadcastScopeCurrent(ownerScope)) {
+        await this.closeEphemeralSessionAfterInputs(holder);
       }
       if (holder.worktreeSessionId && !holder.sessionId) {
         await WorktreePool.releaseWorktree(holder.worktreeSessionId).catch((err) => {
@@ -650,6 +643,36 @@ export class MakerScheduleRunner implements ScheduleRunner {
         });
       }
     }
+  }
+
+  private async closeEphemeralSessionAfterInputs(holder: EphemeralSessionHolder): Promise<void> {
+    const sessionId = holder.sessionId!;
+    const session = holder.session;
+    if (!session || this.deps.maker.getSession(sessionId) !== session) return;
+
+    const busy = () => isSessionInTurn(sessionId)
+      || this.deps.schedulerQueue?.hasPendingInput?.(sessionId)
+      || (session.listBackgroundTasks?.().length ?? 0) > 0;
+
+    const attempt = async (): Promise<void> => {
+      if (!isDataOwnerBroadcastScopeCurrent(holder.ownerScope) ||
+        this.deps.maker.getSession(sessionId) !== session) return;
+      try {
+        if (holder.closeOnAbort || !busy()) {
+          await this.deps.maker.closeSession(sessionId);
+          return;
+        }
+      } catch (error) {
+        this.deps.logger.warn?.('[runner] ephemeral session close failed (non-fatal)', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      const timer = setTimeout(() => { void attempt(); }, 1_000);
+      timer.unref?.();
+    };
+    await attempt();
   }
 
   /** 目标会话已归档/删除的心跳任务:保留历史,暂停自身(幂等),不当失败收口。 */
@@ -811,11 +834,18 @@ export class MakerScheduleRunner implements ScheduleRunner {
     if (isHeartbeat) {
       // 直发路径不经过 makerSendTransaction。先落实 pending switch,再读取 meta/row,
       // 才能让本轮 createSession 与 send 都指向切换后的 live engine。
-      throwIfFireAborted(ctx.signal, 'credential switch setup');
+      assertFireCurrent(ctx, 'credential switch setup');
       const restorePending = await this.restoreBoundQueue(schedule, ctx, sessionId);
       if (restorePending) return restorePending;
-      const selection: ScheduledModelSelection | undefined = schedule.modelAgentKind && schedule.model?.trim()
-        ? { agentKind: schedule.modelAgentKind, model: schedule.model,
+      let modelAgentKind = schedule.modelAgentKind;
+      if (!modelAgentKind && schedule.model?.trim() && this.deps.acquirePendingAgentSwitch) {
+        const savedTask = await this.deps.maker.getSessionMeta(sessionId);
+        if (savedTask?.agentKind && savedTask.agentKind !== schedule.agentKind) {
+          modelAgentKind = schedule.agentKind;
+        }
+      }
+      const selection: ScheduledModelSelection | undefined = modelAgentKind && schedule.model?.trim()
+        ? { agentKind: modelAgentKind, model: schedule.model,
             providerId: schedule.providerId?.trim() || null,
             effort: (schedule.effort as Effort | undefined) ?? null, fastMode: schedule.fastMode === true }
         : undefined;
@@ -846,7 +876,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         }
         throw error;
       }
-      throwIfFireAborted(ctx.signal, 'credential switch setup');
+      assertFireCurrent(ctx, 'credential switch setup');
       const [meta, row] = await Promise.all([
         this.deps.maker.getSessionMeta(sessionId).catch(() => null),
         getSessionRowSnapshot(sessionId),
@@ -968,7 +998,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 3. workingDir 解析（heartbeat 模式不允许自己建 worktree —— 已有 session 的 workDir 是权威）
     // The heartbeat metadata lookup above can take time.  Check again before
     // allocating a dialogue directory or creating an ephemeral worktree.
-    throwIfFireAborted(ctx.signal, 'workspace allocation');
+    assertFireCurrent(ctx, 'workspace allocation');
     let workingDir = isHeartbeat ? heartbeatWorkingDir : schedule.workingDir;
     // 未指定目录且不要 worktree → 对话语义(分配 app 管理的工作区)。MCP/对话路径创建的
     // 任务经常不带 workingDir,"没选目录"应当意味着"用对话工作区",不是"永远报错"。
@@ -1237,7 +1267,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           return this.failOrDeferSessionRunning(schedule, ctx, sessionId, true);
         }
         try {
-          throwIfFireAborted(ctx.signal, 'credential mode switch');
+          assertFireCurrent(ctx, 'credential mode switch');
           if (liveSession.agentKind === 'codex') {
             await prepareLocalCodexCredentialModeSwitch({
               maker: this.deps.maker,
@@ -1252,7 +1282,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
               signal: ctx.signal,
             });
           }
-          throwIfFireAborted(ctx.signal, 'credential mode switch');
+          assertFireCurrent(ctx, 'credential mode switch');
         } catch (err) {
           if (err instanceof CredentialModeSwitchBusyError) {
             return this.failOrDeferSessionRunning(schedule, ctx, sessionId, isHeartbeat);
@@ -1272,7 +1302,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
     // The worktree path can also await filesystem work, so cancellation may
     // have arrived after the preceding guard.  Never create a late session.
-    throwIfFireAborted(ctx.signal, 'session creation');
+    assertFireCurrent(ctx, 'session creation');
     let session: Awaited<ReturnType<Maker['createSession']>>;
     try {
       session = await this.deps.maker.createSession({
@@ -1304,7 +1334,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // (非 heartbeat、非持续会话)在 run 终态后关。必须在 createSession 成功后立刻
     // 登记,后续任何 throw 都能被收尾。
     holder.sessionId = session.id;
+    holder.session = session;
     holder.keepAlive = isHeartbeat || !!schedule.persistentSession;
+    assertFireCurrent(ctx, 'session creation');
     holder.headlessGhostSetupTurn = createHeadlessGhostSetupTurnGuard(session.id, holder);
 
     // 4.4.1 heartbeat 模型 / effort 同步：schedule 上的选择与绑定 session 当前值
@@ -1502,7 +1534,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 失败仅 warn,不影响本次 fire；下次 fire 会再尝试绑定。
     if (!isHeartbeat && schedule.persistentSession && this.scheduler) {
       try {
-        await this.scheduler.update(schedule.id, { targetSessionId: session.id });
+        await this.scheduler.updateFromCurrent(schedule.id, async (current) => (
+          current.persistentSession && !current.targetSessionId
+            ? { targetSessionId: session.id }
+            : {}
+        ));
       } catch (err) {
         this.deps.logger.warn?.('[runner] persistentSession bind failed (non-fatal)', err);
       }
@@ -1632,7 +1668,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       // session.abort() is best-effort when no turn has started yet.  The
       // explicit guard prevents a cancellation racing the setup above from
       // dispatching a new agent turn.
-      throwIfFireAborted(ctx.signal, 'agent turn dispatch');
+      assertFireCurrent(ctx, 'agent turn dispatch');
       // 停用轴派发前重裁决(PR #744 review 第十六轮):fire 入口的裁决到这里隔着
       // 凭证切换 / createSession / 模型同步 / 交接准备等多个长 await,期间路由可能
       // 刚被停用 —— 按**实际将运行的路由**(runtimeModel + 会话此刻的来源)再判一次,
@@ -1692,6 +1728,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         resolveAutoReviewUserIntent: async () =>
           restoreAutoReviewUserIntent(await this.deps.readAutoReviewHistory(session.id).catch(() => [])),
         onAccepted: async () => {
+          ctx.assertOwner?.();
           // createSession 之后到真正 dispatch 之间仍会 await 模型切换、baseline
           // 等准备工作。复用 desktop session 时不能在这些准备阶段把用户正在跑的
           // turn 误标成 headless；只在本轮 send 真正跨过接受边界后 acquire。
@@ -1757,7 +1794,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       // scheduler does not emit a spurious failure notification.  Consume a
       // handoff first when the turn was accepted, so an aborted accepted send
       // cannot replay the same handoff on the next fire.
-      throwIfFireAborted(ctx.signal, 'agent turn dispatch');
+      assertFireCurrent(ctx, 'agent turn dispatch');
       const outcome = toDesktopSessionDispatchOutcome(sendResult, {
         source: 'scheduler-runner',
         context: sendContext,
@@ -2099,6 +2136,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       persistedContent: schedule.prompt,
       origin,
       onAccepted: async () => {
+        ctx.assertOwner?.();
         dispatched = true;
         // Queue admission happens while another (possibly user-driven)
         // Desktop turn still owns the session. Only the accepted scheduler
@@ -2744,6 +2782,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
               role: 'assistant',
               content: assistantText,
               agentMeta: {
+                turnCompleted: true,
                 origin: {
                   kind: 'scheduler',
                   scheduleId: schedule.id,
@@ -2826,6 +2865,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       let offStatus: () => void = () => undefined;
       let currentSession: Session | null = null;
       let settled = false;
+      let lastTerminalError: string | undefined;
       const clearInterruptedDoneTimer = (): void => {
         if (interruptedDoneTimer) {
           clearTimeout(interruptedDoneTimer);
@@ -3025,6 +3065,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           finish();
         } else if (isTerminalAgentErrorEvent(ev)) {
           const error = extractErr(ev.data);
+          lastTerminalError = redactSensitiveText(error).slice(0, 1_000);
           ignorePairedInterruptedDone = true;
           clearInterruptedDoneTimer();
           interruptedDoneTimer = setTimeout(() => {
@@ -3069,7 +3110,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       autoResumeFailureUnsub = this.deps.schedulerQueue?.onAutoResumeFailed?.(
         sessionId,
         options.origin.runId,
-        () => fail(new Error('scheduled task auto-resume failed')),
+        () => fail(new Error(formatAutoResumeFailure(lastTerminalError))),
       );
       stopListeningTurn = (): void => {
         cleanup();
@@ -3176,6 +3217,10 @@ export function buildSilentRunInstruction(): string {
   ].join('');
 }
 
+function formatAutoResumeFailure(detail?: string): string {
+  return detail ? `${SCHEDULE_AUTO_RESUME_FAILURE}: ${detail}` : SCHEDULE_AUTO_RESUME_FAILURE;
+}
+
 function extractErr(data: unknown): string {
   if (data && typeof data === 'object' && 'message' in data) {
     return String((data as { message: unknown }).message);
@@ -3197,10 +3242,11 @@ type FireAbortStage =
   | 'credential switch setup'
   | 'credential mode switch';
 
-function throwIfFireAborted(signal: AbortSignal, stage: FireAbortStage): void {
-  if (signal.aborted) {
+function assertFireCurrent(ctx: FireContext, stage: FireAbortStage): void {
+  if (ctx.signal.aborted) {
     throw new Error(`schedule fire aborted before ${stage}`);
   }
+  ctx.assertOwner?.();
 }
 
 /**
@@ -3209,6 +3255,8 @@ function throwIfFireAborted(signal: AbortSignal, stage: FireAbortStage): void {
  * 用 per-call 对象而非实例字段:并发 fire(多任务同 tick 触发)互不串扰。
  */
 interface EphemeralSessionHolder {
+  ownerScope: ReturnType<typeof captureDataOwnerBroadcastScope>;
+  session?: Session;
   /** 前置检查 stdout,包成不可信数据块后追加到本轮 prompt 末尾;只在检查通过时设置。 */
   preRunHookOutput?: string;
   sessionId?: string;

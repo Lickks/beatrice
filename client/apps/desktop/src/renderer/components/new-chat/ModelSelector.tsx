@@ -611,6 +611,8 @@ interface ModelSelectorProps {
    * 同一动机;单实例的 composer 不传,行为不变。
    */
   ariaContext?: string;
+  /** Increasing value requests opening the picker from an adjacent action. */
+  openRequest?: number;
   /**
    * session-agent-switch:会话内显式两步切换引擎(先选 Agent,再选模型)。
    * 传入后列表顶部渲染 Claude / Codex 分段;切到非当前引擎的 tab 进入「浏览目标
@@ -2430,6 +2432,7 @@ export function ModelSelector({
   reselectEmitsChange = false,
   unknownModelLabel,
   ariaContext,
+  openRequest,
   currentProviderId,
   sourceDisconnected = false,
   actualRoute = false,
@@ -2520,6 +2523,13 @@ export function ModelSelector({
       },
     };
   }, [agentSwitch, setOpenWithoutAutoRefresh]);
+
+  const handledOpenRequest = useRef(0);
+  useEffect(() => {
+    if (!openRequest || openRequest === handledOpenRequest.current) return;
+    handledOpenRequest.current = openRequest;
+    handleOpenChange(true);
+  }, [openRequest, handleOpenChange]);
 
   // 统一面板下没有「先切分段再选模型」那一步,跨引擎的确认落在**真正选中那一行**的这一下。
   // 确认用的 AlertDialog 同样会被 Popover 当成外部交互顺手把面板收掉,所以复用上面那把

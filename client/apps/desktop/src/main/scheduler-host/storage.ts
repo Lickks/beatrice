@@ -1,3 +1,4 @@
+import { SCHEDULE_AUTO_RESUME_FAILURE } from '@cindy/maker-shared/schedule-model';
 /**
  * Phase 2: DrizzleScheduleStorage —— `ScheduleStorage` 接口的 SQLite 实现。
  *
@@ -96,6 +97,8 @@ export interface ScheduleSidebarIndexRun {
   status: ScheduleRun['status'];
   readAt?: number;
   firedAt?: number;
+  finishedAt?: number;
+  autoResumeFailed?: boolean;
   /** 仅 failed / interrupted 携带：失败分类与是否已被之后的运行证实恢复。 */
   failureKind?: 'precheck' | 'rate-limit' | 'execution';
   failureRecovered?: boolean;
@@ -724,6 +727,9 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         status: scheduleRuns.status,
         readAt: scheduleRuns.readAt,
         firedAt: scheduleRuns.firedAt,
+        finishedAt: scheduleRuns.finishedAt,
+        autoResumeFailed: sql<boolean>`${scheduleRuns.errorMsg} = ${SCHEDULE_AUTO_RESUME_FAILURE}
+          OR ${scheduleRuns.errorMsg} LIKE ${SCHEDULE_AUTO_RESUME_FAILURE + ': %'}`,
         failureRecovered: failureRecoveredSql('schedule_runs'),
         failureKind: failureKindSql('schedule_runs'),
       };
@@ -788,7 +794,12 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         readAt: row.readAt ?? undefined,
         firedAt: row.firedAt ?? undefined,
         ...(row.status === 'failed' || row.status === 'interrupted'
-          ? { failureRecovered: Boolean(row.failureRecovered), failureKind: row.failureKind }
+          ? {
+              failureRecovered: Boolean(row.failureRecovered),
+              failureKind: row.failureKind,
+              finishedAt: row.finishedAt ?? undefined,
+              autoResumeFailed: Boolean(row.autoResumeFailed),
+            }
           : {}),
       }));
 

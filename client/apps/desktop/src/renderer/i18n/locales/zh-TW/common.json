@@ -6608,6 +6608,8 @@
       "effortLabel": "推理強度",
       "customRolePredefinedError": "自定義角色名不能使用預設角色名",
       "title": "建立新 Worker",
+      "savedModelUnavailable": "上次選取的模型或來源已無法使用。",
+      "reselectModel": "重新選取",
       "noAvailableModels": "沒有可用的 {{agent}} 模型，請在設定中檢查供應商連線和憑證。",
       "roleLabel": "角色名",
       "submit": "建立 Worker",
@@ -8898,6 +8900,8 @@
         "titleEdit": "編輯自動化",
         "titleProjectEdit": "編輯專案自動化",
         "createAria": "建立自動化",
+        "expandPrompt": "展開編輯",
+        "collapsePrompt": "收合編輯",
         "promptPlaceholder": "示例：在 Sentry 中查詢新崩潰並總結關鍵迴歸。",
         "namePlaceholder": "為這個自動化命名"
       },

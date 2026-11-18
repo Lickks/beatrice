@@ -16,6 +16,8 @@ export interface OrcaIdleReleaseCandidate {
 /** Runtime session surface used to protect a live turn from background release. */
 export interface OrcaIdleReleaseSession {
   isTurnRunning(): boolean;
+  getTurnGeneration?(): number;
+  listBackgroundTasks?(): readonly unknown[];
 }
 
 /** Timer handle abstraction keeps the watcher deterministic under fake timers. */
@@ -33,7 +35,7 @@ export interface OrcaIdleReleaseWatcherDeps {
   hasPendingInput(sessionId: string): Promise<boolean>;
   markReleased(candidate: OrcaIdleReleaseCandidate, releasedAt: number): Promise<boolean>;
   touchWorker(workerId: string, updatedAt: number): Promise<void>;
-  closeSession(sessionId: string): Promise<void>;
+  closeSession(sessionId: string): Promise<boolean | void>;
   broadcastWorkerChanged(leadSessionId: string): void;
   now(): number;
   timer: OrcaIdleReleaseTimer;
@@ -88,7 +90,8 @@ export function createOrcaIdleReleaseWatcher(
 
             // Sends and releases share this lock. Re-read the live session only after
             // acquiring it so a newly accepted turn cannot be closed by this scan.
-            if (session.isTurnRunning()) {
+            const generation = session.getTurnGeneration?.();
+            if (session.isTurnRunning() || (session.listBackgroundTasks?.().length ?? 0) > 0) {
               await deps.touchWorker(candidate.id, deps.now());
               return;
             }
@@ -100,7 +103,11 @@ export function createOrcaIdleReleaseWatcher(
               return;
             }
 
-            await deps.closeSession(candidate.sessionId);
+            if (deps.getSession(candidate.sessionId) !== session || session.getTurnGeneration?.() !== generation) return;
+            if (await deps.closeSession(candidate.sessionId) === false) {
+              await deps.touchWorker(candidate.id, deps.now());
+              return;
+            }
 
             const releasedAt = deps.now();
             const marked = await deps.markReleased(candidate, releasedAt);

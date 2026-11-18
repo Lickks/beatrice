@@ -102,6 +102,11 @@ function isStreamTruncationError(signals: InterruptedTurnErrorSignals): boolean 
  * 状态码，网络 errno 也没有 SDK tag。已分类 reason 优先；其余候选先排除明确的
  * 4xx／鉴权／额度等拒绝信号，再走临时网络／过载文案兼容。
  */
+export function isUnexpectedWorkerStreamEnd(signals: InterruptedTurnErrorSignals): boolean {
+  return signals.reason === 'session_event_loop_crashed' &&
+    signals.message === 'Session event loop stopped unexpectedly without a terminal event';
+}
+
 export function isInterruptedTurnError(signals: InterruptedTurnErrorSignals): boolean {
   const reason = typeof signals.reason === 'string' ? signals.reason : '';
   // 例外先行：`upstream-overload` 是**已归类为可重试**的 reason，它本身就是比文案更可靠的

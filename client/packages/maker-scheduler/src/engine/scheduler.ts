@@ -124,6 +124,8 @@ function validateScheduleExecutionShape(
 export interface SchedulerOptions {
   storage: ScheduleStorage;
   runner: ScheduleRunner;
+  captureFireOwner?: () => () => void;
+  validateSavedRoute?: (schedule: Schedule) => Promise<void>;
   clock?: Clock;
   logger?: Logger;
   tickIntervalMs?: number;
@@ -333,6 +335,8 @@ interface InflightRunDiagnostic extends SchedulerInflightRun {
 export class Scheduler extends EventEmitter {
   private readonly storage: ScheduleStorage;
   private readonly runner: ScheduleRunner;
+  private readonly captureFireOwner?: () => () => void;
+  private readonly validateSavedRoute?: (schedule: Schedule) => Promise<void>;
   private readonly clock: Clock;
   private readonly logger?: Logger;
   private readonly tickIntervalMs: number;
@@ -424,6 +428,8 @@ export class Scheduler extends EventEmitter {
     super();
     this.storage = opts.storage;
     this.runner = opts.runner;
+    this.captureFireOwner = opts.captureFireOwner;
+    this.validateSavedRoute = opts.validateSavedRoute;
     this.clock = opts.clock ?? { now: () => Date.now() };
     this.logger = opts.logger;
     this.tickIntervalMs = opts.tickIntervalMs ?? DEFAULT_TICK_MS;
@@ -748,14 +754,18 @@ export class Scheduler extends EventEmitter {
     // Track edits across claim/persistence awaits, before runner.fire exists.
     this.automaticDispatchSchedules.set(runId, schedule);
     try {
-      await this.fireOneInner(schedule, runId);
+      await this.fireOneInner(schedule, runId, this.captureFireOwner?.());
     } finally {
       this.automaticDispatchSchedules.delete(runId);
       this.finishInflightAttempt(runId);
     }
   }
 
-  private async fireOneInner(schedule: Schedule, runId: string): Promise<void> {
+  private async fireOneInner(
+    schedule: Schedule,
+    runId: string,
+    assertOwner?: () => void,
+  ): Promise<void> {
     // 跨进程互斥:先在 DB 对这次触发做原子认领(CAS:nextFireAt 必须仍等于本进程
     // 内存里看到的值)。dev / release 双开共用同一 DB 时两边引擎会同时判定"到点
     // 了",只有认领成功的一方真正执行;失败方刷新内存副本后放弃,保证同一次到点
@@ -863,12 +873,15 @@ export class Scheduler extends EventEmitter {
     let knownSessionId: string | undefined;
     this.updateInflightAttempt(runId, 'running');
     try {
+      assertOwner?.();
       if (schedule.targetSessionId) {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
+      assertOwner?.();
       const result = await this.runner.fire(schedule, {
         runId,
         firedAt,
+        assertOwner,
         signal: controller.signal,
         canDispatch: () => !hasExpired(this.automaticDispatchSchedules.get(runId) ?? schedule, this.clock.now()),
         onSessionBound: this.buildOnSessionBound(schedule.id, runId),
@@ -1126,7 +1139,7 @@ export class Scheduler extends EventEmitter {
       phase: 'loading',
     });
     try {
-      return await this.runNowInner(id, runId);
+      return await this.runNowInner(id, runId, { assertOwner: this.captureFireOwner?.() });
     } finally {
       this.finishInflightAttempt(runId);
     }
@@ -1135,9 +1148,15 @@ export class Scheduler extends EventEmitter {
   private async runNowInner(
     id: string,
     runId: string,
-    options?: { deferToCaller?: boolean; expectedSchedule?: ScheduleMutationGuard },
+    options?: {
+      deferToCaller?: boolean;
+      expectedSchedule?: ScheduleMutationGuard;
+      assertOwner?: () => void;
+    },
   ): Promise<{ runId: string }> {
+    const assertOwner = options?.assertOwner;
     const schedule = await this.storage.get(id);
+    assertOwner?.();
     if (!schedule) throw new Error(`Schedule not found: ${id}`);
     this.updateInflightAttempt(runId, 'persisting', schedule);
     const firedAt = this.clock.now();
@@ -1190,12 +1209,15 @@ export class Scheduler extends EventEmitter {
     let knownSessionId: string | undefined;
     this.updateInflightAttempt(runId, 'running');
     try {
+      assertOwner?.();
       if (schedule.targetSessionId) {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
+      assertOwner?.();
       const result = await this.runner.fire(schedule, {
         runId,
         firedAt,
+        assertOwner,
         signal: controller.signal,
         onSessionBound: this.buildOnSessionBound(schedule.id, runId),
         onPreRunHookCompleted: this.buildOnPreRunHookCompleted(runId),
@@ -1420,6 +1442,7 @@ export class Scheduler extends EventEmitter {
     if (schedule.targetSessionId) {
       await this.validateTargetSession?.(schedule.targetSessionId, 'create', schedule);
     }
+    await this.validateSavedRoute?.(schedule);
     const inserted = await this.storage.insert(schedule);
     if (inserted.status === 'active') this.activeSchedules.set(id, inserted);
     this.emitEvent({ type: 'changed', scheduleId: id });
@@ -1505,6 +1528,11 @@ export class Scheduler extends EventEmitter {
     );
     if (candidate.targetSessionId) {
       await this.validateTargetSession?.(candidate.targetSessionId, 'update', candidate);
+    }
+    const routeKeys = ['targetSessionId', 'workingDir', 'agentKind', 'modelAgentKind', 'model',
+      'providerId', 'effort', 'fastMode', 'executionMode'] as const;
+    if (routeKeys.some((key) => candidate[key] !== existing[key])) {
+      await this.validateSavedRoute?.(candidate);
     }
     // 到期但尚未执行的 Once 可以通过修改截止时间恢复；已经消费的 Once 保持终态。
     // 改成循环任务也可恢复。状态恢复集中在引擎层，让各调用方共享相同语义。

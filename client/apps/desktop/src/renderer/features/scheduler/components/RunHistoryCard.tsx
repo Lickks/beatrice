@@ -1,3 +1,4 @@
+import { SCHEDULE_AUTO_RESUME_FAILURE } from '@cindy/maker-shared/schedule-model';
 /**
  * RunHistoryCard — 单条 run 卡片
  * ---------------------------------------------------------------------------
@@ -149,7 +150,11 @@ export function RunHistoryCard({
   sessionReference,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const errorCode = run.errorMsg ? parseAgentErrorCode(run.errorMsg)?.code : undefined;
+  const recoveryPrefix = `${SCHEDULE_AUTO_RESUME_FAILURE}: `;
+  const errorDetail = run.errorMsg?.startsWith(recoveryPrefix)
+    ? run.errorMsg.slice(recoveryPrefix.length)
+    : run.errorMsg;
+  const errorCode = errorDetail ? parseAgentErrorCode(errorDetail)?.code : undefined;
   const errorKey = errorCode ? `chat.remoteError.${errorCode}` : undefined;
   const navigate = useNavigate();
   const isLegacySessionRun = run.id.startsWith(LEGACY_SESSION_RUN_ID_PREFIX);

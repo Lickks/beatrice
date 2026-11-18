@@ -8586,6 +8586,8 @@
         "saveAria": "자동화 저장",
         "createAria": "자동화 만들기",
         "namePlaceholder": "이 자동화의 이름을 지정하세요",
+        "expandPrompt": "프롬프트 펼치기",
+        "collapsePrompt": "프롬프트 접기",
         "promptPlaceholder": "예: Sentry에서 새로운 크래시를 찾아 주요 회귀를 요약합니다."
       },
       "executionMode": {
@@ -9992,6 +9994,8 @@
       "agentLabel": "Agent",
       "modelLabel": "모델",
       "permissionLabel": "권한 모드",
+      "savedModelUnavailable": "저장한 모델 또는 연결을 사용할 수 없습니다.",
+      "reselectModel": "다른 모델 선택",
       "noAvailableModels": "사용 가능한 {{agent}} 모델이 없습니다. 설정에서 제공자 연결과 자격 증명을 확인하세요.",
       "effortLabel": "추론 강도",
       "initialTaskLabel": "초기 작업",

@@ -989,6 +989,7 @@ import {
   InterruptedTurnAutoResumeGuard,
   isAutoResumeUserMessage,
   isInterruptedTurnError,
+  isUnexpectedWorkerStreamEnd,
   isSubstantiveProgressEvent,
   type InterruptedTurnErrorSignals,
 } from './interruptedTurnAutoResume.js';
@@ -3292,6 +3293,7 @@ export type SchedulerEnqueueResult = { clientId: string } | { duplicate: true } 
 
 interface SchedulerQueueBridge {
   ensureQueueRestored(sessionId: string): Promise<boolean>;
+  hasPendingInput(sessionId: string): boolean;
   isSessionBusy(sessionId: string): boolean;
   hasQueuedPrompt(sessionId: string, scheduleId: string): boolean;
   enqueuePrompt(req: SchedulerQueuedPromptRequest): Promise<SchedulerEnqueueResult>;
@@ -3311,6 +3313,10 @@ export async function ensureSchedulerQueueRestored(sessionId: string): Promise<b
 
 export function isSchedulerTargetSessionBusy(sessionId: string): boolean {
   return schedulerQueueBridgeHolder?.isSessionBusy(sessionId) ?? false;
+}
+
+export function hasPendingSchedulerTargetInput(sessionId: string): boolean {
+  return schedulerQueueBridgeHolder?.hasPendingInput(sessionId) ?? false;
 }
 
 export function hasQueuedSchedulerPrompt(sessionId: string, scheduleId: string): boolean {
@@ -4971,7 +4977,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           }
         }
         // Worker turn 结束后交给 OrcaTeamService 处理 DB status、广播与 auto-bridge。
-        if (!isContinuationBoundary) {
+        const workerStreamRecovery = autoResumeSuppressesPersist && isUnexpectedWorkerStreamEnd(
+          attributedEvent.data as InterruptedTurnErrorSignals,
+        );
+        if (!isContinuationBoundary && !workerStreamRecovery) {
           const workerTerminalCapture = orcaTeamServiceForEvents?.captureWorkerTerminalTurn(session.id);
           // Seal the product terminal synchronously before the start barrier lets a queued
           // direct-user turn reuse this session's report identity.
@@ -10071,10 +10080,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               clientId,
             });
             createdPreviewStarted = true;
-            await createDbMessage(session.id, {
+            await createUserMessageDurably(session.id, {
               clientId,
               role: 'user',
               content: persistedContent ?? message,
+              ...(queuedOrigin ? { agentMeta: { origin: queuedOrigin } } : {}),
             });
             // F4: send_to_session 的 create 分支也建了一条用户可见新会话(有 title + 落了 user
             // 消息),同属"新建会话需同步所有窗侧栏"的 purpose。广播跟 user row 持久化
@@ -10225,10 +10235,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           clientId,
         });
         userPromptPreviewStarted = true;
-        await createDbMessage(targetSessionId, {
+        await createUserMessageDurably(targetSessionId, {
           clientId,
           role: 'user',
           content: persistedContent ?? message,
+          ...(queuedOrigin ? { agentMeta: { origin: queuedOrigin } } : {}),
         });
         await runAcceptedCallback(onAccepted, targetSessionId, clientId);
       };
@@ -10898,7 +10909,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     steerControlInput: (sessionId, item, expectedTurn) =>
       inputCoordinator.steerControlInput(sessionId, { item }, expectedTurn),
     hasSendToSessionLock: (sessionId) => sendToSessionLocks.has(sessionId),
+    directWorkerRecovery: {
+      getInputAbortSignal: (id) => inputCoordinator.getInputAbortSignal(id),
+      rememberDirectWorkerInput: (runtime, generation, item, signal) =>
+        inputCoordinator.rememberDirectWorkerInput(runtime, generation, item, signal),
+    },
     buildCreateOptsForQueuedSession,
+    hydrateActiveOrcaSession: (sessionId, meta) => withSendToSessionLock(sessionId, async () => {
+      const current = maker.getSession(sessionId);
+      if (!current || current.isTurnRunning() || isOrcaMcpHydrated(sessionId)) return;
+      const options = await buildCreateOptsForQueuedSession(sessionId, meta);
+      const result = await rehydrateActiveOrcaSessionIfNeeded(sessionId, options as CreateOpts);
+      if (result?.kind === 'failure') throw new Error('Orca session could not load its collaboration runtime');
+    }),
     enqueueQueuedMessage: (sessionId, item) => {
       // 先 await 恢复再 enqueue:确保恢复的排队 prompt 在新消息之前,且恢复后
       // 队列处于 paused 态不会被新消息的 getDrainableHead 立刻 drain。
@@ -10913,7 +10936,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     reserveNextInput: (sessionId, item) => { inputCoordinator.reserveNextInput(sessionId, item); },
     sendToSessionInternal,
-    createDbMessage,
+    createDbMessage: createUserMessageDurably,
     beginDirectTurnChangeSet: async (sessionId, clientId) => {
       const liveSession = maker.getSession(sessionId);
       if (!liveSession) {
@@ -11844,7 +11867,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .set({ updatedAt })
         .where(eq(orcaWorkers.id, workerId));
     },
-    closeSession: (sessionId) => maker.closeSession(sessionId),
+    closeSession: async (sessionId) => {
+      const session = maker.getSession(sessionId);
+      if (!session) return false;
+      if (session.getStatus() === 'error') {
+        await maker.closeSession(sessionId);
+        return true;
+      }
+      return session.closeIfIdle();
+    },
     broadcastWorkerChanged: (leadSessionId) => {
       broadcastToAllWindows(MAKER_PUSH.ORCA_WORKER_CHANGED, { leadSessionId });
     },
@@ -12211,7 +12242,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   };
 
-  const createUserMessageDurably: typeof createDbMessage = async (sessionId, message, opts) => {
+  async function createUserMessageDurably(
+    ...[sessionId, message, opts]: Parameters<typeof createDbMessage>
+  ): ReturnType<typeof createDbMessage> {
     // 真实用户消息(renderer 发送事务)→ 给两个自动续跑守卫充值额度。
     //
     // **必须按 agentMeta.autoResume 排除自动补发的消息。** silent-stop 的自动续跑
@@ -12292,13 +12325,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       releasePendingOutcomeOnFailure();
       throw err;
     }
-  };
+  }
 
   const readAutoReviewHistory = async (sessionId: string) => {
     await drainPersistQueueForSession(sessionId);
     return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
   };
-  const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
+  const {
+    sendToAgentAccepted: sendToAgentAcceptedUnlocked,
+    rehydrateActiveOrcaSessionIfNeeded,
+  } = createMakerSendTransaction({
     readAutoReviewHistory,
     readScheduledPermissions: getSessionFsSnapshot,
     getSession: (sessionId) => maker.getSession(sessionId),
@@ -13390,7 +13426,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       signals: InterruptedTurnErrorSignals,
       item: AgentInputQueuedMessage,
     ) => {
-      if (!isInterruptedTurnError(signals)) return null;
+      const workerStreamEnded = item.createOpts.orcaRole === 'worker' &&
+        item.origin?.kind === 'orca' && isUnexpectedWorkerStreamEnd(signals);
+      if (!isInterruptedTurnError(signals) && !workerStreamEnded) return null;
       const erroredAt = Date.now();
       const decision = interruptedTurnAutoResumeGuard.onInterruptedTurn(sessionId, erroredAt);
       if (decision.action !== 'resume') {
@@ -13431,7 +13469,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (schedulerRunId) {
         beginSchedulerAutoResume(sessionId, schedulerRunId, decision.attemptToken);
       }
-      if (signals.reason === 'codex_reconnect_stalled') {
+      if (signals.reason === 'codex_reconnect_stalled' || workerStreamEnded) {
         const runtimeSession = getStableSessionForTurnBoundary(sessionId);
         if (runtimeSession) {
           pendingCodexReconnectStalledRebuilds.set(runtimeSession, decision.attemptToken);
@@ -13829,6 +13867,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 已随账号切换失效,runner 侧 run 也已被 sweep 收尾)。
   schedulerQueuedPromptDiscardWatchers.clear();
   schedulerQueueBridgeHolder = {
+    hasPendingInput: (sessionId) =>
+      inputCoordinator.hasPendingQueuedWork(sessionId) ||
+      inputCoordinator.hasQueuedItemWhere(sessionId, () => true, { includeRecovery: true }),
     isSessionBusy: (sessionId) => {
       // 两个视角取并集:coordinator 队列/锁/凭证切换视角(shouldQueueNewTurn,
       // 含 dispatch-boundary busy)∪ turn 活动视角(tracker + live session 自报,

@@ -105,11 +105,13 @@ def run_workspace_command(
     syntax_only: bool = False,
     timeout: float | None = None,
     tail_bytes: int | None = None,
+    stderr_tail_bytes: int = 0,
 ) -> dict[str, Any]:
     """Run one shell command in the operator workspace. Never raises for spawn/timeout.
 
     ``tail_bytes``: stderr 并进 stdout，只留输出末尾这么多字节（检查类命令要看最后的报错）；
-    不给就是 stdout / stderr 各自保头、64KB 封顶。
+    不给就是 stdout / stderr 各自保头、64KB 封顶。定时脚本还可请求有界的
+    stderrTail，失败记录需要最后一段报错。
 
     ``syntax_only``: 只让 shell 解析命令（``-n``），不执行；语法错误时退出码非 0、
     报错在 stderr。定时任务前置检查保存前和运行前用它把写错的命令拦下，否则 shell
@@ -187,6 +189,13 @@ def run_workspace_command(
 
     # 边读边限：超出上限的输出直接丢弃，命令照常跑完，节点内存不随输出增长。
     deadline = time.monotonic() + (CMD_TIMEOUT_SEC if timeout is None else timeout)
+    stderr_tail = bytearray()
+
+    def collect_stderr_tail(index: int, chunk: bytes) -> None:
+        if index == 1:
+            stderr_tail.extend(chunk)
+            del stderr_tail[:-stderr_tail_bytes]
+
     if tail_bytes:
         out_b, timed_out = read_tail_bounded(proc, proc.stdout, deadline=deadline, tail_bytes=tail_bytes)
         stdout, stderr = decode_output_buffer(out_b), ""
@@ -197,6 +206,7 @@ def run_workspace_command(
             deadline=deadline,
             max_bytes=2 * MAX_OUTPUT_BYTES + 1,
             stop_on_overflow=False,
+            on_chunk=collect_stderr_tail if stderr_tail_bytes else None,
         )
         timed_out = stop == "timeout"
         stdout, _ = clip_output(out_b or b"")
@@ -211,7 +221,7 @@ def run_workspace_command(
     code = proc.returncode
     if code is None:
         code = -1
-    return _result(
+    result = _result(
         cmd_line=line,
         cwd=cwd_s,
         exit_code=int(code),
@@ -220,3 +230,6 @@ def run_workspace_command(
         elapsed_ms=int((time.monotonic() - started) * 1000),
         timed_out=timed_out,
     )
+    if stderr_tail_bytes and not tail_bytes:
+        result["stderrTail"] = decode_output_buffer(bytes(stderr_tail))
+    return result

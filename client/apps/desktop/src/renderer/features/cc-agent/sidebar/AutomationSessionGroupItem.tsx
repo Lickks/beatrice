@@ -132,11 +132,7 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
     }
     toggleStoredCollapsed();
   }, [collapsed, onCollapsedChange, toggleStoredCollapsed]);
-  // 轴 2:运行列表内部的「前 5 条 / 显示全部」临时态,离开自动收回。
-  // 收起告警列表和展开历史列表共用这一份状态,所以切折叠必须复位 —— 否则
-  // 收起态点过「显示全部」再展开会一次摊开整组历史(Codex #3184),对称地,
-  // 展开态点过「显示全部」再收起也会把整组历史带进告警列表。复位挂在
-  // collapsed 变化上,覆盖 chevron 与父层「收起所有分组」,不只一条点击路径。
+  // 展开历史列表时重新使用默认条数。
   const [showAll, setShowAll] = useState(false);
   useLayoutEffect(() => {
     setShowAll(false);
@@ -184,10 +180,25 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
       runningSessionIds,
     ],
   );
-  const alertSessionIds = useMemo(
-    () => new Set(collapsedAttention.errorSessionIds),
-    [collapsedAttention],
-  );
+  const alertSessionIds = useMemo(() => {
+    const ids = new Set(collapsedAttention.errorSessionIds);
+    for (const sessionId of groupSessionIds) {
+      const remotePhase = groupRemotePhases.get(sessionId);
+      if (
+        remotePhase === 'needs-interaction' ||
+        remotePhase === 'completed' ||
+        (!remotePhase && notifications.has(sessionId))
+      ) {
+        ids.add(sessionId);
+      }
+    }
+    return ids;
+  }, [collapsedAttention, groupSessionIds, groupRemotePhases, notifications]);
+  const headerSessionId = resolveCollapsedGroupHeaderSessionId({
+    collapsed,
+    latestSessionId,
+    attention: collapsedAttention,
+  });
   // 与组头红/绿未读点同源:没有未读就不提供「标为已读」,避免空操作占菜单。
   const canMarkRead = collapsedAttention.tone != null;
   // 与普通对话列表 SessionEntryList 一致:render 内直接算,不 memo ——
@@ -200,9 +211,8 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
     frozenVisibleSessionIds: frozen?.visibleSessionIds ?? null,
     collapsed,
     alertSessionIds,
+    headerSessionId,
   });
-  // 轴 1 收起时只留组头 + 被提上来的告警行;展开时交给轴 2 的「前 5 / 显示全部」。
-  // 两种形态都由 getAutomationGroupChildView 一处决定(见该函数的 ⚠️)。
   const visibleSessions = childView.visibleSessions;
   // 组头右侧状态图标的**基线**来源(全端统一 5 档色表:error 红 > awaiting TapTap 蓝 >
   // running spinner > 完成未读绿 > time),两路信号都只看「最新一条」运行:
@@ -407,15 +417,9 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
   // 点击空白行区域 = 点击标题。展开态打开最新一条;收起且整组是红时打开
   // 贡献红点的那条。行内控件各自 stopPropagation,不会误触发。
   const openLatestSession = () => {
-    const targetId = resolveCollapsedGroupHeaderSessionId({
-      collapsed,
-      latestSessionId,
-      attention: collapsedAttention,
-    });
-    if (!targetId) return;
-    // 仅在展开 + 前 5 条态下冻结当前布局;收起态无子项可冻结。
-    if (!collapsed && !showAll) freezeCurrentLayout(targetId);
-    onSessionClick(targetId);
+    if (!headerSessionId) return;
+    if (!collapsed && !showAll) freezeCurrentLayout(headerSessionId);
+    onSessionClick(headerSessionId);
   };
 
   return (

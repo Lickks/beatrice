@@ -41,7 +41,7 @@ export function registerScheduleCreateTool(
       '(2) timezone 必须是 IANA id（如 "Asia/Shanghai"）；' +
       '(3) 一次性任务用 recurring=false（触发后 status 会自动置 expired）；' +
       '(4) heartbeat 模式（注入到已存 session）：**要跟进当前这条对话就传 bindToCurrentSession=true**（代码自动绑定本会话,无需也不要自己去查 / 传 session id）；只有要绑到另一条已知 session 时才显式传 targetSessionId。heartbeat 模式不传 workingDir；model / providerId / effort 留空沿用绑定会话，传入则改用；' +
-      '(5) 默认 useWorktree=false / notify={desktop:true, feishu:false}；' +
+      '保存时校验显式选择的模型和绑定任务。目录暂未就绪时，执行前仍会再校验。(5) 默认 useWorktree=false / notify={desktop:true, feishu:false}；' +
       '(6) 删除前模型自己用 schedule_get / schedule_list 跟用户确认，不要静默删；' +
       '(7) 用户说"静默运行 / 没事别打扰我 / 只记录不用每次提醒"之类 → silentWhenIdle=true；确定是"无变化不用打扰"的检查类任务才这样设，提醒/定时投递类任务保持 false（省略此字段按 false 处理，避免旧调用方的提醒被静默吞掉）。如果用户定义了提醒条件，把条件保留在 prompt 里（如 CI 失败/新评论时提醒），有结果时用 schedule_notify_current_run 主动上报；' +
       '(8) 轮询型任务（"有新 PR 才 review / CI 挂了才处理"）优先配 preRunHook 前置检查（exit 0=放行、exit 2=跳过本轮不烧 token；报错/超时 fail-closed 阻止本轮并记录失败）。**脚本一律经 schedule_set_pre_run_hook 创建/修改**（落盘路径、协议、自测由宿主代码统一保证），不要自己写脚本文件再手填 preRunHook.command——先调它拿 command 再来创建，或创建后传 scheduleId 让它直接挂载；' +

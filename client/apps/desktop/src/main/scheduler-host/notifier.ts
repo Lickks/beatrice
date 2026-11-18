@@ -138,7 +138,13 @@ function renderExternalMessage(schedule: Schedule, run: ScheduleRun): string {
   const lines: string[] = [`${statusEmoji(run.status)} **${schedule.name}**`];
 
   if (run.status === 'failed' && run.errorMsg) {
-    lines.push('', `⚠️ ${truncate(run.errorMsg, 200)}`);
+    const scriptFailure = schedule.executionMode === 'script'
+      ? /^(script exited with code [^:]+: )([\s\S]*)$/.exec(run.errorMsg)
+      : null;
+    const error = scriptFailure && run.errorMsg.length > 200
+      ? `${scriptFailure[1]}…${scriptFailure[2].slice(-(199 - scriptFailure[1].length))}`
+      : truncate(run.errorMsg, 200);
+    lines.push('', `⚠️ ${error}`);
   } else if (run.status === 'success' && run.resultText) {
     // prompt 类成功：把 agent 这一轮 turn 的最终文本贴出来 — 与飞书正常对话
     // 气泡显示同源（runner 按 text 事件 isFinal 语义聚合）。截断防卡片体积过大,

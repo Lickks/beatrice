@@ -615,12 +615,16 @@ class RpcRouter:
         cmd = str(params.get("cmd") or params.get("cmdLine") or params.get("command") or "")
         rel = str(params.get("cwd") or params.get("path") or "")
         root = self._workspace_root(ctx, params)
+        stderr_tail_bytes = params.get("stderr_tail_bytes", 0)
+        if type(stderr_tail_bytes) is not int or not 0 <= stderr_tail_bytes <= 4096:
+            raise RpcError("stderr_tail_bytes must be an integer between 0 and 4096", "invalid_argument", 400)
         return run_workspace_command(
             self.settings,
             ctx.operator,
             root,
             cmd,
             rel_cwd=rel,
+            stderr_tail_bytes=stderr_tail_bytes,
         )
 
     def workspace_exec_syntax(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

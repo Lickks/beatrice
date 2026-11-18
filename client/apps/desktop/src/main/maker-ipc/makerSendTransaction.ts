@@ -306,6 +306,7 @@ export interface MakerSendTransactionDeps {
 }
 
 export interface MakerSendTransaction {
+  rehydrateActiveOrcaSessionIfNeeded(sessionId: string, createOpts: CreateOpts): Promise<ResolveSessionResult | undefined>;
   sendToAgentAccepted(
     sessionId: unknown,
     message: unknown,
@@ -686,7 +687,22 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
     }
   }
 
+  async function rehydrateActiveOrcaSessionIfNeeded(
+    sessionId: string,
+    options: CreateOpts,
+  ): Promise<ResolveSessionResult | undefined> {
+    if (deps.isOrcaMcpHydrated(sessionId)) return;
+    const session = deps.getSession(sessionId);
+    if (!session || session.isTurnRunning()) return;
+    const createOpts = deps.buildCreateOptsWithStderr({ ...options, id: sessionId });
+    if (!(await deps.synthesizeOrcaVendorOptionsFromDb(sessionId, createOpts))) return;
+    // Completion of the database read may coincide with a turn or instance change.
+    if (deps.getSession(sessionId) !== session || session.isTurnRunning()) return;
+    return rehydrateActiveOrcaSession(sessionId, createOpts);
+  }
+
   return {
+    rehydrateActiveOrcaSessionIfNeeded,
     async sendToAgentAccepted(
       sessionId,
       message,

@@ -1,3 +1,8 @@
+import type { Effort } from '@cindy/maker-core';
+import { ensureAwbModelCatalogSnapshot } from '../awb/serverAgentModels.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
 /**
  * Phase 3: scheduler-host 单例 + 启停。
  *
@@ -51,6 +56,7 @@ import {
   isSchedulerAutoResumePending,
   isSchedulerPromptTracked,
   isSchedulerTargetSessionBusy,
+  hasPendingSchedulerTargetInput,
   onSchedulerAutoResumeFailed,
   removeQueuedSchedulerPrompt,
 } from '../maker-ipc/register.js';
@@ -141,6 +147,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
       getLastUserActionAt: getSessionLastUserActionAt,
       ensureQueueRestored: ensureSchedulerQueueRestored,
       isSessionBusy: isSchedulerTargetSessionBusy,
+      hasPendingInput: hasPendingSchedulerTargetInput,
       hasQueuedPrompt: hasQueuedSchedulerPrompt,
       enqueuePrompt: enqueueSchedulerPrompt,
       removeQueuedPrompt: removeQueuedSchedulerPrompt,
@@ -160,11 +167,12 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
   });
   const runner: ScheduleRunner = {
     fire: (schedule, ctx) =>
-      withScheduleLock(schedule.id, ctx.signal, () =>
-        schedule.executionMode === 'script'
+      withScheduleLock(schedule.id, ctx.signal, () => {
+        ctx.assertOwner?.();
+        return schedule.executionMode === 'script'
           ? scriptRunner.fire(schedule, ctx)
-          : promptRunner.fire(schedule, ctx),
-      ),
+          : promptRunner.fire(schedule, ctx);
+      }),
   };
 
   // 双开让位开关:同一台机器同时跑 dev + release(共用同一 userData/DB)时,
@@ -178,9 +186,30 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
   // 重启可能并发跑一次(根治需 claim 租约字段,follow-up)——双开期间优先用本开关。
   const passive = !app.isPackaged && process.env.XDT_SCHEDULER_PASSIVE === '1';
 
+  const readScheduleTarget = async (sessionId: string) => {
+    const [row] = await deps.getDb()
+      .select({
+        source: sessions.source,
+        agentKind: sessions.agentKind,
+        status: sessions.status,
+        workingDir: sessions.workingDir,
+        remoteHostId: sessions.remoteHostId,
+        orcaRole: sessions.orcaRole,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
+    return row ? { ...row, agentKind: dbToMakerAgentKind(row.agentKind) } : null;
+  };
   const scheduler = new Scheduler({
     storage,
     runner,
+    captureFireOwner: () => {
+      const scope = captureDataOwnerBroadcastScope();
+      return () => {
+        if (!isDataOwnerBroadcastScopeCurrent(scope)) throw new Error('Scheduled run owner changed');
+      };
+    },
     logger: deps.logger,
     passive,
     instanceId: `${process.pid}:${randomUUID()}`,
@@ -196,19 +225,33 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     // automation targets. Re-read their durable source for CRUD and every fire
     // so renderer filtering or a restored schedule row cannot bypass isolation.
     validateTargetSession: async (targetSessionId, _operation, selection) => {
-      const [row] = await deps
-        .getDb()
-        .select({ source: sessions.source, agentKind: sessions.agentKind, status: sessions.status,
-          workingDir: sessions.workingDir, remoteHostId: sessions.remoteHostId, orcaRole: sessions.orcaRole })
-        .from(sessions)
-        .where(eq(sessions.id, targetSessionId))
-        .limit(1);
+      const row = await readScheduleTarget(targetSessionId);
       if (isReviewSessionSource(row?.source)) {
         throw new Error('Review tasks cannot be targets of scheduled automations');
       }
-      assertScheduledHarnessSupported(row ? {
-        ...row, agentKind: dbToMakerAgentKind(row.agentKind),
-      } : null, selection.modelAgentKind);
+      assertScheduledHarnessSupported(row, selection.modelAgentKind);
+    },
+    validateSavedRoute: async (schedule) => {
+      const target = schedule.targetSessionId ? await readScheduleTarget(schedule.targetSessionId) : null;
+      if (schedule.targetSessionId && (!target || target.status === 'deleted')) {
+        throw new Error('Scheduled target task is unavailable');
+      }
+      const model = schedule.model?.trim();
+      if (schedule.executionMode === 'script' || !model) return;
+      const agentKind = schedule.modelAgentKind ?? schedule.agentKind;
+      const awbBacked = isAwbProductModeEnabled() ||
+        isAwbBackedSession(target?.workingDir ?? schedule.workingDir, target?.remoteHostId);
+      assertScheduledHarnessSupported(target, agentKind);
+      if (awbBacked && (agentKind === 'claude-code' || agentKind === 'codex')) {
+        await ensureAwbModelCatalogSnapshot(agentKind);
+      }
+      await resolveScheduledModelSelectionLive({
+        agentKind,
+        model,
+        providerId: schedule.providerId?.trim() || null,
+        effort: (schedule.effort as Effort | undefined) ?? null,
+        fastMode: schedule.fastMode === true,
+      }, awbBacked);
     },
     // 卡死收口的通知出口。通知投递平时住在两个 runner 里(它们各自持 notifier),而
     // 卡死收口刻意绕过 runner —— 要么它压根不返回、要么它把守卫 abort 当普通中断处理。

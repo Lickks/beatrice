@@ -8603,6 +8603,8 @@
         "saveAria": "Save automation",
         "createAria": "Create automation",
         "namePlaceholder": "Name this Automation",
+        "expandPrompt": "Expand prompt",
+        "collapsePrompt": "Collapse prompt",
         "promptPlaceholder": "Example: Find new crashes in Sentry and summarize the top regressions."
       },
       "executionMode": {
@@ -10010,6 +10012,8 @@
       "agentLabel": "Agent",
       "modelLabel": "Model",
       "permissionLabel": "Permission Mode",
+      "savedModelUnavailable": "The saved model or its source is unavailable.",
+      "reselectModel": "Choose another model",
       "noAvailableModels": "No available {{agent}} model. Check the provider connection and credentials in Settings.",
       "effortLabel": "Reasoning Effort",
       "initialTaskLabel": "Initial Task",
