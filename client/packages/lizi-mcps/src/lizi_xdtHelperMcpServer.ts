@@ -35,6 +35,8 @@ import { jsonObjectArg } from './json-object-arg.js';
 import {
   ASYNC_QUESTION_TOOL_NAME,
   registerAsyncQuestionTool,
+  registerManageUserQuestionsTool,
+  type ManageUserQuestionsCallback,
   supportsAsyncQuestionTool,
   type AskUserQuestionAsyncCallback,
 } from './xdt-helper/ask_user_question_async.js';
@@ -276,6 +278,7 @@ export interface XdtHelperMcpDeps {
    * ask_user_question_async(不走 call_tool, 以便按工具全名做根代理限定)。
    */
   askUserQuestionAsync?: AskUserQuestionAsyncCallback;
+  manageUserQuestions?: ManageUserQuestionsCallback;
   /**
    * 批量 session 标题更新回调。host 注入后, control 类工具 rename_sessions 会被注册。
    * 工具层负责 dry-run token 护栏; host 负责读取当前标题、校验前置条件和写库。
@@ -428,6 +431,15 @@ export function createXdtHelperMcpServer(
       { description: definition.description, inputSchema: z.strictObject(definition.inputShape) },
       async (args) => questions.call(definition.name, args),
     );
+  }
+  if (deps.manageUserQuestions) {
+    const questions = new XdtHelperToolRegistry();
+    registerManageUserQuestionsTool(questions, () => resolveLiziMcpSessionContext(sessionCtx), deps.manageUserQuestions);
+    const definition = questions.get('manage_user_questions')!;
+    server.registerTool(definition.name, {
+      description: definition.description,
+      inputSchema: z.strictObject(definition.inputShape),
+    }, async (args) => questions.call(definition.name, args));
   }
   return server;
 }

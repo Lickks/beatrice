@@ -289,6 +289,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 单道问题(用于 ask_user_question kind) */
 export interface AskUserQuestionItem {
+  id?: string;
+  answerConstraints?: import('@cindy/maker-shared/interaction').AskAnswerConstraints;
   question: string;
   header?: string;
   options?: Array<{ label: string; description?: string }>;
@@ -317,6 +319,7 @@ export type InteractionRequest =
       questions: AskUserQuestionItem[];
       /** Optional question: the provider keeps running; absence means a blocking question. */
       delivery?: 'async';
+      isBlocking?: boolean;
     })
   | (InteractionRequestBase & {
       kind: 'plan_review';

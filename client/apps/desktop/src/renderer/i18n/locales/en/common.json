@@ -6511,6 +6511,7 @@
     "prevMessageJump": "Jump to previous prompt: {{preview}}",
     "sessionLoading": "Loading task",
     "askUserQuestion": {
+      "cancel": "Cancel",
       "skippedAnswer": "Skipped",
       "pendingTitle": "Question pending",
       "restoreAriaLabel": "Restore question prompt",

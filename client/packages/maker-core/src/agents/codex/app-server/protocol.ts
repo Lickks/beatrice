@@ -736,7 +736,7 @@ export type McpServerElicitationRequestParams = {
   serverName: string;
 } & (
   | {
-      mode: 'form';
+      mode: 'form' | 'openai/form' | 'openaiForm';
       _meta: unknown | null;
       message: string;
       requestedSchema: unknown;
@@ -807,6 +807,7 @@ export interface ToolRequestUserInputParams {
   turnId: string;
   itemId: string;
   questions: ToolRequestUserInputQuestion[];
+  isBlocking?: boolean;
 }
 
 export interface ToolRequestUserInputAnswer {

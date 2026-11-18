@@ -514,6 +514,7 @@ export class Session {
   /** 优雅停止所需的 turn 控制事实；不承担 UI/MCP 会话状态投影。 */
   private turnControlState: TurnControlState | null = null;
   private readonly asyncUserQuestions: AsyncUserQuestions;
+  private asyncQuestionAnswerDispatcher?: (text: string, signal: AbortSignal, requestId: string, displayText: string) => Promise<void>;
 
   constructor(opts: SessionOptions) {
     this.id = opts.id;
@@ -532,11 +533,25 @@ export class Session {
       opts.turnStallMs ?? parseTurnStallMs(process.env.XDT_SESSION_TURN_STALL_MS);
     this.asyncUserQuestions = new AsyncUserQuestions({
       isActive: (generation) => this.status === 'active' && !this.terminationStarted
-        && generation === this.turnGeneration && this.handle.isTurnRunning?.() === true,
+        && generation === this.turnGeneration,
+      isLateAnswer: (generation) => generation !== this.turnGeneration || !this.handle.isTurnRunning?.(),
       resolve: (request) => this.interactionListener!(request),
-      deliver: (text, signal) => this.steer(text, { signal, [ASYNC_QUESTION_ANSWER]: true }),
-      dismiss: (requestId, reason) => this.fanOutEvent({
-        type: 'interaction_dismissed', data: { requestId, reason, resolvedAs: 'deny' }, source: this.agentKind,
+      deliver: async (text, signal, requestId, displayText) => {
+        if (this.asyncQuestionAnswerDispatcher)
+          return this.asyncQuestionAnswerDispatcher(text, signal, requestId, displayText);
+        signal.throwIfAborted();
+        const options = { signal, [ASYNC_QUESTION_ANSWER]: true as const };
+        if (this.handle.isTurnRunning?.()) {
+          await this.steer(text, options);
+        } else {
+          const result = await this.send(text, options);
+          if (!result.accepted) throw new Error('Async question answer was not accepted');
+        }
+      },
+      dismiss: (requestId, reason, withdrawalReason) => this.fanOutEvent({
+        type: 'interaction_dismissed',
+        data: { requestId, reason, resolvedAs: 'deny', ...(withdrawalReason ? { withdrawalReason } : {}) },
+        source: this.agentKind,
       }),
       reportError: () => this.fanOutEvent({ type: 'error', source: this.agentKind,
         data: { message: 'Async question answer delivery failed.', isTerminal: false } }),
@@ -554,6 +569,10 @@ export class Session {
           return { kind: 'plan_review', behavior: 'deny', reason: 'no_listener_attached', dismissed: true };
         }
         return { kind: req.kind, behavior: 'deny', reason: 'no_listener_attached' } as InteractionDecision;
+      }
+      if (req.kind === 'ask_user_question' && req.delivery === 'async' && this.agentKind === 'codex') {
+        this.asyncUserQuestions.ask(req.questions, this.turnGeneration, req.requestId);
+        return { kind: 'ask_user_question', answers: {} };
       }
       return await this.interactionListener(req);
     }));
@@ -871,7 +890,6 @@ export class Session {
   async abort(): Promise<void> {
     if (this.status === 'closed') return;
     if (this.status === 'error') return;
-    this.asyncUserQuestions.expire('session_aborted');
     this.cancelSendReservation(this.sendReservation);
     // 中断已在进行:不再计 stall 额度(下一个 turn 的 send 会重新起表)。
     this.clearTurnStallWatchdog();
@@ -918,7 +936,6 @@ export class Session {
   }
 
   async requestGracefulStop(): Promise<SessionGracefulStopResult> {
-    this.asyncUserQuestions.expire('session_stopping');
     const reservation = this.sendReservation;
     if (reservation) return this.requestGracefulStopForReservation(reservation);
     const control = this.turnControlState;
@@ -1654,11 +1671,10 @@ export class Session {
   ): Promise<InteractionDecision> {
     // Native async questions use the same card resolver, but never suspend turn
     // protection or register a waiting interaction with the lifecycle observer.
-    if (request.kind === 'ask_user_question' && request.delivery === 'async') return resolve();
+    if (request.kind === 'ask_user_question' && (request.delivery === 'async' || request.isBlocking === false)) return resolve();
     const isQuestion = request.kind === 'ask_user_question';
     if (isQuestion) {
       this.pendingUserQuestions += 1;
-      this.asyncUserQuestions.expire('superseded');
     }
     this.pendingInteractions += 1;
     const runtime = this.observeInteractionStarted(request);
@@ -1675,9 +1691,25 @@ export class Session {
 
   setInteractionListener(listener: InteractionRequestListener | null): void {
     this.interactionListener = listener;
+    if (!listener) this.asyncUserQuestions.expire('session_closed');
   }
 
-  /** Display an optional question and return immediately; answers steer only this execution. */
+  setAsyncQuestionAnswerDispatcher(dispatch: NonNullable<Session['asyncQuestionAnswerDispatcher']>): void {
+    this.asyncQuestionAnswerDispatcher = dispatch;
+  }
+
+  submitAsyncQuestionAnswer(requestId: string, decision: InteractionDecision): Promise<boolean> {
+    return this.asyncUserQuestions.submit(requestId, decision);
+  }
+
+  manageAsyncUserQuestions(input: { action: 'list' } | { action: 'withdraw'; request_ids: string[]; reason: string }) {
+    this.ensureActive();
+    return input.action === 'list'
+      ? { questions: this.asyncUserQuestions.list() }
+      : { results: this.asyncUserQuestions.withdraw(input.request_ids, input.reason) };
+  }
+
+  /** Display an optional question and return immediately. */
   askUserQuestionAsync(questions: AskUserQuestionItem[]): string {
     // Use the live Session identity, even if a stale MCP context claims another
     // harness. Codex async questions belong to its native app-server protocol.
@@ -1724,7 +1756,6 @@ export class Session {
   }
 
   private beginTurnControl(generation: number): void {
-    this.asyncUserQuestions.expire('superseded');
     this.turnControlState = {
       generation,
       activeToolIds: new Set(),
@@ -2048,9 +2079,6 @@ export class Session {
     const hasPendingContinuation = continuationState !== null;
     const isTerminal =
       (event.type === 'done' && !hasPendingContinuation) || isTerminalAgentErrorEvent(event);
-    if (isTerminal && !isBackgroundEvent) {
-      this.asyncUserQuestions.expire(event.type === 'error' ? 'turn_failed' : 'turn_completed', observedGeneration);
-    }
     // A dispatching send is not enough evidence that a terminal event belongs
     // to it: Codex can enqueue the previous turn's terminal error after flipping
     // its handle idle. Only runEventLoop's generation adoption may transfer

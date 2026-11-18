@@ -5667,6 +5667,7 @@
       "reapplyAria": "重新應用本條訊息的改動"
     },
     "askUserQuestion": {
+      "cancel": "取消",
       "back": "返回",
       "close": "關閉",
       "submit": "提交",

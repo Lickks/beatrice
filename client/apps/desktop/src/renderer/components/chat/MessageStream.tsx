@@ -1,3 +1,4 @@
+import { isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
 import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { animateFocusScroll } from './animateFocusScroll';
 import { useMessageEntrance } from './useMessageEntrance';
@@ -1819,6 +1820,11 @@ export function buildRenderItems(
       flushTurnChanges(turnStartIdx, i);
       turnStartIdx = i;
       turnFirstItemIdx = items.length;
+    }
+
+    if (msg.role === 'user' && isAnsweredAsyncQuestionClientId(msg.clientId)) {
+      i++;
+      continue;
     }
 
     // ask_user: pending lives in the bottom input overlay; expired/unanswered

@@ -20,6 +20,7 @@
  * Design reference: AskUserQuestion answered card — compact Q/A prefix style.
  */
 
+import { answerKey } from '@cindy/maker-shared/interaction';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/lib/makerChatStore';
@@ -71,7 +72,7 @@ function buildQuestionAnswerPairs(message: ChatMessage): QuestionAnswerPair[] {
 
   if (questions && questions.length > 0) {
     return questions.map((q) => {
-      const rawAnswer = answersMap?.[q.question] ?? '';
+      const rawAnswer = answersMap?.[answerKey(q)] ?? answersMap?.[q.question] ?? '';
       const answerItems = parseAnswerItems(rawAnswer);
       return {
         question: q.question,

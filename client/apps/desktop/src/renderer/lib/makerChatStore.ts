@@ -1,5 +1,5 @@
 import { isComposerTypingRecently } from './composerTypingActivity';
-import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement } from '@cindy/maker-shared/interaction';
+import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
 /**
  * makerChatStore — Module-level store for Maker chat (Claude / Codex), sharded by sessionId.
  * ---------------------------------------------------------------------------
@@ -366,12 +366,7 @@ import {
 // ---------------------------------------------------------------------------
 
 // Mirror: also defined in main/agentManager.ts
-export interface AskUserQuestionItem {
-  question: string;
-  header?: string;
-  options?: Array<{ label: string; description?: string }>;
-  multiSelect?: boolean;
-}
+export type AskUserQuestionItem = AskQuestion;
 
 export interface ChatMessage {
   clientId: string;
@@ -2328,6 +2323,7 @@ function cancelRemoteOptimisticSendsForRemoteClear(
         queueInteractionLocks: [],
         queueEditLocks: [],
         protectedAskUser: opts.historicalHydration ? state.protectedAskUser : undefined,
+        queuedAsyncQuestions: opts.historicalHydration ? state.queuedAsyncQuestions : undefined,
       };
     });
   }
@@ -2556,6 +2552,7 @@ export interface SessionChatState {
   askUserDraft: AskUserDraft | null;
   /** Local editing survives provider dismissal; it is not a pending Host interaction. */
   protectedAskUser?: { pending: PendingAskUser; draft: AskUserDraft };
+  queuedAsyncQuestions?: Array<{ pending: PendingAskUser; draft: AskUserDraft | null }>;
   /** FP-3: Currently pending plan-review; null when none. */
   pendingPlanReview: PendingPlanReview | null;
   /** issue_confirm: 提交 GitHub issue 前的确认卡片; null when none. */
@@ -5455,6 +5452,36 @@ function isLegacyRedactedThinkingPlaceholder(m: Message, text: string): boolean 
 // F1-a: 所有 agent 消息(assistant/tool_use/tool_result/thinking/ask_user/plan_review)
 // 的落库已收口 main(messagePersistBroadcaster),handleStreamEvent 退化为纯 UI reducer、
 // 不再写库 → 不再需要 sessionId 形参(已从签名移除,各调用点同步去掉第三个实参)。
+function removePendingQuestion(state: SessionChatState, requestId: string): Partial<SessionChatState> {
+  const queued = state.queuedAsyncQuestions?.filter(({ pending }) => pending.requestId !== requestId);
+  if (state.pendingAskUser?.requestId !== requestId) return { queuedAsyncQuestions: queued };
+  return {
+    pendingAskUser: queued?.[0]?.pending ?? null,
+    askUserDraft: queued?.[0]?.draft ?? null,
+    askUserViewerState: 'expanded',
+    queuedAsyncQuestions: queued?.slice(1),
+  };
+}
+
+function isRetainedAsyncQuestion(state: SessionChatState, requestId: string | undefined): boolean {
+  if (!requestId) return false;
+  return (state.pendingAskUser?.requestId === requestId && state.pendingAskUser.delivery === 'async') ||
+    state.queuedAsyncQuestions?.some(({ pending }) => pending.requestId === requestId) === true;
+}
+
+function retainQuestionsAfterTurn(state: SessionChatState, retainSynchronous = false): Partial<SessionChatState> {
+  const current = state.pendingAskUser;
+  if (current && (retainSynchronous || current.delivery === 'async')) return {};
+  if (current) return removePendingQuestion(state, current.requestId);
+  const [next, ...others] = state.queuedAsyncQuestions ?? [];
+  return {
+    pendingAskUser: next?.pending ?? null,
+    askUserDraft: next?.draft ?? null,
+    askUserViewerState: 'expanded',
+    queuedAsyncQuestions: others,
+  };
+}
+
 export function handleStreamEvent(
   inputState: SessionChatState,
   event: CCAgentStreamEvent,
@@ -5954,6 +5981,7 @@ export function handleStreamEvent(
         if (m.isStreaming) next = { ...next, isStreaming: false };
         if (
           !keepAskUserAcrossDone &&
+          !isRetainedAsyncQuestion(state, m.askUserRequestId) &&
           m.role === 'ask_user' &&
           m.askUserStatus === 'pending'
         ) {
@@ -6006,14 +6034,8 @@ export function handleStreamEvent(
         activeTurnRetryText: null,
         errorRetryText: finalized.error ? finalized.errorRetryText : null,
         pendingPermission: null,
-        pendingAskUser: keepAskUserAcrossDone ? state.pendingAskUser : null,
+        ...retainQuestionsAfterTurn(state, keepAskUserAcrossDone),
         continuationTurnClientId: null,
-        // F-AUQ-MIN-5: viewerState lives with pendingAskUser — when the
-        // pending question is gone, reset so the next one starts expanded.
-        askUserViewerState: keepAskUserAcrossDone ? state.askUserViewerState : 'expanded',
-        // F-AUQ-DRAFT: pending question gone → in-progress wizard draft is
-        // meaningless, drop it so the next question starts clean.
-        askUserDraft: keepAskUserAcrossDone ? state.askUserDraft : null,
         pendingPlanReview: keepPlanReviewAcrossDone ? state.pendingPlanReview : null,
         pendingIssueConfirm: null,
         pendingRenameSessionsConfirm: null,
@@ -6181,11 +6203,7 @@ export function handleStreamEvent(
         // the 'done' path to consume — reset it explicitly on error so the
         // accumulated delta text doesn't linger in memory.
         pendingPermission: null,
-        pendingAskUser: null,
-        // F-AUQ-MIN-5: same reset as the 'done' path.
-        askUserViewerState: 'expanded',
-        // F-AUQ-DRAFT: same reset as the 'done' path.
-        askUserDraft: null,
+        ...retainQuestionsAfterTurn(state),
         pendingPlanReview: null,
         pendingIssueConfirm: null,
         pendingRenameSessionsConfirm: null,
@@ -6294,12 +6312,8 @@ export function handleStreamEvent(
         return {
           ...state,
           protectedAskUser: releasesProtectedAsk ? undefined : state.protectedAskUser,
-          pendingAskUser:
-            state.pendingAskUser?.requestId === data.requestId ? null : state.pendingAskUser,
-          askUserViewerState:
-            state.pendingAskUser?.requestId === data.requestId || releasesProtectedAsk ? 'expanded' : state.askUserViewerState,
-          askUserDraft:
-            state.pendingAskUser?.requestId === data.requestId ? null : state.askUserDraft,
+          ...(releasesProtectedAsk ? { askUserViewerState: 'expanded' as const } : {}),
+          ...removePendingQuestion(state, data.requestId),
           messages: state.messages.map((m) =>
             m.role === 'ask_user' && m.askUserRequestId === data.requestId
               ? answers && !dismissed
@@ -6370,7 +6384,8 @@ export function handleStreamEvent(
         previousAsk.questions.length === data.questions.length &&
         previousAsk.questions.every((question, index) => {
           const next = data.questions[index];
-          return question.question === next.question &&
+          return question.id === next.id && question.question === next.question &&
+            JSON.stringify(question.answerConstraints) === JSON.stringify(next.answerConstraints) &&
             question.header === next.header &&
             question.multiSelect === next.multiSelect &&
             (question.options?.length ?? 0) === (next.options?.length ?? 0) &&
@@ -6424,14 +6439,33 @@ export function handleStreamEvent(
               },
             ];
 
+      const pending: PendingAskUser = {
+        requestId: data.requestId,
+        questions: data.questions,
+        delivery: data.delivery,
+        persistId: event.persistId,
+      };
+      const queued = state.queuedAsyncQuestions ?? [];
+      if (data.delivery === 'async' && previousAsk && previousAsk.requestId !== pending.requestId) {
+        const existing = queued.find((item) => item.pending.requestId === pending.requestId);
+        return {
+          ...finalized,
+          messages: askMessages,
+          queuedAsyncQuestions: existing ? queued : [...queued, { pending, draft: null }],
+        };
+      }
+      const parkCurrent = data.delivery !== 'async' && previousAsk?.delivery === 'async' &&
+        previousAsk.requestId !== pending.requestId;
       return {
         ...finalized,
-        pendingAskUser: keepAskProgress ? previousAsk : {
-          requestId: data.requestId,
-          questions: data.questions,
-          delivery: data.delivery,
-          persistId: event.persistId,
-        },
+        queuedAsyncQuestions: parkCurrent ? [{
+          pending: previousAsk,
+          draft: state.protectedAskUser?.pending.requestId === previousAsk.requestId
+            ? state.protectedAskUser.draft : state.askUserDraft,
+        }, ...queued] : queued,
+        ...(parkCurrent && state.protectedAskUser?.pending.requestId === previousAsk.requestId
+          ? { protectedAskUser: undefined } : {}),
+        pendingAskUser: keepAskProgress ? previousAsk : pending,
         // F-AUQ-MIN-1: Every new pendingAskUser starts expanded — even if the
         // previous question in this same session was minimized. Folding never
         // carries across questions.
@@ -9802,6 +9836,9 @@ function reconcilePendingInteractions(
         const nextAskUser = state.pendingAskUser &&
           authoritativeQuestionIds.has(state.pendingAskUser.requestId)
           ? state.pendingAskUser : null;
+        const activeQueuedQuestions = (state.queuedAsyncQuestions ?? []).filter(
+          ({ pending }) => authoritativeQuestionIds.has(pending.requestId));
+        const queuedQuestionChanges = activeQueuedQuestions.length !== (state.queuedAsyncQuestions?.length ?? 0);
         const nextPlanReview = state.pendingPlanReview &&
           authoritativePlanIds.has(state.pendingPlanReview.requestId)
           ? state.pendingPlanReview : null;
@@ -9844,7 +9881,7 @@ function reconcilePendingInteractions(
           !currentChanged &&
           !queueChanged &&
           !messagesChanged &&
-          nextAskUser === state.pendingAskUser &&
+          nextAskUser === state.pendingAskUser && !queuedQuestionChanges &&
           nextPlanReview === state.pendingPlanReview &&
           nextCommand === state.pluginSetupCommandInFlight
         ) {
@@ -9853,8 +9890,9 @@ function reconcilePendingInteractions(
         return {
           ...state,
           messages: messagesChanged ? messages : state.messages,
-          pendingAskUser: nextAskUser,
-          askUserDraft: nextAskUser ? state.askUserDraft : null,
+          pendingAskUser: nextAskUser ?? activeQueuedQuestions[0]?.pending ?? null,
+          queuedAsyncQuestions: nextAskUser ? activeQueuedQuestions : activeQueuedQuestions.slice(1),
+          askUserDraft: nextAskUser ? state.askUserDraft : activeQueuedQuestions[0]?.draft ?? null,
           askUserViewerState: nextAskUser ? state.askUserViewerState : 'expanded',
           pendingPlanReview: nextPlanReview,
           planViewerState: nextPlanReview ? state.planViewerState : 'expanded',
@@ -14317,7 +14355,7 @@ function stopSession(
     const msgs = removeResumePendingCards(
       s.messages.map((m) => {
         if (id && m.clientId === id) return { ...m, isStreaming: false };
-        if (m.role === 'ask_user' && m.askUserStatus === 'pending') {
+        if (m.role === 'ask_user' && m.askUserStatus === 'pending' && !isRetainedAsyncQuestion(s, m.askUserRequestId)) {
           return { ...m, askUserStatus: 'expired' as const };
         }
         if (m.role === 'plan_review' && m.planReviewStatus === 'pending') {
@@ -14339,11 +14377,7 @@ function stopSession(
       errorRetryText: null,
       pendingPermission: null,
       continuationTurnClientId: null,
-      pendingAskUser: null,
-      // F-AUQ-MIN-5: Stop session — pending question is gone, reset viewer.
-      askUserViewerState: 'expanded',
-      // F-AUQ-DRAFT: Stop wipes the question, draft is no longer meaningful.
-      askUserDraft: null,
+      ...retainQuestionsAfterTurn(s),
       pendingPlanReview: null,
       // 用户主动 Stop:wake 型 running 任务标 stopped、唤醒桥接清零,让 running
       // 快照立即回落。只收 wake 型——后台 bash / codex 任务不因 interrupt 而死,
@@ -14960,6 +14994,7 @@ async function clearSessionAfterGuardImpl(sessionId: string, clearedAt: string):
       // F-AUQ-DRAFT: Clear session also wipes any in-progress draft.
       askUserDraft: null,
       protectedAskUser: undefined,
+      queuedAsyncQuestions: undefined,
       pendingPlanReview: null,
       pendingIssueConfirm: null,
       pendingQueue: s.pendingQueue.filter((item) =>
@@ -15198,9 +15233,7 @@ function answerUserQuestion(
   }, () => setState(sessionId, (s) => ({
     ...s,
     protectedAskUser: s.protectedAskUser?.pending.requestId === requestId ? undefined : s.protectedAskUser,
-    pendingAskUser: s.pendingAskUser?.requestId === requestId ? null : s.pendingAskUser,
-    askUserViewerState: s.pendingAskUser?.requestId === requestId ? 'expanded' : s.askUserViewerState,
-    askUserDraft: s.pendingAskUser?.requestId === requestId ? null : s.askUserDraft,
+    ...removePendingQuestion(s, requestId),
     messages: s.messages.map((m) =>
       m.askUserRequestId === requestId && m.askUserStatus === 'pending'
         ? { ...m, askUserStatus: 'answered' as const, askUserReply: replySummary, askUserAnswers: submittedAnswers }
@@ -15218,7 +15251,7 @@ async function sendProtectedQuestionSupplement(sessionId: string, requestId: str
   if (protectedQuestion?.pending.requestId !== requestId) return;
   const text = formatAsyncQuestionSupplement(protectedQuestion.pending.questions, answers);
   const clear = () => setState(sessionId, (s) => s.protectedAskUser?.pending.requestId === requestId
-    ? { ...s, protectedAskUser: undefined, askUserViewerState: 'expanded' } : s);
+    ? { ...s, protectedAskUser: undefined, askUserViewerState: 'expanded', ...removePendingQuestion(s, requestId) } : s);
   const key = `${sessionId}:${requestId}:supplement`;
   if (questionDecisionsInFlight.has(key)) return;
   questionDecisionsInFlight.add(key);
@@ -15249,8 +15282,7 @@ async function sendProtectedQuestionSupplement(sessionId: string, requestId: str
     if (!current()) return;
     if (!needsSupplement) {
       setState(sessionId, (s) => ({ ...s, protectedAskUser: undefined, askUserViewerState: 'expanded',
-        pendingAskUser: s.pendingAskUser?.requestId === requestId ? null : s.pendingAskUser,
-        askUserDraft: s.askUserDraft?.requestId === requestId ? null : s.askUserDraft,
+        ...removePendingQuestion(s, requestId),
       }));
       return;
     }
@@ -16977,6 +17009,7 @@ function mapServerCreatedAt(
  */
 function isSyntheticTriggerRow(m: Message): boolean {
   if (m.role !== 'user') return false;
+  if (isAnsweredAsyncQuestionClientId(m.clientId)) return true;
   const c = m.content;
   if (typeof c === 'string') return c.startsWith(UI_ACTION_TRIGGER_PREFIX);
   if (c && typeof c === 'object') {

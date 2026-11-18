@@ -53,8 +53,7 @@ describe.each(['claude-code'] as const)('%s async questions', (agentKind) => {
       expect(s.requests.at(-1)?.requestId).toBe('sync');
       if (oldId) {
         expect(s.events.some((e) => e.type === 'interaction_dismissed'
-          && (e.data as { requestId?: string }).requestId === oldId)).toBe(true);
-        s.resolvers[0](answer);
+          && (e.data as { requestId?: string }).requestId === oldId)).toBe(false);
       }
       s.resolvers.at(-1)!(answer);
       await expect(sync).resolves.toEqual(answer);
@@ -65,7 +64,7 @@ describe.each(['claude-code'] as const)('%s async questions', (agentKind) => {
     } finally { await s.session.close(); }
   });
 
-  it.each(['done', 'error', 'abort', 'close', 'replace'] as const)('cancels in-flight answer delivery on %s without expiring the answered card', async (action) => {
+  it('serializes an in-flight answer across turn completion and later submission', async () => {
     const s = await setup(agentKind);
     let settle!: () => void;
     vi.mocked(s.handle.steer).mockImplementationOnce(async () => new Promise<void>((resolve) => { settle = resolve; }));
@@ -74,14 +73,14 @@ describe.each(['claude-code'] as const)('%s async questions', (agentKind) => {
       s.resolvers[0](answer);
       await vi.waitFor(() => expect(s.handle.steer).toHaveBeenCalledOnce());
       const signal = vi.mocked(s.handle.steer).mock.calls[0][1]?.signal;
-      if (action === 'done' || action === 'error') s.end(action);
-      else if (action === 'replace') s.session.askUserQuestionAsync([{ question: 'Another question?' }]);
-      else await s.session[action]();
-      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
-      expect(s.events.filter((e) => e.type === 'interaction_dismissed'
-        && (e.data as { requestId?: string }).requestId === id)).toEqual([]);
+      s.end();
+      await flush();
+      expect(signal?.aborted).toBe(false);
+      expect(s.session.manageAsyncUserQuestions({ action: 'withdraw', request_ids: [id], reason: 'Obsolete' }))
+        .toEqual({ results: [{ request_id: id, status: 'answer_in_flight' }] });
       settle();
       await flush();
+      expect(s.handle.send).toHaveBeenCalledOnce();
     } finally { settle?.(); await s.session.close(); }
   });
 
@@ -95,7 +94,7 @@ describe.each(['claude-code'] as const)('%s async questions', (agentKind) => {
       s.resolvers[0](answer);
       await vi.waitFor(() => expect(s.handle.steer).toHaveBeenCalledOnce());
       expect(s.handle.steer).toHaveBeenCalledWith(expect.objectContaining({
-        content: expect.stringContaining('"answer":"Both"'),
+        content: expect.stringContaining('> Which scope?\n\nBoth'),
       }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
       expect(s.handle.send).toHaveBeenCalledOnce();
       s.resolvers[0](answer);
@@ -104,38 +103,57 @@ describe.each(['claude-code'] as const)('%s async questions', (agentKind) => {
     } finally { await s.session.close(); }
   });
 
-  it.each(['done', 'error', 'abort', 'close', 'detach'] as const)('expires unanswered questions on %s and ignores a late answer', async (action) => {
+  it.each(['done', 'error', 'abort'] as const)('keeps the question after %s and accepts a late answer', async (action) => {
     const s = await setup(agentKind);
     try {
       const id = s.session.askUserQuestionAsync(questions);
-      if (action === 'done' || action === 'error') s.end(action);
-      else await s.session[action]();
-      await vi.waitFor(() => expect(s.events.some((e) => e.type === 'interaction_dismissed' && (e.data as { requestId?: string }).requestId === id)).toBe(true));
-      if (action === 'done') {
-        await vi.waitFor(() => expect(s.events.some((e) => e.type === 'done')).toBe(true));
-        expect(s.events.findIndex((e) => e.type === 'interaction_dismissed')).toBeLessThan(s.events.findIndex((e) => e.type === 'done'));
-        // A completed card may not answer a later execution of the same Session.
-        await s.session.send('Next independent task');
-      }
-      s.resolvers[0](answer);
+      if (action === 'abort') await s.session.abort();
+      else s.end(action);
       await flush();
+      expect(s.events.some((e) => e.type === 'interaction_dismissed' && (e.data as { requestId?: string }).requestId === id)).toBe(false);
+      const dispatch = vi.fn(async () => {});
+      if (action === 'error') s.session.setAsyncQuestionAnswerDispatcher(dispatch);
+      s.resolvers[0](answer);
+      if (action === 'error') {
+        await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+      } else {
+        await vi.waitFor(() => expect(s.handle.send).toHaveBeenCalledTimes(2));
+      }
       expect(s.handle.steer).not.toHaveBeenCalled();
-      expect(s.handle.send).toHaveBeenCalledTimes(action === 'done' ? 2 : 1);
     } finally { await s.session.close(); }
   });
 
-  it('expires the replaced question and keeps background completion from dismissing the new card', async () => {
+  it.each(['close', 'detach'] as const)('expires the question on session %s', async (action) => {
+    const s = await setup(agentKind);
+    try {
+      const id = s.session.askUserQuestionAsync(questions);
+      await s.session[action]();
+      expect(s.events.some((e) => e.type === 'interaction_dismissed' && (e.data as { requestId?: string }).requestId === id)).toBe(true);
+      s.resolvers[0](answer);
+      await flush();
+      expect(s.handle.steer).not.toHaveBeenCalled();
+      expect(s.handle.send).toHaveBeenCalledOnce();
+    } finally { await s.session.close(); }
+  });
+
+  it('lists unresolved questions and withdraws only the requested card', async () => {
     const s = await setup(agentKind);
     try {
       const oldId = s.session.askUserQuestionAsync(questions);
       const newId = s.session.askUserQuestionAsync([{ question: 'New question?' }]);
       s.backgroundDone();
       await flush();
-      expect(s.events.filter((e) => e.type === 'interaction_dismissed').map((e) => (e.data as { requestId?: string }).requestId)).toEqual([oldId]);
+      expect(s.session.manageAsyncUserQuestions({ action: 'list' })).toEqual({ questions: [
+        { request_id: oldId, questions: ['Which scope?'], status: 'pending' },
+        { request_id: newId, questions: ['New question?'], status: 'pending' },
+      ] });
+      expect(s.session.manageAsyncUserQuestions({ action: 'withdraw', request_ids: [oldId], reason: 'Scope is known' }))
+        .toEqual({ results: [{ request_id: oldId, status: 'withdrawn' }] });
+      expect(s.events.find((e) => e.type === 'interaction_dismissed')?.data)
+        .toMatchObject({ requestId: oldId, reason: 'question_withdrawn', withdrawalReason: 'Scope is known' });
       s.resolvers[0](answer);
       s.resolvers[1]({ kind: 'ask_user_question', answers: { 'New question?': 'Free text' } });
       await vi.waitFor(() => expect(s.handle.steer).toHaveBeenCalledOnce());
-      expect(s.requests[1].requestId).toBe(newId);
     } finally { await s.session.close(); }
   });
 

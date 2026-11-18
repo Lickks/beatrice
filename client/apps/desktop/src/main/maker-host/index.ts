@@ -846,6 +846,15 @@ export function getMaker(): Maker {
       invokeRemote: remoteInvoke,
       // 异步提问只挂到发起调用的那个活跃 Session 实例上；AWB / SSH 会话的 Claude 跑在
       // Server，工具调用经 cc-mgr 透传回桌面后同样落到这里。
+      manageUserQuestions: (
+        context: import('@cindy/mcps').LiziMcpSessionContext,
+        input: Parameters<import('@cindy/maker-core').Session['manageAsyncUserQuestions']>[0],
+      ) => {
+        const session = context.sessionId ? _maker?.getSession(context.sessionId) : undefined;
+        if (!session || session.instanceId !== context.sessionInstanceId || isAppSessionBoundaryPending())
+          throw new Error('Question caller is no longer active');
+        return session.manageAsyncUserQuestions(input);
+      },
       askUserQuestionAsync: (
         context: import('@cindy/mcps').LiziMcpSessionContext,
         questions: Parameters<import('@cindy/maker-core').Session['askUserQuestionAsync']>[0],

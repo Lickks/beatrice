@@ -1,3 +1,4 @@
+import { isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
 /**
  * PendingQueuePanel
  * ---------------------------------------------------------------------------
@@ -180,15 +181,14 @@ export function PendingQueuePanel({
   const interactionLockOwnerRef = useRef<QueueInteractionLockOwner | null>(null);
   const onInteractionLockRef = useRef(onInteractionLock);
 
-  const visibleQueue = useMemo(
-    () =>
-      expanded || queue.length <= COLLAPSE_THRESHOLD_ROWS
-        ? queue
-        : queue.slice(0, COLLAPSED_VISIBLE_ROWS),
-    [expanded, queue],
+  const displayQueue = useMemo(
+    () => queue.filter((entry) => !isAnsweredAsyncQuestionClientId(entry.clientId)),
+    [queue],
   );
-  const hiddenCount = Math.max(0, queue.length - visibleQueue.length);
-  const hasCollapsibleTail = queue.length > COLLAPSE_THRESHOLD_ROWS;
+  const visibleQueue = expanded || displayQueue.length <= COLLAPSE_THRESHOLD_ROWS
+    ? displayQueue : displayQueue.slice(0, COLLAPSED_VISIBLE_ROWS);
+  const hiddenCount = Math.max(0, displayQueue.length - visibleQueue.length);
+  const hasCollapsibleTail = displayQueue.length > COLLAPSE_THRESHOLD_ROWS;
   const showFooter = hasCollapsibleTail || paused;
 
   useEffect(() => {
@@ -288,12 +288,13 @@ export function PendingQueuePanel({
       const currentVisibleIds = visibleQueue.map(getQueuedMessageId);
       const move = resolveSingleMove(currentVisibleIds, nextVisibleIds);
       if (!move) return;
-      onReorder(move.clientId, move.targetIndex);
+      const target = queue.indexOf(visibleQueue[move.targetIndex]);
+      if (target !== -1) onReorder(move.clientId, target);
     },
-    [onReorder, visibleQueue],
+    [onReorder, queue, visibleQueue],
   );
 
-  if (queue.length === 0) return null;
+  if (displayQueue.length === 0 && !paused) return null;
 
   return (
     <div

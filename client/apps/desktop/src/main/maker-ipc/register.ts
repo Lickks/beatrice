@@ -15,7 +15,8 @@ import { isSessionHiddenSync } from '../localDb/sessionFlagRegistry.js';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { ASYNC_QUESTION_ANSWERED_PREFIX, ASYNC_QUESTION_REPLY_PREFIX } from '@cindy/maker-shared/interaction';
 
 import type {
   AgentEvent,
@@ -2516,10 +2517,19 @@ function getPendingInteractionsForSession(sessionId: string): PendingInteraction
  * are Host tool waiters: they are recoverable UI state, but must not block a
  * later user turn or be cleared by turn-idle reconciliation.
  */
+let dispatchAsyncQuestionAnswer: ((
+  session: NonNullable<ReturnType<Maker['getSession']>>,
+  text: string,
+  signal: AbortSignal,
+  requestId: string,
+  displayText: string,
+) => Promise<void>) | undefined;
+
 function hasPendingAgentInteractionForSession(sessionId: string): boolean {
   return (
     Array.from(pendingInteractionResolvers.values()).some(
-      (entry) => entry.sessionId === sessionId,
+      (entry) => entry.sessionId === sessionId &&
+        !(entry.request.kind === 'ask_user_question' && entry.request.delivery === 'async'),
     ) || ghostSetupInteractionBridge.pendingSnapshots(sessionId).length > 0
   );
 }
@@ -2671,6 +2681,8 @@ function cleanupPendingAgentInteractionsForSession(sessionId: string, reason: st
     ([, entry]) => entry.sessionId === sessionId,
   );
   for (const [requestId, entry] of entries) {
+    if ((reason === 'session_aborted' || reason === 'turn_idle_reconcile') &&
+        entry.request.kind === 'ask_user_question' && entry.request.delivery === 'async') continue;
     clearPendingInteraction(requestId);
     handleAgentIslandInteractionDismissed(sessionId, requestId);
     const decision = defaultDecisionForPending(entry.kind, reason);
@@ -4029,6 +4041,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
     : () => true;
   const registration: WiredSessionRegistration = { session, disposers: [] };
   wiredSessionsById.set(session.id, registration);
+
+  session.setAsyncQuestionAnswerDispatcher?.((text, signal, requestId, displayText) => {
+    if (!dispatchAsyncQuestionAnswer) throw new Error('Question input dispatcher is unavailable');
+    return dispatchAsyncQuestionAnswer(session, text, signal, requestId, displayText);
+  });
 
   session.setTurnLifecycleObserver({
     beforeProviderStart: async (turnGeneration) => {
@@ -13896,6 +13913,44 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getPersistedClientIds: getPersistedInputClientIds,
   });
   agentInputCoordinatorHolder = inputCoordinator;
+  dispatchAsyncQuestionAnswer = async (session, text, signal, requestId, displayText) => {
+    const generation = inputCoordinator.getGeneration(session.id);
+    const inputSignal = inputCoordinator.getInputAbortSignal(session.id, generation);
+    const assertCurrent = () => {
+      signal.throwIfAborted();
+      inputSignal.throwIfAborted();
+      if (isAppSessionBoundaryPending() || maker.getSession(session.id) !== session ||
+          inputCoordinator.getGeneration(session.id) !== generation) throw new Error('Question session changed');
+    };
+    assertCurrent();
+    await inputCoordinator.ensureQueueRestored(session.id);
+    const meta = await maker.getSessionMeta(session.id);
+    assertCurrent();
+    if (!meta) throw new Error('Question session is no longer available');
+    const row = await getSessionRowSnapshot(session.id);
+    const digest = createHash('sha256').update(text).digest('hex');
+    const prefix = pendingInteractionResolvers.get(requestId)?.persistId
+      ? ASYNC_QUESTION_ANSWERED_PREFIX : ASYNC_QUESTION_REPLY_PREFIX;
+    const item = await buildSessionControlInputItem({
+      targetSessionId: session.id, message: text,
+      persistedContent: displayText, clientId: `${prefix}${requestId}:${digest}`, meta,
+    });
+    if (row) item.createOpts = { ...item.createOpts, planMode: row.planModeEnabled };
+    assertCurrent();
+    if (session.isTurnRunning() && !inputCoordinator.isQueuePaused(session.id)) {
+      const outcome = await inputCoordinator.steerControlInput(session.id, { item }, {
+        session, turnGeneration: session.getTurnGeneration(),
+      });
+      // A possibly-delivered steer is owned by the coordinator. Never re-enqueue it.
+      if (outcome === 'steered' || outcome === 'queued') return;
+      if (outcome === 'rejected') throw new Error('Question answer was not accepted');
+    }
+    assertCurrent();
+    inputCoordinator.enqueue(session.id, item, { resumeRestorePausedQueue: true });
+    if (inputCoordinator.isQueuePaused(session.id) && !inputCoordinator.isPausedForUncertainDelivery(session.id)) {
+      inputCoordinator.resume(session.id);
+    }
+  };
   // An Orca Lead turn that only dispatched work is not the team's completion:
   // keep it running until every worker report has reached the Lead.
   getAgentIslandService()?.setCompletionDeferResolver((sessionId) =>
@@ -15407,6 +15462,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // payload and is carried only through the Host-owned action path.
           pluginSetupResponseTarget = event.sender;
         }
+      }
+      const pending = pendingInteractionResolvers.get(requestId);
+      if (pending?.request.kind === 'ask_user_question' && pending.request.delivery === 'async') {
+        if (!decision || typeof decision !== 'object' || (decision as Record<string, unknown>).kind !== 'ask_user_question')
+          return { accepted: false };
+        const answers = (decision as Record<string, unknown>).answers;
+        if (!answers || typeof answers !== 'object' || Array.isArray(answers) ||
+            !Object.values(answers).every((value) => typeof value === 'string')) return { accepted: false };
+        const live = maker.getSession(pending.sessionId);
+        if (!live || !await live.submitAsyncQuestionAnswer(requestId, decision as InteractionDecision) ||
+            pendingInteractionResolvers.get(requestId) !== pending) return { accepted: false };
       }
       if (resolvePendingInteraction(requestId, decision as InteractionDecision)) {
         return { accepted: true };

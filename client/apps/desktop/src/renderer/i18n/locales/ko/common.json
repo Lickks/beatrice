@@ -6507,6 +6507,7 @@
     "prevMessageJump": "이전 질문으로 이동: {{preview}}",
     "sessionLoading": "세션 불러오는 중",
     "askUserQuestion": {
+      "cancel": "취소",
       "skippedAnswer": "건너뜀",
       "pendingTitle": "답변 대기 중",
       "restoreAriaLabel": "질문 카드 펼치기",
