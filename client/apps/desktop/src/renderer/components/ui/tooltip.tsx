@@ -156,6 +156,7 @@ export interface TipProps {
   forceOpen?: boolean;
   /** 受控开关。提供时优先于 forceOpen,用于需要明确关闭 tooltip 的拖拽态。 */
   controlledOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** 自定义 Content 样式(覆盖默认宽度等) */
   contentClassName?: string;
   /** 快捷键提示，跟在文字后面（调用方自己传键帽）；没有文字或有 disabledReason 时不显示 */
@@ -181,6 +182,7 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
     disabled,
     forceOpen,
     controlledOpen,
+    onOpenChange,
     contentClassName,
     shortcut,
     disabledReason,
@@ -211,7 +213,7 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
 
   return (
     <TooltipProvider delayDuration={delay}>
-      <TooltipRoot open={controlledOpen ?? (forceOpen ? true : undefined)}>
+      <TooltipRoot open={controlledOpen ?? (forceOpen ? true : undefined)} onOpenChange={onOpenChange}>
         <TooltipTrigger
           asChild
           ref={forwardedRef as React.Ref<HTMLButtonElement>}

@@ -548,7 +548,7 @@ export function PendingQueuePanel({
                   <Tip
                     text={bodyTipText}
                     controlledOpen={bodyTipOpen}
-                    onOpenChange={dismissBodyTip}
+                    onOpenChange={(open) => { if (!open) dismissBodyTip(); }}
                     contentClassName={queueBodyTipClassName}
                   >
                     <span
@@ -586,7 +586,7 @@ export function PendingQueuePanel({
                 <Tip
                   text={bodyTipText}
                   controlledOpen={bodyTipOpen}
-                  onOpenChange={dismissBodyTip}
+                  onOpenChange={(open) => { if (!open) dismissBodyTip(); }}
                   contentClassName={queueBodyTipClassName}
                 >
                   <p

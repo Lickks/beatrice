@@ -58,6 +58,7 @@ export function MermaidLightbox({ svg, source, onAnnotate, onClose }: MermaidLig
   const [exportOpen, setExportOpen] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
   const isClosingRef = useRef(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const isWheelingRef = useRef(false);
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -266,6 +267,7 @@ export function MermaidLightbox({ svg, source, onAnnotate, onClose }: MermaidLig
 
   const overlay = (
     <div
+      ref={overlayRef}
       data-lightbox-layer
       style={{
         position: 'fixed',

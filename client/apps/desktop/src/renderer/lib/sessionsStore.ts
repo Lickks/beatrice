@@ -818,8 +818,8 @@ export const sessionsStore = {
   },
 
   /** 强制重拉单桶（先 drop 再 ensure）。返回新数据。 */
-  async forceRefresh(filter: ListStatusFilter): Promise<Session[]> {
-    cache.delete(filter);
+  async forceRefresh(filter: ListStatusFilter, keepCached = false): Promise<Session[]> {
+    if (!keepCached) cache.delete(filter);
     const previous = inflight.get(filter);
     inflight.delete(filter);
     trailingFilterRefreshes.delete(filter);
@@ -835,11 +835,11 @@ export const sessionsStore = {
    * sessionsBus.onRefresh / sessionsPush.onCreated 走这条 ——
    * 无完整 row 的列表成员变化（main 端新建等）需要让所有活跃订阅者同步刷新。
    */
-  async forceRefreshAll(): Promise<void> {
+  async forceRefreshAll(keepCached = false): Promise<void> {
     // forceRefresh 会暂时移除缓存；这段窗口收到的新建通知仍需触发 fresh 读取。
     const filters = Array.from(new Set([...cache.keys(), ...inflight.keys()]));
     if (filters.length === 0) return;
-    await Promise.all(filters.map((f) => this.forceRefresh(f)));
+    await Promise.all(filters.map((f) => this.forceRefresh(f, keepCached)));
   },
 
   /**
@@ -1255,8 +1255,7 @@ function refreshAfterNotification(): void {
   // 先清桶会让 findById 在重拉的这段时间里查不到任何任务，正在显示的任务（例如协同侧栏
   // 里刚收到消息的 Worker）会被整块卸载再重新挂载。账号切换由 reset 清空，这里只防迟到的
   // 读结果写进另一个账号的缓存；同账号的代次变化不丢弃这次刷新。
-  const owner = getDataOwnerGeneration();
-  void sessionsStore.forceRefreshAll(() => isDataOwnerIdCurrent(owner)).catch(() => {
+  void sessionsStore.forceRefreshAll(true).catch(() => {
     // 加载等待者会收到当前请求的错误；事件通知本身没有接收返回值的调用方。
   });
 }

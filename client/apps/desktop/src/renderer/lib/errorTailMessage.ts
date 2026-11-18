@@ -12,8 +12,6 @@ export function findErrorTailMessage(
     // tools, or interactive cards: any of those supersedes the old recovery UI.
     if (message.role === 'assistant' && (
       message.systemCardType === 'agent-switch' ||
-      message.systemCardType === 'context-rebuild' ||
-      message.systemCardType === 'session-import' ||
       message.systemCardType === 'compact'
     )) continue;
     // A dismissed/disposed error is itself a terminal boundary. Never scan past
