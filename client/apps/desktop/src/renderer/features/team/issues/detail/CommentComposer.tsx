@@ -16,7 +16,7 @@
  * `editing` 给了时是编辑已发的评论（照 Multica comments「编辑和删除」）：同一个编辑器和 @ 候选，触发预览只算新加的 @，
  * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
  */
-import { AlertTriangle, Check, ChevronDown, Zap } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Sparkles, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -40,9 +40,10 @@ import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
+import { filterSkills } from '../../skills/skills';
 import { AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, useTrayUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { isNote, mentionMarkdown } from '../mentions';
+import { isNote, mentionMarkdown, SLASH_SKILL_RE } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
 import { isImeComposing } from './mentionOptions';
@@ -289,7 +290,20 @@ export function CommentComposer({
   const [slashActive, setSlashActive] = useState(0);
   const quick = useQuickActionSlash(issue.space_id, issue.id);
   const slashAt = picker.trigger?.char === '/' ? picker.trigger : null;
-  const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
+  const previewBody = composeAnnotatedReply(markdown, annotations);
+  const slashQuery = slashAt?.query.trim();
+  const currentTargets = preview?.body === previewBody ? preview.employees : [];
+  const skills = slashQuery ? catalog.employees
+    .filter((employee) => !suppressed.has(employee.id) && currentTargets.some((target) => target.id === employee.id))
+    .flatMap((employee) => (employee.skills ?? []).filter((skill) => skill.enabled)) : [];
+  const slashItems = slashAt ? [
+    ...quick.candidates(slashAt.query).map((action) => ({
+      kind: 'action' as const, key: `action:${action.id}`, name: action.name, detail: action.target_name, action,
+    })),
+    ...filterSkills(Array.from(new Map(skills.map((skill) => [skill.id, skill])).values()), slashQuery ?? '').map((skill) => ({
+      kind: 'skill' as const, key: `skill:${skill.id}`, name: `/${skill.name}`, detail: skill.description, skill,
+    })),
+  ] : [];
   const slashListRef = useRef<HTMLDivElement>(null);
   useEffect(() => scrollPickerRowIntoView(slashListRef.current), [slashActive]);
   const prefix = issue.identifier.split('-')[0] ?? '';
@@ -303,7 +317,7 @@ export function CommentComposer({
   // 触发预览（第 9 项；接口没上线时整块不显示）
   useEffect(() => {
     if (previewOff) return;
-    const body = composeAnnotatedReply(markdown, annotations);
+    const body = previewBody;
     if (!body.trim() || isNote(body)) {
       setPreview(null);
       return;
@@ -325,19 +339,23 @@ export function CommentComposer({
       alive = false;
       clearTimeout(h);
     };
-  }, [markdown, annotations, issue.id, replyParent, previewOff, editing]);
+  }, [previewBody, issue.id, replyParent, previewOff, editing]);
 
   const onTrigger = (next: ComposerTrigger | null) => {
     picker.onTrigger(next);
     setSlashActive(0);
   };
 
-  const pickQuickAction = async (index: number) => {
+  const pickSlashItem = async (index: number) => {
     const match = slashAt;
-    const action = slashItems[index];
-    if (!match || !action) return;
+    const item = slashItems[index];
+    if (!match || !item) return;
     picker.setTrigger(null);
-    const next = await quick.pick(action, '', { query: match.query, from: 0, to: 0 });
+    if (item.kind === 'skill') {
+      editor.current?.replace(match.from, match.to, `${mentionMarkdown('skill', item.skill.id, item.skill.name)} `);
+      return;
+    }
+    const next = await quick.pick(item.action, '', { query: match.query, from: 0, to: 0 });
     if (next) editor.current?.replace(match.from, match.to, next.text);
   };
 
@@ -355,7 +373,7 @@ export function CommentComposer({
         return true;
       }
       if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
-        void pickQuickAction(active);
+        void pickSlashItem(active);
         return true;
       }
       if (e.key === 'Escape') {
@@ -387,7 +405,7 @@ export function CommentComposer({
   const activeRun = editing
     ? undefined
     : runs.find((r) => (r.status === 'running' || r.status === 'dispatched') && triggered.some((e) => e.id === r.employee_id));
-  const canSteer = activeRun?.status === 'running' && !attachedCount;
+  const canSteer = activeRun?.status === 'running' && !attachedCount && !previewBody.match(SLASH_SKILL_RE);
   // 回复框照 Multica ReplyInput：空着时只有一行，回形针和发送贴在这一行右边；打了字再随内容长高、按钮落到下面一行
   const reply = Boolean(parentId) && !editing;
   const oneLine =
@@ -542,22 +560,22 @@ export function CommentComposer({
       />
       {picker.popup}
       {slashAt && slashItems.length > 0 && (
-        <div ref={slashListRef} role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
-          {slashItems.map((a, i) => (
+        <div ref={slashListRef} role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-72 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+          {slashItems.map((item, i) => (
             <button
-              key={a.id}
+              key={item.key}
               type="button"
               role="option"
               aria-selected={i === slashActive}
               className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === slashActive && 'bg-[var(--surface-hover)]')}
               onMouseDown={(e) => {
                 e.preventDefault();
-                void pickQuickAction(i);
+                void pickSlashItem(i);
               }}
             >
-              <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
-              <span className="truncate">{a.name}</span>
-              {a.target_name && <span className="ml-auto truncate text-xs text-[var(--text-tertiary)]">{a.target_name}</span>}
+              {item.kind === 'skill' ? <Sparkles className="h-3.5 w-3.5 shrink-0" /> : <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />}
+              <span className="min-w-0 truncate">{item.name}</span>
+              {item.detail && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]" title={item.detail}>{item.detail}</span>}
             </button>
           ))}
         </div>

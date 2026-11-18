@@ -23,7 +23,7 @@ import {
   type ReplyAnnotation,
 } from './annotations';
 import { TeamTip } from '../components/TeamTip';
-import { commentDrafts, registerAnnotationEditor, useCommentDraft } from './drafts';
+import { commentDrafts, registerAnnotationEditor, useDraftAnnotations } from './drafts';
 import { SelectionFloat } from './SelectionFloat';
 
 type Anchor = { id: string; range: Range; root: HTMLElement };
@@ -58,7 +58,7 @@ export function useCommentAnnotations({
   const [editor, setEditor] = useState<{ annotation: ReplyAnnotation; existing: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [anchors, setAnchors] = useState<Anchor[]>([]);
-  const { annotations } = useCommentDraft(draftKey);
+  const annotations = useDraftAnnotations(draftKey);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const sourcesRef = useRef(sources);
@@ -174,12 +174,12 @@ export function useCommentAnnotations({
 
   useEffect(() => registerAnnotationEditor(draftKey, editAnnotation), [draftKey, editAnnotation]);
 
-  const limitError = (quote: string) =>
+  const limitError = useCallback((quote: string) =>
     quote.length > MAX_ANNOTATION_QUOTE_LENGTH
       ? t('annotation.quoteLimit', { count: MAX_ANNOTATION_QUOTE_LENGTH })
-      : t('annotation.countLimit', { count: MAX_REPLY_ANNOTATIONS });
+      : t('annotation.countLimit', { count: MAX_REPLY_ANNOTATIONS }), [t]);
 
-  const add = (captured: CapturedSelection) => {
+  const add = useCallback((captured: CapturedSelection) => {
     const source = sourcesRef.current.find((s) => s.id === captured.sourceCommentId);
     if (!source) return setError(t('annotation.selectionFailed'));
     const { quote, start, prefix, suffix, sourceCommentId } = captured;
@@ -205,7 +205,17 @@ export function useCommentAnnotations({
     });
     setError(null);
     window.getSelection()?.removeAllRanges();
-  };
+  }, [limitError, t]);
+
+  const prepareAnnotation = useCallback((selected: Selection): (() => void) | null => {
+    if (!enabled || !cardRef.current) return null;
+    const captured = captureCommentSelection(cardRef.current, selected);
+    if (!captured || !sourcesRef.current.some((source) => source.id === captured.sourceCommentId)) return null;
+    return () => {
+      setSelection(captured);
+      add(captured);
+    };
+  }, [add, enabled]);
 
   const confirmNote = () => {
     if (!editor || !editor.annotation.note.trim()) return;
@@ -332,6 +342,7 @@ export function useCommentAnnotations({
   return {
     cardRef,
     editAnnotation,
+    prepareAnnotation,
     popup,
     captureProps: {
       'data-annotation-thread': draftKey,

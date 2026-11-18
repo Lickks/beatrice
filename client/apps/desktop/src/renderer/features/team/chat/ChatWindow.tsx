@@ -48,6 +48,9 @@ import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { useTeamEvents } from '../events';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
+import { composeAnnotatedReply, type ReplyAnnotation } from '../comments/annotations';
+import { ReplyAnnotations } from '../comments/ReplyAnnotations';
+import { useCommentAnnotations } from '../comments/useCommentAnnotations';
 import { MentionChip } from '../comments/MentionChip';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import type { TeamEmployee } from '../employees/types';
@@ -110,10 +113,18 @@ const COMPOSER_WIDTH = `min(${DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET}px
 /** 输入框：草稿订阅在这一层，打字只重渲染它自己，不牵动上面的整串消息 */
 function DraftChatComposer({
   draftKey,
+  revealAnnotationSource,
   ...props
-}: Omit<ComponentProps<typeof ChatComposer>, 'value' | 'attachments'> & { draftKey: string }) {
+}: Omit<ComponentProps<typeof ChatComposer>, 'value' | 'attachments'> & {
+  draftKey: string;
+  revealAnnotationSource: (annotation: ReplyAnnotation) => void;
+}) {
   const draft = useCommentDraft(draftKey);
-  return <ChatComposer {...props} value={draft.content} attachments={draft.attachments} />;
+  return <ChatComposer {...props} value={draft.content} attachments={draft.attachments}
+    hasAnnotations={draft.annotations.length > 0}
+    annotationHeader={<ReplyAnnotations draftKey={draftKey} annotations={draft.annotations}
+      disabled={props.sending || props.disabled} revealSource={revealAnnotationSource} />}
+  />;
 }
 
 /** 切到 / 打开一个对话、历史还没回来时的占位（照 Multica ChatMessageSkeleton：左边三行、右边一个气泡、再三行） */
@@ -228,6 +239,8 @@ export function ChatWindow({
     commentDrafts.setAttachments(key, typeof v === 'function' ? v(commentDrafts.get(key).attachments) : v);
   }, []);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const submission = useRef<{ chatId: string; draft: string; body: string; requestId: string } | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const [insertRequest, setInsertRequest] = useState<ComposerInsert | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -371,13 +384,15 @@ export function ChatWindow({
   const send = async () => {
     const draft = commentDrafts.get(draftKeyRef.current);
     const content = draft.content.trim();
+    const annotated = composeAnnotatedReply(content, draft.annotations);
     const files = draft.attachments;
     // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）；长粘贴折成
     // pasted-text.txt 后正文是空的，这时发的是纯附件消息。
-    if ((!content && files.length === 0) || sending || blocked) return;
+    if ((!annotated && files.length === 0) || sendingRef.current || blocked) return;
     // 只发附件时也带上任务引用：员工看的是第一条消息开头的引用，丢了就不知道是哪个任务
-    const body = firstRef ? withIssueRef(firstRef, content) : content;
+    const body = firstRef ? withIssueRef(firstRef, annotated) : annotated;
     const sentFrom = draftKeyRef.current;
+    sendingRef.current = true;
     setSending(true);
     setInput('');
     setAttachments([]);
@@ -387,12 +402,18 @@ export function ChatWindow({
     try {
       if (createdChat.current && createdChat.current.employee_id !== employee?.id) createdChat.current = null;
       const target = chat ?? createdChat.current ?? (createdChat.current = await onCreate(draftProject));
-      const res = await chatApi.send(
-        target.id,
-        body,
-        files.map((a) => a.id),
-      );
-      if (!res.queued) appendLocal(target.id, res.message);
+      const attachmentIds = files.map((file) => file.id);
+      // 请求已经到服务端时，新消息事件可能先回来、让 firstRef 消失。重试仍发最初的正文和提交键。
+      const draftSignature = JSON.stringify([annotated, attachmentIds, ref?.id]);
+      let attempt = submission.current;
+      if (attempt?.chatId !== target.id || attempt.draft !== draftSignature) {
+        attempt = { chatId: target.id, draft: draftSignature, body, requestId: crypto.randomUUID() };
+        submission.current = attempt;
+      }
+      const res = await chatApi.send(target.id, attempt.body, attachmentIds, attempt.requestId);
+      submission.current = null;
+      for (const annotation of draft.annotations) commentDrafts.removeAnnotation(sentFrom, annotation.id);
+      if (!res.queued && res.message) appendLocal(target.id, res.message);
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
       createdChat.current = null;
@@ -405,6 +426,7 @@ export function ChatWindow({
       setError(decodeTeamError(e).message);
       restore([{ content, attachments: files }]);
     } finally {
+      sendingRef.current = false;
       setOptimistic(null);
       setSending(false);
     }
@@ -580,6 +602,16 @@ export function ChatWindow({
     () => chatMetadataIndex(streamMessages, messagesById, native.messageRuns, native.state?.messages),
     [streamMessages, messagesById, native.messageRuns, native.state],
   );
+  const annotationSourceId = useCallback((clientId: string) => {
+    const message = metadataById.get(clientId);
+    return message?.role === 'assistant' && !message.failure_reason ? clientId : undefined;
+  }, [metadataById]);
+  const annotationSources = useMemo(() => streamMessages.filter((message) => annotationSourceId(message.clientId))
+    .map((message) => ({ id: message.clientId, name: chat?.employee_name ?? employee?.name ?? '' })),
+  [streamMessages, annotationSourceId, chat?.employee_name, employee?.name]);
+  const annotation = useCommentAnnotations({ draftKey, sources: annotationSources, enabled: !blocked && !sending });
+  const [annotationJump, setAnnotationJump] = useState<ReplyAnnotation | null>(null);
+  const focusTarget = annotationJump?.sourceCommentId ?? focusMessageClientId;
   const link = useCallback((clientId: string) => `beatrice://team/${encodeURIComponent(spaceId)}/chat/${encodeURIComponent(chatId ?? '')}?message=${encodeURIComponent(clientId)}`, [spaceId, chatId]);
   // 「添加到当前对话」照 Solo：消息链接插在光标处
   const addToChat = useCallback((clientId: string) => {
@@ -606,6 +638,8 @@ export function ChatWindow({
     renderImage: renderAttachmentImage,
     // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面
     quote: (quote) => setInsertRequest({ markdown: quote.text.split('\n').map((line) => `> ${line}`).join('\n'), at: 'end' }),
+    prepareAnnotation: annotation.prepareAnnotation,
+    annotationSourceId,
     attachImage: (file) => setInsertRequest({ files: [file] }),
     loadAround: async (clientId) => {
       if (streamMessages.some((message) => message.clientId === clientId)) return true;
@@ -666,16 +700,33 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision]);
+  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
 
   useEffect(() => {
-    if (focusMessageClientId) void conversation.loadAround(focusMessageClientId).catch((error) => toast.error(decodeTeamError(error).message));
-  }, [focusMessageClientId, chatId, native.loaded]);
+    if (focusTarget) void conversation.loadAround(focusTarget).catch((error) => toast.error(decodeTeamError(error).message));
+  }, [focusTarget, chatId, native.loaded]);
+  useEffect(() => {
+    const scope = annotation.cardRef.current;
+    if (!annotationJump || !scope) return;
+    const observer = new MutationObserver(tryReveal);
+    const timeout = setTimeout(() => {
+      setAnnotationJump(null);
+      toast.error(t('annotation.sourceChanged', { ns: 'teamIssues' }));
+    }, 5000);
+    function tryReveal() {
+      if (!annotationJump || !annotation.editAnnotation(annotationJump.id)) return;
+      setAnnotationJump(null);
+    }
+    observer.observe(scope, { childList: true, subtree: true });
+    tryReveal();
+    return () => { observer.disconnect(); clearTimeout(timeout); };
+  }, [annotationJump, annotation.cardRef, annotation.editAnnotation, t]);
   useEffect(() => () => { if (shareSelectionStore.isActive(shareScope)) shareSelectionStore.exit(); }, [shareScope]);
 
   const composer = (
     <DraftChatComposer
       draftKey={draftKey}
+      revealAnnotationSource={setAnnotationJump}
       spaceId={spaceId}
       onChange={setInput}
       focusRequest={focusRequest}
@@ -913,7 +964,8 @@ export function ChatWindow({
                 </span>
               </div>
             )}
-            <div className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
+            <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
+              data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
               <PreviewSequenceProvider items={attachmentSequence}>
                 {recoveringHistory && olderError ? (
@@ -937,7 +989,7 @@ export function ChatWindow({
                     onLoadMore={loadOlder}
                     hasMoreMessages={Boolean(cursor)}
                     isLoadingMore={loadingOlder}
-                    focusMessageClientId={focusMessageClientId}
+                    focusMessageClientId={focusTarget}
                     taskUpdates={native.state?.taskUpdates}
                     isSessionStreaming={Boolean(headRun)}
                     onInlinePlanVisibilityChange={onInlinePlanVisibilityChange}
@@ -946,6 +998,7 @@ export function ChatWindow({
                 )}
               </PreviewSequenceProvider>
               </TopRightChipStackProvider>
+              {annotation.popup}
             </div>
           </div>
 

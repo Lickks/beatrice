@@ -260,6 +260,7 @@ export interface TeamMember {
 }
 
 export interface TeamEmployeeLite {
+  skills?: import('../employees/types').EmployeeSkill[];
   id: string;
   name: string;
   avatar: string;

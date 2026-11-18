@@ -119,9 +119,24 @@ const inboxReferencing: KeysFor = (spaceId, event, qc) => {
  * `chat:message` / `chat:done` 只有消息，按消息里的字段补 last_message / updated_at；
  * `chat:session_deleted` 删行），不再把整张对话列表标过期重拉。
  */
+export function applyChatReadReceipt(qc: QueryClient, spaceId: string, chatIds: string[], readAt: string): void {
+  const marked = new Set(chatIds);
+  if (!marked.size) return;
+  qc.setQueryData<TeamChat[]>(chatKeys.sessions(spaceId), (list) => list?.map((chat) =>
+    marked.has(chat.id) && (!chat.last_message || chat.last_message.created_at <= readAt)
+      ? { ...chat, has_unread: false, unread_count: 0 }
+      : chat,
+  ));
+  void qc.invalidateQueries({ queryKey: chatKeys.unread(spaceId) });
+}
+
 export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent): void {
   if (!spaceId || !event.type.startsWith('chat:')) return;
   const payload = payloadOf(event);
+  if (event.type === 'chat:read_all' && Array.isArray(payload.chat_ids) && typeof payload.read_at === 'string') {
+    applyChatReadReceipt(qc, spaceId, payload.chat_ids.filter((id): id is string => typeof id === 'string'), payload.read_at);
+    return;
+  }
   const full = payload.chat && typeof payload.chat === 'object' ? (payload.chat as TeamChat) : null;
   const chatId = typeof payload.chat_id === 'string' ? payload.chat_id : typeof full?.id === 'string' ? full.id : '';
   if (!chatId) return;

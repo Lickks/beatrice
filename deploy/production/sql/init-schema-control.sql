@@ -528,6 +528,16 @@ CREATE TABLE IF NOT EXISTS team_chat_pinned_employees (
 	PRIMARY KEY (space_id, user_id, employee_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_chat_submissions (
+	chat_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(64) NOT NULL,
+	request_hash VARCHAR(64) NOT NULL,
+	message_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	queued BOOL NOT NULL,
+	PRIMARY KEY (chat_id, request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chats (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,

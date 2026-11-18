@@ -257,9 +257,11 @@ def create_comment(
                 actor_type=actor_type, actor_id=actor_id)
         ctx.bus.emit(session, "comment.unresolved", comment=root, issue=issue, actor_type=actor_type,
                      actor_id=actor_id, run_id=run_id)
+    from awb_cp.team.skill_selection import explicit_skill_ids
+    can_steer = not linked and not (actor_type == ACTOR_MEMBER and explicit_skill_ids(text))
     ctx.bus.emit(session, "comment.created", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
                  suppress_employee_ids=list(suppress_employee_ids or []),
-                 steer_run_ids=[] if linked else list(steer_run_ids or []), steer_allowed=not linked, run_id=run_id,
+                 steer_run_ids=list(steer_run_ids or []) if can_steer else [], steer_allowed=can_steer, run_id=run_id,
                  outcomes=outcomes if outcomes is not None else [])
     return comment
 

@@ -33,6 +33,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import compose_instructions, is_beatrice
 from awb_cp.team.core import TeamContext
+from awb_cp.team.skill_selection import explicit_skill_ids
 from awb_cp.team.statuses import CATEGORIES
 
 Extension = Callable[[Session, tm.TeamRun], "str | None"]
@@ -77,6 +78,7 @@ class _Facts:
     def __init__(self, session: Session, run: tm.TeamRun) -> None:
         self.session = session
         self.run = run
+        self.selected_skill_ids: list[str] = []
         self.space = session.get(tm.TeamSpace, run.space_id)
         self.employee = session.get(tm.TeamEmployee, run.employee_id)
         self.issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
@@ -899,6 +901,11 @@ def _comment_prompt(f: _Facts, anchor: tm.TeamRun | None, resumed: bool, resume:
     out = AGENT_LEAD + f"Your assigned issue ID is: {f.ident}\n\n"
     trigger = _live_comment(f.session, run.trigger_comment_id)
     coalesced = [c for c in (_live_comment(f.session, i) for i in (run.coalesced_comment_ids_json or [])) if c]
+    f.selected_skill_ids = list(dict.fromkeys(
+        skill_id for c in [*coalesced, trigger]
+        if c is not None and c.issue_id == run.issue_id and c.author_type == "member" and c.type == "comment"
+        for skill_id in explicit_skill_ids(c.content)
+    ))
     if trigger is not None or coalesced:
         edited = trigger is not None and _edited_after_session_started(trigger, _resumed_session_started(f, resume))
         if trigger is not None:
@@ -982,10 +989,6 @@ def _wakeup_prompt(f: _Facts) -> str:
     return out
 
 
-#: 对话输入框里 `/` 选的技能 `[/名字](slash://skill/<id>)`（照 Multica slash_skill.go）
-SLASH_SKILL_RE = re.compile(r"\[/((?:[^\]\\]|\\.)+)\]\(slash://skill/([^)]+)\)")
-
-
 #: 提示词里怎么称呼聊天工具（Multica execenv.ChannelDisplayName）
 CHANNEL_DISPLAY_NAMES = {"dingtalk": "DingTalk", "weaver": "Weaver E10", "test": "Test Channel"}
 
@@ -1040,20 +1043,15 @@ def _chat_prompt(f: _Facts) -> str:
             q = q.where(tm.TeamChatMessage.run_id == run_id)
         return f.session.scalars(q.order_by(tm.TeamChatMessage.created_at.desc())).first()
 
-    msg = _user_msg(f.run.id) or (_user_msg(f.run.rerun_of_run_id) if f.run.rerun_of_run_id else None) \
+    direct_id = f.ctx.get("member_chat_message_id")
+    direct = f.session.get(tm.TeamChatMessage, direct_id) if isinstance(direct_id, str) else None
+    if direct is not None and direct.chat_id == f.run.chat_id and direct.role == "user" and channel is None:
+        f.selected_skill_ids = explicit_skill_ids(direct.content)
+    else:
+        direct = None
+    msg = direct or _user_msg(f.run.id) or (_user_msg(f.run.rerun_of_run_id) if f.run.rerun_of_run_id else None) \
         or _user_msg(None)
     content = msg.content if msg else f.run.handoff_note
-    # 消息里点名的技能（只认这个员工启用着的）：先列出来，免得员工从 slash:// 链接里猜（照 Multica prompt.go 的 Explicitly selected skills）
-    wanted = {m.group(2) for m in SLASH_SKILL_RE.finditer(content or "")}
-    if wanted:
-        picked = [n for sid, n in f.session.execute(
-            select(tm.TeamSkill.id, tm.TeamSkill.name)
-            .join(tm.TeamEmployeeSkill, tm.TeamEmployeeSkill.skill_id == tm.TeamSkill.id)
-            .where(tm.TeamEmployeeSkill.employee_id == f.run.employee_id, tm.TeamEmployeeSkill.enabled.is_(True),
-                   tm.TeamSkill.id.in_(wanted))
-            .order_by(tm.TeamSkill.name)).all()]
-        if picked:
-            out += "Explicitly selected skills:\n" + "".join(f"- {n}\n" for n in picked) + "\n"
     out += f"User message:\n{content}\n"
     out += _referenced_issue(f, content)
     attachments = list(f.session.scalars(
@@ -1407,7 +1405,7 @@ class PromptService:
     def _run_extensions(fns: list[Extension], session: Session, run: tm.TeamRun) -> list[str]:
         return [text for text in (fn(session, run) for fn in fns) if text and text.strip()]
 
-    def build(self, session: Session, run: tm.TeamRun, resume: dict[str, Any] | None = None) -> dict[str, str]:
+    def build(self, session: Session, run: tm.TeamRun, resume: dict[str, Any] | None = None) -> dict[str, Any]:
         f = _Facts(session, run)
         if f.issue is not None:
             # 记下正文哈希，下一轮据此告诉数字员工「标题 / 正文变没变」（Multica issue snapshot）
@@ -1415,7 +1413,7 @@ class PromptService:
                 **dict(run.issue_snapshot_json or {}),
                 "title": f.issue.title, "description_sha256": _sha(f.issue.description),
             }
-        return {"brief": self.brief(f), "prompt": self.prompt(f, resume)}
+        return {"brief": self.brief(f), "prompt": self.prompt(f, resume), "selected_skill_ids": f.selected_skill_ids}
 
     def brief(self, f: _Facts) -> str:
         """Multica buildMetaSkillContentSlim 的段落顺序与按 kind 的取舍。"""

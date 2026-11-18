@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from awb_node.team.engines import ClaudeTurn, CodexTurn, TurnRequest, classify_error
+from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, TurnRequest, classify_error
 
 
 class Sink:
@@ -111,13 +111,17 @@ class FakeCcMgr:
 def test_claude_turn_drives_ccmgr_and_collects_events() -> None:
     fake = FakeCcMgr()
     sink = Sink()
-    result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(resume_id="old"), sink=sink).run()
+    skill = SelectedSkill("team-review", "/operator/.agents/skills/team-review/SKILL.md", "Review the tests first.")
+    result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"),
+                        req=req(resume_id="old", selected_skills=[skill]), sink=sink).run()
     assert result.failure_reason is None and result.output == "final" and result.session_id == "sdk-123"
     start = next(m for m in fake.received if m.get("method") == "query/start")["params"]
     assert start["permissionMode"] == "bypassPermissions" and start["resumeSdkSessionId"] == "old"
     assert start["systemPrompt"] == {"type": "preset", "preset": "claude_code", "append": "BRIEF"}
     assert start["mcpServers"]["beatrice_team"]["type"] == "stdio"
     assert start["extraOptions"]["settings"]["autoMemoryEnabled"] is False
+    content = next(m for m in fake.received if m.get("method") == "query/send")["params"]["message"]["message"]["content"]
+    assert content.startswith("do it\n\n") and skill.path in content and skill.content in content
     approval = next(m for m in fake.received if m.get("type") == "response" and m.get("id") == 900)
     assert approval["result"]["behavior"] == "allow"
     types = [m["type"] for m in sink.messages]
@@ -211,7 +215,8 @@ def test_codex_turn_drives_app_server() -> None:
     codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: Path(path),
                             _refreshed_tokens=lambda op_id: {"accessToken": "x"})
     sink = Sink()
-    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(), sink=sink,
+    skill = SelectedSkill("team-review", "/operator/.agents/skills/team-review/SKILL.md", "Review the tests first.")
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(selected_skills=[skill]), sink=sink,
                        shell_env={"PATH": "/bin", "GITLAB_TOKEN": "g"}).run()
     server.shutdown()
     assert result.failure_reason is None and result.output == "codex done" and result.session_id == "th-1"
@@ -220,6 +225,8 @@ def test_codex_turn_drives_app_server() -> None:
     assert start["config"]["mcp_servers.beatrice_team.command"] == "python3"
     assert start["config"]["shell_environment_policy"]["set"]["GITLAB_TOKEN"] == "g"
     assert start["developerInstructions"] == "BRIEF"
+    turn = next(m for m in received if m.get("method") == "turn/start")["params"]
+    assert turn["input"] == [{"type": "text", "text": "do it"}, {"type": "skill", "name": skill.name, "path": skill.path}]
     refresh = next(m for m in received if m.get("id") == 77 and "result" in m)
     assert refresh["result"] == {"accessToken": "x"}
     assert [m["type"] for m in sink.messages] == ["tool_use", "tool_result", "text"]

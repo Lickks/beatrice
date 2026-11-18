@@ -16,6 +16,9 @@ export interface ConversationMessageBackend {
   shareScope: string;
   actions: (clientId: string) => ConversationMessageActions;
   quote: (quote: ChatQuote) => void;
+  /** Team 对话可对已完成的回复做选区批注。 */
+  prepareAnnotation?: (selection: Selection) => (() => void) | null;
+  annotationSourceId?: (clientId: string) => string | undefined;
   /** 看图层「发送到对话」：图片作为附件放进这个对话的输入框 */
   attachImage?: (file: File) => void;
   renderAssistantPrefix?: (clientId: string) => ReactNode;

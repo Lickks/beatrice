@@ -42,11 +42,12 @@ export function useAutoSave({
   }
 
   const run = useCallback(async (next: string) => {
-    if (!enabledRef.current || next === persisted.current) return;
+    if (!enabledRef.current) return;
     if (saving.current) {
       queued.current = next;
       return;
     }
+    if (next === persisted.current) return;
     saving.current = true;
     let ok = false;
     if (mounted.current) setStatus('saving');
@@ -60,8 +61,8 @@ export function useAutoSave({
       saving.current = false;
       const again = queued.current;
       queued.current = null;
-      if (again && again !== persisted.current) void run(again);
-      else if (ok && mounted.current) setStatus('saved');
+      if (again !== null && again !== persisted.current) void run(again);
+      else if (ok && mounted.current && enabledRef.current && next === latest.current) setStatus('saved');
     }
   }, []);
 
@@ -74,10 +75,15 @@ export function useAutoSave({
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    if (!enabled || value === persisted.current) {
-      if (!enabled) setStatus('idle');
+    if (!enabled) {
+      queued.current = null;
+      setStatus('idle');
       return;
     }
+    if (!saving.current && value === persisted.current) {
+      return;
+    }
+    if (queued.current !== null) queued.current = value;
     setStatus('saving');
     timer.current = setTimeout(() => {
       timer.current = null;

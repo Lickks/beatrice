@@ -24,7 +24,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { createPortal } from 'react-dom';
-import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
+import { MessageSquarePlus, MessagesSquare, PencilLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { ChatQuote } from '@/lib/chatQuotes';
@@ -45,6 +45,7 @@ interface SelectionAnchor {
   x: number;
   y: number;
   placement: 'above' | 'below';
+  annotate?: () => void;
 }
 
 const BUTTON_GAP_PX = 8;
@@ -251,7 +252,7 @@ export function SelectionQuoteButton({
       const floatingAnchor = getFloatingAnchor(sel, range);
       if (!floatingAnchor) return null;
 
-      return { text, ...floatingAnchor };
+      return { text, ...floatingAnchor, annotate: backend?.prepareAnnotation?.(sel) ?? undefined };
     };
 
     const onMouseUp = () => {
@@ -323,6 +324,12 @@ export function SelectionQuoteButton({
         <MessageSquarePlus className="h-3.5 w-3.5" />
         {t(backend ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
       </button>
+      {anchor.annotate && (
+        <button type="button" className={buttonCls} onClick={() => { anchor.annotate?.(); setAnchor(null); }}>
+          <PencilLine className="h-3.5 w-3.5" />
+          {t('annotation.add', { ns: 'teamIssues' })}
+        </button>
+      )}
       {canAskInSideChat ? (
         <button type="button" className={buttonCls} onClick={() => askInSideChat(anchor)}>
           <MessagesSquare className="h-3.5 w-3.5" />

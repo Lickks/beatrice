@@ -1,4 +1,6 @@
 {
+  "readAll": "將所有對話標為已讀",
+  "readAllFailed": "無法將所有對話標為已讀",
   "untitled": "新對話",
   "list": {
     "title": "對話",

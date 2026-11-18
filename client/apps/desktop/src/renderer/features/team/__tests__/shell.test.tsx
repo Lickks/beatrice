@@ -4,8 +4,9 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-route
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
-const { get, put, del, sortable, auth, notice } = vi.hoisted(() => ({
+const { get, post, put, del, sortable, auth, notice } = vi.hoisted(() => ({
   get: vi.fn(),
+  post: vi.fn(),
   del: vi.fn(async () => ({})),
   put: vi.fn(async () => []),
   /** 侧栏置顶区的 SortableList：拖拽在 jsdom 里模拟不了，记下 onReorder 直接调（真组件另有 SortableList.test） */
@@ -50,7 +51,9 @@ vi.mock('../issues/CreateIssueDialog', () => ({
 }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
 vi.mock('../TeamDeepLinkHost', () => ({ TeamDeepLinkHost: () => null }));
-vi.mock('../api', () => ({ teamApi: { get, put, del } }));
+vi.mock('../api', async (original) => ({
+  ...await original<typeof import('../api')>(), teamApi: { get, post, put, del },
+}));
 vi.mock('@/components/sidebar/SortableList', () => ({
   SortableList: <T,>({ items, getId, renderItem, onReorder }: {
     items: T[]; getId: (t: T) => string; renderItem: (t: T, i: number) => React.ReactNode; onReorder: (ids: string[]) => void;
@@ -432,6 +435,26 @@ describe('TeamLayout', () => {
     teamQueryClient.clear(); // 缓存不随卸载丢：这里模拟重新进应用后拉取失败
     respond({ ...routes, '/team/v1/spaces/s1/chats/unread-count': new Error('down') });
     renderAt('/team/s1/issues');
+    await screen.findByRole('link', { name: 'nav.chat' });
+  });
+
+  it('marks all conversations read from the navigation context menu', async () => {
+    const path = '/team/v1/spaces/s1/chats/unread-count';
+    const routes = {
+      '/team/v1/spaces': SPACES,
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [],
+      [path]: { count: 2, by_chat: { c1: 2 } },
+    };
+    respond(routes);
+    post.mockImplementationOnce(async () => {
+      respond({ ...routes, [path]: { count: 0, by_chat: {} } });
+      return { chat_ids: ['c1'], read_at: '2026-11-18T00:00:00Z' };
+    });
+    renderAt('/team/s1/issues');
+    fireEvent.contextMenu(await screen.findByRole('link', { name: 'nav.chat2' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'readAll' }));
+    expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats/read-all');
     await screen.findByRole('link', { name: 'nav.chat' });
   });
 

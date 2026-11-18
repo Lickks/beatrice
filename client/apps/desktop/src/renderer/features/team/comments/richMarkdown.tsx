@@ -24,7 +24,7 @@ import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } f
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import { attachmentIdOf, attachmentRef } from './attachmentImage';
 import { matchHighlightAt } from './highlightMatch';
-import { CodeBlock } from './richCode';
+import { CodeBlock, splitFenceInfo } from './richCode';
 import { INLINE_MATH_SOURCE, RICH_MATH_EXTENSIONS } from './richMath';
 import { RICH_NODE_EXTENSIONS } from './richNodes';
 
@@ -327,7 +327,7 @@ function blocks(tokens: Token[]): JSONContent[] {
       const code = tok as Tokens.Code;
       out.push({
         type: 'codeBlock',
-        attrs: { language: code.lang || null },
+        attrs: splitFenceInfo(code.lang),
         ...(code.text ? { content: [{ type: 'text', text: code.text }] } : {}),
       });
     } else if (tok.type === 'blockMath') {
@@ -504,7 +504,8 @@ function blockMarkdown(node: PMNode): string {
   const name = node.type.name;
   if (name === 'codeBlock') {
     const fence = '`'.repeat(Math.max(3, longestRun(node.textContent) + 1));
-    return `${fence}${node.attrs.language ?? ''}\n${node.textContent}\n${fence}`;
+    const info = [node.attrs.language, node.attrs.meta].filter(Boolean).join(' ');
+    return `${fence}${info}\n${node.textContent}\n${fence}`;
   }
   if (name === 'rawBlock') return node.textContent;
   if (name === 'blockMath') {

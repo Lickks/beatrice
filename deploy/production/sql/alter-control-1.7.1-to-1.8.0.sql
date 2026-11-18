@@ -486,6 +486,17 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
+-- 对话发送回执（重试沿用原消息和运行）
+CREATE TABLE IF NOT EXISTS team_chat_submissions (
+	chat_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(64) NOT NULL,
+	request_hash VARCHAR(64) NOT NULL,
+	message_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	queued BOOL NOT NULL,
+	PRIMARY KEY (chat_id, request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

@@ -11,7 +11,14 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import type { ReplyAnnotation } from './annotations';
 import { commentDrafts, editAnnotationAtSource } from './drafts';
 
-export function ReplyAnnotations({ draftKey, annotations, disabled }: { draftKey: string; annotations: ReplyAnnotation[]; disabled?: boolean }) {
+export function ReplyAnnotations({
+  draftKey, annotations, disabled, revealSource,
+}: {
+  draftKey: string;
+  annotations: ReplyAnnotation[];
+  disabled?: boolean;
+  revealSource?: (annotation: ReplyAnnotation) => void;
+}) {
   const { t } = useTranslation('teamIssues');
   const [open, setOpen] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
@@ -58,9 +65,11 @@ export function ReplyAnnotations({ draftKey, annotations, disabled }: { draftKey
                     aria-label={t('annotation.edit', { number: index + 1 })}
                     className="w-full rounded p-1 text-left text-sm hover:bg-[var(--surface-hover)]"
                     onClick={() => {
-                      if (editAnnotationAtSource(draftKey, a.id)) {
+                      const found = editAnnotationAtSource(draftKey, a.id);
+                      if (found || revealSource) {
                         setOpen(false);
                         setUnavailable(null);
+                        if (!found) revealSource?.(a);
                       } else {
                         setUnavailable(a.id);
                       }

@@ -37,7 +37,10 @@ vi.mock('../../issues/catalog', async (orig) => ({
     labels: [],
     properties: [],
     members: [],
-    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true, skills: [
+      { id: 'review', name: 'Review', description: 'Check code', enabled: true },
+      { id: 'review-off', name: 'Review disabled', description: '', enabled: false },
+    ] }],
     squads: [],
     projects: [],
     loaded: true,
@@ -247,6 +250,24 @@ describe('thread reply box', () => {
     expect(send?.[1]).toMatchObject({ parent_id: 'c1', attachment_ids: ['b1'], inline_attachment_ids: [] });
     expect(String(send?.[1].content)).not.toMatch(/attachment:\/\//);
   });
+});
+
+it('offers only enabled skills for the comment delivery preview targets', async () => {
+  post.mockImplementation(async (path: string) => path.endsWith('/trigger-preview')
+    ? { employees: [{ id: 'e1', name: 'Eve', source: 'issue_assignee', reason: 'assigned' }], blocked: [] }
+    : { id: 'new' });
+  render(<CommentComposer issue={ISSUE} runs={[]} autoFocus />);
+  const input = screen.getByRole('textbox', { name: /comment.placeholder/ }) as HTMLElement & {
+    editor: { commands: { insertContent: (value: string) => void } };
+  };
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  act(() => input.editor.commands.insertContent('/rev'));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/issues/i1/comments/trigger-preview',
+    expect.objectContaining({ content: '/rev' })));
+  const skill = await screen.findByRole('option', { name: /^\/Review/ });
+  expect(screen.queryByRole('option', { name: /Review disabled/ })).toBeNull();
+  fireEvent.mouseDown(skill);
+  await waitFor(() => expect(input.textContent).toContain('/Review'));
 });
 
 describe('selection annotations on comments', () => {

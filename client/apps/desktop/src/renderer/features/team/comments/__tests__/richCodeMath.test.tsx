@@ -150,6 +150,19 @@ describe('编辑器里的公式', () => {
 });
 
 describe('编辑器里的代码块', () => {
+  it('keeps the fence caption when editing its language', async () => {
+    const { dom, md } = await mount('```js title="Request flow"\nconst a = 1;\n```');
+    const input = await waitFor(() => {
+      const el = dom.querySelector('input[aria-label="codeBlock.language"]') as HTMLInputElement | null;
+      if (!el) throw new Error('header not mounted');
+      return el;
+    });
+    expect(input.value).toBe('js');
+    fireEvent.change(input, { target: { value: 'typescript' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(md()).toBe('```typescript title="Request flow"\nconst a = 1;\n```'));
+  });
+
   it('shows the language, highlights it, and edits it from the header', async () => {
     const { dom, md } = await mount('```js\nconst a = 1;\n```');
     const input = await waitFor(() => {

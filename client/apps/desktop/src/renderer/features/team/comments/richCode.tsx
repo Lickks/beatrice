@@ -48,11 +48,17 @@ const ENTITY: Record<string, string> = {
 export type CodeSpan = readonly [from: number, to: number, className: string];
 
 /** 围栏 info 串（`html title="x"`）里的语言名 */
+export function splitFenceInfo(info: unknown): { language: string | null; meta: string | null } {
+  const text = String(info ?? '').trim();
+  const match = /^(\S+)(?:\s+(.*))?$/.exec(text);
+  if (!match) return { language: null, meta: null };
+  const language = match[1];
+  if (language.includes('=') || language.startsWith('{') || language.startsWith('[')) return { language: null, meta: text };
+  return { language, meta: match[2] || null };
+}
+
 export const fenceLanguage = (info: unknown): string =>
-  String(info ?? '')
-    .trim()
-    .split(/\s/)[0]
-    .toLowerCase();
+  splitFenceInfo(info).language?.toLowerCase() ?? '';
 
 /** highlight.js 输出的 `<span class="hljs-x">…</span>` → 代码文字里的 [起, 止, class]；不认识的语言返回空 */
 export function highlightSpans(code: string, info: unknown): CodeSpan[] {
@@ -205,7 +211,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
               }
             }}
             onBlur={(e) => {
-              const next = e.currentTarget.value.trim();
+              const next = splitFenceInfo(e.currentTarget.value).language ?? '';
               if (next !== language) updateAttributes({ language: next || null });
             }}
           />
@@ -286,9 +292,20 @@ export const CodeBlock = Node.create({
   marks: '',
   code: true,
   defining: true,
-  addAttributes: () => ({ language: { default: null } }),
+  addAttributes: () => ({
+    language: {
+      default: null,
+      parseHTML: (el) => el.getAttribute('data-language'),
+      renderHTML: ({ language }) => language ? { 'data-language': language } : {},
+    },
+    meta: {
+      default: null,
+      parseHTML: (el) => el.getAttribute('data-meta'),
+      renderHTML: ({ meta }) => meta ? { 'data-meta': meta } : {},
+    },
+  }),
   parseHTML: () => [{ tag: 'pre', preserveWhitespace: 'full' }],
-  renderHTML: () => ['pre', ['code', 0]],
+  renderHTML: ({ HTMLAttributes }) => ['pre', HTMLAttributes, ['code', 0]],
   addNodeView: () => ReactNodeViewRenderer(CodeBlockView),
   addProseMirrorPlugins: () => [highlightPlugin()],
   addInputRules() {

@@ -45,6 +45,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import json
 import logging
 import re
 import threading
@@ -53,7 +55,7 @@ from typing import Any
 from awb_cp import models as cm
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import and_, case, func, or_, select, tuple_
+from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -81,7 +83,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.delegation import redact
 from awb_cp.team.issues import attachment_view
-from awb_cp.team.prompts import SLASH_SKILL_RE
+from awb_cp.team.skill_selection import SLASH_SKILL_RE
 from awb_cp.team.runs import will_retry
 from awb_cp.team.titles import (
     AUTO_TITLE_MESSAGE_SLICE,
@@ -113,6 +115,7 @@ DRAFT_RESTORE_TTL_S = 24 * 3600
 
 _MENTION_RE = re.compile(r"\[@?([^\]]+)\]\(mention://[a-z]+/[0-9A-Za-z_\-]+\)")
 _LEADING_ISSUE_RE = re.compile(r"\[([^\]]+)\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
+_MENTIONS_ONLY = re.compile(r"(?:\[(?:\\.|[^\]\\])*\]\(mention://[^)]+\)\s*)+")
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +252,11 @@ def plain_mentions(content: str) -> str:
 
 def fallback_title(content: str) -> str:
     """建对话时的占位标题（用户原话，和 Solo 的占位一样截到 40 字）；AI 标题没起成就留着它。"""
-    return normalize_auto_title(plain_mentions(content))
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        if not _MENTIONS_ONLY.fullmatch(line):
+            return normalize_auto_title(plain_mentions("\n".join(lines[index:])))
+    return normalize_auto_title(plain_mentions(lines[0])) if lines else ""
 
 
 def title_locale(body: dict[str, Any]) -> str:
@@ -434,10 +441,10 @@ def _touch(chat: tm.TeamChat) -> None:
 # ---------------------------------------------------------------------------
 
 
-def own_chat(session: Session, chat_id: str, user_id: str) -> tm.TeamChat:
+def own_chat(session: Session, chat_id: str, user_id: str, *, for_update: bool = False) -> tm.TeamChat:
     """只有对话主人能碰，管理员也不行：别人的对话 403（Multica loadChatSessionForUser）；对员工失去查看权限时
     403（gateChatSessionForUser）。空间外的人 404。"""
-    chat = session.get(tm.TeamChat, chat_id)
+    chat = session.get(tm.TeamChat, chat_id, with_for_update=for_update)
     if chat is None:
         raise TeamNotFound("chat not found", "team_chat_not_found")
     require_member(session, chat.space_id, user_id)
@@ -569,7 +576,7 @@ class ChatService:
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
-             attachment_ids: Any = None, *, force_fresh: bool = False) -> dict[str, Any]:
+             attachment_ids: Any = None, *, force_fresh: bool = False, member_input: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         check_len(content, "content", MAX_CONTENT)  # 重新编辑后发送、IM 转进来的消息也走这里
         employee = require_chat_writable(session, chat, user_id)
@@ -585,7 +592,8 @@ class ChatService:
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
         session.flush()
         result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                              trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh)
+                              trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh,
+                              context={"member_chat_message_id": message.id} if member_input else None)
         if not result.get("run_id"):
             raise TeamConflict("this digital employee cannot take the message right now",
                                result.get("reason") or "team_chat_blocked")
@@ -601,6 +609,25 @@ class ChatService:
         _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _publish_chat(session, chat, "chat:session_updated")
         return {"message": view, "run_id": result["run_id"], "queued": queued, "title_seed": title_seed}
+
+    def submit(self, session: Session, chat: tm.TeamChat, user_id: str, content: str, attachment_ids: Any,
+               request_id: str | None) -> dict[str, Any]:
+        """调用方先锁定这段对话，回执和入队一起提交。重试只回原来的接收结果。"""
+        if request_id is None:
+            return self.send(session, chat, user_id, content, attachment_ids, member_input=True)
+        request_hash = hashlib.sha256(json.dumps([content, attachment_ids or []]).encode("utf-8")).hexdigest()
+        receipt = session.get(tm.TeamChatSubmission, (chat.id, request_id))
+        if receipt is not None:
+            if receipt.request_hash != request_hash:
+                raise TeamConflict("request_id was already used for a different message", "team_chat_submission_conflict")
+            message = session.get(tm.TeamChatMessage, receipt.message_id)
+            return {"message": message_views(session, [message])[0] if message else None, "run_id": receipt.run_id,
+                    "queued": receipt.queued, "title_seed": None}
+        result = self.send(session, chat, user_id, content, attachment_ids, member_input=True)
+        session.add(tm.TeamChatSubmission(chat_id=chat.id, request_id=request_id, request_hash=request_hash,
+                                          message_id=result["message"]["id"], run_id=result["run_id"],
+                                          queued=result["queued"]))
+        return result
 
     # ---------------- 标题 ----------------
 
@@ -938,6 +965,7 @@ class ChatService:
         user = chat.user_id
         from awb_cp.team.chat_native import cleanup_chat
         cleanup_chat(self.ctx, session, chat.id)
+        session.execute(delete(tm.TeamChatSubmission).where(tm.TeamChatSubmission.chat_id == chat.id))
         message_ids = list(session.scalars(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id)))
         for row in session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.chat_id == chat.id)):
             session.delete(row)
@@ -1117,7 +1145,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamChat.status == "active")
             chats = list(session.scalars(q.order_by(tm.TeamChat.updated_at.desc())))
             employees = _employee_map(session, chats)
-            members = _chat_members(session, chats, employees)
+            _members = _chat_members(session, chats, employees)
             visible_employees = {employee_id for employee_id, employee in employees.items()
                                  if can_view_employee(session, employee, user["id"])}
             visible = [chat for chat in chats if chat.employee_id in visible_employees]
@@ -1166,6 +1194,34 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             return ok(chat_view(session, own_chat(session, chat_id, user["id"])))
 
+    @router.post("/v1/spaces/{space_id}/chats/read-all")
+    def mark_all_read(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            user_id = user["id"]
+            require_member(session, space_id, user_id)
+            now = iso()
+            unread = select(tm.TeamChatMessage.id).where(
+                tm.TeamChatMessage.chat_id == tm.TeamChat.id, tm.TeamChatMessage.role == "assistant",
+                tm.TeamChatMessage.created_at <= now,
+                or_(tm.TeamChat.last_read_at.is_(None), tm.TeamChatMessage.created_at > tm.TeamChat.last_read_at),
+            ).exists()
+            chats = list(session.scalars(select(tm.TeamChat).where(
+                tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user_id,
+                tm.TeamChat.status == "active", unread,
+            )))
+            employees = _employee_map(session, chats)
+            _members = _chat_members(session, chats, employees)
+            marked = [chat.id for chat in chats if (employee := employees.get(chat.employee_id)) is not None
+                      and can_view_employee(session, employee, user_id)]
+            if marked:
+                session.execute(update(tm.TeamChat).where(
+                    tm.TeamChat.id.in_(marked),
+                    or_(tm.TeamChat.last_read_at.is_(None), tm.TeamChat.last_read_at < now),
+                ).values(last_read_at=now))
+                publish(session, "chat:read_all", {"space_id": space_id, "chat_ids": marked, "read_at": now},
+                        space_id=space_id, user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+            return ok({"chat_ids": marked, "read_at": now})
+
     @router.patch("/v1/chats/{chat_id}")
     def update_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
                     user: dict = Depends(current_user)) -> Any:
@@ -1205,7 +1261,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.delete("/v1/chats/{chat_id}")
     def delete_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            chat = session.get(tm.TeamChat, chat_id)
+            chat = session.get(tm.TeamChat, chat_id, with_for_update=True)
             if chat is None:
                 raise TeamNotFound("chat not found", "team_chat_not_found")
             require_member(session, chat.space_id, user["id"])  # 失去员工权限也能删自己的对话
@@ -1223,9 +1279,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if not content and not attachment_ids:
             raise TeamError("content or attachment_ids is required", "team_invalid")
         locale = title_locale(body)
+        request_id = _str(body["request_id"], "request_id", 64, required=True) if "request_id" in body else None
         with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
-            result = service.send(session, chat, user["id"], content, attachment_ids)
+            chat = own_chat(session, chat_id, user["id"], for_update=True)
+            result = service.submit(session, chat, user["id"], content, attachment_ids, request_id)
         seed = result.pop("title_seed")
         if seed:
             title, employee_id, engine, text = seed

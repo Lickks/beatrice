@@ -243,6 +243,46 @@ def test_send_enqueues_chat_run_titles_and_queues_followups() -> None:
     assert cmds[0]["run"]["workspace"]["workspace"].startswith("team-chat-")
 
 
+def test_submission_replays_one_accepted_message_without_enqueuing_again() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x, title="Existing title")
+    path = f"/v1/chats/{chat['id']}/messages"
+    request = {"content": "提交一次", "attachment_ids": [], "request_id": "submission-one"}
+    first = api(h, "POST", path, x.alice, request)
+    replay = api(h, "POST", path, x.alice, request)
+    assert first == replay and not replay["queued"]
+    assert [m["id"] for m in api(h, "GET", path, x.alice)["messages"]] == [first["message"]["id"]]
+    api(h, "POST", path, x.alice, {**request, "content": "别的消息"}, status=409)
+    api(h, "POST", path, x.bob, request, status=403)
+    with h.ctx.session() as s:
+        s.delete(s.get(tm.TeamChatMessage, first["message"]["id"]))
+    assert api(h, "POST", path, x.alice, request) == {**first, "message": None}
+    api(h, "DELETE", f"/v1/chats/{chat['id']}", x.alice)
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamChatSubmission, (chat["id"], request["request_id"])) is None
+
+
+def test_read_all_marks_only_my_active_chats_and_delivers_a_private_receipt() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    mine, archived, other = [new_chat(h, x, user) for user in (x.alice, x.alice, x.bob)]
+    with h.ctx.session() as s:
+        s.get(tm.TeamChat, archived["id"]).status = "archived"
+        for chat in (mine, archived, other):
+            s.add(tm.TeamChatMessage(id=f"reply-{chat['id']}", chat_id=chat["id"], role="assistant",
+                                     content="回复", created_at=iso()))
+    receipt = api(h, "POST", "/v1/spaces/tsp/chats/read-all", x.alice)
+    assert receipt["chat_ids"] == [mine["id"]]
+    assert [(user, space, payload["chat_ids"]) for user, space, payload in events(h, type_="chat:read_all")] == [
+        (x.alice["id"], "tsp", [mine["id"]])
+    ]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamChat, mine["id"]).last_read_at == receipt["read_at"]
+        assert s.get(tm.TeamChat, archived["id"]).last_read_at is None
+        assert s.get(tm.TeamChat, other["id"]).last_read_at is None
+
+
 def test_send_gates() -> None:
     h = TeamHarness()
     x = setup(h, access="members")
@@ -589,6 +629,8 @@ def test_issue_reference_marks_chat_and_titles_it() -> None:
     assert prompts and "S-16 示例运行" in prompts[-1] and "总结这个任务" in prompts[-1]
     # 普通消息里的提及：起标题看到的是名字，不是 mention:// 链接
     assert fallback_title("看看 [S-1](mention://issue/x1) 吧") == "看看 S-1 吧"
+    assert fallback_title(content) == "总结这个任务"
+    assert fallback_title("[S-1](mention://issue/x1) [@Eve](mention://employee/e1)") == "S-1 Eve"
     # 引用不在开头 / 不是任务：不算
     other = new_chat(h, x)
     api(h, "POST", f"/v1/chats/{other['id']}/messages", x.alice, {"content": "看看 [S-1](mention://issue/x1)"})

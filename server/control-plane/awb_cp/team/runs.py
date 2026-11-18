@@ -953,6 +953,7 @@ class RunService:
                          wait_reason=None)
         skills = self.ctx.services.get("skills")
         skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
+        installed_skill_ids = {s["skill_id"] for s in skill_payload}
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.vcs import space_gitlab_hosts
 
@@ -977,6 +978,7 @@ class RunService:
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skill_payload,
+            "selected_skill_ids": [s for s in built.get("selected_skill_ids", []) if s in installed_skill_ids],
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）

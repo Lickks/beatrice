@@ -1,4 +1,6 @@
 {
+  "readAll": "すべての会話を既読にする",
+  "readAllFailed": "会話を既読にできませんでした",
   "untitled": "新しい会話",
   "list": {
     "title": "会話",
