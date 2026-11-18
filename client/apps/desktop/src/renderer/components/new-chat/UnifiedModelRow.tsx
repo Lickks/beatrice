@@ -139,7 +139,9 @@ export function UnifiedModelRow({
   priceDisplay,
   subscriptionLabel,
   configurationEnabled = true,
+  measurementOnly = false,
 }: {
+  measurementOnly?: boolean;
   entry: UnifiedModelEntry;
   anchor: UnifiedAnchor;
   config: UnifiedRowConfig;
@@ -176,7 +178,7 @@ export function UnifiedModelRow({
   }${configurationEnabled && config.fast ? ' · Fast' : ''}`;
 
   // 行根节点统一处理选中、浮层与键盘，内嵌按钮阻止事件冒泡。
-  const rowRootProps = {
+  const rowRootProps = measurementOnly ? {} : {
     role: 'option' as const,
     'aria-selected': selected,
     'aria-disabled': interactionDisabled ? true : undefined,
@@ -210,7 +212,7 @@ export function UnifiedModelRow({
     },
   };
 
-  const starButton = (
+  const starButton = measurementOnly ? <span className="h-5 w-5 shrink-0" /> : (
     <button
       type="button"
       disabled={interactionDisabled}
@@ -238,7 +240,7 @@ export function UnifiedModelRow({
       <Star size={14} fill={isFavoriteRow || justFavorited ? 'currentColor' : 'none'} />
     </button>
   );
-  const customizeButton = (
+  const customizeButton = measurementOnly ? <span className="h-5 w-5 shrink-0" /> : (
     <button
       type="button"
       data-row-customize
@@ -281,7 +283,7 @@ export function UnifiedModelRow({
         {/* 设计稿 .mark:18×18 定位盒(图标本体 13-17px 居中)。没有这个盒,名字起点
             随图标实际宽度浮动,第二行描述的 26px 缩进(18+8)就对不上第一行的名字。 */}
         <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center">
-          <ModelIconMark
+          {!measurementOnly && <ModelIconMark
             {...(entry.icon !== undefined ? { icon: entry.icon } : {})}
             providerId={entry.providerId}
             {...(provider?.name !== undefined ? { name: provider.name } : {})}
@@ -289,7 +291,7 @@ export function UnifiedModelRow({
             {...(provider?.logoKind !== undefined ? { logoKind: provider.logoKind } : {})}
             colorClass="text-[var(--text-secondary)]"
             withMargin={false}
-          />
+          />}
         </span>
         <span
           // 布局同设计稿 .m-name:内容宽、不 grow —— 徽标/钱串紧贴模型名左排,
@@ -339,12 +341,15 @@ export function UnifiedModelRow({
             // 颜色恒定,不随「已自定义」提亮(Chris 2026-08-16 裁决,所有行一致)。
             className="flex max-w-[118px] shrink-0 items-center gap-1 truncate text-12 font-normal text-[var(--text-tertiary)]"
           >
-            <engineOption.Mark size={12} className="shrink-0" />
+            {measurementOnly
+              ? <span className="h-3 w-3 shrink-0" />
+              : <engineOption.Mark size={12} className="shrink-0" />}
             {configurationEnabled && config.effort && (
               <span className="truncate">{effortLabelOf(config.agent, config.effort)}</span>
             )}
-            {configurationEnabled && config.fast && (
-              <Zap
+            {configurationEnabled && config.fast && (measurementOnly
+              ? <span className="h-[11px] w-[11px] shrink-0" />
+              : <Zap
                 size={11}
                 fill="currentColor"
                 className="shrink-0"

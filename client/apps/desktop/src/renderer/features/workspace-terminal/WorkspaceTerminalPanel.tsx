@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { TabKindHostContext } from '../right-sidebar/types';
 import { TabBodyErrorBoundary } from '../right-sidebar/TabBodyErrorBoundary';
-import { TerminalTabBody } from './TerminalTabBody';
+import { LazyTerminalTabBody as TerminalTabBody } from './LazyTerminalTabBody';
 import { hydrateTerminalState } from './terminalState';
 import { patchTerminalState } from './store';
 import { closeTerminalAndDispose, useWorkspaceTerminalBucket } from './actions';

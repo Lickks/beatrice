@@ -3549,6 +3549,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   notificationShowSessionEvent: (payload: {
     sessionId: string;
     title: string;
+    eventId?: string;
     kind: 'done' | 'error' | 'needs-reply';
     project: string | null;
     channels?: { desktop?: boolean; feishu?: boolean; mobile?: boolean };

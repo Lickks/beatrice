@@ -25,7 +25,7 @@ import { shouldShowOpenPathError } from '../../../shared/openPathResult';
  *     inside, and returns focus to the pre-open element on unmount.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FocusScope } from '@radix-ui/react-focus-scope';
 import { Box, FolderOpen } from 'lucide-react';
@@ -67,9 +67,32 @@ interface ModelLightboxProps {
   onClose: () => void;
 }
 
+let modelViewerModule: Promise<unknown> | undefined;
+
+function loadModelViewer(): Promise<unknown> {
+  modelViewerModule ??= import('@google/model-viewer').catch((error: unknown) => {
+    modelViewerModule = undefined;
+    throw error;
+  });
+  return modelViewerModule;
+}
+
 export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
+  const [viewerReady, setViewerReady] = useState(() => customElements.get('model-viewer') !== undefined);
+  const [viewerFailed, setViewerFailed] = useState(false);
+  const [viewerAttempt, setViewerAttempt] = useState(0);
+
+  useEffect(() => {
+    if (viewerReady) return;
+    let cancelled = false;
+    void loadModelViewer().then(
+      () => { if (!cancelled) setViewerReady(true); },
+      () => { if (!cancelled) setViewerFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [viewerReady, viewerAttempt]);
   const isClosingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
@@ -136,7 +159,7 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
   // 上——不监听就是"看起来像一张拖不动的静态图"的静默失败(历史上协议特权
   // 丢失导致 fetch 被拒时正是这个表现)。失败时保留 lightbox(poster 仍可
   // 看、右键"打开模型"仍可用),toast 告知即可,不自动关闭。
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = modelViewerRef.current;
     if (!el) return;
     const onError = () => {
@@ -144,7 +167,7 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
     };
     el.addEventListener('error', onError);
     return () => el.removeEventListener('error', onError);
-  }, [t]);
+  }, [t, viewerReady]);
 
   async function handleModelAction(action: 'open' | 'reveal'): Promise<void> {
     if (modelPending) return;
@@ -254,7 +277,7 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
           setMenuPos({ x: e.clientX, y: e.clientY });
       }}
       >
-        <model-viewer
+        {viewerReady && (<model-viewer
           ref={modelViewerRef}
           // src is omitted until the lazy download resolves — model-viewer
           // shows the poster (chat thumbnail) until then. Once src lands,
@@ -278,10 +301,18 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
             backgroundColor: 'transparent',
           }}
         />
-        {/* Small loading hint while we wait for the IPC + initial parse.
-            model-viewer's built-in progress bar appears on top of this once
-            src is set, so the spinner only shows during the IPC roundtrip. */}
-        {modelUrl === null ? (
+        )}
+        {viewerFailed ? (
+          <div className="absolute inset-0 grid place-content-center gap-2 text-center text-white">
+            <span>{t('chat.media.modelLoadFailed')}</span>
+            <button type="button" className="underline" onClick={() => {
+              setViewerFailed(false);
+              setViewerAttempt((attempt) => attempt + 1);
+            }}>
+              {t('common.retry', { defaultValue: 'Retry' })}
+            </button>
+          </div>
+        ) : !viewerReady || modelUrl === null ? (
           <div
             style={{
               position: 'absolute',

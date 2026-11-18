@@ -56,6 +56,32 @@ interface SessionViewMemory {
 
 const store = new Map<string, SessionViewMemory>();
 
+// The render window differs from the scroll restore snapshot. Each mounted
+// pane has its own boundary, and a pane that unmounts cannot reserve old rows.
+const renderWindowFloors = new Map<string, Map<symbol, string | null>>();
+
+export function registerRenderWindowFloor(
+  sessionId: string,
+  view: symbol,
+  clientId: string | null,
+): () => void {
+  let floors = renderWindowFloors.get(sessionId);
+  if (!floors) renderWindowFloors.set(sessionId, floors = new Map());
+  const registered = floors;
+  registered.set(view, clientId);
+  return () => {
+    registered.delete(view);
+    if (registered.size === 0 && renderWindowFloors.get(sessionId) === registered) {
+      renderWindowFloors.delete(sessionId);
+    }
+  };
+}
+
+export function readRenderWindowFloors(sessionId: string): readonly (string | null)[] {
+  return [...(renderWindowFloors.get(sessionId)?.values() ?? [])];
+}
+
+
 export function saveSessionScroll(sessionId: string, snapshot: SessionScrollSnapshot): void {
   const previous = store.get(sessionId);
   store.set(sessionId, { ...previous, scroll: snapshot });
@@ -95,4 +121,5 @@ export function restoreSessionAutomaticHistoryLoadAttempts(
 
 export function clearSessionScroll(sessionId: string): void {
   store.delete(sessionId);
+  renderWindowFloors.delete(sessionId);
 }

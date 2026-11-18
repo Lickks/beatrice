@@ -8116,6 +8116,7 @@
         "renamed": "名前変更"
       },
       "treeMenu": {
+        "copyFolderPath": "フォルダーのパスをコピー",
         "newFile": "新規ファイル",
         "newFolder": "新規フォルダ",
         "uploadFiles": "ファイルをアップロード",
@@ -10690,6 +10691,9 @@
     }
   },
   "richAnswer": {
+    "invalidImageReference": "画像の参照先が無効です。",
+    "requestImageAgain": "画像をもう一度依頼",
+    "requestImageAgainMessage": "この回答の画像 {{name}} を {{source}} から表示できません。利用できる画像をもう一度提供してください。",
     "send": "メッセージを送信",
     "sending": "送信中…",
     "sent": "送信済み",

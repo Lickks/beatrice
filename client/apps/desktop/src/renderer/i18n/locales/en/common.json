@@ -8133,6 +8133,7 @@
         "renamed": "Renamed"
       },
       "treeMenu": {
+        "copyFolderPath": "Copy folder path",
         "newFile": "New File",
         "newFolder": "New Folder",
         "uploadFiles": "Upload Files",
@@ -10716,6 +10717,9 @@
     "filterAll": "All tags"
   },
   "richAnswer": {
+    "invalidImageReference": "The image reference is invalid.",
+    "requestImageAgain": "Request the image again",
+    "requestImageAgainMessage": "The image {{name}} in this reply could not load from {{source}}. Please provide it again with a valid image reference.",
     "send": "Send Message",
     "sending": "Sending…",
     "sent": "Submitted",

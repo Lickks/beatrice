@@ -1038,7 +1038,7 @@ export function UnifiedModelPanel({
             </div>
           )}
           {!hasRows ? (
-            <div className="px-3 py-6 text-center text-13 text-[var(--text-tertiary)]">
+            <div className="w-0 min-w-full px-3 py-6 text-center text-13 text-[var(--text-tertiary)]">
               {/* ★ 视图的空态是引导语,不是「没有匹配」(设计稿 favEmpty;★ 常驻后必经)。 */}
               {effectiveRail.kind === 'favorites' && !query.trim()
                 ? t('newChat.modelSelector.unified.favoritesEmpty')
@@ -1122,8 +1122,7 @@ export function UnifiedModelPanel({
         )}
         {/* 定宽 sizer(见 widthSizerSections 的说明):不可见、零高度、不进 listbox,
           只为让 `w-max` 从第一帧起就按**最宽视图**(rail=all + 空搜索)量宽。
-          行复用 `<UnifiedModelRow>` 以求零漂移:handler 全 noop、selected=false
-          (不带 data-model-selected,自动对齐永远不会挑中它)、interactionDisabled。
+          测宽行复用模型名称、描述和徽标，图标与按钮只占位，不参与菜单导航。
           横向 padding / scrollbar-gutter 与真列表逐字一致,量出来的才是同一条宽度;
           **纵向 padding 一点不能带**(2026-08-19 预审 P1-2):border-box 下 h-0 只把内容盒
           钳到 0,纵向 padding 仍占真实高度 —— 带上真列表的 p-2 pb-3 会让 sizer 占 20px,
@@ -1133,7 +1132,7 @@ export function UnifiedModelPanel({
             aria-hidden
             role="presentation"
             data-width-sizer
-            className="invisible h-0 overflow-hidden px-2 [scrollbar-gutter:stable]"
+            className="morph-panel-list-scroll invisible h-0 overflow-hidden px-2 [scrollbar-gutter:stable]"
           >
             {widthSizerSections.map((section) => (
               <div key={section.key}>
@@ -1147,6 +1146,7 @@ export function UnifiedModelPanel({
                   return (
                     <UnifiedModelRow
                       key={anchorKey(row.anchor)}
+                      measurementOnly
                       entry={row.entry}
                       anchor={row.anchor}
                       config={config}

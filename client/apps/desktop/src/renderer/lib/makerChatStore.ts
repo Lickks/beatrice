@@ -9128,6 +9128,24 @@ export interface PromptRecommendationCompletionStatus {
   hasAutoDrainingQueue: boolean;
 }
 
+/** Stable identities allow duplicate deliveries from several windows to share one notification. */
+function getSessionNotificationEventId(
+  sessionId: string,
+  kind: 'done' | 'error' | 'needs-reply',
+): string | undefined {
+  const state = sessions.get(sessionId);
+  if (!state) return undefined;
+  if (kind === 'needs-reply') {
+    return state.pendingAskUser?.requestId
+      ?? state.pendingPermission?.requestId
+      ?? state.pendingPlanReview?.requestId
+      ?? state.pendingPluginSetup?.requestId;
+  }
+  if (kind === 'error' && state.errorPersistId) return state.errorPersistId;
+  const startedAt = state.agentStatus.startedAt;
+  return startedAt ? `turn:${startedAt}` : undefined;
+}
+
 function getPromptRecommendationRunStartedAt(sessionId: string): number | null {
   return sessions.get(sessionId)?.agentStatus.startedAt ?? null;
 }
@@ -16199,6 +16217,7 @@ export const makerChatStore = {
   subscribeAll,
   /** F-SB-7: Get a snapshot of currently running session IDs. */
   getRunningSnapshot,
+  getSessionNotificationEventId,
   /** F-SB-7: Authoritative terminal-error read, immune to snapshot-generation races. */
   hasSessionTerminalError,
   hasSessionRecoveryPending,

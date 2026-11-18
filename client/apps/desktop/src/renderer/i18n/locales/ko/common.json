@@ -8116,6 +8116,7 @@
         "renamed": "이름 변경됨"
       },
       "treeMenu": {
+        "copyFolderPath": "폴더 경로 복사",
         "newFile": "새 파일",
         "newFolder": "새 폴더",
         "uploadFiles": "파일 업로드",
@@ -10690,6 +10691,9 @@
     }
   },
   "richAnswer": {
+    "invalidImageReference": "이미지 참조가 올바르지 않습니다.",
+    "requestImageAgain": "이미지 다시 요청",
+    "requestImageAgainMessage": "이 응답의 이미지 {{name}}을(를) {{source}}에서 불러오지 못했습니다. 올바른 이미지 참조로 다시 제공해 주세요.",
     "send": "메시지 보내기",
     "sending": "보내는 중…",
     "sent": "제출됨",

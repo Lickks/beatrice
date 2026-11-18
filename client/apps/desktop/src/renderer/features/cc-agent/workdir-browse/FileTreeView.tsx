@@ -450,6 +450,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
       return Boolean(
         onNewFile ||
         onNewFolder ||
+        onCopyFilePath ||
         onUploadFiles ||
         onUploadFolder ||
         onDownload ||
@@ -1021,6 +1022,17 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                 >
                   <Download className="mr-2 h-3.5 w-3.5 shrink-0" />
                   {t('ccAgent.workdirBrowse.treeMenu.download', { defaultValue: 'Download' })}
+                </DropdownMenuItem>
+              )}
+              {!isRootMenu && onCopyFilePath && menuEntry && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    close();
+                    onCopyFilePath(menuEntry);
+                  }}
+                >
+                  <Clipboard className="mr-2 h-3.5 w-3.5 shrink-0" />
+                  {t('ccAgent.workdirBrowse.treeMenu.copyFolderPath')}
                 </DropdownMenuItem>
               )}
               {!isRootMenu && onRename && menuEntry && (

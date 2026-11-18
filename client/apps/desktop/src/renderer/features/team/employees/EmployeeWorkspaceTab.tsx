@@ -40,7 +40,7 @@ import type { FileBrowserState } from '../../right-sidebar/plugins/file-browser'
 import { FileBrowserBody } from '../../right-sidebar/plugins/file-browser/FileBrowserBody';
 import type { TabKindHostContext } from '../../right-sidebar/types';
 import { disposeTerminalResources } from '../../workspace-terminal/disposeTerminal';
-import { TerminalTabBody } from '../../workspace-terminal/TerminalTabBody';
+import { LazyTerminalTabBody as TerminalTabBody } from '../../workspace-terminal/LazyTerminalTabBody';
 import { DEFAULT_TERMINAL_STATE, type TerminalState } from '../../workspace-terminal/terminalState';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';

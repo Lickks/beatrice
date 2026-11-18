@@ -1034,6 +1034,7 @@ function ExpandedView({
   const notificationProjectsRef = useRef<readonly ProjectNode[]>([]);
   const fireSessionNotification = useCallback(
     (sessionId: string, kind: 'done' | 'error' | 'needs-reply') => {
+      const eventId = makerChatStore.getSessionNotificationEventId(sessionId, kind);
       // 完成提示走桌面 toast（只服从桌面通知开关）+ 飞书（独立外发通道）。
       // 原先「灵动岛启用时由岛面承载完成提示、不再发 toast」的分支已随
       // macOS 原生岛面下线消失：没有第二通道可承接，抑制 toast 只会让用户
@@ -1057,6 +1058,7 @@ function ExpandedView({
           sessionId,
           title,
           kind,
+          eventId,
           project: sessionNotificationProject(session, notificationProjectsRef.current),
           channels: {
             desktop: desktopEnabled,
