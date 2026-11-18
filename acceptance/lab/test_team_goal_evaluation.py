@@ -59,7 +59,7 @@ def new_quiet_goal(node: Node, sid: str, emp: dict[str, Any], **body: Any) -> di
 
 
 def inbox_items(node: Node, sid: str, kind: str, gid: str) -> list[dict[str, Any]]:
-    return [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")
+    return [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")["items"]
             if i["type"] == kind and (i.get("details") or {}).get("goal_id") == gid]
 
 

@@ -18,7 +18,10 @@ const events = vi.hoisted(() => {
   return { hs, handler: ((e: TeamEvent) => hs.forEach((h) => h(e))) as (e: TeamEvent) => void };
 });
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }) }));
+vi.mock('react-i18next', async (orig) => ({
+  ...(await orig<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+}));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -38,7 +41,18 @@ vi.mock('../events', async () => {
   };
 });
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
-vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('../api', async (orig) => ({
+  ...(await orig<typeof import('../api')>()),
+  teamApi: {
+    ...api,
+    get: async (path: string) => {
+      const value = await api.get(path);
+      // 只为列表测试里的方便写法补分页外壳，active runs 和延后通知照旧用数组。
+      return Array.isArray(value) && /\/inbox(?:\/archived\/page)?(?:\?|$)/.test(path)
+        ? { items: value, next_cursor: null, has_more: false } : value;
+    },
+  },
+}));
 vi.mock('../pages/IssueDetailPage', () => ({ IssueDetailPage: () => <div data-testid="issue-detail" /> }));
 vi.mock('../pages/GoalDetailPage', () => ({ GoalDetailPage: () => <div data-testid="goal-detail" /> }));
 
@@ -122,6 +136,23 @@ describe('收件箱列表', () => {
     events.handler({ type: 'inbox:new', space_id: 'other' });
     await screen.findByText('Issue 2');
     expect(listCalls()).toBe(2);
+  });
+
+  it('新通知只读取它的组，更新原行并保留下一页游标', async () => {
+    const newItem = item(2, { issue_id: 'i1', issue_title: 'New reply', created_at: '2026-10-24T10:01:00Z' });
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/inbox?group_id=i1')) return { items: [newItem], next_cursor: null, has_more: false };
+      if (path.endsWith('/inbox')) return { items: [item(1)], next_cursor: 'c1', has_more: true };
+      return [];
+    });
+    renderPage();
+    await screen.findByText('Issue 1');
+    events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: newItem } });
+    await screen.findByText('New reply');
+    expect(screen.queryByText('Issue 1')).toBeNull();
+    expect(api.get.mock.calls.filter(([p]) => p === '/team/v1/spaces/s1/inbox')).toHaveLength(1);
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/inbox?group_id=i1');
+    expect(teamQueryClient.getQueryData(inboxListKeys.main('s1'))).toMatchObject({ pages: [{ next_cursor: 'c1' }] });
   });
 
   it('任务 / 目标事件也重取（行上的标题、状态跟着任务走）', async () => {

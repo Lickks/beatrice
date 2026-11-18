@@ -1,11 +1,4 @@
-/**
- * 收件箱列表数据（react-query，缓存见 `inboxListKeys`）：
- * - 收件箱：一次取全部
- * - 已归档：按组分页（`useInfiniteQuery`），筛选在服务端做，换筛选串就是另一份缓存；实时事件失效时按已翻的页数一起重取
- * - 已归档的筛选计数、深链接要的那一组（还没翻到）各自一份
- * 通知 / 任务 / 目标有变化由实时同步（`query/realtime.ts`）整个前缀失效，这里不订阅事件。
- * 已读、归档这类本地改动先 `patch` 原位改缓存，再由调用方失效重取对账。
- */
+/** 收件箱及归档按通知组翻页，筛选与计数覆盖该视图的全部通知。 */
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -26,6 +19,7 @@ export interface ArchivedFacets {
   due_dates?: Record<string, number>;
   actor_names: Record<string, string>;
   unread_count: number;
+  idle_count?: number;
 }
 
 export interface ArchivedPage {
@@ -59,85 +53,78 @@ export async function removeDeletedIssuesFromInbox(spaceId: string, issueIds: re
 const groupItems = (rs: Array<{ data?: ArchivedPage }>) => rs.flatMap((r) => r.data?.items ?? []);
 const EMPTY: InboxItem[] = [];
 
-export function useInboxList(spaceId: string, view: InboxView, archivedQuery: string, selectedKey: string, groupKeyOf: (i: InboxItem) => string) {
+export function getInboxPage(base: string, query: string, cursor?: string | null, group?: string) {
+  const params = new URLSearchParams(query);
+  if (cursor) params.set('cursor', cursor);
+  if (group) params.set('group_id', group);
+  return teamApi.get<ArchivedPage>(params.size ? `${base}?${params}` : base);
+}
+
+export function useInboxList(
+  spaceId: string, view: InboxView, query: string, selectedKey: string,
+  groupKeyOf: (i: InboxItem) => string, filtersOpen: boolean,
+) {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
-  const inbox = view !== 'archived';
+  const archived = view === 'archived';
   const snoozed = view === 'snoozed';
-  const ready = !!spaceId;
+  const pageUrl = archived ? `${base}/archived/page` : base;
+  const snoozedList = useQuery({
+    queryKey: inboxListKeys.snoozed(spaceId),
+    queryFn: () => teamApi.get<InboxItem[]>(`${base}/snoozed`),
+    enabled: !!spaceId && snoozed,
+  }, teamQueryClient);
 
-  const main = useQuery(
-    {
-      queryKey: snoozed ? inboxListKeys.snoozed(spaceId) : inboxListKeys.main(spaceId),
-      queryFn: async () => {
-        const list = await teamApi.get<InboxItem[]>(snoozed ? `${base}/snoozed` : base);
-        return Array.isArray(list) ? list : EMPTY;
-      },
-      enabled: ready && inbox,
-    },
-    teamQueryClient,
-  );
+  const paged = useInfiniteQuery({
+    queryKey: archived ? inboxListKeys.archived(spaceId, query) : inboxListKeys.main(spaceId, query),
+    queryFn: ({ pageParam }) => getInboxPage(pageUrl, query, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: (data, previous) => previous?.queryKey[2] === (archived ? 'archived' : 'main') ? data : undefined,
+    enabled: !!spaceId && !snoozed,
+  }, teamQueryClient);
 
-  const archived = useInfiniteQuery(
-    {
-      queryKey: inboxListKeys.archived(spaceId, archivedQuery),
-      queryFn: ({ pageParam }) =>
-        teamApi.get<ArchivedPage>(`${base}/archived/page?${archivedQuery}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ''}`),
-      initialPageParam: null as string | null,
-      getNextPageParam: (last) => last.next_cursor ?? undefined,
-      // 换筛选时旧列表留着，新的到了再换（和之前一样不闪空）
-      placeholderData: keepPreviousData,
-      enabled: ready && !inbox,
-    },
-    teamQueryClient,
-  );
+  const facets = useQuery({
+    queryKey: archived ? inboxListKeys.facets(spaceId, query) : inboxListKeys.activeFacets(spaceId, query),
+    queryFn: () => teamApi.get<ArchivedFacets>(`${base}${archived ? '/archived' : ''}/facets?${query}`),
+    select: (f) => (f?.statuses ? f : null),
+    placeholderData: keepPreviousData,
+    enabled: !!spaceId && !snoozed && (archived || filtersOpen),
+  }, teamQueryClient);
 
-  const facets = useQuery(
-    {
-      queryKey: inboxListKeys.facets(spaceId, archivedQuery),
-      queryFn: () => teamApi.get<ArchivedFacets>(`${base}/archived/facets?${archivedQuery}`),
-      select: (f) => (f?.statuses ? f : null),
-      placeholderData: keepPreviousData,
-      enabled: ready && !inbox,
-    },
-    teamQueryClient,
-  );
+  const pageItems = useMemo(() => paged.data?.pages.flatMap((p) => p.items) ?? EMPTY, [paged.data]);
+  const baseItems = snoozed ? snoozedList.data ?? EMPTY : pageItems;
+  const active = snoozed ? snoozedList : paged;
+  const loaded = !active.isPending || active.isError;
+  const loadError = active.isError && !active.data;
 
-  const pageItems = useMemo(() => archived.data?.pages.flatMap((p) => p.items ?? []) ?? EMPTY, [archived.data]);
-  const baseItems = inbox ? (main.data ?? EMPTY) : pageItems;
-  const loaded = inbox ? !main.isPending || main.isError : !archived.isPending || archived.isError;
-  /** 第一页就没取到（不是取到了但为空）：页面要显示「加载失败 / 重试」，不能当成「收件箱为空」 */
-  const loadError = inbox ? main.isError && !main.data : archived.isError && !archived.data;
-
-  // 深链接（横幅、从任务页返回）到还没翻到的那组：单独查这一组并进列表。查过的组留着，换选中项不让它消失
+  // 深链接到还没翻到的组，单独取一组。
   const [extraKeys, setExtraKeys] = useState<string[]>([]);
-  const extra = useQueries(
-    {
-      queries: extraKeys.map((key) => ({
-        queryKey: inboxListKeys.group(spaceId, key),
-        queryFn: () => teamApi.get<ArchivedPage>(`${base}/archived/page?group_id=${encodeURIComponent(key)}`),
-        enabled: !inbox,
-      })),
-      combine: groupItems,
-    },
-    teamQueryClient,
-  );
+  const extra = useQueries({
+    queries: extraKeys.map((key) => ({
+      queryKey: archived ? inboxListKeys.group(spaceId, key) : inboxListKeys.activeGroup(spaceId, key),
+      queryFn: () => getInboxPage(pageUrl, '', null, key),
+      enabled: !snoozed,
+    })),
+    combine: groupItems,
+  }, teamQueryClient);
   const raw = useMemo(() => {
-    if (inbox || extra.length === 0) return baseItems;
-    const seen = new Set(baseItems.map((i) => i.id));
-    return [...baseItems, ...extra.filter((i) => !seen.has(i.id))];
-  }, [inbox, baseItems, extra]);
+    if (snoozed || extra.length === 0) return baseItems;
+    const seen = new Set(baseItems.map(groupKeyOf));
+    return [...baseItems, ...extra.filter((i) => !seen.has(groupKeyOf(i)))];
+  }, [snoozed, baseItems, extra, groupKeyOf]);
 
-  const needsGroup = !inbox && loaded && !!selectedKey && !extraKeys.includes(selectedKey) && !raw.some((i) => groupKeyOf(i) === selectedKey);
+  const needsGroup = !snoozed && loaded && !!selectedKey && !extraKeys.includes(selectedKey)
+    && !raw.some((i) => groupKeyOf(i) === selectedKey);
   useEffect(() => {
     if (needsGroup) setExtraKeys((keys) => (keys.includes(selectedKey) ? keys : [...keys, selectedKey]));
   }, [needsGroup, selectedKey]);
 
   const loadMore = useCallback(() => {
-    if (archived.hasNextPage && !archived.isFetchingNextPage) void archived.fetchNextPage();
-  }, [archived]);
+    if (paged.hasNextPage && !paged.isFetchingNextPage) void paged.fetchNextPage();
+  }, [paged.hasNextPage, paged.isFetchingNextPage, paged.fetchNextPage]);
   const retry = useCallback(
-    () => void (inbox ? main.refetch() : archived.hasNextPage ? archived.fetchNextPage() : archived.refetch()),
-    [inbox, main, archived],
+    () => void (snoozed ? snoozedList.refetch() : paged.hasNextPage ? paged.fetchNextPage() : paged.refetch()),
+    [snoozed, snoozedList, paged],
   );
   const refresh = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: inboxListKeys.all(spaceId) }), [spaceId]);
   const patch = useCallback(
@@ -148,17 +135,11 @@ export function useInboxList(spaceId: string, view: InboxView, archivedQuery: st
   const resetExtra = useCallback(() => setExtraKeys([]), []);
 
   return {
-    raw,
-    loaded,
-    loadError,
-    hasMore: !inbox && !!archived.hasNextPage,
-    loadingMore: !inbox && archived.isFetchingNextPage,
-    loadMoreError: !inbox && archived.isError,
-    facets: inbox ? null : (facets.data ?? null),
-    loadMore,
-    retry,
-    refresh,
-    patch,
-    resetExtra,
+    raw, loaded, loadError,
+    hasMore: !snoozed && !!paged.hasNextPage,
+    loadingMore: !snoozed && paged.isFetchingNextPage,
+    loadMoreError: !snoozed && paged.isFetchNextPageError,
+    facets: snoozed ? null : (facets.data ?? null),
+    loadMore, retry, refresh, patch, resetExtra,
   };
 }

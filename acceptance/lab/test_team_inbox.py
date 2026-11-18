@@ -16,7 +16,7 @@ def m(kind: str, ident: str) -> str:
 
 
 def inbox(node: Node, sid: str) -> list[dict[str, Any]]:
-    return must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")
+    return must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")["items"]
 
 
 def kinds(node: Node, sid: str, issue_id: str | None = None) -> list[str]:

@@ -42,7 +42,7 @@ def when(get: Callable[[], Any], ok: Callable[[Any], bool]) -> Callable[[], Any]
 
 
 def inbox_types(node: Node, sid: str) -> list[str]:
-    return [i["type"] for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")]
+    return [i["type"] for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")["items"]]
 
 
 # ---------------------------------------------------------------------------

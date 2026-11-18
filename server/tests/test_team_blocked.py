@@ -29,7 +29,7 @@ class Env(ToolEnv):
 
     def inbox(self, user: dict) -> list[dict]:
         r = self.h.client.get(f"/team/v1/spaces/{self.space}/inbox", headers=user["headers"])
-        return r.json()["result"]
+        return r.json()["result"]["items"]
 
     def runs(self, employee: str, source: str) -> list[tm.TeamRun]:
         with self.h.ctx.session() as s:

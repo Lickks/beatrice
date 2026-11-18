@@ -31,7 +31,7 @@ def quota_row(cp: Cp, user_id: str) -> dict[str, Any]:
 
 
 def inbox_of(node: Node, sid: str, kind: str) -> list[dict[str, Any]]:
-    return [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱") if i["type"] == kind]
+    return [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "列收件箱")["items"] if i["type"] == kind]
 
 
 def until(pred: Callable[[], Any], what: str, timeout: float = 45) -> Any:

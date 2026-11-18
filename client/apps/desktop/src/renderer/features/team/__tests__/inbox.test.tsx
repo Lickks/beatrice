@@ -52,7 +52,18 @@ vi.mock('../components/motion', async (orig) => {
   return { ...m, useReportNavigating: (busy: boolean) => (navigating.calls.push(busy), m.useReportNavigating(busy)) };
 });
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
-vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('../api', async (orig) => ({
+  ...(await orig<typeof import('../api')>()),
+  teamApi: {
+    ...api,
+    get: async (path: string) => {
+      const value = await api.get(path);
+      // 只为列表测试里的方便写法补分页外壳，active runs 和延后通知照旧用数组。
+      return Array.isArray(value) && /\/inbox(?:\/archived\/page)?(?:\?|$)/.test(path)
+        ? { items: value, next_cursor: null, has_more: false } : value;
+    },
+  },
+}));
 vi.mock('../pages/IssueDetailPage', () => ({
   IssueDetailPage: ({ back, extraActions, onDone, onDeleted }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void; onDeleted?: () => void }) => {
     const { issueId, spaceId } = useParams();

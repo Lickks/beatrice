@@ -11,10 +11,12 @@
  *   1s 内合并成一次，全部缓存失效（流式运行消息除外），在看的重取；按字段配规则迟早漏，这里不分是谁
  * - `run:message`（流式消息，极频繁）不触发失效：交给 `runMessages.ts` 的 sink 写进「已有条目」的运行消息缓存，100ms 一并写
  */
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
 
 import type { TeamChat } from '../chat/model';
 import { useTeamEvents, type TeamEvent } from '../events';
+import { groupKey, type InboxItem } from '../inbox/inboxModel';
+import { getInboxPage, type ArchivedPage } from '../inbox/useInboxList';
 import { teamQueryClient } from './client';
 import { createChatSync } from './chatSync';
 import { createIssueDetailSync } from './issueDetailSync';
@@ -91,10 +93,52 @@ type InboxRow = { issue_id?: string | null; goal_id?: string | null; details?: R
 
 /** 收件箱各份缓存里的行：主列表是数组，已归档是分页，深链接单查的一组是一页 */
 function inboxRows(kind: unknown, data: unknown): InboxRow[] {
-  if (kind === 'main') return Array.isArray(data) ? (data as InboxRow[]) : [];
-  if (kind === 'archived') return ((data as { pages?: Array<{ items?: InboxRow[] }> } | undefined)?.pages ?? []).flatMap((pg) => pg.items ?? []);
-  if (kind === 'group') return (data as { items?: InboxRow[] } | undefined)?.items ?? [];
+  if (kind === 'snoozed') return Array.isArray(data) ? (data as InboxRow[]) : [];
+  if (kind === 'archived' || kind === 'main') return ((data as { pages?: Array<{ items?: InboxRow[] }> } | undefined)?.pages ?? []).flatMap((pg) => pg.items ?? []);
+  if (kind === 'group' || kind === 'active-group') return (data as { items?: InboxRow[] } | undefined)?.items ?? [];
   return [];
+}
+
+function newInboxItem(event: TeamEvent): InboxItem | undefined {
+  const item = payloadOf(event).item as InboxItem | undefined;
+  return event.type === 'inbox:new' && typeof item?.id === 'string' ? item : undefined;
+}
+
+function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem): void {
+  const group = groupKey(item);
+  const base = `/team/v1/spaces/${encodeURIComponent(space)}/inbox`;
+  for (const query of qc.getQueryCache().findAll({ queryKey: inboxListKeys.mainPrefix(space) })) {
+    const key = query.queryKey;
+    if (!query.isActive() || !query.state.data) {
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+      continue;
+    }
+    const fallback = () => qc.invalidateQueries({ queryKey: key, exact: true });
+    void getInboxPage(base, String(key[3] ?? ''), null, group).then(async (page) => {
+      // 切账号会清缓存；晚到的上一账号请求不能写进新缓存。
+      if (qc.getQueryCache().find({ queryKey: key, exact: true }) !== query) return;
+      await qc.cancelQueries({ queryKey: key, exact: true });
+      if (qc.getQueryCache().find({ queryKey: key, exact: true }) !== query) return;
+      qc.setQueryData<InfiniteData<ArchivedPage>>(key, (old) => {
+        if (!old?.pages.length) return old;
+        const fresh = page.items[0];
+        const current = old.pages.flatMap((p) => p.items).find((i) => groupKey(i) === group);
+        const proposed = fresh ?? item;
+        if (current && (current.created_at > proposed.created_at ||
+            (current.created_at === proposed.created_at && current.id > proposed.id))) return old;
+        return { ...old, pages: old.pages.map((p, n) => {
+          const rest = p.items.filter((i) => groupKey(i) !== group);
+          if (n !== 0 || !fresh) return rest.length === p.items.length ? p : { ...p, items: rest };
+          const at = rest.findIndex((i) => i.created_at < fresh.created_at ||
+            (i.created_at === fresh.created_at && i.id < fresh.id));
+          const index = at < 0 ? rest.length : at;
+          return { ...p, items: [...rest.slice(0, index), fresh, ...rest.slice(index)] };
+        }) };
+      });
+    }).catch(() => {
+      if (qc.getQueryCache().find({ queryKey: key, exact: true }) === query) void fallback();
+    });
+  }
 }
 
 /**
@@ -109,8 +153,14 @@ const inboxReferencing: KeysFor = (spaceId, event, qc) => {
   const refers = (row: InboxRow) =>
     [row.issue_id, row.goal_id, row.details?.goal_id].some((id) => typeof id === 'string' && ids.has(id));
   const queries = qc.getQueryCache().findAll({ queryKey: inboxListKeys.all(spaceId) });
-  const hits = queries.filter((q) => inboxRows(q.queryKey[2], q.state.data).some(refers)).map((q) => q.queryKey);
-  if (hits.some((key) => key[2] !== 'main')) hits.push(...queries.filter((q) => q.queryKey[2] === 'facets').map((q) => q.queryKey));
+  const hits = queries.filter((q) => inboxRows(q.queryKey[2], q.state.data).some(refers)
+    || (q.queryKey[2] === 'main' && Boolean(q.queryKey[3]) && event.type.startsWith('issue:'))).map((q) => q.queryKey);
+  if (hits.some((key) => key[2] === 'archived' || key[2] === 'group')) {
+    hits.push(...queries.filter((q) => q.queryKey[2] === 'facets').map((q) => q.queryKey));
+  }
+  if (hits.some((key) => key[2] === 'main' || key[2] === 'active-group')) {
+    hits.push(...queries.filter((q) => q.queryKey[2] === 'active-facets').map((q) => q.queryKey));
+  }
   return hits;
 };
 
@@ -234,7 +284,10 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'issue_unread:', keys: (s, _e, qc) => [...inSpace(s, pinKeys.all), ...listsFilteredBy(s, qc, 'read_state=')] },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
   // 收件箱列表：通知本身变了整体重取；任务 / 目标变了只重取有行指向它的那几份（行上的标题、状态从它们来）
-  { prefix: 'inbox:', keys: (s) => inSpace(s, inboxListKeys.all) },
+  { prefix: 'inbox:', keys: (s, e, qc) => s && newInboxItem(e)
+    ? qc.getQueryCache().findAll({ queryKey: inboxListKeys.all(s) })
+        .filter((q) => q.queryKey[2] !== 'main').map((q) => q.queryKey)
+    : inSpace(s, inboxListKeys.all) },
   { prefix: 'issue:', keys: inboxReferencing },
   { prefix: 'goal:', keys: inboxReferencing },
   // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
@@ -245,6 +298,11 @@ export const REFRESH_MAP: Rule[] = [
     keys: (s, e) =>
       inSpace(s, workspaceKeys.employees, runKeys.active, runKeys.employeeAll, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
   },
+  { prefix: 'run:', state: true, keys: (s, _e, qc) => s
+    ? qc.getQueryCache().findAll({ queryKey: inboxListKeys.all(s) }).filter((q) =>
+      q.queryKey[2] === 'active-facets' || (q.queryKey[2] === 'main' && new URLSearchParams(String(q.queryKey[3])).has('idle_only')))
+        .map((q) => q.queryKey)
+    : [] },
   // 最近 500 次运行只用来判「运行失败」：新运行入队（红标要消失）和运行结束才改变结果，派发 / 开跑 / 等目录不重取
   ...(['run:queued', 'run:completed', 'run:failed', 'run:cancelled'] as const).map(
     (prefix): Rule => ({ prefix, state: true, keys: (s) => inSpace(s, runKeys.recent) }),
@@ -344,6 +402,8 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
       // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
+      const item = newInboxItem(event);
+      if (spaceId && item) updateActiveInbox(qc, spaceId, item);
       const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       // 对话事件只改那一行，不重拉整张对话列表
