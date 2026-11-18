@@ -7,7 +7,7 @@
  *   - 点开 / 悬停弹出 QuotaHoverCard:「我的额度」单独一段(两个引擎共用一份每人 5 小时预算),
  *     下面 Claude、Codex 各一段,只画真的有窗口的那些 —— 引擎走网关、没开过额度档或者
  *     暂时取不到余量时整段不出现,不留「没有订阅余量」这类空壳;一段都没有时连入口也不出现。
- * 数据与会话 chip 同源:Claude 走 useAwbClaudeSubscriptionUsage 的共享 store(节点代查,
+ * 个人额度与会话底栏共用节点账本。Claude 订阅走 useAwbClaudeSubscriptionUsage 的共享 store(节点代查,
  * 3 分钟共享轮询);Codex 订阅余量读 useAccountUsage 的账号快照,挂载 / 打开时请 main 经
  * 节点 RPC `codex_subscription_usage` 补一次。本任务已用 / 最近一轮仍只在任务底栏。
  */
@@ -23,6 +23,7 @@ import {
   STATUS_CARD_HOVER_OPEN_DELAY_MS,
 } from '@/lib/statusBarCards';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
+import { useAwbPersonalQuota } from '@/hooks/useAwbPersonalQuota';
 import { requestCodexAccountRefresh, useAccountUsage } from '@/hooks/useAccountUsage';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { QuotaHoverCard } from '@/components/status/QuotaHoverCard';
@@ -31,6 +32,7 @@ import {
   buildClaudeUsageCard,
   buildCodexUsageCard,
   myQuotaWindow,
+  roundRemainingQuotaPercent,
   type UsageCardAccount,
 } from '@/components/status/usageCardModel';
 
@@ -67,6 +69,7 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const claude = useAwbClaudeSubscriptionUsage(true);
+  const personalQuota = useAwbPersonalQuota(true);
   const codexCatalog = useAwbRemoteCatalog('awb', 'codex');
   const codexSubscription = codexCatalog.authMode === 'claude_subscription';
   const codexUsage = useAccountUsage(undefined, codexSubscription ? 'codex' : undefined);
@@ -84,14 +87,13 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
 
   const nowMs = Date.now();
   const sharedNote = t('quotaCard.sharedNodeNote');
-  const mine = myQuotaWindow(claude.snapshot?.myQuota, t);
+  const mine = myQuotaWindow(personalQuota, t);
   const mineAccount: UsageCardAccount | null = mine
     ? { title: t('sidebarQuota.title'), windows: [mine] }
     : null;
   const claudeSnapshot = claude.snapshot;
-  // myQuota 已经单独成段,这里不重复投影进 Claude 段。
   const claudeAccount = visibleAccount(
-    claudeSnapshot ? buildClaudeUsageCard({ ...claudeSnapshot, myQuota: null }, t, sharedNote) : null,
+    claudeSnapshot ? buildClaudeUsageCard(claudeSnapshot, t, sharedNote) : null,
   );
   const codexAccount = codexSubscription
     ? visibleAccount({
@@ -131,7 +133,7 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
       ? []
       : [
           <span key={key} className={SEVERITY_TEXT[quotaSeverity(used)]}>
-            {t(key, { percent: Math.max(0, Math.round(100 - used)) })}
+            {t(key, { percent: roundRemainingQuotaPercent(100 - used) })}
           </span>,
         ],
   );

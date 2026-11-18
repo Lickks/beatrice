@@ -55,13 +55,13 @@ import {
   type ClaudeSubscriptionUsageSnapshot,
 } from '@/hooks/useClaudeSubscriptionUsage';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
-import { useAwbCodexMyQuota } from '@/hooks/useAwbCodexMyQuota';
+import { getAwbUsageGeneration } from '@/hooks/awbUsageIdentity';
+import { useAwbPersonalQuota, type AwbPersonalQuotaWindow } from '@/hooks/useAwbPersonalQuota';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import {
   isClaudeSubscriptionAlerting,
   isClaudeUsageWindowAlerting,
   matchScopedWindowForModel,
-  type ClaudeMyQuotaWindow,
   type ClaudeUsageWindow,
 } from '../../../shared/claudeSubscriptionUsage';
 import { isAwbBackedSession } from '../../../shared/awbProfile';
@@ -99,6 +99,8 @@ import {
   buildClaudeUsageCard,
   buildCodexUsageCard,
   buildXaiUsageCard,
+  myQuotaWindow,
+  roundRemainingQuotaPercent,
   type UsageCardAccount,
 } from './usageCardModel';
 
@@ -231,15 +233,6 @@ function computeMetricSlots(
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(100, Math.max(0, value));
-}
-
-/** 额度条只显示整数;没满不进位成 100%,没空不舍成 0%,免得读成「满了 / 用光了」。 */
-function formatPercent(value: number): string {
-  const clamped = clampPercent(value);
-  const rounded = Math.round(clamped);
-  if (rounded === 100 && clamped < 100) return '99%';
-  if (rounded === 0 && clamped > 0) return '1%';
-  return `${rounded}%`;
 }
 
 /**
@@ -386,19 +379,18 @@ function toCodexChipWindow(
  * 与引擎 5h 窗口同口径(倒计时 label、告警判定),身份 key 与引擎窗口区分。
  */
 function toMyQuotaChipWindow(
-  myQuota: ClaudeMyQuotaWindow,
+  myQuota: AwbPersonalQuotaWindow,
   t: TFunction,
   nowMs: number,
-): ChipWindowSegment | null {
-  if (!Number.isFinite(myQuota.utilization)) return null;
+): ChipWindowSegment {
   const countdown = formatCompactTimeUntilReset(myQuota.resetsAt, nowMs, t, FIVE_HOUR_WINDOW_MINUTES);
   const resetsAtMs = toEpochMs(myQuota.resetsAt);
   return {
-    key: 'codex-my-quota',
+    key: `awb-my-quota:${getAwbUsageGeneration()}`,
     label: countdown ?? '5h',
     remainingPercent: 100 - clampPercent(myQuota.utilization),
     resetsAtMs,
-    resetPending: isResetPending(resetsAtMs, nowMs),
+    resetPending: false,
     alerting: isClaudeUsageWindowAlerting(myQuota),
   };
 }
@@ -425,45 +417,27 @@ function isCodexFiveHourWindow(
  */
 function getCodexChipWindows(
   snapshot: RateLimitSnapshot | null,
-  myQuota: ClaudeMyQuotaWindow | null,
+  personalWindow: ChipWindowSegment | null,
   t: TFunction,
   nowMs: number,
 ): ChipWindowSegment[] {
-  if (!snapshot && !myQuota) return [];
-  const engineWindows = myQuota
-    ? [
-        toCodexChipWindow(
-          'primary',
-          isCodexFiveHourWindow('primary', snapshot?.primary) ? null : snapshot?.primary,
-          t,
-          nowMs,
-        ),
-        toCodexChipWindow(
-          'secondary',
-          isCodexFiveHourWindow('secondary', snapshot?.secondary) ? null : snapshot?.secondary,
-          t,
-          nowMs,
-        ),
-      ]
-    : [
-        toCodexChipWindow('primary', snapshot?.primary, t, nowMs),
-        toCodexChipWindow('secondary', snapshot?.secondary, t, nowMs),
-      ];
-  const fiveHour = myQuota ? toMyQuotaChipWindow(myQuota, t, nowMs) : engineWindows[0];
-  // chip 只有两个段位(滚动动画的 slot),个人额度占一个,引擎窗口最多留一个。
-  return [fiveHour, ...(myQuota ? engineWindows : engineWindows.slice(1))]
-    .filter((v): v is ChipWindowSegment => Boolean(v))
-    .slice(0, 2)
-    .map((window) => ({
-      ...window,
+  const engineWindows = (['primary', 'secondary'] as const).flatMap((slot) => {
+    const window = snapshot?.[slot];
+    if (personalWindow && isCodexFiveHourWindow(slot, window)) return [];
+    const segment = toCodexChipWindow(slot, window, t, nowMs);
+    if (!segment) return [];
+    return [{
+      ...segment,
       // 相同长度的窗口也可能属于不同账号、数据源或模型桶,不能跨额度比较。
       key: JSON.stringify([
-        window.key,
+        segment.key,
         snapshot?.accountId ?? null,
         snapshot?.source ?? null,
         snapshot?.limitId ?? null,
       ]),
-    }));
+    }];
+  });
+  return personalWindow ? [personalWindow, ...engineWindows.slice(0, 1)] : engineWindows;
 }
 
 function getGatewayChipSegments(slots: Record<MetricKey, MetricSlot>): string[] {
@@ -523,12 +497,11 @@ function getClaudeChipWindows(
   modelId: string | null | undefined,
   t: TFunction,
   nowMs: number,
+  personalWindow: ChipWindowSegment | null,
 ): ChipWindowSegment[] {
-  if (!snapshot) return [];
+  if (!snapshot) return personalWindow ? [personalWindow] : [];
   const windows: ChipWindowSegment[] = [];
-  // 有个人额度(AWB 节点下发)时 5h 段显示它:两个引擎共用的每人 5 小时份额,
-  // 没有则回退引擎自己的 5 小时窗口。
-  const fiveHour = snapshot.myQuota ?? snapshot.fiveHour;
+  const fiveHour = personalWindow ? null : snapshot.fiveHour;
   if (
     fiveHour &&
     typeof fiveHour.utilization === 'number' &&
@@ -542,7 +515,7 @@ function getClaudeChipWindows(
     );
     const resetsAtMs = toEpochMs(fiveHour.resetsAt);
     windows.push({
-      key: snapshot.myQuota ? 'claude-my-quota' : 'claude-5h',
+      key: 'claude-5h',
       label: countdown ?? '5h',
       remainingPercent: 100 - clampPercent(fiveHour.utilization),
       resetsAtMs,
@@ -580,12 +553,13 @@ function getClaudeChipWindows(
       alerting: isClaudeUsageWindowAlerting(weekly.window),
     });
   }
-  return windows.map((window) => ({
+  const engineWindows = windows.map((window) => ({
     ...window,
     // 相同窗口也可能属于不同账号(AWB 节点切换共享订阅、本机切换登录账号):不能跨账号
     // 比较百分比,身份 key 带上 accountFingerprint 后切账号只重置动画基线,不误触撒花。
     key: JSON.stringify([window.key, snapshot.accountFingerprint ?? null]),
   }));
+  return personalWindow ? [personalWindow, ...engineWindows] : engineWindows;
 }
 
 // 告警判定 (chip 变红的口径 + allowed_warning 为何不染红、为何不用 representativeClaim
@@ -869,9 +843,9 @@ export function TodaySpendChip({
   // 远端 Claude 会话的额度事实在远端，本机订阅 / Gateway 快照都不能用于展示。
   // Beatrice Server 托管的会话除外(awb:// 工作区与 ssh:// 项目,后者由 Server 建
   // scratch 工作区跑 cc-mgr)：节点代查共享订阅窗口，桌面不碰 OAuth token。
-  const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);
   const isAwbClaudeSession =
     vendorKey === 'cc' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId);
+  const isRemoteClaudeSession = vendorKey === 'cc' && (Boolean(remoteHostId) || isAwbClaudeSession);
   // device-link 远程会话不参与默认路由观察:本机 proxy 永远看不到被控端会话的请求,
   // 用本机 OAuth / 网关 key 状态推断只会张冠李戴(形态由下方 device-link 专属分支接管)。
   const isDefaultRouteClaudeSession =
@@ -931,7 +905,7 @@ export function TodaySpendChip({
   // 显示订阅额度形态、还给一个 chatgpt.com 看板链接,指向用户根本没有的订阅。
   const isRemoteCodexSession =
     vendorKey === 'codex' &&
-    Boolean(remoteHostId) &&
+    (Boolean(remoteHostId) || isAwbCodexSession) &&
     (!isAwbCodexSession || awbCodexUsesSubscription);
   const isCodexBudgetModel = typeof modelId === 'string' && modelId.startsWith('codex/');
   const isCodexGatewayBudgetModel =
@@ -963,7 +937,8 @@ export function TodaySpendChip({
   const usesXaiQuotaForm = isCodexXaiProvider || isXaiBridge;
   // 远程会话不读本机账户快照 —— 额度事实在远端:SSH 用 remoteHostId 判,device-link 用
   // deviceLinkDeviceId 判(两者互斥,任一非空即远程,turn 消耗的是远端账号的额度)。
-  const isAnyRemoteSession = Boolean(remoteHostId) || Boolean(deviceLinkDeviceId);
+  const isAnyRemoteSession = Boolean(remoteHostId || deviceLinkDeviceId) ||
+    isAwbClaudeSession || isAwbCodexSession;
   // Model Access 配额只属于实际走 XD/Beatrice AI Gateway 的本地会话。显式自定义供应商即使
   // 复用了 env-key / oauth-bearer host，也不能据 host 的启动凭证把 /v2/user/info 串进来。
   const isClaudeGateway =
@@ -1035,6 +1010,10 @@ export function TodaySpendChip({
     ? awbClaudeUsage.snapshot
     : localClaudeSubscriptionUsage;
   const latestTurnUsage = useLatestTurnUsageSummary(sessionId);
+  const latestTurnKey = latestTurnUsage?.turnKey ?? null;
+  const personalQuota = useAwbPersonalQuota(
+    (isAwbClaudeSession && !isSubscriptionBridge) || (isAwbCodexSession && !isCodexXaiProvider),
+  );
   const quotaCardSessionUsage = toQuotaHoverCardSessionUsage(sessionUsage, sessionTokens);
   const quotaCardTurnUsage = toQuotaHoverCardTurnUsage(latestTurnUsage, t);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = React.useState(false);
@@ -1296,25 +1275,21 @@ export function TodaySpendChip({
     [codexRateLimits, windowLabelNowMs],
   );
 
-  // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
-  // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
-  const latestTurnKey = latestTurnUsage?.turnKey ?? null;
-  // AWB Codex 订阅的个人额度只能问节点,chip 的 5h 段要用它,所以挪到窗口计算之前。
-  const awbCodexMyQuota = useAwbCodexMyQuota(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
-  // 当前形态下 chip 展示的限额窗口段 (Codex 订阅 / Claude 订阅共用结构);
-  // 其它形态为空数组, 两个 rollup slot 空转。
+  const personalWindow = personalQuota ? toMyQuotaChipWindow(personalQuota, t, windowLabelNowMs) : null;
+  const hasPersonalWindow = personalWindow !== null;
   const chipWindows: ChipWindowSegment[] = usesCodexQuotaForm
-    ? getCodexChipWindows(accountUsage, awbCodexMyQuota, t, windowLabelNowMs)
+    ? getCodexChipWindows(accountUsage, personalWindow, t, windowLabelNowMs)
     : isClaudeSubscription
-      ? getClaudeChipWindows(claudeSubscriptionUsage, modelId, t, windowLabelNowMs)
-      : [];
+      ? getClaudeChipWindows(claudeSubscriptionUsage, modelId, t, windowLabelNowMs, personalWindow)
+      : personalWindow ? [personalWindow] : [];
   // chip 最多两个窗口段, 固定两个 slot 无条件调 hook(Rules of Hooks)。
   // 重置滚动: 快照刷新中同窗口剩余百分比大幅回升(典型: 窗口到点重置 0% → 100%)
   // 时, 显示值从 0% 快速滚动到新值。
   const windowSlotA = chipWindows[0] ?? null;
   const windowSlotB = chipWindows[1] ?? null;
-  const rollupA = useQuotaResetRollup(windowSlotA);
-  const rollupB = useQuotaResetRollup(windowSlotB);
+  // 个人额度刷新时直接更新数字，让侧栏与底栏同时显示账本的新余额。
+  const rollupA = useQuotaResetRollup(windowSlotA === personalWindow ? null : windowSlotA);
+  const rollupB = useQuotaResetRollup(windowSlotB === personalWindow ? null : windowSlotB);
   // 窗口段元素登记表(key → span): 撒花锚点用, 段消失时由 ref 回调置 null。
   const segmentElsRef = React.useRef<Record<string, HTMLSpanElement | null>>({});
   const windowSegments: React.ReactNode[] = chipWindows.map((window, index) => {
@@ -1335,7 +1310,7 @@ export function TodaySpendChip({
       usesCodexQuotaForm ? 'todaySpend.codex.windowSegment' : 'todaySpend.claude.windowSegment',
       { label: window.label, remaining: REMAINING_PLACEHOLDER },
     );
-    const remaining = formatPercent(rollup?.percent ?? window.remainingPercent);
+    const remaining = `${roundRemainingQuotaPercent(rollup?.percent ?? window.remainingPercent)}%`;
     // 段落包一层 span 并登记元素: 撒花以「正在揭晓的这一段」的矩形为迸发范围
     // (粒子沿整段文字宽度散布, 而非集中在 chip 中心一点)。
     return (
@@ -1407,13 +1382,14 @@ export function TodaySpendChip({
     // 订阅形态 (codex-oauth / cc+chatgpt bridge / claude 订阅) 的 reset 倒计时文案
     // 需要随时间走动: 常态分钟级 tick 足够; 任一窗口进入最后一分钟切秒级 tick,
     // 让「59秒 → 1秒」逐秒跳动。setTimeout 链每次 tick 后按最新窗口重估下一次延迟。
-    if (!usesCodexQuotaForm && !isClaudeSubscription && !quotaPopoverOpen) return undefined;
+    if (!usesCodexQuotaForm && !isClaudeSubscription && !hasPersonalWindow && !quotaPopoverOpen)
+      return undefined;
     const delay = computeCountdownTickDelayMs(chipResetsAtMsList, Date.now());
     const timer = window.setTimeout(() => {
       setWindowLabelNowMs(Date.now());
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [usesCodexQuotaForm, isClaudeSubscription, quotaPopoverOpen, windowLabelNowMs, chipResetsAtMsList]);
+  }, [usesCodexQuotaForm, isClaudeSubscription, hasPersonalWindow, quotaPopoverOpen, windowLabelNowMs, chipResetsAtMsList]);
 
   // 悬念期主动催一次余量刷新, 让「重置揭晓」尽快到来 —— main read 都是
   // cached-first + 节流(Claude 订阅端点 180s + 退避; Codex WHAM 10s + in-flight
@@ -1493,7 +1469,7 @@ export function TodaySpendChip({
             t,
             windowLabelNowMs,
             formatterLocale,
-            awbCodexMyQuota,
+            personalQuota,
           )
         : usesXaiQuotaForm
           ? buildXaiUsageCard(xaiRateLimit, t)
@@ -1501,13 +1477,14 @@ export function TodaySpendChip({
               claudeSubscriptionUsage,
               t,
               isAwbClaudeSubscriptionForm ? t('quotaCard.sharedNodeNote') : null,
+              personalQuota,
             );
     }
   } else {
     const slots = computeMetricSlots(claudeQuota, creditTotals, sessionSegment, t);
-    const chipSegments = getGatewayChipSegments(slots);
+    const chipSegments = [...windowSegments, ...getGatewayChipSegments(slots)];
     const codexApiEmptyState =
-      isCodexApi && !slots.session.available && !hasPositiveSessionTokens(sessionTokens)
+      isCodexApi && !personalWindow && !slots.session.available && !hasPositiveSessionTokens(sessionTokens)
         ? getCodexApiEmptyState(latestTurnUsage)
         : null;
     // 账号额度与任务累计花费是两回事。API / 远程路由都不借用它。
@@ -1560,6 +1537,8 @@ export function TodaySpendChip({
           : 'todaySpend.codex.unavailableDetail',
       );
     }
+    const mine = myQuotaWindow(personalQuota, t);
+    if (mine) account.windows.unshift(mine);
 
     if (chipSegments.length === 0) {
       if (codexApiEmptyState) {

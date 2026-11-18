@@ -21,7 +21,6 @@ import { getAwbUsageGeneration, watchAwbUsageIdentity } from './awbUsageIdentity
 
 import type {
   ClaudeExtraUsageSnapshot,
-  ClaudeMyQuotaWindow,
   ClaudeScopedUsageWindow,
   ClaudeSubscriptionUsageSnapshot,
   ClaudeUsageWindow,
@@ -85,17 +84,6 @@ function parseExtraUsage(v: unknown): ClaudeExtraUsageSnapshot | null {
   };
 }
 
-/** 个人 token 额度：窗口形状 + used/limit；缺任一必需字段就当没配额度。 */
-export function parseMyQuota(v: unknown): ClaudeMyQuotaWindow | null {
-  const window = parseWindow(v);
-  if (!window || !v || typeof v !== 'object') return null;
-  const rec = v as Record<string, unknown>;
-  const used = finiteNumber(rec.used);
-  const limit = finiteNumber(rec.limit);
-  if (used === null || limit === null || limit <= 0) return null;
-  return { ...window, used, limit };
-}
-
 export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
   snapshot: ClaudeSubscriptionUsageSnapshot | null;
   available: boolean;
@@ -107,24 +95,8 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
   const rec = raw as Record<string, unknown>;
   const available = rec.available === true;
   const reason = typeof rec.reason === 'string' ? rec.reason : null;
-  const myQuota = parseMyQuota(rec.myQuota);
   if (!available) {
-    // 网关模式 / 订阅不可用时订阅窗口没有，但个人额度照样要显示。
-    if (!myQuota) return { snapshot: null, available: false, reason };
-    return {
-      available: true,
-      reason,
-      snapshot: {
-        fiveHour: null,
-        sevenDay: null,
-        scoped: [],
-        myQuota,
-        extraUsage: null,
-        subscriptionType: null,
-        source: 'awb-token-quota',
-        updatedAt: Date.now(),
-      },
-    };
+    return { snapshot: null, available: false, reason };
   }
   const fiveHour = parseWindow(rec.fiveHour);
   const sevenDay = parseWindow(rec.sevenDay);
@@ -144,7 +116,7 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
         ];
       })
     : [];
-  if (!fiveHour && !sevenDay && scoped.length === 0 && !myQuota) {
+  if (!fiveHour && !sevenDay && scoped.length === 0) {
     return { snapshot: null, available: false, reason: reason ?? 'empty' };
   }
   const updatedAt = finiteNumber(rec.updatedAt);
@@ -155,7 +127,6 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
       fiveHour,
       sevenDay,
       scoped,
-      myQuota,
       extraUsage: parseExtraUsage(rec.extraUsage),
       subscriptionType: typeof rec.subscriptionType === 'string' ? rec.subscriptionType : null,
       source: typeof rec.source === 'string' ? rec.source : 'oauth-endpoint',
@@ -216,12 +187,7 @@ async function fetchOnce(): Promise<void> {
       if (generation !== getAwbUsageGeneration()) return;
       const raw = (res as { result?: unknown })?.result ?? res;
       const parsed = parseAwbClaudeSubscriptionUsage(raw);
-      const previous = shared.snapshot;
-      if (parsed.reason && !NO_SUBSCRIPTION_REASONS.has(parsed.reason) && previous) {
-        // 一时查不到:订阅窗口沿用上一份,个人额度是本地账本、照样取新的。
-        shared.snapshot = { ...previous, myQuota: parsed.snapshot?.myQuota ?? previous.myQuota };
-        shared.available = true;
-      } else {
+      if (!parsed.reason || NO_SUBSCRIPTION_REASONS.has(parsed.reason) || !shared.snapshot) {
         shared.snapshot = parsed.snapshot;
         shared.available = parsed.available;
       }

@@ -39,6 +39,10 @@ export function getAwbUsageGeneration(): number {
   return generation;
 }
 
+export function isAwbUsageConfigured(): boolean {
+  return Boolean(identity);
+}
+
 export function watchAwbUsageIdentity(listener: () => void): () => void {
   listeners.add(listener);
   ensureStarted();

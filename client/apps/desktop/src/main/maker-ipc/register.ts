@@ -4697,11 +4697,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           eventAgentMeta,
         );
       }
+      // 额度入口在会话以外也可见。回合收尾通过既有事件通知各窗口刷新自己的账本。
+      const refreshAwbPersonalQuota =
+        shouldMarkTurnTerminalIdleAfterBroadcast &&
+        isAwbProductModeEnabled() &&
+        isAwbBackedSession(session.workDir, session.remoteHostId);
       broadcastToAllWindows(MAKER_PUSH.EVENT, {
         sessionId: session.id,
         event: broadcastEvent,
         persistId,
         resolvedContent,
+        ...(refreshAwbPersonalQuota ? { refreshAwbPersonalQuota: true } : {}),
       });
       handleAgentIslandEventAfterBroadcast(session, broadcastEvent);
       if (shouldMarkTurnTerminalIdleAfterBroadcast) {

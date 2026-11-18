@@ -24,7 +24,6 @@ function snapshot(pct: number) {
     fiveHour: { utilization: pct, resetsAt: 1_800_000_100, severity: 'normal' },
     sevenDay: null,
     scoped: [],
-    myQuota: null,
     extraUsage: null,
     subscriptionType: 'max',
     source: 'oauth-endpoint',
@@ -74,7 +73,7 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
   }
 
 
-  it.each(['node', 'operator'])('换%s立即丢掉旧订阅，失败也不能沿用，个人额度取新的', async (field) => {
+  it.each(['node', 'operator'])('换%s立即丢掉旧订阅，失败也不能沿用', async (field) => {
     const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
     const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
     await flush();
@@ -86,14 +85,10 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     await flush();
     expect(rpc).toHaveBeenCalledTimes(2);
     expect(hook.result.current.snapshot).toBeNull();
-    rpc.mockResolvedValueOnce({ result: {
-      available: false, reason: 'missing_credentials',
-      myQuota: { utilization: 12, used: 12, limit: 100 },
-    } });
+    rpc.mockResolvedValueOnce({ result: snapshot(55) });
     act(() => hook.result.current.refresh());
     await flush();
-    expect(hook.result.current.snapshot?.fiveHour).toBeNull();
-    expect(hook.result.current.snapshot?.myQuota?.used).toBe(12);
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(55);
     hook.unmount();
   });
 
@@ -257,7 +252,7 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     });
   }
 
-  it('节点被上游限流时沿用上一份订阅窗口, 个人额度取新的', async () => {
+  it('节点被上游限流时沿用上一份订阅窗口', async () => {
     const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
     const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
     await flush();
@@ -266,13 +261,11 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     await pollWith({
       available: false,
       reason: 'rate_limited',
-      myQuota: { utilization: 12, resetsAt: 1_800_000_100, used: 12, limit: 100 },
     });
     expect(hook.result.current.available).toBe(true);
     expect(hook.result.current.reason).toBe('rate_limited');
     expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(40);
     expect(hook.result.current.snapshot?.updatedAt).toBe(1_800_000_000_000);
-    expect(hook.result.current.snapshot?.myQuota?.used).toBe(12);
 
     await pollWith(snapshot(55));
     expect(hook.result.current.reason).toBeNull();

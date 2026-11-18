@@ -97,7 +97,7 @@ const D_LIST_TOOLS =
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 beatrice_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
-  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。' +
+  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。当前个人额度在桌面侧栏「额度」或会话底栏查看。' +
   '获取工具名后用 call_tool({name, args}) 执行。' +
   '(协同 team 工具 start_team / create_worker 等在 beatrice_orca server 直接顶层注册, 不在本入口下。)';
 
@@ -330,7 +330,7 @@ export function createXdtHelperMcpServer(
   if (deps.usageHistory) {
     registry.register({
       name: 'get_usage_history', category: 'beatrice',
-      description: '查询当前登录用户的跨节点日用量，按引擎和模型统计。days 为 1–280 天，默认 280。包括 Claude、Codex 和迁移前的记录，不代表 5 小时额度。返回 errors 非空表示部分历史暂不可用，须明确告知用户。任务排行用 get_usage_task_ranking。',
+      description: '查询当前登录用户的跨节点日用量，按引擎和模型统计。days 为 1–280 天，默认 280。包括 Claude、Codex 和迁移前的记录。当前个人 5 小时额度在桌面侧栏「额度」或会话底栏查看。返回 errors 非空表示部分历史暂不可用，须明确告知用户。任务排行用 get_usage_task_ranking。',
       inputShape: { days: z.number().int().min(1).max(280).default(280) },
       handler: ({ days }) => usageResult(() => deps.usageHistory!(days)),
     });

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   claude: null as unknown,
   codexAuthMode: 'claude_subscription' as string | null,
   codexUsage: null as unknown,
+  personalQuota: null as unknown,
   refreshes: 0,
 }));
 
@@ -32,6 +33,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => state.claude,
 }));
+vi.mock('@/hooks/useAwbPersonalQuota', () => ({
+  useAwbPersonalQuota: () => state.personalQuota,
+}));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: () => ({ authMode: state.codexAuthMode, loading: false }),
 }));
@@ -50,6 +54,7 @@ const win = (utilization: number) => ({ utilization, resetsAt: null, severity: n
 beforeEach(() => {
   state.refreshes = 0;
   state.codexAuthMode = 'claude_subscription';
+  state.personalQuota = { ...win(23), used: 23, limit: 100 };
   state.claude = {
     status: 'ready',
     available: true,
@@ -59,7 +64,6 @@ beforeEach(() => {
       fiveHour: win(13),
       sevenDay: win(90),
       scoped: [],
-      myQuota: { ...win(23), used: 23, limit: 100 },
       extraUsage: null,
       subscriptionType: 'max',
       source: 'oauth-endpoint',
@@ -84,8 +88,7 @@ describe('SidebarQuotaEntry', () => {
   });
 
   it('没设个人额度时行上 5 小时取引擎窗口里剩余最少的', () => {
-    const claude = state.claude as { snapshot: Record<string, unknown> };
-    state.claude = { ...claude, snapshot: { ...claude.snapshot, myQuota: null } };
+    state.personalQuota = null;
     render(<SidebarQuotaEntry />);
     // Claude 87%、Codex 62% → 62%。
     expect(within(screen.getByTestId('sidebar-quota-entry')).getByText('5h 62%')).toBeTruthy();
@@ -115,8 +118,7 @@ describe('SidebarQuotaEntry', () => {
         fiveHour: null,
         sevenDay: null,
         scoped: [],
-        myQuota: { ...win(23), used: 23, limit: 100 },
-        extraUsage: null,
+          extraUsage: null,
         subscriptionType: null,
         source: 'awb-token-quota',
         updatedAt: Date.now(),
@@ -134,14 +136,14 @@ describe('SidebarQuotaEntry', () => {
   });
 
   it('只有 Codex 订阅时 Claude 整段不出现', () => {
+    state.personalQuota = null;
     state.claude = {
       ...(state.claude as object),
       snapshot: {
         fiveHour: null,
         sevenDay: null,
         scoped: [],
-        myQuota: null,
-        extraUsage: null,
+          extraUsage: null,
         subscriptionType: null,
         source: null,
         updatedAt: null,
@@ -155,6 +157,7 @@ describe('SidebarQuotaEntry', () => {
   });
 
   it('一段都没有时整个入口都不出现', () => {
+    state.personalQuota = null;
     state.codexAuthMode = 'gateway';
     state.claude = {
       ...(state.claude as object),
@@ -162,8 +165,7 @@ describe('SidebarQuotaEntry', () => {
         fiveHour: null,
         sevenDay: null,
         scoped: [],
-        myQuota: null,
-        extraUsage: null,
+          extraUsage: null,
         subscriptionType: null,
         source: null,
         updatedAt: null,

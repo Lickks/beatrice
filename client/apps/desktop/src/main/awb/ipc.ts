@@ -278,6 +278,7 @@ export function registerAwbIpc(
       'personal_usage_history',
       'personal_usage_task_ranking',
       'node_usage',
+      'quota_status',
       'claude_subscription_usage',
       'codex_subscription_usage',
       'workspace_list',
