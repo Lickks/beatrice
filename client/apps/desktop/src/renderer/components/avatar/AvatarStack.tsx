@@ -9,18 +9,11 @@ import { Children, isValidElement, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 import { AVATAR_SIZE_PX, avatarRadius, type AvatarSize } from './Avatar';
+import { avatarCutoutMask } from './avatarMask';
 
 /** 被压住的头像的遮罩：整块减去后一个头像（左移 overlap、四周外扩 gap 的圆角方形） */
 export function stackMask(px: number, overlap: number, gap: number): string {
-  const r = parseInt(avatarRadius(px)) + gap;
-  const x = px - overlap - gap;
-  const y = -gap;
-  const s = px + 2 * gap;
-  const hole =
-    `M${x + r} ${y}H${x + s - r}A${r} ${r} 0 0 1 ${x + s} ${y + r}V${y + s - r}A${r} ${r} 0 0 1 ${x + s - r} ${y + s}` +
-    `H${x + r}A${r} ${r} 0 0 1 ${x} ${y + s - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${px}' height='${px}'><path fill-rule='evenodd' d='M0 0H${px}V${px}H0Z${hole}'/></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  return avatarCutoutMask(px, { left: px - overlap, top: 0, size: px, gap });
 }
 
 export function AvatarStack({

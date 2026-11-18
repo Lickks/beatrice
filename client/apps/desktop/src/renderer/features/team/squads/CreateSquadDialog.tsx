@@ -17,15 +17,20 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
-import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace, SquadMemberCollage } from '../avatar/ActorAvatar';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
-import { squadErrorText, squadPath, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
+import { squadErrorText, squadPath, squadsPath, type Squad, type SquadMemberType, type TeamEmployeeLite } from './squadData';
 
 /** 队长 / 成员选择器的触发框，和名称输入框（Input lg + ivory 底，Solo 弹窗里的输入框）同高、同底、同胶囊圆角 */
 const FIELD_BOX =
   'flex min-h-[var(--size-input-lg)] w-full min-w-0 items-center gap-2 rounded-[20px] border border-[var(--border-default)] bg-[var(--settings-input-bg)] px-[var(--space-input-lg)] py-1.5 text-left text-14 hover:border-[var(--text-tertiary-stone)]';
+
+function memberRef(value: string) {
+  const [type, ...id] = value.split(':');
+  return { member_type: type as SquadMemberType, member_id: id.join(':') };
+}
 
 export function CreateSquadDialog({
   open,
@@ -90,6 +95,11 @@ export function CreateSquadDialog({
     ...leaders.filter((e) => e.id !== leaderId).map((e) => employeeOption(e, t('addMember.employees'))),
   ];
   const labelOf = (value: string) => memberOptions.find((o) => o.value === value);
+  const avatarMembers = picked.slice(0, leader ? 2 : 3).map((value) => ({
+    ...memberRef(value),
+    name: labelOf(value)?.label ?? '',
+  }));
+  if (leader) avatarMembers.unshift({ member_type: 'employee', member_id: leader.id, name: leader.name });
   const canSubmit = !busy && name.trim() !== '' && leaderId !== '';
 
   const submit = async (event?: FormEvent) => {
@@ -102,9 +112,8 @@ export function CreateSquadDialog({
         name: name.trim(), description, leader_id: leaderId, avatar,
       });
       for (const value of picked) {
-        const [type, ...rest] = value.split(':');
         try {
-          await teamApi.post(`${squadPath(squad.id)}/members`, { member_type: type, member_id: rest.join(':'), role: '' });
+          await teamApi.post(`${squadPath(squad.id)}/members`, { ...memberRef(value), role: '' });
         } catch (e) {
           toast.error(t('create.memberFailed', { name: labelOf(value)?.label ?? value, error: squadErrorText(t, e) }));
         }
@@ -140,7 +149,8 @@ export function CreateSquadDialog({
                 {(control) => (
                   <div className="flex items-center gap-3">
                     <AvatarControl kind="squad" size="xl" value={avatar} name={name} onChange={setAvatar}
-                      onReset={() => setAvatar('')} ariaLabel={t('create.avatar')} />
+                      onReset={() => setAvatar('')} ariaLabel={t('create.avatar')}
+                      renderDefault={(px) => avatarMembers.length > 0 ? <SquadMemberCollage members={avatarMembers} px={px} /> : null} />
                     <Input {...control} autoFocus surface="ivory" className="min-w-0 flex-1" value={name} maxLength={128}
                       placeholder={t('create.namePlaceholder')} onChange={setName} />
                   </div>

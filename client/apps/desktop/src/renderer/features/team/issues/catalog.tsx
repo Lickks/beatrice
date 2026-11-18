@@ -27,6 +27,7 @@ import {
   workspaceKeys,
 } from '../query/queries';
 import { useTeamSpaceId } from '../nav';
+import type { SquadMember } from '../squads/squadData';
 import { useTeamMe } from '../useTeamMe';
 import type {
   ActorType,
@@ -58,6 +59,7 @@ export interface IssueCatalog {
   actorName: (type: string | null | undefined, id: string | null | undefined) => string;
   /** 字典里这个人 / 员工 / 小队的头像；不在字典里（已删除、已移出空间）为 undefined，存着空串表示没设头像 */
   actorAvatar: (type: string | null | undefined, id: string | null | undefined) => string | undefined;
+  squadMemberPreview: (id: string) => SquadMember[] | undefined;
 }
 
 const CatalogContext = createContext<IssueCatalog | null>(null);
@@ -129,7 +131,9 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       names.set(`employee:${e.id}`, e.name);
       avatars.set(`employee:${e.id}`, e.avatar ?? '');
     }
-    for (const s of namedSquads ?? allSquads ?? NONE) {
+    const squadRows = namedSquads ?? allSquads ?? NONE;
+    const squadById = new Map(squadRows.map((s) => [s.id, s]));
+    for (const s of squadRows) {
       names.set(`squad:${s.id}`, s.name);
       avatars.set(`squad:${s.id}`, s.avatar ?? '');
     }
@@ -149,6 +153,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       status: (key: string) => statusMap.get(key),
       actorName: (type, id) => (type && id ? (names.get(`${type}:${id}`) ?? '') : ''),
       actorAvatar: (type, id) => (type && id ? avatars.get(`${type}:${id}`) : undefined),
+      squadMemberPreview: (id) => squadById.get(id)?.member_preview,
     };
   }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, frequency, loaded, refresh, meId]);
 }

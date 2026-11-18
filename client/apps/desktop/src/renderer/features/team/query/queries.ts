@@ -12,11 +12,12 @@ import { queryOptions } from '@tanstack/react-query';
 import { teamApi } from '../api';
 import type { TeamChat } from '../chat/model';
 import type { EmployeeRun, SpaceMember, TeamEmployee } from '../employees/types';
-import type { TeamLabel, TeamMember, TeamProjectLite as IssueProjectLite, TeamProperty, TeamRun, TeamSquadLite } from '../issues/types';
+import type { TeamLabel, TeamMember, TeamProjectLite as IssueProjectLite, TeamProperty, TeamRun } from '../issues/types';
 import type { TeamPinItem } from '../PinnedNav';
 import type { SpaceDetail } from '../spaces/useSpace';
 import type { TeamSpace } from '../useTeamSpaces';
 import type { TeamProject } from '../projects/model';
+import type { Squad } from '../squads/squadData';
 import type { TeamProjectLite as WorkflowProjectLite, TeamStatus, Workflow } from '../workflows/model';
 
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -145,14 +146,14 @@ export const employeeDictionaryOptions = (spaceId: string) =>
 export const squadListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: workspaceKeys.squads(spaceId),
-    queryFn: async () => array(await teamApi.get<TeamSquadLite[]>(`${base(spaceId)}/squads`)),
+    queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads`)),
     enabled: !!spaceId,
   });
-/** 含已归档小队，只给名字表用（归档小队负责的任务、旧评论里的提及仍要显示名字）；key 带 workspaceKeys.squads 前缀，小队事件一起失效 */
+/** 含已归档小队，小队列表和显示字典共用。归档小队出现在历史任务里时仍按 id 取姓名和头像。 */
 export const squadAllListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: [...workspaceKeys.squads(spaceId), 'all'] as const,
-    queryFn: async () => array(await teamApi.get<TeamSquadLite[]>(`${base(spaceId)}/squads?include_archived=true`)),
+    queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads?include_archived=true`)),
     enabled: !!spaceId,
   });
 export const projectListOptions = (spaceId: string) =>

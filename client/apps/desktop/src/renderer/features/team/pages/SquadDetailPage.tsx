@@ -24,10 +24,11 @@ import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, SquadMemberCollage } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { squadDetailOptions, squadKeys, squadMembersOptions, squadStatusOptions } from '../query/pageQueries';
+import { AVATAR_SIZE_PX } from '@/components/avatar/Avatar';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { CopyToSpaceDialog } from '../spaces/CopyToSpaceDialog';
@@ -148,6 +149,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   }
 
   const canManage = Boolean(squad.can_manage) && !squad.archived_at;
+  const renderDefaultAvatar = (px: number) =>
+    squad.member_preview.length > 0 ? <SquadMemberCollage members={squad.member_preview} px={px} /> : null;
 
   const run = async (fn: () => Promise<unknown>, success: string) => {
     try {
@@ -227,9 +230,11 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             {canManage ? (
               <AvatarControl kind="squad" value={squad.avatar} name={squad.name} ariaLabel={t('detail.changeAvatar')}
                 onChange={(avatar) => void patch({ avatar }, t('detail.saved'))}
-                onReset={() => void patch({ avatar: '' }, t('detail.saved'))} />
+                onReset={() => void patch({ avatar: '' }, t('detail.saved'))}
+                renderDefault={renderDefaultAvatar} />
             ) : (
-              <ZoomableAvatar kind="squad" avatar={squad.avatar} name={squad.name} />
+              (!squad.avatar && renderDefaultAvatar(AVATAR_SIZE_PX['2xl'])) ||
+                <ZoomableAvatar kind="squad" avatar={squad.avatar} name={squad.name} />
             )}
             <div className="flex min-w-0 flex-col gap-1">
               <InlineName value={squad.name} editable={canManage} label={t('detail.rename')}

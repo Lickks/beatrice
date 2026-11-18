@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-import { Avatar, AVATAR_SIZE_PX, AvatarFace, avatarRadius, type AvatarKind, type AvatarSize } from './Avatar';
+import { AVATAR_SIZE_PX, AvatarFace, avatarRadius, type AvatarKind, type AvatarSize } from './Avatar';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { AVATAR_PRESETS, AVATAR_SERIES, presetLabel, presetOf, presetValue } from './library';
 
@@ -49,6 +49,7 @@ export function AvatarControl({
   disabled,
   ariaLabel,
   placeholder,
+  renderDefault,
 }: {
   kind: AvatarKind;
   name: string;
@@ -66,6 +67,8 @@ export function AvatarControl({
   ariaLabel?: string;
   /** 还没选头像时显示中性占位，不画兜底图（新建数字员工用） */
   placeholder?: boolean;
+  /** 用当前成员画未设置头像的预览。 */
+  renderDefault?: (px: number) => ReactNode;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -81,8 +84,11 @@ export function AvatarControl({
   const shownPreset = presetOf(shownValue);
   const unset = !!placeholder && !value;
   const shownUnset = !!placeholder && !shownValue;
-  const radius = avatarRadius(AVATAR_SIZE_PX[size]);
+  const facePx = AVATAR_SIZE_PX[size];
+  const radius = avatarRadius(facePx);
   const cellRadius = avatarRadius(CELL_PX);
+  const renderFace = (avatar: string, px: number) =>
+    (avatar ? null : renderDefault?.(px)) ?? <AvatarFace kind={kind} name={name} avatar={avatar} px={px} />;
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);
@@ -134,14 +140,14 @@ export function AvatarControl({
             className="group relative inline-flex shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)] disabled:cursor-default"
             style={{ borderRadius: radius }}
           >
-            {unset ? <PendingFace px={AVATAR_SIZE_PX[size]} /> : <Avatar kind={kind} name={name} avatar={value} size={size} />}
+            {unset ? <PendingFace px={facePx} /> : renderFace(value, facePx)}
             {!disabled && (
               <span
                 aria-hidden
                 className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
                 style={{ borderRadius: radius }}
               >
-                <Camera size={Math.round(AVATAR_SIZE_PX[size] * 0.32)} strokeWidth={1.8} />
+                <Camera size={Math.round(facePx * 0.32)} strokeWidth={1.8} />
               </span>
             )}
           </button>
@@ -151,7 +157,7 @@ export function AvatarControl({
             {shownUnset ? (
               <PendingFace px={PREVIEW_PX} />
             ) : (
-              <AvatarFace kind={kind} name={name} avatar={shownValue} px={PREVIEW_PX} />
+              renderFace(shownValue, PREVIEW_PX)
             )}
             <div className="min-w-0" data-avatar-preview>
               <p className="truncate text-14 font-medium text-[var(--text-primary)]">

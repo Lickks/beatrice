@@ -33,6 +33,10 @@ vi.mock('../catalog', async (orig) => {
       status: () => undefined,
       actorName: (t: string, id: string) => (({ 'employee:e1': 'Eve', 'member:u1': 'Alice' }) as Record<string, string>)[`${t}:${id}`] ?? '',
       actorAvatar: () => undefined,
+      squadMemberPreview: (id: string) => id === 'sq1' ? [
+        { member_type: 'employee', member_id: 'e1', name: 'Eve' },
+        { member_type: 'member', member_id: 'u1', name: 'Alice' },
+      ] : undefined,
     }),
   };
 });
@@ -86,7 +90,9 @@ describe('AssigneePicker', () => {
     expect(blocked).toHaveProperty('disabled', true);
     // 小队按 leader 的调用权限
     expect(screen.getByRole('option', { name: /Locked/ })).toHaveProperty('disabled', true);
-    expect(screen.getByRole('option', { name: /Core/ })).toHaveProperty('disabled', false);
+    const core = screen.getByRole('option', { name: /Core/ });
+    expect(core).toHaveProperty('disabled', false);
+    expect(core.querySelectorAll('[data-avatar-collage] [data-avatar]')).toHaveLength(2);
     fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
     expect(onChange).toHaveBeenCalledWith('employee', 'e1');
   });

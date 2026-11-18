@@ -5,7 +5,7 @@
  *   头像库的图人物偏左、按方形构图，套圆框会裁掉头发、右侧留空；人和 AI 靠画风和名字区分，不靠形状。
  * - 尺寸只有 6 档（照 Multica 的语义档位），调用点写档位不写像素。
  * - 兜底：数字员工按名字取头像库里的一张；人取名字首字，没有名字（未登录）是人形图标；
- *   小队、团队空间显示存的表情 / 文字，没有时小队是人群图标、空间是名称首字；系统是齿轮。图片加载失败也落到兜底。
+ *   小队、团队空间显示存的表情 / 文字。小队的成员拼图由团队侧提供，无成员时显示人群图标；空间兜底是名称首字，系统是齿轮。
  * - 头像不画描边、不垫底色（只有首字 / 图标兜底时有底色）：用户的图背景什么颜色都有，任何写死颜色的边或底
  *   换个底色（悬停行、选中行、弹层）就成了一圈框。要和别的东西分开时挖透明缝（`AvatarStack`）。
  * - 盒子和头像一样大：头像按 align-middle 排，不在文字基线下面多留几像素；包着头像的按钮用 inline-flex，
@@ -39,7 +39,7 @@ export function avatarImage(kind: AvatarKind, avatar: string | null | undefined,
   return uploadedImage(avatar) ?? (kind === 'employee' ? (presetOf(avatar) ?? fallbackPreset(name)).url : undefined);
 }
 
-/** 按像素画的头像面（选择器预览、看大图用）；页面上一律用 {@link Avatar} 的档位 */
+/** 按像素画的头像面，给预览、看大图和头像拼图用；页面上的单个头像用 {@link Avatar} 的档位 */
 export function AvatarFace({
   kind,
   name,
@@ -81,7 +81,7 @@ export function AvatarFace({
         )}
         style={{
           borderRadius: radius,
-          fontSize: Math.max(10, Math.round(px * (text ? 0.55 : 0.45))),
+          fontSize: Math.max(Math.min(10, Math.floor(px * 0.7)), Math.round(px * (text ? 0.55 : 0.45))),
         }}
       >
         {shown ? (

@@ -216,6 +216,35 @@ describe('TemplatesSettings', () => {
     expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
   });
 
+  it('shows the template employees on the cover and the assigned employees on the squad avatar', async () => {
+    const employees = [
+      { key: 'e1', name: 'Ada', avatar: 'preset:steins-gate/kurisu' },
+      { key: 'e2', name: 'Grace', avatar: 'preset:steins-gate/mayuri' },
+      { key: 'e3', name: 'Lin', avatar: 'preset:steins-gate/okabe' },
+      { key: 'e4', name: 'Kim' },
+    ];
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/templates') return templates;
+      if (path !== '/team/v1/templates/t1') return {};
+      return {
+        ...templates[0],
+        content: { employees, squads: [
+          { key: 'q1', name: 'Core', leader_key: 'e3', members: [{ employee_key: 'e2' }] },
+          { key: 'q2', name: 'Special', avatar: '⭐', leader_key: 'e1' },
+        ] },
+      };
+    });
+    renderPage();
+    const drawer = await open('Mine');
+    const section = await drawer.findByRole('region', { name: 'kinds.squad' });
+    const presets = (root: Element) => [...root.querySelectorAll('[data-avatar-preset]')]
+      .map((el) => el.getAttribute('data-avatar-preset'));
+    const cover = screen.getByRole('dialog', { name: 'Mine' }).querySelector('[data-avatar-collage]')!;
+    expect(presets(cover)).toEqual(['steins-gate/kurisu', 'steins-gate/mayuri', 'steins-gate/okabe']);
+    expect(presets(section.querySelector('[data-avatar-collage]')!)).toEqual(['steins-gate/okabe', 'steins-gate/mayuri']);
+    expect(section.querySelector('[data-avatar="squad"]')?.textContent).toBe('⭐');
+  });
+
   it('owner installs from the drawer; withdraw only on own templates', async () => {
     serveLibrary();
     renderPage();

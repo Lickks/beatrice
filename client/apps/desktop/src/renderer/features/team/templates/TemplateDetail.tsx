@@ -4,11 +4,12 @@
  * - `TemplateDetail`：取详情接口的快照，上面是身份卡（名称、描述、发布信息和各类数量），
  *   下面按数字员工 / 小队 / Skill / 项目 / 自动化 / 目标逐类列出模板里的每一项
  */
-import { LayoutTemplate } from 'lucide-react';
+import { LayoutTemplate, Users } from 'lucide-react';
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Avatar } from '@/components/avatar/Avatar';
+import { Avatar, AVATAR_SIZE_PX, type AvatarSize } from '@/components/avatar/Avatar';
+import { AvatarCollage, type CollageFace } from '@/components/avatar/AvatarCollage';
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_LABEL_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
@@ -101,11 +102,15 @@ function HeroCard({ icon, title, description, meta }: { icon: ReactNode; title: 
   );
 }
 
-/** 模板头部：头像叠图、名称、描述，一行灰字写发布人 / 来源 / 装过几次 / 各类数量 */
+function employeeFace({ key, name, avatar }: TemplateEmployee): CollageFace {
+  return { key, kind: 'employee', name, avatar };
+}
+
+/** 模板头部：员工头像拼图、名称、描述和发布信息 */
 function TemplateHero({ template, content }: { template: TeamTemplate; content?: TemplateContent }) {
   const { t } = useTranslation('teamTemplates');
   const countLine = useCountLine();
-  const faces = (content?.employees ?? []).slice(0, 3);
+  const faces = (content?.employees ?? []).slice(0, 3).map(employeeFace);
   const meta = [
     template.published_by_name && t('card.by', { name: template.published_by_name }),
     template.source_space_name && t('card.from', { name: template.source_space_name }),
@@ -113,21 +118,7 @@ function TemplateHero({ template, content }: { template: TeamTemplate; content?:
     countLine(template),
   ].filter(Boolean);
   const icon = faces.length ? (
-    <span className="relative size-12 shrink-0" aria-hidden>
-      {faces.map((e, i) => (
-        <span
-          key={e.key}
-          className={cn(
-            'absolute rounded-lg ring-2 ring-[var(--settings-profile-card-bg)]',
-            i === 0 && 'left-0 top-0',
-            i === 1 && 'right-0 top-[18%]',
-            i === 2 && 'bottom-0 left-[18%]',
-          )}
-        >
-          <Avatar kind="employee" name={e.name} avatar={e.avatar} size="sm" />
-        </span>
-      ))}
-    </span>
+    <AvatarCollage faces={faces} px={48} singleIcon={LayoutTemplate} />
   ) : (
     <TemplateIcon size={48} />
   );
@@ -245,10 +236,22 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
         {e.name}
       </span>
     ) : null;
+  const squadIcon = (q: TemplateSquad, size: AvatarSize) => {
+    if (!q.avatar) {
+      const keys = new Set([q.leader_key, ...(q.members ?? []).map((m) => m.employee_key)]);
+      const faces = [...keys]
+        .map((key) => key ? byKey.get(key) : undefined)
+        .filter((e) => e !== undefined)
+        .slice(0, 3)
+        .map(employeeFace);
+      if (faces.length) return <AvatarCollage faces={faces} px={AVATAR_SIZE_PX[size]} singleIcon={Users} />;
+    }
+    return <Avatar kind="squad" name={q.name} avatar={q.avatar} size={size} />;
+  };
   const squad = (q: TemplateSquad | undefined) =>
     q ? (
       <span className="inline-flex items-center gap-1">
-        <Avatar kind="squad" name={q.name} avatar={q.avatar} size="xs" />
+        {squadIcon(q, 'xs')}
         {q.name}
       </span>
     ) : null;
@@ -286,7 +289,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
         {(content.squads ?? []).map((q) => {
           const members = (q.members ?? []).map((m) => byKey.get(m.employee_key ?? '')).filter(Boolean) as TemplateEmployee[];
           return (
-            <Item key={q.key} lead={pick(q.key, q.name)} className={dim(q.key)} icon={<Avatar kind="squad" name={q.name} avatar={q.avatar} size="sm" />} title={q.name}>
+            <Item key={q.key} lead={pick(q.key, q.name)} className={dim(q.key)} icon={squadIcon(q, 'sm')} title={q.name}>
               <Desc text={q.description} />
               <Meta>
                 {q.leader_key && (

@@ -34,7 +34,8 @@ import {
 } from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
 import { teamQueryClient } from '../query/client';
-import { squadKeys, squadWithArchivedOptions } from '../query/pageQueries';
+import { squadAllListOptions } from '../query/queries';
+import { squadKeys } from '../query/pageQueries';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -79,7 +80,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   const navigate = useNavigate();
   const { myId, isAdmin, members } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
-  const query = useQuery(squadWithArchivedOptions(spaceId), teamQueryClient);
+  const query = useQuery(squadAllListOptions(spaceId), teamQueryClient);
   /** 取失败时 squads 保持 null（不冒充「还没有小队」），页面显示失败态和「重试」 */
   const squads: Squad[] | null = query.data ?? null;
   const loadError = squads === null && query.error ? { error: query.error } : null;

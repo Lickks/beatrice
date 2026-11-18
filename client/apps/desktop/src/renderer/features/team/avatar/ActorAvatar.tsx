@@ -9,9 +9,14 @@
  * {@link ActorAvatar} 照 Multica 点头像进详情（在按钮、菜单项里时让给
  * 外层控件），`hoverCard` 再加悬停资料卡。
  */
+import { Users } from 'lucide-react';
+
+import { Avatar, AVATAR_SIZE_PX, type AvatarKind, type AvatarSize } from '@/components/avatar/Avatar';
+import { AvatarCollage } from '@/components/avatar/AvatarCollage';
+
 import { useIssueCatalog } from '../issues/catalog';
 import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
-import { Avatar, type AvatarKind, type AvatarSize } from '@/components/avatar/Avatar';
+import type { SquadMember } from '../squads/squadData';
 
 export interface ActorFaceProps {
   /** `member` / `employee` / `squad` / `system`；空 = 系统 */
@@ -35,16 +40,36 @@ export function useActorFace(type: string | null | undefined, id: string | null 
   const catalog = useIssueCatalog();
   const kind = kindOf(type);
   if (kind === 'system') return { kind, name: name ?? '', avatar: avatar ?? '' };
+  const resolvedAvatar = catalog.actorAvatar(kind, id) ?? avatar ?? '';
   return {
     kind,
     name: catalog.actorName(kind, id) || name || '',
-    avatar: catalog.actorAvatar(kind, id) ?? avatar ?? '',
+    avatar: resolvedAvatar,
+    members: kind === 'squad' && !resolvedAvatar && id ? catalog.squadMemberPreview(id) : undefined,
   };
+}
+
+export function SquadMemberCollage({ members, px, className }: {
+  members: readonly Pick<SquadMember, 'member_type' | 'member_id' | 'name'>[];
+  px: number;
+  className?: string;
+}) {
+  const catalog = useIssueCatalog();
+  const faces = members.map(({ member_type: kind, member_id: id, name }) => ({
+    key: `${kind}:${id}`,
+    kind,
+    name: catalog.actorName(kind, id) || name,
+    avatar: catalog.actorAvatar(kind, id),
+  }));
+  return <AvatarCollage faces={faces} px={px} singleIcon={Users} className={className} />;
 }
 
 /** 只画头像，不带链接、不带资料卡（菜单选项、输入框里的员工 pill、外层自己包了链接的地方） */
 export function ActorFace({ type, id, name, avatar, size = 'xs', className }: ActorFaceProps) {
   const face = useActorFace(type, id, name, avatar);
+  if (face.members?.length) {
+    return <SquadMemberCollage members={face.members} px={AVATAR_SIZE_PX[size]} className={className} />;
+  }
   return <Avatar kind={face.kind} name={face.name} avatar={face.avatar} size={size} className={className} />;
 }
 

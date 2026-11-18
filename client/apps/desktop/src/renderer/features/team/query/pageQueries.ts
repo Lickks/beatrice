@@ -342,8 +342,6 @@ export const autopilotDeliveryOptions = (spaceId: string, id: string, runId: str
 
 export const squadKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'squads'] as const,
-  /** 含归档的整张小队表（外壳共用的 `workspaceKeys.squads` 同前缀，只有未归档的） */
-  list: (spaceId: string) => ['workspaces', spaceId, 'squads', 'list', 'with-archived'] as const,
   detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'detail', id] as const,
   members: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'members', id] as const,
   /** 成员此刻忙不忙：跟着 run / employee 事件变 */
@@ -353,12 +351,6 @@ export const squadKeys = {
   work: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'work', id] as const,
   workAll: (spaceId: string) => ['workspaces', spaceId, 'squads', 'work'] as const,
 };
-export const squadWithArchivedOptions = (spaceId: string) =>
-  queryOptions({
-    queryKey: squadKeys.list(spaceId),
-    queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads?include_archived=true`)),
-    enabled: !!spaceId,
-  });
 export const squadDetailOptions = (spaceId: string, id: string) =>
   queryOptions({
     queryKey: squadKeys.detail(spaceId, id),

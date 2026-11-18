@@ -27,7 +27,9 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 
 import { toast } from '@/lib/toast';
 import { TeamApiError } from '../api';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
+import { employeeDictionaryOptions, squadAllListOptions } from '../query/queries';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
@@ -93,6 +95,43 @@ afterEach(() => {
 });
 
 describe('SquadsPage', () => {
+  it('uses current member avatars for the squad and shows fewer faces in an inline avatar', async () => {
+    const preview = [sm('employee', 'e-lead', 'Lead', 'leader'), sm('member', 'u-alice', 'Alice'), sm('employee', 'e-w', 'Worker')];
+    const row = { ...squad('q1', 'Core', 'u-bob', { member_count: 3 }), member_preview: preview };
+    const leader = { ...emp('e-lead', 'Lead', 'u-bob'), avatar: 'preset:steins-gate/kurisu' };
+    const worker = { ...emp('e-w', 'Worker', 'u-bob'), avatar: 'preset:steins-gate/mayuri' };
+    const employeesPath = '/team/v1/spaces/s1/employees?include_archived=true&include_deleted=true';
+    const squadsPath = '/team/v1/spaces/s1/squads?include_archived=true';
+    const responses = {
+      '/team/v1/spaces/s1/squads': [row],
+      [squadsPath]: [row],
+      '/team/v1/spaces/s1/employees?include_archived=true': [leader, worker],
+      [employeesPath]: [leader, worker],
+    };
+    serve('owner', responses);
+    const { container } = render(
+      <MemoryRouter><SpaceCatalogProvider>
+        <SquadsPage />
+        <span data-testid="inline-squad"><ActorFace type="squad" id="q1" /></span>
+      </SpaceCatalogProvider></MemoryRouter>,
+    );
+    const collage = () => container.querySelector('td [data-avatar-collage]');
+    const inline = screen.getByTestId('inline-squad');
+    await waitFor(() => expect(collage()?.querySelector('[data-avatar-preset="steins-gate/kurisu"]')).toBeTruthy());
+    expect([...collage()!.querySelectorAll('[data-avatar]')].map((item) => item.getAttribute('data-avatar')))
+      .toEqual(['employee', 'member', 'employee']);
+    expect(inline.querySelectorAll('[data-avatar]')).toHaveLength(2);
+
+    responses[employeesPath] = [{ ...leader, avatar: '' }, worker];
+    await act(() => teamQueryClient.invalidateQueries({ queryKey: employeeDictionaryOptions('s1').queryKey }));
+    await waitFor(() => expect(collage()?.querySelector('[data-avatar-preset="steins-gate/kurisu"]')).toBeNull());
+
+    responses[squadsPath] = [{ ...row, member_count: 1, member_preview: [preview[0]] }];
+    await act(() => teamQueryClient.invalidateQueries({ queryKey: squadAllListOptions('s1').queryKey }));
+    await waitFor(() => expect(collage()?.querySelectorAll('[data-avatar]')).toHaveLength(1));
+    expect(collage()?.querySelector('svg.lucide-users')).toBeTruthy();
+  });
+
   it('lists squads, filters mine / archived, and lets the creator archive or delete after confirming', async () => {
     serve('member', {
       '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice'),
@@ -218,29 +257,40 @@ describe('SquadsPage', () => {
 });
 
 describe('CreateSquadDialog', () => {
-  it('picks a leader and extra members in the dialog, then adds the members after creating', async () => {
+  it('previews the leader and extra members, then adds the members after creating', async ({ onTestFinished }) => {
+    // Radix 会隐藏离开视口的选择器。jsdom 没有布局，给触发器和视口可见的尺寸。
+    const geometry = [
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(16, 16, 200, 32)),
+      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024),
+      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(768),
+    ];
+    onTestFinished(() => geometry.forEach((mock) => mock.mockRestore()));
     api.post.mockImplementation(async (path: string) => (path.endsWith('/squads') ? squad('q9', 'Core', 'u-bob') : {}));
     const onCreated = vi.fn();
     render(<IssueCatalogProvider spaceId="s1"><CreateSquadDialog open onOpenChange={() => {}} spaceId="s1" myId="u-bob" onCreated={onCreated}
       members={[member('alice', 'owner') as SpaceMember]}
       leaders={[emp('e1', 'Mine', 'u-bob'), emp('e2', 'Shared', 'u-alice')]} /></IssueCatalogProvider>);
+    const avatar = screen.getByRole('button', { name: 'create.avatar' });
+    expect(avatar.querySelector('[data-avatar="squad"]')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'create.submit' })).toHaveProperty('disabled', true);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: ' Core ' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'create.leader' }));
     const leaders = await screen.findByRole('listbox', { name: 'create.leader' });
-    expect(within(leaders).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mine', 'Shared']);
+    expect((await within(leaders).findAllByRole('option')).map((o) => o.textContent)).toEqual(['Mine', 'Shared']);
     expect(within(leaders).getByText('create.myEmployees')).toBeTruthy();
     fireEvent.click(within(leaders).getByRole('option', { name: 'Shared' }));
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'create.leader' })).toBeNull());
+    expect(avatar.querySelectorAll('[data-avatar-collage] [data-avatar]')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'create.members' }));
     const extra = await screen.findByRole('listbox', { name: 'create.members' });
     // 队长不在成员候选里
-    expect(within(extra).getAllByRole('option').map((o) => o.querySelector('.truncate')?.textContent)).toEqual(['ALICE', 'Mine']);
+    expect((await within(extra).findAllByRole('option')).map((o) => o.querySelector('.truncate')?.textContent)).toEqual(['ALICE', 'Mine']);
     fireEvent.click(within(extra).getByRole('option', { name: 'ALICE' }));
     fireEvent.click(within(extra).getByRole('option', { name: 'Mine' }));
     fireEvent.keyDown(extra, { key: 'Escape' });
+    expect(avatar.querySelectorAll('[data-avatar-collage] [data-avatar]')).toHaveLength(3);
 
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
@@ -272,6 +322,25 @@ describe('SquadDetailPage', () => {
       <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SpaceCatalogProvider><SquadDetailPage /></SpaceCatalogProvider>} /></Routes>
     </MemoryRouter>,
   );
+
+  it('keeps a custom avatar and restores the member collage after reset', async () => {
+    const extra = { can_manage: true, member_preview: [sm('employee', 'e-lead', 'Lead', 'leader')] };
+    const path = '/team/v1/squads/q1';
+    const data = routes({ [path]: squad('q1', 'Core', 'u-bob', { ...extra, avatar: '🚀' }) });
+    serve('owner', data);
+    api.patch.mockImplementation(async () => {
+      Object.assign(data, { [path]: squad('q1', 'Core', 'u-bob', extra) });
+      return {};
+    });
+    renderIt();
+    const avatar = await screen.findByRole('button', { name: 'detail.changeAvatar' });
+    expect(avatar.textContent).toContain('🚀');
+    expect(avatar.querySelector('[data-avatar-collage]')).toBeNull();
+    fireEvent.click(avatar);
+    fireEvent.click(await screen.findByRole('button', { name: 'avatar.reset' }));
+    expect(api.patch).toHaveBeenCalledWith(path, { avatar: '' });
+    await waitFor(() => expect(avatar.querySelector('[data-avatar-collage] [data-avatar="employee"]')).toBeTruthy());
+  });
 
   it('详情页：404 显示「未找到」页并能回列表；其他失败显示原因和重试', async () => {
     const at = () => render(
@@ -475,7 +544,7 @@ describe('SquadDetailPage', () => {
   it('removes a member from the row menu at once, with a toast and no dialog', async () => {
     serve('member', routes());
     api.del.mockResolvedValue({});
-    toast.success.mockClear();
+    vi.mocked(toast.success).mockClear();
     renderIt();
     const worker = await screen.findByRole('listitem', { name: 'Worker' });
     openMenu('members.menu', within(worker));
