@@ -15866,7 +15866,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .where(eq(sessions.id, sessionId)).limit(1);
     assertCurrent();
     if (!row || row.status !== 'active') throwIpcError('NOT_FOUND', 'Active task not found');
-    if (!row.workingDir || !row.sdkSessionId || row.sdkSessionId.startsWith('<') || row.agentDeviceId)
+    if (!row.workingDir || !row.sdkSessionId || row.sdkSessionId.startsWith('<'))
       throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const agentKind = dbToMakerAgentKind(row.agentKind);
     if (agentKind !== 'claude-code' && agentKind !== 'codex')
@@ -15888,7 +15888,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     assertCurrent();
     await ensureRemoteReadyForSessionStart({ createOpts });
     assertCurrent();
-    const { session } = await bootstrapSession(createOpts, assertCurrent);
+    const { session } = await bootstrapSession(createOpts, async () => assertCurrent());
     let committed = false;
     try {
       assertCurrent();
