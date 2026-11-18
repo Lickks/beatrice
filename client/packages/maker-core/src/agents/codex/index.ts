@@ -5745,6 +5745,10 @@ export class CodexAgent extends BaseAgent {
     // 看到不像 UUID 就走新 thread/start, 不让 ghost id 阻塞用户。
     const isLikelyValidThreadId = (id: string | undefined): id is string =>
       typeof id === 'string' && id.length > 0 && !id.startsWith('<') && /^[0-9a-fA-F-]+$/.test(id);
+    if (opts.requireNativeResume && !isLikelyValidThreadId(opts.resumeSessionId ?? '')) {
+      releaseHostBindingLeaseIfNeeded();
+      throw new Error('Task has no native history to restore');
+    }
     if (opts.resumeSessionId && !isLikelyValidThreadId(opts.resumeSessionId)) {
       log.warn('resumeSessionId looks invalid, falling back to thread/start', {
         resumeSessionId: opts.resumeSessionId,
@@ -6041,7 +6045,7 @@ export class CodexAgent extends BaseAgent {
         });
       } catch (e) {
         let freshThreadStarted = false;
-        if (isExactNoRolloutThreadResumeError(e, effectiveResumeSessionId)) {
+        if (!opts.requireNativeResume && isExactNoRolloutThreadResumeError(e, effectiveResumeSessionId)) {
           // Codex gives an exact, provider-owned proof that this thread has
           // never crossed a turn boundary. Only this error may switch the
           // continuation from resume to a fresh thread/start.

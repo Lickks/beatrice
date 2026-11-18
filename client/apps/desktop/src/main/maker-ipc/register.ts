@@ -894,6 +894,7 @@ import {
   getClaudeSessionBackgroundActivity,
   listActiveClaudeBackgroundActivitySessions,
   noteClaudeSessionTurnState,
+  noteSessionBackgroundCommands,
   setClaudeBackgroundActivityBroadcaster,
 } from '../maker-host/claude-session-background-activity.js';
 import { readClaudeSessionRoute } from '../maker-host/claude-session-route-registry.js';
@@ -3005,6 +3006,16 @@ const productTurnWallClockTracker = new ProductTurnWallClockTracker();
 const productTurnUsageTargetTracker = new ProductTurnUsageTargetTracker();
 const claudeOutputLagTimingGuard = new ClaudeOutputLagTimingGuard();
 
+let historyRuntime: (<T>(
+  sessionId: string,
+  action: () => Promise<T>,
+  keepClaudeRewind: boolean,
+) => Promise<T>) | undefined;
+
+export function withRewindHistoryRuntime<T>(sessionId: string, action: () => Promise<T>, keepClaudeRewind = false): Promise<T> {
+  return historyRuntime ? historyRuntime(sessionId, action, keepClaudeRewind) : action();
+}
+
 /**
  * Own the session input boundary while rewind stops an active turn and changes
  * history. Queued messages survive the operation but stay paused afterwards.
@@ -4313,14 +4324,21 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       ) {
         pendingCodexAccountUsageSnapshot = event.data;
       }
+      if (event.type === 'agent_task_update') {
+        noteSessionBackgroundCommands(session.id, session.listBackgroundTasks().some(task =>
+          task.taskType === 'local_bash' || task.taskType === 'detached_command'));
+      }
       if (event.type === 'status') {
         const data = event.data as {
           isRunning?: boolean;
+          providerInitiatedTurn?: boolean;
           status?: string;
           contextTokens?: number;
           contextWindow?: number;
         };
         if (data.isRunning === true) {
+          if (event.source === 'claude-code' && data.providerInitiatedTurn === true)
+            agentInputCoordinatorHolder?.noteProviderInitiatedTurn(session.id, session.getTurnGeneration());
           // replacement 已进入 vendor 后，running 是新 attempt 的权威起点。不要依赖
           // sendToAgent 返回后的 onDispatched 回调：provider 可同步发事件并先清 activeTurn。
           autoResumeBookkeeping.discardReplacementProvenByProviderEvent(session.id);
@@ -13437,12 +13455,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // live maker Session → remoteCcQueryFactory(AWB) → cc-mgr。
     sendToAgent: async (sessionId, message, createOpts, sendOpts) => {
       try {
-        const result = await sendToAgentAccepted(
-          sessionId,
-          message,
-          createOpts,
-          sendOpts,
-        );
+        const result = await withSendToSessionLock(sessionId, async () => {
+          const owner = getActiveAppSession().generation;
+          let options = createOpts;
+          if (isAwbBackedSession(createOpts.workingDir, createOpts.remoteHostId) &&
+              sendOpts.persistUserMessage?.origin?.kind !== 'scheduler' &&
+              !agentSwitchPending.get(sessionId)) {
+            const [row] = await getDbClient().drizzle.select({
+              agentKind: sessions.agentKind,
+              model: sessions.model,
+              providerId: sessions.providerId,
+              effort: sessions.effort,
+              fastMode: sessions.fastMode,
+            }).from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+            if (owner !== getActiveAppSession().generation)
+              throwIpcError('PRECONDITION_FAILED', 'Account changed before queue dispatch');
+            if (row?.model && dbToMakerAgentKind(row.agentKind) === createOpts.agentKind) {
+              options = { ...createOpts, model: row.model, providerId: row.providerId,
+                effort: row.effort ?? undefined, fastMode: row.fastMode === true };
+            }
+          }
+          return sendToAgentAccepted(sessionId, message, options, sendOpts);
+        });
         await orcaInterAgentDispatcher.settleQueuedOrcaInterAgentAcceptedCallback(
           sessionId,
           sendOpts,
@@ -15831,6 +15865,56 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return written;
   });
 
+  historyRuntime = (sessionId, action, keepClaudeRewind) => withSendToSessionLock(sessionId, async () => {
+    const generation = getActiveAppSession().generation;
+    const assertCurrent = () => {
+      if (getActiveAppSession().generation !== generation)
+        throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
+    };
+    if (maker.getSession(sessionId)) return action();
+    const [row] = await getDbClient().drizzle.select().from(sessions)
+      .where(eq(sessions.id, sessionId)).limit(1);
+    assertCurrent();
+    if (!row || row.status !== 'active') throwIpcError('NOT_FOUND', 'Active task not found');
+    if (!row.workingDir || !row.sdkSessionId || row.sdkSessionId.startsWith('<') || row.agentDeviceId)
+      throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
+    const agentKind = dbToMakerAgentKind(row.agentKind);
+    if (agentKind !== 'claude-code' && agentKind !== 'codex')
+      throwIpcError('PRECONDITION_FAILED', 'History action is unavailable for this engine');
+    const createOpts = buildCreateOptsWithStderr({
+      id: sessionId, agentKind, workingDir: row.workingDir,
+      model: row.model ?? undefined, providerId: row.providerId,
+      permissionMode: permissionModeOrAsk(row.permissionMode), planMode: row.planModeEnabled === true,
+      effort: row.effort as CreateOpts['effort'], fastMode: row.fastMode === true,
+      title: row.title ?? undefined, remoteHostId: row.remoteHostId ?? undefined,
+      resumeSessionId: row.sdkSessionId, requireNativeResume: true,
+      orcaRole: row.orcaRole as CreateOpts['orcaRole'],
+    });
+    if (!await checkWorkDirExists(sessionId, createOpts.workingDir, createOpts.agentKind, createOpts.remoteHostId))
+      throwIpcError('NOT_FOUND', 'Task working directory is unavailable');
+    await synthesizeOrcaVendorOptionsFromDb(sessionId, createOpts);
+    const extraDirs = await readSessionExtraDirsFromDb(sessionId);
+    if (extraDirs.length > 0) createOpts.extraDirs = extraDirs;
+    assertCurrent();
+    await ensureRemoteReadyForSessionStart({ createOpts });
+    assertCurrent();
+    const { session } = await bootstrapSession(createOpts, assertCurrent);
+    let committed = false;
+    try {
+      assertCurrent();
+      await markOrcaRoleIfNeeded(session.id, createOpts.orcaRole);
+      assertCurrent();
+      const result = await action();
+      committed = true;
+      return result;
+    } finally {
+      if (!(committed && keepClaudeRewind && agentKind === 'claude-code') &&
+          maker.getSession(sessionId) === session && !session.isTurnRunning()) {
+        await withRehydrateCloseSuppressed(sessionId, () => maker.closeSession(sessionId));
+      }
+    }
+  });
+
   ipcMain.handle(
     MAKER_INVOKE.COMPACT_SESSION,
     async (event, sessionId: unknown, instructions: unknown) => {
@@ -15847,9 +15931,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('INVALID_PARAMS', 'instructions must be a string when provided');
       }
       // Codex uses the live native thread. Claude's /compact uses INPUT_COMPACT.
+      return withRewindHistoryRuntime(sessionId, async () => {
       const sess = maker.getSession(sessionId);
       if (!sess) {
-        throwIpcError('NOT_FOUND', 'Resume the task before compacting its context');
+        throwIpcError('NOT_FOUND', 'Task runtime is unavailable for context compaction');
       }
       if (!sess.capabilities.manualCompact?.supported) {
         // 调用方应先按 capabilities 隐藏入口,这里兜底 no-op。
@@ -15860,6 +15945,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return null;
       }
       return sess.compactSession(instructions);
+      });
     },
   );
 

@@ -1213,6 +1213,8 @@ export class TurnDispatchRejectedError extends Error {
 }
 
 export interface StartSessionOptions {
+  /** History actions require the persisted native conversation and never start a fresh one. */
+  requireNativeResume?: boolean;
   /**
    * Business 层 session id (host 调用 maker.createSession 时传的 opts.id, 由
    * maker.ts 透传到这里)。agent 把它放到 McpProviderContext.sessionId, 让 MCP

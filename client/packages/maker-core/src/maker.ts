@@ -75,7 +75,11 @@ export interface SessionLifecycleHooks {
   /** Agent 和 Session 均创建成功后、对外发布前调用。失败只记日志，不阻断创建。 */
   onStartSucceeded?: (sessionId: string, options: CreateSessionOptions) => void | Promise<void>;
   /** session 关闭时 (Maker.closeSession 主动 / 内部异常 / handle 自然结束)。 */
-  onClose?: (sessionId: string) => void | Promise<void>;
+  preserveResourcesOnClose?: (sessionId: string) => boolean;
+  onClose?: (sessionId: string, close: {
+    session: Session;
+    preserveResources: boolean;
+  }) => void | Promise<void>;
   /**
    * Codex-only: resume 前读取该业务 session 对应 thread history 是否已可靠包含
    * 产品 prompt。读取失败由 Maker 视为 unknown,让 Codex fail toward restore。
@@ -258,6 +262,7 @@ export class Maker {
   private readonly invalidSdkSessionIds = new Map<string, Set<string>>();
   /** Explicit close cause keyed by the exact Session instance that will emit closed. */
   private readonly closeReasons = new WeakMap<Session, MakerSessionCloseReason>();
+  private readonly transientCloses = new WeakSet<Session>();
   /** Maker Memory 顶层单例 (可选). undefined 时 maker memory 功能整体禁用. */
   public readonly makerMemory: MakerMemoryManager | undefined;
 
@@ -454,7 +459,7 @@ export class Maker {
         // 的 fresh-session self-reference 恢复),需要同一把 CAS 才能把它清掉,否则下一次
         // send 会 resume 同一个不存在的会话反复失败。
         onInvalidResumeSession:
-          opts.agentKind === 'claude-code'
+          opts.agentKind === 'claude-code' && !opts.requireNativeResume
             ? (expectedSdkSessionId) =>
                 this.invalidateAndClearSdkSessionId(id, expectedSdkSessionId)
             : undefined,
@@ -608,7 +613,7 @@ export class Maker {
       if (status === 'closed') {
         codexThreadClaim?.release();
         // 不再持久化运行态: 'closed' 是 SDK 子进程的瞬态, 重启即灭, 无意义存盘。
-        this.activeSessions.delete(meta.id);
+        if (this.activeSessions.get(meta.id) === session) this.activeSessions.delete(meta.id);
         this.emit({
           type: 'session:closed',
           sessionId: meta.id,
@@ -621,7 +626,10 @@ export class Maker {
         // 自己的 invariant 先一致。
         if (this.lifecycleHooks.onClose) {
           void Promise.resolve()
-            .then(() => this.lifecycleHooks.onClose!(meta.id))
+            .then(() => this.lifecycleHooks.onClose!(meta.id, {
+              session,
+              preserveResources: this.transientCloses.has(session),
+            }))
             .catch((err) => {
               this.logger.warn('lifecycleHooks.onClose threw', { sessionId: meta.id, error: String(err) });
             });
@@ -749,7 +757,10 @@ export class Maker {
     if (sess) {
       // First closer owns the cause. A later concurrent close must not relabel
       // a user-requested close as an internal replacement (or vice versa).
-      if (!this.closeReasons.has(sess)) this.closeReasons.set(sess, reason);
+      if (!this.closeReasons.has(sess)) {
+        this.closeReasons.set(sess, reason);
+        if (this.lifecycleHooks.preserveResourcesOnClose?.(id)) this.transientCloses.add(sess);
+      }
       await sess.close();
       // status listener 会自动清理 activeSessions 并 emit
     }

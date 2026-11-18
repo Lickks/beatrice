@@ -1935,7 +1935,10 @@ export class Session {
 
   private isNewTurnProgressEvent(event: AgentEvent): boolean {
     if (event.turnScope === 'background') return false;
+    const providerStart = event.source === 'claude-code' && event.type === 'status' &&
+      (event.data as { providerInitiatedTurn?: unknown } | null)?.providerInitiatedTurn === true;
     return (
+      providerStart ||
       event.type === 'text' ||
       event.type === 'thinking' ||
       event.type === 'image' ||

@@ -605,6 +605,7 @@ type AgentInputSendFailure = Extract<
 interface SessionInputState {
   /** Runtime courtesy clock; never persisted or used for list ordering. */
   lastUserActionAt: number | null;
+  providerContinuation?: { turn: ActiveTurn; runtime: object; generation: number };
   pendingQueue: AgentInputQueuedMessage[];
   pendingCompacts: PendingCompactRequest[];
   steeringQueueClientIds: string[];
@@ -3310,6 +3311,18 @@ export class AgentInputCoordinator {
     return isMatchingFencedStaleTerminal(this.getState(sessionId).fencedStaleTerminal, meta);
   }
 
+  noteProviderInitiatedTurn(sessionId: string, generation: number): void {
+    const state = this.getState(sessionId);
+    const saved = state.providerContinuation;
+    state.providerContinuation = undefined;
+    if (!saved || saved.generation !== generation ||
+        saved.runtime !== this.deps.getTurnSessionIdentity?.(sessionId) ||
+        saved.turn.generation !== state.generation || saved.turn.clearBoundaryMs !== state.clearBoundaryMs ||
+        state.activeTurn || state.recovery || state.error || state.queuePaused ||
+        state.queueAbortPending || state.pendingQueue.length > 0) return;
+    state.activeTurn = saved.turn;
+  }
+
   onTurnEvent(
     sessionId: string,
     type: 'done' | 'error',
@@ -3346,6 +3359,7 @@ export class AgentInputCoordinator {
     state.queueAbortPending = false;
     state.abortBoundaryToken = null;
     if (type === 'error') {
+      state.providerContinuation = undefined;
       state.errorPersistBinding = undefined;
       if (
         active &&
@@ -3529,6 +3543,11 @@ export class AgentInputCoordinator {
     }
     state.error = null;
     state.recovery = null;
+    state.providerContinuation = active?.persisted && active.item?.createOpts.agentKind === 'claude-code' &&
+      !active.controlKind && !isSchedulerOriginItem(active.item) && runtime &&
+      typeof meta?.sessionTurnGeneration === 'number'
+      ? { turn: active, runtime, generation: meta.sessionTurnGeneration }
+      : undefined;
     this.emit(sessionId);
     this.scheduleDrain(sessionId, 'turn-done');
   }
@@ -3556,6 +3575,7 @@ export class AgentInputCoordinator {
     },
   ): void {
     const state = this.getState(sessionId);
+    state.providerContinuation = undefined;
     if (!opts?.preserveAutoResumeIntent) {
       this.supersedePendingAutoResumeRecoveries(sessionId);
     }
@@ -5318,7 +5338,9 @@ export class AgentInputCoordinator {
   private noteUserAction(sessionId: string): void {
     // Use host time, not a remote sender's clock. State clear/owner teardown also
     // clears this clock; an app restart has no running turn to yield to.
-    this.getState(sessionId).lastUserActionAt = Date.now();
+    const state = this.getState(sessionId);
+    state.lastUserActionAt = Date.now();
+    state.providerContinuation = undefined;
     this.deps.onUserAction?.(sessionId);
   }
 

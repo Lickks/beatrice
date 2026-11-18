@@ -45,6 +45,7 @@ interface SessionActivityState {
   /** 最近一次 turn 结束时刻;0 = 本次 app 生命周期内还没跑完过 turn。 */
   lastTurnEndAt: number;
   turnRunning: boolean;
+  commandRunning: boolean;
   active: boolean;
   offTimer: NodeJS.Timeout | null;
 }
@@ -65,7 +66,7 @@ export function setClaudeBackgroundActivityBroadcaster(
 function ensureState(sessionId: string): SessionActivityState {
   let st = states.get(sessionId);
   if (!st) {
-    st = { lastActivityAt: 0, lastTurnEndAt: 0, turnRunning: false, active: false, offTimer: null };
+    st = { lastActivityAt: 0, lastTurnEndAt: 0, turnRunning: false, commandRunning: false, active: false, offTimer: null };
     states.set(sessionId, st);
   }
   return st;
@@ -74,9 +75,11 @@ function ensureState(sessionId: string): SessionActivityState {
 function shouldBeActive(st: SessionActivityState, now: number): boolean {
   return (
     !st.turnRunning &&
-    st.lastTurnEndAt > 0 &&
-    st.lastActivityAt > st.lastTurnEndAt + TURN_END_GRACE_MS &&
-    now - st.lastActivityAt <= ACTIVITY_WINDOW_MS
+    (st.commandRunning || (
+      st.lastTurnEndAt > 0 &&
+      st.lastActivityAt > st.lastTurnEndAt + TURN_END_GRACE_MS &&
+      now - st.lastActivityAt <= ACTIVITY_WINDOW_MS
+    ))
   );
 }
 
@@ -99,7 +102,7 @@ function setActive(sessionId: string, st: SessionActivityState, next: boolean): 
 
 /** active 期间挂静默倒计时;到点重评,仍活跃则按新活动时刻续档。 */
 function armOffTimer(sessionId: string, st: SessionActivityState): void {
-  if (st.offTimer) return;
+  if (st.offTimer || st.commandRunning) return;
   const delay = Math.max(50, st.lastActivityAt + ACTIVITY_WINDOW_MS - Date.now() + 50);
   st.offTimer = setTimeout(() => {
     st.offTimer = null;
@@ -158,8 +161,15 @@ export function noteClaudeSessionTurnState(sessionId: string, running: boolean):
     st.lastTurnEndAt = Date.now();
     // turn 刚结束:此刻的 lastActivityAt 必然 ≤ lastTurnEndAt,不会立即误亮;
     // 之后若仍有请求进来(后台子 agent),record 路径会重新评估点亮。
-    setActive(sessionId, st, false);
+    evaluate(sessionId, st);
   }
+}
+
+export function noteSessionBackgroundCommands(sessionId: string, running: boolean): void {
+  const st = ensureState(sessionId);
+  if (st.commandRunning === running) return;
+  st.commandRunning = running;
+  evaluate(sessionId, st);
 }
 
 /** 会话进程被关闭 / 会话被删除时清账(广播熄灭)。 */

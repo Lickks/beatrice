@@ -30,7 +30,7 @@ import { isIpcError, type IpcErrorCode } from '../../shared/ipc-errors.js';
 import { requireString, throwIpcError } from '../utils/ipcValidate.js';
 
 import { MAKER_INVOKE } from './channels.js';
-import { withSessionInputStoppedForRewind } from './register.js';
+import { withRewindHistoryRuntime, withSessionInputStoppedForRewind } from './register.js';
 import { agentHandoffPending } from './agentHandoffPendingSingleton.js';
 
 const log = createLogger('maker-ipc/rewind');
@@ -86,7 +86,7 @@ export function registerMakerRewindIpc(): void {
       const sid = requireString(sessionId, 'sessionId');
       const cid = requireString(clientId, 'clientId');
       try {
-        return await previewRewindAtMessage(sid, cid);
+        return await withRewindHistoryRuntime(sid, () => previewRewindAtMessage(sid, cid));
       } catch (err) {
         log.warn('rewind:preview failed', { sid, cid, error: String(err) });
         wrapErr(err);
@@ -138,10 +138,9 @@ export function registerMakerRewindIpc(): void {
         );
         // Normal Rewind owns stop -> authoritative idle -> commit as one main
         // transaction. Edit-last-message keeps its existing direct orchestration.
-        const result = stopIfRunning
-          ? await withSessionInputStoppedForRewind(sid, () =>
-              commitAfterStopping(sid, cid, commitOpts))
-          : await commitAfterPersistBarrier(sid, cid, commitOpts);
+        const result = await withRewindHistoryRuntime(sid, () => stopIfRunning
+          ? withSessionInputStoppedForRewind(sid, () => commitAfterStopping(sid, cid, commitOpts))
+          : commitAfterPersistBarrier(sid, cid, commitOpts), true);
         visibleSubagentIdentitiesAfterCommit =
           await listVisibleSubagentObservationIdentities(sid);
         // The fence may advance generations only after the post-commit

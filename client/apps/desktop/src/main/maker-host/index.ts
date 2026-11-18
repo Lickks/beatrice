@@ -1949,11 +1949,15 @@ export function getMaker(): Maker {
         onCodexProductPromptDelivery: async ({ sessionId, historyHasProductPrompt }) => {
           await writeCodexHistoryHasProductPrompt(sessionId, historyHasProductPrompt);
         },
-        onClose: async (sessionId) => {
+        preserveResourcesOnClose: (sessionId) => rehydrateCloseSuppression.isSuppressed(sessionId),
+        onClose: async (sessionId, close) => {
+          const current = _maker?.getSession(sessionId);
+          if (current && current !== close.session) return;
           // rehydrate close suppression 只跳过 worktree / temp file 这类重副作用;
           // registry 必须先清,后续 resume 会在首个 /responses 前重新登记,避免旧 thread prompt 驻留。
           unregisterCodexProxyPrompt(sessionId);
           void cleanupComputerDriverSession(sessionId);
+          if (close.preserveResources) return;
           await rehydrateCloseSuppression.runOnCloseSideEffects(sessionId, async () => {
             await cleanupSessionTempAttachments(sessionId);
             // ephemeral worktree: clean → 池化复用, dirty → 保留不删(scheduler 生命周期)。

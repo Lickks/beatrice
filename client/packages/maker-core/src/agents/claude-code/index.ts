@@ -4888,6 +4888,12 @@ export class ClaudeCodeAgent extends BaseAgent {
               });
               beginNewTurn();
               turnInFlight = true;
+              if (rawType === 'assistant' && (rawMsg as { error?: unknown }).error) {
+                forwardEventSink.push({
+                  type: 'status', source: 'claude-code',
+                  data: { status: 'Thinking', isRunning: true, providerInitiatedTurn: true },
+                });
+              }
             }
             noteUpstreamResponseActivity(typeof rawType === 'string' ? rawType : 'unknown');
             const shouldCorrelateResumeFailure =
