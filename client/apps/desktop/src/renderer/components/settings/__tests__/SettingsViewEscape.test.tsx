@@ -3,11 +3,14 @@
  * 再按一次才退出设置。各分区内容与本测试无关，统一替换为空壳。
  * @vitest-environment jsdom
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { HashRouter, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DiffPanelShell } from '@/components/diff-panel/DiffPanelShell';
+import { TeamApiError } from '@/features/team/api';
+import { teamQueryClient } from '@/features/team/query/client';
+import { spaceListOptions } from '@/features/team/query/queries';
 import { SettingsView } from '../SettingsView';
 
 vi.mock('react-i18next', () => ({
@@ -65,10 +68,16 @@ vi.mock('../contacts/ContactsSection', () => ({ ContactsSection: Stub }));
 vi.mock('../ComputerUseSection', () => ({ ComputerUseSection: Stub }));
 vi.mock('../CindyMakeSection', () => ({ CindyMakeSection: Stub }));
 vi.mock('../SettingsCatalogPanel', () => ({ SettingsCatalogPanel: Stub }));
+vi.mock('@/features/team/pages/settings/MembersSettings', () => ({ MembersSettings: Stub }));
 vi.mock('@/features/billing/BillingPage', () => ({ BillingSettingsSection: Stub }));
 vi.mock('@/features/bots/BotsGlobalSettingsSection', () => ({ BotsGlobalSettingsSection: Stub }));
 vi.mock('../usage/UsageHistorySection', () => ({ UsageHistorySection: Stub }));
-vi.mock('../SettingsSidebarNav', () => ({ SettingsSidebarNav: Stub }));
+vi.mock('../SettingsSidebarNav', () => ({
+  SettingsSidebarNav: Stub,
+  NAV_ITEM_CLASS: '',
+  NAV_ITEM_ACTIVE_CLASS: '',
+  NAV_ITEM_IDLE_CLASS: '',
+}));
 vi.mock('../ImBotSection', () => ({
   ImBotSection: Stub,
   isImBotSettingsGroup: (value: unknown) => value === 'cindy' || value === 'personal',
@@ -124,6 +133,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  teamQueryClient.clear();
 });
 
 describe('SettingsView Escape', () => {
@@ -148,4 +158,45 @@ describe('SettingsView Escape', () => {
     pressEscape();
     expect(location()).toBe('/');
   });
+});
+
+it('clears the team parameters on cold opening settings for a deleted workspace', async () => {
+  const request = vi.fn((_method: string, path: string) => {
+    if (path === '/team/v1/spaces/tsp_deleted') {
+      return Promise.reject(new TeamApiError('Team space not found', 'team_space_not_found', 404));
+    }
+    return Promise.resolve([]);
+  });
+  vi.stubGlobal('electronAPI', { platform: 'darwin', appVersion: '1.0.0', team: { request } });
+  teamQueryClient.clear();
+  const originalHash = window.location.hash;
+  window.location.hash = '/settings?space=tsp_deleted&team=members';
+  const view = render(
+    <HashRouter>
+      <Routes>
+        <Route path="/settings" element={<SettingsView />} />
+      </Routes>
+    </HashRouter>,
+  );
+  try {
+    await waitFor(() => expect(window.location.hash).toBe('#/settings'));
+    expect(request).toHaveBeenCalledWith('GET', '/team/v1/spaces/tsp_deleted', undefined);
+  } finally {
+    view.unmount();
+    window.location.hash = originalHash;
+    teamQueryClient.clear();
+  }
+});
+
+it('keeps the settings link for a valid workspace missing from the cached workspace list', async () => {
+  teamQueryClient.setQueryData(spaceListOptions().queryKey, []);
+  const request = vi.fn((_method: string, path: string) => Promise.resolve(
+    path === '/team/v1/spaces/tsp_live' ? { id: 'tsp_live', name: 'Live space', role: 'owner' } : [],
+  ));
+  vi.stubGlobal('electronAPI', { platform: 'darwin', appVersion: '1.0.0', team: { request } });
+  const url = '/settings?space=tsp_live&team=members';
+  renderSettings(url);
+
+  await waitFor(() => expect(document.querySelector('[data-team-settings-nav] [aria-current="page"]')).toBeTruthy());
+  expect(location()).toBe(url);
 });
