@@ -5728,6 +5728,7 @@
       "audioDescriptionCopied": "描述已複製",
       "revealImageSidebar": "在檔案瀏覽器中顯示",
       "audioCopyDescription": "複製描述",
+      "retryModelPreview": "重試",
       "modelLoadFailed": "載入 3D 模型失敗",
       "prevImage": "上一張",
       "audioPlay": "播放音訊",

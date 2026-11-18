@@ -6805,6 +6805,7 @@
       "revealModel": "모델 폴더 열기",
       "openModelFailed": "모델을 열지 못했습니다",
       "modelLoading": "3D 모델 로딩 중…",
+      "retryModelPreview": "다시 시도",
       "modelLoadFailed": "3D 모델을 불러오지 못했습니다",
       "videoCopied": "동영상을 복사했습니다",
       "copyVideo": "동영상 복사",

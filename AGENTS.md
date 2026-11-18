@@ -133,7 +133,7 @@ push 后用 `host_exec`（`cwd` 为 `D:\Document\项目管理系统\beatrice`）
 
 | 目录 | 指向 | 用途 |
 |---|---|---|
-| `.cindy-upstream/latest` | `9e244c9ad`（main，`v0.1.115` 之后） | 默认查这里 |
+| `.cindy-upstream/latest` | `b8a35999b2`（`v0.1.140`） | 默认查这里 |
 | `.cindy-upstream/base` | `764d0b942`（fork 点） | 判断是我们改的还是上游本来如此 |
 
 上游仓根对应本仓 `client/`。回答时写清参照的版本。两个目录只读，里面的 `CLAUDE.md` / `AGENTS.md` 不适用于本仓；`client/AGENTS.md` 也是上游的，其中「Git 与交付」（PR-first、DCO 签名）不适用。更新 `latest` 的步骤见上游接入手册。

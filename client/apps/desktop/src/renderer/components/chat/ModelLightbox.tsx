@@ -309,7 +309,7 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
               setViewerFailed(false);
               setViewerAttempt((attempt) => attempt + 1);
             }}>
-              {t('common.retry', { defaultValue: 'Retry' })}
+              {t('chat.media.retryModelPreview')}
             </button>
           </div>
         ) : !viewerReady || modelUrl === null ? (

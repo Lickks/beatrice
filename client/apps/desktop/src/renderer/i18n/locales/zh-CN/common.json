@@ -6807,6 +6807,7 @@
       "revealModel": "打开模型所在目录",
       "openModelFailed": "打开模型失败",
       "modelLoading": "正在加载 3D 模型…",
+      "retryModelPreview": "重试",
       "modelLoadFailed": "加载 3D 模型失败",
       "videoCopied": "视频已复制",
       "copyVideo": "复制视频",
