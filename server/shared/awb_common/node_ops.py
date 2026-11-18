@@ -17,6 +17,7 @@ from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
+from awb_common.store.usage import parse_usage_task_range
 
 try:
     from awb_node.engine_update import EngineRuntimeManager
@@ -448,7 +449,8 @@ class NodeOperations:
             "user_usage": self.user_usage,
             "user_usage_history": self.user_usage_history,
             "user_node_usage_models": lambda p: self.user_usage_history(p, user_only=False),
-            "user_history_sessions": self.user_history_sessions,
+            "user_usage_task_totals": self.user_usage_task_totals,
+            "user_usage_task_metadata": self.user_usage_task_metadata,
             "user_data_cleanup": self.user_data_cleanup,
             "user_delete": self.user_delete,
             "orphan_cleanup": self.orphan_cleanup,
@@ -1146,15 +1148,26 @@ class NodeOperations:
         days = int(params["days"])
         if not 1 <= days <= 280:
             raise NodeOpsError("days must be between 1 and 280", "bad_params")
-        return self.store.operator_usage_history(user_id, days=days, user_only=user_only)
+        result = self.store.operator_usage_history(user_id, days=days, user_only=user_only, include_tasks=False)
+        return {"daily_by_engine_model": result["daily_by_engine_model"]}
 
-    def user_history_sessions(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+    def user_usage_task_totals(self, params: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(params.get("user_id") or "").strip()
+        if not user_id:
+            raise NodeOpsError("user_id required", "bad_params")
+        try:
+            start, end = parse_usage_task_range(params.get("start_date"), params.get("end_date"))
+        except ValueError as error:
+            raise NodeOpsError(str(error), "bad_params") from error
+        return self.store.operator_usage_task_totals(user_id, start, end)
+
+    def user_usage_task_metadata(self, params: dict[str, Any]) -> dict[str, Any]:
         user_id, ids = str(params.get("user_id") or "").strip(), params.get("session_ids")
-        if not user_id or not isinstance(ids, list) or len(ids) > 1000 or any(
+        if not user_id or not isinstance(ids, list) or not 1 <= len(ids) <= 8 or any(
             not isinstance(sid, str) or not sid or len(sid) > 64 for sid in ids
         ):
-            raise NodeOpsError("user_id and up to 1000 session_ids required", "bad_params")
-        return self.store.operator_history_sessions(user_id, ids)
+            raise NodeOpsError("user_id and 1–8 session_ids required", "bad_params")
+        return self.store.operator_usage_task_metadata(user_id, ids)
 
     def user_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

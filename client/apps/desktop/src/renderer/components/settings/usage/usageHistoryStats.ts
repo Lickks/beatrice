@@ -82,6 +82,13 @@ export function usageRangeDay(range: UsageHistoryRange, todayKey?: string): stri
   return range.startsWith('day:') ? range.slice(4) : null;
 }
 
+export function usageTaskRangeBounds(range: UsageHistoryRange, todayKey: string) {
+  const selectedDay = usageRangeDay(range, todayKey);
+  if (selectedDay) return { start: selectedDay, end: selectedDay };
+  const days = range === 'all' ? 280 : range === '7d' ? 7 : 30;
+  return { start: shiftDayKey(todayKey, 1 - days), end: todayKey };
+}
+
 /** Exact-day ranges cannot provide a distinct "today" comparison column. */
 export function isUsageHistorySingleDay(range: UsageHistoryRange): boolean {
   return range === 'today' || usageRangeDay(range) !== null;

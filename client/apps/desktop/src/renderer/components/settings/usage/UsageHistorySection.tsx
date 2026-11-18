@@ -28,13 +28,13 @@ import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/spinner';
 import { DateField } from '@/components/ui/date-picker';
-import { useAwbUsageHistory } from '@/hooks/useAwbUsageHistory';
+import { useAwbUsageHistory, useAwbUsageTaskRanking } from '@/hooks/useAwbUsageHistory';
 import { UsageHeatmap } from '@/components/new-chat/UsageHeatmap';
 import { usageModelKey } from '@/components/new-chat/usagePalette';
 import { UsageStatRow } from './UsageStatRow';
 import { UsageTokenBars } from './UsageTokenBars';
 import { UsageAgentTable, UsageModelTable } from './UsageBreakdownTables';
-import { UsageTaskTable, buildUsageTaskRows, usageTaskCoverageStart } from './UsageTaskTable';
+import { UsageTaskTable } from './UsageTaskTable';
 import {
   buildAgentRows,
   buildModelRows,
@@ -44,6 +44,7 @@ import {
   isUsageHistorySingleDay,
   isUsageHistoryEmpty,
   usageRangeDay,
+  usageTaskRangeBounds,
   type UsageHistoryRange,
 } from './usageHistoryStats';
 
@@ -122,12 +123,11 @@ function PersonalUsageHistorySection({ scopeControl }: { scopeControl: React.Rea
     [history],
   );
 
-  // 所选范围内产生过 token 的任务。没有时整张卡片不渲染。
-  const taskRows = useMemo(() => buildUsageTaskRows(history, range), [history, range]);
-  const taskCoverageStart = useMemo(() => usageTaskCoverageStart(history, range), [history, range]);
   const loading = history === null && refreshing;
   const loadFailed = history === null && !refreshing;
   const empty = history !== null && isUsageHistoryEmpty(history);
+  const bounds = history && !empty ? usageTaskRangeBounds(range, history.todayKey) : null;
+  const ranking = useAwbUsageTaskRanking(bounds?.start, bounds?.end);
 
   const handleRangeChange = (value: string): void => {
     setRange(value as UsageHistoryRange);
@@ -289,26 +289,35 @@ function PersonalUsageHistorySection({ scopeControl }: { scopeControl: React.Rea
             </Card>
           )}
 
-          {taskRows.length > 0 && (
+          {(ranking.refreshing || ranking.failed || ranking.partial || ranking.rows.length > 0) && (
             <Card
               title={t('usageHistory.tasks.title')}
+              refreshing={ranking.refreshing}
               subtitle={
-                taskCoverageStart
+                ranking.coverageStart
                   ? `${t('usageHistory.tasks.subtitle', { range: rangeLabel })} · ${t(
                       'usageHistory.tasks.coverage',
                       {
                         date: new Intl.DateTimeFormat(i18n.language, {
                           month: 'short',
                           day: 'numeric',
-                        }).format(new Date(`${taskCoverageStart}T12:00:00`)),
+                        }).format(new Date(`${ranking.coverageStart}T12:00:00`)),
                       },
                     )}`
                   : t('usageHistory.tasks.subtitle', { range: rangeLabel })
               }
             >
-              <div className="overflow-x-auto">
-                <UsageTaskTable rows={taskRows} rangeLabel={rangeLabel} />
-              </div>
+              {(ranking.failed || ranking.partial) && (
+                <ErrorNotice role="status"
+                  message={t(ranking.failed ? 'usageHistory.loadFailed' : 'usageHistory.partial')}
+                  actions={<button type="button" disabled={ranking.refreshing} onClick={ranking.retry}
+                    className="text-13 underline">{t('usageHistory.retry')}</button>} />
+              )}
+              {ranking.rows.length > 0 && (
+                <div className="overflow-x-auto">
+                  <UsageTaskTable rows={ranking.rows} rangeLabel={rangeLabel} />
+                </div>
+              )}
             </Card>
           )}
         </>

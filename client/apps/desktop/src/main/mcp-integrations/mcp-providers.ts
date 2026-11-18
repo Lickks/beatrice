@@ -1,4 +1,4 @@
-import { getPersonalUsageHistory } from '../awb/controlPlane.js';
+import { getPersonalUsageHistory, getPersonalUsageTaskRanking } from '../awb/controlPlane.js';
 import { getDeviceId } from '../authManager.js';
 import { buildHistorySessionDeepLink } from '../deepLink.js';
 import { join as pathJoin } from 'node:path';
@@ -374,6 +374,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       logger: createLogger('mcp/beatrice_helper'),
       productHelpDocs: HELP_KNOWLEDGE,
       usageHistory: getPersonalUsageHistory,
+      usageTaskRanking: getPersonalUsageTaskRanking,
       sessionQueue: {
         listSessionQueue: wrap((service, sessionId: string) => service.listSessionQueue(sessionId)),
         listSessionQueuedCounts: wrap((service, sessionIds: string[]) =>

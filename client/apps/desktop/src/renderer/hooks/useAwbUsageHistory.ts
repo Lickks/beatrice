@@ -1,19 +1,5 @@
-/**
- * useAwbUsageHistory — 设置 → 用量历史的数据 hook（AWB 产品模式）。
- *
- * 页面组件照搬上游，吃的是上游的 UsageHistoryPayload；数据源换成 Server 的
- * `personal_usage_history`：控制面汇总本人在所有节点的历史，迁移前后的用量连续展示，所以不走上游的本机库 + 跨设备同步。这里只做形状转换：
- *   - daily_by_engine_model → days / modelDaily / models（engine claude → claude-code）
- *   - task_daily / tasks → taskDaily / tasks。Server 会话对回本机会话：桌面建 Server 会话时
- *     title 填的就是桌面会话 id（chatTransport 的 session_create），再加上本机的 `awb:<sess>`
- *     绑定与 resume 标识兜底。对上了能点开，标题 / 上下文 / 供应商取本机当前值；对不上
- *     （别的电脑建的、本机删了）不可点，Server 的 title 是会话 id 或不存在时显示「历史会话」。
- *     供应商取 Server 记下的该会话最后一轮的认证模式：订阅按引擎显示 Anthropic / ChatGPT，
- *     网关显示 Beatrice；记这一项之前的老用量没有，显示「—」。
- * 本页只统计 token，金额字段一律填零。
- */
-
-import { useCallback, useEffect, useState } from 'react';
+/** 设置 → 用量历史。控制面汇总本人跨节点的日用量和指定日期范围的任务排行。 */
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
@@ -22,12 +8,12 @@ import type {
   UsageHistoryModel,
   UsageHistoryModelDay,
   UsageHistoryPayload,
-  UsageHistoryTask,
 } from './useUsageHistory';
+import type { UsageTaskRow } from '@/components/settings/usage/UsageTaskTable';
 
 /** Server 用量保留的最长窗口（个人历史接口的 days 上限）。 */
 const HISTORY_DAYS = 280;
-/** sessions:list 的上限；任务表只覆盖近 30 天，够用。 */
+/** 本机可打开的近期会话列表上限。 */
 const LOCAL_SESSION_SCAN = 1000;
 const LOCAL_TASK_DEVICE = 'local';
 /** Server 认证模式的取值（awb_common.engine.engine_auth）。Codex 订阅复用同一个值。 */
@@ -84,10 +70,9 @@ function findLocalSession(
   );
 }
 
-/** 跨节点个人历史 + 本机会话 → 上游 UsageHistoryPayload。null = 不是用量载荷。 */
+/** 跨节点日用量 → 图表与汇总数据。 */
 export function toUsageHistoryPayload(
   raw: unknown,
-  sessions: readonly Session[],
   todayKey: string,
   now = Date.now(),
 ): UsageHistoryPayload | null {
@@ -145,32 +130,6 @@ export function toUsageHistoryPayload(
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([day, tokens]) => ({ day, money: zero, tokens }));
 
-  const tasks: UsageHistoryTask[] = rows(r.tasks).flatMap((t) => {
-    const sid = str(t.session_id);
-    if (!sid) return [];
-    const serverTitle = str(t.title);
-    const local = findLocalSession(sessions, sid, serverTitle, str(t.resume_id));
-    const lastActiveAt = Date.parse(str(t.last_active_at));
-    return [
-      {
-        taskKey: sid,
-        deviceId: local ? LOCAL_TASK_DEVICE : SERVER_TASK_DEVICE,
-        sessionId: local?.id ?? sid,
-        title: local?.title || (UUID_RE.test(serverTitle) ? '' : serverTitle),
-        model: local?.model || str(t.model),
-        provider: usageTaskProvider(str(t.engine), str(t.auth_mode)),
-        contextTokens: local?.contextTokens ?? 0,
-        contextWindow: local?.contextWindow ?? 0,
-        lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
-      },
-    ];
-  });
-  const taskDaily = rows(r.task_daily).flatMap((t) => {
-    const day = str(t.day);
-    const taskKey = str(t.session_id);
-    return day && taskKey ? [{ day, taskKey, tokens: num(t.total_tokens) }] : [];
-  });
-
   const todayTokens = dayTokens.get(todayKey) ?? 0;
   return {
     generatedAt: now,
@@ -188,9 +147,31 @@ export function toUsageHistoryPayload(
       last30DaysTokens: days.reduce((sum, d) => sum + d.tokens, 0),
     },
     anomaly: { isAnomalous: false, trailing7DayAvg: null },
-    taskDaily,
-    tasks,
   };
+}
+
+export function toUsageTaskRows(raw: unknown, sessions: readonly Session[]): UsageTaskRow[] {
+  return rows(raw).flatMap((t) => {
+    const sid = str(t.session_id);
+    if (!sid) return [];
+    const serverTitle = str(t.title);
+    const local = findLocalSession(sessions, sid, serverTitle, str(t.resume_id));
+    const lastActiveAt = Date.parse(str(t.last_active_at));
+    return [
+      {
+        taskKey: sid,
+        tokens: num(t.total_tokens),
+        deviceId: local ? LOCAL_TASK_DEVICE : SERVER_TASK_DEVICE,
+        sessionId: local?.id ?? sid,
+        title: local?.title || (UUID_RE.test(serverTitle) ? '' : serverTitle),
+        model: local?.model || str(t.model),
+        provider: usageTaskProvider(str(t.engine), str(t.auth_mode)),
+        contextTokens: local?.contextTokens ?? 0,
+        contextWindow: local?.contextWindow ?? 0,
+        lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
+      },
+    ];
+  });
 }
 
 /**
@@ -215,12 +196,9 @@ export function useAwbUsageHistory(): {
         const api = window.electronAPI?.awb;
         const snap = await api?.get();
         if (api?.rpc && snap?.configured) {
-          const [res, sessions] = await Promise.all([
-            api.rpc('personal_usage_history', { days: HISTORY_DAYS }),
-            sessionService.list(LOCAL_SESSION_SCAN, 'all').catch(() => [] as Session[]),
-          ]);
+          const res = await api.rpc('personal_usage_history', { days: HISTORY_DAYS });
           const raw = (res as { result?: unknown })?.result ?? res;
-          history = toUsageHistoryPayload(raw, sessions, localDayKey(new Date()));
+          history = toUsageHistoryPayload(raw, localDayKey(new Date()));
           if (!history) throw new Error('invalid usage history');
           partial = rows((raw as Raw)?.errors).length > 0;
         }
@@ -234,4 +212,65 @@ export function useAwbUsageHistory(): {
     return () => { cancelled = true; };
   }, [attempt]);
   return { ...state, retry };
+}
+
+
+type TaskRanking = {
+  key: string;
+  tasks: unknown[];
+  coverageStart: string;
+  partial: boolean;
+  failed: boolean;
+};
+
+export function useAwbUsageTaskRanking(start: string | undefined, end: string | undefined) {
+  const key = start && end ? `${start}:${end}` : '';
+  const enabled = !!key;
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState<{ attempt: number; ranking: TaskRanking } | null>(null);
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    void sessionService.list(LOCAL_SESSION_SCAN, 'all').then(
+      value => { if (active) setSessions(value); },
+      () => {},
+    );
+    return () => { active = false; };
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await window.electronAPI?.awb?.rpc?.('personal_usage_task_ranking', {
+          start_date: start, end_date: end,
+        });
+        const raw = ((res as { result?: unknown })?.result ?? res) as Raw;
+        if (!Array.isArray(raw?.tasks)) throw new Error('invalid usage task ranking');
+        if (active) setSettled({ attempt, ranking: {
+          key, tasks: raw.tasks, coverageStart: str(raw.coverage_start),
+          partial: rows(raw.errors).length > 0, failed: false,
+        } });
+      } catch {
+        if (active) setSettled({ attempt, ranking: {
+          key, tasks: [], coverageStart: '', partial: false, failed: true,
+        } });
+      }
+    })();
+    return () => { active = false; };
+  }, [attempt, end, key, start]);
+
+  const ranking = settled?.ranking.key === key ? settled.ranking : null;
+  return {
+    rows: useMemo(() => toUsageTaskRows(ranking?.tasks, sessions), [ranking, sessions]),
+    coverageStart: ranking?.coverageStart,
+    partial: ranking?.partial,
+    failed: ranking?.failed,
+    refreshing: enabled && (!ranking || settled?.attempt !== attempt),
+    retry,
+  };
 }
