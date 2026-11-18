@@ -63,10 +63,12 @@ lab-weekly:
 desktop-linux-smoke:
   stage: test
   timeout: 45m
+  allow_failure: {exit_codes: [75]}
   variables:
     GIT_LFS_SKIP_SMUDGE: "1"
     ACC_LOCK_WAIT: "60"
     npm_config_registry: "http://10.0.9.226:4873"
+    ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
   rules:
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $ACC_DESKTOP_LINUX =~ /^(startup|smoke)$/'
   script:

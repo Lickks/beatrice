@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 run_in_container() {
   if [[ "$1" == --prepare ]]; then
     cd client
-    bun run install:deps
+    npm_config_nodedir=/usr/local bun run install:deps
     node scripts/ensure-deps.mjs
     node scripts/ensure-dev-runtime-assets.mjs
     bun run --filter desktop build:remote-bundles
@@ -116,6 +116,6 @@ args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-2g}"
   --memory-swap "${ACC_LINUX_MEMORY_SWAP:-4g}" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
-  -e npm_config_registry -e npm_config_nodedir=/usr/local
+  -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 docker run "${args[@]}" "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode"

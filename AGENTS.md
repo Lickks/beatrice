@@ -109,7 +109,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 | 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
 | 远程测试机（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器01` |
 
-- 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
+- 开发工作区用于代码和单测。远程测试机经 GitLab 的 `desktop-linux-smoke` job 跑容器内的 Linux Electron 冒烟，操作见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-linux-桌面冒烟)。交互式桌面走查、Windows 路径 / 进程、Windows 安装包在本机验。
 - desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
 - Server 测试在开发工作区跑，只跑改动相关的文件：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。不带路径的全量 pytest 只在动 `server/**` 目录结构、改共用基建 / 测试基建、schema / 协议、发版前跑，「保险起见」「收尾确认一下」都不算理由；连库用例自动借测试机的 MySQL 真跑，只剩要 root 的跳过，去测试机容器补跑，见测试规范第 8 节
 - 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、周档和整套桌面用例；属于上面列的场景时，在命令里加 `ALLOW_FULL=1` 放行，并在汇报里写明理由
