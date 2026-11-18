@@ -8037,6 +8037,17 @@
         "activity": "最近のアクティビティ",
         "created": "作成日時"
       },
+      "blankProject": {
+        "title": "空のプロジェクトを作成",
+        "description": "フォルダーをアップロードせずに空のプロジェクトを作成します。",
+        "name": "プロジェクト名",
+        "create": "作成",
+        "invalidName": "名前に /、\\、.. は使えません。単独の . も使えません。",
+        "nameTooLong": "名前は128文字、255バイト以内にしてください。",
+        "reservedName": "default は予約名です。別の名前を入力してください。",
+        "alreadyExists": "同じ名前のプロジェクトが存在します。別の名前を入力してください。",
+        "failed": "プロジェクトの作成に失敗しました：{{message}}"
+      },
       "addProjectLocal": "フォルダを開く",
       "addProjectRemote": "リモート接続",
       "awbImportPacking": "フォルダをローカルで圧縮中…",

@@ -27,6 +27,7 @@ const DESCRIPTION = [
   '【何时调用】用户想"看看我都在哪些项目里聊过 / 我的工作目录全集是什么 / 哪个',
   '项目我最近最忙"等场景, 或者作为后续 list_sessions / get_chat_history 的入口拿',
   'workdir 列表。',
+  '本工具只列有会话记录的目录,不含尚未开过会话的空白项目;创建空白项目可在个人模式侧栏 + →「新建空白项目」操作。',
   '',
   '【过滤】不返回已删除(status=deleted) session 所在的 workdir; 不返回 workingDir',
   '为 NULL 的 session(典型: 对话型 session 没有项目目录绑定)。',

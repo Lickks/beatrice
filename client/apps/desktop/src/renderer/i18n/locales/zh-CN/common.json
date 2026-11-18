@@ -8046,6 +8046,17 @@
         "activity": "最近活动",
         "created": "创建时间"
       },
+      "blankProject": {
+        "title": "新建空白项目",
+        "description": "直接创建空项目，无需上传文件夹。",
+        "name": "项目名称",
+        "create": "创建项目",
+        "invalidName": "名称不能包含 /、\\、.. 或为空目录标记。",
+        "nameTooLong": "名称最多 128 个字符，且不能超过 255 字节。",
+        "reservedName": "default 是保留名称，请换一个项目名。",
+        "alreadyExists": "已有同名项目，请换一个名称。",
+        "failed": "创建项目失败：{{message}}"
+      },
       "addProjectLocal": "打开文件夹",
       "addProjectRemote": "远程连接",
       "awbImportPacking": "正在本地打包文件夹…",

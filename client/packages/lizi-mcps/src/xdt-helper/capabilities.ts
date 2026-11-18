@@ -148,6 +148,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '工程文件浏览器',
     oneLiner: 'VSCode 风格文件树 + 搜索 + 预览,浏览的是 Server 上的工作区,不是用户本机磁盘。',
     detail: [
+      '个人模式侧栏「全部任务」右侧 + →「新建空白项目」,输入项目名称即可直接在 Server 创建空工作区,无需本机文件夹;创建后进入新任务页,Claude Code 和 Codex 都可选。',
       '打开会话所在工程目录后,侧栏自动切到文件浏览模式。',
       '支持文件名 / 内容搜索、大文件按需加载、语法高亮、Markdown / 表格预览。',
       '上下两层 Tab:上层是打开的会话,下层是打开的文件,可平行切换。',

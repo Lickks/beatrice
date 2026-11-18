@@ -96,6 +96,7 @@ import {
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
 } from '../../../shared/awbProductMode';
+import { AwbCreateProjectDialog } from '@/components/awb/AwbCreateProjectDialog';
 import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
 import {
   awbWorkspaceNameFromWorkingDir,
@@ -2454,6 +2455,8 @@ function ExpandedView({
     [handleClearSelection, navigate, t],
   );
 
+  const [createEmptyProjectOpen, setCreateEmptyProjectOpen] = useState(false);
+
   const handleCreateProject = useCallback(async () => {
     // Product path: pick local folder → upload into AWB workspace → new-task draft on it.
     // Local project sessions (remoteHostId=null) are no longer created here.
@@ -3714,6 +3717,7 @@ function ExpandedView({
                 onDeleteProject={handleDeleteAwbProject}
                 onCollapseAll={collapse.collapseAll}
                 onExpandAll={collapse.expandAll}
+                onCreateEmptyProject={awbRequireRemoteWorkspace() ? () => setCreateEmptyProjectOpen(true) : undefined}
                 onCreateProject={handleCreateProject}
                 // SSH 远程项目走 Server 的 ssh_host_list / ssh_project_add,只在产品模式下有。
                 onAddRemoteProject={
@@ -3815,6 +3819,20 @@ function ExpandedView({
         onRemoveProjectFromSidebar={handleRemoveProjectFromSidebar}
       />
       {deleteScheduleDialog}
+      <AwbCreateProjectDialog
+        open={createEmptyProjectOpen}
+        onOpenChange={setCreateEmptyProjectOpen}
+        onCreated={(workingDir) => {
+          handleClearSelection();
+          patchNewMakerDraft({
+            workingDir,
+            remoteHostId: AWB_REMOTE_HOST_ID,
+            deviceLinkDeviceId: null,
+            deviceLinkDeviceName: null,
+          });
+          navigate('/cc-agent/new', { state: makeNewMakerRouteState('dialogue') });
+        }}
+      />
       <AwbDeleteProjectDialog
         open={awbDeleteTarget !== null}
         workspaceName={awbDeleteWorkspaceName}

@@ -470,3 +470,27 @@ it('routes node leader requests to the control plane instead of the node RPC', a
   expect(H.nodeUsage).toHaveBeenCalledWith({ view: 'access' });
   expect(result).toEqual({ result: { allowed: true } });
 });
+
+
+describe('空白项目的 renderer RPC', () => {
+  it('已登录时创建工作区并通知所有窗口刷新，结果原样返回', async () => {
+    H.storedPrevious = { operator: 'alice' };
+    const workspace = { id: 'ws_blank', name: 'acc-blank', path: '/workspaces/acc-blank' };
+    H.nodeRpc.mockResolvedValueOnce(workspace);
+    await expect(getHandler('awb:rpc')({}, 'workspace_create', { name: 'acc-blank' }))
+      .resolves.toEqual({ result: workspace });
+    expect(H.nodeRpc).toHaveBeenCalledWith('workspace_create', { name: 'acc-blank' });
+    expect(H.snapshots).toEqual([{ configured: true, operator: 'alice', nodeId: null }]);
+  });
+
+  it('未登录不创建；Server 拒绝重名时不广播成功', async () => {
+    await expect(getHandler('awb:rpc')({}, 'workspace_create', { name: 'acc-blank' }))
+      .rejects.toThrow('AWB session not configured');
+    expect(H.nodeRpc).not.toHaveBeenCalled();
+    H.storedPrevious = { operator: 'alice' };
+    H.nodeRpc.mockRejectedValueOnce(new Error('workspace already exists: acc-blank'));
+    await expect(getHandler('awb:rpc')({}, 'workspace_create', { name: 'acc-blank' }))
+      .rejects.toThrow('workspace already exists');
+    expect(H.snapshots).toEqual([]);
+  });
+});

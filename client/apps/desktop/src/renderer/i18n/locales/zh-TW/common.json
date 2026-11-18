@@ -5015,6 +5015,17 @@
         "3d": "3 天",
         "1d": "1 天"
       },
+      "blankProject": {
+        "title": "新增空白專案",
+        "description": "直接建立空專案，無需上傳資料夾。",
+        "name": "專案名稱",
+        "create": "建立專案",
+        "invalidName": "名稱不能包含 /、\\、.. 或為單點。",
+        "nameTooLong": "名稱最多 128 個字元，且不能超過 255 位元組。",
+        "reservedName": "default 是保留名稱，請換一個專案名稱。",
+        "alreadyExists": "已有同名專案，請換一個名稱。",
+        "failed": "建立專案失敗：{{message}}"
+      },
       "addProjectLocal": "開啟資料夾",
       "dialogueSortHeading": "排序",
       "hasPausedQueue": "有暫停未傳送的訊息",

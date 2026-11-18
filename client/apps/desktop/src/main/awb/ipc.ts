@@ -325,6 +325,7 @@ export function registerAwbIpc(): void {
       'claude_subscription_usage',
       'codex_subscription_usage',
       'workspace_list',
+      'workspace_create',
       'ssh_host_list',
       'ssh_host_add',
       'ssh_host_update',
@@ -352,6 +353,7 @@ export function registerAwbIpc(): void {
         : method === 'node_usage' ? await getNodeUsage(params)
         : await client.rpc(method, params);
       markAwbOk();
+      if (method === 'workspace_create') broadcast(readAwbPublic());
       // 渲染进程开机就会拉一次目录 —— 顺手记下来,让 main 侧的 createOpts 对账
       // 在第一次发送之前就有目录可查(见 modelCatalogSnapshot)。按 agent 分 key:
       // 从这次请求的 params 取,取不到(如 model_list 目前不带 agent)时让

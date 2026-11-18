@@ -8061,6 +8061,17 @@
         "activity": "Recent Activity",
         "created": "Creation Time"
       },
+      "blankProject": {
+        "title": "New blank project",
+        "description": "Create an empty project without uploading a folder.",
+        "name": "Project name",
+        "create": "Create project",
+        "invalidName": "The name cannot contain /, \\, .. or be a dot.",
+        "nameTooLong": "Use at most 128 characters and 255 bytes.",
+        "reservedName": "default is reserved. Choose another project name.",
+        "alreadyExists": "A project with this name already exists. Choose another name.",
+        "failed": "Failed to create project: {{message}}"
+      },
       "addProjectLocal": "Open folder",
       "addProjectRemote": "Remote connection",
       "awbImportPacking": "Packing folder locally…",

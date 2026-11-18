@@ -198,6 +198,8 @@ export interface ProjectsSectionProps {
   onExpandAll: () => void;
   /** 段头 ＋ →「打开文件夹」：选本机目录 → 上传成 Server 工作区并开会话。 */
   onCreateProject?: () => void;
+  /** 段头 ＋ →「新建空白项目」：在 Server 创建工作区。 */
+  onCreateEmptyProject?: () => void;
   /** 段头 ＋ →「远程连接」：打开 Server SSH 目录浏览。 */
   onAddRemoteProject?: () => void;
   /** delayed-create:在该 project 的 workingDir 下进 transient draft route。
@@ -257,6 +259,7 @@ export function ProjectsSection({
   onCollapseAll,
   onExpandAll,
   onCreateProject,
+  onCreateEmptyProject,
   onAddRemoteProject,
   onCreateInProject,
   onOpenConversationSearch,
@@ -759,9 +762,8 @@ export function ProjectsSection({
                 allKnownProjects={allKnownProjects}
               />
             </div>
-            {/* ＋ 菜单:打开文件夹(本机目录上传成 Server 工作区)/ 远程连接(SSH),
-                与新任务页工作目录选择器里的两个入口同源。 */}
-            {(onCreateProject || onAddRemoteProject) && (
+            {/* ＋ 菜单：空白项目、本机目录上传、SSH 远程目录。 */}
+            {(onCreateEmptyProject || onCreateProject || onAddRemoteProject) && (
               <div className={HEADER_HOVER_ACTION_CLASS}>
                 <DropdownMenu>
                   <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
@@ -784,6 +786,12 @@ export function ProjectsSection({
                     sideOffset={4}
                     className="min-w-[180px] overflow-hidden"
                   >
+                    {onCreateEmptyProject && (
+                      <DropdownMenuItem onClick={onCreateEmptyProject} className={MENU_ITEM_CLASS}>
+                        <Plus size={14} strokeWidth={1.8} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
+                        <span className="truncate">{t('ccAgent.sidebar.blankProject.title')}</span>
+                      </DropdownMenuItem>
+                    )}
                     {onCreateProject && (
                       <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
                         <FolderOpen

@@ -8037,6 +8037,17 @@
         "activity": "최근 활동",
         "created": "생성 시간"
       },
+      "blankProject": {
+        "title": "빈 프로젝트 만들기",
+        "description": "폴더를 업로드하지 않고 빈 프로젝트를 만듭니다.",
+        "name": "프로젝트 이름",
+        "create": "만들기",
+        "invalidName": "이름에 /, \\, .. 또는 단독 .을 사용할 수 없습니다.",
+        "nameTooLong": "이름은 128자 및 255바이트 이하여야 합니다.",
+        "reservedName": "default는 예약된 이름입니다. 다른 이름을 입력하세요.",
+        "alreadyExists": "같은 이름의 프로젝트가 있습니다. 다른 이름을 입력하세요.",
+        "failed": "프로젝트 생성 실패: {{message}}"
+      },
       "addProjectLocal": "폴더 열기",
       "addProjectRemote": "원격 연결",
       "awbImportPacking": "로컬에서 폴더를 압축하는 중…",
