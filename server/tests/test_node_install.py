@@ -14,7 +14,8 @@ from awb_cp.service import ControlPlaneService
 from test_control_plane import sqlite_control_store
 
 @pytest.fixture
-def env():
+def env(monkeypatch):
+    monkeypatch.setenv("AWB_SERVER_VERSION", "1.8.0")
     store = sqlite_control_store()
     core = ControlPlaneService(store, NodeTokenSigner(Ed25519PrivateKey.generate()), Settings(), node_access_ttl_seconds=600, node_admin_ttl_seconds=120)
     upgrades = SimpleNamespace(overview=lambda: {"images": [{"version": "1.8.0", "sha256": "a"*64, "signature": "signed", "size": 512}]})
@@ -23,7 +24,7 @@ def env():
     key = X25519PrivateKey.generate()
     api.claim(public_key(key))
     api.configure(dict(control_url="https://cp.example", mysql_host="mysql.example", mysql_port=3306, mysql_user="provisioner", mysql_source="10.%", mysql_password="db-secret", mysql_ca="CA", tls_cert="CERT", tls_key="TLS-PRIVATE"))
-    params = dict(name="新节点", host="node.example", port=22, username="root", mode="install", public_url="https://node.example", memory_gb=4, version="1.8.0", password="ssh-secret", private_key="", sudo_password="sudo-secret")
+    params = dict(host="node.example", port=22, username="root", mode="install", password="ssh-secret", private_key="", sudo_password="sudo-secret")
     return SimpleNamespace(api=api, store=store, core=core, key=key, params=params, call=call)
 
 def claim(e):
@@ -38,9 +39,12 @@ def confirmed(e):
     progress(e, job, status="waiting_fingerprint", fingerprint="SHA256:real")
     e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:real"))
     job = claim(e)
-    progress(e, job, status="waiting_confirm")
-    e.api.action(dict(job_id=job["id"], action="install", confirm=True))
-    return claim(e)
+    if job["mode"] != "install":
+        progress(e, job, status="waiting_confirm")
+        e.api.action(dict(job_id=job["id"], action="install", confirm=True))
+        job = claim(e)
+    progress(e, job, step="runtime")
+    return job
 
 def test_no_plaintext_credentials_in_db_or_admin_responses(env):
     e = env
@@ -55,29 +59,33 @@ def test_no_plaintext_credentials_in_db_or_admin_responses(env):
         unseal(X25519PrivateKey.generate(), job["sealed"])
     assert "lease" not in created and "credential_hash" not in created
 
-def test_complete_requires_both_engines_and_rechecks_auth(env):
+def test_subscription_checks_both_engines_and_finishes_after_authorization(env):
     e = env
     job = confirmed(e)
     e.api.admit(job["id"], {"lease": job["lease"]})
     assert e.store.authenticate_node_credential(job["node_id"], unseal(e.key, job["sealed"])["node_credential"])
     assert e.api.blocks_assignment(job["node_id"])
+    accounts = set()
+    e.call.side_effect = lambda _node, method, _params: {
+        "mode": "subscription",
+        "verify": {"ok": method.split("_", 1)[0] in accounts},
+    }
     progress(e, job, status="awaiting_auth", step="engines")
-    with pytest.raises(NodeUpgradeError):
-        e.api.action(dict(job_id=job["id"], action="complete"))
+    assert e.api.action(dict(job_id=job["id"], action="check"))["status"] == "awaiting_auth"
     for engine in ("claude", "codex"):
         e.api.action(dict(job_id=job["id"], action="login", engine=engine))
         job = claim(e)
-        e.api.authorized(job["id"], {"lease": job["lease"]})
-    e.call.return_value = {"verify": {"ok": False}}
-    with pytest.raises(NodeUpgradeError, match="状态已变化"):
-        e.api.action(dict(job_id=job["id"], action="complete"))
-    e.call.return_value = {"verify": {"ok": True}}
-    assert e.api.action(dict(job_id=job["id"], action="complete"))["status"] == "succeeded"
+        accounts.add(engine)
+        result = e.api.authorized(job["id"], {"lease": job["lease"]})
+        if engine == "claude":
+            assert result["status"] == "awaiting_auth"
+            assert e.api.blocks_assignment(job["node_id"])
+    assert result["status"] == "succeeded"
     assert not e.api.blocks_assignment(job["node_id"])
     assert e.store.get_platform_setting(KEY)["jobs"][-1]["sealed"] is None
     assert {c.args[1] for c in e.call.call_args_list} >= {"claude_credential_sync", "claude_credential_verify", "codex_credential_sync", "codex_credential_verify"}
 
-def test_fingerprint_and_confirmation_required(env):
+def test_fingerprint_is_the_only_confirmation_for_new_install(env):
     e = env
     e.api.start(e.params)
     job = claim(e)
@@ -88,9 +96,13 @@ def test_fingerprint_and_confirmation_required(env):
         e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:wrong"))
     e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:real"))
     job = claim(e)
-    progress(e, job, status="waiting_confirm")
+    assert job["action"] == "install"
+    assert job["fingerprint_approved"]
+    assert job["name"] == "node.example"
+    assert job["public_url"] == "https://node.example"
+    assert job["version"] == "1.8.0"
     with pytest.raises(NodeUpgradeError):
-        e.api.action(dict(job_id=job["id"], action="install", confirm=False))
+        e.api.action(dict(job_id=job["id"], action="install", confirm=True))
 
 def test_executor_key_pin_and_lease_recovery(env):
     e = env
@@ -136,7 +148,7 @@ def test_heartbeat_does_not_consume_auth_code(env):
     assert unseal(e.key, progress(e, job)["reply"]) == "one-time-code"
     assert progress(e, job)["reply"] is None
 
-@pytest.mark.parametrize("change", [{"host":"-oProxyCommand=evil"}, {"host":"node;id"}, {"username":"root;id"}, {"port":True}, {"port":65536}, {"public_url":"http://node.example"}, {"public_url":"https://user:pass@node.example"}, {"name":" "}, {"name":"x"*129}, {"password":"x"*4097}, {"password":""}, {"private_key":"key"}, {"mode":"custom"}, {"memory_gb":0}, {"version":"9.9.9"}])
+@pytest.mark.parametrize("change", [{"host":"-oProxyCommand=evil"}, {"host":"node;id"}, {"username":"root;id"}, {"port":True}, {"port":65536}, {"host":"https://node.example"}, {"host":"x"*254}, {"password":"x"*4097}, {"password":""}, {"private_key":"key"}, {"mode":"custom"}])
 def test_server_field_boundaries(env, change):
     with pytest.raises(NodeUpgradeError):
         env.api.start({**env.params, **change})
@@ -144,14 +156,14 @@ def test_server_field_boundaries(env, change):
 
 def test_install_version_matches_control_plane(env, monkeypatch):
     monkeypatch.setenv("AWB_SERVER_VERSION", "1.9.0")
-    with pytest.raises(NodeUpgradeError, match="一致"):
+    with pytest.raises(NodeUpgradeError, match="同版本"):
         env.api.start(env.params)
 
 def test_adopt_keeps_existing_credential_and_does_not_require_image(env):
     e = env
     node, credential = e.store.create_node(node_id="old_node", name="原有节点", public_url="https://old.example")
     e.api.upgrades = SimpleNamespace(overview=lambda: {"images": []})
-    e.params.update(mode="adopt", node_id="old_node", name=node["name"], public_url=node["public_url"], version="")
+    e.params.update(mode="adopt", node_id=node["id"])
     job = confirmed(e)
     with pytest.raises(NodeUpgradeError, match="身份"):
         e.api.admit(job["id"], {"lease": job["lease"], "observed_node_id": "other-node"})
@@ -244,8 +256,40 @@ def test_gateway_readiness_does_not_require_subscription_login(env):
     e.store.update_node(job["node_id"], status="online", config_sync_status="applied", applied_config_revision=desired)
     e.call.return_value = {"mode": "gateway", "ready": True, "verify": {"ok": False}}
     assert e.api.ready(job["id"], {"lease": job["lease"]})["ready"]
-    progress(e, job, status="awaiting_auth")
-    checked = e.api.action(dict(job_id=job["id"], action="check"))
-    assert checked["engines"] == {"claude": True, "codex": True}
-    assert e.api.action(dict(job_id=job["id"], action="complete"))["status"] == "succeeded"
+    finished = e.api.overview()["jobs"][0]
+    assert finished["engines"] == {"claude": True, "codex": True}
+    assert finished["status"] == "succeeded"
+    assert not e.api.blocks_assignment(job["node_id"])
     assert not any(c.args[1].endswith("_verify") for c in e.call.call_args_list)
+
+
+def test_unconfigured_platform_can_recover_after_executor_recreation(env):
+    e = env
+    state = e.store.get_platform_setting(KEY)
+    state["config"] = {}
+    e.store.set_platform_setting(KEY, state)
+    key = public_key(X25519PrivateKey.generate())
+    with pytest.raises(NodeUpgradeError, match="密钥变化"):
+        e.api.claim(key)
+    e.api.executor_seen = 0
+    assert e.api.claim(key) is None
+    assert e.store.get_platform_setting(KEY)["executor_key"] == key
+
+
+def test_platform_defaults_set_https_port_and_memory(env):
+    e = env
+    state = e.store.get_platform_setting(KEY)
+    state["config"]["public"].update(node_https_port=8443, node_memory_gb=2)
+    e.store.set_platform_setting(KEY, state)
+    job = e.api.start({**e.params, "host": "2001:db8::1"})
+    assert job["public_url"] == "https://[2001:db8::1]:8443"
+    assert claim(e)["memory_gb"] == 2
+
+
+def test_installation_stopped_before_runtime_cleans_without_host_changes(env):
+    e = env
+    job = e.api.start(e.params)
+    e.api.action(dict(job_id=job["id"], action="stop"))
+    cleaned = e.api.action(dict(job_id=job["id"], action="cleanup", confirm=True))
+    assert cleaned["status"] == "cleaned"
+    assert claim(e) is None

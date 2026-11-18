@@ -222,60 +222,26 @@ def test_manual_marks_steps_that_need_a_human() -> None:
     )
 
 
-def test_node_manual_tells_how_to_get_the_cp_signing_key() -> None:
-    """Node 篇要写明 CP 签名公钥从哪取。
-
-    节点用 CP 公钥离线验签用户短票，`/ready` 的 required 里有 `token_verifier`——
-    拿不到公钥节点永远不会就绪。而公钥不在发布包里、CP 也没有接口能把它发出去，
-    只能从 CP 数据目录拷出来。手册只写「挂到 /keys/node-token.pub」而不写源文件在
-    哪、怎么取，读者会卡在挂载一个不存在的文件上，且错误信息（token_verifier 为
-    false）指不出该去哪找。
-    """
+def test_node_manual_explains_control_signing_key_delivery() -> None:
     node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
-    assert "signing/node-token.pub" in node, (
-        "要写明公钥在 CP 的哪个路径（CP 数据目录下的 signing/node-token.pub）"
-    )
-    assert "docker cp" in node, "要给出从 CP 容器取出公钥的命令"
-    assert "/keys/node-token.pub" in node, "要说明它在容器里的挂载位置"
+    assert "下发 CP 数据目录中的 `signing/node-token.pub`" in node
+    assert "只读方式挂载到节点容器的 `/keys/node-token.pub`" in node
 
 
-def test_node_manual_has_a_runnable_container_command() -> None:
-    """Node 篇要有一段能直接执行的起容器命令，而不是只列约束。
-
-    发布包不含 Compose 模板和脚本（发版说明把它们列在「不能有」里），唯一的参照
-    实现是仓库里的 lab compose——不在发布包里。所以手册里如果没有完整命令，读者只能
-    从条目自己拼，而拼错的反馈极具误导性：漏 `--init` 是僵尸进程打挂节点，漏 cap 是
-    沙箱 EPERM，都指向别处。
-    """
+def test_node_manual_routes_deployment_through_managed_ssh() -> None:
     node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
-    assert "docker run -d" in node, "要有一段完整的 docker run 命令"
-    for flag, why in (
-        ("--init", "缺了短命 bwrap 会变僵尸并把节点打挂"),
-        ("--cap-add SYS_ADMIN", "缺了沙箱起不来"),
-        ("seccomp=unconfined", "缺了沙箱起不来"),
-        ("apparmor=unconfined", "缺了沙箱起不来"),
-        ("127.0.0.1:8788:8788", "必须只绑回环，由宿主 Nginx 对外"),
-        ("/keys/node-token.pub:ro", "缺了节点永远不就绪"),
-        ("/root/.claude", "订阅凭据目录，缺了没法启用订阅"),
-    ):
-        assert flag in node, f"起容器命令缺少 `{flag}`（{why}）"
+    cp = (_OPS_DIR / "部署手册-生产-CP.md").read_text(encoding="utf-8")
+    assert "节点 → 添加节点" in node
+    assert "确认并部署" in node
+    assert "docker run -d" not in node
+    assert "bash prepare-node-deployment.sh" in cp
+    assert "beatrice-node-upgrader-data" in cp
 
 
-def test_production_is_subscription_mode_only() -> None:
-    """生产恒为订阅模式，这条要写死，且订阅启用步骤不能排在容器就绪之前。
-
-    订阅启用（同步节点 Claude 登录 + 切 `claude_subscription`）是生产必经步骤，
-    不是网关模式下的可选项。而且它由 CP 转发到节点执行，节点没起来必然失败——所以
-    必须在起容器之后。
-    """
+def test_subscription_authorization_follows_node_startup() -> None:
     node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
-    assert "订阅" in node and "claude_subscription" in node, "要写明生产用订阅模式"
-
-    # 同步动作必须出现在起容器之后（按文档顺序比较首次出现位置）。
-    run_at = node.index("docker run -d")
-    sync_at = node.index("admin_node_claude_credential_sync")
-    assert sync_at > run_at, (
-        "「同步节点 Claude 登录」排在起容器之前了。它由 CP 转发到节点执行，"
-        "节点没起来会失败——必须排在容器就绪之后。"
-    )
-    assert "claude_subscription" in node[sync_at:], "同步之后要接着写切认证模式"
+    start = node.index("启动有内存")
+    authorization = node.index("【人工】订阅模式")
+    assert authorization > start
+    assert "claude_subscription" in node[authorization:]
+    assert "两个引擎检查通过后，节点自动上线" in node[authorization:]

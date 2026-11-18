@@ -52,6 +52,8 @@ class ReleaseFixture:
         self.env.pop("BASH_ENV", None)
         self.repo.mkdir()
         write(self.repo / "deploy/production/offline/export-release.sh", EXPORTER.read_text(encoding="utf-8"))
+        for asset in ("node-upgrader.compose.yml", "prepare-node-deployment.sh"):
+            write(self.repo / "deploy/production/offline" / asset, (EXPORTER.parent / asset).read_text(encoding="utf-8"))
         write(self.repo / "deploy/docker/Dockerfile", "ARG CLAUDE_CODE_VERSION=2.1.280\nARG CODEX_VERSION=0.145.0\n")
         write(self.repo / "server/control-plane/frontend/package.json", "{}\n")
         self.signing_key = root / "release-signing.key"
@@ -168,7 +170,9 @@ def test_default_exports_only_init_and_exact_target_sql(release):
         assert marker in {"  ", " *"}
         assert hashlib.sha256((folder / filename).read_bytes()).hexdigest() == digest
     with tarfile.open(str(folder) + ".tar.gz") as archive:
-        assert f"{folder.name}/manifest.json" in archive.getnames()
+        names = set(archive.getnames())
+        for artifact in ("manifest.json", "node-upgrader.compose.yml", "prepare-node-deployment.sh"):
+            assert f"{folder.name}/{artifact}" in names
     node_tar = folder / "images/beatrice-execution-node-1.2.0.tar"
     signature = (folder / "images/beatrice-execution-node-1.2.0.tar.sig").read_text()
     public_key = load_public_key(release.repo / "deploy/release-signing.pub")

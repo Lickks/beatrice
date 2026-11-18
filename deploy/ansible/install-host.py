@@ -187,8 +187,9 @@ def install(p):
         # 参数在 CP 和执行器均受格式校验，不接受用户自定义 nginx 指令。
         if not re.fullmatch(r"[A-Za-z0-9.:-]+", server_name):
             raise ValueError("节点域名格式不正确")
+        bind = f"[::]:{listen}" if ":" in server_name else str(listen)
         nginx = f'''server {{
-    listen {listen} ssl;
+    listen {bind} ssl;
     server_name {server_name};
     ssl_certificate {root}/tls_cert.pem;
     ssl_certificate_key {root}/tls_key.pem;

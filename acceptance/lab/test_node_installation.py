@@ -4,19 +4,20 @@ import json
 import os
 import time
 import pytest
-from lab import Cp, acc_name
+from bridge import ClaudeBridge, pick_cheap_model
+from lab import Cp, TmpAccount, acc_name, fake
 
 pytestmark = [pytest.mark.weekly, pytest.mark.slow(1200)]
 
 
-def wait_job(cp, job_id, expected, timeout=900):
+def wait_job(cp, job_id, expected, timeout=900, *, forbidden=()):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = cp.must("admin_node_install_overview")
         job = next(j for j in result["jobs"] if j["id"] == job_id)
         if job["status"] in expected:
             return job
-        assert job["status"] not in ("failed", "stopped"), f"安装步骤 {job['step']} 未完成：{job.get('error')}"
+        assert job["status"] not in ("failed", "stopped", *forbidden), f"安装步骤 {job['step']} 未完成：{job.get('error')}"
         time.sleep(2)
     raise AssertionError(f"节点安装任务 {job_id} 未在 {timeout} 秒内完成")
 
@@ -31,17 +32,14 @@ def installed_node(cp: Cp):
     overview = cp.must("admin_node_install_overview")
     assert overview["configured"] and overview["executor_online"], "测试控制面尚未配置节点部署或执行器未连接"
     assert not any(j["status"] in ("queued", "running", "waiting_fingerprint", "waiting_confirm", "awaiting_auth") for j in overview["jobs"]), "另有未完成节点部署，不能占用执行器"
-    job = cp.must("admin_node_install_start", {**spec, "mode": "install", "name": acc_name("installed-node")})
+    fields = ("host", "port", "username", "password", "private_key", "passphrase", "sudo_password")
+    job = cp.must("admin_node_install_start", {**{key: spec[key] for key in fields if key in spec}, "mode": "install"})
     try:
         current = wait_job(cp, job["id"], {"waiting_fingerprint"})
         assert current["fingerprint"] == expected_fingerprint, "靶机 SSH 主机指纹不匹配，禁止继续安装"
         cp.must("admin_node_install_action", {"job_id": job["id"], "action": "fingerprint", "fingerprint": expected_fingerprint})
-        wait_job(cp, job["id"], {"waiting_confirm"})
-        cp.must("admin_node_install_action", {"job_id": job["id"], "action": "install", "confirm": True})
-        ready = wait_job(cp, job["id"], {"awaiting_auth"})
-        assert ready["engines"].get("claude") and ready["engines"].get("codex"), "无人值守安装靶机需使用两个引擎均配置好的测试网关"
-        done = cp.must("admin_node_install_action", {"job_id": job["id"], "action": "complete"})
-        assert done["status"] == "succeeded"
+        done = wait_job(cp, job["id"], {"succeeded"}, forbidden=("waiting_confirm", "awaiting_auth"))
+        assert done["engines"] == {"claude": True, "codex": True}
         yield done
     finally:
         current = next(j for j in cp.must("admin_node_install_overview")["jobs"] if j["id"] == job["id"])
@@ -60,6 +58,29 @@ def test_new_node_installs_and_reports_ready(cp: Cp, installed_node):
     assert node["status"] == "online"
     assert node["public_url"] == installed_node["public_url"]
     assert node["server_version"] == installed_node["version"]
+    account = TmpAccount(cp, node["id"])
+    try:
+        assigned = account.login()
+        assert assigned.url == node["public_url"]
+        name = acc_name("node-turn")
+        assigned.must("workspace_create", {"name": name})
+        try:
+            cwd = assigned.must("whoami")["personal_root"] + "/workspaces/" + name
+            bridge = ClaudeBridge(assigned.url, assigned.token)
+            try:
+                bridge.hello()
+                bridge.start(session_id=acc_name("sess"), cwd=cwd, model=pick_cheap_model(assigned, "claude-code"),
+                             permission_mode="default")
+                bridge.send_text(fake({"text": "BEATRICE_NODE_READY"}))
+                result = bridge.drain_turn(timeout=90)
+                assert "BEATRICE_NODE_READY" in result["text"], result["text"]
+                bridge.close_query()
+            finally:
+                bridge.close()
+        finally:
+            assigned.must("workspace_delete", {"name": name, "confirm_name": name})
+    finally:
+        account.delete()
 
 
 @pytest.mark.case("C-15")

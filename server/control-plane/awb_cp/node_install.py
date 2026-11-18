@@ -18,7 +18,7 @@ from awb_cp.node_upgrade import NodeUpgradeError
 KEY = "node.deployment"
 BUSY = {"queued", "running", "waiting_fingerprint", "waiting_confirm", "authorizing", "awaiting_auth"}
 STEPS = ("connect", "inspect", "runtime", "image", "database", "configure", "start", "register", "engines", "complete")
-PUBLIC_JOB = {"id", "node_id", "name", "host", "port", "username", "public_url", "mode", "version", "status", "step", "fingerprint", "report", "error", "created_at", "updated_at", "engine", "engines", "login", "cancel_requested", "action", "events", "maintenance_ready"}
+PUBLIC_JOB = {"id", "node_id", "name", "host", "port", "username", "public_url", "mode", "version", "status", "step", "fingerprint", "report", "error", "created_at", "updated_at", "engine", "engines", "subscription_engines", "login", "cancel_requested", "action", "events", "maintenance_ready"}
 
 
 def text(value: Any, field: str, limit: int, required: bool = True) -> str:
@@ -40,6 +40,17 @@ def host(value: Any) -> str:
 def port(value: Any, field: str = "端口") -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
         raise NodeUpgradeError(f"{field} 必须是 1–65535 的整数", "invalid_port")
+    return value
+
+
+def https_address(target: str, https_port: int) -> str:
+    authority = f"[{target}]" if ":" in target else target
+    return f"https://{authority}" if https_port == 443 else f"https://{authority}:{https_port}"
+
+
+def memory_limit(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= 1048576:
+        raise NodeUpgradeError("节点内存上限必须是至少 2 GB 的整数", "invalid_memory")
     return value
 
 
@@ -92,18 +103,21 @@ class NodeInstallService:
             if interrupted:
                 self._save(state)
         return {"jobs": [self._public(j) for j in reversed(state["jobs"])],
-                "config": state["config"].get("public", {}),
+                "config": state["config"].get("public", {"control_url": self.service.public_base_url()}),
                 "configured": bool(state["config"]),
                 "executor_online": time.monotonic() - self.executor_seen < 30,
                 "executor_registered": bool(state.get("executor_key")),
-                "images": self.upgrades.overview()["images"]}
+                "image_ready": self._current_image(self.upgrades.overview()) is not None,
+                "version": self._release_version()}
 
     def configure(self, params: dict[str, Any]) -> dict[str, Any]:
         public = {"control_url": url(params.get("control_url"), "控制面对外地址"),
                   "mysql_host": host(params.get("mysql_host")),
                   "mysql_port": port(params.get("mysql_port"), "MySQL 端口"),
                   "mysql_user": text(params.get("mysql_user"), "建库账号", 128),
-                  "mysql_source": text(params.get("mysql_source"), "节点数据库账号允许来源", 253)}
+                  "mysql_source": text(params.get("mysql_source"), "节点数据库账号允许来源", 253),
+                  "node_https_port": port(params.get("node_https_port", 443), "节点 HTTPS 端口"),
+                  "node_memory_gb": memory_limit(params.get("node_memory_gb", 4))}
         if not re.fullmatch(r"[A-Za-z0-9.%_:-]+", public["mysql_source"]):
             raise NodeUpgradeError("数据库来源只能填 IP、网段匹配或 %", "invalid_parameter")
         private = {name: text(params.get(name), name, limit) for name, limit in (
@@ -128,18 +142,21 @@ class NodeInstallService:
             self._save(state)
         return self.overview()
 
+    @staticmethod
+    def _release_version() -> str:
+        return os.environ.get("AWB_SERVER_VERSION", "dev")
+
+    def _current_image(self, upgrades: dict[str, Any]) -> dict[str, Any] | None:
+        return next((image for image in upgrades["images"] if image["version"] == self._release_version()), None)
+
     def start(self, params: dict[str, Any]) -> dict[str, Any]:
         mode = params.get("mode")
         if mode not in ("install", "adopt", "reinstall"):
             raise NodeUpgradeError("请选择新增、接管或重装", "invalid_mode")
-        name = text(params.get("name"), "节点名称", 128)
-        if any(ord(char) < 32 for char in name):
-            raise NodeUpgradeError("节点名称不能包含换行或控制字符", "invalid_name")
         target = host(params.get("host"))
         username = text(params.get("username"), "SSH 账号", 64)
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*\$?", username):
             raise NodeUpgradeError("SSH 账号格式不正确", "invalid_username")
-        public_url = url(params.get("public_url"), "节点对外地址", https=mode != "adopt")
         ssh_port = port(params.get("port"), "SSH 端口")
         password = params.get("password", "")
         private_key = params.get("private_key", "")
@@ -148,28 +165,25 @@ class NodeInstallService:
             text(val, key, limit, required=False)
         if bool(password) == bool(private_key):
             raise NodeUpgradeError("密码和私钥请选择一种", "invalid_credentials")
-        memory = params.get("memory_gb")
-        if isinstance(memory, bool) or not isinstance(memory, int) or not 2 <= memory <= 1048576:
-            raise NodeUpgradeError("节点内存上限必须是至少 2 GB 的整数", "invalid_memory")
         with self.lock:
             state = self._load()
-            if (mode != "adopt" and not state["config"]) or time.monotonic() - self.executor_seen >= 30:
-                raise NodeUpgradeError("请先配置节点部署，并确认执行器在线", "executor_offline", 409)
+            if time.monotonic() - self.executor_seen >= 30:
+                raise NodeUpgradeError("安装执行器未连接，请联系平台运维检查执行器", "executor_offline", 409)
+            if mode != "adopt" and not state["config"]:
+                raise NodeUpgradeError("请先在平台设置中完成节点部署初始化", "deployment_unconfigured", 409)
             if any(j["status"] in BUSY for j in state["jobs"]):
                 raise NodeUpgradeError("请先完成或停止当前安装任务", "job_active", 409)
+            public_config = state["config"].get("public", {})
+            memory = public_config.get("node_memory_gb", 4)
             upgrade_overview = self.upgrades.overview()
             if any(j["status"] in ("queued", "running") for j in upgrade_overview.get("jobs", [])):
                 raise NodeUpgradeError("有节点镜像升级正在执行，请先等它完成", "job_active", 409)
-            images = upgrade_overview["images"]
-            image = next((i for i in images if i["version"] == params.get("version")), None)
-            expected_version = os.environ.get("AWB_SERVER_VERSION", "dev")
-            if mode != "adopt" and expected_version != "dev" and params.get("version") != expected_version:
-                raise NodeUpgradeError("新节点必须安装与控制面一致的版本", "version_mismatch", 409)
+            image = self._current_image(upgrade_overview)
             if mode != "adopt" and not image:
-                raise NodeUpgradeError("请先上传签名的节点镜像", "image_not_found", 404)
+                raise NodeUpgradeError(f"缺少与控制面同版本的签名镜像（{self._release_version()}）", "image_not_found", 409)
             node_id = f"node-{secrets.token_hex(8)}" if mode == "install" else text(params.get("node_id"), "节点 ID", 64)
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", node_id):
-                raise NodeUpgradeError("节点 ID 只能用字母、数字、下划线和连字符", "invalid_node_id")
+                raise NodeUpgradeError("节点 ID 格式不正确", "invalid_parameter")
             if any(j["node_id"] == node_id and j["status"] not in ("succeeded", "cleaned") for j in state["jobs"]):
                 raise NodeUpgradeError("这个节点已有未完成部署，请打开原任务重试或清理", "node_job_exists", 409)
             existing = self.store.get_node(node_id)
@@ -177,12 +191,16 @@ class NodeInstallService:
                 raise NodeUpgradeError("只能接管或重装已登记的节点", "node_not_found", 404)
             if mode == "reinstall" and self.store.list_user_projections(node_id):
                 raise NodeUpgradeError("重装前请先迁走这个节点的全部用户", "node_has_users", 409)
-            if any(n["name"] == name and n["id"] != node_id for n in self.store.list_nodes()):
-                raise NodeUpgradeError("节点名称已存在", "name_exists", 409)
-            if mode == "adopt":
-                if name != existing["name"] or public_url != existing["public_url"]:
-                    raise NodeUpgradeError("接管保留节点现有名称和地址，请选择目标节点后直接使用原值", "node_mismatch", 409)
-                image = {"version": existing.get("server_version") or expected_version, "sha256": "", "signature": "", "size": 0}
+            if mode == "install":
+                name = target if len(target) <= 128 else node_id
+                public_url = https_address(target, public_config.get("node_https_port", 443))
+                if any(n["name"] == name or n["public_url"] == public_url for n in self.store.list_nodes()):
+                    raise NodeUpgradeError("该主机已登记，请在已有节点中接管或重装", "name_exists", 409)
+            else:
+                name = existing["name"]
+                public_url = url(existing["public_url"], "节点对外地址", https=mode == "reinstall")
+                if mode == "adopt":
+                    image = {"version": existing.get("server_version") or self._release_version(), "sha256": "", "signature": "", "size": 0}
             job_id = secrets.token_hex(8)
             credential = secrets.token_urlsafe(48)
             job = {"id": job_id, "node_id": node_id, "name": name, "host": target, "port": ssh_port,
@@ -218,10 +236,12 @@ class NodeInstallService:
                 if params.get("fingerprint") != job.get("fingerprint"):
                     raise NodeUpgradeError("主机指纹已变化，请重新检查", "fingerprint_mismatch", 409)
                 job.update(status="queued", fingerprint_approved=True)
+                if job["mode"] == "install":
+                    job.update(action="install")
             elif action == "install" and job["status"] == "waiting_confirm":
                 if params.get("confirm") is not True:
                     raise NodeUpgradeError("请先确认安装影响", "confirmation_required")
-                job.update(status="queued", action="install", install_confirmed=True)
+                job.update(status="queued", action="install")
             elif action == "reconnect" and job["status"] in ("failed", "stopped"):
                 password = params.get("password", "")
                 private_key = params.get("private_key", "")
@@ -236,32 +256,23 @@ class NodeInstallService:
             elif action == "retry" and job["status"] in ("failed", "stopped"):
                 job.update(status="queued", error=None, login=None, cancel_requested=False)
             elif action == "check" and job["status"] == "awaiting_auth":
-                for engine in ("claude", "codex"):
-                    job["engines"][engine] = self._engine_ready(job["node_id"], engine)
-                job["error"] = None if all(job["engines"].values()) else "还有引擎未就绪，请核对平台认证配置或完成账号授权"
+                self._check_engines(job)
             elif action == "login" and job["status"] == "awaiting_auth":
                 engine = params.get("engine")
-                if engine not in ("claude", "codex"):
-                    raise NodeUpgradeError("必须指定 claude 或 codex", "invalid_engine")
+                if engine not in job.get("subscription_engines", ("claude", "codex")):
+                    raise NodeUpgradeError("请选择需要订阅授权的引擎", "invalid_engine")
                 job.update(status="queued", action="login", engine=engine, login=None, error=None)
             elif action == "input" and job["status"] == "running" and job.get("action") == "login":
                 code = text(params.get("value"), "授权码", 4096)
                 if "\n" in code or "\r" in code:
                     raise NodeUpgradeError("授权码不能包含换行", "invalid_parameter")
                 job["reply"] = seal(state["executor_key"], code)
-            elif action == "complete" and job["status"] == "awaiting_auth":
-                if not all(job.get("engines", {}).get(e) for e in ("claude", "codex")):
-                    raise NodeUpgradeError("请先完成两个引擎的授权检查", "engine_not_ready", 409)
-                for engine in ("claude", "codex"):
-                    if not self._engine_ready(job["node_id"], engine):
-                        raise NodeUpgradeError("引擎状态已变化，请重新完成授权检查", "engine_not_ready", 409)
-                job.update(status="succeeded", step="complete", sealed=None, connection=None, reply=None, login=None)
             elif action == "cleanup" and job["status"] in ("stopped", "failed", "succeeded"):
                 if params.get("confirm") is not True or job["mode"] != "install":
                     raise NodeUpgradeError("仅能确认清理本次新增节点的资源", "cleanup_refused")
                 if self.store.list_user_projections(job["node_id"]):
                     raise NodeUpgradeError("节点上还有用户，不能清理", "node_has_users", 409)
-                if not job.get("install_confirmed"):
+                if not job.get("install_started") and not any(event["step"] in STEPS[2:] for event in job.get("events", [])):
                     job.update(status="cleaned", sealed=None, connection=None, reply=None, login=None)
                 else:
                     job.update(status="queued", action="cleanup", cancel_requested=False)
@@ -272,14 +283,15 @@ class NodeInstallService:
             return self._public(job)
 
     def claim(self, executor_key: str) -> dict[str, Any] | None:
-        # seal 同时检查 key 格式。首次登记后不允许执行器悄悄换密钥。
+        # 空平台没有绑定到旧密钥的配置或任务。已有部署仍要求原执行器数据卷。
         try:
             seal(executor_key, None)
         except (ValueError, TypeError) as exc:
             raise NodeUpgradeError("执行器公钥格式不正确", "invalid_executor_key") from exc
         with self.lock:
             state = self._load()
-            if state.get("executor_key") not in (None, executor_key):
+            if (state.get("executor_key") not in (None, executor_key)
+                    and (state["config"] or state["jobs"] or time.monotonic() - self.executor_seen < 30)):
                 raise NodeUpgradeError("执行器密钥变化，请恢复原执行器数据卷", "executor_key_changed", 409)
             state["executor_key"] = executor_key
             self.executor_seen = time.monotonic()
@@ -302,6 +314,8 @@ class NodeInstallService:
             self.executor_seen = time.monotonic()
             job["heartbeat"] = time.time()
             if params.get("step") and params["step"] != job.get("step"):
+                if params["step"] == "runtime" and job["action"] == "install":
+                    job["install_started"] = True
                 job.setdefault("events", []).append({"step": params["step"], "at": iso_utc()})
                 job["events"] = job["events"][-100:]
             for field in ("step", "status"):
@@ -349,12 +363,25 @@ class NodeInstallService:
                 raise NodeUpgradeError("节点身份冲突", "node_mismatch", 409)
             return {"public_key": self.service.signer.public_key_pem}
 
-    def _engine_ready(self, node_id: str, engine: str) -> bool:
-        status = self.node_call(node_id, f"{engine}_credential_status", {})
-        if status.get("mode") == "gateway":
-            return bool(status.get("ready"))
-        result = self.node_call(node_id, f"{engine}_credential_verify", {})
-        return bool(result.get("verify", {}).get("ok"))
+    def _check_engines(self, job: dict[str, Any]) -> None:
+        subscriptions = []
+        for engine in ("claude", "codex"):
+            status = self.node_call(job["node_id"], f"{engine}_credential_status", {})
+            if status.get("mode") == "gateway":
+                job["engines"][engine] = bool(status.get("ready"))
+            else:
+                subscriptions.append(engine)
+                result = self.node_call(job["node_id"], f"{engine}_credential_verify", {})
+                job["engines"][engine] = bool(result.get("verify", {}).get("ok"))
+        job["subscription_engines"] = subscriptions
+        if all(job["engines"].values()):
+            job.setdefault("events", []).append({"step": "complete", "at": iso_utc()})
+            job.update(status="succeeded", step="complete", sealed=None, connection=None, reply=None, login=None, error=None)
+        else:
+            job.update(status="awaiting_auth", step="engines", login=None, error=None)
+            if any(not ready and engine not in subscriptions for engine, ready in job["engines"].items()):
+                job["error"] = "有引擎的网关尚未就绪，请检查平台认证配置后重新检查"
+        job["updated_at"] = iso_utc()
 
     def authorized(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
@@ -363,15 +390,14 @@ class NodeInstallService:
                 raise NodeUpgradeError("授权任务已失效", "invalid_state", 409)
             engine, node_id = job["engine"], job["node_id"]
         self.node_call(node_id, f"{engine}_credential_sync", {})
-        if not self._engine_ready(node_id, engine):
-            raise NodeUpgradeError("引擎登录检查未通过，请重试授权", "auth_failed", 409)
         with self.lock:
             state = self._load()
             job = self._job(state, job_id)
             if job["status"] != "running" or job["lease"] != params.get("lease") or job["cancel_requested"]:
                 raise NodeUpgradeError("授权任务已停止", "invalid_state", 409)
-            job["engines"][engine] = True
-            job.update(status="awaiting_auth", step="engines", login=None, error=None)
+            self._check_engines(job)
+            if not job["engines"][engine]:
+                job["error"] = "引擎登录检查未通过，请重试授权"
             self._save(state)
             return self._public(job)
 
@@ -387,8 +413,7 @@ class NodeInstallService:
                 raise NodeUpgradeError("等待节点完成注册并应用平台配置", "node_not_ready", 409)
             # 通过 CP 到节点的正式管理链路验签，不能只看宿主内的 /ready。
             self.node_call(job["node_id"], "settings_get", {})
-            for engine in ("claude", "codex"):
-                job["engines"][engine] = self._engine_ready(job["node_id"], engine)
+            self._check_engines(job)
             self._save(state)
             return {"ready": True}
 

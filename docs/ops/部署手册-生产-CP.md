@@ -6,7 +6,7 @@ CP 是控制面，管账号、节点归属、模型目录和客户端发版。�
 |---|---|
 | 全新机器第一次装 CP | 第 1 节 |
 | 已有 CP，升级到新版本 | 第 2 节 |
-| 在管理端安装、接管和升级 Node | 第 3 节，部署一次节点执行器 |
+| 在管理端安装、接管和升级 Node | 第 3 节，准备节点执行器与版本镜像 |
 
 ## 1. 全新机器部署
 
@@ -95,7 +95,7 @@ CP 主机的操作：
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control`、持久化 `/data` 与 MinIO 专用桶必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
 4. DBA 核对 `beatrice_control` 的 schema 为 v14、全部 Node 库为 v8，然后对 `beatrice_control` 执行 `sql/alter-control-1.5.0-to-1.6.0.sql`，确认仍为 v14（只动 `team_*` 各表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
-5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**（MinIO 的 `AWB_OBJECT_STORE_*` 五项同样原样保留，不要改），仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇第 4 节。
+5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**（MinIO 的 `AWB_OBJECT_STORE_*` 五项同样原样保留，不要改），仍保持用户访问关闭。按第 3 节准备同版本节点镜像并升级执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇第 4 节。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 
 注意事项：
@@ -117,28 +117,19 @@ CP 主机的操作：
 3. 执行器网络须能访问 CP、共享 MySQL 和待部署机器的 SSH。新节点的 SSH 凭据在管理端向导填写，不预先在节点安装软件或分发 SSH 公钥。
 4. 已有执行器的 `inventory.ini`、密钥与 `known_hosts` 挂载保留，已有升级能力照常。节点通过管理端「接管已有节点」后，执行器使用自动维护的记录，不再要求运维为新增节点编辑清单。
 
-### 3.2 起容器
+### 3.2 随控制面安装和升级
+
+控制面启动且 `/ready` 返回就绪后，在控制面主机上、解压后的发布包目录运行：
 
 ```bash
-docker run -d \
-  --name beatrice-node-upgrader \
-  --restart unless-stopped \
-  --network host \
-  --log-opt max-size=32m --log-opt max-file=5 \
-  -e AWB_ROLE=node-upgrader \
-  -e AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
-  -e AWB_UPGRADER_TOKEN=<与 CP 相同> \
-  -v beatrice-node-upgrader-data:/data \
-  beatrice-control-plane:<版本>
+bash prepare-node-deployment.sh /path/to/control-plane.env
 ```
 
-`--network host` 让它能访问只绑在宿主回环上的 CP，也能直连各 Node 宿主的 SSH。数据卷同时保存执行器密钥、维护记录和镜像缓存，必须持久化与备份，并留出至少一个 Node 镜像及传输缓存的空间。
+环境文件需包含与控制面一致的 `AWB_UPGRADER_TOKEN`。输入管理端口令后，脚本将本版签名节点镜像入库，用发布包内的 Compose 文件启动或更新同版本执行器。同一版本可重复运行。
 
-验收：打开管理端「节点」，「节点部署」显示「安装执行器在线」；从「部署配置」填写公共数据库和证书配置，然后通过 SSH 向导添加节点，见 [Node 篇](部署手册-生产-Node.md)。执行器密钥在首次连接时与 CP 绑定，后续更换空数据卷会被拒绝，恢复时使用原数据卷。
+执行器使用 `beatrice-node-upgrader-data` 持久卷。已有执行器若由 `docker run` 管理，先确认原持久卷，并在无任务运行时删除旧容器、保留原数据卷，再切到 Compose。已有手工维护清单时，也要在 Compose 中挂回原清单目录并沿用原 `AWB_UPGRADER_DIR`。使用其他卷名时，将 Compose 文件中的卷名改成实际持有执行器身份的卷。
 
-### 3.3 升级执行器
-
-随 CP 一起换：CP 换成新版本镜像时，执行器也删掉旧容器、用同一个新版本 tag 按 3.2 重新起。执行器原持久数据卷必须沿用；已有手工清单的只读挂载同样沿用。
+首次使用时，在管理端「平台设置 → 节点部署 → 平台初始化」保存公共数据库和证书配置。此后每次加节点直接从「节点 → 添加节点」进入。执行器失联时，在控制面主机查看执行器日志与持久卷。
 
 ## 4. 聊天工具渠道（可选）
 

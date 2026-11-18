@@ -266,6 +266,7 @@ services:
       AWB_UPGRADER_DIR: /upgrader
     volumes:
       - beatrice-upgrader-ssh:/upgrader:ro
+      - beatrice-node-upgrader-data:/data
       - ./lab-upgrader/release-signing-lab.pub:/lab-upgrader/release-signing-lab.pub:ro
 
   # 执行器的 SSH 靶机：inventory 里的 node_a / node_b 都指向它，docker 是只记账的假命令。
@@ -289,6 +290,7 @@ services:
 
 volumes:
   beatrice-upgrader-ssh:
+  beatrice-node-upgrader-data:
   beatrice-control-data:
   beatrice-node-a-data:
   beatrice-node-b-data:

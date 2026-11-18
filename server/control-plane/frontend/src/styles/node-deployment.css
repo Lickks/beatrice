@@ -1,6 +1,7 @@
-.deploy-toolbar, .deploy-job { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.deploy-job { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .deploy-jobs, .deploy-form { display: flex; flex-direction: column; gap: 16px; }
-.deploy-jobs { margin-top: 16px; }
+.deploy-jobs { gap: 8px; }
+.deploy-form details[open] > summary { margin-bottom: 8px; }
 .deploy-job { width: 100%; text-align: left; }
 .deploy-job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .deploy-job > span:not(.deploy-job-name) { flex-shrink: 0; }

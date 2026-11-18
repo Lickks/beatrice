@@ -7,7 +7,7 @@ import { IconPause, IconPlay, IconPlus, IconRefresh } from "../../icons";
 import "../../styles/nodes.css";
 import NodeDetail, { parseTab, type Tab } from "./NodeDetail";
 import NodeOverview from "./NodeOverview";
-import NodeDeployment from "./NodeDeployment";
+import NodeDeployment, { type DeploymentTarget } from "./NodeDeployment";
 import { message, useEngineVersions, type NodeRow } from "./shared";
 
 // C5（冻结决策）：自动刷新只读 CP 已接收的心跳快照（≤30 秒陈旧 + stale 标识），
@@ -30,7 +30,7 @@ export default function NodesWorkbench() {
   const [paused, setPaused] = useState(false);
   const [updated, setUpdated] = useState<Date | null>(null);
   const [collecting, setCollecting] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [deploymentTarget, setDeploymentTarget] = useState<DeploymentTarget | null>(null);
   const inFlight = useRef(false);
 
   const snapshotOf = useCallback(async (id: string, refresh: boolean): Promise<Pick<NodeRow, "snapshot" | "error">> => {
@@ -103,19 +103,20 @@ export default function NodesWorkbench() {
       {errorBar}
       {selected ? <NodeDetail
         key={selected.node.id} row={selected} latest={latest} versions={versions} collecting={collecting} tab={tab} onTab={setTab}
+        onDeploy={mode => setDeploymentTarget({mode, nodeId: selected.node.id, name: selected.node.name})}
         onCollect={() => collectOne(selected.node.id)} onReload={() => load()} onDeleted={() => { toast("节点已删除"); navigate("/nodes"); void load(true); }}
       /> : <EmptyState loading={!missing}>没有找到这个节点，可能已被删除。</EmptyState>}
     </DetailPage> : <>
       <PageHeader title="节点" count={loaded ? rows.length : undefined} actions={<>
         {refreshState}
-        <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />添加节点</button>
+        <button type="button" onClick={() => setDeploymentTarget({mode: "install"})}><IconPlus />添加节点</button>
       </>} />
       <PageBody>
         {errorBar}
         <NodeOverview rows={rows} latest={latest} versions={versions} loading={loading && !loaded}
-          onSelect={select} onCreate={() => setCreateOpen(true)} />
+          onSelect={select} onCreate={() => setDeploymentTarget({mode: "install"})} />
       </PageBody>
     </>}
-    {token && !nodeId && <NodeDeployment token={token} nodes={rows.map(row => row.node)} open={createOpen} onClose={() => setCreateOpen(false)} onChange={() => void load()} />}
+    {token && <NodeDeployment token={token} target={deploymentTarget} list={!nodeId} onClose={() => setDeploymentTarget(null)} onChange={() => void load()} />}
   </>;
 }

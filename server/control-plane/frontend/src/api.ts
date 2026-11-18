@@ -1428,12 +1428,12 @@ export type NodeInstallJob = {
   id: string; node_id: string; name: string; host: string; port: number; username: string;
   public_url: string; mode: "install" | "adopt" | "reinstall"; version: string; status: string; step: string;
   fingerprint?: string; error?: string; report?: {system: string; architecture: string; memory_gb: number; disk_free_gb: number; changes: string};
-  engines: Partial<Record<EngineKey, boolean>>; login?: {url?: string; code?: string; instruction: string};
+  engines: Partial<Record<EngineKey, boolean>>; subscription_engines?: EngineKey[]; login?: {url?: string; code?: string; instruction: string};
   engine?: EngineKey; events?: {step: string; at: string}[]; cancel_requested: boolean; created_at: string; updated_at: string;
 };
 export type NodeDeploymentOverview = {
   jobs: NodeInstallJob[]; config: Record<string, string | number>; configured: boolean;
-  executor_online: boolean; executor_registered: boolean; images: {version: string}[];
+  executor_online: boolean; executor_registered: boolean; image_ready: boolean; version: string;
 };
 export const getNodeDeployment = (token: string) => rpc<NodeDeploymentOverview>(token, "admin_node_install_overview");
 export const configureNodeDeployment = (token: string, params: Record<string, unknown>) => rpc<NodeDeploymentOverview>(token, "admin_node_install_configure", params);

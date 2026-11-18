@@ -184,6 +184,9 @@ cleanup() {
 trap cleanup EXIT
 STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/${RELEASE_NAME}.staging.XXXXXX")
 mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/sql"
+for asset in node-upgrader.compose.yml prepare-node-deployment.sh; do
+  cp "$REPO_ROOT/deploy/production/offline/$asset" "$STAGING_DIR/$asset"
+done
 
 for doc in '部署手册-生产总览.md' '部署手册-生产-CP.md' '部署手册-生产-Node.md'; do
   cp "$REPO_ROOT/docs/ops/$doc" "$STAGING_DIR/docs/$doc"
@@ -274,7 +277,7 @@ const manifest = {
 fs.writeFileSync(process.argv[2], `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 JS
 
-if find "$STAGING_DIR" \( -type d \( -name data -o -name keys -o -name migration-export \) -o -type f \( -name '.env' -o -name '*.sh' \) \) -print -quit | grep -q .; then
+if find "$STAGING_DIR" \( -type d \( -name data -o -name keys -o -name migration-export \) -o -type f \( -name '.env' -o \( -name '*.sh' ! -path "$STAGING_DIR/prepare-node-deployment.sh" \) \) \) -print -quit | grep -q .; then
   die "runtime data, env files, or scripts entered release staging directory"
 fi
 

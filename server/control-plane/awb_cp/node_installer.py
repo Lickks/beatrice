@@ -258,8 +258,12 @@ class Installer:
         sockets = self._exec(client, "awk 'NR>1 && $4==\"0A\" {print $2}' /proc/net/tcp /proc/net/tcp6").splitlines()
         occupied = {int(line.rsplit(":", 1)[1], 16) for line in sockets if ":" in line}
         listen_port = urlsplit(job["public_url"]).port or 443
-        if job["mode"] == "install" and job.get("action") == "inspect" and occupied.intersection({8788, listen_port}):
-            raise InstallFailure("节点服务端口或 HTTPS 端口已占用，请换一台专用机器")
+        if job["mode"] == "install" and occupied.intersection({8788, listen_port}):
+            marker = shlex.quote(f"/etc/beatrice/nodes/{job['node_id']}/installation.json")
+            command = "sh -c " + shlex.quote(f"if test -f {marker}; then cat {marker}; else echo '{{}}'; fi")
+            owner = self._exec(client, self._sudo(job, credentials, command), self._data(job, credentials))
+            if json.loads(owner) != {"job_id": job["id"], "node_id": job["node_id"]}:
+                raise InstallFailure("节点服务端口或 HTTPS 端口已占用，请换一台专用机器")
         config = job["config"].get("public", {})
         for hostname, target_port in (() if job["mode"] == "adopt" else ((config["mysql_host"], config["mysql_port"]), (urlsplit(config["control_url"]).hostname, urlsplit(config["control_url"]).port or (443 if config["control_url"].startswith("https") else 80)))):
             # 宿主到 CP/MySQL 的 TCP 连通性，通过 shell 的 bash TCP 内建检测，不依赖 nc/python。
@@ -313,7 +317,10 @@ class Installer:
         extension = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
         names = [("DNS", value) for value in extension.get_values_for_type(x509.DNSName)]
         names += [("IP Address", str(value)) for value in extension.get_values_for_type(x509.IPAddress)]
-        ssl.match_hostname({"subjectAltName": names}, urlsplit(job["public_url"]).hostname)
+        try:
+            ssl.match_hostname({"subjectAltName": names}, urlsplit(job["public_url"]).hostname)
+        except ssl.CertificateError as error:
+            raise InstallFailure("平台证书未覆盖节点地址，请使用受信任的主机名连接") from error
 
     def _database_owner(self, cursor, job, database, *, creating=False):
         # MySQL DDL 不能事务回滚。执行器先持久记下创建意图；在进程恰好死在
@@ -534,14 +541,14 @@ class Installer:
                 hostname = job["host"] if job["port"] == 22 else f"[{job['host']}]:{job['port']}"
                 private_write(self.work / f"{job['node_id']}.known_hosts", f"{hostname} {peer.get_name()} {peer.get_base64()}\n")
                 self._persist_maintenance(job, credentials, run)
-                self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]})
-                self._progress(job, status="awaiting_auth", step="engines")
+                self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]}, timeout=140)
                 return
             stage("inspect")
+            self._validate_tls(job, unseal(self.private, job["config"]["sealed"]))
             self._inspect(client, job, credentials)
+            stage("runtime")
             self._exec(client, self._sudo(job, credentials, "sh -c 'command -v python3 >/dev/null || (apt-get update && apt-get install -y python3)'"), self._data(job, credentials))
             self._remote(client, job, credentials, "claim")
-            stage("runtime")
             maintenance = self._maintenance(job, credentials)
             self._remote(client, job, credentials, "runtime", guard=(ASSETS / "beatrice-apparmor-guard").read_text(),
                          guard_unit=(ASSETS / "beatrice-apparmor-guard.service").read_text())
@@ -575,8 +582,7 @@ class Installer:
                     ready = json.loads(raw)
                     if ready.get("status") != "ready" or ready.get("node_id") != job["node_id"]:
                         raise InstallFailure("节点隔离或启动检查尚未通过")
-                    self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]})
-                    self._progress(job, status="awaiting_auth", step="engines")
+                    self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]}, timeout=140)
                     return
                 except Exception:
                     time.sleep(5)

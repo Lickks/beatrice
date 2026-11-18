@@ -27,7 +27,7 @@ export function parseTab(value: string | null): Tab {
 }
 
 export default function NodeDetail({
-  row, latest, versions, collecting, tab, onTab, onCollect, onReload, onDeleted,
+  row, latest, versions, collecting, tab, onTab, onCollect, onReload, onDeleted, onDeploy,
 }: {
   row: NodeRow;
   latest: Record<string, string>;
@@ -38,6 +38,7 @@ export default function NodeDetail({
   onCollect: () => Promise<void>;
   onReload: () => Promise<void>;
   onDeleted: () => void;
+  onDeploy: (mode: "adopt" | "reinstall") => void;
 }) {
   const { token } = useAuth();
   const navigate = useNavigate();
@@ -106,6 +107,8 @@ export default function NodeDetail({
         <button type="button" onClick={() => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&action=image`)}>升级…</button>
         <MoreMenu items={[
           { key: "engines", label: "引擎版本与更新", onClick: () => navigate(`/upgrades?node=${encodeURIComponent(node.id)}`) },
+          { key: "adopt", label: "接管节点…", onClick: () => onDeploy("adopt") },
+          { key: "reinstall", label: "重装节点…", onClick: () => onDeploy("reinstall") },
           { key: "delete", label: "删除节点…", danger: true, divider: true, disabled: !!deleteBlock || busy, reason: deleteBlock || "处理中…", onClick: () => setConfirmDelete(true) },
         ]} />
       </div>
