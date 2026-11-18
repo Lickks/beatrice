@@ -21,14 +21,13 @@ const RESET_RETRY_MS = 5_000;
 const RESET_RETRY_WINDOW_MS = 60_000;
 const listeners = new Set<() => void>();
 let snapshot: AwbPersonalQuotaWindow | null = null;
-let watchingIdentity = false;
+let watchingEvents = false;
 let reading = false;
 let readStartedAt = -Infinity;
 let nextReadAt = 0;
 let postTurnReadAt = Infinity;
 let remainingPostTurnReads = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let stopWatchingTurns: (() => void) | undefined;
 
 function getSnapshot(): AwbPersonalQuotaWindow | null {
   return snapshot;
@@ -109,8 +108,8 @@ function refreshAfterTurn(): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (!watchingIdentity) {
-    watchingIdentity = true;
+  if (!watchingEvents) {
+    watchingEvents = true;
     watchAwbUsageIdentity(() => {
       reading = false;
       readStartedAt = -Infinity;
@@ -120,15 +119,14 @@ function subscribe(listener: () => void): () => void {
       publish(null);
       scheduleRead();
     });
-  }
-  if (listeners.size === 1) {
-    const stopMakerTurns = window.electronAPI?.maker?.onEvent?.((payload, ownerStamp?: unknown) => {
+    // 设置页会卸载额度入口。继续接收回合通知，返回时再取数。
+    window.electronAPI?.maker?.onEvent?.((payload, ownerStamp?: unknown) => {
       if (!isDataOwnerPushCurrent(ownerStamp)) return;
       if ((payload as { refreshAwbPersonalQuota?: boolean } | null)?.refreshAwbPersonalQuota === true)
         refreshAfterTurn();
     });
     // 团队私人对话在控制面运行。它的终态事件只推给这次对话的用户。
-    const stopTeamTurns = window.electronAPI?.team?.onEvent?.((raw, ownerStamp?: unknown) => {
+    window.electronAPI?.team?.onEvent?.((raw, ownerStamp?: unknown) => {
       if (!isDataOwnerPushCurrent(ownerStamp)) return;
       const event = raw as TeamEvent<{ chat_id?: string }> | null;
       if (
@@ -136,18 +134,14 @@ function subscribe(listener: () => void): () => void {
         (event.type === 'run:completed' || event.type === 'run:failed' || event.type === 'run:cancelled')
       ) refreshAfterTurn();
     });
-    stopWatchingTurns = () => {
-      stopMakerTurns?.();
-      stopTeamTurns?.();
-    };
+  }
+  if (listeners.size === 1) {
     document.addEventListener('visibilitychange', scheduleRead);
     scheduleRead();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
-      stopWatchingTurns?.();
-      stopWatchingTurns = undefined;
       document.removeEventListener('visibilitychange', scheduleRead);
       clearTimeout(timer);
     }

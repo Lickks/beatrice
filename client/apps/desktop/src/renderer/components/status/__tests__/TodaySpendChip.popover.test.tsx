@@ -1158,16 +1158,19 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(sidebar.textContent).toContain('5h 76%');
     expect(bottom().textContent).toContain('剩余 76%');
 
-    // 回合在未打开会话时结束，账本比回合结束晚两次检查之间才记入用量。
-    view.rerender(scene());
+    // 设置页卸载两个入口，期间收到的回合结束通知在返回时兑现。
+    view.rerender(<></>);
     await act(async () => { makerEvent({ refreshAwbPersonalQuota: true }); });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    view.rerender(scene());
+    await act(async () => {});
     expect(rpc).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-    expect(sidebar.textContent).toContain('5h 76%');
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 76%');
     status = { ...status, used: 278 };
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
     view.rerender(scene('codex', 'awb://default'));
-    expect(sidebar.textContent).toContain('5h 72%');
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
     expect(bottom().textContent).toContain('剩余 72%');
 
     view.rerender(scene('cc', 'ssh://lab/project'));
@@ -1175,11 +1178,11 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     status = { ...status, used: 0, resetsAt: now + 18_060 };
     rpc.mockRejectedValueOnce(new Error('temporary failure'));
     await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
-    expect(sidebar.textContent).toContain('5h 72%');
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
     expect(bottom().textContent).toContain('剩余 72%');
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(rpc).toHaveBeenCalledTimes(6);
-    expect(sidebar.textContent).toContain('5h 100%');
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 100%');
     expect(bottom().textContent).toContain('5小时 剩余 100%');
 
     view.rerender(scene());
@@ -1188,7 +1191,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     status = { ...status, used: 100 };
     await act(async () => { teamEvent({ type: 'run:completed', payload: { chat_id: 'chat' } }); });
     expect(rpc).toHaveBeenCalledTimes(7);
-    expect(sidebar.textContent).toContain('5h 90%');
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 90%');
   });
 
   it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的），chip 不落回网关空态文案', () => {
