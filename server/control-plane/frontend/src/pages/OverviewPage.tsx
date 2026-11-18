@@ -342,7 +342,6 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title="概览"
-        desc="服务链路是否通畅、要处理的事和近期用量"
         busy={blocks.some((b) => b.loading) && lastAt > 0}
         actions={
           <>
@@ -358,7 +357,6 @@ export default function OverviewPage() {
           <header className="ov-chain-head">
             <div>
               <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "整条链路正常"}</h2>
-              <p>一次对话从客户端出发，经控制面派到执行节点，由引擎调模型。哪一段出问题，就亮在哪一段。</p>
             </div>
             <span className="hero-sub">{lastAt ? `更新于 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : "加载中"}</span>
           </header>

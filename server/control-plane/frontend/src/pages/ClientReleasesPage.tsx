@@ -158,7 +158,6 @@ export default function ClientReleasesPage() {
         <>
           <PageHeader
             title="客户端发版"
-            desc="桌面客户端各平台安装包的上传、发布和撤回"
             count={loaded ? rows.length : undefined}
             busy={loading && rows.length > 0}
             actions={
@@ -175,7 +174,7 @@ export default function ClientReleasesPage() {
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             <Stats>
               <Stat icon={<IconBox />} tone={currentVersion ? undefined : "warn"} label="已发布" value={count("published")} sub={currentVersion ? `当前对外 v${currentVersion}` : "还没有发布过版本"} />
-              <Stat icon={<IconFile />} label="草稿" value={count("draft")} sub={count("draft") ? "发布前可继续上传安装包" : "没有草稿"} />
+              <Stat icon={<IconFile />} label="草稿" value={count("draft")} />
               <Stat icon={<IconX />} label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>

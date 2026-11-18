@@ -56,7 +56,7 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
     ? <textarea rows={4} value={config[key] || ""} maxLength={limit} required onChange={e => setConfig({...config, [key]: e.target.value})} spellCheck={false} />
     : <input value={config[key] || ""} maxLength={limit} required type={secret ? "password" : key === "mysql_port" ? "number" : "text"} autoComplete="off" onChange={e => setConfig({...config, [key]: key === "mysql_port" ? Number(e.target.value) : e.target.value})} />}</label>;
   return <>
-    <Section title="节点部署" desc="通过 SSH 完成新增、接管和重装；关掉页面不影响任务执行">
+    <Section title="节点部署" desc="关闭页面不影响部署任务。">
       <div className="deploy-toolbar">
         <span><StatusDot tone={overview?.executor_online ? "ok" : "warn"} />{overview?.executor_online ? "安装执行器在线" : "安装执行器未连接"} · {overview?.configured ? "部署配置已保存" : "请先填写部署配置"}</span>
         <button type="button" className="secondary sm" onClick={() => { setConfig({...config, ...overview?.config}); setConfigOpen(true); }}>部署配置</button>
@@ -88,12 +88,12 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
           {field("passphrase", "私钥口令（如有）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
         </>}
         {form.username !== "root" && field("sudo_password", "sudo 密码（免密 sudo 可留空）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
-        <p className="muted">仅支持专用 Ubuntu / Debian x86_64 机器。登录凭据加密交给执行器；安装成功后使用专用维护密钥。</p>
+        <p className="muted">仅支持专用 Ubuntu / Debian x86_64 机器。</p>
       </form>
     </Modal>
     <Modal open={configOpen} title="节点部署配置" onClose={() => setConfigOpen(false)} wide footer={<><button type="button" className="secondary" onClick={() => setConfigOpen(false)}>取消</button><button type="submit" form="node-deployment-config" disabled={busy || !overview?.executor_registered}>保存配置</button></>}>
       {error && <ErrorBar>{error}</ErrorBar>}
-      <p className="muted">公共配置只需设置一次。密码、CA 和证书密钥不回显，修改配置时需重新填写。请使用受客户端和控制面信任的证书；DNS 和安全组需允许访问节点 HTTPS 地址。</p>
+      <p className="muted">密码、CA 和证书密钥不回显，修改时需重新填写。证书须受客户端和控制面信任，节点 HTTPS 地址须可访问。</p>
       <form id="node-deployment-config" className="deploy-form" onSubmit={e => { e.preventDefault(); void action(async () => { await configureNodeDeployment(token, config); setConfigOpen(false); setConfig({...config, mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: ""}); }); }}>
         {cfgField("control_url", "控制面对外地址", 2048)}<div className="deploy-grid">{cfgField("mysql_host", "MySQL 主机", 253)}{cfgField("mysql_port", "MySQL 端口", 5)}{cfgField("mysql_user", "建库账号", 128)}{cfgField("mysql_source", "节点数据库账号允许来源", 253)}</div>
         {cfgField("mysql_password", "建库账号密码", 4096, true)}{cfgField("mysql_ca", "MySQL CA（PEM）", 32768, true, true)}{cfgField("tls_cert", "节点 TLS 证书链（PEM）", 65536, false, true)}{cfgField("tls_key", "节点 TLS 私钥（PEM）", 32768, true, true)}

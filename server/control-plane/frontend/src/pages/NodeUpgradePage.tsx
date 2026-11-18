@@ -55,7 +55,6 @@ export default function NodeUpgradePage() {
   return <>
     <PageHeader
       title="引擎与升级"
-      desc="引擎（Claude Code / Codex）版本更新，以及执行节点镜像升级"
       actions={<button type="button" className="secondary" title="刷新" onClick={refresh}><IconRefresh />刷新</button>}
     />
     <PageBody>

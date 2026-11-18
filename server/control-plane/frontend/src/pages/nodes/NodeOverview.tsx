@@ -267,7 +267,7 @@ function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineC
     </div>
   </button>;
   return <>
-    {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} desc="正在接单" /><CardGrid min={300}>{online.map(card)}</CardGrid></>}
+    {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} /><CardGrid min={300}>{online.map(card)}</CardGrid></>}
     {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} desc="离线或已停用，不会分到新账号" /><CardGrid min={300}>{others.map(card)}</CardGrid></>}
   </>;
 }

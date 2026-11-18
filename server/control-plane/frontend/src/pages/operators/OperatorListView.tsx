@@ -311,7 +311,7 @@ export default function OperatorListView({
     <>
       <Section
         title="账号用起来了吗"
-        desc={lastUse ? "按用量记录看：启用的账号有多少分到了节点、真正用过、最近还在用。点柱子或掉队的那批，下面的列表就只剩它们" : "正在读近 90 天用量…"}
+        desc={lastUse ? "按用量记录统计，点击图表筛选账号。" : "正在读近 90 天用量…"}
         actions={lifeFilter ? <button type="button" className="quiet sm" onClick={() => setLifeFilter("")}>清除筛选</button> : undefined}
       >
         <Funnel
@@ -335,7 +335,7 @@ export default function OperatorListView({
       </Section>
 
       {todo.length > 0 && (
-        <Section title="需要关注" desc="点一个账号直接进入详情">
+        <Section title="需要关注">
           {todo.map((group) => (
             <div className="acc-todo-group" key={group.title}>
               <h3 className="sub-title">{group.title} · {group.rows.length}</h3>
@@ -388,7 +388,7 @@ export default function OperatorListView({
             <option value="archived">已归档</option>
           </select>
         </Toolbar>
-        {view === "node" && <p className="acc-hint">按节点视图下，把账号拖到别的节点分组上即可迁移（未分配的拖上去即分配）。</p>}
+        {view === "node" && <p className="acc-hint">拖动账号可迁移节点；未分配账号可直接分配。</p>}
 
         {sections.length ? (
           <div className="ltable" ref={tableRef} tabIndex={0} onKeyDown={onTableKey} aria-label="账号列表">

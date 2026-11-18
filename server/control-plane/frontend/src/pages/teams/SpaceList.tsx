@@ -61,18 +61,18 @@ export default function SpaceList({
   return (
     <>
       <Stats>
-        <Stat icon={<IconLayers />} tone={totals.risky ? "warn" : undefined} label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
-        <Stat icon={<IconUsers />} label="数字员工" value={totals.employees} sub={orphans.length ? `遗留 ${orphans.length} 个，在下方清理` : "没有遗留员工"} />
-        <Stat icon={<IconSpark />} tone={totals.failed ? "bad" : undefined} label="近 7 天运行" value={totals.runs} sub={totals.failed ? <span className="tag bad">{totals.failed} 次失败</span> : "没有失败"} />
+        <Stat icon={<IconLayers />} tone={totals.risky ? "warn" : undefined} label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : undefined} />
+        <Stat icon={<IconUsers />} label="数字员工" value={totals.employees} sub={orphans.length ? `遗留 ${orphans.length} 个` : undefined} />
+        <Stat icon={<IconSpark />} tone={totals.failed ? "bad" : undefined} label="近 7 天运行" value={totals.runs} sub={totals.failed ? <span className="tag bad">{totals.failed} 次失败</span> : undefined} />
         <Stat icon={<IconUsage />} label="近 7 天 Token" value={fmt(totals.tokens)} sub={`费用 ${fmtCost(totals.cost)}`} />
       </Stats>
 
       {allSeats.length > 0 && (
-        <Section title="数字员工此刻在做什么" desc="每个员工是一个工位：在干活、待命（3 天内干过活）、闲置、唤不醒（所有者已停用，没人能派活）、已归档">
+        <Section title="数字员工此刻在做什么" desc="待命：3 天内运行过；唤不醒：所有者不可用。">
           <SegBar parts={SEAT_ORDER.map((k) => ({ key: k, label: SEAT_NAME[k], value: seatCount(k), tone: ({ stuck: "bad", busy: "ok", ready: "info", idle: "off", archived: "off" } as const)[k] }))} />
           {seatCount("stuck") + seatCount("idle") > 0 && (
             <>
-            <p className="seat-issues-h">需要关注 {seatCount("stuck") + seatCount("idle")} 个 · 共 {allSeats.length} 个工位，其余在干活、待命或已归档的看下面各空间卡片</p>
+            <p className="seat-issues-h">需要关注 {seatCount("stuck") + seatCount("idle")} 个 · 共 {allSeats.length} 个工位</p>
             <ul className="seat-issues">
               {allSeats
                 .filter((x) => x.seat.key === "stuck" || x.seat.key === "idle")
@@ -176,7 +176,7 @@ function SpaceCompare({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: 
   const maxRuns = Math.max(1, ...rows.map((r) => r.runs_7d));
   const maxTok = Math.max(1, ...rows.map((r) => r.tokens_7d));
   return (
-    <Section title="近 7 天对比" desc="运行次数（绿色成功、红色失败）、Token 与费用">
+    <Section title="近 7 天对比" desc="绿色成功，红色失败">
       <div className="team-cmp">
         <div className="team-cmp-row th"><span>空间</span><span>运行</span><span className="r">次数</span><span>Token</span><span className="r">费用</span></div>
         {rows.map((r) => (

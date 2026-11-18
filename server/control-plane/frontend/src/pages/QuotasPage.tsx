@@ -248,7 +248,7 @@ export default function QuotasPage() {
         {data && (
           <div className="quota-insight">
             <ResetLine rows={rows} nameOf={labelOf} />
-            <Section title="额度水位" desc="本档额度已用比例分布">
+            <Section title="额度水位">
               <QuotaLevels rows={rows} />
             </Section>
           </div>

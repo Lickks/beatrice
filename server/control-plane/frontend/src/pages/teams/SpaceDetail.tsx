@@ -111,7 +111,7 @@ export default function SpaceDetail({
         <Stats>
           <Stat icon={<IconUsers />} label="成员" value={space.member_count} />
           <Stat icon={<IconUsers />} label="数字员工" value={space.employee_count} sub={space.archived_employee_count ? `另有 ${space.archived_employee_count} 个已归档` : undefined} />
-          <Stat icon={<IconSpark />} label="近 7 天运行" value={space.runs_7d} sub={space.failed_runs_7d ? <span className="tag bad">{space.failed_runs_7d} 次失败</span> : "没有失败"} />
+          <Stat icon={<IconSpark />} label="近 7 天运行" value={space.runs_7d} sub={space.failed_runs_7d ? <span className="tag bad">{space.failed_runs_7d} 次失败</span> : undefined} />
           <Stat icon={<IconUsage />} label="近 7 天 Token" value={fmt(space.tokens_7d)} sub={`费用 ${fmtCost(space.cost_7d)}`} />
         </Stats>
       </Section>
@@ -167,7 +167,7 @@ export default function SpaceDetail({
           );
         })()}
 
-        <Section title="成员" desc="改角色立即生效；至少保留一个启用中的 owner。">
+        <Section title="成员" desc="角色立即生效，至少保留一位启用中的所有者。">
           <div className="table-wrap">
             <table>
               <thead>
@@ -198,7 +198,7 @@ export default function SpaceDetail({
           </div>
         </Section>
 
-        <Section title="数字员工" desc="含已归档。转交 / 归档 / 删除会记在团队侧的系统操作里。">
+        <Section title="数字员工" desc="含已归档员工。">
           <div className="table-wrap">
             <table>
               <thead>

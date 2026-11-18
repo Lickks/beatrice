@@ -113,7 +113,6 @@ export default function OperatorsPage() {
         <>
           <PageHeader
             title="账号"
-            desc="真人账号和数字员工：所在节点、模型分组、登录与运行状态"
             count={loaded ? rows.length : undefined}
             busy={busy && loaded}
             actions={

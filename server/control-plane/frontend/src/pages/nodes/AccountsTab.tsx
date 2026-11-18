@@ -63,7 +63,7 @@ function LoadMix({ users, host }: { users: UserResource[]; host: Host }) {
   return (
     <section className="card lm">
       <header className="lm-head">
-        <div><h2>谁在吃这台机器</h2><p>每条按账号分段：深色是占得最多的几个账号，灰色是系统和其他进程，空白是空余</p></div>
+        <div><h2>谁在吃这台机器</h2></div>
       </header>
       <div className="lm-body">
         {row("CPU", (u) => u.cpu ?? 0, host.cpu, 100, (v) => `${v.toFixed(v < 10 ? 1 : 0)}%`)}

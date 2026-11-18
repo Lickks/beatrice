@@ -17,7 +17,7 @@ export default function SpaceTab({ ctx }: { ctx: DetailCtx }) {
           {!ctx.nodeError && <span className="muted">{q.wsPct === null ? " / 不限" : ` / ${bytes(q.wsLimit)}（${q.wsPct}%）`}，home、工作区和会话数据合计</span>}
         </span>
         <span className="muted">
-          按清理项目批量清（临时文件、下载缓存等）请到 <Link className="link" to={`/space?users=${encodeURIComponent(ctx.operator.id)}`}>空间清理</Link>
+          <Link className="link" to={`/space?users=${encodeURIComponent(ctx.operator.id)}`}>按项目批量清理 →</Link>
         </span>
         {!isAiAccount(ctx.operator) && (
           <button type="button" className="secondary sm" disabled={!!ctx.nodeError} onClick={ctx.newWorkspace}>代建工作区</button>

@@ -197,8 +197,8 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
     <Section
       title={onNode ? "节点数据目录" : "空间浏览"}
       desc={onNode
-        ? "点箭头展开，任意层都能勾选，勾了直接删除。日志、旧引擎版本、已删账号遗留的目录能删；认证、密钥、在用的引擎这类节点运行要用的不能删。现有账号的目录展开后按账号的规则。"
-        : "点箭头展开，任意层都能勾选，勾了直接删除。会话记录、凭证和 home 下的 .claude / .codex / .agents 不能删；勾工作区会清空里面的文件，工作区和会话保留。"}
+        ? "可删除日志、旧引擎和已删账号遗留目录；认证、密钥和在用引擎受保护。现有账号目录按账号规则清理。"
+        : "会话记录、凭证和 home 下的 .claude / .codex / .agents 受保护。删除工作区内容会清空文件，保留工作区和会话。"}
       plain
       actions={<button type="button" className="secondary sm" disabled={busy || loading.size > 0} onClick={() => void reload(true)}><IconRefresh />刷新</button>}
     >

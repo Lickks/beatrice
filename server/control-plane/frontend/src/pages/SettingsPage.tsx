@@ -401,7 +401,7 @@ export default function SettingsPage() {
               label="配置下发"
               value={!settings ? "—" : `${syncNodes.length - syncPending.length}/${syncNodes.length}`}
               unit="台已同步"
-              sub={!settings ? undefined : syncPending.length ? `还没拿到：${syncPending.map((n) => n.error ? `${n.node_id}（${n.error}）` : n.node_id).join("、")}` : "保存后的设置已下发到每台节点"}
+              sub={!settings ? undefined : syncPending.length ? `还没拿到：${syncPending.map((n) => n.error ? `${n.node_id}（${n.error}）` : n.node_id).join("、")}` : undefined}
             />
             {MODEL_ENGINES.map((engine) => (
               <Stat
@@ -448,16 +448,16 @@ export default function SettingsPage() {
 
           {settings && (
             <Section title="连接">
-              <SettingsRow label="节点部署" desc="配置数据库、节点证书，并通过 SSH 自动安装或接管节点。"><Link className="link" to="/nodes?action=deployment-config">管理部署 →</Link></SettingsRow>
-              <SettingsRow label="对外地址" desc="客户端登录时连接的地址">
+              <SettingsRow label="节点部署"><Link className="link" to="/nodes?action=deployment-config">管理部署 →</Link></SettingsRow>
+              <SettingsRow label="对外地址">
                 <span className="mono">{saved.publicUrl || "-"}</span>
                 <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>
               </SettingsRow>
-              <SettingsRow label="模型网关" desc="两个引擎共用的上游地址">
+              <SettingsRow label="模型网关">
                 <span className="mono">{saved.gatewayUrl || "-"}</span>
                 <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>
               </SettingsRow>
-              <SettingsRow label="GitLab 反馈" desc="客户端「反馈问题」提到的 GitLab 项目">
+              <SettingsRow label="GitLab 反馈">
                 <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
                 <button type="button" className="quiet sm" onClick={() => setSection("gitlab")}>配置 →</button>
               </SettingsRow>
@@ -491,12 +491,12 @@ export default function SettingsPage() {
 
       {section === "auth" && (
         <Section title="认证方式" flush>
-          <SettingsRow label="Claude 引擎认证" desc="网关模式走「对外访问」里的模型网关；订阅模式使用节点上登录的账号，订阅凭证在节点详情里同步。">
+          <SettingsRow label="Claude 引擎认证" desc="网关在「对外访问」配置；订阅账号在节点详情同步。">
             <select aria-label="Claude 认证方式" value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
             </select>
           </SettingsRow>
-          <SettingsRow label="Codex 引擎认证" desc="与 Claude 各自独立：Claude 走订阅、Codex 走网关可以同时成立。">
+          <SettingsRow label="Codex 引擎认证" desc="两个引擎可分别选择认证方式。">
             <select aria-label="Codex 认证方式" value={form.codexAuthMode} onChange={(event) => setField("codexAuthMode", event.target.value)} disabled={busy}>
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
             </select>
@@ -514,7 +514,7 @@ export default function SettingsPage() {
       {section === "ldap" && (
         <Section title="LDAP 登录" flush>
           {ldapError && <ErrorBar onRetry={() => void loadLdap()}>{ldapError}</ErrorBar>}
-          <SettingsRow label="启用 LDAP" desc="开启后，绑定了域账号的人用域账号密码登录（Beatrice 账号名或域账号名都行），本地密码不再可用；没绑定的照旧用本地密码。绑定和开号在「域账号」页。">
+          <SettingsRow label="启用 LDAP" desc="开启后，已绑定账号使用域密码，本地密码失效；未绑定账号照旧。可用 Beatrice 或域账号名登录，绑定和开号在「域账号」页。">
             <Switch label="启用 LDAP" checked={form.ldap.enabled} onChange={(value) => setLdapField("enabled", value)} />
           </SettingsRow>
           <SettingsRow label="标签">
@@ -526,14 +526,14 @@ export default function SettingsPage() {
           <SettingsRow label="端口" desc="LDAP 一般 389，LDAPS 一般 636。">
             <input type="number" min="1" max="65535" aria-label="LDAP 端口" value={form.ldap.port} onChange={(event) => setLdapField("port", Number(event.target.value))} />
           </SettingsRow>
-          <SettingsRow label="TLS" desc="不加密时，用户的域密码会以明文经过网络，生产环境请用 LDAPS 或 StartTLS。">
+          <SettingsRow label="TLS" desc="不加密会明文传输域密码，生产环境请用 LDAPS 或 StartTLS。">
             <select aria-label="TLS" value={form.ldap.tls} onChange={(event) => setLdapField("tls", event.target.value as LdapSettingsPatch["tls"])}>
               <option value="none">不加密</option>
               <option value="starttls">StartTLS</option>
               <option value="ldaps">LDAPS</option>
             </select>
           </SettingsRow>
-          <SettingsRow label="Application DN" desc="查人用的服务账号，只要只读权限，不必用域管理员。">
+          <SettingsRow label="Application DN" desc="查询服务账号，仅需只读权限。">
             <input className="sinput mono" aria-label="Application DN" maxLength={LIMITS.ldapDn} value={form.ldap.bind_dn} onChange={(event) => setLdapField("bind_dn", event.target.value)} placeholder="cn=svc-beatrice,cn=Users,dc=example,dc=local" />
           </SettingsRow>
           <SettingsRow label="Application DN 密码" desc={ldap?.bind_password_configured ? "已配置，留空保存不改" : "未配置"}>
@@ -548,10 +548,10 @@ export default function SettingsPage() {
           <SettingsRow label="邮箱属性">
             <input className="sinput mono" aria-label="邮箱属性" maxLength={LIMITS.ldapAttr} value={form.ldap.mail_attr} onChange={(event) => setLdapField("mail_attr", event.target.value)} placeholder="mail" />
           </SettingsRow>
-          <SettingsRow label="搜索过滤器" desc="可选。只会查人（objectClass=person），AD 的组和计算机账号不会出现；这里再加条件，比如只放行某个组的成员。">
+          <SettingsRow label="搜索过滤器" desc="可选，默认仅查人员；可追加条件限制范围，如指定组。">
             <input className="sinput mono" aria-label="搜索过滤器" maxLength={LIMITS.ldapFilter} value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(memberOf=CN=Beatrice,OU=Groups,DC=example,DC=local)" />
           </SettingsRow>
-          <SettingsRow label="测试连接" desc="用上面填的值连一次，不保存。">
+          <SettingsRow label="测试连接" desc="使用当前填写值测试，不保存。">
             <div className="srow-secret">
               <button type="button" className="secondary" disabled={ldapTest.busy || !form.ldap.host} onClick={() => void runLdapTest()}>
                 {ldapTest.busy ? "连接中…" : "测试连接"}
@@ -565,23 +565,23 @@ export default function SettingsPage() {
       {section === "channels" && (
         <Section title="聊天工具渠道" flush>
           {channelsError && <ErrorBar onRetry={() => void loadChannels()}>{channelsError}</ErrorBar>}
-          <SettingsRow label="钉钉" desc="打开后，团队空间里的数字员工可以连钉钉机器人，成员在钉钉私聊或在群里 @ 它干活。">
+          <SettingsRow label="钉钉" desc="允许数字员工连接钉钉机器人，支持私聊和群聊 @。">
             <Switch label="钉钉" checked={form.channels.dingtalk} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, dingtalk: value } }))} />
           </SettingsRow>
-          <SettingsRow label="泛微 E10" desc="打开后，数字员工可以连泛微 E10 工作消息里的机器人；还要在 E10 二开服务里部署桥接插件。">
+          <SettingsRow label="泛微 E10" desc="允许数字员工连接 E10 机器人，需部署桥接插件。">
             <Switch label="泛微 E10" checked={form.channels.weaver} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, weaver: value } }))} />
           </SettingsRow>
           <SettingsRow
             label="泛微桥接令牌"
-            desc={`E10 里的桥接插件用它来取消息，填进插件配置 beatrice.bridge.token；至少 16 位。${channels ? ` ${secretDesc(channels.weaver_bridge_token_configured, channels.weaver_bridge_token_fingerprint)}` : ""}`}
+            desc={`填入 E10 插件配置 beatrice.bridge.token，至少 16 位。${channels ? ` ${secretDesc(channels.weaver_bridge_token_configured, channels.weaver_bridge_token_fingerprint)}` : ""}`}
           >
             <SecretInput label="泛微桥接令牌" value={form.weaverBridgeToken} configured={Boolean(channels?.weaver_bridge_token_configured)} clearing={false} onChange={(value) => setField("weaverBridgeToken", value)} />
           </SettingsRow>
           {channels && !channels.public_base_url_configured && !saved.publicUrl ? (
-            <Note tone="warn">打开前先在「对外访问」里填对外访问地址：成员第一次在聊天工具里找数字员工时，要打开这个地址关联 Beatrice 账号。</Note>
+            <Note tone="warn">请先填写「对外访问地址」，供成员首次关联 Beatrice 账号。</Note>
           ) : (
             <>
-              <Note>关掉某个平台后，已连接的机器人不再处理消息，重新打开后照常。连接、断开机器人在客户端数字员工详情的「能力 → 集成」里。</Note>
+              <Note>关闭渠道会暂停机器人消息处理，重新开启后恢复。机器人连接在客户端员工详情「能力 → 集成」管理。</Note>
               {form.channels.weaver && saved.publicUrl && (
                 <Note>
                   泛微 E10 桥接插件的 beatrice.bridge.url 填 <code>{saved.publicUrl.replace(/\/+$/, "")}</code>；机器人「自定义回调」的地址填{" "}
@@ -595,7 +595,7 @@ export default function SettingsPage() {
 
       {section === "gitlab" && (
         <Section title="GitLab 反馈" flush>
-          <SettingsRow label="GitLab 地址" desc="用户在客户端提交的问题反馈会创建为这个 GitLab 项目里的 issue。">
+          <SettingsRow label="GitLab 地址" desc="客户端问题反馈会提交到此项目的 issue。">
             <input className="sinput mono" aria-label="GitLab 地址" value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" />
           </SettingsRow>
           <SettingsRow label="项目路径">
@@ -617,16 +617,16 @@ export default function SettingsPage() {
 
       {section === "session" && (
         <Section title="会话与工作区" flush>
-          <SettingsRow label="会话空闲回收" desc="闲置多久后回收（分钟）。Claude 与 Codex 会话共用；正在跑一轮的会话不会被回收，被回收的会话下次发消息时自动接上。节点可用内存低于 25% 时临时按 5 分钟回收。">
+          <SettingsRow label="会话空闲回收" desc="单位分钟，适用于两个引擎。运行中的会话不回收，下次发消息自动恢复；节点可用内存低于 25% 时按 5 分钟回收。">
             <input type="number" min="1" max="1440" aria-label="会话闲置多久后回收（分钟）" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} />
           </SettingsRow>
           <SettingsRow label="上传上限" desc="单个文件，单位 MB。">
             <input type="number" min="1" max="10240" aria-label="上传上限（MB）" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} />
           </SettingsRow>
-          <SettingsRow label="SSH 上传" desc="允许上传到 SSH 项目。">
+          <SettingsRow label="SSH 上传">
             <Switch label="允许上传到 SSH 项目" checked={form.uploadSshEnabled} onChange={(value) => setField("uploadSshEnabled", value)} />
           </SettingsRow>
-          <SettingsRow label="个人磁盘配额" desc="按每个人的整个个人目录（home、工作区和会话数据）算，超出后不能再上传文件，已有内容不受影响。">
+          <SettingsRow label="个人磁盘配额" desc="包含 home、工作区和会话数据。超额后禁止上传，已有内容保留。">
             <Switch label="启用个人磁盘配额" checked={form.workspaceQuotaEnabled} onChange={(value) => setField("workspaceQuotaEnabled", value)} />
           </SettingsRow>
           <SettingsRow label="默认配额" desc="单位 MB，0 表示不限。">

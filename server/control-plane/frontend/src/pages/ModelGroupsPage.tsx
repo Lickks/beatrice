@@ -211,7 +211,7 @@ export default function ModelGroupsPage() {
         count={groups.length || undefined}
         desc={
           hasDefault ? (
-            <>没挂组的账号按默认分组算。勾选即保存，可撤销。</>
+            <>没挂组的账号按默认分组算。</>
           ) : (
             <>没设默认分组：<b>没挂组的账号能看到目录里的全部模型</b>。想把某个模型对所有人藏掉，先设一个默认分组。</>
           )
@@ -255,7 +255,7 @@ export default function ModelGroupsPage() {
           </div>
         )}
 
-        <Section title="授权矩阵" desc={`${label}：每一列是一个分组，勾上 = 该分组的账号能用这个模型${rows.length ? `，共 ${rows.length} 个模型` : ""}`} flush>
+        <Section title="授权矩阵" desc="勾选允许使用，立即保存，可撤销。" flush>
             <div className="mp-matrix-wrap">
               <table className="mp-matrix mp-t">
                 <thead>

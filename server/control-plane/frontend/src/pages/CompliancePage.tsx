@@ -247,7 +247,6 @@ export default function CompliancePage() {
             <div className="empty-hero">
               <span className="empty-hero-ic"><IconShield /></span>
               <h3>{rangeHead}没有人触发官方分类器</h3>
-              <p>Claude 和 Codex 拒答时会在这里留一条记录：哪个账号、哪个会话、什么分类、拒答说明。按账号汇总，点账号看明细。</p>
               <div className="empty-hero-act">
                 {rangeState.range !== "all" && (
                   <button type="button" className="secondary" onClick={() => setRange({ range: "all", from: "", to: "" })}>看全部时间</button>

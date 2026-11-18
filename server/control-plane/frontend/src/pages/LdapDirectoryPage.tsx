@@ -136,7 +136,6 @@ export default function LdapDirectoryPage() {
     <>
       <PageHeader
         title="域账号"
-        desc="把 AD 域账号和 Beatrice 账号对上号，批量开号"
         count={loaded && !error ? entries.length : undefined}
         busy={busy && loaded}
         actions={
@@ -189,7 +188,7 @@ export default function LdapDirectoryPage() {
               return (
                 <section className="card recon">
                   <header className="recon-head">
-                    <div><h2>对账</h2><p>左边是 AD 目录里的人，右边是 Beatrice 里的真人账号，中间重叠的是已经对上的</p></div>
+                    <div><h2>对账</h2></div>
                     <span className="recon-big">{entries.length ? Math.round((bound / entries.length) * 100) : 0}<small>% 目录里的人已能用域账号登录</small></span>
                   </header>
                   <div className="recon-labels">
@@ -203,7 +202,6 @@ export default function LdapDirectoryPage() {
                     <button type="button" className="bound" style={seg(bound)} onClick={() => setFilter("bound")}><b>{bound}</b>已绑定</button>
                     <span className="orphan" style={seg(orphan)}><b>{orphan}</b>域里对不上</span>
                   </div>
-                  <p className="recon-sum">AD 目录 {entries.length} 人，Beatrice 真人账号 {bound + orphan} 个，两边合起来 {unprov + sug + bound + orphan} 个人</p>
                 </section>
               );
             })()}

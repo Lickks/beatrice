@@ -33,7 +33,6 @@ export default function LoginPage() {
           <span>Beatrice</span>
         </div>
         <h1>Beatrice 管理端</h1>
-        <p className="lead">粘贴 admin_token 进入管理端。</p>
         <form onSubmit={onSubmit}>
           <label>
             Admin Token

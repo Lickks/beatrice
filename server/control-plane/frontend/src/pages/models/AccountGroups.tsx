@@ -49,7 +49,6 @@ export default function AccountGroups({
   return (
     <Section
       title="账号归属"
-      desc="点「模型分组」那一列直接改挂；没挂组的账号按默认分组算。"
       flush
       className="mp-wrapHead"
       actions={

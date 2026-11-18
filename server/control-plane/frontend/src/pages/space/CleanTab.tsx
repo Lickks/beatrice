@@ -119,7 +119,7 @@ export default function CleanTab({
         const top = ranked.slice(0, 8);
         const topShare = (top.slice(0, 3).reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0) / total) * 100;
         return (
-          <Section title="磁盘去哪了" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%。点一行直接勾选，再往下选要清的东西`}>
+          <Section title="磁盘去哪了" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%`}>
             <ul className="sp-where">
               {top.map((op) => {
                 const v = op.disk_used_bytes ?? 0;
@@ -137,7 +137,7 @@ export default function CleanTab({
           </Section>
         );
       })()}
-      <Section title="1. 选账号" desc="只列有归属节点的账号。筛选条件可以叠加；勾选会保留在筛选之外。" plain>
+      <Section title="1. 选账号" desc="仅列出已分配节点的账号，筛选后保留已选账号。" plain>
         <Toolbar end={<span className="toolbar-count">已选 {picked.size} 个 · 筛出 {shown.length} / {operators.length}</span>}>
           <label className="input"><IconSearch /><input aria-label="搜索账号" placeholder="搜索账号" value={filters.q} onChange={(e) => setF({ q: e.target.value })} /></label>
           <select aria-label="节点" value={filters.node} onChange={(e) => setF({ node: e.target.value })}>
@@ -215,7 +215,7 @@ export default function CleanTab({
       {scan && (
         <Section
           title="3. 预览"
-          desc="每格是这个账号这一项能腾出多少，点格子取消或选上。执行时节点会按同样的规则再判一次，预览后改过的、被进程占用的会跳过。"
+          desc="数值为可释放空间；执行时跳过已修改或正在使用的文件。"
           plain
           actions={
             <button type="button" className="danger" disabled={busy || !targets.length} onClick={() => setConfirm(true)}>

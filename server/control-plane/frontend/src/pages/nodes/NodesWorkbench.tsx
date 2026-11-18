@@ -106,7 +106,7 @@ export default function NodesWorkbench() {
         onCollect={() => collectOne(selected.node.id)} onReload={() => load()} onDeleted={() => { toast("节点已删除"); navigate("/nodes"); void load(true); }}
       /> : <EmptyState loading={!missing}>没有找到这个节点，可能已被删除。</EmptyState>}
     </DetailPage> : <>
-      <PageHeader title="节点" desc="执行节点的资源、账号与运行状态" count={loaded ? rows.length : undefined} actions={<>
+      <PageHeader title="节点" count={loaded ? rows.length : undefined} actions={<>
         {refreshState}
         <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />添加节点</button>
       </>} />

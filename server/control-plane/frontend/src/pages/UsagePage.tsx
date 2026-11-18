@@ -400,7 +400,6 @@ export default function UsagePage() {
     <>
       <PageHeader
         title="用量"
-        desc="按账号、模型、团队空间看 Token 和费用"
         busy={loading && !!data}
         actions={
           <button type="button" className="icon-btn" title="刷新" onClick={() => void load()}>

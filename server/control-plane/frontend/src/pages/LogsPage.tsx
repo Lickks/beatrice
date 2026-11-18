@@ -244,7 +244,6 @@ export default function LogsPage() {
     <>
       <PageHeader
         title="日志"
-        desc="控制面、执行节点和客户端上报的日志文件，按天归档"
         busy={busy}
         actions={
           <>
@@ -352,7 +351,6 @@ export default function LogsPage() {
               <Section
                 key={`${row.node_id}/${row.day}/${row.uploadCode}`}
                 title={<Copyable text={row.uploadCode}>{row.uploadCode}</Copyable>}
-                desc="客户端上报"
                 actions={
                   <>
                     <button className="quiet sm" type="button" onClick={() => focusUpload(row)}>看这天的日志</button>

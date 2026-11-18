@@ -45,7 +45,7 @@ export default function SpacePage() {
   if (!token) return null;
   return (
     <>
-      <PageHeader title="空间清理" desc="清掉执行节点上账号目录里不要的东西，会话记录和凭证删不掉" />
+      <PageHeader title="空间清理" />
       <PageBody>
         {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
         <nav className="tabs" role="tablist">
