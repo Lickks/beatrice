@@ -275,6 +275,7 @@ export function IssueDetailBody({
   issueId,
   extraActions,
   onDone,
+  onDeleted,
   back,
   highlightCommentId,
   peek,
@@ -284,6 +285,7 @@ export function IssueDetailBody({
   extraActions?: ReactNode;
   /** 收件箱嵌入时给：头部「标记为已完成」（没完成时先改成已完成）/「归档」（已完成时），点完调它把这条通知归档 */
   onDone?: () => void;
+  onDeleted?: () => void;
   back?: BackLink;
   highlightCommentId?: string;
   peek?: IssuePeekChrome;
@@ -543,7 +545,7 @@ export function IssueDetailBody({
           {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
           <IssueActionsMenu
             issue={issue}
-            onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues'), { state: SKIP_ROUTE_MEMORY }))}
+            onDeleted={peek?.onDeleted ?? onDeleted ?? (() => navigate(teamPath(spaceId, 'issues'), { state: SKIP_ROUTE_MEMORY }))}
             trigger={
               <TeamTip text={t('detail.more')}>
                 <button
@@ -706,18 +708,20 @@ export function IssueDetailBody({
 export function IssueDetailPage({
   extraActions,
   onDone,
+  onDeleted,
   back,
   highlightCommentId,
   readsInbox,
 }: {
   extraActions?: ReactNode;
   onDone?: () => void;
+  onDeleted?: () => void;
   back?: BackLink;
   highlightCommentId?: string;
   readsInbox?: boolean;
 } = {}) {
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
-    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} readsInbox={readsInbox} />
+    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={highlightCommentId} readsInbox={readsInbox} />
   );
 }

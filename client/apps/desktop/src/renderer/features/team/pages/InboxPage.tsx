@@ -607,7 +607,7 @@ function InboxBody() {
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const urlIssue = params.get('issue') ?? '';
   const urlView: InboxView = params.get('view') === 'archived' ? 'archived' : 'inbox';
   const { key: navKey, pathname } = useLocation();
@@ -709,6 +709,17 @@ function InboxBody() {
 
   const patchLocal = (item: InboxItem, change: Partial<InboxItem>) =>
     patch((list) => list.map((i) => (i.id === item.id ? { ...i, ...change } : i)));
+
+  const onIssueDeleted = (item: InboxItem) => {
+    const key = groupKey(item);
+    patch((list) => list.filter((row) => groupKey(row) !== key));
+    setSelectedKey((current) => (current === key ? '' : current));
+    if (urlIssue === key) {
+      const next = new URLSearchParams(params);
+      next.delete('issue');
+      setParams(next, { replace: true });
+    }
+  };
 
   const select = (item: InboxItem) => {
     setSelectedKey(groupKey(item));
@@ -997,6 +1008,7 @@ function InboxBody() {
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
+            onDeleted={() => onIssueDeleted(shown)}
           />
         ) : shown?.goal_id ? (
           <GoalDetailEmbed
