@@ -120,6 +120,8 @@ def test_parent_bubble_and_subtree_unsubscribe(me: Node, tmp_account) -> None:
         parent = new_issue(me, sid, title="acc-parent")
         child = new_issue(me, sid, title="acc-child", parent_id=parent["id"])
         must(team("POST", f"/issues/{parent['id']}/subscribe", other), "订阅父任务")
+        must(team("PUT", f"/spaces/{sid}/notification-preferences", other,
+                  {"preferences": {"status_changes": "all"}}), "打开状态变更通知")
         # 子任务的状态冒泡给父任务订阅者（通知指向子任务），评论、优先级不冒泡
         must(team("PATCH", f"/issues/{child['id']}", me, {"status": "in_progress", "priority": "high"}), "改子任务")
         comment(me, child["id"], "acc 子任务评论")

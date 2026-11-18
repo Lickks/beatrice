@@ -2,6 +2,7 @@
  * 附件引用（`attachment://<blob_id>`）的显示：正文里的附件图片，读到之前 / 读不到时显示名字，点开应用内看图层。
  * 编辑器（richNodes）和只读渲染（issues/mentions）共用，不依赖 Tiptap。
  */
+import { useAttachmentDownload } from '../issues/useAttachmentDownload';
 import { Download, ImageIcon, Link2, Maximize2, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError, teamApi } from '../api';
+import { teamApi } from '../api';
 import { loadBlob } from '../blobCache';
 import { AttachmentPreviewLayer } from '../issues/attachments';
 import type { PreviewFile } from '../issues/AttachmentPreview';
@@ -94,10 +95,11 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
   const loaded = useBlobImage(blobId, alt);
   const [open, setOpen] = useState(false);
   const img = useRef<HTMLImageElement>(null);
+  const { downloading, download } = useAttachmentDownload();
   const url = blobId ? loaded : src;
-  const tool = (label: string, icon: ReactNode, run: () => void) => (
+  const tool = (label: string, icon: ReactNode, run: () => void, disabled = false) => (
     <TeamTip text={label}>
-      <button type="button" aria-label={label} className={TOOL_BTN} onClick={run}>
+      <button type="button" disabled={disabled} aria-label={label} className={TOOL_BTN} onClick={run}>
         {icon}
       </button>
     </TeamTip>
@@ -129,12 +131,8 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
           >
             {blobId && tool(t('image.view'), <Maximize2 className="h-3.5 w-3.5" />, () => setOpen(true))}
             {blobId &&
-              tool(t('image.download'), <Download className="h-3.5 w-3.5" />, () =>
-                void teamApi.saveBlob(blobId, alt || blobId).then(
-                  (saved) => saved && toast.success(t('attachment.downloaded')),
-                  (e) => toast.error(decodeTeamError(e).message),
-                ),
-              )}
+              tool(t(downloading ? 'attachment.downloading' : 'image.download'), <Download className="h-3.5 w-3.5" />,
+                () => void download(() => teamApi.saveBlob(blobId, alt || blobId)), downloading)}
             {tool(t('image.copyLink'), <Link2 className="h-3.5 w-3.5" />, () => void copy(blobId ? `![${alt}](${attachmentRef(blobId)})` : src))}
             {tool(t('image.copyImage'), <ImageIcon className="h-3.5 w-3.5" />, () => {
               if (!img.current) return;

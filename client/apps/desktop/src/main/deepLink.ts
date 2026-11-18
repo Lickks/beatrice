@@ -67,7 +67,7 @@ export const OPEN_SHARE_FILE_FLAG = '--open-share-file';
 export type DeepLinkPayload =
   | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
-  | { type: 'team-issue'; spaceId: string; issueId: string }
+  | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
   /** 团队空间分享链接（beatrice://team/join/<码>） */
   | { type: 'team-join'; code: string }
   | { type: 'project'; workingDir: string }
@@ -141,12 +141,20 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
 
 /** Team links describe one fixed destination, never an arbitrary renderer route. */
 function parseTeamChatDeepLink(raw: string): DeepLinkPayload | null {
-  if (raw.length > 4096 || raw.includes('#')) return null;
+  if (raw.length > 8192 || raw.includes('#')) return null;
   const join = /^join\/([0-9a-f]{24})\/?$/.exec(raw);
   if (join) return { type: 'team-join', code: join[1] };
   // beatrice://team/<空间>/issues/<任务>：聊天工具里任务结果带的链接
-  const issue = /^([\w-]{1,128})\/issues\/([\w-]{1,128})$/.exec(raw);
-  if (issue) return { type: 'team-issue', spaceId: issue[1], issueId: issue[2] };
+  const issue = /^([\w-]{1,128})\/issues\/([\w-]{1,128})(?:\?deliverable=([^&?]+))?$/.exec(raw);
+  if (issue) {
+    try {
+      const deliverable = issue[3] === undefined ? undefined : decodeURIComponent(issue[3]);
+      if (deliverable !== undefined && (deliverable.length > 512 || /[\r\n\u0000]/.test(deliverable))) return null;
+      return { type: 'team-issue', spaceId: issue[1], issueId: issue[2], ...(deliverable ? { deliverable } : {}) };
+    } catch {
+      return null;
+    }
+  }
   const match = /^([^/?]+)\/chat\/([^/?]+)(?:\?message=([^&?]+))?$/.exec(raw);
   if (!match) return null;
   try {

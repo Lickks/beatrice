@@ -478,6 +478,43 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
+-- 已归档项目保留历史。旧项目默认活跃。
+SET @stmt := IF(
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_projects' AND COLUMN_NAME = 'archived_at'),
+    'DO 0', 'ALTER TABLE team_projects ADD COLUMN archived_at VARCHAR(40) NULL'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 对话发送回执（重试沿用原消息和运行）
+CREATE TABLE IF NOT EXISTS team_chat_submissions (
+	chat_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(64) NOT NULL,
+	request_hash VARCHAR(64) NOT NULL,
+	message_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	queued BOOL NOT NULL,
+	PRIMARY KEY (chat_id, request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
+
+CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
+	issue_id VARCHAR(64) NOT NULL,
+	recipient_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	until VARCHAR(40) NOT NULL,
+	PRIMARY KEY (issue_id, recipient_id),
+	KEY idx_team_inbox_snoozes_until (until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_subscribers (
+	project_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (project_id, user_id),
+	KEY idx_team_project_subscribers_member (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

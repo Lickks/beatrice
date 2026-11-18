@@ -50,6 +50,13 @@ class TurnSink(Protocol):
     def session(self, session_id: str) -> None: ...
 
 
+@dataclass(frozen=True)
+class SelectedSkill:
+    name: str
+    path: str
+    content: str
+
+
 @dataclass
 class TurnRequest:
     session_key: str
@@ -67,6 +74,17 @@ class TurnRequest:
     extra_options: dict[str, Any] = field(default_factory=dict)
     chat_id: str | None = None
     resume_anchor: dict[str, Any] = field(default_factory=dict)
+    selected_skills: list[SelectedSkill] = field(default_factory=list)
+
+
+def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str:
+    """Claude's SDK path receives the selected instructions directly in its first user turn."""
+    return prompt + "".join(
+        f"\n\nThe user explicitly selected the skill {skill.name} for this turn. "
+        f"Resolve its relative files from the directory containing {skill.path}.\n"
+        f"<selected-skill>\n{skill.content}\n</selected-skill>"
+        for skill in skills
+    )
 
 
 @dataclass
@@ -495,7 +513,7 @@ class ClaudeTurn(NativeConversation):
             self._call("protocol/hello", {"protocolVersion": CCMGR_PROTOCOL_VERSION, "clientId": "awb-team-runner"}, 15)
             self._start_query()
             self._turn_active = True
-            self._send_user(self.req.prompt)
+            self._send_user(with_selected_skill_content(self.req.prompt, self.req.selected_skills))
             while not self._done.wait(1.0):
                 idle = time.monotonic() - self._last_event_at
                 # 插话后 result 已到、宽限期内没再收到事件 → 这一轮真结束了
@@ -1234,7 +1252,7 @@ class CodexTurn(NativeConversation):
         with self._interaction_lock:
             return bool(self._interactions) or self._plan_followup is not None
 
-    def _start_turn(self, text: str, mode: str | None = None) -> None:
+    def _start_turn(self, text: str, mode: str | None = None, *, include_selected_skills: bool = False) -> None:
         self._turn_id = None
         self._proposed_plan = None
         self._last_text = ""
@@ -1243,6 +1261,9 @@ class CodexTurn(NativeConversation):
         self._progress_seen = False
         self._last_activity = time.monotonic()
         params: dict[str, Any] = {"threadId": self._thread_id, "input": [{"type": "text", "text": text}]}
+        if include_selected_skills:
+            params["input"].extend({"type": "skill", "name": skill.name, "path": skill.path}
+                                   for skill in self.req.selected_skills)
         if self.req.effort:
             params["effort"] = self.req.effort
         if mode:
@@ -1274,7 +1295,7 @@ class CodexTurn(NativeConversation):
             raise EngineError("codex returned no thread id")
         self._result.session_id = self._thread_id
         self.sink.session(self._thread_id)
-        self._start_turn(self.req.prompt)
+        self._start_turn(self.req.prompt, include_selected_skills=True)
         while not self._done.is_set():
             self._plan_wake.wait(1.0)
             with self._interaction_lock:

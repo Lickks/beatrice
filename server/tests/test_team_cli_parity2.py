@@ -58,6 +58,25 @@ def test_workflow_tools_create_handoff_switch_project_and_delete() -> None:
     assert e.ok(token, "workflow_delete", {"workflow": made["id"]}) == {"deleted": True}
 
 
+def test_workflow_tools_pick_squads_and_set_custom_status_icons() -> None:
+    e = Env()
+    alice = e.solo_token()
+    bob = e.solo_token(e.bob)
+    squad = http(e, "POST", f"/spaces/{e.space}/squads", body={"name": "Support", "leader_id": e.emp})
+    wf = e.ok(alice, "workflow_create", {"name": "Review", "steps": [
+        {"new_status": {"name": "QA", "icon": "half"}, "handler": "Support"},
+    ]})
+    qa = next(row for row in http(e, "GET", f"/spaces/{e.space}/statuses") if row["key"] == "qa")
+    assert qa["icon"] == "half"
+    assert next(row["handler"] for row in wf["steps"] if row["status_key"] == "qa") == {
+        "type": "squad", "id": squad["id"],
+    }
+    args = {"status_key": "qa", "icon": "check"}
+    assert code(e.call(bob, "workflow_status_set_icon", args)) == (403, "team_admin_required")
+    assert e.ok(alice, "workflow_status_set_icon", args)["icon"] == "check"
+    assert e.ok(alice, "workflow_status_set_icon", {**args, "icon": ""})["icon"] == ""
+
+
 def test_workflow_tools_follow_the_persons_role() -> None:
     e = Env()
     alice = e.solo_token()

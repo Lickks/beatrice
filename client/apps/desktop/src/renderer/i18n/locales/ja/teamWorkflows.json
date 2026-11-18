@@ -98,7 +98,7 @@
     "to": "引き継ぎ先",
     "mode": {
       "none": "引き継ぎなし",
-      "employee": "デジタル社員に引き継ぐ",
+      "employee": "デジタル社員またはチームに引き継ぐ",
       "member": "メンバーに引き継ぐ"
     },
     "modeHint": {
@@ -106,7 +106,7 @@
       "employee": "すぐに実行を開始します",
       "member": "担当者のみ変更し、実行はしません"
     },
-    "pickEmployee": "デジタル社員を選択",
+    "pickEmployee": "デジタル社員またはチームを選択",
     "pickMember": "メンバーを選択",
     "instructions": "このステップの内容",
     "instructionsPlaceholder": "このステップで行うことを入力",

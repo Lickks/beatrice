@@ -20,6 +20,9 @@ export function ProjectMenu({
   onRename,
   onTogglePin,
   onDelete,
+  archived,
+  onToggleArchive,
+  deleting,
   className,
   ctx,
 }: {
@@ -28,6 +31,9 @@ export function ProjectMenu({
   onTogglePin: () => void;
   /** 没权限删除就不给 */
   onDelete?: () => void;
+  archived?: boolean;
+  onToggleArchive?: () => void;
+  deleting?: boolean;
   className?: string;
   ctx?: ContextMenuState;
 }) {
@@ -40,11 +46,16 @@ export function ProjectMenu({
       <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={onTogglePin}>
         {pinned ? t('action.unpin') : t('action.pin')}
       </DropdownMenuItem>
+      {onToggleArchive && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={deleting} onSelect={onToggleArchive}>
+          {t(archived ? 'action.restoreProject' : 'action.archiveProject')}
+        </DropdownMenuItem>
+      )}
       {onDelete && (
         <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={onDelete}>
-            {t('action.deleteProject')}
+          <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={deleting} onSelect={onDelete}>
+            {t(deleting ? 'action.deletingProject' : 'action.deleteProject')}
           </DropdownMenuItem>
         </>
       )}

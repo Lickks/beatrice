@@ -93,7 +93,7 @@
     "to": "交給誰",
     "mode": {
       "none": "不交接",
-      "employee": "交給數字員工",
+      "employee": "交給數字員工或小隊",
       "member": "交給成員"
     },
     "modeHint": {
@@ -101,7 +101,7 @@
       "employee": "立即開始運行",
       "member": "只改負責人，不會自動運行"
     },
-    "pickEmployee": "選擇數字員工",
+    "pickEmployee": "選擇數字員工或小隊",
     "pickMember": "選擇成員",
     "instructions": "這一步要做什麼",
     "instructionsPlaceholder": "這一步要做什麼？",

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import type { TeamEvent } from '../../events';
 import type { TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../../issues/types';
-import { issueDetailKeys, runDetailKey } from '../issueDetail';
+import { issueDetailKeys, runDetailKey, type TimelineData } from '../issueDetail';
 import { applySupplement, applyTimelineEvent, createIssueDetailSync, upsertRun, type IssueDetailSync } from '../issueDetailSync';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
@@ -16,6 +16,7 @@ const issue = (over: Partial<TeamIssue> = {}) => ({ id: 'i1', revision: 3, title
 const comment = (id: string, over: Partial<TeamComment> = {}) =>
   ({ id, type: 'comment', issue_id: 'i1', parent_id: null, thread_root_id: id, content: id, reactions: [], created_at: `2026-10-24T10:00:0${id.length}Z`, revision: 1, ...over }) as unknown as TimelineEntry;
 const run = (id: string, over: Partial<TeamRun> = {}) => ({ id, issue_id: 'i1', status: 'running', created_at: '2026-10-24T10:00:00Z', supplements: [], ...over }) as unknown as TeamRun;
+const timeline = (...entries: TimelineEntry[]): TimelineData => ({ pages: [{ entries, next_cursor: null }], pageParams: [null] });
 
 describe('applyTimelineEvent', () => {
   it('upserts and deletes comments, ignores unknown payloads', () => {
@@ -104,27 +105,27 @@ describe('createIssueDetailSync', () => {
   });
 
   it('writes a new comment into the cached timeline and marks it stale without refetching', () => {
-    qc.setQueryData(issueDetailKeys.timeline('i1'), [comment('a')]);
+    qc.setQueryData(issueDetailKeys.timeline('i1'), timeline(comment('a')));
     sync.handle(ev('comment:created', { issue_id: 'i1', comment: comment('b') }));
-    expect(qc.getQueryData<TimelineEntry[]>(issueDetailKeys.timeline('i1'))?.map((e) => e.id)).toEqual(['a', 'b']);
+    expect(qc.getQueryData<TimelineData>(issueDetailKeys.timeline('i1'))?.pages[0].entries.map((e) => e.id)).toEqual(['a', 'b']);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: issueDetailKeys.timeline('i1'), refetchType: 'none' });
   });
 
   it('falls back to a refetch when nothing is cached or the payload does not fit', () => {
     sync.handle(ev('comment:created', { issue_id: 'i1', comment: comment('b') }));
-    qc.setQueryData(issueDetailKeys.timeline('i2'), []);
+    qc.setQueryData(issueDetailKeys.timeline('i2'), timeline());
     sync.handle(ev('comment:updated', { issue_id: 'i2' }));
     vi.advanceTimersByTime(100);
     expect(invalidated()).toEqual(expect.arrayContaining([JSON.stringify(issueDetailKeys.timeline('i1')), JSON.stringify(issueDetailKeys.timeline('i2'))]));
   });
 
   it('does not write incrementally while the timeline or runs are being refetched, it invalidates instead', () => {
-    qc.setQueryData(issueDetailKeys.timeline('i1'), [comment('a')]);
+    qc.setQueryData(issueDetailKeys.timeline('i1'), timeline(comment('a')));
     qc.setQueryData(issueDetailKeys.runs('i1'), [run('r1')]);
     vi.spyOn(qc, 'isFetching').mockReturnValue(1);
     sync.handle(ev('comment:created', { issue_id: 'i1', comment: comment('b') }));
     sync.handle(ev('run:completed', run('r1', { status: 'completed' })));
-    expect(qc.getQueryData<TimelineEntry[]>(issueDetailKeys.timeline('i1'))?.map((e) => e.id)).toEqual(['a']);
+    expect(qc.getQueryData<TimelineData>(issueDetailKeys.timeline('i1'))?.pages[0].entries.map((e) => e.id)).toEqual(['a']);
     expect(qc.getQueryData<TeamRun[]>(issueDetailKeys.runs('i1'))?.[0].status).toBe('running');
     vi.advanceTimersByTime(100);
     expect(invalidated()).toEqual(expect.arrayContaining([JSON.stringify(issueDetailKeys.timeline('i1')), JSON.stringify(issueDetailKeys.runs('i1'))]));

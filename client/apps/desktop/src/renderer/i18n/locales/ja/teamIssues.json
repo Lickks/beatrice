@@ -24,6 +24,7 @@
     "read": "既読"
   },
   "field": {
+    "requester": "作成依頼者",
     "status": "ステータス",
     "priority": "優先度",
     "assignee": "担当者",
@@ -157,6 +158,7 @@
     "board": "ボード"
   },
   "create": {
+    "copyParentFields": "親タスクからフィールドをコピー",
     "button": "新規イシュー",
     "title": "新規イシュー",
     "titlePlaceholder": "イシューのタイトル",
@@ -203,6 +205,9 @@
     "blocked": "アップロードが終わっていないファイルがあります。完了するまで（失敗したものは削除して）送信できません"
   },
   "attachment": {
+    "downloading": "ダウンロード中…",
+    "copyContents": "内容をコピー",
+    "contentsCopied": "内容をコピーしました",
     "add": "ファイルを添付",
     "delete": "添付ファイル {{name}} を削除",
     "deleteTitle": "この添付ファイルを削除しますか？",
@@ -278,7 +283,11 @@
     "restoreToInbox": "受信トレイに戻す",
     "restoredToInbox": "受信トレイに戻しました",
     "selectAllSubIssues": "サブ Issue をすべて選択",
-    "archivedNote": "アーカイブ済み：既定の一覧と検索に表示されません。再オープンすると解除されます"
+    "archivedNote": "アーカイブ済み：既定の一覧と検索に表示されません。再オープンすると解除されます",
+    "loadOlder": "以前の動きを読み込む",
+    "loadingOlder": "以前の動きを読み込み中…",
+    "jumpLatest": "最新に移動",
+    "jumpLatestUnread": "最新に移動 · 新着 {{count}} 件"
   },
   "activity": {
     "system": "システム",
@@ -414,6 +423,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} を保存しました · {{reason}}",
     "label": "トリガー結果",
     "status": {
       "queued": "キューに追加済み",
@@ -423,9 +433,12 @@
       "blocked": "未トリガー"
     },
     "reason": {
+      "issue_in_backlog": "バックログにあるため実行は保留中です",
+      "run_suppressed": "実行は後で開始します",
+      "coalesced": "キュー内の実行に統合しました",
       "already_active": "すでに処理中",
       "invocation_not_allowed": "このデジタル社員を呼び出す権限がありません",
-      "target_unavailable": "利用不可（アーカイブ済み、または所有者が無効）",
+      "target_unavailable": "引き継ぎ先は現在利用できません",
       "self_trigger_suppressed": "自身はトリガーされません",
       "iteration_limit": "連続実行回数が上限を超えました",
       "ssh_disabled": "このメンバーのSSHツールはオフです"
@@ -457,6 +470,9 @@
     "changeOriginal": "元のイシューを変更"
   },
   "deliverables": {
+    "copyLatestLink": "最新版のリンクをコピー",
+    "linkCopied": "リンクをコピーしました",
+    "copyFailed": "リンクをコピーできませんでした",
     "title": "成果物",
     "version": "第{{n}}版"
   },

@@ -453,8 +453,7 @@ def test_chat_prompt_knows_its_chat_app_conversation() -> None:
     assert_no_multica(group["prompt"], group["brief"], direct)
 
 
-def test_chat_prompt_lists_selected_skills() -> None:
-    """对话里 `/` 选的技能（只认员工启用着的）列在消息前。"""
+def test_chat_dispatch_selects_only_current_member_input_and_enabled_assignments() -> None:
     h = TeamHarness()
     x = setup(h)
     with h.ctx.session() as s:
@@ -463,12 +462,29 @@ def test_chat_prompt_lists_selected_skills() -> None:
             if sid != "tsk3":
                 s.add(tm.TeamEmployeeSkill(employee_id=x.emp, skill_id=sid, enabled=enabled, created_at=iso()))
         s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(), updated_at=iso()))
-        content = ("[/verilog-lint](slash://skill/tsk1) [/off-skill](slash://skill/tsk2) [/unmounted](slash://skill/tsk3) "
-                   "看看")
-        s.add(tm.TeamChatMessage(id="tcm", chat_id="tch", role="user", content=content, created_at=T1))
-    prompt = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
-    assert "Explicitly selected skills:\n- verilog-lint\n\nUser message:\n[/verilog-lint](slash://skill/tsk1)" in prompt
-    assert "off-skill\n" not in prompt.split("User message:")[0] and "unmounted\n" not in prompt.split("User message:")[0]
+    content = ("[/verilog-lint](slash://skill/tsk1) [/off-skill](slash://skill/tsk2) [/unmounted](slash://skill/tsk3)"
+               "\n\n> [/quoted](slash://skill/quoted)\n\n`[/code](slash://skill/code)`")
+    sent = h.client.post("/team/v1/chats/tch/messages", headers=x.alice["headers"],
+                         json={"content": content, "locale": "zh-CN"})
+    assert sent.status_code == 200, sent.text
+    run_id = sent.json()["result"]["run_id"]
+    assert build(h, x, run_id)["selected_skill_ids"] == ["tsk1", "tsk2", "tsk3"]
+    dispatch = h.ctx.services["runs"].claim_for_node(h.default_node["id"], None)[0]
+    assert dispatch["run_id"] == run_id
+    assert dispatch["selected_skill_ids"] == ["tsk1"]
+    with h.ctx.session() as s:
+        background = h.ctx.services["chat"].send(s, s.get(tm.TeamChat, "tch"), x.alice["id"], content)
+    assert build(h, x, background["run_id"])["selected_skill_ids"] == []
+
+
+def test_comment_skill_selections_ignore_agent_authored_and_quoted_replies() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    quoted = add_comment(h, x.alice["id"], "> [/example](slash://skill/example)\n\n[/lint](slash://skill/lint)")
+    agent = add_comment(h, x.emp, "[/agent](slash://skill/agent)", author_type="employee")
+    trigger = add_comment(h, x.alice["id"], "[/review](slash://skill/review)")
+    run = add_run(h, x, trigger_comment_id=trigger, coalesced_comment_ids_json=[quoted, agent])
+    assert build(h, x, run)["selected_skill_ids"] == ["lint", "review"]
 
 
 def test_autopilot_and_quick_create_prompts() -> None:

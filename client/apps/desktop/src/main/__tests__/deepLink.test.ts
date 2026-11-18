@@ -148,6 +148,9 @@ describe('production Team chat deep links', () => {
 
   it('parses Team issue links from chat-app task results and rejects anything else on that route', () => {
     expect(parseDeepLink('beatrice://team/tsp_1/issues/tiss_2')).toEqual({ type: 'team-issue', spaceId: 'tsp_1', issueId: 'tiss_2' });
+    expect(parseDeepLink('beatrice://team/tsp_1/issues/tiss_2?deliverable=%E6%8A%A5%E5%91%8A%20A.txt'))
+      .toEqual({ type: 'team-issue', spaceId: 'tsp_1', issueId: 'tiss_2', deliverable: '报告 A.txt' });
+    expect(parseDeepLink('beatrice://team/tsp_1/issues/tiss_2?deliverable=bad%00.txt')).toBeNull();
     for (const tail of ['tsp/issues/', 'tsp/issues/tiss/more', 'tsp/issues/tiss?x=1', 'tsp/issues/%2e%2e', '../issues/tiss',
       'tsp/issues/' + 'i'.repeat(129), 'tsp/issues/tiss#a']) expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
   });

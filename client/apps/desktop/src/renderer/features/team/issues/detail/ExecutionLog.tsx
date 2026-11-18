@@ -16,7 +16,7 @@ import { AlertCircle, ArrowDownUp, Ban, Check, ChevronRight, Clock, Copy, Folder
 import { useQuery } from '@tanstack/react-query';
 import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso';
 
@@ -47,7 +47,7 @@ import { useIssueCatalog } from '../catalog';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { teamQueryClient } from '../../query/client';
-import { runDetailOptions } from '../../query/issueDetail';
+import { issueRunsOptions, runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 import { RunSkillVersions } from '../../skills/RunSkillVersions';
 import { fmtCost, fmtTokens, type IssueUsage } from '../../usage/model';
@@ -268,6 +268,15 @@ function RunRow({
           </span>
         </span>
       </div>
+      {run.source_issue && (
+        <Link
+          to={teamPath(run.space_id, `issues/${encodeURIComponent(run.source_issue.id)}`)}
+          className="ml-6 block truncate text-[10px] text-[var(--text-secondary)] hover:underline"
+          title={run.source_issue.title}
+        >
+          {run.source_issue.identifier} {run.source_issue.title}
+        </Link>
+      )}
       {/* 第二行微字，一行放不下就截断，不在词中间折行 */}
       {!compact && (
         <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]" title={detail.join(' · ')}>
@@ -337,13 +346,26 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * 正文：进行中的运行在上；下面 已花费 / Token / 数字员工工作 三项合计、每次运行的迷你费用柱、最近 3 次已结束的运行，
  * 还有更早的写「打开时间线 · 还有 N 次」。最近一次运行失败时它就在最上面，不用再点开。
  */
-export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
+export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, onChanged }: {
+  runs: TeamRun[];
+  issueId?: string;
+  hasChildren?: boolean;
+  onChanged: () => void;
+}) {
   const { t } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
   const [collapsed, setCollapsed] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
+  const [includeChildren, setIncludeChildren] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
-  const actions = useRunActions(onChanged);
+  const aggregate = hasChildren && includeChildren;
+  const subtree = useQuery({ ...issueRunsOptions(currentIssueId, true), enabled: aggregate && !!currentIssueId }, teamQueryClient);
+  const onRunChanged = () => {
+    onChanged();
+    if (aggregate) void subtree.refetch();
+  };
+  const actions = useRunActions(onRunChanged);
+  const runs = aggregate ? subtree.data ?? [] : ownRuns;
   const active = runs.filter(isActiveRun).sort(newestFirstOrder);
   // 排队中的单独折叠（照 Multica MIN_QUEUED_GROUP），其余在跑的运行照常一行一条
   const queued = active.filter((r) => r.status === 'queued');
@@ -352,19 +374,19 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   // 日志里用到的合计、迷你柱都不随时间变（进行中的运行用量结束前是 0），不跟每秒的计时走
   const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
   // 弹窗底部「没配单价的模型」：打开时才取
-  const issueId = runs[0]?.issue_id;
+  const issueId = currentIssueId || ownRuns[0]?.issue_id;
   const usage = useQuery(
     {
       queryKey: ['team-issue-usage', issueId, runs.length],
       queryFn: () => teamApi.get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId ?? '')}/usage`),
-      enabled: runsOpen && !!issueId,
+      enabled: runsOpen && !!issueId && !aggregate,
     },
     teamQueryClient,
   );
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
   const summary = [t('summaryRuns', { count: runs.length }), timeline.tokens.total > 0 && fmtTokens(timeline.tokens.total)].filter(Boolean).join(' · ');
-  if (runs.length === 0) return null;
+  if (runs.length === 0 && !hasChildren) return null;
   return (
     <section id={EXECUTION_LOG_ID} aria-label={t('title')}>
       <SidebarSectionHeader
@@ -395,6 +417,18 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
       />
       <Collapse open={!collapsed}>
         <div className="pl-2">
+          {hasChildren && (
+            <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+              <input type="checkbox" checked={aggregate} onChange={(e) => setIncludeChildren(e.target.checked)} />
+              {t('includeChildren')}
+            </label>
+          )}
+          {aggregate && subtree.isPending && <Spinner size={14} />}
+          {aggregate && subtree.isError && (
+            <button type="button" className="text-xs text-[var(--error-fg)] underline" onClick={() => void subtree.refetch()}>
+              {t('scopeRetry')}
+            </button>
+          )}
           {started.map((r) => (
             <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
           ))}
@@ -430,7 +464,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
         </div>
       </Collapse>
       <RunsDialog open={runsOpen} runs={runs} unpriced={usage.data?.unpriced_models ?? []} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
-      <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
+      <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onRunChanged} />
     </section>
   );
 }

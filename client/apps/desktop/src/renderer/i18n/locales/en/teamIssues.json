@@ -24,6 +24,7 @@
     "read": "Read"
   },
   "field": {
+    "requester": "Requested by",
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
@@ -157,6 +158,7 @@
     "board": "Board"
   },
   "create": {
+    "copyParentFields": "Copy fields from parent",
     "button": "New issue",
     "title": "New issue",
     "titlePlaceholder": "Issue title",
@@ -203,6 +205,9 @@
     "blocked": "A file is still uploading. Wait for it to finish (or remove the failed one) before sending"
   },
   "attachment": {
+    "downloading": "Downloading…",
+    "copyContents": "Copy contents",
+    "contentsCopied": "Contents copied",
     "add": "Attach files",
     "delete": "Delete attachment {{name}}",
     "deleteTitle": "Delete this attachment?",
@@ -283,7 +288,11 @@
     "restoreToInbox": "Restore to inbox",
     "restoredToInbox": "Restored to inbox",
     "selectAllSubIssues": "Select all sub-issues",
-    "archivedNote": "Archived: hidden from default lists and search. Reopening it unarchives it."
+    "archivedNote": "Archived: hidden from default lists and search. Reopening it unarchives it.",
+    "loadOlder": "Load earlier activity",
+    "loadingOlder": "Loading earlier activity…",
+    "jumpLatest": "Jump to latest",
+    "jumpLatestUnread": "Jump to latest · {{count}} new"
   },
   "activity": {
     "system": "System",
@@ -419,6 +428,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} saved · {{reason}}",
     "label": "Trigger results",
     "status": {
       "queued": "queued",
@@ -428,9 +438,12 @@
       "blocked": "not triggered"
     },
     "reason": {
+      "issue_in_backlog": "The issue is in the backlog",
+      "run_suppressed": "The run was left for later",
+      "coalesced": "Merged into an existing queued run",
       "already_active": "already working on this",
       "invocation_not_allowed": "you cannot invoke this digital employee",
-      "target_unavailable": "unavailable (archived or owner disabled)",
+      "target_unavailable": "The recipient is currently unavailable",
       "self_trigger_suppressed": "would trigger itself",
       "iteration_limit": "too many runs in a row",
       "ssh_disabled": "This employee's SSH tool is turned off"
@@ -462,6 +475,9 @@
     "changeOriginal": "Change original"
   },
   "deliverables": {
+    "copyLatestLink": "Copy latest version link",
+    "linkCopied": "Link copied",
+    "copyFailed": "Could not copy link",
     "title": "Outputs",
     "version": "v{{n}}"
   },

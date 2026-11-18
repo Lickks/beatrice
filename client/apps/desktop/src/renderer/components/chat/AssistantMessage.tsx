@@ -338,6 +338,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     >
       {backend && messageClientId ? backend.renderAssistantPrefix?.(messageClientId) : null}
       <div
+        data-comment-content={messageClientId && !isStreaming ? backend?.annotationSourceId?.(messageClientId) : undefined}
         className={cn(
           // min-w-0: flex item 默认 min-width: auto 会被 <pre> 的固有宽度撑爆，
           // 导致代码块溢出消息流右边界。加上 min-w-0 让 w-full 真正生效，

@@ -1,4 +1,6 @@
 {
+  "readAll": "모든 대화를 읽음 처리",
+  "readAllFailed": "대화를 읽음으로 표시할 수 없습니다",
   "untitled": "새 대화",
   "list": {
     "title": "대화",

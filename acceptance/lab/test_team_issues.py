@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 
@@ -90,15 +91,29 @@ def test_comment_threads_resolve_reactions_attachments_tombstone(me: Node) -> No
 
 
 @pytest.mark.case("W-91")
-def test_timeline_returns_everything_in_one_request(me: Node) -> None:
+def test_timeline_pages_and_keeps_reply_context(me: Node) -> None:
     with new_space(me) as space:
         issue = new_issue(me, space["id"])
         root = comment(me, issue["id"], content="/note acc-root")
-        for i in range(60):
-            comment(me, issue["id"], content=f"/note acc-{i}")
-        comment(me, issue["id"], content="/note acc-reply", parent_id=root["id"])
-        for query in ("", "?limit=2", "?limit=2&before=x"):
-            got = must(team("GET", f"/issues/{issue['id']}/timeline{query}", me))
-            texts = [x["content"] for x in got["entries"] if x["type"] == "comment"]
-            assert texts == ["/note acc-root", *[f"/note acc-{i}" for i in range(60)], "/note acc-reply"], query
-            assert got["truncated"] is None and "next_before" not in got
+        discussion = [comment(me, issue["id"], content=f"/note acc-{i}") for i in range(82)]
+        reply = comment(me, issue["id"], content="/note acc-reply", parent_id=root["id"])
+        path = f"/issues/{issue['id']}/timeline"
+        first = must(team("GET", path, me))
+        ids = {entry["id"] for entry in first["entries"]}
+        assert root["id"] in ids and reply["id"] in ids
+        assert discussion[0]["id"] not in ids and first["next_cursor"]
+        assert len(first["entries"]) == 81  # 每页 80 条，另补讨论根
+
+        def chronological(page: dict[str, Any]) -> None:
+            keys = [(entry["created_at"], entry["id"]) for entry in page["entries"]]
+            assert keys == sorted(keys)
+
+        chronological(first)
+        history = must(team("GET", f"{path}?{urlencode({'cursor': first['next_cursor']})}", me))
+        chronological(history)
+        assert history["next_cursor"] is None
+        older_comments = {entry["id"] for entry in history["entries"] if entry["type"] == "comment"}
+        assert ids | older_comments == {root["id"], reply["id"], *[entry["id"] for entry in discussion]}
+        assert [entry["action"] for entry in history["entries"] if entry["type"] == "activity"] == ["created"]
+        thread = must(team("GET", f"{path}/thread/{reply['id']}", me))
+        assert {entry["id"] for entry in thread} == {root["id"], reply["id"]}

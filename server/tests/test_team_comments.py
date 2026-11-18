@@ -213,6 +213,10 @@ def test_embedded_attachments_are_marked_and_kept() -> None:
     c = e.post(content="![x](attachment://%s)" % pasted["id"], inline_attachment_ids=[pasted["id"]],
                attachment_ids=[clip["id"]])
     assert {a["filename"]: a["embedded"] for a in c["attachments"]} == {"pasted.png": True, "clip.png": False}
+    path = f"/issues/{e.issue['id']}/timeline/attachments"
+    album = e.req("GET", path).json()["result"]
+    assert [a["comment_id"] for a in album] == [None, None, c["id"], c["id"]]
+    assert e.req("GET", path, e.carol).status_code == 404
     # 任务描述改成不含图：附件记录还在，仍是 embedded
     r = e.req("PATCH", f"/issues/{e.issue['id']}", e.alice, json={"description": "no image now"})
     assert {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}["pasted.png"] is True
@@ -233,32 +237,29 @@ def test_timeline_merges_comments_and_activity() -> None:
     assert entries[2]["details"] == {"from": "todo", "to": "in_progress"}
 
 
-def test_timeline_returns_everything_and_caps_each_kind_keeping_threads_whole(monkeypatch) -> None:
+def test_timeline_pages_mix_activity_and_comments_with_context(monkeypatch) -> None:
     from awb_cp.team import comments as team_comments
 
     e = Env()
     path = f"/issues/{e.issue['id']}/timeline"
     roots = [e.post(content=f"c{i}") for i in range(3)]
-    e.post(content="late reply", parent_id=roots[0]["id"])
-    full = e.req("GET", f"{path}?limit=1&before=x").json()["result"]  # 旧的分页参数不再起作用
+    reply = e.post(content="late reply", parent_id=roots[0]["id"])
+    full = e.req("GET", path).json()["result"]
     assert [x.get("content") or x.get("action") for x in full["entries"]] == ["created", "c0", "c1", "c2", "late reply"]
-    assert full["truncated"] is None
+    assert full["next_cursor"] is None
 
-    # 上限 3：评论留最新 3 条（c1、c2、late reply），late reply 的根 c0 被截掉 → 预算够就补回来
-    monkeypatch.setattr(team_comments, "TIMELINE_HARD_CAP", 3)
-    capped = e.req("GET", path).json()["result"]
-    assert [x.get("content") for x in capped["entries"] if x["type"] == "comment"] == ["c0", "c1", "c2", "late reply"]
-    assert capped["truncated"] == "comment"
-    # 预算不够补全 → 这条讨论整条不给
-    monkeypatch.setattr(team_comments, "THREAD_CONTEXT_BUDGET", 0)
-    capped = e.req("GET", path).json()["result"]
-    assert [x.get("content") for x in capped["entries"] if x["type"] == "comment"] == ["c1", "c2"]
-    # 动态单独计数
-    for status in ("in_progress", "done", "todo"):
-        e.req("PATCH", f"/issues/{e.issue['id']}", json={"status": status})
-    capped = e.req("GET", path).json()["result"]
-    assert [x["action"] for x in capped["entries"] if x["type"] == "activity"] == ["status_changed"] * 3
-    assert capped["truncated"] == "activity,comment"
+    monkeypatch.setattr(team_comments, "TIMELINE_PAGE_SIZE", 2)
+    first = e.req("GET", path).json()["result"]
+    assert [x["content"] for x in first["entries"]] == ["c0", "c2", "late reply"]
+    earlier = e.req("GET", path, params={"cursor": first["next_cursor"]}).json()["result"]
+    assert [x["content"] for x in earlier["entries"]] == ["c0", "c1"]
+    last = e.req("GET", path, params={"cursor": earlier["next_cursor"]}).json()["result"]
+    assert last["next_cursor"] is None
+    assert [x["action"] for x in last["entries"]] == ["created"]
+    thread = e.req("GET", f"{path}/thread/{reply['id']}").json()["result"]
+    assert {x["id"] for x in thread} == {roots[0]["id"], reply["id"]}
+    hits = e.req("GET", f"{path}/search", params={"q": "C1"}).json()["result"]
+    assert hits == [{"id": roots[1]["id"], "content": "c1"}]
 
 
 def test_quoted_mentions_escaped_by_client_do_not_parse() -> None:

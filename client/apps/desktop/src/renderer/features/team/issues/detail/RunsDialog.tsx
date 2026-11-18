@@ -13,6 +13,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AlertCircle, Ban, Check, Clock, ScrollText, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
@@ -22,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { STATE } from '../../stateColors';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { TeamTip } from '../../components/TeamTip';
+import { teamPath } from '../../nav';
 import { fmtCost, fmtTokens, viewerTz } from '../../usage/model';
 import { isActiveRun, type TeamRun } from '../types';
 import { barSummary } from './RunCostBars';
@@ -261,6 +263,13 @@ export function RunsDialog({
                           {' · '}
                           {t(`trigger.${r.run.trigger_source}`, { defaultValue: r.run.trigger_source })}
                         </span>
+                        {r.run.source_issue && (
+                          <Link className="ml-1 text-[var(--text-secondary)] hover:underline"
+                            to={teamPath(r.run.space_id, `issues/${encodeURIComponent(r.run.source_issue.id)}`)}
+                            title={r.run.source_issue.title}>
+                            {r.run.source_issue.identifier}
+                          </Link>
+                        )}
                         <span className="text-[var(--text-tertiary)]">
                           {' · '}
                           {new Date(r.startMs).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })}

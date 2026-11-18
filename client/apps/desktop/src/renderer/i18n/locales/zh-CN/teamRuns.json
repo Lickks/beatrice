@@ -295,5 +295,7 @@
       "changed_by_others": "别人改过，没删",
       "bad_name": "文件名不能用"
     }
-  }
+  },
+  "includeChildren": "包含子任务运行",
+  "scopeRetry": "加载子任务运行失败，点击重试"
 }

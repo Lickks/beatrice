@@ -233,6 +233,19 @@
     "rotate": "URL を再生成",
     "onlyOnce": "完全な URL は作成または再生成した後、Beatrice を再起動するまでしか表示されません。再度必要な場合は再生成してください。",
     "filters": "イベントフィルター",
+    "addCondition": "ペイロード条件を追加",
+    "conditionPath": "ペイロードのフィールド",
+    "conditionOperator": "演算子",
+    "conditionValue": "照合値",
+    "removeCondition": "条件を削除",
+    "conditionIgnoreCase": "大文字と小文字を区別しない",
+    "conditionOperators": {
+      "equals": "等しい",
+      "not_equals": "等しくない",
+      "contains": "含む",
+      "in": "いずれかに一致",
+      "exists": "存在する"
+    },
     "filtersHint": "各行はイベント名と省略可能なアクションです。いずれかの行に一致するとオートパイロットが実行されます。すべて空欄の場合はすべてのイベントを受け付けます。",
     "filterEvent": "イベント名",
     "filterActions": "アクション（カンマ区切り）",
@@ -326,6 +339,8 @@
     }
   },
   "runs": {
+    "stop": "実行を停止",
+    "stopped": "実行を停止しました",
     "source": "ソース",
     "time": "時刻",
     "status": "ステータス",

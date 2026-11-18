@@ -1,16 +1,19 @@
 /**
  * 任务详情页的数据：任务本身、时间线（评论 + 动态）、运行、子任务、插话回执，各是 `query/issueDetail.ts` 里的一份缓存。
  * 实时更新由 `query/issueDetailSync.ts` 统一写进缓存，这里不再订阅事件。
- * 时间线照 Multica 不分页，一次全取（服务端评论、动态各留最新 2000 条）。
+ * 时间线按页取记录，深链接按需加载讨论。
  */
-import { useQuery, type QueryKey } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, type QueryKey } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import { decodeTeamError } from '../../api';
 import { teamQueryClient } from '../../query/client';
-import { issueChildrenOptions, issueDetailKeys, issueDetailOptions, issueRunsOptions, issueTimelineOptions } from '../../query/issueDetail';
+import {
+  issueChildrenOptions, issueDetailKeys, issueDetailOptions, issueRunsOptions, issueTimelineAttachmentsOptions,
+  issueTimelineOptions, issueTimelineThreadOptions, type TimelineData,
+} from '../../query/issueDetail';
 import type { ChildrenResult, TeamComment, TeamIssue, TeamSupplement, TimelineEntry } from '../types';
-import { upsertComment } from './timelineEdits';
+import { mergeTimelineEntries, updateTimeline, upsertComment } from './timelineEdits';
 
 export type { ChildrenResult } from '../types';
 
@@ -18,10 +21,15 @@ const NO_ENTRIES: TimelineEntry[] = [];
 const NO_CHILDREN: ChildrenResult = { issues: [], groups: [] };
 type Update<T> = T | ((prev: T) => T);
 
-export function useIssueDetail(issueId: string) {
+export function useIssueDetail(issueId: string, focusCommentId?: string | null) {
   const qc = teamQueryClient;
   const issueQ = useQuery(issueDetailOptions(issueId), qc);
-  const timelineQ = useQuery(issueTimelineOptions(issueId), qc);
+  const timelineQ = useInfiniteQuery(issueTimelineOptions(issueId), qc);
+  const timeline = timelineQ.data;
+  const inPages = Boolean(focusCommentId && timeline?.pages.some((page) => page.entries.some((entry) => entry.id === focusCommentId)));
+  const threadOptions = issueTimelineThreadOptions(issueId, focusCommentId ?? '');
+  const threadQ = useQuery({ ...threadOptions, enabled: !!focusCommentId && timelineQ.isSuccess && !inPages }, qc);
+  const attachmentsQ = useQuery(issueTimelineAttachmentsOptions(issueId), qc);
   const runsQ = useQuery(issueRunsOptions(issueId), qc);
   const childrenQ = useQuery(issueChildrenOptions(issueId), qc);
 
@@ -29,7 +37,11 @@ export function useIssueDetail(issueId: string) {
   const notFound = issueQ.isError && decodeTeamError(issueQ.error).status === 404;
   /** 任务本身没取回来（不是 404）：页面显示「加载失败 · 重试」而不是一直画骨架 */
   const loadFailed = issueQ.isError && !notFound && !issue;
-  const entries = timelineQ.data ?? NO_ENTRIES;
+  const entries = useMemo(() => {
+    const pages = timeline?.pages.map((p) => p.entries) ?? [];
+    if (!inPages && Array.isArray(threadQ.data)) pages.push(threadQ.data);
+    return pages.length ? mergeTimelineEntries(pages) : NO_ENTRIES;
+  }, [timeline, inPages, threadQ.data]);
   /** 时间线第一次取回来了（恢复滚动位置要等它） */
   const timelineLoaded = timelineQ.status !== 'pending';
   const runs = runsQ.data ?? [];
@@ -58,9 +70,15 @@ export function useIssueDetail(issueId: string) {
     [patch, issueId],
   );
   const setEntries = useCallback(
-    (next: Update<TimelineEntry[]>) =>
-      patch<TimelineEntry[]>(issueDetailKeys.timeline(issueId), (cur) => (typeof next === 'function' ? next(cur ?? NO_ENTRIES) : next)),
-    [patch, issueId],
+    (next: Update<TimelineEntry[]>) => {
+      const update = typeof next === 'function' ? next : () => next;
+      patch<TimelineData>(issueDetailKeys.timeline(issueId), (cur) =>
+        cur ? updateTimeline(cur, update) ?? cur : { pages: [{ entries: update(NO_ENTRIES), next_cursor: null }], pageParams: [null] });
+      if (focusCommentId && !inPages) {
+        patch<TimelineEntry[]>(issueDetailKeys.timelineThread(issueId, focusCommentId), (cur) => cur ? update(cur) : cur);
+      }
+    },
+    [patch, issueId, focusCommentId, inPages],
   );
   /** 发出 / 编辑后返回的评论直接并进时间线，不整条重取（实时事件随后只做对账） */
   const addComment = useCallback((c: TeamComment) => setEntries((prev) => upsertComment(prev, c)), [setEntries]);
@@ -80,6 +98,12 @@ export function useIssueDetail(issueId: string) {
     setEntries,
     addComment,
     timelineLoaded,
+    timelineError: timelineQ.isError && !timeline,
+    hasOlder: timelineQ.hasNextPage,
+    loadingOlder: timelineQ.isFetchingNextPage,
+    olderError: timelineQ.isFetchNextPageError,
+    loadOlder: () => void timelineQ.fetchNextPage({ cancelRefetch: false }),
+    attachments: attachmentsQ.data,
     runs,
     runsLoaded,
     children,

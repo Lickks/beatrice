@@ -93,7 +93,7 @@
     "to": "交给谁",
     "mode": {
       "none": "不交接",
-      "employee": "交给数字员工",
+      "employee": "交给数字员工或小队",
       "member": "交给成员"
     },
     "modeHint": {
@@ -101,7 +101,7 @@
       "employee": "立即开始运行",
       "member": "只改负责人，不会自动运行"
     },
-    "pickEmployee": "选择数字员工",
+    "pickEmployee": "选择数字员工或小队",
     "pickMember": "选择成员",
     "instructions": "这一步要做什么",
     "instructionsPlaceholder": "这一步要做什么？",

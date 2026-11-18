@@ -79,6 +79,8 @@ describe('csv parsing', () => {
     expect(sniffDelimiter('a;b;c\n1,2,3')).toBe(';');
     expect(sniffDelimiter('a\tb\n1,2')).toBe('\t');
     expect(sniffDelimiter('abc')).toBe(',');
+    expect(sniffDelimiter('"one,two,three";total\nvalue;1')).toBe(';');
+    expect(sniffDelimiter('"first\npart, ""quoted""";total\nvalue;1')).toBe(';');
   });
   it('compares numbers as numbers and puts them before text', () => {
     expect(compareCells('9', '10')).toBeLessThan(0);

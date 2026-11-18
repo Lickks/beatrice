@@ -24,6 +24,7 @@
     "read": "已讀"
   },
   "field": {
+    "requester": "代建請求人",
     "status": "狀態",
     "priority": "優先級",
     "assignee": "負責人",
@@ -157,6 +158,7 @@
     "board": "看板"
   },
   "create": {
+    "copyParentFields": "從父任務複製欄位",
     "button": "新建任務",
     "title": "新建任務",
     "titlePlaceholder": "任務標題",
@@ -203,6 +205,9 @@
     "blocked": "有檔案還沒傳完，傳完（或移除傳失敗的）才能傳送"
   },
   "attachment": {
+    "downloading": "下載中…",
+    "copyContents": "複製內容",
+    "contentsCopied": "已複製內容",
     "add": "添加附件",
     "delete": "刪除附件 {{name}}",
     "deleteTitle": "刪除這個附件？",
@@ -278,7 +283,11 @@
     "restoreToInbox": "恢復到收件箱",
     "restoredToInbox": "已恢復到收件箱",
     "selectAllSubIssues": "全選子任務",
-    "archivedNote": "已歸檔：預設列表和搜尋中不顯示，重新打開會自動取消歸檔"
+    "archivedNote": "已歸檔：預設列表和搜尋中不顯示，重新打開會自動取消歸檔",
+    "loadOlder": "載入較早的動態",
+    "loadingOlder": "正在載入較早的動態…",
+    "jumpLatest": "跳到最新",
+    "jumpLatestUnread": "跳到最新 · {{count}} 則新留言"
   },
   "activity": {
     "system": "系統",
@@ -414,6 +423,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} 已儲存 · {{reason}}",
     "label": "觸發結果",
     "status": {
       "queued": "已排隊",
@@ -423,9 +433,12 @@
       "blocked": "未觸發"
     },
     "reason": {
+      "issue_in_backlog": "任務仍在待規劃，尚未開始執行",
+      "run_suppressed": "已選擇暫不開始執行",
+      "coalesced": "已合併到排隊中的執行",
       "already_active": "已在處理",
       "invocation_not_allowed": "你無權調用這個數字員工",
-      "target_unavailable": "不可用（已歸檔或所有者停用）",
+      "target_unavailable": "目標目前無法使用",
       "self_trigger_suppressed": "不會觸發自己",
       "iteration_limit": "連續運行次數過多",
       "ssh_disabled": "這名員工的 SSH 工具已關閉"
@@ -457,6 +470,9 @@
     "changeOriginal": "更改原任務"
   },
   "deliverables": {
+    "copyLatestLink": "複製最新版本連結",
+    "linkCopied": "已複製連結",
+    "copyFailed": "複製失敗",
     "title": "产物",
     "version": "第 {{n}} 版"
   },

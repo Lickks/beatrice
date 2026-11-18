@@ -132,6 +132,8 @@ export function ChatComposer({
   projectId,
   onProject,
   onSend,
+  annotationHeader,
+  hasAnnotations,
   onStop,
   autoFocus,
   focusRequest = 0,
@@ -172,6 +174,8 @@ export function ChatComposer({
   projectId: string | null;
   onProject: (projectId: string | null) => void;
   onSend: () => void;
+  annotationHeader?: React.ReactNode;
+  hasAnnotations?: boolean;
   onStop: () => void;
   autoFocus?: boolean;
   /** 每加一次就聚焦输入框并把光标放到末尾（点开场建议填好内容后用，照 Multica requestInputFocus） */
@@ -216,12 +220,12 @@ export function ChatComposer({
   const shortName = name.slice(0, NAME_MAX);
   // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）。长粘贴折成
   // pasted-text.txt 后正文是空的，靠附件这一半才算有内容。
-  const empty = !value.trim() && attachments.length === 0;
+  const empty = !value.trim() && attachments.length === 0 && !hasAnnotations;
   // 运行中输入框空着 = 停止；有字或附件 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
   // 发送钮禁用时说明原因：只读（归档、没权限）用占位那句，附件上传中等传完；空输入是常态的灰，不说
   const sendBlockedReason = stopMode || sending ? undefined : disabled ? (disabledText ?? t('input.disabled')) : uploading ? t('input.sendWaitUpload') : undefined;
-  const shownPrediction = prediction && !value && !disabled ? prediction : null;
+  const shownPrediction = prediction && !value && !disabled && !hasAnnotations ? prediction : null;
   const acceptPrediction = () => {
     if (!shownPrediction) return;
     onChange(shownPrediction);
@@ -292,6 +296,7 @@ export function ChatComposer({
       {...drop.dropZoneProps}
     >
       {drop.isDragOver && <FileDropOverlay />}
+      {annotationHeader}
       {attachments.length > 0 && (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
           {attachments.map((b) => (

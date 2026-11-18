@@ -1,7 +1,6 @@
 /**
- * 设置·通知（照 Multica notifications-tab）：6 个收件箱通知组的开关 + 「弹出角落角色」（这个空间的新通知弹不弹角落角色，见 ADR-0035），
- * 按团队空间、按人保存。关掉的组仍记在任务动态里，只是不进收件箱；表情、子任务全部结束等少数类型始终投递。
- * 系统通知只控制横幅，不改变收件箱本身。
+ * 设置·通知（照 Multica notifications-tab），按团队空间和用户保存。
+ * 状态变更默认静音；角落角色与对话回复开关仅影响桌面提醒。
  */
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -25,10 +24,13 @@ export const NOTIFICATION_GROUPS = [
   'mentions',
   'updates',
   'agent_activity',
+  'reactions',
+  'new_issues',
 ] as const;
 
-type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications';
+type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies';
 type Prefs = Partial<Record<PrefKey, 'all' | 'muted'>>;
+const isEnabled = (prefs: Prefs, key: PrefKey) => (prefs[key] ?? (key === 'status_changes' ? 'muted' : 'all')) === 'all';
 
 export function NotificationsSettings() {
   const { t } = useTranslation('teamInbox');
@@ -47,7 +49,8 @@ export function NotificationsSettings() {
     const current = teamQueryClient.getQueryData<Prefs>(options.queryKey);
     if (!current) return;
     const next: Prefs = { ...current };
-    if (enabled) delete next[key];
+    if (enabled && key === 'status_changes') next[key] = 'all';
+    else if (enabled) delete next[key];
     else next[key] = 'muted';
     setPrefs(next);
     try {
@@ -70,7 +73,7 @@ export function NotificationsSettings() {
                 <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
               </div>
               <Switch
-                checked={prefs ? prefs[key] !== 'muted' : true}
+                checked={isEnabled(prefs ?? {}, key)}
                 disabled={!prefs}
                 aria-label={t(`settings.groups.${key}.label`)}
                 onCheckedChange={(checked) => void toggle(key, checked)}
@@ -80,7 +83,7 @@ export function NotificationsSettings() {
         </div>
       </SettingsSection>
       <SettingsSection title={t('settings.system.title')}>
-        <div className={SETTINGS_CARD_CLASS}>
+        <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1 text-13 font-medium">{t('settings.system.label')}</div>
             <Switch
@@ -88,6 +91,18 @@ export function NotificationsSettings() {
               disabled={!prefs}
               aria-label={t('settings.system.label')}
               onCheckedChange={(checked) => void toggle('system_notifications', checked)}
+            />
+          </div>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('settings.groups.chat_replies.label')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('settings.groups.chat_replies.description')}</div>
+            </div>
+            <Switch
+              checked={isEnabled(prefs ?? {}, 'chat_replies')}
+              disabled={!prefs}
+              aria-label={t('settings.groups.chat_replies.label')}
+              onCheckedChange={(checked) => void toggle('chat_replies', checked)}
             />
           </div>
         </div>

@@ -19,7 +19,7 @@ import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
-import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow, type WorkflowStep } from './model';
+import { NEVER_HANDS_OFF, missingHandlerId, stepHandlerActor, type TeamProjectLite, type Workflow, type WorkflowStep } from './model';
 import { errorText } from './parts';
 import type { WorkflowData } from './useWorkflowData';
 import { BriefDialog, type Handoff, HandoffFields, RadioDot, savedHandoff } from './WorkflowEditor';
@@ -89,7 +89,7 @@ export function HandoffForm({
   const [preview, setPreview] = useState(false);
   const [pending, setPending] = useState(false);
   const h = draft.handler;
-  const needsTarget = (h.type === 'employee' || h.type === 'member') && !h.id;
+  const needsTarget = missingHandlerId(h);
   const dirty = !sameStep(savedHandoff(draft), savedHandoff(saved));
   const askScope = canEdit && canManageProject && dirty && !!project && !workflow.is_default && sharing.others.length > 0;
   useEffect(() => {

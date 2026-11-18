@@ -90,6 +90,11 @@ export interface ChatPending {
   queued: ChatQueued[];
 }
 
+export interface ChatReadReceipt {
+  chat_ids: string[];
+  read_at: string;
+}
+
 export interface MessagesPage {
   messages: ChatMessage[];
   has_more: boolean;
@@ -114,13 +119,15 @@ export const chatApi = {
   remove: (id: string) => teamApi.del(`/team/v1/chats/${id}`),
   messages: (id: string, before?: string) =>
     teamApi.get<MessagesPage>(`/team/v1/chats/${id}/messages${qs({ before, limit: 50 })}`),
-  send: (id: string, content: string, attachmentIds: string[]) =>
-    teamApi.post<{ message: ChatMessage; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/messages`, {
+  send: (id: string, content: string, attachmentIds: string[], requestId: string) =>
+    teamApi.post<{ message: ChatMessage | null; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/messages`, {
       content,
       attachment_ids: attachmentIds,
       locale: titleLocale(),
+      request_id: requestId,
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
+  readAll: (spaceId: string) => teamApi.post<ChatReadReceipt>(`/team/v1/spaces/${spaceId}/chats/read-all`),
   /** 重新预测最新那条回复之后的下一句（结果经 chat:quick_actions 推回来） */
   regenerateQuickActions: (id: string, messageId: string) =>
     teamApi.post<{ message_id: string }>(`/team/v1/chats/${id}/quick-actions/regenerate`, { message_id: messageId }),

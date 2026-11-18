@@ -94,13 +94,14 @@ from awb_cp.team.issue_unread import unread_issue_ids
 ISSUE_FIELDS = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "inline_attachment_ids", "goal_id",
-    "unblock", "archived",
+    "unblock", "archived", "pr_auto_complete_disabled",
 )
 INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
+    "pr_auto_complete_disabled",
     "goal_id", "unblock_json", "archived_at",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor",
@@ -194,6 +195,21 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
     originals = {o.id: o for o in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.id.in_({live_duplicate_of(i) for i in issues} - {None})))}
     goals = _goal_refs(session, issues)
+    request_runs = {i.origin_id for i in issues if i.origin_type in ("quick_create", "chat") and i.origin_id}
+    requesters = {(space_id, run_id): user_id for space_id, run_id, user_id in session.execute(
+        select(tm.TeamRun.space_id, tm.TeamRun.id, tm.TeamRun.originator_user_id).where(tm.TeamRun.id.in_(request_runs))
+    )} if request_runs else {}
+    merge_requests: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
+    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url,
+                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.updated_at.desc(), pr.id)).label("rank"))
+           .join(pr, pr.id == links.pull_request_id)
+           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False)).subquery())
+    for issue_id, pr_id, number, state, title, url in session.execute(
+        select(prs.c.issue_id, prs.c.id, prs.c.number, prs.c.state, prs.c.title, prs.c.html_url)
+        .where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
+    ):
+        merge_requests[issue_id].append({"id": pr_id, "number": number, "state": state, "title": title, "html_url": url})
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:
@@ -227,6 +243,8 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "properties": issue.properties_json or {},
             "metadata": issue.metadata_json or {},
             "labels": labels.get(issue.id, []),
+            "merge_requests": merge_requests.get(issue.id, []),
+            "requester_id": requesters.get((issue.space_id, issue.origin_id)),
             "origin_type": issue.origin_type,
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
@@ -565,6 +583,10 @@ def _apply_fields(
         if actor_type == ACTOR_EMPLOYEE and effective_status(session, issue.space_id, new["status"]) == "done":
             raise TeamForbidden("digital employees cannot set a done-category status: deliver to in_review and "
                                 "let a person confirm it", "team_issue_done_requires_human")
+    if "pr_auto_complete_disabled" in f:
+        if not isinstance(f["pr_auto_complete_disabled"], bool):
+            raise _bad("pr_auto_complete_disabled must be a boolean")
+        new["pr_auto_complete_disabled"] = f["pr_auto_complete_disabled"]
     if "priority" in f:
         new["priority"] = _priority(f["priority"])
     if "assignee_type" in f or "assignee_id" in f:
@@ -589,6 +611,8 @@ def _apply_fields(
             project = session.get(tm.TeamProject, project_id)
             if project is None or project.space_id != issue.space_id:
                 raise _bad("project not found in this team space")
+            if project.archived_at and issue.project_id != project_id:
+                raise TeamError("this project is archived", "team_project_archived")
         new["project_id"] = project_id
     if "stage" in f:
         stage = f["stage"]
@@ -603,7 +627,7 @@ def _apply_fields(
     if "properties" in f:
         new["properties_json"] = _merge_properties(session, issue, f["properties"])
     if "origin_type" in f:
-        if f["origin_type"] not in (None, "autopilot", "quick_create", "channel"):
+        if f["origin_type"] not in (None, "autopilot", "quick_create", "channel", "chat"):
             raise _bad("unsupported origin_type")
         new["origin_type"], new["origin_id"] = f["origin_type"], f.get("origin_id")
 
@@ -977,6 +1001,12 @@ def create_issue(
     session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id)
                     .values(issue_counter=tm.TeamSpace.issue_counter + 1))
     issue.number = int(session.scalar(select(tm.TeamSpace.issue_counter).where(tm.TeamSpace.id == space_id)))
+    numbers = select(tm.TeamIssue.number).where(tm.TeamIssue.space_id == space_id)
+    if session.scalar(numbers.where(tm.TeamIssue.number == issue.number)) is not None:
+        highest = session.scalar(select(func.max(tm.TeamIssue.number)).where(tm.TeamIssue.space_id == space_id))
+        issue.number = int(highest) + 1
+        session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id).values(issue_counter=issue.number))
+
     session.add(issue)
     session.flush()
     if labels:
@@ -1413,15 +1443,23 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(I.archived_at.is_not(None))
     elif archived != "include":
         raise _bad("archived must be exclude, include or only")
+    if scope in ("created", "all"):
+        authored_runs = select(tm.TeamRun.id).where(
+            tm.TeamRun.space_id == space_id, tm.TeamRun.originator_user_id == user_id,
+        )
+        created_by_me = or_(
+            (I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id),
+            I.origin_type.in_(("quick_create", "chat")) & I.origin_id.in_(authored_runs),
+        )
     if scope == "assigned":
         conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
     elif scope == "created":
-        conds += [I.creator_type == ACTOR_MEMBER, I.creator_id == user_id]
+        conds.append(created_by_me)
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
     elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
         conds.append(or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
-                         (I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id),
+                         created_by_me,
                          _involved(space_id, user_id or "")))
     elif scope is not None:
         raise _bad("scope must be all, assigned, created or involved")
@@ -1495,9 +1533,9 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
-    if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 我订阅的：退订的墓碑不算（照 inbox._active_subscribers）
-        conds.append(I.id.in_(select(tm.TeamSubscriber.issue_id).where(
-            tm.TeamSubscriber.user_id == user_id, tm.TeamSubscriber.unsubscribed_at.is_(None))))
+    if str(params.get("subscribed") or "").lower() in ("1", "true"):
+        from awb_cp.team.inbox import subscribed_issue_condition
+        conds.append(subscribed_issue_condition(space_id, user_id))
     if read_states := set(_csv(params.get("read_state"))):
         # 已读状态：未读 = 我这条任务上有未读行（issue_unread），已读 = 没有。两个都选 = 不筛
         bad = read_states - {"unread", "read"}
@@ -1532,7 +1570,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（含两端），是 ``tz``
       （IANA 时区，带了日期就必填）里的本地日期
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
-    - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
+    - ``subscribed=true``：我的任务或项目订阅（退订的不算；需要 ``user_id``）
     - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
     - ``archived`` = exclude（默认，不含已归档）| include | only
 
@@ -1890,8 +1928,8 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 # 批量
 # ---------------------------------------------------------------------------
 
-#: 批量改能给的字段（照 Multica batch-action-toolbar：状态 / 优先级 / 负责人）
-BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id")
+BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id", "project_id", "parent_id",
+                "start_date", "due_date", "properties", "label_ids", "add_label_ids", "remove_label_ids")
 
 
 def _batch_ids(issue_ids: Any) -> list[str]:
@@ -1918,23 +1956,54 @@ def _batch_each(session: Session, space_id: str, issue_ids: list[str], fn: Any) 
 
 def batch_update(
     session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, fields: Any, *, actor_type: str,
-    actor_id: str, suppress_run: bool = False, run_id: str | None = None,
-) -> int:
-    """批量改（照 Multica BatchUpdateIssues）：``fields`` 只认 :data:`BATCH_FIELDS`，别的键不算改动；
-    状态、优先级不合法整批 400；每条照常走 :func:`update_issue`（动态、事件、触发都在），改不了的静默跳过。返回改成的条数。"""
+    actor_id: str, suppress_run: bool = False, run_id: str | None = None, validate_only: bool = False,
+) -> dict[str, Any]:
+    """逐条按任务写入规则校验，返回成功或失败结果及派发状态。"""
     ids = _batch_ids(issue_ids)
     if not isinstance(fields, dict):
         raise _bad("fields must be an object")
     plain = {k: fields[k] for k in BATCH_FIELDS if k in fields}
     if not plain:
-        return 0
+        return {"updated": 0, "results": []}
     if "status" in plain:
         plain["status"] = _status_key(session, space_id, plain["status"])
     if "priority" in plain:
         _priority(plain["priority"])
-    return _batch_each(session, space_id, ids, lambda issue_id: update_issue(
-        session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=dict(plain),
-        suppress_run=suppress_run, run_id=run_id))
+    label_delta = any(key in plain for key in ("add_label_ids", "remove_label_ids"))
+    if label_delta and "label_ids" in plain:
+        raise _bad("label_ids cannot be combined with add_label_ids or remove_label_ids")
+    add = plain.pop("add_label_ids", [])
+    remove = plain.pop("remove_label_ids", [])
+    for values in (add, remove):
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise _bad("label edits must be arrays of label IDs")
+    results = []
+    for issue_id in ids:
+        try:
+            with session.begin_nested():
+                issue = get_issue(session, issue_id, space_id)
+                patch = dict(plain)
+                if label_delta:
+                    current = session.scalars(select(tm.TeamIssueLabel.label_id)
+                                              .where(tm.TeamIssueLabel.issue_id == issue_id)).all()
+                    removed = set(remove)
+                    patch["label_ids"] = list(dict.fromkeys(label for label in [*current, *add] if label not in removed))
+                outcomes: list[Any] = []
+                if validate_only:
+                    with session.begin_nested() as check:
+                        labels = patch.pop("label_ids", None)
+                        _apply_fields(session, issue, patch, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+                        if labels is not None:
+                            _set_labels(session, issue, labels)
+                        check.rollback()
+                else:
+                    update_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=patch,
+                                 suppress_run=suppress_run, run_id=run_id, outcomes=outcomes)
+            results.append({"issue_id": issue_id, "updated": True, "trigger_outcomes": outcomes})
+        except TeamError as error:
+            results.append({"issue_id": issue_id, "updated": False, "code": error.code, "message": error.message})
+    return {"updated": sum(row["updated"] for row in results), "results": results,
+            **({"validated_only": True} if validate_only else {})}
 
 
 def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, *, actor_type: str,
@@ -2175,9 +2244,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok({"updated": batch_update(session, ctx, space_id, body.get("issue_ids"), body.get("fields"),
-                                               actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                                               suppress_run=bool(body.get("suppress_run")))})
+            return ok(batch_update(session, ctx, space_id, body.get("issue_ids"), body.get("fields"),
+                                   actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                   suppress_run=bool(body.get("suppress_run")), validate_only=body.get("validate_only") is True))
 
     @router.post("/v1/spaces/{space_id}/issues/batch-delete")
     def batch_delete_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

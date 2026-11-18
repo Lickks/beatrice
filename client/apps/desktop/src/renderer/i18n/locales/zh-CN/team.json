@@ -84,6 +84,7 @@
     "empty": "没有找到结果",
     "failed": "搜索失败，请稍后再试",
     "groups": {
+      "views": "保存的视图",
       "new": "新建",
       "pages": "页面",
       "commands": "命令",

@@ -9,7 +9,7 @@
  * 状态 / 优先级 / 负责人右边写当前值，只留打开 / 置顶 / 复制编号，运行中的每次运行一条「停止」（`onStopRun`，由调用方确认并停）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound, Zap } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,8 @@ import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from '@/features/cc-agent/sidebar/men
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
+import { outcomeMessage, quickActionErrorText, runPath, useQuickActions, type QuickAction, type QuickActionComment } from '../quick-actions/model';
 import { teamQueryClient } from '../query/client';
 import { issueRunsOptions } from '../query/issueDetail';
 import { type ContextMenuState } from '../components/contextMenu';
@@ -194,6 +196,7 @@ export function IssueActionsMenu({
           spaceId={issue.space_id}
           open
           onOpenChange={(open) => !open && close()}
+          copyFromParent={issue}
           defaults={{ parent_id: issue.id, project_id: issue.project_id }}
         />
       )}
@@ -218,6 +221,17 @@ function IssueMenuItems({
 }) {
   const { t } = useTranslation('teamIssues');
   const { t: tw } = useTranslation('teamWorkflows');
+  const { t: tq } = useTranslation('teamQuickActions');
+  const quickActions = useQuickActions(issue.space_id).actions.filter((action) => action.status === 'active');
+  const runQuickAction = async (action: QuickAction) => {
+    try {
+      const comment = await teamApi.post<QuickActionComment>(runPath(issue.id, action.id, 'run'));
+      const { kind, message } = outcomeMessage(tq, comment.trigger_outcomes?.[0], action.target_name || tq('section.targetFallback'));
+      toast[kind](message);
+    } catch (error) {
+      toast.error(quickActionErrorText(tq, error));
+    }
+  };
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const dialog = useOptionalConfirmDialog();
@@ -249,6 +263,7 @@ function IssueMenuItems({
     if (!ok) return;
     try {
       await teamApi.del(`/team/v1/issues/${issue.id}`);
+      void removeDeletedIssuesFromInbox(issue.space_id, [issue.id]);
       toast.success(t('detail.deleted', { id: issue.identifier }));
       onDeleted?.();
     } catch (e) {
@@ -316,6 +331,18 @@ function IssueMenuItems({
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <AssigneeSubMenu issue={issue} change={change} />
+      {quickActions.length > 0 && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className={MENU_ROW_CLASS}><Zap size={14} />{tq('section.title')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-[60vh] max-w-72 overflow-y-auto">
+            {quickActions.map((action) => (
+              <DropdownMenuItem key={action.id} className={MENU_ITEM_CLASS} onSelect={() => void runQuickAction(action)}>
+                <span className="truncate" title={action.name}>{action.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
       <DropdownMenuSub>
         <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
           <CalendarClock size={14} />

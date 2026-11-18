@@ -18,7 +18,7 @@ export interface TeamStatus {
   archived_at: string | null;
 }
 
-export type HandlerType = 'none' | 'employee' | 'member' | 'project_lead';
+export type HandlerType = 'none' | 'employee' | 'member' | 'squad' | 'project_lead';
 
 export interface StepHandler {
   type: HandlerType;
@@ -82,7 +82,11 @@ export function isFixed(key: string): boolean {
 }
 
 export function handsOff(step: Pick<WorkflowStep, 'handler'> | undefined | null): boolean {
-  return !!step && ['employee', 'member', 'project_lead'].includes(step.handler.type);
+  return !!step && step.handler.type !== 'none';
+}
+
+export function missingHandlerId(handler: StepHandler): boolean {
+  return !handler.id && handler.type !== 'none' && handler.type !== 'project_lead';
 }
 
 /** 步骤自己的「完成后进入」，否则看板上下一个不是 blocked 的列。 */
@@ -105,7 +109,7 @@ export function stepHandlerActor(
 ): { type: string; id: string } | null {
   if (!step) return null;
   const { type, id } = step.handler;
-  if ((type === 'employee' || type === 'member') && id) return { type, id };
+  if ((type === 'employee' || type === 'member' || type === 'squad') && id) return { type, id };
   if (type === 'project_lead' && project?.lead_type && project.lead_id) {
     return { type: project.lead_type, id: project.lead_id };
   }

@@ -37,7 +37,10 @@ vi.mock('../../issues/catalog', async (orig) => ({
     labels: [],
     properties: [],
     members: [],
-    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true, skills: [
+      { id: 'review', name: 'Review', description: 'Check code', enabled: true },
+      { id: 'review-off', name: 'Review disabled', description: '', enabled: false },
+    ] }],
     squads: [],
     projects: [],
     loaded: true,
@@ -249,6 +252,24 @@ describe('thread reply box', () => {
   });
 });
 
+it('offers only enabled skills for the comment delivery preview targets', async () => {
+  post.mockImplementation(async (path: string) => path.endsWith('/trigger-preview')
+    ? { employees: [{ id: 'e1', name: 'Eve', source: 'issue_assignee', reason: 'assigned' }], blocked: [] }
+    : { id: 'new' });
+  render(<CommentComposer issue={ISSUE} runs={[]} autoFocus />);
+  const input = screen.getByRole('textbox', { name: /comment.placeholder/ }) as HTMLElement & {
+    editor: { commands: { insertContent: (value: string) => void } };
+  };
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  act(() => input.editor.commands.insertContent('/rev'));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/issues/i1/comments/trigger-preview',
+    expect.objectContaining({ content: '/rev' })));
+  const skill = await screen.findByRole('option', { name: /^\/Review/ });
+  expect(screen.queryByRole('option', { name: /Review disabled/ })).toBeNull();
+  fireEvent.mouseDown(skill);
+  await waitFor(() => expect(input.textContent).toContain('/Review'));
+});
+
 describe('selection annotations on comments', () => {
   it('adds an annotation from the selection toolbar into the thread reply draft and sends it as quote + note + reply', async () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
@@ -395,16 +416,20 @@ describe('mention chips', () => {
 });
 
 describe('timeline', () => {
-  it('fetches the whole timeline in one request, without paging', async () => {
+  it('fetches earlier activity only on demand and deduplicates context roots', async () => {
+    const root = comment({ id: 'root', thread_root_id: 'root', created_at: '2026-10-22T10:00:00Z' });
     get.mockImplementation(async (path: string) => {
-      if (path.includes('/timeline')) return { entries: [comment({ id: 'old', thread_root_id: 'old' }), comment({})], truncated: null };
+      if (path.endsWith('/timeline')) return { entries: [root, comment({})], next_cursor: 'boundary' };
+      if (path.includes('/timeline?cursor=')) return { entries: [root, comment({ id: 'old', created_at: '2026-10-23T10:00:00Z' })], next_cursor: null };
       return path.endsWith('/runs') ? [] : { id: 'i1' };
     });
     const { result } = renderHook(() => useIssueDetail('i1'));
-    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['old', 'c1']));
+    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'c1']));
     expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline');
-    act(() => result.current.loadTimeline());
-    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline');
+    expect(get).not.toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'old', 'c1']));
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
   });
 });
 

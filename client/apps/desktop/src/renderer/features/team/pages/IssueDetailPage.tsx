@@ -22,7 +22,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -31,6 +31,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
+import { Button } from '@/components/ui/button';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
@@ -67,6 +68,7 @@ import { ParentLine } from '../issues/detail/ParentLine';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
+import { JumpToLatest } from '../issues/detail/JumpToLatest';
 import { IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SourceContextBadge } from '../issues/detail/SourceContext';
@@ -74,6 +76,7 @@ import { expandSubIssues, SubIssues } from '../issues/detail/SubIssues';
 import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
 import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
+import { jumpToTimelineComment } from '../issues/detail/timelineNav';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { type HandoffChoice } from '../issues/pickers';
 import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
@@ -101,6 +104,7 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   const catalog = useIssueCatalog();
   const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
+  const requester = issue.requester_id ? catalog.actorName('member', issue.requester_id) : '';
   const when = (iso: string) => (
     <TeamTip text={new Date(iso).toLocaleString(locale)}>
       <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
@@ -124,6 +128,12 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
               <span className="truncate">{creator}</span>
             </>,
           )}
+          {requester && row(t('field.requester'), (
+            <>
+              <ActorAvatar name={requester} type="member" id={issue.requester_id ?? ''} hoverCard />
+              <span className="truncate">{requester}</span>
+            </>
+          ))}
           {row(t('field.createdAt'), when(issue.created_at))}
           {row(t('field.updatedAt'), when(issue.updated_at))}
         </div>
@@ -301,7 +311,15 @@ export function IssueDetailBody({
   const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
   const write = useIssueWriter();
-  const detail = useIssueDetail(issueId);
+  const [params] = useSearchParams();
+  const requestedComment = highlightCommentId ?? params.get('comment');
+  const [searchSelection, setSearchSelection] = useState<{ issueId: string; commentId: string } | null>(null);
+  const searchTarget = searchSelection?.issueId === issueId ? searchSelection.commentId : null;
+  const selectSearchComment = useCallback((commentId: string | null) => {
+    setSearchSelection((previous) => previous?.issueId === issueId && previous.commentId === commentId
+      ? previous : commentId ? { issueId, commentId } : null);
+  }, [issueId]);
+  const detail = useIssueDetail(issueId, searchTarget ?? requestedComment);
   const composerPrefs = useComposerPrefs();
   const { issue, setIssue } = detail;
   const { pinned, loaded: pinsLoaded, toggle: togglePin } = useIssuePin(spaceId, issueId);
@@ -319,18 +337,33 @@ export function IssueDetailBody({
   const widths = useWidths();
   const [scroller, setScroller] = useScrollParent<HTMLDivElement>();
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
-  const find = useIssueFind(findRoot, scroller);
-  const [params] = useSearchParams();
-  const focusTarget = commentLandingTarget(highlightCommentId ?? params.get('comment'), detail.entries);
-  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && detail.timelineLoaded);
+  const find = useIssueFind(findRoot, scroller, issueId, selectSearchComment);
+  const focusTarget = commentLandingTarget(requestedComment, detail.entries);
+  const hasLandingComment = detail.entries.some((e) => e.id === focusTarget);
+  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open);
+  const hasSearchComment = detail.entries.some((e) => e.id === searchTarget);
+  useEffect(() => {
+    if (!searchTarget || !hasSearchComment || !scroller) return;
+    let frame = requestAnimationFrame(() => {
+      const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-comment-content]')]
+        .some((node) => node.dataset.commentContent === searchTarget);
+      if (mounted) return;
+      const timelineBox = scroller.querySelector('[data-timeline-find]')?.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      // 长描述把列表整个推到视口外时，先滚进列表，Virtuoso 得到可测量的那一行再定位。
+      if (timelineBox && timelineBox.top >= view.bottom) scroller.scrollTop += timelineBox.top - view.top;
+      frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, searchTarget));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [issueId, searchTarget, hasSearchComment, scroller]);
   // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
   useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
   /** 正在从这条评论创建子任务 */
   const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
   const createdToast = useIssueCreatedToast(spaceId);
   const commentFocus = useMemo(
-    () => ({ target: focusTarget, highlighted, onCreateSubIssue: setSubIssueFrom }),
-    [focusTarget, highlighted],
+    () => ({ target: searchTarget ?? focusTarget, highlighted, onCreateSubIssue: setSubIssueFrom }),
+    [focusTarget, searchTarget, highlighted],
   );
   /** 小地图的讨论：和时间线同样合并掉重复的运行报错，按时间排 */
   const threads = useMemo(() => {
@@ -348,8 +381,8 @@ export function IssueDetailBody({
   }, [detail.entries]);
   /** 翻附件的顺序：任务描述的附件，再是每条评论的附件（照 Multica：一个任务页是一串） */
   const attachmentSequence = useMemo(
-    () => [...(issue?.attachments ?? []), ...detail.entries.flatMap((e) => (e.type === 'comment' ? e.attachments : []))],
-    [issue?.attachments, detail.entries],
+    () => detail.attachments ?? [...(issue?.attachments ?? []), ...detail.entries.flatMap((e) => (e.type === 'comment' ? e.attachments : []))],
+    [detail.attachments, issue?.attachments, detail.entries],
   );
 
   useEffect(() => {
@@ -454,8 +487,9 @@ export function IssueDetailBody({
       <DuplicatesSection issue={issue} onChange={change} />
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <SvnCommitsSection issueId={issue.id} />
-      <DeliverablesSection issueId={issue.id} />
-      <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
+      <DeliverablesSection issueId={issue.id} spaceId={spaceId} requested={params.get('deliverable')} />
+      <ExecutionLog key={issue.id} issueId={issue.id} hasChildren={detail.children.groups.some((g) => g.total > 0)}
+        runs={detail.runs} onChanged={detail.loadRuns} />
       <DetailsSection issue={issue} locale={i18n.language} />
     </div>
   );
@@ -489,6 +523,7 @@ export function IssueDetailBody({
         <>
           <IssueFindBar find={find} />
           {!peek && <ThreadMinimap issueTitle={issue.title} threads={threads} subIssues={outlineSubIssues} scroller={scroller} />}
+          {!peek && !find.open && <JumpToLatest key={issue.id} scroller={scroller} entries={detail.entries} />}
         </>
       }
       actions={
@@ -619,8 +654,15 @@ export function IssueDetailBody({
                 <h2 className="text-sm font-medium">{t('detail.activity')}</h2>
                 <SubscribeButton issueId={issue.id} />
               </div>
+              {detail.olderError ? <LoadFailed onRetry={detail.loadOlder} /> : detail.hasOlder && (
+                <Button type="button" size="sm" variant="secondary" className="mb-2"
+                  disabled={detail.loadingOlder} onClick={detail.loadOlder}>
+                  {t(detail.loadingOlder ? 'detail.loadingOlder' : 'detail.loadOlder')}
+                </Button>
+              )}
               <CommentFocusContext.Provider value={commentFocus}>
-                {detail.timelineLoaded ? (
+                {detail.timelineError ? <LoadFailed onRetry={detail.loadTimeline} /> : detail.timelineLoaded ? (
+                  <div data-timeline-find>
                   <Timeline
                     issue={issue}
                     entries={detail.entries}
@@ -631,8 +673,9 @@ export function IssueDetailBody({
                     onComment={detail.addComment}
                     onUpdate={detail.setEntries}
                     scroller={scroller}
-                    flat={Boolean(focusTarget) || find.open}
+                    flat={Boolean(focusTarget) && !find.open}
                   />
+                  </div>
                 ) : (
                   <TimelineSkeleton />
                 )}
@@ -643,6 +686,7 @@ export function IssueDetailBody({
               spaceId={spaceId}
               open={subIssueFrom !== null}
               onOpenChange={(open) => !open && setSubIssueFrom(null)}
+              copyFromParent={issue}
               anchorCommentId={subIssueFrom ?? undefined}
               // 照 Multica：父任务、项目、负责人取自来源任务
               defaults={{

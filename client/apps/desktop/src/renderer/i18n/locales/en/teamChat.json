@@ -1,4 +1,6 @@
 {
+  "readAll": "Mark all conversations as read",
+  "readAllFailed": "Could not mark conversations as read",
   "untitled": "New chat",
   "list": {
     "title": "Chats",

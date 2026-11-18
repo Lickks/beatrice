@@ -295,5 +295,7 @@
       "changed_by_others": "다른 사람이 바꿔서 삭제하지 않음",
       "bad_name": "쓸 수 없는 파일 이름"
     }
-  }
+  },
+  "includeChildren": "하위 작업 실행 포함",
+  "scopeRetry": "하위 작업 실행을 불러오지 못했습니다. 다시 시도"
 }

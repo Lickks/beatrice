@@ -295,5 +295,7 @@
       "changed_by_others": "changed by someone else, not deleted",
       "bad_name": "unusable file name"
     }
-  }
+  },
+  "includeChildren": "Include sub-issue runs",
+  "scopeRetry": "Couldn't load sub-issue runs. Retry"
 }

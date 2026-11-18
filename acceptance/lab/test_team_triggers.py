@@ -64,8 +64,11 @@ def test_assignment_backlog_and_dont_start_yet(cp: Cp, me: Node) -> None:
         finally:
             stop_all(me, a["id"])
         b = new_issue(me, sid, assignee_type="employee", assignee_id=emp, status="backlog")
-        assert b["trigger_outcomes"] == [] and runs(me, b["id"]) == []
-        assert patch(me, b["id"], status="todo", suppress_run=True)["trigger_outcomes"] == []
+        assert b["trigger_outcomes"] == [{"target_type": "employee", "target_id": emp, "status": "deferred",
+                                          "reason_code": "issue_in_backlog"}]
+        assert runs(me, b["id"]) == []
+        assert patch(me, b["id"], status="todo", suppress_run=True)["trigger_outcomes"] == [
+            {"target_type": "employee", "target_id": emp, "status": "deferred", "reason_code": "run_suppressed"}]
         assert runs(me, b["id"]) == []
         c = new_issue(me, sid, assignee_type="employee", assignee_id=emp, status="backlog")
         try:

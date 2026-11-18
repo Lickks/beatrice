@@ -1,7 +1,7 @@
 /**
  * 工作流编辑器（照 Multica workflow-editor-page + handoff-form）：名称、描述；左边步骤列表——todo、done、cancelled
  * 固定，backlog、blocked 可关，中间列拖拽排序、可加库里的状态或新建状态（保存时建）；右边选中列的交接：
- * 不交接 / 交给数字员工（步骤说明、完成后进入、打回时退回到、预览说明）/ 交给成员（含项目负责人）。
+ * 不交接 / 交给数字员工或小队（步骤说明、完成后进入、打回时退回到、预览说明）/ 交给成员（含项目负责人）。
  * 保存时去掉了在用的状态，服务端给出映射计划，弹映射对话框。
  */
 import {
@@ -37,11 +37,13 @@ import { ActorField, actorOption } from '../components/ActorField';
 import { DRAG_LIFTED } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
+import { isAgentAssignee } from '../issues/catalog';
 import {
   NEVER_HANDS_OFF,
   WORKFLOW_TEMPLATES,
   handsOff,
   isFixed,
+  missingHandlerId,
   nextStatus,
   type MappingPlan,
   type StepHandler,
@@ -75,9 +77,9 @@ function hasHandoff(h: Handoff | undefined): h is Handoff {
   return !!h && (h.handler.type !== 'none' || !!h.next_status_key || !!h.back_status_key);
 }
 
-/** 交给数字员工时才有步骤说明和下一步 / 退回（它们只进数字员工的说明）。 */
+/** 交给数字员工或小队时才保存步骤说明和下一步 / 退回。 */
 export function savedHandoff(h: Handoff): Handoff {
-  if (h.handler.type === 'employee') return h;
+  if (isAgentAssignee(h.handler.type)) return h;
   return { handler: h.handler, instructions: '', next_status_key: undefined, back_status_key: undefined };
 }
 
@@ -222,6 +224,7 @@ export function WorkflowEditor({
   const isOff = (c: Column) => 'status_key' in c && ((c.status_key === 'backlog' && !draft.backlog) ||
     (c.status_key === 'blocked' && !draft.blocked));
   const labelOf = (c: Column) => ('status_key' in c ? nameOf(c.status_key) : c.new_name);
+  const incompleteHandoff = columnsOf(draft).some((c) => missingHandlerId((draft.handoffs[c.id] ?? NO_HANDOFF).handler));
   /** 不指定「完成后进入」时的下一列：按整个草稿的顺序（含还没保存的新状态，和保存后服务端算的一致），跳过 blocked */
   const defaultNextOf = (id: string) => {
     const cols = columnsOf(draft);
@@ -352,9 +355,9 @@ export function WorkflowEditor({
               <>
                 <CornerDownRight aria-hidden size={12} className="shrink-0" />
                 <span className="shrink-0">{t('editor.cardHandTo')}</span>
-                <span className="min-w-0 truncate text-[var(--text-primary)]">{who}</span>
-                {step?.handler.type === 'employee' && next && (
-                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: next })}</span>
+                <span className="min-w-0 truncate text-[var(--text-primary)]" title={who}>{who}</span>
+                {isAgentAssignee(step?.handler.type) && next && (
+                  <span className="min-w-0 truncate" title={next}>· {t('editor.cardThen', { status: next })}</span>
                 )}
               </>
             ) : (
@@ -424,7 +427,7 @@ export function WorkflowEditor({
               </TeamTip>
             )}
             <Button variant="primary" size="sm" loading={pending} onClick={() => void save()}
-              disabled={!dirty || pending || (!isDefault && !draft.name.trim()) || missingStatuses.length > 0}>
+              disabled={!dirty || pending || (!isDefault && !draft.name.trim()) || missingStatuses.length > 0 || incompleteHandoff}>
               {workflowId ? t('common.save') : t('editor.create')}
             </Button>
           </div>
@@ -558,7 +561,7 @@ function Badge({ children }: { children: ReactNode }) {
 type Mode = 'none' | 'employee' | 'member';
 
 function modeOf(h: StepHandler): Mode {
-  if (h.type === 'employee') return 'employee';
+  if (isAgentAssignee(h.type)) return 'employee';
   if (h.type === 'member' || h.type === 'project_lead') return 'member';
   return 'none';
 }
@@ -628,7 +631,7 @@ function StepDetail({
 }
 
 /**
- * 一列的交接（照 Multica HandoffFields）：不交接 / 交给数字员工（步骤说明、完成后进入、打回时退回到、预览说明）/
+ * 一列的交接（照 Multica HandoffFields）：不交接 / 交给数字员工或小队（步骤说明、完成后进入、打回时退回到、预览说明）/
  * 交给成员（含项目负责人）。编辑器右栏、看板列头、完整流程面板共用；保存归调用方。
  */
 export function HandoffFields({
@@ -653,6 +656,7 @@ export function HandoffFields({
   onPreview?: () => void;
 }) {
   const { t } = useTranslation('teamWorkflows');
+  const { t: ti } = useTranslation('teamIssues');
   const { statusOf } = data;
   const nameOf = useNameOf(statusOf);
   const h = handoff ?? NO_HANDOFF;
@@ -664,7 +668,10 @@ export function HandoffFields({
   const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
 
   const handlerOptions = mode === 'employee'
-    ? data.employees.filter((e) => !e.archived_at).map((e) => actorOption('employee', e.id, e.name, `employee:${e.id}`))
+    ? [
+      ...data.employees.map((e) => actorOption('employee', e.id, e.name, `employee:${e.id}`, { group: ti('assignee.employees') })),
+      ...data.squads.map((s) => actorOption('squad', s.id, s.name, `squad:${s.id}`, { group: ti('assignee.squads') })),
+    ]
     : [{ value: 'project_lead:', label: t('handler.projectLead'), icon: <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" /> },
       ...data.members.map((m) => actorOption('member', m.user_id, m.display_name || m.username, `member:${m.user_id}`))];
   const handlerValue = h.handler.type === 'project_lead' ? 'project_lead:' : h.handler.id ? `${h.handler.type}:${h.handler.id}` : '';

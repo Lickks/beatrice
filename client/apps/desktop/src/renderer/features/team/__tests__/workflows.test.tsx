@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { useId, type ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,8 @@ import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { draftFrom, stepsBody } from '../workflows/WorkflowEditor';
 
+const render = (ui: ReactNode) => renderComponent(ui, { wrapper: Catalog });
+
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -99,7 +101,9 @@ function serve() {
     if (path === '/team/v1/spaces/s1/statuses') return STATUSES;
     if (path === '/team/v1/spaces/s1/workflows') return { workflows: [DEFAULT, DELIVERY], total: 2 };
     if (path === '/team/v1/spaces/s1/projects') return PROJECTS;
-    if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Sentinel' }];
+    if (path.startsWith('/team/v1/spaces/s1/employees?include_archived=true')) return [{ id: 'e1', name: 'Sentinel' }];
+    if (path.startsWith('/team/v1/spaces/s1/squads')) return [{ id: 'squad1', name: 'Response Team' }];
+    if (['labels', 'properties', 'assignee-frequency'].some((kind) => path === `/team/v1/spaces/s1/${kind}`)) return [];
     if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob' }];
     throw new Error(`unexpected ${path}`);
   });
@@ -456,19 +460,18 @@ describe('WorkflowHandoffConfirm', () => {
 describe('StatusPicker with a project workflow', () => {
   const renderPicker = (onChange: (key: string, handoff?: { stopPreviousRuns: boolean }) => void) =>
     render(
-      <IssueCatalogProvider spaceId="s1">
-        <StatusPicker value="in_progress" projectId="p1" issue={{ id: 'i1', identifier: 'S-1' }} onChange={onChange} />
-      </IssueCatalogProvider>,
+      <StatusPicker value="in_progress" projectId="p1" issue={{ id: 'i1', identifier: 'S-1' }} onChange={onChange} />,
     );
 
   it('offers only the workflow columns, in order, naming who each hands off to', async () => {
     renderPicker(() => {});
     fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
-    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(5));
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'statusName.todo', 'statusName.in_progress', 'statusName.in_reviewSentinel', 'statusName.done', 'statusName.cancelled',
-    ]);
-    expect(screen.getByText('Delivery')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'statusName.todo', 'statusName.in_progress', 'statusName.in_reviewSentinel', 'statusName.done', 'statusName.cancelled',
+      ]);
+      expect(screen.getByText('Delivery')).toBeTruthy();
+    });
   });
 
   it('confirms the handoff before changing status, and changes plain columns directly', async () => {
@@ -502,14 +505,12 @@ function Board({ projectId, status, admin = true, manage = admin }: { projectId:
   const flow = useIssueStatuses('s1', projectId);
   if (!flow.workflow || !flow.project) return null;
   return (
-    <Catalog>
-      <MemoryRouter>
-        <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} canEdit={admin}
-          canManageProject={manage} />
-        <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
-          canEditFlow={admin} canManageProject={manage} canManage={manage} />
-      </MemoryRouter>
-    </Catalog>
+    <MemoryRouter>
+      <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} canEdit={admin}
+        canManageProject={manage} />
+      <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
+        canEditFlow={admin} canManageProject={manage} canManage={manage} />
+    </MemoryRouter>
   );
 }
 
@@ -614,16 +615,16 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
     const get = api.get.getMockImplementation()!;
     api.get.mockImplementation(async (path: string) =>
       (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, leadTodo], total: 2 } : get(path)));
-    const { rerender } = render(<Catalog><CreateHandoffHint spaceId="s1" projectId="p1" status="todo" /></Catalog>);
+    const { rerender } = render(<CreateHandoffHint spaceId="s1" projectId="p1" status="todo" />);
     expect(await screen.findByText('createHandoffHint:handler.projectLeadNamed:Bob')).toBeTruthy();
-    rerender(<Catalog><CreateHandoffHint spaceId="s1" projectId="p1" status="in_progress" /></Catalog>);
+    rerender(<CreateHandoffHint spaceId="s1" projectId="p1" status="in_progress" />);
     expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
-    rerender(<Catalog><CreateHandoffHint spaceId="s1" projectId={null} status="todo" /></Catalog>);
+    rerender(<CreateHandoffHint spaceId="s1" projectId={null} status="todo" />);
     expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
   });
 
   it('shows the read-only flow the issue follows, marking where it is', async () => {
-    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog></MemoryRouter>);
+    render(<MemoryRouter><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     const current = await screen.findByRole('listitem', { current: 'step' });
     expect(current.textContent).toContain('Sentinel');
@@ -631,7 +632,7 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
 
   it('offers 「管理工作流…」 to whoever can edit the workflow, opening its editor (照 Multica #9352)', async () => {
     const Where = () => <span data-testid="where">{useLocation().pathname + useLocation().search}</span>;
-    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /><Where /></Catalog></MemoryRouter>);
+    render(<MemoryRouter><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /><Where /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'project.manage' }));
     expect(screen.getByTestId('where').textContent).toBe('/settings?space=s1&team=workflows&workflow=wf-1');
@@ -640,7 +641,7 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
   it('a plain member who does not own the workflow sees no manage entry', async () => {
     space.role = 'member';
     space.myId = 'u-bob';
-    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog></MemoryRouter>);
+    render(<MemoryRouter><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     await screen.findByRole('listitem', { current: 'step' });
     expect(screen.queryByRole('button', { name: 'project.manage' })).toBeNull();
@@ -650,9 +651,7 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
 describe('StatusPicker on the Default workflow (D-2040)', () => {
   const pick = (value: string, projectId: string | null) =>
     render(
-      <IssueCatalogProvider spaceId="s1">
-        <StatusPicker value={value} projectId={projectId} issue={{ id: 'i1', identifier: 'S-1' }} onChange={() => {}} />
-      </IssueCatalogProvider>,
+      <StatusPicker value={value} projectId={projectId} issue={{ id: 'i1', identifier: 'S-1' }} onChange={() => {}} />,
     );
 
   it('offers only the Default columns for a project on Default and for an issue with no project', async () => {
@@ -671,7 +670,9 @@ describe('StatusPicker on the Default workflow (D-2040)', () => {
   it('still shows the current status when Default does not list it, checked', async () => {
     pick('qa', 'p2');
     fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
-    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(8));
-    expect(screen.getByRole('option', { name: /QA/ }).getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => {
+      expect(screen.getAllByRole('option').length).toBe(8);
+      expect(screen.getByRole('option', { name: /QA/ }).getAttribute('aria-selected')).toBe('true');
+    });
   });
 });

@@ -12,9 +12,21 @@ export type AutopilotStatus = 'active' | 'paused' | 'archived';
 export type ExecutionMode = 'create_issue' | 'run_only';
 export type AssigneeType = 'employee' | 'squad';
 
+export type PayloadOperator = 'equals' | 'not_equals' | 'contains' | 'in' | 'exists';
+type PayloadScalar = string | number | boolean;
+
+export interface PayloadCondition {
+  path: string;
+  op: PayloadOperator;
+  value?: PayloadScalar;
+  values?: PayloadScalar[];
+  ignore_case?: boolean;
+}
+
 export interface EventFilter {
   event: string;
   actions?: string[];
+  conditions?: PayloadCondition[];
 }
 
 export interface AutopilotTrigger {

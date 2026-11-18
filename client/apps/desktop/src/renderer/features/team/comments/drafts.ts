@@ -168,6 +168,10 @@ export function useCommentDraft(key: string): CommentDraft {
   return useSyncExternalStore(subscribe, () => commentDrafts.get(key));
 }
 
+export function useDraftAnnotations(key: string): ReplyAnnotation[] {
+  return useSyncExternalStore(subscribe, () => commentDrafts.get(key).annotations);
+}
+
 /** 批注计数浮层「点引用回到原位」：每份草稿由所在讨论 / 描述登记一个定位函数。 */
 const editors = new Map<string, (id: string) => boolean>();
 

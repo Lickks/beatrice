@@ -28,6 +28,7 @@ import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
+import { IssueMergeRequests } from './IssueMergeRequests';
 import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { DatePicker, isOverdue } from '@/components/ui/date-picker';
@@ -800,6 +801,7 @@ export const IssueRow = memo(function IssueRow({
           </span>
         )}
       </button>
+      <IssueMergeRequests issue={issue} />
       <IssueActionsMenu issue={issue} ctx={ctx} />
     </div>
   );
@@ -1662,6 +1664,7 @@ const IssueCard = memo(function IssueCard({
         )}
       </span>
     </button>
+      {!overlay && <IssueMergeRequests issue={issue} />}
     {!overlay && <IssueActionsMenu issue={issue} ctx={ctx} />}
     </>
   );

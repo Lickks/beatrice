@@ -233,6 +233,19 @@
     "rotate": "Regenerate URL",
     "onlyOnce": "The full URL is visible only after creating or regenerating it, until Beatrice restarts. Regenerate it if you need it again.",
     "filters": "Event filters",
+    "addCondition": "Add payload condition",
+    "conditionPath": "Payload field",
+    "conditionOperator": "Operator",
+    "conditionValue": "Match value",
+    "removeCondition": "Remove condition",
+    "conditionIgnoreCase": "Ignore case",
+    "conditionOperators": {
+      "equals": "Equals",
+      "not_equals": "Does not equal",
+      "contains": "Contains",
+      "in": "Is one of",
+      "exists": "Exists"
+    },
     "filtersHint": "Each row is an event name with optional actions; any row matching runs the autopilot. Leave empty to accept all events.",
     "filterEvent": "Event name",
     "filterActions": "Actions (comma separated)",
@@ -326,6 +339,8 @@
     }
   },
   "runs": {
+    "stop": "Stop run",
+    "stopped": "Run stopped",
     "source": "Source",
     "time": "Time",
     "status": "Status",

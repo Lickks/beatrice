@@ -55,7 +55,8 @@ import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStor
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
-import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
+import { useIssueDispatchNotice } from './runConfirm';
+import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 import { TOAST_READ_MS } from '../components/motion';
 
@@ -72,6 +73,7 @@ export interface IssueDraft {
   start_date: string | null;
   due_date: string | null;
   label_ids: string[];
+  properties?: Record<string, unknown>;
 }
 
 const EMPTY: IssueDraft = {
@@ -247,6 +249,7 @@ export function CreateIssueDialog({
   open,
   onOpenChange,
   defaults,
+  copyFromParent,
   onCreated,
   anchorCommentId,
 }: {
@@ -254,11 +257,13 @@ export function CreateIssueDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaults?: Partial<IssueDraft>;
+  copyFromParent?: TeamIssue;
   onCreated?: (issue: TeamIssue) => void;
   /** 从这条评论创建子任务（带来源快照） */
   anchorCommentId?: string;
 }) {
   const { t } = useTranslation('teamIssues');
+  const showDispatchNotice = useIssueDispatchNotice();
   const common = useTranslation().t;
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
@@ -580,10 +585,11 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         ...attachmentIds(draft.description),
       };
-      const issue = anchorCommentId
+      const saved = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
-        : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
-      if (!issue) return;
+        : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
+      if (!saved) return;
+      const issue = showDispatchNotice(saved);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
@@ -722,6 +728,38 @@ export function CreateIssueDialog({
               </TeamTip>
             }
           />
+          {!agent && copyFromParent && (
+            <details className="mx-6 mb-2 shrink-0 rounded border border-[var(--border-default)] px-2 py-1.5 text-xs">
+              <summary className="cursor-pointer">{t('create.copyParentFields')}</summary>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {copyFromParent.priority !== 'none' && draft.priority === 'none' && (
+                  <Button size="xs" variant="secondary" onClick={() => setDraft((old) => ({ ...old, priority: copyFromParent.priority }))}>
+                    {t('field.priority')}
+                  </Button>
+                )}
+                {copyFromParent.labels.some((label) => !draft.label_ids.includes(label.id)) && (
+                  <Button size="xs" variant="secondary" onClick={() => setDraft((old) => ({
+                    ...old, label_ids: [...new Set([...old.label_ids, ...copyFromParent.labels.map((label) => label.id)])],
+                  }))}>{t('field.labels')}</Button>
+                )}
+                {(['start_date', 'due_date'] as const).map((field) => copyFromParent[field] && !draft[field] && (
+                  <Button key={field} size="xs" variant="secondary" onClick={() => setDraft((old) => ({ ...old, [field]: copyFromParent[field] }))}>
+                    {t(field === 'start_date' ? 'field.startDate' : 'field.dueDate')}
+                  </Button>
+                ))}
+                {catalog.properties.filter((property) => !property.archived_at
+                  && copyFromParent.properties?.[property.id] != null && draft.properties?.[property.id] == null
+                ).map((property) => (
+                  <Button key={property.id} size="xs" variant="secondary" title={property.name}
+                    className="max-w-full" onClick={() => setDraft((old) => ({
+                      ...old, properties: { ...old.properties, [property.id]: copyFromParent.properties[property.id] },
+                    }))}>
+                    <span className="truncate">{property.name}</span>
+                  </Button>
+                ))}
+              </div>
+            </details>
+          )}
           {pendingAt !== null ? (
             <div
               className="mx-6 mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-hover-soft)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--text-primary)]"

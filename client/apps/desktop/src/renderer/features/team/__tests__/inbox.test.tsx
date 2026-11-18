@@ -388,7 +388,7 @@ describe('InboxPage', () => {
     expect(screen.queryByText('Beta')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'list.load_more' }));
     await screen.findByText('Beta');
-    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&cursor=c1'));
+    expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/inbox\/archived\/page\?limit=50&.*\bcursor=c1$/));
     expect(screen.queryByRole('button', { name: 'list.load_more' })).toBeNull();
     // 筛选菜单的计数来自服务端（全部归档），没翻到的演员也有名字
     openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));

@@ -14,6 +14,7 @@ import {
   BarChart3,
   BookOpenText,
   Bot,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   CircleUser,
@@ -28,7 +29,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
@@ -40,6 +41,7 @@ import { UpdateNoticeDialog } from '@/components/UpdateNoticeDialog';
 import { UpdateBanner } from '@/components/sidebar/UpdateBanner';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useAuth } from '@/contexts/AuthContext';
@@ -48,12 +50,17 @@ import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
 
 import { teamApi } from './api';
 import { CHAT_LAUNCHER_CLEARANCE, FloatingChat } from './chat/FloatingChat';
 import { useFloatingChatVisible } from './chat/floatingChatStore';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
+import { chatApi } from './chat/model';
+import { useContextMenu } from './components/contextMenu';
+import { teamQueryClient } from './query/client';
+import { applyChatReadReceipt } from './query/realtime';
 import { patchPins, refreshPins, usePinList } from './query/pins';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useHasIssueDraft } from './issues/draftStore';
@@ -111,9 +118,9 @@ export const TEAM_NAV_FOOTER: NavItem[] = [{ page: 'usage', label: 'usage', icon
 /** 设置不在侧栏里（入口是左下角账号卡），搜索里仍能跳过去：打开设置页、选中这个团队空间 */
 const SETTINGS_PAGE: NavItem = { page: 'settings', label: 'settings', icon: Settings };
 
-function NavRow({ to, icon: Icon, label, count = 0, draggable }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean }) {
+function NavRow({ to, icon: Icon, label, count = 0, draggable, onContextMenu }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean; onContextMenu?: MouseEventHandler<HTMLAnchorElement> }) {
   return (
-    <NavLink to={to} draggable={draggable} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+    <NavLink to={to} draggable={draggable} onContextMenu={onContextMenu} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
       {({ isActive }) => (
         <>
           <Icon size={15} strokeWidth={1.8} className="shrink-0" />
@@ -352,6 +359,21 @@ function TeamShell() {
   // 正在看的对话（对话页 ?session=）不计入侧栏未读
   const viewingChat = pathname.startsWith(teamPath(spaceId, 'chat')) ? new URLSearchParams(search).get('session') : null;
   const chatUnread = useChatUnread(spaceId, viewingChat);
+  const { t: tChat } = useTranslation('teamChat');
+  const chatMenu = useContextMenu();
+  const markingChatsRead = useRef(false);
+  const markChatsRead = async () => {
+    if (markingChatsRead.current) return;
+    markingChatsRead.current = true;
+    try {
+      const receipt = await chatApi.readAll(spaceId);
+      applyChatReadReceipt(teamQueryClient, spaceId, receipt.chat_ids, receipt.read_at);
+    } catch {
+      toast.error(tChat('readAllFailed'));
+    } finally {
+      markingChatsRead.current = false;
+    }
+  };
   // 右下角浮钮占着角落时，贴右下角的页面元素（预览面板、居中的批量操作条、吸底评论框）按这个距离让位
   const launcherShown = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
   const navRef = useRef<HTMLElement>(null);
@@ -364,6 +386,7 @@ function TeamShell() {
         icon={item.icon}
         label={t(`nav.${item.label}`)}
         count={item.page === 'inbox' ? spaces.unread[spaceId] : item.page === 'chat' ? chatUnread : undefined}
+        onContextMenu={item.page === 'chat' ? chatMenu.onContextMenu : undefined}
       />
     ));
   const currentIn = (items: NavItem[]) => {
@@ -377,6 +400,11 @@ function TeamShell() {
       className="relative flex h-screen bg-content-area text-foreground"
       style={{ '--team-nav-width': `${width}px` } as CSSProperties}
     >
+      {chatMenu.menu(
+        <DropdownMenuItem onSelect={() => void markChatsRead()}>
+          <CheckCheck size={14} />{tChat('readAll')}
+        </DropdownMenuItem>,
+      )}
       {/* aside.bg-sidebar：和 Solo 侧栏吃同一套背景规则（CINDY 主题半透明、开壁纸时透明，见 globals.css）。
           只为套样式用 aside，不当地标；地标是里面带名字的「团队导航」 */}
       <aside

@@ -528,6 +528,16 @@ CREATE TABLE IF NOT EXISTS team_chat_pinned_employees (
 	PRIMARY KEY (space_id, user_id, employee_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_chat_submissions (
+	chat_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(64) NOT NULL,
+	request_hash VARCHAR(64) NOT NULL,
+	message_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	queued BOOL NOT NULL,
+	PRIMARY KEY (chat_id, request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chats (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,
@@ -783,6 +793,15 @@ CREATE TABLE IF NOT EXISTS team_inbox (
 	KEY idx_team_inbox_recipient (recipient_id, archived, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
+	issue_id VARCHAR(64) NOT NULL,
+	recipient_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	until VARCHAR(40) NOT NULL,
+	PRIMARY KEY (issue_id, recipient_id),
+	KEY idx_team_inbox_snoozes_until (until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_issue_labels (
 	issue_id VARCHAR(64) NOT NULL, 
 	label_id VARCHAR(64) NOT NULL, 
@@ -1021,23 +1040,33 @@ CREATE TABLE IF NOT EXISTS team_project_resources (
 	KEY idx_team_project_resources_project (project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_project_subscribers (
+	project_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (project_id, user_id),
+	KEY idx_team_project_subscribers_member (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_projects (
-	id VARCHAR(64) NOT NULL, 
-	space_id VARCHAR(64) NOT NULL, 
-	title VARCHAR(256) NOT NULL, 
-	description TEXT NOT NULL, 
-	icon VARCHAR(256) NOT NULL, 
-	status VARCHAR(16) NOT NULL, 
-	priority VARCHAR(16) NOT NULL, 
-	lead_type VARCHAR(16), 
-	lead_id VARCHAR(64), 
-	start_date VARCHAR(10), 
-	due_date VARCHAR(10), 
-	workflow_id VARCHAR(64), 
-	created_by VARCHAR(64) NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
-	updated_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	title VARCHAR(256) NOT NULL,
+	description TEXT NOT NULL,
+	icon VARCHAR(256) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	priority VARCHAR(16) NOT NULL,
+	lead_type VARCHAR(16),
+	lead_id VARCHAR(64),
+	start_date VARCHAR(10),
+	due_date VARCHAR(10),
+	workflow_id VARCHAR(64),
+	archived_at VARCHAR(40),
+	created_by VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
 	KEY idx_team_projects_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

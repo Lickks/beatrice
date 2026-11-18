@@ -98,6 +98,8 @@ export interface TeamIssue {
   assignee_id: string | null;
   creator_type: ActorType;
   creator_id: string;
+  requester_id?: string | null;
+  merge_requests?: { id: string; number: number; state: string; title: string; html_url: string }[];
   parent_id: string | null;
   stage: number | null;
   project_id: string | null;
@@ -204,6 +206,9 @@ export interface TriggerOutcome {
   reason_code: string;
 }
 
+/** 创建或更新的调用方回执，详情与实时同步仍使用 TeamIssue。 */
+export type IssueWriteResult = TeamIssue & { trigger_outcomes?: TriggerOutcome[] };
+
 export interface TeamComment {
   id: string;
   issue_id: string;
@@ -255,6 +260,7 @@ export interface TeamMember {
 }
 
 export interface TeamEmployeeLite {
+  skills?: import('../employees/types').EmployeeSkill[];
   id: string;
   name: string;
   avatar: string;
@@ -298,6 +304,7 @@ export interface TeamRun {
   employee_name: string;
   kind: string;
   issue_id: string | null;
+  source_issue?: { id: string; title: string; identifier: string };
   status: RunStatus;
   trigger_source: string;
   trigger_comment_id: string | null;

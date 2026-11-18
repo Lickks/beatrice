@@ -782,6 +782,26 @@ def _existing(row: tm.TeamSkill, user_id: str) -> dict[str, Any]:
     return {"id": row.id, "name": row.name, "created_by": row.created_by, "can_overwrite": row.created_by == user_id}
 
 
+def _validate_write_budget(content: str, files: dict[str, str]) -> None:
+    if len(files) > MAX_FILES:
+        raise TeamError(f"a skill can have at most {MAX_FILES} supporting files", "team_skill_too_large", status=413)
+    total = 0
+    for path, text in files.items():
+        size = len(text.encode("utf-8"))
+        if size > MAX_FILE_BYTES:
+            raise TeamError(f"file {path} exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
+        total += size
+    if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+        raise TeamError(f"SKILL.md exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
+    if total > MAX_TOTAL_BYTES:
+        raise TeamError(f"skill files exceed {MAX_TOTAL_BYTES} bytes in total", "team_skill_too_large", status=413)
+
+
+def _supporting_files(session: Session, skill_id: str) -> dict[str, str]:
+    return dict(session.execute(select(tm.TeamSkillFile.path, tm.TeamSkillFile.content)
+                                .where(tm.TeamSkillFile.skill_id == skill_id)).all())
+
+
 def _replace_files(session: Session, skill_id: str, files: dict[str, str]) -> None:
     session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == skill_id))
     now = iso()
@@ -798,9 +818,11 @@ def create_skill(
     name = _text(name, "name", MAX_NAME, required=True)
     if (existing := _name_free(session, space_id, name)) is not None:
         raise _taken(existing, creator_id)
+    content = _text(content, "content")
+    _validate_write_budget(content, files or {})
     now = iso()
     row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description", LONG_TEXT_MAX),
-                       content=_text(content, "content"), config_json=config or {}, version=1, created_by=creator_id,
+                       content=content, config_json=config or {}, version=1, created_by=creator_id,
                        created_at=now, updated_at=now)
     session.add(row)
     _replace_files(session, row.id, files or {})
@@ -820,14 +842,17 @@ def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, a
         row.name = name
     if "description" in body:
         row.description = _text(body["description"], "description", LONG_TEXT_MAX)
-    if "content" in body:
-        row.content = _text(body["content"], "content")
+    files = _file_list(body["files"]) if body.get("files") is not None else None
+    if "content" in body or files is not None:
+        content = _text(body["content"], "content") if "content" in body else row.content
+        _validate_write_budget(content, files if files is not None else _supporting_files(session, row.id))
+        row.content = content
     if "config" in body:
         if not isinstance(body["config"], dict):
             raise TeamError("config must be an object", "team_skill_invalid")
         row.config_json = body["config"]
-    if body.get("files") is not None:
-        _replace_files(session, row.id, _file_list(body["files"]))
+    if files is not None:
+        _replace_files(session, row.id, files)
     row.updated_at = iso()
     _save_version(session, row, actor_type=actor_type, actor_id=actor_id, run_id=run_id, restored_from=restored_from)
     _publish(session, "skill:updated", row, actor_type, actor_id)
@@ -843,17 +868,13 @@ def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *,
         raise TeamError("SKILL.md is reserved for the skill content; edit the content instead",
                         "team_skill_file_reserved")
     text = _text(content, "content")
-    if len(text.encode("utf-8")) > MAX_FILE_BYTES:
-        raise TeamError(f"file exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
+    files = _supporting_files(session, row.id)
+    files[clean] = text
+    _validate_write_budget(row.content, files)
     now = iso()
     f = session.scalar(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id,
                                                       tm.TeamSkillFile.path == clean))
     if f is None:
-        # 与导入口径一致：一个 Skill 最多 MAX_FILES 个支持文件；更新已有的文件不受限
-        count = session.scalar(select(func.count()).select_from(tm.TeamSkillFile).where(
-            tm.TeamSkillFile.skill_id == row.id))
-        if count >= MAX_FILES:
-            raise TeamError(f"a skill can have at most {MAX_FILES} files", "team_skill_too_large", status=413)
         f = tm.TeamSkillFile(id=new_id("tskf"), skill_id=row.id, path=clean, content=text, created_at=now,
                              updated_at=now)
         session.add(f)

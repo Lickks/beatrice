@@ -47,9 +47,11 @@ from awb_cp.team.core import (
     member_role,
     preload_kept,
 )
-from awb_cp.team.issue_views import issue_views_for, view_query_params
+from awb_cp.team.issue_views import (create_saved_view, delete_saved_view, issue_views_for,
+                                     update_saved_view, view_query_params)
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
+from awb_cp.team.workflows import ICONS
 
 #: 附件经工具上下行的上限（MCP → 节点回环 → 控制面都是一个 JSON 请求）
 MAX_TOOL_BYTES = 20 * 1024 * 1024
@@ -323,6 +325,7 @@ _ISSUE_WRITE_PROPS = {
     "properties": _p("object", "Custom property values {property name or id: value}; null removes a value"),
     "attachment_ids": _p("array", "Blob ids returned by attachment_upload", items={"type": "string"}),
     "no_start": _NO_START,
+    "pr_auto_complete_disabled": _p("boolean", "Disable completion when all relevant GitLab MRs merge"),
     **_UNBLOCK_PROPS,
 }
 _DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as its duplicate so the original lists it "
@@ -332,7 +335,7 @@ _DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as 
 def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for key in ("title", "description", "status", "priority", "stage", "start_date", "due_date", "position",
-                "attachment_ids"):
+                "attachment_ids", "pr_auto_complete_disabled"):
         if key in args:
             fields[key] = args[key] or None if key in ("start_date", "due_date") else args[key]
     if "parent" in args:
@@ -482,7 +485,43 @@ def view_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
        "is a view id or exact name.", {"view": _p("string", "View id or exact name")}, required=("view",))
 def view_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _saved_view(session, ident, args["view"])
-    return {"id": row.id, "name": row.name, "shared": bool(row.shared), "config": row.config_json or {}}
+    return {"id": row.id, "name": row.name, "shared": bool(row.shared), "config": row.config_json or {}, "revision": row.revision}
+
+
+_VIEW_WRITABLE = {
+    "name": _p("string", "View name"),
+    "config": _p("object", "Saved issue view configuration from view_get"),
+    "shared": _p("boolean", "Share with the team space; defaults to private on creation"),
+}
+_VIEW_REF = _p("string", "Saved view ID or exact name")
+
+
+@_tool("view_create", "view", "Create a saved issue view for the current user.", _VIEW_WRITABLE, required=("name",),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return create_saved_view(session, ident.space_id, args, ident.employee_id)
+
+
+@_tool("view_update", "view", "Update a saved issue view using its current revision.",
+       {"view": _VIEW_REF, "expected_revision": _p("integer", "Revision from view_get", minimum=1), **_VIEW_WRITABLE},
+       required=("view", "expected_revision"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    return update_saved_view(session, row.id, {key: val for key, val in args.items() if key != "view"}, ident.employee_id)
+
+
+@_tool("view_duplicate", "view", "Copy a visible saved issue view to a new personal view.",
+       {"view": _VIEW_REF, "name": _VIEW_WRITABLE["name"]}, required=("view", "name"),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_duplicate(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    return create_saved_view(session, ident.space_id, {"name": args["name"], "config": row.config_json}, ident.employee_id)
+
+
+@_tool("view_delete", "view", "Delete a saved issue view you may manage.",
+       {"view": _VIEW_REF}, required=("view",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return delete_saved_view(session, _saved_view(session, ident, args["view"]).id, ident.employee_id)
 
 
 @_tool("view_issues", "view", "List the issues a saved issue view shows, in its saved order, with every filter the "
@@ -550,6 +589,7 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 
 @_tool("issue_search", "issue", "Search issues by title words or number (multica issue search).", {
     "query": _p("string", "Search text"),
+    "project": _p("string", "Limit the search to one project by id or exact title"),
     "limit": _p("integer", "Max results (default 20)", minimum=1),
     "include_closed": _p("boolean", "Also return done / cancelled issues"),
 }, required=("query",))
@@ -557,8 +597,48 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     params = {"q": args["query"], "limit": args.get("limit") or 20}
     if not args.get("include_closed"):
         params["status_category"] = "unstarted,started"
+    if args.get("project"):
+        params["project"] = _project(session, ident, args["project"]).id
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
     return {"issues": [_compact_issue(i) for i in result["issues"]], "total": result["total"]}
+
+
+_BATCH_ISSUE_PROPS = {name: _ISSUE_WRITE_PROPS[name] for name in (
+    "status", "priority", "assignee", "assignee_id", "parent", "project", "start_date", "due_date", "properties",
+)}
+_BATCH_ISSUE_PROPS.update({
+    "add_label_ids": _p("array", "Add these label IDs to each issue", items={"type": "string"}),
+    "remove_label_ids": _p("array", "Remove these label IDs from each issue", items={"type": "string"}),
+})
+
+
+@_tool("issue_batch_update", "issue", "Update multiple issues. Returns each issue's result. validate_only checks field values without saving.",
+       {"issue_ids": _p("array", "Issue ids or identifiers", items={"type": "string"}),
+        "fields": {"type": "object", "properties": _BATCH_ISSUE_PROPS, "additionalProperties": False},
+        "validate_only": _p("boolean", "Check the requested field edits without writing"),
+        "no_start": _NO_START}, required=("issue_ids", "fields"))
+def issue_batch_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    ids = [_issue(session, ctx, ident, ref).id for ref in args["issue_ids"]]
+    fields = _issue_fields(session, ctx, ident, args["fields"])
+    for name in ("add_label_ids", "remove_label_ids"):
+        if name in args["fields"]:
+            fields[name] = args["fields"][name]
+    return _svc(ctx, "issues", "batch_update")(session, ctx, ident.space_id, ids, fields,
+        run_id=ident.run_id, suppress_run=bool(args.get("no_start")), validate_only=bool(args.get("validate_only")), **_actor(ident))
+
+
+@_tool("issue_delete", "issue",
+       "Permanently delete one or more explicitly named issues. Use only after the user has confirmed the exact issues. "
+       "Current creator, owner and admin permissions apply to every issue.",
+       {"issue_ids": _p("array", "Exact issue IDs or identifiers", items={"type": "string"}, minItems=1, maxItems=100),
+        "confirmed": _p("boolean", "The user has confirmed these exact issues should be deleted")},
+       required=("issue_ids", "confirmed"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def issue_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    if ident.actor_type != ACTOR_MEMBER or args["confirmed"] is not True:
+        raise TeamForbidden("issue deletion requires explicit confirmation from the user", "team_issue_delete_forbidden")
+    ids = [_issue(session, ctx, ident, ref).id for ref in args["issue_ids"]]
+    count = _svc(ctx, "issues", "batch_delete")(session, ctx, ident.space_id, ids, **_actor(ident))
+    return {"deleted": count}
 
 
 def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any) -> Any:
@@ -616,6 +696,10 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     outcomes: list[Any] = []
     fields = _issue_fields(session, ctx, ident, args)
     run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+    if run is not None and run.chat_id and run.kind == "chat" and run.originator_user_id:
+        chat = session.get(tm.TeamChat, run.chat_id)
+        if chat is not None and chat.space_id == ident.space_id and chat.user_id == run.originator_user_id:
+            fields["origin_type"], fields["origin_id"] = "chat", run.id
     if run is not None and run.kind == "quick_create":
         # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
         made = session.scalars(select(tm.TeamIssue).where(
@@ -749,11 +833,16 @@ def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> l
     return [run_view(session, r) for r in rows]
 
 
-@_tool("issue_runs", "issue", "Run (execution) history of an issue, newest first (multica issue runs).", {
-    "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1)}, required=("issue_id",))
+@_tool("issue_runs", "issue", "Run (execution) history of an issue, optionally including all its sub-issues, newest first.", {
+    "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1),
+    "include_descendants": _p("boolean", "Include sub-issue runs and identify their source issue."),
+}, required=("issue_id",))
 def issue_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.runs import issue_run_history
+
     issue = _issue(session, ctx, ident, args["issue_id"])
-    return {"runs": _runs(session, ctx, [tm.TeamRun.issue_id == issue.id], args.get("limit") or 50)}
+    return {"runs": issue_run_history(session, issue, include_descendants=args.get("include_descendants", False),
+                                      limit=args.get("limit") or 50)}
 
 
 @_tool("issue_run_messages", "issue", "Execution log of one run (multica issue run-messages).", {
@@ -1299,9 +1388,12 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
 
 
 @_tool("project_list", "project", "Projects of this team space (multica project list).", {
-    "status": _PROJECT_PROPS["status"], "q": _p("string", "Title contains")})
+    "status": _PROJECT_PROPS["status"], "q": _p("string", "Title contains"),
+    "archived": _p("boolean", "List archived projects instead of active projects")})
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     q = select(tm.TeamProject).where(tm.TeamProject.space_id == ident.space_id)
+    archived = tm.TeamProject.archived_at
+    q = q.where(archived.is_not(None) if args.get("archived") else archived.is_(None))
     if args.get("status"):
         q = q.where(tm.TeamProject.status == args["status"])
     if args.get("q"):
@@ -1346,6 +1438,14 @@ def project_update(session: Session, ctx: TeamContext, ident: RunIdentity, args:
        {"project_id": _PROJECT_REF, "status": _PROJECT_PROPS["status"]}, required=("project_id", "status"))
 def project_status(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return project_update(session, ctx, ident, args)
+
+
+@_tool("project_set_archived", "project", "Archive or restore a team project. Archiving pauses automations that create issues in it.",
+       {"project_id": _PROJECT_REF, "archived": _p("boolean", "True to archive; false to restore")},
+       required=("project_id", "archived"))
+def project_set_archived(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _project(session, ident, args["project_id"])
+    return _svc(ctx, "projects", "set_project_archived")(session, ctx, row, args["archived"], **_actor(ident))
 
 
 @_tool("project_delete", "project", "Delete a project; its issues stay and lose the project (multica project "
@@ -1514,7 +1614,8 @@ def project_file_delete(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
 _WORKFLOW_REF = _p("string", "Workflow id, exact name, or default (the team space's Default workflow)")
 _HANDLER = _p("string", "Who takes the issue when it enters this status: none (keep the assignee), project_lead, "
-                        "or a member / digital employee name or id")
+                        "or a member, digital employee or squad name or id. For a squad, its current leader runs the step.")
+_STATUS_ICON = _p("string", "Status display icon. An empty string uses the category default.", enum=list(ICONS))
 _STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
     "status_key": _p("string", "An existing status key (see space_get statuses)"),
     "new_status": {"type": "object", "additionalProperties": False, "required": ["name"],
@@ -1522,7 +1623,7 @@ _STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
                                   "needs a team-space owner / admin)",
                    "properties": {"name": {"type": "string"},
                                   "category": {"type": "string", "enum": ["unstarted", "started", "done", "closed"]},
-                                  "color": {"type": "string", "description": "#rrggbb"}}},
+                                  "color": {"type": "string", "description": "#rrggbb"}, "icon": _STATUS_ICON}},
     "handler": _HANDLER,
     "instructions": _p("string", "What the handler should do in this step"),
     "next_status_key": _p("string", "Where the handler moves the issue when done (default: the next column)"),
@@ -1547,8 +1648,6 @@ def _handler(session: Session, ident: RunIdentity, ref: Any) -> dict[str, Any]:
     if ref in ("", "none", "project_lead"):
         return {"type": ref or "none"}
     kind, actor_id = _resolve_actor(session, ident.space_id, ref)
-    if kind == ACTOR_SQUAD:
-        raise _bad("hand off to a member, a digital employee or project_lead, not a squad")
     return {"type": kind, "id": actor_id}
 
 
@@ -1629,6 +1728,16 @@ def workflow_handoff_set(session: Session, ctx: TeamContext, ident: RunIdentity,
     if args.get("copy_for_project"):
         body["copy_for_project_id"] = _project(session, ident, args["copy_for_project"]).id
     return wf.set_handoff_for(session, ctx, row.id, args["status_key"], _owner(session, ident), body)
+
+
+@_tool("workflow_status_set_icon", "workflow", "Change a custom status's display icon. Needs a team-space "
+       "owner / admin. To move an issue to another status, use issue_status.", {
+           "status_key": _p("string", "Custom status key from space_get statuses"),
+           "icon": _STATUS_ICON,
+       }, required=("status_key", "icon"))
+def workflow_status_set_icon(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx).set_status_icon_for(session, ident.space_id, args["status_key"], _owner(session, ident),
+                                              args["icon"])
 
 
 @_tool("project_workflow_get", "workflow", "The workflow a project uses now (multica project workflow get).",

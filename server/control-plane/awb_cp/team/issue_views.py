@@ -155,6 +155,77 @@ def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]
     return params
 
 
+def create_saved_view(session: Session, space_id: str, body: dict[str, Any], user_id: str) -> dict[str, Any]:
+    require_member(session, space_id, user_id)
+    owned = session.scalar(select(func.count()).select_from(tm.TeamIssueView).where(
+        tm.TeamIssueView.space_id == space_id, tm.TeamIssueView.user_id == user_id)) or 0
+    if owned >= VIEWS_PER_OWNER_MAX:
+        raise TeamError("view limit reached for this team space", "team_issue_view_limit")
+    config = _config(body.get("config", {}))
+    shared = parse_bool(body["shared"], "shared", CODE) if "shared" in body else False
+    top = session.scalar(select(func.max(tm.TeamIssueView.position)).where(
+        tm.TeamIssueView.space_id == space_id))
+    now = iso()
+    row = tm.TeamIssueView(
+        id=new_id("tiv"), space_id=space_id, user_id=user_id, name=_name(body.get("name")),
+        # 「我的任务」是个人视角，共享没有意义（照 Multica）
+        shared=shared and config.get("scope") != "my",
+        config_json=config, position=float(top or 0) + 1, revision=1, created_at=now, updated_at=now,
+    )
+    session.add(row)
+    view = view_view(row)
+    _publish(session, "issue_view:created", row, {"view": view}, user_id, to_space=row.shared)
+    return view
+
+
+def update_saved_view(session: Session, view_id: str, body: dict[str, Any], user_id: str) -> dict[str, Any]:
+    row, role = load_view(session, view_id, user_id)
+    if not can_manage(row, user_id, role):
+        raise TeamForbidden("only the creator or a team space owner/admin can change this view",
+                            "team_issue_view_forbidden")
+    expected = body.get("expected_revision")
+    if isinstance(expected, bool) or not isinstance(expected, int) or expected <= 0:
+        raise TeamError("expected_revision is required", "team_issue_view_invalid")
+    # 条件更新占住这一版：两个人同时拿同一版来改，只有一个成功（照 Multica UpdateIssueView 的 WHERE revision）
+    claimed = session.execute(update(tm.TeamIssueView).where(
+        tm.TeamIssueView.id == row.id, tm.TeamIssueView.revision == expected).values(revision=expected + 1))
+    if claimed.rowcount != 1:
+        raise TeamConflict("view was modified by someone else", "team_issue_view_conflict")
+    row.revision = expected + 1
+    was_shared = bool(row.shared)
+    if "name" in body:
+        row.name = _name(body["name"])
+    if "config" in body:
+        row.config_json = _config(body["config"])
+    if "shared" in body:
+        shared = parse_bool(body["shared"], "shared", CODE)
+        if shared and (row.config_json or {}).get("scope") == "my":
+            raise TeamError("my-issues views are always personal", CODE)
+        row.shared = shared
+    if "position" in body:
+        row.position = parse_position(body["position"], code=CODE)
+    row.updated_at = iso()
+    if was_shared and not row.shared:
+        # 取消共享：别人对它的置顶一并摘掉
+        session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "view", tm.TeamPin.item_id == row.id,
+                                                 tm.TeamPin.user_id != row.user_id))
+    view = view_view(row)
+    _publish(session, "issue_view:updated", row, {"view": view}, user_id,
+             to_space=was_shared or row.shared)
+    return view
+
+
+def delete_saved_view(session: Session, view_id: str, user_id: str) -> dict[str, Any]:
+    row, role = load_view(session, view_id, user_id)
+    if not can_manage(row, user_id, role):
+        raise TeamForbidden("only the creator or a team space owner/admin can delete this view",
+                            "team_issue_view_forbidden")
+    session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "view", tm.TeamPin.item_id == row.id))
+    _publish(session, "issue_view:deleted", row, {"view_id": row.id}, user_id, to_space=bool(row.shared))
+    session.delete(row)
+    return {"deleted": True}
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
@@ -173,77 +244,19 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_view(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                     user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            owned = session.scalar(select(func.count()).select_from(tm.TeamIssueView).where(
-                tm.TeamIssueView.space_id == space_id, tm.TeamIssueView.user_id == user["id"])) or 0
-            if owned >= VIEWS_PER_OWNER_MAX:
-                raise TeamError("view limit reached for this team space", "team_issue_view_limit")
-            config = _config(body.get("config", {}))
-            shared = parse_bool(body["shared"], "shared", CODE) if "shared" in body else False
-            top = session.scalar(select(func.max(tm.TeamIssueView.position)).where(
-                tm.TeamIssueView.space_id == space_id))
-            now = iso()
-            row = tm.TeamIssueView(
-                id=new_id("tiv"), space_id=space_id, user_id=user["id"], name=_name(body.get("name")),
-                # 「我的任务」是个人视角，共享没有意义（照 Multica）
-                shared=shared and config.get("scope") != "my",
-                config_json=config, position=float(top or 0) + 1, revision=1, created_at=now, updated_at=now,
-            )
-            session.add(row)
-            view = view_view(row)
-            _publish(session, "issue_view:created", row, {"view": view}, user["id"], to_space=row.shared)
-            return ok(view)
+            return ok(create_saved_view(session, space_id, body, user["id"]))
 
     @router.patch("/v1/issue-views/{view_id}")
     def update_view(view_id: str, body: dict[str, Any] = Body(default_factory=dict),
                     user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row, role = load_view(session, view_id, user["id"])
-            if not can_manage(row, user["id"], role):
-                raise TeamForbidden("only the creator or a team space owner/admin can change this view",
-                                    "team_issue_view_forbidden")
-            expected = body.get("expected_revision")
-            if isinstance(expected, bool) or not isinstance(expected, int) or expected <= 0:
-                raise TeamError("expected_revision is required", "team_issue_view_invalid")
-            # 条件更新占住这一版：两个人同时拿同一版来改，只有一个成功（照 Multica UpdateIssueView 的 WHERE revision）
-            claimed = session.execute(update(tm.TeamIssueView).where(
-                tm.TeamIssueView.id == row.id, tm.TeamIssueView.revision == expected).values(revision=expected + 1))
-            if claimed.rowcount != 1:
-                raise TeamConflict("view was modified by someone else", "team_issue_view_conflict")
-            row.revision = expected + 1
-            was_shared = bool(row.shared)
-            if "name" in body:
-                row.name = _name(body["name"])
-            if "config" in body:
-                row.config_json = _config(body["config"])
-            if "shared" in body:
-                shared = parse_bool(body["shared"], "shared", CODE)
-                if shared and (row.config_json or {}).get("scope") == "my":
-                    raise TeamError("my-issues views are always personal", CODE)
-                row.shared = shared
-            if "position" in body:
-                row.position = parse_position(body["position"], code=CODE)
-            row.updated_at = iso()
-            if was_shared and not row.shared:
-                # 取消共享：别人对它的置顶一并摘掉
-                session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "view", tm.TeamPin.item_id == row.id,
-                                                         tm.TeamPin.user_id != row.user_id))
-            view = view_view(row)
-            _publish(session, "issue_view:updated", row, {"view": view}, user["id"],
-                     to_space=was_shared or row.shared)
-            return ok(view)
+            return ok(update_saved_view(session, view_id, body, user["id"]))
 
     @router.delete("/v1/issue-views/{view_id}")
     def delete_view(view_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row, role = load_view(session, view_id, user["id"])
-            if not can_manage(row, user["id"], role):
-                raise TeamForbidden("only the creator or a team space owner/admin can delete this view",
-                                    "team_issue_view_forbidden")
-            session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "view", tm.TeamPin.item_id == row.id))
-            _publish(session, "issue_view:deleted", row, {"view_id": row.id}, user["id"], to_space=bool(row.shared))
-            session.delete(row)
-            return ok({"deleted": True})
+            return ok(delete_saved_view(session, view_id, user["id"]))
+
 
 
 def can_manage(row: tm.TeamIssueView, user_id: str, role: str) -> bool:

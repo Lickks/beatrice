@@ -47,10 +47,45 @@ export function useInboxBanner(): void {
   const t = rawT as unknown as T;
   const tIssues = useTranslation('teamIssues').t;
   const tTeam = useTranslation('team').t;
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   /** route → 通知 id，点击后标已读 */
   const pending = useRef(new Map<string, string>());
 
   useTeamEvents((e) => {
+    if (e.type === 'chat:done') {
+      const reply = e.payload as { chat_id?: string; space_id?: string; status?: string; message?: { id?: string; content?: string } } | undefined;
+      const spaceId = e.space_id ?? reply?.space_id;
+      const chatId = reply?.chat_id;
+      const messageId = reply?.message?.id;
+      if (!spaceId || !chatId || !messageId || reply?.status !== 'completed' || !window.electronAPI?.team?.notify) return;
+      const page = teamPath(spaceId, 'chat');
+      const isViewing = () => document.hasFocus() && here.current.pathname === page &&
+        new URLSearchParams(here.current.search).get('session') === chatId;
+      if (isViewing()) return;
+      void Promise.all([
+        teamApi.get<{ preferences?: Record<string, string> }>(
+          `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`,
+        ).catch(() => null),
+        findSpace(spaceId),
+      ]).then(([res, space]) => {
+        if (!active.current || !space || isViewing() ||
+          res?.preferences?.system_notifications === 'muted' || res?.preferences?.chat_replies === 'muted') return;
+        return window.electronAPI.team.notify({
+          itemId: `chat:${messageId}`,
+          spaceName: space.name,
+          spaceAvatar: space.icon ?? '',
+          title: t('settings.groups.chat_replies.label'),
+          body: reply.message?.content?.trim().replace(/\s+/g, ' ').slice(0, 160) || t('chat_reply'),
+          kind: 'done',
+          route: `${page}?session=${encodeURIComponent(chatId)}`,
+        });
+      });
+      return;
+    }
     if (e.type !== 'inbox:new') return;
     const item = (e.payload as { item?: InboxItem } | undefined)?.item;
     const spaceId = item?.space_id || e.space_id;
@@ -62,7 +97,7 @@ export function useInboxBanner(): void {
         .catch(() => null), // 取不到偏好按默认（开）
       findSpace(spaceId),
     ]).then(([res, space]) => {
-      if (res?.preferences?.system_notifications === 'muted') return;
+      if (!active.current || res?.preferences?.system_notifications === 'muted') return;
       const route = teamPath(spaceId, `inbox?issue=${encodeURIComponent(item.issue_id || item.id)}`);
       const statusName = (key: string) => tIssues(`statusName.${key}`, { defaultValue: key });
       const body = item.type === 'task_failed' ? failureLabel(t, item.body, i18n.language) : detailLabel(t, item, statusName, i18n.language);

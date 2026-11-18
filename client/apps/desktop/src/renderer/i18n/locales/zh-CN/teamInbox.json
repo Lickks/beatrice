@@ -17,7 +17,19 @@
     "priority": "优先级",
     "from": "来自",
     "clear": "清除筛选",
-    "empty": "没有符合筛选条件的通知"
+    "empty": "没有符合筛选条件的通知",
+    "types": "通知类型",
+    "projects": "项目",
+    "assignees": "负责人",
+    "labels": "标签",
+    "due_dates": "截止日期",
+    "none": "无",
+    "dates": {
+      "none": "无截止日期",
+      "overdue": "已逾期",
+      "today": "今天",
+      "next_week": "七天内"
+    }
   },
   "context_menu": {
     "open": "打开",
@@ -88,7 +100,9 @@
     "goal_achieved": "目标已达成",
     "goal_digest": "目标每日进展",
     "goal_budget_warning": "目标额度快用完了",
-    "agent_hop_limit": "数字员工互相 @ 已停下"
+    "agent_hop_limit": "数字员工互相 @ 已停下",
+    "issue_created": "创建了任务",
+    "snooze_due": "延后时间到了"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -186,6 +200,18 @@
       "agent_activity": {
         "label": "数字员工活动",
         "description": "数字员工运行失败时"
+      },
+      "reactions": {
+        "label": "表情回应",
+        "description": "有人用表情回应你的任务或评论时"
+      },
+      "new_issues": {
+        "label": "新任务",
+        "description": "订阅的项目创建新任务，或数字员工帮你创建任务时"
+      },
+      "chat_replies": {
+        "label": "对话回复",
+        "description": "数字员工在团队对话中回复时弹出提醒"
       }
     },
     "system": {
@@ -208,5 +234,30 @@
     "generic": "运行失败，详情见任务动态",
     "window": "Beatrice 5 小时额度已用完，{{time}} 恢复",
     "window_soon": "Beatrice 5 小时额度已用完，稍后恢复"
-  }
+  },
+  "snooze": {
+    "action": "延后",
+    "change": "更改延后时间",
+    "return_now": "现在返回收件箱",
+    "one_hour": "1 小时",
+    "three_hours": "3 小时",
+    "one_day": "1 天",
+    "three_days": "3 天",
+    "one_week": "1 周",
+    "custom": "选择日期和时间",
+    "view": "已延后",
+    "empty": "暂无已延后的通知",
+    "snoozed": "已延后通知",
+    "returned": "已返回收件箱",
+    "failed": "更新延后时间失败",
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "project_subscription": {
+    "subscribe": "订阅项目",
+    "unsubscribe": "取消订阅项目",
+    "retry": "重新加载项目订阅",
+    "failed": "更新项目订阅失败"
+  },
+  "chat_reply": "你有一条新的团队对话回复"
 }

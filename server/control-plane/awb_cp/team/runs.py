@@ -502,19 +502,27 @@ class RunService:
             # 合并同一 (任务, 员工, 话题) 上还排着队的运行。但带着不同 head_sha 的不合并：HEAD 前进之后的那次
             # 评审是新目标，不能被旧提交的排队任务吞掉（TEN-356）。
             head_sha = str(context.get("head_sha") or "")
-            pending = session.scalars(
-                select(tm.TeamRun)
-                .where(
-                    tm.TeamRun.issue_id == issue_id,
-                    tm.TeamRun.employee_id == employee_id,
-                    tm.TeamRun.comment_thread_id == thread_id,
-                    tm.TeamRun.status == "queued",
-                )
-                .order_by(tm.TeamRun.created_at.desc())
-            ).first()
+            query = select(tm.TeamRun).where(
+                tm.TeamRun.issue_id == issue_id,
+                tm.TeamRun.employee_id == employee_id,
+                tm.TeamRun.comment_thread_id == thread_id,
+                tm.TeamRun.status == "queued",
+            )
+            if is_leader and squad_id:
+                # 普通待运行可以升级为队长，其他小队或队员身份要保留各自的运行。
+                query = query.where(or_(
+                    tm.TeamRun.is_leader.is_(True) & (tm.TeamRun.squad_id == squad_id),
+                    tm.TeamRun.is_leader.is_(False) & tm.TeamRun.squad_id.is_(None),
+                ))
+            if handoff_revision := context.get("workflow_handoff_revision"):
+                query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
+            pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
             if pending is not None and str((pending.context_json or {}).get("head_sha") or "") != head_sha:
                 pending = None
             if pending is not None:
+                if is_leader and squad_id:
+                    pending.is_leader = True
+                    pending.squad_id = squad_id
                 if trigger_comment_id and trigger_comment_id != pending.trigger_comment_id:
                     coalesced = [c for c in (pending.coalesced_comment_ids_json or []) if c != trigger_comment_id]
                     if pending.trigger_comment_id:
@@ -945,6 +953,7 @@ class RunService:
                          wait_reason=None)
         skills = self.ctx.services.get("skills")
         skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
+        installed_skill_ids = {s["skill_id"] for s in skill_payload}
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.vcs import space_gitlab_hosts
 
@@ -969,6 +978,7 @@ class RunService:
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skill_payload,
+            "selected_skill_ids": [s for s in built.get("selected_skill_ids", []) if s in installed_skill_ids],
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）
@@ -1638,6 +1648,41 @@ class RunService:
         )
 
 
+def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descendants: bool = False,
+                      include_supplements: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
+    I, R = tm.TeamIssue, tm.TeamRun
+    if include_descendants:
+        subtree = select(I.id).where(I.id == issue.id).cte(recursive=True)
+        subtree = subtree.union(select(I.id).join(subtree, subtree.c.id == I.parent_id)
+                                .where(I.space_id == issue.space_id))
+        scope = R.issue_id.in_(select(subtree.c.id))
+    else:
+        scope = R.issue_id == issue.id
+    query = select(R).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
+    if limit is not None:
+        query = query.limit(limit)
+    rows = list(session.scalars(query))
+    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
+    sups: dict[str, list[dict[str, Any]]] = {}
+    if include_supplements and rows:
+        for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
+            sups.setdefault(sup.run_id, []).append(supplement_view(sup))
+    source_ids = {r.issue_id for r in rows if r.issue_id} - {issue.id}
+    sources = {child.id: child for child in session.scalars(select(I).where(
+        I.space_id == issue.space_id, I.id.in_(source_ids)))} if source_ids else {}
+    space = session.get(tm.TeamSpace, issue.space_id)
+    views = []
+    for row in rows:
+        view = run_view(session, row)
+        if include_supplements:
+            view["supplements"] = sups.get(row.id, [])
+        if child := sources.get(row.issue_id):
+            view["source_issue"] = {"id": child.id, "title": child.title,
+                                    "identifier": f"{space.issue_prefix if space else ''}-{child.number}"}
+        views.append(view)
+    return views
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     service = RunService(ctx)
     ctx.services["runs"] = service
@@ -1663,25 +1708,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     # ---------------- 桌面 ----------------
 
     @router.get("/v1/issues/{issue_id}/runs")
-    def list_issue_runs(issue_id: str, user: dict = Depends(current_user)) -> Any:
-        """任务的全部运行，每行带 ``supplements``（插话回执），页面不用再逐个运行取。"""
+    def list_issue_runs(issue_id: str, include_descendants: bool = Query(default=False),
+                        user: dict = Depends(current_user)) -> Any:
+        """任务的全部运行，可含子任务，带来源任务与插话回执。"""
         with ctx.session() as session:
             issue = session.get(tm.TeamIssue, issue_id)
             if issue is None:
                 raise TeamNotFound("issue not found", "team_issue_not_found")
             require_member(session, issue.space_id, user["id"])
-            rows = session.scalars(
-                select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id).order_by(tm.TeamRun.created_at.desc())
-            ).all()
-            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-            sups: dict[str, list[dict[str, Any]]] = {}
-            if rows:
-                for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
-                    sups.setdefault(sup.run_id, []).append(supplement_view(sup))
-            views = [run_view(session, r) for r in rows]
-            for v in views:
-                v["supplements"] = sups.get(v["id"], [])
-            return ok(views)
+            return ok(issue_run_history(session, issue, include_descendants=include_descendants, include_supplements=True))
 
     @router.get("/v1/spaces/{space_id}/runs")
     def list_space_runs(

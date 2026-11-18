@@ -1006,7 +1006,7 @@ class NativeChatService:
         session.flush()
         if row.type == "edit_resend":
             self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"],
-                                           _turn_attachments(session, chat, run))
+                                           _turn_attachments(session, chat, run), member_input=True)
         chat.updated_at = iso()
         _publish_chat(session, chat, "chat:session_updated")
 

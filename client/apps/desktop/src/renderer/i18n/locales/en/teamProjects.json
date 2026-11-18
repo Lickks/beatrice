@@ -1,5 +1,7 @@
 {
   "page": {
+    "archived": "Archived projects",
+    "archivedEmpty": "No archived projects",
     "title": "Projects",
     "new": "New project",
     "search": "Search projects",
@@ -50,6 +52,9 @@
     "employees": "Digital employees"
   },
   "action": {
+    "archiveProject": "Archive project",
+    "restoreProject": "Restore project",
+    "deletingProject": "Deleting…",
     "cancel": "Cancel",
     "save": "Save",
     "create": "Create",

@@ -2,10 +2,12 @@
 import type { ReactElement, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
-const { post, get, confirmThree, toastSuccess } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn(), toastSuccess: vi.fn() }));
+const { post, get, patchIssue, confirmThree, toastSuccess, toastWarning } = vi.hoisted(() => ({
+  post: vi.fn(), get: vi.fn(), patchIssue: vi.fn(), confirmThree: vi.fn(), toastSuccess: vi.fn(), toastWarning: vi.fn(),
+}));
 const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
 
 // jsdom 里没有拖拽所需的几何：DndContext 换成只收下处理函数的壳，用合成事件驱动
@@ -22,12 +24,12 @@ vi.mock('react-i18next', () => ({
   // 描述编辑器按需加载时会连带初始化 i18n
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: patchIssue } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: () => null }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, error: vi.fn(), info: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, warning: toastWarning, error: vi.fn(), info: vi.fn() } }));
 vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '', handoffFor: () => null }),
@@ -63,6 +65,7 @@ import { CreateIssueDialog } from '../CreateIssueDialog';
 import { IssueBoardView, positionAt } from '../IssueViews';
 import { useIssueWriter } from '../runConfirm';
 import type { TeamIssue } from '../types';
+import { useUpdateIssue } from '../useUpdateIssue';
 
 // jsdom 没有布局，真 Virtuoso 只画前几条；窗口化另在 virtualWindow.test.tsx 测
 vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
@@ -98,10 +101,30 @@ function issue(id: string, status: string, position: number): TeamIssue {
   };
 }
 
+// jsdom 没有选区尺寸。编辑器聚焦带字的草稿时会尝试把光标滚动到可见位置。
+const geometry = {
+  getClientRects: () => [],
+  getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+};
+const stubbedGeometry = new Set<string>();
+beforeAll(() => {
+  for (const [key, measure] of Object.entries(geometry)) {
+    if (!(key in Range.prototype)) {
+      Object.defineProperty(Range.prototype, key, { value: measure, configurable: true });
+      stubbedGeometry.add(key);
+    }
+  }
+});
+afterAll(() => {
+  for (const key of stubbedGeometry) Reflect.deleteProperty(Range.prototype, key);
+});
+
 beforeEach(() => {
   teamQueryClient.clear();
   post.mockReset();
   get.mockReset();
+  patchIssue.mockReset();
+  toastWarning.mockClear();
   confirmThree.mockReset();
   get.mockResolvedValue({ issues: [], total: 0 });
 });
@@ -129,7 +152,31 @@ describe('IssueBoardView', () => {
     act(() => dndProps.current.onDragEnd({ active: { id: 'a' }, over: { id: 'group:in_progress', data: { current: { groupKey: 'in_progress' } } } }));
     expect(onMove).toHaveBeenCalledWith(a, 'in_progress', 6);
   });
+
+  it('waits for confirmation before writing a board-card assignment and shows a blocked dispatch receipt', async () => {
+    const assigned = issue('a', 'todo', 1);
+    patchIssue.mockResolvedValue({ ...assigned, trigger_outcomes: [
+      { status: 'blocked', target_type: 'employee', target_id: 'e1', reason_code: 'target_unavailable' },
+    ] });
+    let confirm!: (value: string) => void;
+    confirmThree.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
+    function Board() {
+      const update = useUpdateIssue('s1');
+      return <IssueBoardView issues={[assigned]} onOpen={() => {}} onMove={() => {}}
+        onPatch={(i, fields) => void update(i, fields, fields as Partial<TeamIssue>)} />;
+    }
+    render(<Board />);
+    fireEvent.click(screen.getByTitle('card.unassigned'));
+    fireEvent.click(await screen.findByRole('option', { name: /Eve/ }));
+    expect(confirmThree).toHaveBeenCalledTimes(1);
+    expect(patchIssue).not.toHaveBeenCalled();
+    await act(async () => confirm('confirm'));
+    expect(patchIssue).toHaveBeenCalledWith('/team/v1/issues/a', { assignee_type: 'employee', assignee_id: 'e1' });
+    expect(toastWarning).toHaveBeenCalledWith('outcome.issueSaved');
+  });
 });
+
+const renderIssueDialog = (ui: ReactElement) => render(ui, { wrapper: MemoryRouter });
 
 describe('CreateIssueDialog', () => {
   /** 预览接口按负责人 / 状态回答会不会开始；建任务接口回 `created` */
@@ -143,7 +190,7 @@ describe('CreateIssueDialog', () => {
   it('assigning to a digital employee shows a one-line hint instead of a confirm and creates right away', async () => {
     routePost((b) => b.status !== 'backlog', issue('n', 'todo', 0));
     const onCreated = vi.fn();
-    render(
+    renderIssueDialog(
       <CreateIssueDialog
         spaceId="s1"
         open
@@ -168,7 +215,7 @@ describe('CreateIssueDialog', () => {
 
   it('says the issue won\'t start when it is parked in backlog, and shows nothing without an agent assignee', async () => {
     routePost((b) => b.status !== 'backlog', issue('n', 'backlog', 0));
-    const { rerender } = render(
+    const { rerender } = renderIssueDialog(
       <CreateIssueDialog
         spaceId="s1"
         open
@@ -194,7 +241,7 @@ describe('CreateIssueDialog', () => {
 
 describe('CreateIssueDialog submit without a title', () => {
   it('keeps the button hoverable (aria-disabled) and sends focus to the title instead of creating', async () => {
-    render(<CreateIssueDialog spaceId="s-title" open onOpenChange={() => {}} />);
+    renderIssueDialog(<CreateIssueDialog spaceId="s-title" open onOpenChange={() => {}} />);
     await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
     const submit = screen.getByRole('button', { name: 'create.submit' });
     expect(submit.getAttribute('aria-disabled')).toBe('true');
@@ -210,7 +257,7 @@ describe('CreateIssueDialog submit without a title', () => {
 
 describe('CreateIssueDialog drafts', () => {
   it('keeps an unsent draft, lets it be discarded, and offers "create another"', async () => {
-    const { rerender } = render(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
+    const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
     expect(screen.queryByText('create.discardDraft')).toBeNull();
     expect(await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Half done' } });
@@ -248,7 +295,7 @@ describe('CreateIssueDialog drafts', () => {
   it('continue-create keeps project, status and parent for the next issue, and clears title, priority and dates (Multica #8783)', async () => {
     post.mockReset();
     post.mockResolvedValue(issue('n', 'in_progress', 0));
-    const { rerender } = render(<CreateIssueDialog spaceId="s-batch" open onOpenChange={() => {}} defaults={{ status: 'in_progress', project_id: 'p-keep', parent_id: 'par-keep' }} />);
+    const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-batch" open onOpenChange={() => {}} defaults={{ status: 'in_progress', project_id: 'p-keep', parent_id: 'par-keep' }} />);
     fireEvent.click(screen.getByRole('switch', { name: 'create.another' }));
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'First' } });
     fireEvent.click(screen.getByText('create.submit'));
@@ -271,7 +318,7 @@ describe('CreateIssueDialog shared draft', () => {
 
   it('both modes share one draft: discarding or creating clears both, and the hint says when it was saved', async () => {
     localStorage.removeItem('beatrice.team.createIssueMode');
-    const { rerender } = render(<CreateIssueDialog spaceId="s-shared" open onOpenChange={() => {}} />);
+    const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-shared" open onOpenChange={() => {}} />);
     await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Old idea' } });
     // 切到数字员工模式：标题带过去成了那段话
@@ -305,13 +352,6 @@ describe('CreateIssueDialog shared draft', () => {
   });
 
   it('words written in the other mode are not filled in on their own: a banner offers restore / discard', async () => {
-    // jsdom 的 Range 没有量尺寸的方法：带字的编辑器自动聚焦时 prosemirror 要滚到光标处
-    const proto = Range.prototype as unknown as Record<string, unknown>;
-    const stubbed = !proto.getClientRects;
-    if (stubbed) {
-      proto.getClientRects = () => [];
-      proto.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
-    }
     try {
       // 那段话只在数字员工模式里有字：手动写标题 → 切过去带成那段话 → 切回手动把标题删掉
       const seed = async (spaceId: string, rerender?: (ui: ReactElement) => void) => {
@@ -327,7 +367,7 @@ describe('CreateIssueDialog shared draft', () => {
       const description = () => screen.getByRole('textbox', { name: 'create.descriptionPlaceholder' });
 
       // 手动模式打开：描述是空的，顶部是提示条；点「恢复」才带进描述
-      const { rerender } = render(<CreateIssueDialog spaceId="s-cross" open onOpenChange={() => {}} />);
+      const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-cross" open onOpenChange={() => {}} />);
       await seed('s-cross');
       reopen(rerender, 's-cross');
       expect(screen.getByText('create.pending')).toBeTruthy();
@@ -365,15 +405,11 @@ describe('CreateIssueDialog shared draft', () => {
       expect((await screen.findByRole('textbox', { name: 'quick.placeholder' })).textContent).toBe('');
     } finally {
       localStorage.removeItem('beatrice.team.createIssueMode');
-      if (stubbed) {
-        delete proto.getClientRects;
-        delete proto.getBoundingClientRect;
-      }
     }
   }, 20000);
 
   it('a draft with no words is not restored, so a status picked last time does not stick', async () => {
-    const { rerender } = render(<CreateIssueDialog spaceId="s-status" open onOpenChange={() => {}} />);
+    const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-status" open onOpenChange={() => {}} />);
     await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'x' } });
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: '' } });

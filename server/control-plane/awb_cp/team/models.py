@@ -192,6 +192,7 @@ class TeamProject(ControlBase):
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     workflow_id: Mapped[str | None] = _id(nullable=True)
+    archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1126,6 +1127,20 @@ class TeamChatDraftRestore(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamChatSubmission(ControlBase):
+    """对话发送回执。消息退回草稿或被回退后仍识别原请求，直到对话被删除。"""
+
+    __tablename__ = "team_chat_submissions"
+    __table_args__ = {**_TABLE_ARGS}
+
+    chat_id: Mapped[str] = _id(primary=True)
+    request_id: Mapped[str] = _id(primary=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    message_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    queued: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
 class TeamChatPinnedEmployee(ControlBase):
     """对话页顶部的「常用员工」（照 Multica chat_pinned_agent）：每人每个团队空间一组，最多 5 个，点一下开新对话。"""
 
@@ -1345,13 +1360,33 @@ class TeamInboxItem(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamInboxSnooze(ControlBase):
+    __tablename__ = "team_inbox_snoozes"
+    __table_args__ = (Index("idx_team_inbox_snoozes_until", "until"), {**_TABLE_ARGS})
+
+    issue_id: Mapped[str] = _id(primary=True)
+    recipient_id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    until: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectSubscriber(ControlBase):
+    __tablename__ = "team_project_subscribers"
+    __table_args__ = (Index("idx_team_project_subscribers_member", "space_id", "user_id"), {**_TABLE_ARGS})
+
+    project_id: Mapped[str] = _id(primary=True)
+    user_id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamNotificationPreference(ControlBase):
     __tablename__ = "team_notification_prefs"
     __table_args__ = {**_TABLE_ARGS}
 
     space_id: Mapped[str] = _id(primary=True)
     user_id: Mapped[str] = _id(primary=True)
-    #: {assignments|status_changes|comments|mentions|updates|agent_activity: all|muted}
+    #: 通知组与角落提醒偏好，各项为 all / muted（分组见 inbox.PREF_KEYS）
     prefs_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

@@ -201,7 +201,7 @@ class TriggerService:
 
     @staticmethod
     def _has_run(session: Session, issue_id: str, employee_id: str, statuses: tuple[str, ...],
-                 head_sha: str = "") -> bool:
+                 head_sha: str = "", *, squad_id: str | None = None) -> bool:
         """这个 (任务, 员工) 上是否已有待处理运行。
 
         排除带着 ``wakeup_id`` 的排队运行：那是唤醒自己的补齐任务，不该挡住状态 / 交接触发的正常入队。
@@ -214,6 +214,8 @@ class TriggerService:
             .order_by(tm.TeamRun.created_at.desc())
         )
         for run in rows:
+            if squad_id and (not run.is_leader or run.squad_id != squad_id):
+                continue
             context = run.context_json or {}
             if context.get("wakeup_id"):
                 continue
@@ -247,49 +249,54 @@ class TriggerService:
     # ------------------------------------------------------------------
 
     def decide_issue(self, session: Session, change: IssueChange) -> Target | dict[str, str] | None:
-        """返回要入队的 Target、被 Access 挡下的 outcome，或 None（不触发）。写入路径与预览共用。"""
+        """返回派发目标或没有新派发的原因。与运行无关的写入返回 None。"""
         for hook in self.issue_hooks:
             hook(session, change)
         issue = change.issue
-        if not issue.assignee_type or not issue.assignee_id:
+        if issue.assignee_type not in (ACTOR_EMPLOYEE, ACTOR_SQUAD) or not issue.assignee_id:
             return None
         current = effective_status(session, issue.space_id, issue.status)
         prev = effective_status(session, issue.space_id, change.prev_status or issue.status)
         if change.is_create or change.assignee_changed:
-            if current == "backlog":
-                return None
             source = "assign"
         elif change.status_changed and prev == "backlog" and current not in ("backlog", "done", "cancelled"):
-            run = session.get(tm.TeamRun, change.run_id) if change.run_id else None
-            if change.actor_type == ACTOR_EMPLOYEE and run is not None and run.issue_id == issue.id:
-                return None  # 自循环：数字员工把自己正在跑的任务移出 backlog
             source = "status"
         else:
             return None
         originator = self.originator(session, change.actor_type, change.actor_id, change.run_id)
+        assigned_to = (issue.assignee_type, issue.assignee_id)
         squad_id: str | None = None
         if issue.assignee_type == ACTOR_EMPLOYEE:
             emp = self._space_employee(session, issue.space_id, issue.assignee_id)
-        elif issue.assignee_type == ACTOR_SQUAD:
+        else:
             squad = self._space_squad(session, issue.space_id, issue.assignee_id)
             emp = self._space_employee(session, issue.space_id, squad.leader_id) if squad else None
             squad_id = squad.id if squad else None
-        else:
-            return None  # 负责人是人：不起运行
-        if emp is None or emp.archived_at:
-            return None
+        if emp is None:
+            return _outcome(*assigned_to, "blocked", "target_unavailable")
         reason = self._gate(session, emp, change.actor_type, change.actor_id, originator)
         if reason:
-            return _outcome(issue.assignee_type, issue.assignee_id, "blocked", reason)
+            return _outcome(*assigned_to, "blocked", reason)
+        if current == "backlog":
+            return _outcome(*assigned_to, "deferred", "issue_in_backlog")
+        if (source == "status" and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
+                and self._is_same_issue_run(session, change.run_id, issue, emp.user_id)):
+            return _outcome(*assigned_to, "deferred", "already_active")
         if (squad_id is None and source == "assign" and not change.is_create and not change.entered_handoff_step
                 and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
                 and self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)):
-            return None  # 数字员工给自己认领、这对 (任务, 员工) 已有未结束的运行：不重复入队
-        if (source == "status" or change.entered_handoff_step) and issue.id and \
+            return _outcome(*assigned_to, "deferred", "already_active")
+        if (source == "status" or (change.entered_handoff_step and not squad_id)) and issue.id and \
                 self._has_run(session, issue.id, emp.user_id, PENDING_RUN,
-                             self.review_head_sha(session, issue)):
-            return None
-        return Target(emp, source, squad_id, [(issue.assignee_type, issue.assignee_id)])
+                             self.review_head_sha(session, issue), squad_id=squad_id):
+            return _outcome(*assigned_to, "coalesced", "coalesced")
+        return Target(emp, source, squad_id, [assigned_to])
+
+    @staticmethod
+    def _is_same_issue_run(session: Session, run_id: str | None, issue: Any, employee_id: str) -> bool:
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        return bool(run is not None and run.issue_id == issue.id and run.space_id == issue.space_id
+                    and run.employee_id == employee_id)
 
     def _on_issue_write(self, session: Session, change: IssueChange, suppress_run: bool, outcomes: list[Any]) -> None:
         decision = self.decide_issue(session, change)
@@ -299,19 +306,28 @@ class TriggerService:
             outcomes.append(decision)
             return
         if suppress_run:
+            outcomes.extend(_outcome(kind, target_id, "deferred", "run_suppressed")
+                            for kind, target_id in decision.names)
             return
         runs = self.ctx.services.get("runs")
         if runs is None:
             return
+        # 工作流的小队交接按进入步骤的这一版任务入队，保留队长处理前一步的排队轮次。
+        context: dict[str, Any] = {}
+        if head_sha := self.review_head_sha(session, change.issue):
+            context["head_sha"] = head_sha
+        workflow_step = change.workflow_step
+        if change.entered_handoff_step and decision.squad_id:
+            workflow_step = change.issue.status
+            context["workflow_handoff_revision"] = int(change.issue.revision)
         result = runs.enqueue(
             session, employee_id=decision.employee.user_id, kind="issue", trigger_source=decision.source,
             issue_id=change.issue.id, handoff_note=change.handoff_note, is_leader=decision.squad_id is not None,
-            squad_id=decision.squad_id, workflow_step=change.workflow_step,
+            squad_id=decision.squad_id, workflow_step=workflow_step,
             originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
             # 第 27 项：数字员工在运行里分配 / 移出 backlog 出来的运行，最终失败时回传给这次运行
             delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
-            # 盖住这次运行的目标提交：去重才能区分「同一提交再触发」和「HEAD 前进后要重审」(TEN-356)
-            context=({"head_sha": head_sha} if (head_sha := self.review_head_sha(session, change.issue)) else None),
+            context=context,
         )
         if result.get("reason") == "ssh_disabled":
             # 派单被 SSH 开关拦下：任务时间线留一条，告诉大家这次为什么没启动
@@ -369,8 +385,8 @@ class TriggerService:
                 return [], []
         originator = self.originator(session, actor_type, actor_id, run_id)
         if any(m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for m in mentions):
-            return self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator)
-        if any(m.type in ("all", ACTOR_MEMBER) for m in mentions):
+            return self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator, run_id)
+        if actor_type == ACTOR_MEMBER and any(m.type in ("all", ACTOR_MEMBER) for m in mentions):
             return [], []
         if actor_type != ACTOR_MEMBER:
             for route in self.employee_comment_routes:
@@ -418,10 +434,12 @@ class TriggerService:
 
     def _explicit_targets(
         self, session: Session, issue: tm.TeamIssue, mentions: list[Any], actor_type: str, actor_id: str,
-        originator: str | None,
+        originator: str | None, run_id: str | None,
     ) -> tuple[list[Target], list[dict[str, str]]]:
         targets: dict[str, Target] = {}
         blocked: list[dict[str, str]] = []
+        assigned_squad = self._space_squad(session, issue.space_id, issue.assignee_id) \
+            if issue.assignee_type == ACTOR_SQUAD else None
         for m in mentions:
             if m.type == ACTOR_SQUAD:
                 squad = self._space_squad(session, issue.space_id, m.id)
@@ -441,12 +459,19 @@ class TriggerService:
                 if emp is None:
                     blocked.append(_outcome(ACTOR_EMPLOYEE, m.id, "blocked", "invocation_not_allowed"))
                     continue
-                source, squad_id = "mention", None
+                source = "mention"
+                squad_id = assigned_squad.id if assigned_squad and assigned_squad.leader_id == emp.user_id else None
             else:
                 continue
             reason = self._gate(session, emp, actor_type, actor_id, originator)
             if reason:
                 blocked.append(_outcome(m.type, m.id, "blocked", reason))
+                continue
+            if (m.type == ACTOR_EMPLOYEE and actor_type == ACTOR_EMPLOYEE and actor_id == emp.user_id
+                    and self._is_same_issue_run(session, run_id, issue, emp.user_id)):
+                active = self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN, squad_id=squad_id)
+                status, reason = ("deferred", "already_active") if active else ("blocked", "self_trigger_suppressed")
+                blocked.append(_outcome(m.type, m.id, status, reason))
                 continue
             existing = targets.get(emp.user_id)
             if existing is None:
@@ -532,11 +557,13 @@ class TriggerService:
         if target.source not in ("mention", "mention_squad_leader") or target.employee.user_id == actor_id:
             return None
         # ponytail: 没加行锁，两个员工同一瞬间插同一轮可能多插一条；超限到这种程度再加 SELECT FOR UPDATE。
-        run = session.scalars(
-            select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id, tm.TeamRun.employee_id == target.employee.user_id,
-                                      tm.TeamRun.status == "running")
-            .order_by(tm.TeamRun.created_at.desc())
-        ).first()
+        query = select(tm.TeamRun).where(
+            tm.TeamRun.issue_id == issue.id, tm.TeamRun.employee_id == target.employee.user_id,
+            tm.TeamRun.status == "running",
+        )
+        if target.squad_id:
+            query = query.where(tm.TeamRun.is_leader.is_(True), tm.TeamRun.squad_id == target.squad_id)
+        run = session.scalars(query.order_by(tm.TeamRun.created_at.desc())).first()
         if run is None:
             return None
         received = session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id == run.id)).all()
@@ -546,19 +573,19 @@ class TriggerService:
 
     def _notice_denied(self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
                        blocked: list[dict[str, str]]) -> None:
-        """显式 @ 因没有权限（或对方不存在）被挡：在这条评论下留一条系统回复，串里有记录（Multica noteCommentInvocationDenied）。
-        只算 invocation_not_allowed（员工归档、自己 @ 自己不算）。系统回复是平台写的，不会再触发（platform_comment）。"""
-        denied = [b for b in blocked if b["reason_code"] == "invocation_not_allowed"]
+        """显式 @ 因权限或目标不可用被挡，在评论下留一条系统回复。"""
+        reasons = {"invocation_not_allowed": "目标不存在或没有权限", "target_unavailable": "目标当前不可用"}
+        denied = [b for b in blocked if b["reason_code"] in reasons]
         comments = self.ctx.services.get("comments")
         if not denied or comments is None:
             return
         # 名字只取作者写的标签，不去查对方的名字（那样会泄露对方的信息）
         labels = {(m.type, m.id): m.label for m in parse_mentions(comment.content)}
-        lines = "".join(f"\n- **{labels.get((b['target_type'], b['target_id']), b['target_id'])}**"
+        lines = "".join(f"\n- **{labels.get((b['target_type'], b['target_id']), b['target_id'])}**：{reasons[b['reason_code']]}"
                         for b in denied)
         comments.create_comment(
             session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="", type="system",
-            parent_id=comment.id, content=f"以下 @ 没有触发，目标不存在或没有权限：{lines}")
+            parent_id=comment.id, content=f"以下 @ 没有触发：{lines}")
 
     @staticmethod
     def hop_limited(session: Session, run_id: str | None) -> bool:
@@ -618,7 +645,9 @@ class TriggerService:
             for sid in steer_run_ids:
                 run = session.get(tm.TeamRun, sid)
                 if run is not None and run.employee_id == emp_id and run.issue_id == issue.id \
-                        and run.status == "running" and runs.steer(session, run, comment, actor_id) is not None:
+                        and run.status == "running" \
+                        and (not target.squad_id or (run.is_leader and run.squad_id == target.squad_id)) \
+                        and runs.steer(session, run, comment, actor_id) is not None:
                     result = {"status": "steered", "reason": "steered"}
                     break
             if result is None and steer_by_employee:

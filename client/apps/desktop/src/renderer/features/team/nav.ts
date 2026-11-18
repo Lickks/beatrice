@@ -15,9 +15,12 @@ export function teamPath(spaceId: string, page = 'inbox'): string {
 
 /** 深链 beatrice://team/... 落到哪个页面（Solo、Team 两个外壳共用） */
 export function teamDeepLinkPath(
-  link: { type: 'team-issue'; spaceId: string; issueId: string } | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string },
+  link: { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string } | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string },
 ): string {
-  if (link.type === 'team-issue') return teamPath(link.spaceId, `issues/${encodeURIComponent(link.issueId)}`);
+  if (link.type === 'team-issue') {
+    const query = link.deliverable ? `?deliverable=${encodeURIComponent(link.deliverable)}` : '';
+    return teamPath(link.spaceId, `issues/${encodeURIComponent(link.issueId)}${query}`);
+  }
   const message = link.messageClientId ? `&message=${encodeURIComponent(link.messageClientId)}` : '';
   return teamPath(link.spaceId, `chat?session=${encodeURIComponent(link.chatId)}${message}`);
 }

@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 
 import { Skeleton } from '../components/LoadStates';
 import { useIssueCatalog } from '../issues/catalog';
+import { IssueMergeRequests } from '../issues/IssueMergeRequests';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import { SELECTED, useScrollEdges } from '../issues/IssueViews';
 import { TABLE_VIRTUALIZE_THRESHOLD } from '../issues/virtual';
@@ -232,6 +233,7 @@ function InlineTitle({
       >
         {issue.title}
       </button>
+      <IssueMergeRequests issue={issue} />
       {/* 叠在标题格右端、不占位（照 Multica）：渐变底盖住底下的标题字，颜色跟随行的悬停底色（--row-bg）；键盘聚焦时也显示 */}
       <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 pl-8 pr-1 opacity-0 transition-opacity [background-image:linear-gradient(to_left,var(--row-bg)_70%,transparent),linear-gradient(to_left,var(--surface)_70%,transparent)] focus-within:pointer-events-auto focus-within:opacity-100 group-hover/title:pointer-events-auto group-hover/title:opacity-100">
         {onAddChild && (

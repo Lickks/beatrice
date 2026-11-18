@@ -119,9 +119,24 @@ const inboxReferencing: KeysFor = (spaceId, event, qc) => {
  * `chat:message` / `chat:done` 只有消息，按消息里的字段补 last_message / updated_at；
  * `chat:session_deleted` 删行），不再把整张对话列表标过期重拉。
  */
+export function applyChatReadReceipt(qc: QueryClient, spaceId: string, chatIds: string[], readAt: string): void {
+  const marked = new Set(chatIds);
+  if (!marked.size) return;
+  qc.setQueryData<TeamChat[]>(chatKeys.sessions(spaceId), (list) => list?.map((chat) =>
+    marked.has(chat.id) && (!chat.last_message || chat.last_message.created_at <= readAt)
+      ? { ...chat, has_unread: false, unread_count: 0 }
+      : chat,
+  ));
+  void qc.invalidateQueries({ queryKey: chatKeys.unread(spaceId) });
+}
+
 export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent): void {
   if (!spaceId || !event.type.startsWith('chat:')) return;
   const payload = payloadOf(event);
+  if (event.type === 'chat:read_all' && Array.isArray(payload.chat_ids) && typeof payload.read_at === 'string') {
+    applyChatReadReceipt(qc, spaceId, payload.chat_ids.filter((id): id is string => typeof id === 'string'), payload.read_at);
+    return;
+  }
   const full = payload.chat && typeof payload.chat === 'object' ? (payload.chat as TeamChat) : null;
   const chatId = typeof payload.chat_id === 'string' ? payload.chat_id : typeof full?.id === 'string' ? full.id : '';
   if (!chatId) return;
@@ -187,7 +202,13 @@ export const REFRESH_MAP: Rule[] = [
   // 别人经分享链接加入会发 member:added：分享链接的「已用次数」跟着变（它的缓存 staleTime 为无限，只靠事件失效）
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
   { prefix: 'squad:', keys: (s) => inSpace(s, workspaceKeys.squads) },
+  { prefix: 'pull_request:', keys: (s) => inSpace(s, issueListKeys.all) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
+  { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [
+    ...listsFilteredBy(s, qc, 'subscribed='),
+    ...qc.getQueryCache().findAll({ queryKey: ['issue-detail'] })
+      .map((query) => query.queryKey).filter((key) => key.at(-1) === 'subscribers'),
+  ] },
   {
     prefix: 'space:',
     keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],

@@ -151,7 +151,7 @@ def test_workflow_crud_and_default() -> None:
         ({"name": "X", "steps": [{"status_key": "backlog", "handler": {"type": "member", "id": e.bob["id"]}}]},
          "invalid_workflow"),
         ({"name": "X", "steps": [{"status_key": "in_review", "handler": {"type": "squad", "id": "x"}}]},
-         "invalid_workflow"),
+         "invalid_handoff"),
         ({"name": "X", "steps": [{"status_key": "in_review", "handler": {"type": "employee"}}]}, "invalid_workflow"),
         ({"name": "X", "steps": [{"status_key": "nope"}]}, "invalid_workflow"),
         ({"name": "X", "steps": [{"status_key": "in_review", "next_status_key": "in_progress"}]}, "invalid_workflow"),
@@ -305,6 +305,28 @@ def test_handoff_assigns_and_runs() -> None:
     assert e.runs_of(created["id"])[-1].status == "queued"
 
 
+def test_handoff_to_the_same_squad_queues_the_next_step() -> None:
+    e = Env()
+    leader = e.employee("Lead")
+    squad = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "QA", "leader_id": leader})
+    handler = {"type": "squad", "id": squad["id"]}
+    wf = e.workflow([{"status_key": "todo", "handler": handler, "instructions": "Build"},
+                     {"status_key": "in_review", "handler": handler, "instructions": "Review"}])
+    project = e.project()
+    e.use(project, wf["id"])
+    issue = e.issue(project_id=project)
+    assert (issue["assignee_type"], issue["assignee_id"]) == ("squad", squad["id"])
+    moved = e.patch(issue["id"], status="in_review")
+    assert moved["trigger_outcomes"][0]["status"] == "queued"
+    runs = e.runs_of(issue["id"])
+    assert [(run.employee_id, run.squad_id, run.is_leader, run.workflow_step) for run in runs] == [
+        (leader, squad["id"], True, "todo"), (leader, squad["id"], True, "in_review"),
+    ]
+    with e.h.ctx.session() as s:
+        prompt = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, runs[1].id))["prompt"]
+    assert 'You are handling the "In Review" step' in prompt and "> Review" in prompt
+
+
 def test_employee_run_step_moved_and_turn_block() -> None:
     e = Env()
     builder, reviewer = e.employee("Builder"), e.employee("Sentinel")
@@ -334,6 +356,12 @@ def test_employee_run_step_moved_and_turn_block() -> None:
         assert s.get(tm.TeamRun, run.id).workflow_step == "in_progress"
     # 别人移走后，这次运行再改状态 → 409，任务不变
     e.patch(issue["id"], status="todo", assignee_type="employee", assignee_id=builder)
+    with e.h.ctx.session() as s:
+        prompt = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, run.id))["prompt"]
+    workflow = prompt.split("[Project workflow]", 1)[1]
+    assert 'remains bound to "In Progress" (in_progress)' in workflow
+    assert f'{issue["identifier"]} is now at "Todo" (todo) (last moved by Alice)' in workflow
+    assert "Leave the issue at its current status" in workflow and "Your moves:" not in workflow
     try:
         e.emp_status(issue["id"], builder, run.id, "in_review")
         raise AssertionError("expected workflow_step_moved")

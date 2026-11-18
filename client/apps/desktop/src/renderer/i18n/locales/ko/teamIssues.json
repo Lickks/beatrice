@@ -24,6 +24,7 @@
     "read": "읽음"
   },
   "field": {
+    "requester": "생성 요청자",
     "status": "상태",
     "priority": "우선순위",
     "assignee": "담당자",
@@ -157,6 +158,7 @@
     "board": "보드"
   },
   "create": {
+    "copyParentFields": "상위 작업에서 필드 복사",
     "button": "새 이슈",
     "title": "새 이슈",
     "titlePlaceholder": "이슈 제목",
@@ -203,6 +205,9 @@
     "blocked": "아직 업로드 중인 파일이 있습니다. 완료될 때까지(실패한 파일은 제거하고) 보낼 수 없습니다"
   },
   "attachment": {
+    "downloading": "다운로드 중…",
+    "copyContents": "내용 복사",
+    "contentsCopied": "내용을 복사했습니다",
     "add": "파일 첨부",
     "delete": "첨부 파일 {{name}} 삭제",
     "deleteTitle": "이 첨부 파일을 삭제할까요?",
@@ -278,7 +283,11 @@
     "restoreToInbox": "받은편지함으로 복원",
     "restoredToInbox": "받은편지함으로 복원했습니다",
     "selectAllSubIssues": "하위 작업 모두 선택",
-    "archivedNote": "보관됨: 기본 목록과 검색에 표시되지 않으며, 다시 열면 보관이 해제됩니다"
+    "archivedNote": "보관됨: 기본 목록과 검색에 표시되지 않으며, 다시 열면 보관이 해제됩니다",
+    "loadOlder": "이전 활동 불러오기",
+    "loadingOlder": "이전 활동 불러오는 중…",
+    "jumpLatest": "최신으로 이동",
+    "jumpLatestUnread": "최신으로 이동 · 새 댓글 {{count}}개"
   },
   "activity": {
     "system": "시스템",
@@ -414,6 +423,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} 저장됨 · {{reason}}",
     "label": "실행 결과",
     "status": {
       "queued": "대기열에 추가됨",
@@ -423,9 +433,12 @@
       "blocked": "실행되지 않음"
     },
     "reason": {
+      "issue_in_backlog": "백로그 상태여서 실행을 시작하지 않았습니다",
+      "run_suppressed": "실행을 나중으로 미뤘습니다",
+      "coalesced": "기존 대기 중인 실행에 합쳤습니다",
       "already_active": "이미 처리 중",
       "invocation_not_allowed": "이 디지털 직원을 호출할 권한이 없습니다",
-      "target_unavailable": "사용할 수 없음(보관됨 또는 소유자 비활성화)",
+      "target_unavailable": "대상을 현재 사용할 수 없습니다",
       "self_trigger_suppressed": "자신은 실행하지 않음",
       "iteration_limit": "연속 실행 횟수가 너무 많습니다",
       "ssh_disabled": "이 직원의 SSH 도구가 꺼져 있습니다"
@@ -457,6 +470,9 @@
     "changeOriginal": "원본 변경"
   },
   "deliverables": {
+    "copyLatestLink": "최신 버전 링크 복사",
+    "linkCopied": "링크를 복사했습니다",
+    "copyFailed": "링크를 복사할 수 없습니다",
     "title": "산출물",
     "version": "v{{n}}"
   },

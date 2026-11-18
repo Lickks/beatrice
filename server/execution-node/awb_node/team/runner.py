@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
 from awb_node.team.engines import (
-    QUOTA_WINDOW_EXHAUSTED, EngineError, TurnRequest, TurnResult, make_turn, window_exhausted_error,
+    QUOTA_WINDOW_EXHAUSTED, EngineError, SelectedSkill, TurnRequest, TurnResult, make_turn, window_exhausted_error,
 )
 from awb_node.team.reply_images import encode_upload, inline_local_images
 
@@ -1885,6 +1885,17 @@ class TeamRunner:
             log.info("team run %s: dropping claude session %s, work dir moved %s -> %s",
                      payload.get("run_id"), resume_id, prior_dir, cwd)
             resume_id, prompt = None, str(payload["fresh_prompt"])
+        assigned_skills = {skill.get("skill_id"): skill for skill in (payload.get("skills") or [])}
+        selected_skills = []
+        for skill_id in payload.get("selected_skill_ids", []):
+            if (skill := assigned_skills.get(skill_id)) is None:
+                continue
+            # 和 materialize_skills 同一路径；不接受消息或领取包里的自定义路径。
+            name = "team-" + skill_slug(str(skill.get("slug") or skill.get("name") or ""))
+            selected_skills.append(SelectedSkill(
+                name=name, path=str(Path(op.home_dir) / ".agents" / "skills" / name / "SKILL.md"),
+                content=str(skill.get("content") or ""),
+            ))
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             awb_session_id=node_session_id,
@@ -1899,6 +1910,7 @@ class TeamRunner:
             extra_options=self._claude_options() if engine == "claude" else {},
             chat_id=payload.get("chat_id"),
             resume_anchor=anchor,
+            selected_skills=selected_skills,
         )
 
     @staticmethod

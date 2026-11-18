@@ -109,7 +109,9 @@ def test_assignment_triggers_and_backlog_parks() -> None:
     assert (run.employee_id, run.trigger_source, run.originator_user_id) == (emp, "assign", e.alice["id"])
     # backlog：分配不触发；移到非终态才触发；直接从 backlog 到 done 不触发
     b = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
-    assert b["trigger_outcomes"] == [] and e.runs_of(b["id"]) == []
+    assert b["trigger_outcomes"] == [{"target_type": "employee", "target_id": emp, "status": "deferred",
+                                      "reason_code": "issue_in_backlog"}]
+    assert e.runs_of(b["id"]) == []
     assert e.patch(b["id"], status="done")["trigger_outcomes"] == []
     c = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
     assert e.patch(c["id"], status="todo")["trigger_outcomes"][0]["status"] == "queued"
@@ -126,16 +128,28 @@ def test_dont_start_yet_and_self_loop() -> None:
     e = Env()
     emp = e.employee()
     a = e.issue(assignee_type="employee", assignee_id=emp, suppress_run=True)
-    assert a["trigger_outcomes"] == [] and e.runs_of(a["id"]) == []
+    paused = [{"target_type": "employee", "target_id": emp, "status": "deferred", "reason_code": "run_suppressed"}]
+    assert a["trigger_outcomes"] == paused and e.runs_of(a["id"]) == []
     b = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
-    assert e.patch(b["id"], status="todo", suppress_run=True)["trigger_outcomes"] == [] and e.runs_of(b["id"]) == []
+    assert e.patch(b["id"], status="todo", suppress_run=True)["trigger_outcomes"] == paused
+    assert e.runs_of(b["id"]) == []
     # 数字员工把自己正在跑的任务移出 backlog：自循环，不再入队
     c = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
     run = e.fake_run(emp, c["id"], e.alice["id"])
+    outcomes: list[dict] = []
     with e.h.ctx.session() as s:
         e.h.ctx.services["issues"].update_issue(s, e.h.ctx, c["id"], actor_type="employee", actor_id=emp,
-                                                fields={"status": "in_progress"}, run_id=run)
+                                                fields={"status": "in_progress"}, run_id=run, outcomes=outcomes)
+    assert outcomes == [{"target_type": "employee", "target_id": emp, "status": "deferred",
+                         "reason_code": "already_active"}]
     assert [r.id for r in e.runs_of(c["id"])] == [run]
+    other = e.employee()
+    d = e.issue(assignee_type="squad", assignee_id=e.squad(other), status="backlog")
+    run = e.fake_run(emp, d["id"], e.alice["id"])
+    with e.h.ctx.session() as s:
+        e.h.ctx.services["issues"].update_issue(s, e.h.ctx, d["id"], actor_type="employee", actor_id=emp,
+                                                fields={"status": "in_progress"}, run_id=run)
+    assert [(r.employee_id, r.is_leader, r.trigger_source) for r in e.queued(d["id"])] == [(other, True, "status")]
 
 
 def test_squad_assignee_runs_leader() -> None:
@@ -151,6 +165,19 @@ def test_squad_assignee_runs_leader() -> None:
     e.cancel_all(a["id"])
     e.comment(a["id"], "status?")
     assert e.runs_of(a["id"], status="queued")[0].trigger_source == "issue_assignee"
+
+
+    # 线程里的普通排队运行升级成当前小队的队长运行。
+    b = e.issue()
+    root = e.comment(b["id"], m("employee", leader))
+    (ordinary,) = e.queued(b["id"])
+    assert not ordinary.is_leader
+    e.patch(b["id"], assignee_type="squad", assignee_id=sq, suppress_run=True)
+    out = e.comment(b["id"], m("employee", leader), parent_id=root["id"])["trigger_outcomes"]
+    assert out == [{"target_type": "employee", "target_id": leader, "status": "coalesced",
+                    "reason_code": "coalesced"}]
+    (promoted,) = e.queued(b["id"])
+    assert (promoted.id, promoted.is_leader, promoted.squad_id) == (ordinary.id, True, sq)
 
 
 def test_access_tiers_and_upstream_human() -> None:
@@ -274,6 +301,20 @@ def test_employee_comment_only_explicit_mentions_and_dedupe() -> None:
     e.cancel_all(issue["id"])
     assert e.emp_comment(issue["id"], other, m("squad", sq)) == [
         {"target_type": "squad", "target_id": sq, "status": "blocked", "reason_code": "self_trigger_suppressed"}]
+
+
+def test_self_mention_keeps_cross_issue_dispatch() -> None:
+    e = Env()
+    employee = e.employee()
+    issue = e.issue()
+    peer_issue = e.issue()
+    run_id = e.fake_run(employee, issue["id"], e.alice["id"])
+    args = m("employee", employee)
+    assert e.emp_comment(issue["id"], employee, args, run_id=run_id)[0]["reason_code"] == "already_active"
+    e.set_run(run_id, status="completed")
+    assert e.emp_comment(issue["id"], employee, args, run_id=run_id)[0]["reason_code"] == "self_trigger_suppressed"
+    assert [r.id for r in e.runs_of(issue["id"])] == [run_id]
+    assert e.emp_comment(peer_issue["id"], employee, args, run_id=run_id)[0]["status"] == "queued"
 
 
 def test_edit_only_triggers_newly_added_mentions() -> None:
@@ -577,6 +618,11 @@ def test_denied_mention_leaves_a_system_reply_under_the_comment() -> None:
     assert "Secret" in text and "Ghost" in text and "Open" not in text and "mention://" not in text
     assert "目标不存在或没有权限" in text
     assert [r.employee_id for r in e.runs_of(issue["id"])] == [open_]
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, open_).archived_at = iso()
+    unavailable = e.comment(issue["id"], m("employee", open_, "Archived"))
+    (note,) = replies(e, unavailable["id"])
+    assert "Archived" in note.content and "目标当前不可用" in note.content
     # /note 不起运行，也不算被挡
     quiet = e.comment(issue["id"], f"/note {m('employee', private, 'Secret')}", e.bob)
     assert replies(e, quiet["id"]) == []

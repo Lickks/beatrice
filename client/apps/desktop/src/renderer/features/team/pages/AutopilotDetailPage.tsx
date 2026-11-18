@@ -568,6 +568,14 @@ export function AutopilotDetailPage() {
                               {t('runs.viewLog')}
                             </Button>
                           )}
+                          {ap.can_write && r.active && r.run_id && !r.issue_id && (
+                            <Button size="xxs" variant="secondary" disabled={busy} onClick={(e) => {
+                              e.stopPropagation();
+                              void act(() => teamApi.post(`${base}/runs/${encodeURIComponent(r.id)}/stop`), t('runs.stopped'));
+                            }}>
+                              {t('runs.stop')}
+                            </Button>
+                          )}
                           {(failed || running) && (
                             <span className="inline-flex gap-1.5" onClick={(e) => e.stopPropagation()}>
                               {running && r.issue_id ? (

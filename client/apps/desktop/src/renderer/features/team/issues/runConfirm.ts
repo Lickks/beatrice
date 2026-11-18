@@ -10,10 +10,11 @@ import { createElement as h } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
-import type { StatusCategory, TeamIssue } from './types';
+import type { IssueWriteResult, StatusCategory, TeamIssue } from './types';
 
 export interface RunShape {
   status: string;
@@ -68,6 +69,23 @@ export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, coun
   };
 }
 
+/** 写入已保存但未新开运行时显示服务端给调用者的原因。 */
+export function useIssueDispatchNotice() {
+  const { t } = useTranslation('teamIssues');
+  return (saved: IssueWriteResult): TeamIssue => {
+    if (!saved?.trigger_outcomes?.length) return saved;
+    const { trigger_outcomes: outcomes, ...issue } = saved;
+    for (const outcome of outcomes) {
+      if (outcome.status === 'queued' || outcome.status === 'steered') continue;
+      const status = t(`outcome.status.${outcome.status}`);
+      const reason = t(`outcome.reason.${outcome.reason_code}`, { defaultValue: status });
+      const notify = outcome.status === 'blocked' ? toast.warning : toast.info;
+      notify(t('outcome.issueSaved', { issue: issue.identifier, reason }));
+    }
+    return issue;
+  };
+}
+
 /**
  * 改任务的统一入口：需要时先弹确认窗，再 PATCH（带 suppress_run）。
  * `handoff`：用户已在工作流交接确认窗里确认过（负责人由交接决定），不再弹这个确认窗，带上 stop_previous_assignee_runs。
@@ -82,13 +100,15 @@ export function useIssueWriter(): (
 ) => Promise<TeamIssue | null> {
   const catalog = useIssueCatalog();
   const ask = useRunConfirm();
+  const showDispatchNotice = useIssueDispatchNotice();
   return async (issue, patch, handoff, onSend) => {
     if (handoff) {
       onSend?.();
-      return teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, {
+      const saved = await teamApi.patch<IssueWriteResult>(`/team/v1/issues/${issue.id}`, {
         ...patch,
         stop_previous_assignee_runs: handoff.stopPreviousRuns,
       });
+      return showDispatchNotice(saved);
     }
     const next: RunShape = {
       status: (patch.status as string) ?? issue.status,
@@ -103,9 +123,10 @@ export function useIssueWriter(): (
       suppress = choice === 'suppress';
     }
     onSend?.();
-    return teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, {
+    const saved = await teamApi.patch<IssueWriteResult>(`/team/v1/issues/${issue.id}`, {
       ...patch,
       ...(suppress ? { suppress_run: true } : {}),
     });
+    return showDispatchNotice(saved);
   };
 }

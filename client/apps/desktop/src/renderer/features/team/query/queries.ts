@@ -156,10 +156,10 @@ export const squadAllListOptions = (spaceId: string) =>
     queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads?include_archived=true`)),
     enabled: !!spaceId,
   });
-export const projectListOptions = (spaceId: string) =>
+export const projectListOptions = (spaceId: string, archived = false) =>
   queryOptions({
-    queryKey: projectKeys.list(spaceId),
-    queryFn: async () => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects`)),
+    queryKey: archived ? [...projectKeys.all(spaceId), "archived"] as const : projectKeys.list(spaceId),
+    queryFn: async () => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects${archived ? "?archived=true" : ""}`)),
     enabled: !!spaceId,
   });
 export const assigneeFrequencyOptions = (spaceId: string) =>
@@ -293,6 +293,7 @@ export const issueListKeys = {
 export const inboxListKeys = {
   all: (spaceId: string) => ['inbox', spaceId] as const,
   main: (spaceId: string) => ['inbox', spaceId, 'main'] as const,
+  snoozed: (spaceId: string) => ['inbox', spaceId, 'snoozed'] as const,
   archived: (spaceId: string, query: string) => ['inbox', spaceId, 'archived', query] as const,
   facets: (spaceId: string, query: string) => ['inbox', spaceId, 'facets', query] as const,
   group: (spaceId: string, groupKey: string) => ['inbox', spaceId, 'group', groupKey] as const,

@@ -200,7 +200,9 @@ export function ProjectsPage() {
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
-  const projectsQuery = useQuery(projectListOptions(spaceId), teamQueryClient);
+  const [showArchived, setShowArchived] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const projectsQuery = useQuery(projectListOptions(spaceId, showArchived), teamQueryClient);
   const all: TeamProject[] = projectsQuery.data ?? NO_PROJECTS;
   const loaded = !projectsQuery.isPending;
   /** 首次就没取到：整块换成失败态 + 重试，不能当成「还没有项目」 */
@@ -208,8 +210,8 @@ export function ProjectsPage() {
   /** 改名 / 改字段先在缓存里改，之后实时同步拿服务端的覆盖 */
   const setProjects = useCallback(
     (fn: (list: TeamProject[]) => TeamProject[]) =>
-      teamQueryClient.setQueryData<TeamProject[]>(projectListOptions(spaceId).queryKey, (prev) => fn(prev ?? NO_PROJECTS)),
-    [spaceId],
+      teamQueryClient.setQueryData<TeamProject[]>(projectListOptions(spaceId, showArchived).queryKey, (prev) => fn(prev ?? NO_PROJECTS)),
+    [spaceId, showArchived],
   );
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -282,6 +284,7 @@ export function ProjectsPage() {
   const picked = rows.filter((p) => sel.picked.includes(p.id));
 
   const remove = async (project: TeamProject) => {
+    if (deleting) return;
     const ok = confirm
       ? await confirm.confirm({
           title: t('action.deleteTitle', { name: project.title }),
@@ -291,12 +294,20 @@ export function ProjectsPage() {
         })
       : true;
     if (!ok) return;
-    await teamApi.del(`/team/v1/projects/${project.id}`).catch((e: Error) => setError(e.message));
-    refresh();
+    setDeleting(true);
+    try {
+      await teamApi.del(`/team/v1/projects/${project.id}`);
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   /** 批量删除：照 Multica 逐个调单个删除，单个失败不影响其余 */
   const removePicked = async () => {
+    if (deleting) return;
     const count = picked.length;
     const ok = confirm
       ? await confirm.confirm({
@@ -307,8 +318,13 @@ export function ProjectsPage() {
         })
       : true;
     if (!ok) return;
+    setDeleting(true);
     let failed = 0;
-    for (const p of picked) await teamApi.del(`/team/v1/projects/${p.id}`).catch(() => failed++);
+    try {
+      for (const p of picked) await teamApi.del(`/team/v1/projects/${p.id}`).catch(() => failed++);
+    } finally {
+      setDeleting(false);
+    }
     if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
     else toast.success(t('batch.deleted', { count }));
     sel.clear();
@@ -394,6 +410,10 @@ export function ProjectsPage() {
       onRename={() => setRenaming(p.id)}
       onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
       onDelete={canDelete ? () => void remove(p) : undefined}
+      archived={!!p.archived_at}
+      deleting={deleting}
+      onToggleArchive={() => void teamApi.put(`/team/v1/projects/${p.id}/archive`, { archived: !p.archived_at })
+        .then(refresh, (e: Error) => setError(e.message))}
     />
   );
   const title = (p: TeamProject) =>
@@ -423,16 +443,21 @@ export function ProjectsPage() {
 
   return (
     <TeamPage headerVariant="list"
-      title={t('page.title')}
+      title={t(showArchived ? 'page.archived' : 'page.title')}
       icon={FolderKanban}
       count={loaded && !loadFailed ? t('page.count', { count: projects.length }) : undefined}
       actions={
-        loaded && !empty && (
-          <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {t('page.new')}
+        <>
+          <Button variant="secondary" size="md" compact onClick={() => { sel.clear(); setShowArchived((shown) => !shown); }}>
+            {t(showArchived ? 'page.title' : 'page.archived')}
           </Button>
-        )
+          {!showArchived && loaded && !empty && (
+            <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {t('page.new')}
+            </Button>
+          )}
+        </>
       }
     >
       <div ref={ref} className="flex h-full flex-col px-6 py-4">
@@ -441,14 +466,14 @@ export function ProjectsPage() {
         ) : empty ? (
           <EmptyState
             icon={FolderKanban}
-            title={t('page.empty')}
-            hint={t('page.emptyDescription')}
-            action={
+            title={t(showArchived ? 'page.archivedEmpty' : 'page.empty')}
+            hint={showArchived ? undefined : t('page.emptyDescription')}
+            action={!showArchived && (
               <Button variant="cta" size="sm" compact onClick={() => setCreating(true)}>
                 <Plus className="h-3.5 w-3.5" />
                 {t('page.new')}
               </Button>
-            }
+            )}
           />
         ) : (
           <>
