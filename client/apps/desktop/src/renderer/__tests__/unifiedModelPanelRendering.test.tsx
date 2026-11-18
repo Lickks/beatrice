@@ -1008,9 +1008,9 @@ describe('统一面板 · 会话内形态', () => {
     await act(async () => {
       fireEvent.click(within(row).getByRole('button', { name: '自定义' }));
     });
-    const flyout = await screen.findByTestId('unified-model-config-flyout');
+    await screen.findByTestId('unified-model-config-flyout');
     await act(async () => {
-      fireEvent.keyDown(flyout.querySelector('[role="slider"]') as HTMLElement, {
+      fireEvent.keyDown(within(screen.getByTestId('model-effort-footer')).getByRole('slider'), {
         key: 'ArrowRight',
       });
     });
@@ -1792,9 +1792,9 @@ describe('统一面板 · 改模型行的实时配置后收藏不再选中', () 
       effort: 'low',
       onEffortChange,
     });
-    const flyout = await openModelRowFlyout('GPT-5.5');
+    await openModelRowFlyout('GPT-5.5');
     await act(async () => {
-      fireEvent.keyDown(flyout.querySelector('[role="slider"]') as HTMLElement, {
+      fireEvent.keyDown(within(screen.getByTestId('model-effort-footer')).getByRole('slider'), {
         key: 'ArrowRight',
       });
     });
@@ -1869,9 +1869,9 @@ describe('统一面板 · 改模型行的实时配置后收藏不再选中', () 
       onEffortChange: vi.fn(() => false),
       onSessionFavoriteAnchorChange,
     });
-    const flyout = await openModelRowFlyout('GPT-5.5');
+    await openModelRowFlyout('GPT-5.5');
     await act(async () => {
-      fireEvent.keyDown(flyout.querySelector('[role="slider"]') as HTMLElement, {
+      fireEvent.keyDown(within(screen.getByTestId('model-effort-footer')).getByRole('slider'), {
         key: 'ArrowRight',
       });
     });
@@ -3032,20 +3032,19 @@ describe('统一面板 · 实测回归', () => {
     // 点击当 outside,点一下深度档整个选择器连浮层一起消失。morph-popover.tsx 的豁免
     // 判据就是这个属性(`target.closest('[data-radix-popper-content-wrapper]')`)。
     renderPanel();
-    const flyout = await openRowFlyout('Opus 5');
-    const slider = flyout.querySelector('[role="slider"]') as HTMLElement;
-    expect(slider).toBeTruthy();
+    const flyout = await openRowFlyout('GPT-5.6');
+    const slider = within(flyout).getByRole('slider');
     // 浮层内**任意深处**的节点都要能沿祖先链找到这个标记,外层才不会误判 outside。
     expect(slider.closest('[data-radix-popper-content-wrapper]')).not.toBeNull();
     expect(flyout.closest('[data-radix-popper-content-wrapper]')).not.toBeNull();
   });
 
-  it('在浮层里改深度:值落到调用方,浮层与列表都还在', async () => {
+  it('在列表底部改深度后面板保持打开', async () => {
     const onEffortChange = vi.fn();
     renderPanel({ onEffortChange });
     // 选中行(Opus 5)的深度是会话实时状态 → 走 onEffortChange。
-    const flyout = await openRowFlyout('Opus 5');
-    const slider = flyout.querySelector('[role="slider"]') as HTMLElement;
+    await openRowFlyout('Opus 5');
+    const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
     await act(async () => {
       fireEvent.keyDown(slider, { key: 'ArrowRight' });
     });
@@ -3634,8 +3633,11 @@ describe('统一面板 · 推理滑杆一次拖动只写最终档', () => {
       effort: 'low',
       onEffortChange,
     });
-    const flyout = await openRowFlyout('GPT-5.5');
-    const slider = flyout.querySelector('[role="slider"]') as HTMLElement;
+    const footer = screen.getByTestId('model-effort-footer');
+    const list = screen.getByRole('listbox');
+    expect(list.contains(footer)).toBe(false);
+    expect(list.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const slider = within(footer).getByRole('slider');
     slider.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
     const pointer = (target: HTMLElement | Document, type: string, x: number) => {
       fireEvent(target, new MouseEvent(type, { bubbles: true, button: 0, clientX: x }));
@@ -3688,8 +3690,8 @@ describe('统一面板 · 清收藏锚点也等待回执', () => {
       onDismiss,
     });
     const row = document.querySelector('[data-unified-anchor="model::xd::gpt-5.5"]') as HTMLElement;
-    const flyout = await openFlyoutForRow(row);
-    const slider = flyout.querySelector('[role="slider"]') as HTMLElement;
+    await openFlyoutForRow(row);
+    const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
     await act(async () => {
       fireEvent.keyDown(slider, { key: 'ArrowRight' });
     });

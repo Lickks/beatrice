@@ -167,6 +167,7 @@ export function EffortSlider({
         role="slider"
         data-dragging={dragging || undefined}
         data-top-tier={topTier || undefined}
+        data-flowing={topTier || activeStop === 'high' || activeStop === 'xhigh' || undefined}
         tabIndex={disabled ? -1 : 0}
         aria-label={t('newChat.modelSelector.effortLabel')}
         aria-valuemin={0}

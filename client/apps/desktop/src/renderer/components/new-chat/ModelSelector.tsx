@@ -2118,7 +2118,7 @@ function ModelSelectorContentView({
     (editingIsActive || inactiveProviderHasMemory) &&
     !!editingModel &&
     fastEditable(editingProviderId, editingModel);
-  const editHasEfforts = canConfigure && (editingModel?.efforts.length ?? 0) > 1;
+  const editHasEfforts = canConfigure && !editingIsActive && (editingModel?.efforts.length ?? 0) > 1;
 
   // 配置列当前 effort 值(选中 → live;否则记忆/默认)。
   const editEffortValue: Effort | null = editingModel
@@ -2134,12 +2134,6 @@ function ModelSelectorContentView({
 
   const handleEditEffort = (e: Effort) => {
     if (interactionDisabled || !editing || !editingModel) return;
-    if (editingIsActive) {
-      onEffortChange(e);
-      closeOptionsPanel();
-      onDismiss?.();
-      return;
-    }
     // 非选中行:若入口提供模型记忆则同步预设；无论是否有记忆,都把本次明确点击的
     // effort 直接交给选择事务,一次落定 model/provider/effort。Scheduler / 设置页因此
     // 无需为了显示同一张配置卡而伪造或复制一套 effort 状态。
@@ -2912,6 +2906,13 @@ function ModelSelectorContentView({
     );
   }
 
+  // Read from the active route even when search hides the selected model row.
+  const footerModel = currentCatalogModel ?? currentModel;
+  const footerEfforts: readonly Effort[] = footerModel?.efforts ?? [];
+  const footerEffort = footerEfforts.includes(effort)
+    ? effort
+    : (footerModel?.defaultEffort ?? footerEfforts[0] ?? null);
+
   // ── 主菜单:固定 320 宽(field 形态改绑 trigger 宽度,见 fluidWidth),选项浮层
   //    portal 到 body,hover 时主菜单完全不重排 ─────
   const pane = (
@@ -3038,6 +3039,22 @@ function ModelSelectorContentView({
           (flatModels ?? []).map((m) => renderModelItem(null, m))
         )}
       </div>
+
+      {!browsing && !followSession?.active && configurationEnabled && footerEfforts.length > 1 && (
+        <div
+          data-testid="model-effort-footer"
+          className="shrink-0 border-t border-[var(--model-dropdown-border)] px-2 pt-2"
+        >
+          <EffortSlider
+            key={JSON.stringify([activeSourceId, modelId, currentAgentKind])}
+            stops={footerEfforts}
+            value={footerEffort}
+            labelOf={(value) => modelEffortLabel(t, footerModel, value, effortMeta.get(value))}
+            onChange={onEffortChange}
+            disabled={interactionDisabled || modelDisabledOf(currentModelProvider ?? null, modelId)}
+          />
+        </div>
+      )}
 
       {showRemoteStatusFooter && remoteStatusInList && (
         <RemoteModelLoadNotice status={remoteStatusInList} onRetry={retryRemoteModels} compact />

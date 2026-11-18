@@ -19,6 +19,7 @@ import { useProviderModelMemoryVersion } from '@/state/providerModelMemory';
 
 import { flashScrollbar } from '@/lib/scrollbarAutoHide';
 import { stopWheelPropagation } from '@/lib/stopWheelPropagation';
+import { EffortSlider } from '@/components/ui/effort-slider';
 import { MORPH_CONTENT_RESIZE_EVENT } from '@/components/ui/morph-popover';
 
 import { ModelConfigFlyout, type ModelConfigFlyoutState } from './ModelConfigFlyout';
@@ -933,6 +934,13 @@ export function UnifiedModelPanel({
     [widthSizerActive, entries, favorites, effectiveEngineOf, providerOrder],
   );
 
+  const footerEntry = configurationEnabled && !followSession?.active
+    ? entries.find((entry) => isSelectedRow(
+        { kind: 'model', providerId: entry.providerId, modelId: entry.modelId }, entry,
+      ))
+    : undefined;
+  const footerConfig = footerEntry ? configOf(footerEntry, undefined, RAIL_ALL) : undefined;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <UnifiedModelRail
@@ -1089,6 +1097,29 @@ export function UnifiedModelPanel({
             ))
           )}
         </div>
+        {footerEntry && footerConfig && footerConfig.efforts.length > 1 && (
+          <div
+            data-testid="model-effort-footer"
+            className="shrink-0 border-t border-[var(--model-dropdown-border)] px-3 pt-2"
+          >
+            <EffortSlider
+              key={JSON.stringify([footerEntry.providerId, footerEntry.modelId, footerConfig.agent])}
+              stops={footerConfig.efforts}
+              value={footerConfig.effort}
+              recommended={footerConfig.capability?.defaultEffort ?? null}
+              labelOf={(value) => effortLabelOf(footerConfig.agent, value)}
+              disabled={interactionDisabled || actionPending || !!isRouteDisabled?.(
+                footerEntry.providerId, footerConfig.wireModelId ?? footerEntry.modelId, footerConfig.agent,
+              )}
+              onChange={(value) => applyEffort(
+                { kind: 'model', providerId: footerEntry.providerId, modelId: footerEntry.modelId },
+                footerEntry,
+                footerConfig,
+                value,
+              )}
+            />
+          </div>
+        )}
         {/* 定宽 sizer(见 widthSizerSections 的说明):不可见、零高度、不进 listbox,
           只为让 `w-max` 从第一帧起就按**最宽视图**(rail=all + 空搜索)量宽。
           行复用 `<UnifiedModelRow>` 以求零漂移:handler 全 noop、selected=false
@@ -1182,9 +1213,9 @@ export function UnifiedModelPanel({
                   if (effectiveRail.kind === 'engine') return;
                   applyEngine(target.anchor, target.entry, config, engine);
                 }}
-                onEffortChange={(effort) =>
-                  applyEffort(target.anchor, target.entry, config, effort)
-                }
+                {...(target.favorite || !isLiveRow(target.entry, config)
+                  ? { onEffortChange: (effort: Effort) => applyEffort(target.anchor, target.entry, config, effort) }
+                  : {})}
                 onFastChange={(enabled) => applyFast(target.anchor, target.entry, config, enabled)}
                 onResetToRecommended={() => resetToRecommended(target.anchor, target.entry, config)}
                 onAddFavorite={() => addFavorite(target.anchor, config)}

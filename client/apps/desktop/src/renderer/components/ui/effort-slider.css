@@ -53,19 +53,23 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .cindy-effort-slider[data-top-tier]:not([data-dragging], [aria-disabled='true'])
-    .cindy-effort-fill::after {
+  .cindy-effort-slider[data-flowing]:not([aria-disabled='true']) .cindy-effort-fill::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(110deg, transparent 38%, #f3edff90 50%, transparent 62%);
-    filter: blur(2px);
-    animation: effort-light-sweep 2.6s ease-in-out infinite;
+    background:
+      radial-gradient(circle at 13px 5px, #e5f9ffcf 1px, transparent 1.8px) 0 0 / 47px 20px,
+      radial-gradient(circle at 29px 14px, #f5ddffb3 1.5px, transparent 2.2px) 0 0 / 61px 20px,
+      radial-gradient(circle at 8px 11px, #fff9 0.75px, transparent 1.5px) 0 0 / 73px 20px,
+      linear-gradient(110deg, transparent 35%, #f2e8ff91 50%, transparent 65%);
+    background-repeat: repeat-x, repeat-x, repeat-x, no-repeat;
+    background-size: 47px 20px, 61px 20px, 73px 20px, 65% 100%;
+    animation: effort-light-flow 3s linear infinite;
   }
 
-  @keyframes effort-light-sweep {
-    from { transform: translateX(-65%); }
-    75%, to { transform: translateX(65%); }
+  @keyframes effort-light-flow {
+    from { background-position: 0 0, 0 0, 0 0, -200% 0; }
+    to { background-position: -47px 0, -61px 0, -73px 0, 300% 0; }
   }
 }
 

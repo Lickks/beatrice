@@ -2066,14 +2066,13 @@ describe('ModelSelector trigger variants', () => {
     expect(
       within(options).getByText('newChat.modelSelector.pricing.subscriptionEstimate'),
     ).toBeTruthy();
-    const firstChoice = within(options).getByRole('slider');
     const description = within(options).getByText('Most capable for ambitious work');
-    expect(
-      description.compareDocumentPosition(firstChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(firstChoice.compareDocumentPosition(priceTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    expect(description.compareDocumentPosition(priceTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(options).queryByRole('slider')).toBeNull();
+    const list = screen.getByRole('listbox', { name: '模型列表' });
+    const footer = screen.getByTestId('model-effort-footer');
+    expect(list.contains(footer)).toBe(false);
+    expect(list.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row.getAttribute('data-model-options-active')).toBe('true');
 
     fireEvent.pointerLeave(row);
@@ -2579,10 +2578,13 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.click(screen.getByRole('option', { name: /Opus 4\.8/ }));
 
     const options = screen.getByRole('group', { name: /Opus 4\.8/ });
-    fireEvent.keyDown(within(options).getByRole('slider'), { key: 'Home' });
+    expect(options).toBeTruthy();
+    expect(within(options).queryByRole('slider')).toBeNull();
+    const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
+    fireEvent.keyDown(slider, { key: 'Home' });
 
     expect(onEffortChange).toHaveBeenCalledWith('low');
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it('selects an inactive provider row after its effort preset is clicked', () => {
@@ -3028,8 +3030,12 @@ describe('ModelSelector trigger variants', () => {
       }),
     );
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    const activeOptions = screen.getByRole('group', { name: /Opus 4\.8/ });
-    expect(within(activeOptions).getByRole('slider').getAttribute('aria-valuetext')).toBe('medium');
+    const footer = screen.getByTestId('model-effort-footer');
+    const slider = within(footer).getByRole('slider');
+    expect(slider.getAttribute('aria-valuetext')).toBe('medium');
+    fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
+    expect(within(footer).getByRole('slider')).toBe(slider);
+    expect(slider.getAttribute('aria-valuetext')).toBe('medium');
   });
 
   it('renders the routed source mark on the trigger instead of guessing a model brand', () => {

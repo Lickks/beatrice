@@ -38,7 +38,7 @@ export interface ModelConfigFlyoutProps {
   justFavorited?: boolean;
   disabled?: boolean;
   onEngineChange: (engine: UnifiedEngine) => void;
-  onEffortChange: (effort: Effort) => void;
+  onEffortChange?: (effort: Effort) => void;
   onFastChange: (enabled: boolean) => void;
   onResetToRecommended: () => void;
   onAddFavorite: () => void;
@@ -87,7 +87,7 @@ export function ModelConfigFlyout({
     ? [config.engine]
     : entry.candidates.map(engineOfAgentKind);
   const multiEngine = candidates.length > 1;
-  const showSlider = config.efforts.length > 1;
+  const showSlider = !!onEffortChange && config.efforts.length > 1;
   const contextWindow = config.capability?.contextWindow ?? 0;
   const starred = state === 'favorite' || justFavorited;
 
@@ -167,7 +167,7 @@ export function ModelConfigFlyout({
       {(showSlider || config.fastCapable) && (
         // 设计稿 .fly-ctrl:first-of-type:第一个控件行上距 14px。
         <div className="flex items-end gap-2 pt-3.5">
-          {showSlider && config.effort && (
+          {showSlider && config.effort && onEffortChange && (
             <EffortSlider
               stops={config.efforts}
               value={config.effort}
