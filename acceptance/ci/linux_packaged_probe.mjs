@@ -30,11 +30,15 @@ async function inspect(target) {
       expression: `(() => {
         const panel = document.querySelector('[data-testid="login-panel-awb"]');
         const submit = document.querySelector('[data-testid="login-awb-submit"]');
+        const rect = submit?.getBoundingClientRect();
+        const hit = rect?.width && rect.height
+          ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+          : null;
         return {
           title: document.title,
           language: document.documentElement.lang,
           platform: window.electronAPI?.platform,
-          loginVisible: Boolean(panel?.getClientRects().length && submit?.getClientRects().length)
+          loginVisible: Boolean(panel && hit && submit.contains(hit))
         };
       })()`,
     });
