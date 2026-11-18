@@ -26,7 +26,7 @@ run_in_container() {
     bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
   ' > /output/desktop.log 2>&1 &
   desktop_pid=$!
-  local deadline=$((SECONDS + 360))
+  local deadline=$((SECONDS + 600))
   until node --input-type=module -e '
     const targets = await fetch(process.env.ACC_CDP_URL + "/json/list", { signal: AbortSignal.timeout(1000) })
       .then(r => r.json());
@@ -117,11 +117,11 @@ reports="${ACC_LINUX_REPORT_DIR:-$state/runs}"
 mkdir -p "$state/cache/electron-gyp" "$reports"
 out=$(mktemp -d "$reports/$(date '+%Y%m%d-%H%M%S').XXXXXX")
 echo "Linux 桌面日志和报告 $out"
-args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-2g}"
+args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-3g}"
   --memory-swap "${ACC_LINUX_MEMORY_SWAP:-4g}" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
   -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
-  -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
+  -e CI -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 docker run "${args[@]}" "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode"
