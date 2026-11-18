@@ -35,16 +35,16 @@ import { Avatar } from '@/components/avatar/Avatar';
 import { NAV_ITEM_ACTIVE_CLASS, NAV_ITEM_CLASS, NAV_ITEM_IDLE_CLASS } from '@/components/settings/SettingsSidebarNav';
 import { cn } from '@/lib/utils';
 
+import { TeamApiError } from '../../api';
 import { TeamTip } from '../../components/TeamTip';
 import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamSpaceIdContext } from '../../nav';
 import { teamQueryClient } from '../../query/client';
-import { spaceListOptions } from '../../query/queries';
+import { spaceDetailOptions } from '../../query/queries';
 import { TeamQueryProvider } from '../../query/TeamQueryProvider';
 import { useChannelsConfig } from '../../channels/ChannelParts';
-import { useSpace } from '../../spaces/useSpace';
+import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
 import { canManageSpace } from '../../templates/model';
-import type { TeamSpace } from '../../useTeamSpaces';
 import { ChannelsSettings } from './ChannelsSettings';
 import { CodeSettings } from './CodeSettings';
 import { CommentsSettings } from './CommentsSettings';
@@ -129,16 +129,19 @@ function useVisibleTab() {
 const TAB_SCOPE: Record<string, SettingsScope> = { preferences: 'device', comments: 'device' };
 const scopeOf = (id: string): SettingsScope => TAB_SCOPE[id] ?? 'space';
 
-/**
- * `?space=` 指的团队空间（在我的空间列表里才算）；没带 `?space=` 时不发请求。
- * `loaded` 是空间列表至少取到过一次，取失败时不据此判断「我已不在这个空间」。
- */
-export function useSettingsTeamSpace(spaceId: string | null): { space: TeamSpace | null; loaded: boolean } {
-  const query = useQuery({ ...spaceListOptions(), enabled: !!spaceId }, teamQueryClient);
-  return {
-    space: (spaceId && query.data?.find((s) => s.id === spaceId)) || null,
-    loaded: query.isSuccess,
-  };
+function missingTeamSpace(error: unknown): boolean {
+  return error instanceof TeamApiError && error.status === 404 && error.code === 'team_space_not_found';
+}
+
+/** 重新核对深链指向的空间。新建或刚加入的空间可能还没出现在缓存的空间列表里。 */
+export function useSettingsTeamSpace(spaceId: string | null): { space: SpaceDetail | null; missing: boolean } {
+  const query = useQuery({
+    ...spaceDetailOptions(spaceId ?? ''),
+    refetchOnMount: 'always',
+    retry: (count, error) => count < 1 && !missingTeamSpace(error),
+  }, teamQueryClient);
+  const missing = query.fetchStatus === 'idle' && missingTeamSpace(query.error);
+  return { space: missing ? null : query.data ?? null, missing };
 }
 
 export function TeamSettingsScope({ spaceId, children }: { spaceId: string; children: ReactNode }) {

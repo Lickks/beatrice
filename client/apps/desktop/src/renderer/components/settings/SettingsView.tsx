@@ -92,7 +92,7 @@ export function SettingsView() {
   const rawSection = searchParams.get('section');
   // 从 Team 进来时带 ?space=：导航下面接上这个团队空间的设置；?team= 是选中的团队空间分区
   const spaceParam = searchParams.get('space');
-  const { space: teamSpace, loaded: teamSpacesLoaded } = useSettingsTeamSpace(spaceParam);
+  const { space: teamSpace, missing: teamSpaceMissing } = useSettingsTeamSpace(spaceParam);
   const teamTab = teamSpace && searchParams.has('team') ? resolveTeamSettingsTab(searchParams.get('team')) : null;
   const [teamJump, setTeamJump] = useState<{ anchor: string; n: number } | null>(null);
   const canAccessBilling = canAccessBillingSettings({
@@ -139,12 +139,12 @@ export function SettingsView() {
 
   // 已不在这个团队空间（被移出 / 空间删了）：去掉团队空间那一块，留在应用设置
   useEffect(() => {
-    if (!spaceParam || !teamSpacesLoaded || teamSpace) return;
+    if (!spaceParam || !teamSpaceMissing) return;
     const next = new URLSearchParams(searchParams);
     next.delete('space');
     next.delete('team');
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, spaceParam, teamSpace, teamSpacesLoaded]);
+  }, [searchParams, setSearchParams, spaceParam, teamSpaceMissing]);
 
   // 「IM 机器人」官方/个人已纵向同页展示；?imGroup=cindy|personal 只负责把
   // 深链滚动到对应分区。旧「飞书机器人」深链继续定位到「个人」。
