@@ -4,6 +4,7 @@ import { Avatar } from '@/components/avatar/Avatar';
 import { cn } from '@/lib/utils';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { formatQuotaResetAt } from '@/components/status/usageCardModel';
+import type { UsageHistoryPayload } from '@/hooks/useUsageHistory';
 import { formatUsagePercent } from './formatUsagePercent';
 import { isUsageDayInRange, type UsageHistoryRange } from './usageHistoryStats';
 import {
@@ -34,9 +35,10 @@ function MemberQuota({ quota, reset }: { quota?: QuotaMember; reset: string | nu
 }
 
 export function NodeUsageTable({
-  history, quotas, today, range,
+  history, daily, quotas, today, range,
 }: {
   history: History | null;
+  daily: UsageHistoryPayload['days'];
   quotas: Quotas | null;
   today: string;
   range: UsageHistoryRange;
@@ -44,7 +46,7 @@ export function NodeUsageTable({
   const { t, i18n } = useTranslation();
   const quotasById = new Map(quotas?.members.map(quota => [quota.user_id, quota]));
   const rows = new Map<string, { name: string; userId: string | null; tokens: number }>();
-  for (const member of history?.current.members ?? []) {
+  for (const member of history?.members ?? []) {
     if (member.kind === 'ai') continue;
     const tokens = member.daily.reduce((sum, point) =>
       sum + (isUsageDayInRange(point.day, today, range) ? point.total_tokens ?? 0 : 0), 0);
@@ -54,8 +56,8 @@ export function NodeUsageTable({
     const historical = rows.get(quota.user_id);
     rows.set(quota.user_id, { userId: quota.user_id, name: quota.name, tokens: historical?.tokens ?? 0 });
   }
-  const total = (history?.current.daily ?? []).reduce((sum, point) =>
-    sum + (isUsageDayInRange(point.day, today, range) ? point.total_tokens ?? 0 : 0), 0);
+  const total = daily.reduce((sum, point) =>
+    sum + (isUsageDayInRange(point.day, today, range) ? point.tokens ?? 0 : 0), 0);
   const sorted = [...rows.entries()].sort(([, a], [, b]) =>
     b.tokens - a.tokens || a.name.localeCompare(b.name, i18n.language));
   const now = Date.now();

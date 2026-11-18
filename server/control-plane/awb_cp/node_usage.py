@@ -90,6 +90,35 @@ def read(
     days = (end - start).days + 1
     if days < 1 or days > 280:
         raise ValidationError("时间范围必须在 1–280 天内")
+    user_by_ref = {str(ref): u for u in users for ref in (u["id"], u["username"])}
+    if include_avatars:
+        data = call(nid, "node_usage_daily", {"start_date": start.isoformat(), "end_date": end.isoformat()})
+        members: dict[str, dict] = {}
+        member_ids = {u["id"] for u in current}
+        for row in data["per_operator"]:
+            ref = str(row["operator"])
+            found = user_by_ref.get(ref.removeprefix("op#"))
+            key = found["id"] if found else ref
+            if found:
+                member_ids.add(key)
+            member = members.setdefault(key, {
+                "account_key": key, "user_id": key if found else None,
+                "name": (found.get("display_name") or found["username"]) if found else "历史账号",
+                "kind": found.get("kind", "human") if found else "historical",
+                "daily": {},
+            })
+            for point in row["daily"]:
+                day = point["day"]
+                member["daily"][day] = member["daily"].get(day, 0) + point["total_tokens"]
+        for member in members.values():
+            member["daily"] = [{"day": day, "total_tokens": tokens}
+                               for day, tokens in sorted(member["daily"].items())]
+        avatars = service.store.get_user_avatars(member_ids)
+        require_leader(service, user)
+        return {"node": node, "updated_at": updated, "start_date": start.isoformat(), "end_date": end.isoformat(),
+                "member_count": len(current), "members": list(members.values()),
+                "daily_by_engine_model": data["daily_by_engine_model"], "avatars": avatars}
+
     old_end = start - timedelta(days=1)
     old_start = start - timedelta(days=days)
     def report(a: date, b: date, *, model_days: bool) -> dict:
@@ -98,14 +127,11 @@ def read(
         })
 
     data = report(start, end, model_days=True)
-    prev = None
-    # 桌面按一份连续历史做日期筛选，不需要再查一个完整的对照窗口。
-    if not include_avatars:
-        try:
-            prev = report(old_start, old_end, model_days=False)
-        except Exception:
-            pass
-    user_by_ref = {str(ref): u for u in users for ref in (u["id"], u["username"])}
+    try:
+        prev = report(old_start, old_end, model_days=False)
+    except Exception:
+        prev = None
+
     def sanitize(raw: dict | None) -> dict | None:
         if raw is None:
             return None
@@ -143,13 +169,7 @@ def read(
                 "members": sorted(merged.values(), key=lambda row: row.get("total_tokens") or 0, reverse=True)}
     current_report = sanitize(data)
     previous_report = sanitize(prev)
-    avatars = {}
-    if include_avatars:
-        member_ids = {u["id"] for u in current}
-        member_ids.update(row["user_id"] for row in current_report["members"] if row["user_id"])
-        avatars = service.store.get_user_avatars(member_ids)
     require_leader(service, user)
     return {"node": node, "updated_at": updated, "start_date": start.isoformat(), "end_date": end.isoformat(),
             "granularity": data["granularity"], "member_count": len(current), "current": current_report,
-            "daily_by_engine_model": data["daily_by_engine_model"], "previous": previous_report,
-            **({"avatars": avatars} if include_avatars else {})}
+            "daily_by_engine_model": data["daily_by_engine_model"], "previous": previous_report}

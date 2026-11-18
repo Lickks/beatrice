@@ -15,34 +15,20 @@ export type QuotaMember = {
   token_quota_resets_at: number | null;
 };
 export type Quotas = { node: NodeRef; updated_at: string; members: QuotaMember[] };
-export type Totals = {
-  total_tokens?: number;
-  total_cost_usd?: number;
-  turns?: number;
-  input_tokens?: number;
-  output_tokens?: number;
-  cache_read_tokens?: number;
-  cache_creation_tokens?: number;
-};
-export type Point = Totals & { day: string };
-export type Member = Totals & {
+export type Member = {
   account_key: string;
   user_id: string | null;
   name: string;
   kind: string;
-  current: boolean;
-  daily: Point[];
+  daily: { day: string; total_tokens: number }[];
 };
-export type Model = Totals & { engine: string; model: string };
-export type Report = { totals: Totals; daily: Point[]; members: Member[]; models: Model[] };
 export type History = {
   node: NodeRef;
   updated_at: string;
   start_date: string;
   end_date: string;
-  granularity: 'day' | 'hour';
   member_count: number;
-  current: Report;
+  members: Member[];
   daily_by_engine_model: unknown[];
   avatars: Record<string, string>;
 };

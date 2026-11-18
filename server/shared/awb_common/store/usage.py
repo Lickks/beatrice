@@ -1207,6 +1207,48 @@ class UsageMixin:
         )
         return payload
 
+    def node_usage_daily(self, start: date, end: date) -> dict[str, Any]:
+        since = start.isoformat()
+        until = (end + timedelta(days=1)).isoformat()
+        frontier = (datetime.now(_TZ).date() - timedelta(days=USAGE_RETENTION_DAYS)).isoformat()
+        params = {"since": since, "until": until, "hw": usage_high_water_day(self) or _HW_NONE}
+        token_fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+        sums = ", ".join(f"COALESCE(SUM({field}),0) AS {field}" for field in token_fields)
+        with self._session() as s:
+            rows = _rows(s,
+                "SELECT SUBSTR(created_at, 1, 10) AS day, operator_id, engine, " + _MODEL + " AS model, "
+                + sums + " FROM turns WHERE created_at >= :since AND created_at < :until "
+                "AND SUBSTR(created_at, 1, 10) >= :hw GROUP BY 1, 2, 3, 4", params)
+            if since < frontier:
+                rows.extend(_rows(s,
+                    "SELECT day, operator_id, engine, model, " + sums + " FROM usage_daily "
+                    "WHERE day >= :since AND day < :until GROUP BY 1, 2, 3, 4",
+                    {"since": since, "until": min(frontier, until)}))
+            names = _operator_names(s)
+
+        by_model: dict[tuple[str, str, str], dict[str, int]] = {}
+        by_operator: dict[str, dict[str, int]] = {}
+        for row in rows:
+            day, engine, model = row["day"], row["engine"], row["model"]
+            bucket = by_model.setdefault((day, engine, model), dict.fromkeys(token_fields, 0))
+            for field in token_fields:
+                bucket[field] += _as_int(row[field])
+            operator = _operator_display(names.get(row["operator_id"]), row["operator_id"])
+            daily = by_operator.setdefault(operator, {})
+            daily[day] = daily.get(day, 0) + _token_total(row)
+
+        return {
+            "daily_by_engine_model": [
+                {"day": day, "engine": engine, "model": model, **_bucket_tokens(by_model[day, engine, model])}
+                for day, engine, model in sorted(by_model)
+            ],
+            "per_operator": [
+                {"operator": operator, "daily": [{"day": day, "total_tokens": tokens}
+                                               for day, tokens in sorted(daily.items())]}
+                for operator, daily in by_operator.items()
+            ],
+        }
+
     def usage_overview(
         self,
         *,

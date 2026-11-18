@@ -89,7 +89,7 @@ export function NodeUsageSection({
             />
           )}
           {(report || quotas) && (
-            <NodeUsageTable history={report} quotas={quotas} today={report?.end_date ?? today} range={range} />
+            <NodeUsageTable history={report} daily={history?.days ?? []} quotas={quotas} today={report?.end_date ?? today} range={range} />
           )}
         </UsageHistoryCard>
       ) : null}

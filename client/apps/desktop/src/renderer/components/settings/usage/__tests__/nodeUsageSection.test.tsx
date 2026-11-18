@@ -56,31 +56,21 @@ const report = {
   updated_at: quotas.updated_at,
   start_date: '2026-10-19',
   end_date: '2026-11-17',
-  granularity: 'day',
   member_count: 2,
-  current: {
-    totals: { total_tokens: 110, turns: 5 },
-    daily: [{ day: '2026-11-17', total_tokens: 100, turns: 5 }, { day: '2026-11-01', total_tokens: 10 }],
-    models: [],
-    members: [
-      {
-        user_id: 'a',
-        account_key: 'a',
-        name: 'Alice',
-        kind: 'human',
-        current: true,
-        total_tokens: 110,
-        turns: 5,
-        daily: [{ day: '2026-11-17', total_tokens: 100 }, { day: '2026-11-01', total_tokens: 10 }],
-      },
-    ],
-  },
+  members: [
+    {
+      user_id: 'a',
+      account_key: 'a',
+      name: 'Alice',
+      kind: 'human',
+      daily: [{ day: '2026-11-17', total_tokens: 100 }, { day: '2026-11-01', total_tokens: 10 }],
+    },
+  ],
   daily_by_engine_model: [
     { day: '2026-11-17', engine: 'codex', model: 'gpt-x', input_tokens: 100 },
     { day: '2026-11-01', engine: 'claude', model: 'sonnet', input_tokens: 10 },
   ],
   avatars: { a: 'data:image/png;base64,YXZhdGFy' },
-  previous: null,
 };
 beforeEach(() => {
   state.rpc.mockImplementation(async (p) => (p.view === 'quota' ? quotas : report));
@@ -137,14 +127,14 @@ it('does not assign a digital employee an independent member budget', async () =
   state.rpc.mockImplementation(async (p) =>
     p.view === 'quota'
       ? quotas
-      : { ...report, current: { ...report.current, members: [employee] } },
+      : { ...report, members: [employee] },
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
   await screen.findByText('15%');
-  expect(screen.queryByRole('button', { name: 'Digital colleague' })).toBeNull();
+  expect(screen.queryByText('Digital colleague')).toBeNull();
 });
 
-it('ignores earlier report data and shows all members in the same table', async () => {
+it('shows all members in the same table', async () => {
   const extra = Array.from({ length: 9 }, (_, i) => ({
     ...quotas.members[0],
     user_id: 'x' + i,
@@ -154,27 +144,11 @@ it('ignores earlier report data and shows all members in the same table', async 
   state.rpc.mockImplementation(async (p) =>
     p.view === 'quota'
       ? { ...quotas, members: [...quotas.members, ...extra] }
-      : {
-          ...report,
-          previous: {
-            ...report.current,
-            totals: { total_tokens: 50 },
-            members: [
-              {
-                ...report.current.members[0],
-                account_key: 'old',
-                user_id: 'old',
-                name: 'Former member',
-              },
-            ],
-            daily: [{ day: '2026-10-18', total_tokens: 50 }],
-          },
-        },
+      : report,
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
   await screen.findByText('nodeUsage.byMember');
   expect(screen.queryByRole('columnheader', { name: /changeVsDates/ })).toBeNull();
-  expect(screen.queryByText('Former member')).toBeNull();
   expect(screen.getAllByRole('table')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'nodeUsage.nextPage' })).toBeNull();
   expect(screen.getByText('Extra 8')).toBeTruthy();

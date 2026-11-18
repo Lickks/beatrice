@@ -127,7 +127,15 @@ def test_http_node_and_epoch(personal_app, monkeypatch, object_store, view):
     def request(req, *, timeout):
         assert "current" in req.full_url
         method = json.loads(req.data)["method"]
-        data = quota(user["id"]) if method == "user_quota_list" else history(user["id"])
+        assert method == ("user_quota_list" if view == "quota" else "node_usage_daily")
+        uid = user["id"]
+        data = quota(uid) if view == "quota" else {
+            "daily_by_engine_model": history(uid)["daily_by_engine_model"],
+            "per_operator": [
+                {"operator": uid, "daily": [{"day": "2026-11-17", "total_tokens": 25}]},
+                {"operator": f"op#{uid}", "daily": [{"day": "2026-11-17", "total_tokens": 15}]},
+            ],
+        }
         return io.BytesIO(json.dumps({"result": data}).encode())
     monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", request)
     params = {"view": view, **({"start_date": "2026-11-01", "end_date": "2026-11-17"} if view == "history" else {})}
@@ -135,7 +143,11 @@ def test_http_node_and_epoch(personal_app, monkeypatch, object_store, view):
     response = client.post("/me/node-usage", headers=headers, json=params)
     assert response.status_code == 200
     if view == "history":
-        assert response.json()["result"]["avatars"] == {user["id"]: DATA_URL}
+        result = response.json()["result"]
+        assert result["avatars"] == {user["id"]: DATA_URL}
+        assert result["members"][0]["daily"] == [{"day": "2026-11-17", "total_tokens": 40}]
+        assert len(result["members"]) == 1
+        assert "current" not in result and "previous" not in result
     svc.store.bump_user_session_epoch(user["id"])
     assert client.post("/me/node-usage", headers=headers, json=params).status_code == 401
 

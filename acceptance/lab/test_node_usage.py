@@ -31,7 +31,8 @@ def test_node_leader_report(cp: Cp, tmp_account):
         report = request(login, {"view": "history", "start_date": day, "end_date": day})
         assert report.ok, report.body
         assert report.result["node"]["id"] == home
-        assert report.result["granularity"] == "hour"
+        assert isinstance(report.result["members"], list)
+        assert "current" not in report.result
         assert "tasks" not in report.result
         assert isinstance(report.result["daily_by_engine_model"], list)
         assert report.result["avatars"][member.user_id] == avatar

@@ -416,6 +416,7 @@ class NodeOperations:
             "engine_update_apply": self.engine_update_apply,
             "engine_update_rollback": self.engine_update_rollback,
             "usage_overview": self.usage_overview,
+            "node_usage_daily": self.node_usage_daily,
             "compliance_overview": self.compliance_overview,
             "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(
                 engine=str(p.get("engine") or "claude")
@@ -970,6 +971,15 @@ class NodeOperations:
             platset.apply_to_environ()
             platset.apply_live(settings=self.settings, admin=self.admin)
         return self.admin.platform_settings_get()
+
+    def node_usage_daily(self, params: dict[str, Any]) -> dict[str, Any]:
+        if set(params) != {"start_date", "end_date"}:
+            raise NodeOpsError("start_date and end_date required", "bad_params")
+        try:
+            start, end = parse_usage_task_range(params["start_date"], params["end_date"])
+        except ValueError as error:
+            raise NodeOpsError(str(error), "bad_params") from error
+        return self.store.node_usage_daily(start, end)
 
     def usage_overview(self, params: dict[str, Any]) -> dict[str, Any]:
         allowed = {"days", "start_date", "end_date", "model_days"}
