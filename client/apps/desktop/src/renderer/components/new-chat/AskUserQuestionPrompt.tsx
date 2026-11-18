@@ -22,12 +22,13 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
-import { visibleAskOptions } from '@cindy/maker-shared';
+import { answerKey, askAnswerError, askQuestionOptions } from '@cindy/maker-shared/interaction';
 
 import { InteractionPromptCardShell } from '@/components/interaction-portal';
 import { ChatSessionFileProvider, useChatSessionFile, useChatSessionFileValue } from '@/components/chat/ChatSessionFileContext';
 import { QuestionReferenceText } from '@/components/chat/MarkdownRenderer';
 import { Tip } from '@/components/ui/tooltip';
+import { ListComposerTextarea } from './ListComposerTextarea';
 import { useAutoResize } from '@/hooks/useAutoResize';
 import { shouldCardShortcutYield } from '@/lib/editableKeyboardTarget';
 import { cn } from '@/lib/utils';
@@ -57,7 +58,7 @@ function AutoGrowingAnswerTextarea({
   useAutoResize(textareaRef, value, ASK_USER_ANSWER_MAX_HEIGHT_PX);
 
   return (
-    <textarea
+    <ListComposerTextarea
       {...props}
       ref={textareaRef}
       rows={1}
@@ -194,11 +195,11 @@ function AskUserQuestionForm({
   const currentQ = questions[currentIndex];
   const isMultiSelect = currentQ?.multiSelect === true;
   const isLastQuestion = currentIndex === totalQuestions - 1;
-  const options = visibleAskOptions(currentQ?.options);
+  const options = askQuestionOptions(currentQ);
   const pageIndicator = totalQuestions > 1 ? `${currentIndex + 1}/${totalQuestions}` : undefined;
 
   // Check if this question was already answered (revisiting via Back)
-  const existingAnswer = currentQ ? answers[currentQ.question] : undefined;
+  const existingAnswer = currentQ ? answers[answerKey(currentQ)] ?? answers[currentQ.question] : undefined;
 
   // ── Helper: compute selectedLabels for a given question index ──
   // Used both by useEffect (current question) and by advance/handleBack
@@ -208,9 +209,9 @@ function AskUserQuestionForm({
       const q = questions[idx];
       if (!q) return { labels: new Set<string>(), custom: '', showCustom: false };
 
-      const ans = answersSnapshot[q.question];
+      const ans = answersSnapshot[answerKey(q)] ?? answersSnapshot[q.question];
       const isMulti = q.multiSelect === true;
-      const opts = visibleAskOptions(q.options);
+      const opts = askQuestionOptions(q);
 
       if (isMulti && ans) {
         try {
@@ -287,7 +288,7 @@ function AskUserQuestionForm({
             </span>
           </div>
         )}
-        <div className={skipClass}>{t('chat.askUserQuestion.skip')}</div>
+        <div className={skipClass}>{t(currentQ?.answerConstraints?.required ? 'chat.askUserQuestion.cancel' : 'chat.askUserQuestion.skip')}</div>
         {showNext && (
           <div className={nextClass}>
             {isLastQuestion ? t(pending.resumeOnSubmit ? 'chat.askUserQuestion.sendAndContinue' : 'chat.askUserQuestion.submit') : t('chat.askUserQuestion.next')}
@@ -295,12 +296,16 @@ function AskUserQuestionForm({
         )}
       </>
     );
-  }, [currentIndex, isMultiSelect, isLastQuestion, existingAnswer, selectedLabels, customInput, pending.resumeOnSubmit, t]);
+  }, [currentIndex, isMultiSelect, isLastQuestion, existingAnswer, selectedLabels, customInput, pending.resumeOnSubmit, currentQ, t]);
 
   // ── Advance to next question or submit all ──
   const advance = useCallback(
     (answer: string) => {
-      const updated = { ...answers, [currentQ.question]: answer };
+      const key = answerKey(currentQ);
+      const isOptionalSkip = answer === '' && currentQ.answerConstraints?.required === false;
+      if (!isOptionalSkip && askAnswerError(currentQ, answer)) return;
+      const updated = { ...answers, [key]: answer };
+      if (isOptionalSkip) delete updated[key];
       setAnswers(updated);
 
       if (currentIndex === totalQuestions - 1) {
@@ -391,14 +396,16 @@ function AskUserQuestionForm({
 
   // ── Skip ──
   const handleSkip = useCallback(() => {
-    advance('');
-  }, [advance]);
+    if (currentQ?.answerConstraints?.required) onAnswer(requestId, {});
+    else advance('');
+  }, [advance, currentQ, onAnswer, requestId]);
 
   // ── Custom input toggle ──
   const handleCustomOptionClick = useCallback(() => {
+    if (currentQ?.answerConstraints?.choices) return;
     setShowCustomInput(true);
     setTimeout(() => inputRef.current?.focus(), 0);
-  }, []);
+  }, [currentQ]);
 
   // ── Custom input submit (single-select mode) ──
   const handleCustomSubmit = useCallback(() => {
@@ -417,10 +424,10 @@ function AskUserQuestionForm({
   // Multi-select keeps the documented JSON-array encoding (`["text"]`), otherwise
   // the answer cannot be parsed back when the user returns to edit this question.
   const submitDirectAnswer = useCallback(() => {
-    const trimmed = customInput.trim();
-    if (!trimmed) return;
-    advance(isMultiSelect ? JSON.stringify([trimmed]) : trimmed);
-  }, [customInput, isMultiSelect, advance]);
+    const value = currentQ?.answerConstraints ? customInput : customInput.trim();
+    if (currentQ ? (currentQ.answerConstraints ? askAnswerError(currentQ, value) : !value) : true) return;
+    advance(isMultiSelect ? JSON.stringify([value]) : value);
+  }, [customInput, currentQ, isMultiSelect, advance]);
 
   // ── Keyboard shortcuts ──
   useEffect(() => {
@@ -545,7 +552,7 @@ function AskUserQuestionForm({
               'border border-[var(--confirm-btn-secondary-border)] bg-transparent text-[var(--confirm-btn-secondary-text)] transition-colors hover:bg-[var(--confirm-btn-secondary-hover)]',
             )}
           >
-            {t('chat.askUserQuestion.skip')}
+            {t(currentQ?.answerConstraints?.required ? 'chat.askUserQuestion.cancel' : 'chat.askUserQuestion.skip')}
           </button>
 
           {(isMultiSelect ||
@@ -589,7 +596,7 @@ function AskUserQuestionForm({
   // long option list can never push the user's only free-text escape out of
   // view (DESIGN.md §4: permanent entries pin below the scroll region).
   const customAnswerEntry =
-    options.length > 0 ? (
+    options.length > 0 && !currentQ?.answerConstraints?.choices ? (
       <div className="overflow-hidden rounded-[12px] border border-[var(--ask-option-border)] bg-[var(--ask-option-list-bg)]">
         {showCustomInput ? (
           <div className="flex items-start gap-2 px-[16px] py-[14px]">
@@ -838,7 +845,7 @@ function AskUserQuestionForm({
               <button
                 type="button"
                 onClick={submitDirectAnswer}
-                disabled={!customInput.trim()}
+                disabled={currentQ?.answerConstraints ? !!askAnswerError(currentQ, customInput) : !customInput.trim()}
                 data-testid={isLastQuestion ? undefined : 'ask-user-custom-next'}
                 aria-label={isLastQuestion ? undefined : t('chat.askUserQuestion.next')}
                 className={cn(

@@ -6507,6 +6507,7 @@
     "prevMessageJump": "前の質問へ移動：{{preview}}",
     "sessionLoading": "セッションを読み込み中",
     "askUserQuestion": {
+      "cancel": "キャンセル",
       "skippedAnswer": "スキップ済み",
       "pendingTitle": "回答待ち",
       "restoreAriaLabel": "質問カードを展開",

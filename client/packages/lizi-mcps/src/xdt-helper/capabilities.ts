@@ -228,6 +228,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'async-user-questions',
+    title: '异步提问',
+    oneLiner: '异步提问可跨轮保留，主代理可查看或撤回当前任务的待答问题。',
+    detail: 'Claude Code 用 ask_user_question_async 提问，Codex 用原生异步提问。两个引擎的主代理都可以用 manage_user_questions 查询待答问题，或给出原因撤回已经失效的问题。',
+  },
+  {
     key: 'desktop-passthrough',
     title: '桌面能力透传(浏览器 / 桌面控制 / 本机命令)',
     oneLiner: 'beatrice_browser / beatrice_computer / beatrice_host 的调用落回用户本机执行, 与 beatrice_ssh 的方向相反。',

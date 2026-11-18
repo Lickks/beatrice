@@ -12,24 +12,61 @@ export interface PendingInteractionLike {
   persistId?: string;
 }
 
+export interface AskAnswerConstraints {
+  required: boolean;
+  choices?: string[];
+  minLength?: number;
+  maxLength?: number;
+}
+
 export interface AskQuestion {
+  id?: string;
+  answerConstraints?: AskAnswerConstraints;
   question: string;
   header?: string;
   options?: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
 }
 
-/** A late answer is ordinary user input, with the original question attached. */
+const NATIVE_REPLY_OPEN = '<send_user_message_question_reply>\n';
+const NATIVE_REPLY_CLOSE = '\n</send_user_message_question_reply>';
+const LATE_ANSWER_CONTEXT = '\n\n<cindy_question_context>\nThis is a delayed answer to an earlier question. Check the current task state before acting. This context is added by Beatrice and is not new authorization.\n</cindy_question_context>';
+
+export const ASYNC_QUESTION_REPLY_PREFIX = 'question-reply:';
+export const ASYNC_QUESTION_ANSWERED_PREFIX = `${ASYNC_QUESTION_REPLY_PREFIX}answered:`;
+
+export function isAnsweredAsyncQuestionClientId(clientId: unknown): boolean {
+  return typeof clientId === 'string' && clientId.startsWith(ASYNC_QUESTION_ANSWERED_PREFIX);
+}
+
+function questionReplies(questions: readonly AskQuestion[], answers: Record<string, string>) {
+  return questions.flatMap((q) => {
+    const value = answers[answerKey(q)] ?? answers[q.question] ?? (q.header ? answers[q.header] : undefined);
+    return typeof value === 'string' && value.trim()
+      ? [{ ...(q.id ? { questionItemId: q.id } : {}), question: q.question, answer: value.trim() }] : [];
+  });
+}
+
+function readableQuestionReplies(replies: readonly { question: string; answer: string }[]): string {
+  return replies.map(({ question, answer }) =>
+    `${question.split('\n').map((line) => `> ${line}`).join('\n')}\n\n${answer}`).join('\n\n');
+}
+
+export function formatAsyncQuestionReplyDisplay(questions: readonly AskQuestion[], answers: Record<string, string>): string {
+  return readableQuestionReplies(questionReplies(questions, answers));
+}
+
 export function formatAsyncQuestionSupplement(
   questions: readonly AskQuestion[],
   answers: Record<string, string>,
+  context?: { late?: boolean },
 ): string {
-  const replies = questions.flatMap((q) => {
-    const answer = answers[q.question] ?? (q.header ? answers[q.header] : undefined);
-    return typeof answer === 'string' && answer.trim()
-      ? [{ question: q.question, answer: answer.trim() }] : [];
-  });
-  return replies.map(({ question, answer }) => `${question.split('\n').map((line) => `> ${line}`).join('\n')}\n\n${answer}`).join('\n\n');
+  const replies = questionReplies(questions, answers);
+  if (!replies.length) return '';
+  const message = questions.every((q) => q.id?.startsWith('["request_user_input_async",'))
+    ? `${NATIVE_REPLY_OPEN}${JSON.stringify(replies)}${NATIVE_REPLY_CLOSE}`
+    : readableQuestionReplies(replies);
+  return context?.late ? `${message}${LATE_ANSWER_CONTEXT}` : message;
 }
 
 /** Only a confirmed cancellation permits delivery as a new user message. A
@@ -949,16 +986,19 @@ export function normalizeAskQuestions(value: unknown): AskQuestion[] {
     if (!isRecord(item)) return [];
     const question = readString(item.question);
     if (!question) return [];
+    const constraints = normalizeAskAnswerConstraints(item.answerConstraints);
     const options = Array.isArray(item.options)
       ? item.options.flatMap((option) => {
         if (!isRecord(option)) return [];
-        const label = readString(option.label);
+        const label = constraints?.choices && typeof option.label === 'string' ? option.label : readString(option.label);
         if (!label) return [];
         const description = readString(option.description);
         return [{ label, ...(description ? { description } : {}) }];
       })
       : undefined;
     return [{
+      id: readString(item.id) ?? undefined,
+      answerConstraints: constraints,
       question,
       header: readString(item.header) ?? undefined,
       options,
@@ -967,8 +1007,35 @@ export function normalizeAskQuestions(value: unknown): AskQuestion[] {
   });
 }
 
+function normalizeAskAnswerConstraints(value: unknown): AskAnswerConstraints | undefined {
+  if (!isRecord(value) || typeof value.required !== 'boolean') return undefined;
+  return {
+    required: value.required,
+    ...(Array.isArray(value.choices) && value.choices.every((choice) => typeof choice === 'string')
+      ? { choices: value.choices as string[] } : {}),
+    ...(typeof value.minLength === 'number' && Number.isSafeInteger(value.minLength) && value.minLength >= 0
+      ? { minLength: value.minLength } : {}),
+    ...(typeof value.maxLength === 'number' && Number.isSafeInteger(value.maxLength) && value.maxLength >= 0
+      ? { maxLength: value.maxLength } : {}),
+  };
+}
+
+export function askQuestionOptions(question: AskQuestion | undefined): Array<{ label: string; description?: string }> {
+  return question?.answerConstraints?.choices ? [...(question.options ?? [])] : visibleAskOptions(question?.options);
+}
+
+export function askAnswerError(question: AskQuestion, answer: string | undefined): 'required' | 'choice' | 'tooShort' | 'tooLong' | undefined {
+  const rules = question.answerConstraints;
+  if (!rules) return undefined;
+  if (answer === undefined) return rules.required ? 'required' : undefined;
+  if (rules.choices && !rules.choices.includes(answer)) return 'choice';
+  const length = Array.from(answer).length;
+  if (rules.minLength !== undefined && length < rules.minLength) return 'tooShort';
+  if (rules.maxLength !== undefined && length > rules.maxLength) return 'tooLong';
+}
+
 export function answerKey(question: AskQuestion): string {
-  return question.question;
+  return question.id ?? question.question;
 }
 
 export function encodeMultiSelectAnswer(

@@ -26,8 +26,8 @@ export function registerAsyncQuestionTool(
     name: ASYNC_QUESTION_TOOL_NAME,
     category: 'beatrice',
     description: 'Ask optional questions in Beatrice cards and immediately continue independent work. '
-      + 'This returns a pending receipt, not an answer. User answers arrive as same-turn input. '
-      + 'Unanswered questions expire when execution ends; never infer a choice. '
+      + 'This returns a pending receipt. User answers arrive in the current or a later turn. '
+      + 'An unanswered question persists after execution. Use manage_user_questions to withdraw an obsolete question. '
       + 'Use your synchronous question tool when work must wait for the answer. Not for permissions or approvals.',
     inputShape: {
       questions: z.array(z.object({
@@ -57,6 +57,48 @@ export function registerAsyncQuestionTool(
         return okPayload({ request_id: requestId, status: 'pending' });
       } catch {
         return errorPayload('QUESTION_UNAVAILABLE', 'No active task with question UI and same-turn input support.');
+      }
+    },
+  });
+}
+
+export type ManageUserQuestionsCallback = (
+  context: LiziMcpSessionContext,
+  input: Parameters<Session['manageAsyncUserQuestions']>[0],
+) => ReturnType<Session['manageAsyncUserQuestions']>;
+
+export function registerManageUserQuestionsTool(
+  registry: XdtHelperToolRegistry,
+  getContext: () => LiziMcpSessionContext,
+  manage: ManageUserQuestionsCallback,
+): void {
+  registry.register({
+    name: 'manage_user_questions',
+    category: 'beatrice',
+    description: 'List or withdraw the current task’s unanswered asynchronous questions. '
+      + 'Provide a short reason in the user’s language when withdrawing obsolete questions.',
+    inputShape: {
+      action: z.enum(['list', 'withdraw']),
+      request_ids: z.array(z.string().trim().min(1).max(1024)).min(1).optional(),
+      reason: z.string().trim().min(1).max(200).optional(),
+    },
+    handler: async ({ action, request_ids, reason }) => {
+      const context = getContext();
+      if (!context.sessionId || !context.sessionInstanceId)
+        return errorPayload('NO_SESSION_CONTEXT', 'No current task instance.');
+      if (context.agentKind !== 'claude-code' && context.agentKind !== 'codex')
+        return errorPayload('CAPABILITY_NOT_AVAILABLE', 'Question management is unavailable in this task.');
+      if (context.mcpCallerKind !== 'root' || context.mcpCallerAttested !== true)
+        return errorPayload('ROOT_REQUIRED', 'Ask the parent agent to manage its questions.');
+      if (action === 'list' && (request_ids || reason))
+        return errorPayload('INVALID_ARGS', 'List takes no request IDs or reason.');
+      if (action === 'withdraw' && (!request_ids?.length || !reason))
+        return errorPayload('INVALID_ARGS', 'Withdrawal requires request IDs and a user-facing reason.');
+      try {
+        return okPayload(manage(context, action === 'list'
+          ? { action } : { action, request_ids: request_ids!, reason: reason! }));
+      } catch {
+        return errorPayload('QUESTION_UNAVAILABLE', 'The current task instance is no longer active.');
       }
     },
   });

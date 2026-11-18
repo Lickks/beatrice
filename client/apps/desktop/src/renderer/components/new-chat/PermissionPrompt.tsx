@@ -108,6 +108,8 @@ export function PermissionPrompt({ permission, onRespond }: PermissionPromptProp
     ? t('agentIsland.native.permissionPromptTitleWithTool', { toolName: displayName })
     : title || t('agentIsland.native.permissionPromptTitleWithTool', { toolName });
   const codeContent = formatToolInput(toolName, input);
+  const challengeUrl = toolName === 'mcp_url' && typeof input.url === 'string' && /^https?:\/\//i.test(input.url)
+    ? input.url : null;
   const sessionSuggestions = useMemo(() => filterSessionScopedSuggestions(suggestions), [suggestions]);
   const canAlwaysAllowForSession = sessionSuggestions.length > 0;
   // 这个按钮加的是 agent 给的一条具体规则(Bash 多为 `curl:*` 这类前缀模式),
@@ -204,7 +206,18 @@ export function PermissionPrompt({ permission, onRespond }: PermissionPromptProp
           'font-mono text-[length:calc(var(--app-code-font-size)_-_1px)] leading-relaxed text-[var(--chat-input-text)]',
         )}
       >
-        <pre className="whitespace-pre-wrap break-all">{codeContent}</pre>
+        {challengeUrl ? (
+          <a
+            className="break-all underline"
+            href={challengeUrl}
+            onClick={(event) => {
+              event.preventDefault();
+              void window.electronAPI.openExternal(challengeUrl);
+            }}
+          >
+            {challengeUrl}
+          </a>
+        ) : <pre className="whitespace-pre-wrap break-all">{codeContent}</pre>}
       </div>
 
       {/* Action buttons — inline text + kbd badges, right-aligned.

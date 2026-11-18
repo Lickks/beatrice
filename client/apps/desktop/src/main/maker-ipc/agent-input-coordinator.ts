@@ -621,6 +621,7 @@ interface SessionInputState {
    * 放行;而用户显式 Stop 出来的暂停必须保持,不许新输入静默释放旧队列。
    */
   queuePausedByRestore: boolean;
+  uncertainDeliveryClientId: string | null;
   queueExpanded: boolean;
   queueInteractionLocks: string[];
   /** Interaction locks that must survive a later user Stop. */
@@ -720,6 +721,7 @@ function createInitialInputState(
     directSteeringItems: [],
     queuePaused: false,
     queuePausedByRestore: false,
+    uncertainDeliveryClientId: null,
     queueExpanded: false,
     queueInteractionLocks: [],
     interactionLocksPreservedOnStop: [],
@@ -2313,6 +2315,7 @@ export class AgentInputCoordinator {
           latest.queuePaused = true;
           // 不确定投递的保护性暂停必须由用户显式处置,不许新输入静默放行。
           latest.queuePausedByRestore = false;
+          latest.uncertainDeliveryClientId = item.clientId;
         }
       } else if (
         isSteerDeliveryUncertainError(err) &&
@@ -2330,6 +2333,7 @@ export class AgentInputCoordinator {
         latest.queuePaused = true;
         // 同上:不确定投递的保护性暂停,不许新输入静默放行。
         latest.queuePausedByRestore = false;
+        latest.uncertainDeliveryClientId = item.clientId;
         log.warn('steer delivery uncertain after stop/close; materialized into paused queue', {
           sessionId,
           clientId: item.clientId,
@@ -2616,6 +2620,12 @@ export class AgentInputCoordinator {
     return this.getProjection(sessionId);
   }
 
+  isPausedForUncertainDelivery(sessionId: string): boolean {
+    const state = this.getState(sessionId);
+    return state.queuePaused && state.uncertainDeliveryClientId !== null &&
+      state.pendingQueue.some((item) => item.clientId === state.uncertainDeliveryClientId);
+  }
+
   resume(sessionId: string): AgentInputProjection {
     const state = this.getState(sessionId);
     const recovery = state.recovery;
@@ -2626,6 +2636,7 @@ export class AgentInputCoordinator {
         ? recovery.clientId
         : null;
     state.queuePaused = false;
+    state.uncertainDeliveryClientId = null;
     state.queuePausedByRestore = false;
     if (pausedQueueHeadRecoveryClientId !== null) {
       state.error = null;

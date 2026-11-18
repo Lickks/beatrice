@@ -12931,6 +12931,47 @@ describe('CodexAgent MCP thread context hooks', () => {
     }
   });
 
+  it('delivers MCP form answers by exact field IDs without applying tool approval policy', async () => {
+    const policy = vi.fn(() => 'auto-approve' as const);
+    const agent = new CodexAgent(createDeps({}, { getMcpToolApprovalPolicy: policy }));
+    const host = installFakeHost(agent, (method) =>
+      method === Method.TurnStart ? { turn: { id: 'form-turn' } } : undefined);
+    const handle = await agent.startSession({
+      sessionId: 'session-mcp-form', model: 'gpt-5.4', workingDir: '/repo',
+    });
+    const resolver = vi.fn(async () => ({
+      kind: 'ask_user_question' as const, answers: { scope: 'Other', available: 'false' },
+    }));
+    handle.setInteractionResolver(resolver);
+    await handle.send({ type: 'user', content: 'Fill the requested business form.' });
+    const handler = host.getThreadHandlers()!.mcpServerElicitation!;
+    const request = {
+      threadId: 'start-thread-id', turnId: 'form-turn', serverName: 'test-mcp',
+      mode: 'form' as const, _meta: null, message: 'Pick a scope',
+      requestedSchema: {
+        type: 'object', required: ['scope'], properties: {
+          scope: { type: 'string', enum: ['Personal', 'Other'] },
+          available: { type: 'boolean' },
+        },
+      },
+    };
+    await expect(handler(request, { requestId: 'form' }))
+      .resolves.toEqual({ action: 'accept', content: { scope: 'Other', available: false }, _meta: null });
+    expect(resolver).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'ask_user_question',
+      questions: expect.arrayContaining([expect.objectContaining({
+        id: 'scope', answerConstraints: { required: true, choices: ['Personal', 'Other'] },
+      })]),
+    }));
+    expect(policy).not.toHaveBeenCalled();
+    await expect(handler({
+      ...request,
+      requestedSchema: { type: 'object', properties: { password: { type: 'string', format: 'password' } } },
+    }, { requestId: 'secret' })).resolves.toEqual({ action: 'cancel', content: null, _meta: null });
+    expect(resolver).toHaveBeenCalledOnce();
+    await handle.close();
+  });
+
   it('passes MCP tool params to host policy and auto-approves safe inner calls', async () => {
     const policy = vi.fn(() => 'auto-approve' as const);
     const agent = new CodexAgent(createDeps({}, {

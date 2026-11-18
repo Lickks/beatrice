@@ -6509,6 +6509,7 @@
     "prevMessageJump": "跳到上一条提问：{{preview}}",
     "sessionLoading": "正在加载任务",
     "askUserQuestion": {
+      "cancel": "取消",
       "skippedAnswer": "已跳过",
       "pendingTitle": "等待回答",
       "restoreAriaLabel": "展开问题卡片",
