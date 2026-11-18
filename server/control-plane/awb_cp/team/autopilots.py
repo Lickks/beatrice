@@ -197,25 +197,105 @@ def _split_event(event: str) -> tuple[str, str, str]:
     return "", event, ""
 
 
+def _payload_values(node: Any, path: list[str]) -> tuple[list[Any], bool]:
+    if not path:
+        return [node], True
+    segment, *rest = path
+    if isinstance(node, dict) and segment in node:
+        return _payload_values(node[segment], rest)
+    if isinstance(node, list):
+        if segment == "*":
+            values, found = [], not node
+            for child in node:
+                hits, resolved = _payload_values(child, rest)
+                values.extend(hits)
+                found = found or resolved
+            return values, found
+        if segment.isascii() and segment.isdecimal() and len(segment) <= 10 and (index := int(segment)) < len(node):
+            return _payload_values(node[index], rest)
+    return [], False
+
+
+def _scalar(value: Any) -> bool:
+    return type(value) in (str, bool, int) or (type(value) is float and math.isfinite(value))
+
+
+def _valid_payload_condition(item: Any) -> bool:
+    if not isinstance(item, dict) or item.keys() - {"path", "op", "value", "values", "ignore_case"}:
+        return False
+    path = item.get("path")
+    if not isinstance(path, str) or len(path) > 256 or not all(part.strip() for part in path.split(".")):
+        return False
+    if not isinstance(item.get("ignore_case", False), bool):
+        return False
+    op, value, values = item.get("op"), item.get("value"), item.get("values")
+    if op in ("equals", "not_equals"):
+        return _scalar(value) and values is None
+    if op == "contains":
+        return isinstance(value, str) and bool(value) and values is None
+    if op == "in":
+        return value is None and isinstance(values, list) and 0 < len(values) <= 100 and all(map(_scalar, values))
+    return op == "exists" and value is None and values is None
+
+
+def _payload_condition_holds(item: dict[str, Any], payload: Any) -> bool:
+    values, found = _payload_values(payload, item["path"].split("."))
+    if not found:
+        return False
+
+    def equal(got: Any, want: Any) -> bool:
+        if isinstance(want, str) and isinstance(got, str) and item.get("ignore_case"):
+            return got.casefold() == want.casefold()
+        if type(got) in (int, float) and type(want) in (int, float):
+            return got == want
+        return type(got) is type(want) and got == want
+
+    op = item["op"]
+    if op == "exists":
+        return any(got is not None for got in values)
+    if op == "in":
+        return any(equal(got, want) for got in values for want in item["values"])
+    want = item["value"]
+    if op == "contains":
+        if item.get("ignore_case"):
+            return any(isinstance(got, str) and want.casefold() in got.casefold() for got in values)
+        return any(isinstance(got, str) and want in got for got in values)
+    matched = any(equal(got, want) for got in values)
+    return not matched if op == "not_equals" else matched
+
+
 def event_allowed(filters: Any, envelope: dict[str, Any]) -> bool:
     """任意一行命中即放行，全部留空接收所有事件；过滤配置坏了一律拒绝（Multica 的 fail closed）。"""
-    if not filters:
+    if filters is None or filters == []:
         return True
     if not isinstance(filters, list):
         return False
-    _, name, action = _split_event(str(envelope.get("event") or ""))
+    provider, name, action = _split_event(str(envelope.get("event") or ""))
     candidates = {action} if action else set()
     payload = envelope.get("eventPayload")
     if isinstance(payload, dict):
         candidates |= {payload[k].strip() for k in ("action", "state", "conclusion", "status")
                        if isinstance(payload.get(k), str) and payload[k].strip()}
+        if provider == "gitlab":
+            attrs = payload.get("object_attributes")
+            if isinstance(attrs, dict):
+                keys = ("action", "state", "status") if payload.get("object_kind") == "pipeline" else ("action", "state")
+                candidates.update(attrs[k].strip() for k in keys if isinstance(attrs.get(k), str) and attrs[k].strip())
+            build_status = payload.get("build_status")
+            if payload.get("object_kind") == "build" and isinstance(build_status, str) and build_status.strip():
+                candidates.add(build_status.strip())
     for f in filters:
         if not isinstance(f, dict):
             return False
         if f.get("event") != name:
             continue
-        actions = f.get("actions") or []
-        if not actions or candidates & set(actions):
+        actions = f.get("actions", [])
+        conditions = f.get("conditions", [])
+        if not isinstance(actions, list) or not all(isinstance(x, str) for x in actions):
+            return False
+        if not isinstance(conditions, list) or len(conditions) > 20 or not all(map(_valid_payload_condition, conditions)):
+            return False
+        if (not actions or candidates.intersection(actions)) and all(_payload_condition_holds(c, payload) for c in conditions):
             return True
     return False
 
@@ -253,10 +333,17 @@ def _validate_filters(value: Any) -> list[dict[str, Any]]:
     for i, f in enumerate(value):
         if not isinstance(f, dict) or not isinstance(f.get("event"), str) or not f["event"].strip():
             raise _bad(f"event_filters[{i}].event is required")
-        actions = f.get("actions") or []
+        actions = f.get("actions", [])
         if not isinstance(actions, list) or not all(isinstance(a, str) and a.strip() for a in actions):
             raise _bad(f"event_filters[{i}].actions must be an array of strings")
-        out.append({"event": f["event"].strip(), **({"actions": [a.strip() for a in actions]} if actions else {})})
+        conditions = f.get("conditions", [])
+        if not isinstance(conditions, list) or len(conditions) > 20:
+            raise _bad(f"event_filters[{i}].conditions must be an array of up to 20 conditions")
+        for j, condition in enumerate(conditions):
+            if not _valid_payload_condition(condition):
+                raise _bad(f"event_filters[{i}].conditions[{j}] has an invalid path, operator or value")
+        out.append({"event": f["event"].strip(), **({"actions": [a.strip() for a in actions]} if actions else {}),
+                    **({"conditions": conditions} if conditions else {})})
     return out
 
 
@@ -709,6 +796,8 @@ class AutopilotService:
         project = session.get(tm.TeamProject, str(project_id))
         if project is None or project.space_id != space_id:
             raise _bad("project_id must reference a project in this team space")
+        if project.archived_at:
+            raise _bad("this project is archived", "team_project_archived")
         return project.id
 
     # ------------------------------------------------------------------
@@ -976,6 +1065,12 @@ class AutopilotService:
             return ""
         return "assignee node is offline"
 
+    def pause_for_archived_project(self, session: Session, ap: tm.TeamAutopilot) -> None:
+        ap.status = "paused"
+        ap.pause_reason = "manual"
+        ap.updated_at = iso()
+        _touch(session, ap)
+
     def dispatch(
         self, session: Session, ap: tm.TeamAutopilot, *, source: str, trigger: tm.TeamAutopilotTrigger | None = None,
         payload: Any = None, planned_at: str | None = None, dedupe_key: str | None = None, event: str = "",
@@ -990,6 +1085,12 @@ class AutopilotService:
         )
         session.add(row)
         session.flush()
+        if ap.project_id and ap.execution_mode == "create_issue":
+            project = session.get(tm.TeamProject, ap.project_id, with_for_update=True, populate_existing=True)
+            if project is not None and project.archived_at:
+                row.status, row.failure_reason, row.completed_at = "skipped", "this project is archived", now
+                _publish_run(session, ap, row)
+                return row
         principal = actor_user_id or (trigger.created_by if trigger else None)
         emp, squad_id, reason = self._resolve_executor(session, ap)
         if emp is not None:
@@ -1441,6 +1542,16 @@ class AutopilotService:
             raise TeamNotFound("run not found", "team_autopilot_run_not_found")
         return delivery_view(session, self.ctx, row)
 
+    def stop_run(self, session: Session, ap: tm.TeamAutopilot, run_id: str, user_id: str,
+                 *, actor_type: str = ACTOR_MEMBER, actor_id: str | None = None) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        row = session.get(tm.TeamAutopilotRun, run_id)
+        if row is None or row.autopilot_id != ap.id or row.issue_id or not row.run_id:
+            raise TeamNotFound("standalone autopilot run not found", "team_autopilot_run_not_found")
+        runs = self.ctx.services["runs"]
+        runs.cancel(session, row.run_id, actor_type=actor_type, actor_id=actor_id or user_id)
+        return run_view(session, self.ctx, row)
+
     # ------------------------------------------------------------------
     # 运行历史
     # ------------------------------------------------------------------
@@ -1523,6 +1634,22 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
 
         return deco
 
+    scalar = {"type": ["string", "number", "boolean"]}
+    payload_condition = {
+        "type": "object", "additionalProperties": False, "required": ["path", "op"],
+        "properties": {
+            "path": _p("string", "Dot-separated payload path, e.g. object_attributes.target_branch. Use a numeric index or * for arrays.", maxLength=256),
+            "op": _p("string", "Condition operator", enum=["equals", "not_equals", "contains", "in", "exists"]),
+            "value": scalar,
+            "values": {"type": "array", "maxItems": 100, "items": scalar},
+            "ignore_case": {"type": "boolean"},
+        },
+    }
+    event_filters_prop = _p("array", "Webhook only: any event row may match; every payload condition in that row must hold.",
+                            items={"type": "object", "additionalProperties": False, "required": ["event"],
+                                   "properties": {"event": {"type": "string"},
+                                                  "actions": {"type": "array", "items": {"type": "string"}},
+                                                  "conditions": {"type": "array", "maxItems": 20, "items": payload_condition}}})
     trigger_schema = {
         "type": "object", "additionalProperties": False, "required": ["kind"],
         "properties": {
@@ -1532,6 +1659,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
                                  "for every Jan 1 at 09:00, '0 9 * * 1-5' for weekdays at 09:00"),
             "timezone": _p("string", f"Schedule only: IANA timezone, default {DEFAULT_TZ}"),
             "label": _p("string", "Optional label"),
+            "event_filters": event_filters_prop,
         },
     }
 
@@ -1541,6 +1669,10 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         if t["kind"] == "webhook" and (t.get("cron") or t.get("timezone")):
             raise TeamError("triggers[].cron / timezone are only valid for a schedule trigger", "INVALID_ARGS")
         body = {"kind": t["kind"], "label": t.get("label", "")}
+        if "event_filters" in t:
+            if t["kind"] != "webhook":
+                raise TeamError("event_filters is only valid for webhook triggers", "INVALID_ARGS")
+            body["event_filters"] = t["event_filters"]
         return {**body, "cron_expression": t["cron"], "timezone": t.get("timezone") or DEFAULT_TZ} \
             if t["kind"] == "schedule" else body
 
@@ -1641,14 +1773,14 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     trigger_ref = _p("string", "Trigger id (from autopilot_get triggers[].id)")
 
     @tool("autopilot_trigger_update", "Change a trigger (multica autopilot trigger-update): enable / disable it, or "
-          "for a schedule trigger change its cron, timezone or label. Allowed when your owner may edit the autopilot.",
+          "change the schedule or webhook event filters. Allowed when your owner may edit the autopilot.",
           {"autopilot_id": ap_ref, "trigger_id": trigger_ref, "enabled": _p("boolean", "Enable or disable the trigger"),
            "cron": trigger_schema["properties"]["cron"], "timezone": _p("string", "Schedule only: IANA timezone"),
-           "label": _p("string", "New label")}, ("autopilot_id", "trigger_id"))
+           "label": _p("string", "New label"), "event_filters": event_filters_prop}, ("autopilot_id", "trigger_id"))
     def autopilot_trigger_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         body = {{"cron": "cron_expression"}.get(k, k): v for k, v in args.items() if k not in ("autopilot_id", "trigger_id")}
         if not body:
-            raise TeamError("nothing to update; give enabled, cron, timezone or label", "INVALID_ARGS")
+            raise TeamError("nothing to update; give enabled, cron, timezone, label or event_filters", "INVALID_ARGS")
         ap = svc.get(session, args["autopilot_id"], ident.space_id)
         return svc.update_trigger(session, ap, args["trigger_id"], _owner(session, ident), body)
 
@@ -1681,6 +1813,15 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         ap = svc.get(session, args["autopilot_id"], ident.space_id)
         return {"runs": svc.runs(session, ap, limit=int(args.get("limit", 20)), offset=int(args.get("offset", 0)))}
 
+
+    @tool("autopilot_run_stop", "Stop a standalone autopilot run. Requires permission to manage its autopilot.",
+          {"autopilot_id": ap_ref, "run_id": _p("string", "History entry id from autopilot_runs")}, ("autopilot_id", "run_id"))
+    def autopilot_run_stop(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        from awb_cp.team.tools import _actor
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        actor = _actor(ident)
+        return svc.stop_run(session, ap, args["run_id"], _owner(session, ident),
+                            actor_type=actor["actor_type"], actor_id=actor["actor_id"])
 
 # ---------------------------------------------------------------------------
 # 路由
@@ -1753,6 +1894,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def run_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(svc.delivery(session, svc.load(session, autopilot_id, user["id"]), run_id))
+
+    @router.post("/v1/autopilots/{autopilot_id}/runs/{run_id}/stop")
+    def stop_run_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.stop_run(session, svc.load(session, autopilot_id, user["id"]), run_id, user["id"]))
 
     @router.post("/v1/autopilots/{autopilot_id}/runs/{run_id}/replay")
     def replay_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:

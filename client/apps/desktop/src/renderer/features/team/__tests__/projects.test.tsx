@@ -241,6 +241,7 @@ describe('ProjectsPage', () => {
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
       'action.rename',
       'action.pin',
+      'action.archiveProject',
       'action.deleteProject',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
@@ -258,6 +259,7 @@ describe('ProjectsPage', () => {
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
       'action.rename',
       'action.pin',
+      'action.archiveProject',
       'action.deleteProject',
     ]);
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
@@ -555,7 +557,7 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1');
     await screen.findByRole('heading', { name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['action.rename', 'action.pin']);
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['action.rename', 'action.pin', 'action.archiveProject']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
     const input = await screen.findByLabelText('field.title');
     fireEvent.change(input, { target: { value: 'Tapeout v3' } });
@@ -769,6 +771,7 @@ describe('ProjectDetailPage', () => {
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
       'action.rename',
       'action.pin',
+      'action.archiveProject',
       'action.deleteProject',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.deleteProject' }));
@@ -1085,6 +1088,8 @@ describe('project resource helpers', () => {
     expect(splitGitUrlRef('https://github.com/o/r.git/tree/feat/x/')).toEqual({ url: 'https://github.com/o/r', ref: 'feat/x' });
     expect(splitGitUrlRef('https://gl.x/g/sub/app/-/tree/dev?ref_type=heads')).toEqual({ url: 'https://gl.x/g/sub/app', ref: 'dev' });
     expect(splitGitUrlRef('https://github.com/o/tree/tree/main')).toEqual({ url: 'https://github.com/o/tree', ref: 'main' });
+    expect(splitGitUrlRef('https://gl.x/g/sub/app/-/tree/feat%2Fissue?ref_type=heads')).toEqual({ url: 'https://gl.x/g/sub/app', ref: 'feat/issue' });
+    expect(splitGitUrlRef('https://gl.x/g/app/-/tree/feat%ZZ')).toEqual({ url: 'https://gl.x/g/app/-/tree/feat%ZZ' });
     for (const same of ['https://github.com/o/r', 'https://github.com/o/r/blob/main/a.ts', 'https://github.com/o/tree/main', 'git@gl.x:g/app.git', 'https://gl.x/a ']) {
       expect(splitGitUrlRef(same), same).toEqual({ url: same });
     }

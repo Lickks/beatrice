@@ -128,7 +128,7 @@ function TimeField({ value, onChange, label }: { value: string; onChange: (v: st
           if (m) onChange(`${pad(Number(m[1]))}:${m[2]}`);
         }}
         onKeyDown={(e) => {
-          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
           e.preventDefault();
           const m = TIME_RE.exec(draft.trim()) ?? TIME_RE.exec(value);
           const total = (Number(m?.[1] ?? 0) * 60 + Number(m?.[2] ?? 0) + (e.key === 'ArrowUp' ? 1 : -1) + 1440) % 1440;
@@ -159,7 +159,7 @@ function NumberField({ value, min, max, label, onChange }: {
         if (!Number.isNaN(n) && n >= min && n <= max) onChange(n);
       }}
       onKeyDown={(e) => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
         e.preventDefault();
         commit(stepNumber(parseInt(draft, 10), value, min, max, e.key === 'ArrowUp' ? 1 : -1));
       }}

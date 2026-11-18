@@ -101,6 +101,7 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   const catalog = useIssueCatalog();
   const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
+  const requester = issue.requester_id ? catalog.actorName('member', issue.requester_id) : '';
   const when = (iso: string) => (
     <TeamTip text={new Date(iso).toLocaleString(locale)}>
       <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
@@ -124,6 +125,12 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
               <span className="truncate">{creator}</span>
             </>,
           )}
+          {requester && row(t('field.requester'), (
+            <>
+              <ActorAvatar name={requester} type="member" id={issue.requester_id ?? ''} hoverCard />
+              <span className="truncate">{requester}</span>
+            </>
+          ))}
           {row(t('field.createdAt'), when(issue.created_at))}
           {row(t('field.updatedAt'), when(issue.updated_at))}
         </div>
@@ -454,7 +461,7 @@ export function IssueDetailBody({
       <DuplicatesSection issue={issue} onChange={change} />
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <SvnCommitsSection issueId={issue.id} />
-      <DeliverablesSection issueId={issue.id} />
+      <DeliverablesSection issueId={issue.id} spaceId={spaceId} requested={params.get("deliverable")} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
       <DetailsSection issue={issue} locale={i18n.language} />
     </div>
@@ -643,6 +650,7 @@ export function IssueDetailBody({
               spaceId={spaceId}
               open={subIssueFrom !== null}
               onOpenChange={(open) => !open && setSubIssueFrom(null)}
+              copyFromParent={issue}
               anchorCommentId={subIssueFrom ?? undefined}
               // 照 Multica：父任务、项目、负责人取自来源任务
               defaults={{

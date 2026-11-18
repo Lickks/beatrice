@@ -156,10 +156,10 @@ export const squadAllListOptions = (spaceId: string) =>
     queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads?include_archived=true`)),
     enabled: !!spaceId,
   });
-export const projectListOptions = (spaceId: string) =>
+export const projectListOptions = (spaceId: string, archived = false) =>
   queryOptions({
-    queryKey: projectKeys.list(spaceId),
-    queryFn: async () => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects`)),
+    queryKey: archived ? [...projectKeys.all(spaceId), "archived"] as const : projectKeys.list(spaceId),
+    queryFn: async () => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects${archived ? "?archived=true" : ""}`)),
     enabled: !!spaceId,
   });
 export const assigneeFrequencyOptions = (spaceId: string) =>

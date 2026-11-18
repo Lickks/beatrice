@@ -1,5 +1,7 @@
 {
   "page": {
+    "archived": "已归档项目",
+    "archivedEmpty": "暂无已归档项目",
     "title": "项目",
     "new": "新建项目",
     "search": "搜索项目",
@@ -50,6 +52,9 @@
     "employees": "数字员工"
   },
   "action": {
+    "archiveProject": "归档项目",
+    "restoreProject": "恢复项目",
+    "deletingProject": "正在删除…",
     "cancel": "取消",
     "save": "保存",
     "create": "创建",

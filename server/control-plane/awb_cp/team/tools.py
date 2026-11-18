@@ -47,7 +47,8 @@ from awb_cp.team.core import (
     member_role,
     preload_kept,
 )
-from awb_cp.team.issue_views import issue_views_for, view_query_params
+from awb_cp.team.issue_views import (create_saved_view, delete_saved_view, issue_views_for,
+                                     update_saved_view, view_query_params)
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
 from awb_cp.team.workflows import ICONS
@@ -324,6 +325,7 @@ _ISSUE_WRITE_PROPS = {
     "properties": _p("object", "Custom property values {property name or id: value}; null removes a value"),
     "attachment_ids": _p("array", "Blob ids returned by attachment_upload", items={"type": "string"}),
     "no_start": _NO_START,
+    "pr_auto_complete_disabled": _p("boolean", "Disable completion when all relevant GitLab MRs merge"),
     **_UNBLOCK_PROPS,
 }
 _DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as its duplicate so the original lists it "
@@ -333,7 +335,7 @@ _DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as 
 def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for key in ("title", "description", "status", "priority", "stage", "start_date", "due_date", "position",
-                "attachment_ids"):
+                "attachment_ids", "pr_auto_complete_disabled"):
         if key in args:
             fields[key] = args[key] or None if key in ("start_date", "due_date") else args[key]
     if "parent" in args:
@@ -483,7 +485,43 @@ def view_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
        "is a view id or exact name.", {"view": _p("string", "View id or exact name")}, required=("view",))
 def view_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _saved_view(session, ident, args["view"])
-    return {"id": row.id, "name": row.name, "shared": bool(row.shared), "config": row.config_json or {}}
+    return {"id": row.id, "name": row.name, "shared": bool(row.shared), "config": row.config_json or {}, "revision": row.revision}
+
+
+_VIEW_WRITABLE = {
+    "name": _p("string", "View name"),
+    "config": _p("object", "Saved issue view configuration from view_get"),
+    "shared": _p("boolean", "Share with the team space; defaults to private on creation"),
+}
+_VIEW_REF = _p("string", "Saved view ID or exact name")
+
+
+@_tool("view_create", "view", "Create a saved issue view for the current user.", _VIEW_WRITABLE, required=("name",),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return create_saved_view(session, ident.space_id, args, ident.employee_id)
+
+
+@_tool("view_update", "view", "Update a saved issue view using its current revision.",
+       {"view": _VIEW_REF, "expected_revision": _p("integer", "Revision from view_get", minimum=1), **_VIEW_WRITABLE},
+       required=("view", "expected_revision"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    return update_saved_view(session, row.id, {key: val for key, val in args.items() if key != "view"}, ident.employee_id)
+
+
+@_tool("view_duplicate", "view", "Copy a visible saved issue view to a new personal view.",
+       {"view": _VIEW_REF, "name": _VIEW_WRITABLE["name"]}, required=("view", "name"),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_duplicate(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    return create_saved_view(session, ident.space_id, {"name": args["name"], "config": row.config_json}, ident.employee_id)
+
+
+@_tool("view_delete", "view", "Delete a saved issue view you may manage.",
+       {"view": _VIEW_REF}, required=("view",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def view_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return delete_saved_view(session, _saved_view(session, ident, args["view"]).id, ident.employee_id)
 
 
 @_tool("view_issues", "view", "List the issues a saved issue view shows, in its saved order, with every filter the "
@@ -551,6 +589,7 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 
 @_tool("issue_search", "issue", "Search issues by title words or number (multica issue search).", {
     "query": _p("string", "Search text"),
+    "project": _p("string", "Limit the search to one project by id or exact title"),
     "limit": _p("integer", "Max results (default 20)", minimum=1),
     "include_closed": _p("boolean", "Also return done / cancelled issues"),
 }, required=("query",))
@@ -558,8 +597,48 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     params = {"q": args["query"], "limit": args.get("limit") or 20}
     if not args.get("include_closed"):
         params["status_category"] = "unstarted,started"
+    if args.get("project"):
+        params["project"] = _project(session, ident, args["project"]).id
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
     return {"issues": [_compact_issue(i) for i in result["issues"]], "total": result["total"]}
+
+
+_BATCH_ISSUE_PROPS = {name: _ISSUE_WRITE_PROPS[name] for name in (
+    "status", "priority", "assignee", "assignee_id", "parent", "project", "start_date", "due_date", "properties",
+)}
+_BATCH_ISSUE_PROPS.update({
+    "add_label_ids": _p("array", "Add these label IDs to each issue", items={"type": "string"}),
+    "remove_label_ids": _p("array", "Remove these label IDs from each issue", items={"type": "string"}),
+})
+
+
+@_tool("issue_batch_update", "issue", "Update multiple issues. Returns each issue's result. validate_only checks field values without saving.",
+       {"issue_ids": _p("array", "Issue ids or identifiers", items={"type": "string"}),
+        "fields": {"type": "object", "properties": _BATCH_ISSUE_PROPS, "additionalProperties": False},
+        "validate_only": _p("boolean", "Check the requested field edits without writing"),
+        "no_start": _NO_START}, required=("issue_ids", "fields"))
+def issue_batch_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    ids = [_issue(session, ctx, ident, ref).id for ref in args["issue_ids"]]
+    fields = _issue_fields(session, ctx, ident, args["fields"])
+    for name in ("add_label_ids", "remove_label_ids"):
+        if name in args["fields"]:
+            fields[name] = args["fields"][name]
+    return _svc(ctx, "issues", "batch_update")(session, ctx, ident.space_id, ids, fields,
+        run_id=ident.run_id, suppress_run=bool(args.get("no_start")), validate_only=bool(args.get("validate_only")), **_actor(ident))
+
+
+@_tool("issue_delete", "issue",
+       "Permanently delete one or more explicitly named issues. Use only after the user has confirmed the exact issues. "
+       "Current creator, owner and admin permissions apply to every issue.",
+       {"issue_ids": _p("array", "Exact issue IDs or identifiers", items={"type": "string"}, minItems=1, maxItems=100),
+        "confirmed": _p("boolean", "The user has confirmed these exact issues should be deleted")},
+       required=("issue_ids", "confirmed"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def issue_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    if ident.actor_type != ACTOR_MEMBER or args["confirmed"] is not True:
+        raise TeamForbidden("issue deletion requires explicit confirmation from the user", "team_issue_delete_forbidden")
+    ids = [_issue(session, ctx, ident, ref).id for ref in args["issue_ids"]]
+    count = _svc(ctx, "issues", "batch_delete")(session, ctx, ident.space_id, ids, **_actor(ident))
+    return {"deleted": count}
 
 
 def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any) -> Any:
@@ -617,6 +696,10 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     outcomes: list[Any] = []
     fields = _issue_fields(session, ctx, ident, args)
     run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+    if run is not None and run.chat_id and run.kind == "chat" and run.originator_user_id:
+        chat = session.get(tm.TeamChat, run.chat_id)
+        if chat is not None and chat.space_id == ident.space_id and chat.user_id == run.originator_user_id:
+            fields["origin_type"], fields["origin_id"] = "chat", run.id
     if run is not None and run.kind == "quick_create":
         # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
         made = session.scalars(select(tm.TeamIssue).where(
@@ -1347,6 +1430,14 @@ def project_update(session: Session, ctx: TeamContext, ident: RunIdentity, args:
        {"project_id": _PROJECT_REF, "status": _PROJECT_PROPS["status"]}, required=("project_id", "status"))
 def project_status(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return project_update(session, ctx, ident, args)
+
+
+@_tool("project_set_archived", "project", "Archive or restore a team project. Archiving pauses automations that create issues in it.",
+       {"project_id": _PROJECT_REF, "archived": _p("boolean", "True to archive; false to restore")},
+       required=("project_id", "archived"))
+def project_set_archived(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _project(session, ident, args["project_id"])
+    return _svc(ctx, "projects", "set_project_archived")(session, ctx, row, args["archived"], **_actor(ident))
 
 
 @_tool("project_delete", "project", "Delete a project; its issues stay and lose the project (multica project "

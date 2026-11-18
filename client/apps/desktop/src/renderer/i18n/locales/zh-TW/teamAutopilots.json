@@ -233,6 +233,18 @@
     "rotate": "重新生成 URL",
     "onlyOnce": "完整位址只在建立或重新產生後、本次開啟 Beatrice 期間可見；需要時請重新產生。",
     "filters": "事件過濾",
+    "addCondition": "新增酬載條件",
+    "conditionPath": "酬載欄位",
+    "conditionOperator": "比對方式",
+    "conditionValue": "比對值",
+    "removeCondition": "刪除條件",
+    "conditionOperators": {
+      "equals": "等於",
+      "not_equals": "不等於",
+      "contains": "包含",
+      "in": "屬於清單",
+      "exists": "存在"
+    },
     "filtersHint": "每行一個事件名和可選的 action；任意一行命中即運行，全部留空则接收所有事件。",
     "filterEvent": "事件名",
     "filterActions": "Actions（逗號分隔）",
@@ -326,6 +338,8 @@
     }
   },
   "runs": {
+    "stop": "停止執行",
+    "stopped": "執行已停止",
     "source": "來源",
     "time": "時間",
     "status": "状態",

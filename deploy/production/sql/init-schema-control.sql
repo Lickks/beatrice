@@ -1052,6 +1052,7 @@ CREATE TABLE IF NOT EXISTS team_projects (
 	start_date VARCHAR(10), 
 	due_date VARCHAR(10), 
 	workflow_id VARCHAR(64), 
+	archived_at VARCHAR(40),
 	created_by VARCHAR(64) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 

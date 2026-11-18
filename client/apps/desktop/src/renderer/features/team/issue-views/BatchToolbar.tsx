@@ -6,11 +6,12 @@
  * 选中的任务在状态 / 优先级 / 负责人上取值一致时，对应下拉里把这个值预先打勾（照 Multica commonIssueFields）；
  * 不一致、或有选中的任务不在 `issues` 里（别处加载的）就不打勾。
  */
-import { Trash2, X } from 'lucide-react';
+import { MoreHorizontal, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -19,7 +20,8 @@ import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { canDeleteIssue } from '../issues/deletePermission';
-import { AssigneePicker, PriorityPicker, StatusPicker } from '../issues/pickers';
+import { AssigneePicker, DateChip, LabelPicker, PriorityPicker, ProjectPicker, PropertyEditor, StatusPicker } from '../issues/pickers';
+import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { useRunConfirm } from '../issues/runConfirm';
 import type { ActorType, IssuePriority, TeamIssue } from '../issues/types';
 
@@ -83,10 +85,13 @@ export function BatchToolbar({
   className?: string;
 }) {
   const { t } = useTranslation('teamIssueViews');
+  const { t: ti } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const ask = useRunConfirm();
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
+  const [pickingParent, setPickingParent] = useState(false);
+  const [failures, setFailures] = useState<{ issue_id: string; message?: string }[]>([]);
   // 取消选择后条先播完退场动画再卸，退场期间「已选 N 条」停在最后一次的数（照 Multica AnimatePresence）
   const presence = usePresence(selected.length || null);
   if (!presence.value) return null;
@@ -94,6 +99,7 @@ export function BatchToolbar({
   const common = commonIssueFields(selected, issues ?? []);
 
   const update = async (fields: Record<string, unknown>) => {
+    if (busy) return;
     let suppress = false;
     if (isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
       const choice = await ask(
@@ -109,12 +115,15 @@ export function BatchToolbar({
       const st = catalog.status(fields.status);
       if (st) Object.assign(local, { status_category: st.category, status_name: st.name });
     }
-    onLocal?.(selected, local);
+    if (!('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
     try {
-      const { updated } = await teamApi.post<{ updated: number }>(
+      const { updated, results = [] } = await teamApi.post<{
+        updated: number; results: { issue_id: string; updated: boolean; message?: string }[];
+      }>(
         `/team/v1/spaces/${spaceId}/issues/batch`,
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
+      setFailures(results.filter((result) => !result.updated));
       if (updated < count) toast.warning(t('batch.partial', { updated, count }));
       else {
         if (clearSelectionOnApply) onClear();
@@ -210,6 +219,53 @@ export function BatchToolbar({
           </button>
         }
       />
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className={BTN} disabled={busy} aria-label={ti('detail.more')}>
+            <MoreHorizontal size={15} />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="center" className="max-h-[60vh] w-72 max-w-[calc(100vw-24px)] space-y-2 overflow-y-auto">
+          <ProjectPicker value={common.projectId} onChange={(project_id) => void update({ project_id })} />
+          <LabelPicker value={[]} onChange={(add_label_ids) => void update({ add_label_ids })} />
+          <div className="flex flex-wrap gap-2">
+            <DateChip value={null} label={ti('field.startDate')} start onChange={(start_date) => void update({ start_date })} />
+            <DateChip value={null} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" className={BTN} onClick={() => setPickingParent(true)}>{ti('field.parent')}</button>
+            <button type="button" className={BTN} onClick={() => void update({ parent_id: null })}>{ti('field.notSet')}</button>
+          </div>
+          {catalog.properties.filter((property) => !property.archived_at).map((property) => (
+            <div key={property.id} className="grid grid-cols-2 items-center gap-2">
+              <span className="truncate text-xs" title={property.name}>{property.name}</span>
+              <PropertyEditor property={property} value={null}
+                onChange={(value) => void update({ properties: { [property.id]: value ?? null } })} />
+            </div>
+          ))}
+        </PopoverContent>
+      </Popover>
+      <IssuePickDialog spaceId={spaceId} open={pickingParent} onOpenChange={setPickingParent}
+        excludeIds={selected} title={ti('field.parent')} onPick={(issue) => void update({ parent_id: issue.id })} />
+      {failures.length > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" className={BTN} aria-label={t('batch.partial', { updated: count - failures.length, count })}>
+              {t('batch.partial', { updated: count - failures.length, count })}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent className="max-h-[50vh] w-80 overflow-y-auto whitespace-normal">
+            <ul className="space-y-2 text-xs">
+              {failures.map((row) => (
+                <li key={row.issue_id}>
+                  <strong>{issues?.find((issue) => issue.id === row.issue_id)?.identifier ?? row.issue_id}</strong>
+                  {row.message && <p className="break-words">{row.message}</p>}
+                </li>
+              ))}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      )}
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
       <button
         type="button"

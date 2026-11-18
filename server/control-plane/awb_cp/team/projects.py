@@ -111,6 +111,7 @@ def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int) -> d
         "start_date": row.start_date,
         "due_date": row.due_date,
         "workflow_id": row.workflow_id,
+        "archived_at": row.archived_at,
         "created_by": row.created_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
@@ -553,6 +554,29 @@ def update_project(
     return row
 
 
+def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamProject, archived: bool,
+                         *, actor_type: str, actor_id: str) -> dict[str, Any]:
+    if bool(project.archived_at) == archived:
+        return project_view(session, project)
+    project.archived_at = iso() if archived else None
+    project.updated_at = iso()
+    if archived:
+        service = ctx.services.get("autopilots")
+        for ap in session.scalars(select(tm.TeamAutopilot).where(
+            tm.TeamAutopilot.project_id == project.id, tm.TeamAutopilot.execution_mode == "create_issue",
+            tm.TeamAutopilot.status == "active",
+        ).with_for_update()):
+            if service is not None:
+                service.pause_for_archived_project(session, ap)
+            else:
+                ap.status = "paused"
+                ap.updated_at = iso()
+    session.flush()
+    view = project_view(session, project)
+    _publish(session, "project:updated", {"project": view}, project.space_id, actor_type, actor_id)
+    return view
+
+
 def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:
     row = _get_project(session, project_id)
     _require_delete_role(session, row.space_id, actor_type, actor_id)
@@ -728,11 +752,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         status: str | None = None,
         priority: str | None = None,
         q: str | None = None,
+        archived: bool = False,
         user: dict[str, Any] = Depends(current_user),
     ) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             stmt = select(tm.TeamProject).where(tm.TeamProject.space_id == space_id)
+            stmt = stmt.where(tm.TeamProject.archived_at.is_not(None) if archived else tm.TeamProject.archived_at.is_(None))
             if status:
                 stmt = stmt.where(tm.TeamProject.status == status)
             if priority:
@@ -768,6 +794,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             _load_project(session, project_id, user["id"])
             return ok(project_view(session, update_project(session, ctx, project_id, fields=body, **as_member(user))))
+
+    @router.put("/v1/projects/{project_id}/archive")
+    def archive_project_route(project_id: str, body: dict[str, Any] = Body(...),
+                              user: dict[str, Any] = Depends(current_user)) -> Any:
+        if not isinstance(body.get("archived"), bool):
+            raise TeamError("archived must be a boolean", "team_project_archive_invalid")
+        with ctx.session() as session:
+            project = _load_project(session, project_id, user["id"])
+            return ok(set_project_archived(session, ctx, project, body["archived"], **as_member(user)))
 
     @router.delete("/v1/projects/{project_id}")
     def delete_project_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:

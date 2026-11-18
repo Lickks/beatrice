@@ -90,7 +90,7 @@ def test_property_operator_filters() -> None:
         assert e.req("GET", f"/spaces/{e.space}/issues?property_op={bad}").status_code == 400, bad
 
 
-def test_batch_update_and_delete_count_and_skip_silently() -> None:
+def test_batch_update_reports_each_issue_and_applies_extended_fields() -> None:
     e = Env()
     bug = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "bug", "color": "#ff0000"}).json()["result"]
     ui = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "ui", "color": "#00ff00"}).json()["result"]
@@ -100,16 +100,21 @@ def test_batch_update_and_delete_count_and_skip_silently() -> None:
     foreign = e.req("POST", f"/spaces/{outsider_space.json()['result']['id']}/issues", e.bob,
                     json={"title": "x"}).json()["result"]
     url = f"/spaces/{e.space}/issues/batch"
-    # 照 Multica：只回 updated；别的团队空间的任务静默跳过；只认状态 / 优先级 / 负责人，别的字段不动
+    preflight = e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"priority": "high"}, "validate_only": True})
+    assert preflight.json()["result"]["validated_only"] is True
+    assert e.req("GET", f"/issues/{a['id']}").json()["result"]["priority"] != "high"
+    # 批量更新逐条返回结果；其它空间的任务无法更新。
     r = e.req("POST", url, json={"issue_ids": [a["id"], b["id"], foreign["id"]],
                                  "fields": {"status": "in_progress", "priority": "high", "due_date": "2026-12-01",
                                             "add_label_ids": [ui["id"]]}})
     assert r.status_code == 200, r.text
-    assert r.json()["result"] == {"updated": 2}
+    result = r.json()["result"]
+    assert result["updated"] == 2
+    assert [row["updated"] for row in result["results"]] == [True, True, False]
     for issue_id in (a["id"], b["id"]):
         got = e.req("GET", f"/issues/{issue_id}").json()["result"]
-        assert got["status"] == "in_progress" and got["priority"] == "high" and got["due_date"] is None
-    assert [lb["name"] for lb in e.req("GET", f"/issues/{a['id']}").json()["result"]["labels"]] == ["bug"]
+        assert got["status"] == "in_progress" and got["priority"] == "high" and got["due_date"] == "2026-12-01"
+    assert [lb["name"] for lb in e.req("GET", f"/issues/{a['id']}").json()["result"]["labels"]] == ["bug", "ui"]
     # 每条照常留动态、发事件
     with e.h.ctx.session() as s:
         actions = s.scalars(select(tm.TeamActivity.action).where(tm.TeamActivity.issue_id == a["id"])).all()
@@ -119,10 +124,10 @@ def test_batch_update_and_delete_count_and_skip_silently() -> None:
     assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"status": "nope"}}).status_code == 400
     assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"priority": "nope"}}).status_code == 400
     assert e.req("POST", url, json={"issue_ids": [], "fields": {"priority": "low"}}).status_code == 400
-    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"title": "x"}}).json()["result"] == {"updated": 0}
+    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"title": "x"}}).json()["result"]["updated"] == 0
     # 某条改不了（负责人不存在）只跳过它，不影响别的
     assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {
-        "assignee_type": "member", "assignee_id": "nobody"}}).json()["result"] == {"updated": 0}
+        "assignee_type": "member", "assignee_id": "nobody"}}).json()["result"]["updated"] == 0
     # 外人 404
     assert e.req("POST", url, e.carol, json={"issue_ids": [a["id"]], "fields": {"priority": "low"}}).status_code == 404
     r = e.req("POST", f"/spaces/{e.space}/issues/batch-delete", json={"issue_ids": [a["id"], "tiss_missing"]})

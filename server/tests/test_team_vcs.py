@@ -8,6 +8,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import unittest.mock
+
 import pytest
 from sqlalchemy import select
 
@@ -162,6 +164,22 @@ def test_webhook_rejects_bad_token_and_unknown_connection(env: Env) -> None:
     assert env.hook("Merge Request Hook", mr_hook(), conn="tvcs_nope").status_code == 404
     with env.h.ctx.session() as s:
         assert s.scalars(select(tm.TeamPullRequest)).all() == []
+
+
+def test_system_hook_limits_mirroring_to_a_connected_readable_repository(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    issue = env.issue()
+    project = env.call("POST", f"/spaces/{env.space}/projects", json={"title": "GitLab project"})
+    repo = "gitlabhq/gitlab-test"
+    event = mr_hook(title=f"Changes for {issue['identifier']}", project=repo)
+    request = unittest.mock.Mock(return_value={"path_with_namespace": repo})
+    monkeypatch.setattr(vcs, "gitlab_request", request)
+    assert env.hook("System Hook", event).status_code == 202
+    request.assert_not_called()
+    env.call("POST", f"/projects/{project['id']}/resources",
+             json={"kind": "awb", "ref": {"source": "git", "git_url": f"https://gitlab.example.com/{repo}.git"}})
+    assert env.hook("System Hook", event).status_code == 202
+    request.assert_called_once()
+    assert env.call("GET", f"/issues/{issue['id']}")["merge_requests"][0]["number"] == 1
 
 
 def test_mr_open_links_then_merge_moves_issue_to_done(env: Env) -> None:

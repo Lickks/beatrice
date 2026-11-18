@@ -84,6 +84,7 @@
     "empty": "沒有找到結果",
     "failed": "搜尋失敗，請稍後再試",
     "groups": {
+      "views": "已儲存的檢視",
       "new": "新建",
       "pages": "頁面",
       "commands": "命令",

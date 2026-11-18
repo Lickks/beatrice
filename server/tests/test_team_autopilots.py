@@ -631,6 +631,36 @@ def test_webhook_event_inference_filters_and_ignored() -> None:
         assert len(list(s.scalars(select(tm.TeamRun)))) == 3
 
 
+@pytest.mark.parametrize(("event", "kind", "action", "body"), [
+    ("Merge Request Hook", "merge_request", "merge", {"object_attributes": {"action": "merge"}}),
+    ("Issue Hook", "issue", "closed", {"object_attributes": {"state": "closed"}}),
+    ("Pipeline Hook", "pipeline", "success", {"object_attributes": {"status": "success"}}),
+    ("Job Hook", "build", "failed", {"build_status": "failed"}),
+])
+def test_gitlab_webhook_filters_nested_actions_and_statuses(event, kind, action, body) -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    path = e.webhook(ap["id"], event_filters=[{"event": event, "actions": [action]}])["webhook_path"]
+    headers = {"X-Gitlab-Event": event}
+    assert e.hook(path, {"object_kind": kind}, headers=headers).json()["status"] == "ignored"
+    assert e.hook(path, {"object_kind": kind, **body}, headers=headers).json()["status"] == "accepted"
+
+
+def test_webhook_payload_conditions_gate_dispatch_and_validate() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    rules = [{"event": "push", "conditions": [
+        {"path": "ref", "op": "equals", "value": "main", "ignore_case": True},
+        {"path": "commits.*.approved", "op": "equals", "value": True},
+    ]}]
+    trg = e.webhook(ap["id"], event_filters=rules)
+    path = trg["webhook_path"]
+    assert e.hook(path, {"type": "push", "ref": "main", "commits": [{"approved": 1}]}).json()["status"] == "ignored"
+    assert e.hook(path, {"type": "push", "ref": "MAIN", "commits": [{"approved": True}]}).json()["status"] == "accepted"
+    bad = {"event_filters": [{"event": "push", "conditions": [{"path": "x..y", "op": "exists"}]}]}
+    assert e.raw("PATCH", f"/autopilots/{ap['id']}/triggers/{trg['id']}", json=bad).status_code == 400
+
+
 def test_webhook_signature_body_rules_and_size() -> None:
     e = Env()
     ap = e.autopilot(execution_mode="run_only")

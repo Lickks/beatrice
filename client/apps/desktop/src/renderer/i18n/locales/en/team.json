@@ -84,6 +84,7 @@
     "empty": "No results",
     "failed": "Search failed. Please try again later",
     "groups": {
+      "views": "Saved views",
       "new": "New",
       "pages": "Pages",
       "commands": "Commands",

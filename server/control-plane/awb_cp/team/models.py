@@ -192,6 +192,7 @@ class TeamProject(ControlBase):
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     workflow_id: Mapped[str | None] = _id(nullable=True)
+    archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)

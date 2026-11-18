@@ -30,11 +30,10 @@ export type CellDelimiter = ',' | ';' | '\t';
 
 /** .csv 实际用的分隔符：按第一行谁切得最多算（有些地区的表格导出用 `;`），平手用逗号 */
 export function sniffDelimiter(text: string): CellDelimiter {
-  const firstLine = text.split(/\r|\n/, 1)[0] ?? '';
   let best: CellDelimiter = ',';
   let bestCount = 0;
   for (const candidate of [',', ';', '\t'] as const) {
-    const count = firstLine.split(candidate).length - 1;
+    const count = parseDelimited(text, candidate, 1)[0]?.length ?? 0;
     if (count > bestCount) {
       best = candidate;
       bestCount = count;
@@ -47,7 +46,7 @@ export function sniffDelimiter(text: string): CellDelimiter {
  * RFC 4180 加常见的宽容：引号只在字段开头有意义，`""` 是引号本身，带引号的字段里可以有分隔符和换行，CRLF / LF / CR 都结束一行；
  * 严格解析器会拒绝的（引号后还有字、引号没闭合）照文本留下——预览显示文件里有什么，不拒绝。
  */
-export function parseDelimited(text: string, delimiter: CellDelimiter): string[][] {
+export function parseDelimited(text: string, delimiter: CellDelimiter, maxRecords = Infinity): string[][] {
   const records: string[][] = [];
   let record: string[] = [];
   let field = '';
@@ -86,6 +85,7 @@ export function parseDelimited(text: string, delimiter: CellDelimiter): string[]
       i += 1;
     } else if (char === '\r' || char === '\n') {
       endRecord();
+      if (records.length >= maxRecords) return records;
       i += char === '\r' && text[i + 1] === '\n' ? 2 : 1;
     } else {
       field += char;

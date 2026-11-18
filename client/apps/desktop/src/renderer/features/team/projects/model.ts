@@ -36,6 +36,7 @@ export interface TeamProject {
   lead_type: 'member' | 'employee' | null;
   lead_id: string | null;
   workflow_id?: string | null;
+  archived_at?: string | null;
   start_date: string | null;
   due_date: string | null;
   created_at: string;
@@ -238,8 +239,14 @@ export function gitUrlProblem(raw: string): '' | 'invalid' | 'token' {
  */
 export function splitGitUrlRef(input: string): { url: string; ref?: string } {
   const m = input.trim().match(/^(https?:\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)+?)(?:\/-)?\/tree\/([^\s?#]+)(?:[?#]\S*)?$/i);
-  const ref = m?.[2].replace(/\/+$/, '');
-  return m && ref ? { url: m[1].replace(/\.git$/i, ''), ref } : { url: input };
+  if (!m) return { url: input };
+  try {
+    const ref = decodeURIComponent(m[2].replace(/\/+$/, ''));
+    if (ref && !/\s/.test(ref) && !Array.from(ref).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return { url: m[1].replace(/\.git$/i, ''), ref };
+  } catch {
+    // Keep an invalid escape in the original input for the URL validator.
+  }
+  return { url: input };
 }
 
 /** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取机器 id（user@host），共享文件夹没有（用类型名）。 */

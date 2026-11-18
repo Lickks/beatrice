@@ -233,6 +233,18 @@
     "rotate": "重新生成 URL",
     "onlyOnce": "完整地址只在创建或重新生成后、本次打开 Beatrice 期间可见；需要时请重新生成。",
     "filters": "事件过滤",
+    "addCondition": "添加载荷条件",
+    "conditionPath": "载荷字段",
+    "conditionOperator": "匹配方式",
+    "conditionValue": "匹配值",
+    "removeCondition": "删除条件",
+    "conditionOperators": {
+      "equals": "等于",
+      "not_equals": "不等于",
+      "contains": "包含",
+      "in": "属于列表",
+      "exists": "存在"
+    },
     "filtersHint": "每行一个事件名和可选的 action；任意一行命中即运行，全部留空则接收所有事件。",
     "filterEvent": "事件名",
     "filterActions": "Actions（逗号分隔）",
@@ -326,6 +338,8 @@
     }
   },
   "runs": {
+    "stop": "停止运行",
+    "stopped": "运行已停止",
     "source": "来源",
     "time": "时间",
     "status": "状态",

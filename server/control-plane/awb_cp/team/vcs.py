@@ -616,6 +616,35 @@ def mirror_pipeline(session: Session, conn: tm.TeamVcsConnection, payload: dict[
                 space_id=conn.space_id)
 
 
+def _system_hook_repo_allowed(session: Session, conn: tm.TeamVcsConnection, payload: dict[str, Any]) -> bool:
+    project = payload.get("project")
+    repo = project.get("path_with_namespace") if isinstance(project, dict) else None
+    if not isinstance(repo, str) or not repo or not conn.access_token:
+        return False
+    instance = urlparse(conn.instance_url)
+    expected_path = "/".join(p for p in (instance.path.strip("/"), repo) if p)
+    resources = session.scalars(select(tm.TeamProjectResource).where(
+        tm.TeamProjectResource.space_id == conn.space_id, tm.TeamProjectResource.kind == "awb"))
+    for resource in resources:
+        ref = resource.ref_json or {}
+        raw = ref.get("git_url") if ref.get("source") == "git" else None
+        if not raw or git_url_project(raw) != (instance.hostname, expected_path):
+            continue
+        parsed = urlparse(raw)
+        if parsed.scheme in ("http", "https") and (parsed.scheme, parsed.netloc.lower()) != (instance.scheme, instance.netloc.lower()):
+            continue
+        break
+    else:
+        return False
+    try:
+        return isinstance(gitlab_request(conn.instance_url, conn.access_token, "GET",
+                                         f"/projects/{quote(repo, safe='')}"), dict)
+    except GitLabHTTPError as exc:
+        if exc.http_status in (401, 403, 404):
+            return False
+        raise
+
+
 def handle_webhook(ctx: TeamContext, connection_id: str, token: str, event: str, body: bytes) -> None:
     with ctx.session() as session:
         conn = session.get(tm.TeamVcsConnection, connection_id)
@@ -632,7 +661,10 @@ def handle_webhook(ctx: TeamContext, connection_id: str, token: str, event: str,
             return
         if not isinstance(payload, dict):
             return
-        if event == "Merge Request Hook":
+        if event == "System Hook":
+            if payload.get("object_kind") == "merge_request" and _system_hook_repo_allowed(session, conn, payload):
+                mirror_merge_request(session, ctx, conn, payload)
+        elif event == "Merge Request Hook":
             mirror_merge_request(session, ctx, conn, payload)
         elif event == "Pipeline Hook":
             mirror_pipeline(session, conn, payload)
@@ -842,15 +874,15 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
 
 
 def link_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, pr: tm.TeamPullRequest,
-                      actor_id: str) -> None:
+                      actor_id: str, *, actor_type: str = ACTOR_MEMBER) -> None:
     link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
     added = link is None or link.excluded
     if link is None:
         insert_if_absent(session, tm.TeamIssuePullRequest(
-            issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_MEMBER, linked_by_id=actor_id,
+            issue_id=issue.id, pull_request_id=pr.id, linked_by_type=actor_type, linked_by_id=actor_id,
             close_intent=False, excluded=False, linked_at=iso()))  # 撞键 = 并发的另一次已经关联上了
     elif link.excluded:
-        link.excluded, link.linked_by_type, link.linked_by_id, link.linked_at = False, ACTOR_MEMBER, actor_id, iso()
+        link.excluded, link.linked_by_type, link.linked_by_id, link.linked_at = False, actor_type, actor_id, iso()
     session.flush()
     if added:
         maybe_auto_complete(session, ctx, issue.id)
@@ -893,6 +925,17 @@ def _adopt_orphan_prs(session: Session, conn: tm.TeamVcsConnection) -> None:
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
+
+
+def set_issue_pr_auto_complete(session: Session, issue: tm.TeamIssue, disabled: bool,
+                               *, actor_type: str, actor_id: str) -> dict[str, Any]:
+    if bool(issue.pr_auto_complete_disabled) != disabled:
+        issue.pr_auto_complete_disabled = disabled
+        issue.updated_at = iso()
+        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                        actor_id=actor_id, action="pr_auto_complete_changed", details={"disabled": disabled})
+        _issue_changed(session, issue)
+    return issue_pull_requests(session, issue)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -1042,14 +1085,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("disabled is required", "team_vcs_disabled_required")
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
-            if bool(issue.pr_auto_complete_disabled) != body["disabled"]:
-                issue.pr_auto_complete_disabled = body["disabled"]
-                issue.updated_at = iso()
-                record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_MEMBER,
-                                actor_id=user["id"], action="pr_auto_complete_changed",
-                                details={"disabled": body["disabled"]})
-            _issue_changed(session, issue)
-            return ok(issue_pull_requests(session, issue))
+            return ok(set_issue_pr_auto_complete(session, issue, body["disabled"],
+                                                 actor_type=ACTOR_MEMBER, actor_id=user["id"]))
 
     # 任务 / 团队空间删除时清掉关联行（team_issue_pull_requests 没有 space_id，spaces 的通用清理够不到）
     def on_issue_deleted(session: Session, *, issue: tm.TeamIssue, **_kw: Any) -> None:
@@ -1062,7 +1099,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.bus.on("issue.deleted", on_issue_deleted)
     ctx.bus.on("space.deleted", on_space_deleted)
 
-    from awb_cp.team.tools import _checked, _issue, _p
+    from awb_cp.team.tools import _actor, _checked, _issue, _p
 
     schema = {"type": "object", "additionalProperties": False, "required": ["issue_id"],
               "properties": {"issue_id": _p("string", "Issue identifier like S-12 (or the internal issue id)")}}
@@ -1098,3 +1135,36 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     "with the team space's connection. Large merge requests are cut off (truncated=true); open "
                     "web_url for the full diff.",
     )(_checked(diff_schema, tool_issue_pr_diff))
+
+
+    def register_pr_write(name: str, description: str, fields: dict[str, Any], handler: Any) -> None:
+        write_schema = {"type": "object", "required": ["issue_id", *fields], "additionalProperties": False,
+                        "properties": {**schema["properties"], **fields}}
+        ctx.tools.register(name, category="issue", input_schema=write_schema, description=description)(
+            _checked(write_schema, handler))
+
+    def tool_link(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        issue = _issue(session, tctx, ident, args["issue_id"])
+        pr = find_pull_request(session, issue.space_id, {"url": args["url"]})
+        link_pull_request(session, tctx, issue, pr, ident.employee_id, actor_type=ident.actor_type)
+        return issue_pull_requests(session, issue)
+
+    def tool_unlink(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        issue = _issue(session, tctx, ident, args["issue_id"])
+        pr = find_pull_request(session, issue.space_id, {"pull_request_id": args["pull_request_id"]})
+        link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
+        if link is None or link.excluded:
+            raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        unlink_pull_request(session, tctx, issue, pr, ident.actor_type, ident.employee_id)
+        return issue_pull_requests(session, issue)
+
+    def tool_set_auto_complete(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        issue = _issue(session, tctx, ident, args["issue_id"])
+        return set_issue_pr_auto_complete(session, issue, args["disabled"], **_actor(ident))
+
+    register_pr_write("issue_pull_request_link", "Link a GitLab merge request already synced to this team space.",
+                      {"url": _p("string", "GitLab merge request URL")}, tool_link)
+    register_pr_write("issue_pull_request_unlink", "Unlink a merge request from an issue and prevent automatic relinking.",
+                      {"pull_request_id": _p("string", "ID from issue_pull_requests")}, tool_unlink)
+    register_pr_write("issue_set_pr_auto_complete", "Enable or disable automatic issue completion after merge.",
+                      {"disabled": _p("boolean", "True disables auto-completion for this issue")}, tool_set_auto_complete)

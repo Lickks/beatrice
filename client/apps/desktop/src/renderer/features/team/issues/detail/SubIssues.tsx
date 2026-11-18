@@ -214,6 +214,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
       spaceId={issue.space_id}
       open={creating}
       onOpenChange={setCreating}
+      copyFromParent={issue}
       defaults={{ parent_id: issue.id, project_id: issue.project_id, stage: lastStage }}
     />
   );

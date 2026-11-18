@@ -65,6 +65,21 @@ def test_project_crud_and_events() -> None:
     assert events(x, x.alice)[:2] == ["project:created", "project:updated"]
 
 
+def test_project_archive_hides_it_and_rejects_new_work_until_restored() -> None:
+    x = setup()
+    project = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "Launch"})
+    pid = project["id"]
+    call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "Original", "project_id": pid})
+    route = f"/projects/{pid}/archive"
+    assert call(x, "PUT", route, x.alice, {"archived": True})["archived_at"]
+    assert call(x, "GET", "/spaces/tsp/projects", x.alice) == []
+    assert [row["id"] for row in call(x, "GET", "/spaces/tsp/projects?archived=true", x.alice)] == [pid]
+    assert call(x, "GET", f"/projects/{pid}", x.alice)["issue_count"] == 1
+    call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "New", "project_id": pid}, status=400)
+    assert call(x, "PUT", route, x.alice, {"archived": False})["archived_at"] is None
+    assert call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "New", "project_id": pid})["project_id"] == pid
+
+
 def test_project_validation() -> None:
     x = setup()
     for body in ({"title": ""}, {"title": "a", "status": "active"}, {"title": "a", "priority": "p0"},

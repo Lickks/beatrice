@@ -24,6 +24,7 @@
     "read": "已讀"
   },
   "field": {
+    "requester": "代建請求人",
     "status": "狀態",
     "priority": "優先級",
     "assignee": "負責人",
@@ -157,6 +158,7 @@
     "board": "看板"
   },
   "create": {
+    "copyParentFields": "從父任務複製欄位",
     "button": "新建任務",
     "title": "新建任務",
     "titlePlaceholder": "任務標題",
@@ -203,6 +205,9 @@
     "blocked": "有檔案還沒傳完，傳完（或移除傳失敗的）才能傳送"
   },
   "attachment": {
+    "downloading": "下載中…",
+    "copyContents": "複製內容",
+    "contentsCopied": "已複製內容",
     "add": "添加附件",
     "delete": "刪除附件 {{name}}",
     "deleteTitle": "刪除這個附件？",
@@ -461,6 +466,9 @@
     "changeOriginal": "更改原任務"
   },
   "deliverables": {
+    "copyLatestLink": "複製最新版本連結",
+    "linkCopied": "已複製連結",
+    "copyFailed": "複製失敗",
     "title": "产物",
     "version": "第 {{n}} 版"
   },

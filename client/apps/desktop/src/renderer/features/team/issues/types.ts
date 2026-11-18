@@ -98,6 +98,8 @@ export interface TeamIssue {
   assignee_id: string | null;
   creator_type: ActorType;
   creator_id: string;
+  requester_id?: string | null;
+  merge_requests?: { id: string; number: number; state: string; title: string; html_url: string }[];
   parent_id: string | null;
   stage: number | null;
   project_id: string | null;

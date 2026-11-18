@@ -1,5 +1,7 @@
 {
   "page": {
+    "archived": "已封存的專案",
+    "archivedEmpty": "沒有已封存的專案",
     "title": "專案",
     "new": "新建專案",
     "search": "搜尋專案",
@@ -50,6 +52,9 @@
     "employees": "數位員工"
   },
   "action": {
+    "archiveProject": "封存專案",
+    "restoreProject": "還原專案",
+    "deletingProject": "正在刪除…",
     "cancel": "取消",
     "save": "儲存",
     "create": "建立",

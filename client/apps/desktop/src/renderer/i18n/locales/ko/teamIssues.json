@@ -24,6 +24,7 @@
     "read": "읽음"
   },
   "field": {
+    "requester": "생성 요청자",
     "status": "상태",
     "priority": "우선순위",
     "assignee": "담당자",
@@ -157,6 +158,7 @@
     "board": "보드"
   },
   "create": {
+    "copyParentFields": "상위 작업에서 필드 복사",
     "button": "새 이슈",
     "title": "새 이슈",
     "titlePlaceholder": "이슈 제목",
@@ -203,6 +205,9 @@
     "blocked": "아직 업로드 중인 파일이 있습니다. 완료될 때까지(실패한 파일은 제거하고) 보낼 수 없습니다"
   },
   "attachment": {
+    "downloading": "다운로드 중…",
+    "copyContents": "내용 복사",
+    "contentsCopied": "내용을 복사했습니다",
     "add": "파일 첨부",
     "delete": "첨부 파일 {{name}} 삭제",
     "deleteTitle": "이 첨부 파일을 삭제할까요?",
@@ -461,6 +466,9 @@
     "changeOriginal": "원본 변경"
   },
   "deliverables": {
+    "copyLatestLink": "최신 버전 링크 복사",
+    "linkCopied": "링크를 복사했습니다",
+    "copyFailed": "링크를 복사할 수 없습니다",
     "title": "산출물",
     "version": "v{{n}}"
   },

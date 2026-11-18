@@ -187,6 +187,7 @@ export const REFRESH_MAP: Rule[] = [
   // 别人经分享链接加入会发 member:added：分享链接的「已用次数」跟着变（它的缓存 staleTime 为无限，只靠事件失效）
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
   { prefix: 'squad:', keys: (s) => inSpace(s, workspaceKeys.squads) },
+  { prefix: 'pull_request:', keys: (s) => inSpace(s, issueListKeys.all) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
   { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [
     ...listsFilteredBy(s, qc, 'subscribed='),

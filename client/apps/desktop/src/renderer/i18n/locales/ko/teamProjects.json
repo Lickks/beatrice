@@ -1,5 +1,7 @@
 {
   "page": {
+    "archived": "보관된 프로젝트",
+    "archivedEmpty": "보관된 프로젝트가 없습니다",
     "title": "프로젝트",
     "new": "새 프로젝트",
     "search": "프로젝트 검색",
@@ -50,6 +52,9 @@
     "employees": "디지털 직원"
   },
   "action": {
+    "archiveProject": "프로젝트 보관",
+    "restoreProject": "프로젝트 복원",
+    "deletingProject": "삭제 중…",
     "cancel": "취소",
     "save": "저장",
     "create": "만들기",

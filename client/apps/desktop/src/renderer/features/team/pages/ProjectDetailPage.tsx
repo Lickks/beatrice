@@ -316,8 +316,9 @@ export function ProjectDetailPage() {
     [projectId, setProject],
   );
 
+  const [deleting, setDeleting] = useState(false);
   const remove = async () => {
-    if (!project) return;
+    if (!project || deleting) return;
     const ok = confirm
       ? await confirm.confirm({
           title: t('action.deleteTitle', { name: project.title }),
@@ -327,11 +328,14 @@ export function ProjectDetailPage() {
         })
       : true;
     if (!ok) return;
+    setDeleting(true);
     try {
       await teamApi.del(`/team/v1/projects/${projectId}`);
       navigate(teamPath(spaceId, 'projects'));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -442,6 +446,11 @@ export function ProjectDetailPage() {
               onRename={() => setTitleDraft(project.title)}
               onTogglePin={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
               onDelete={canDeleteProject(role) ? () => void remove() : undefined}
+              archived={!!project.archived_at}
+              deleting={deleting}
+              onToggleArchive={() => void teamApi.put<TeamProject>(`/team/v1/projects/${projectId}/archive`, { archived: !project.archived_at })
+                .then((next) => setProject((old) => old ? { ...old, archived_at: next.archived_at } : old),
+                      (e: Error) => toast.error(e.message))}
             />
           </>
         }

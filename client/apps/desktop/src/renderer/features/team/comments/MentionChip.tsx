@@ -18,6 +18,7 @@ import { teamPath } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
 import { teamQueryClient } from '../query/client';
 import { goalDetailOptions } from '../query/pageQueries';
+import { decodeTeamError } from '../api';
 import { issueDetailOptions } from '../query/issueDetail';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { mentionCard } from './MentionHoverCard';
@@ -44,7 +45,11 @@ type ChipProps = { kind: MentionKind; id: string; label: string; className?: str
 
 function IssueChipContent({ id, label }: { id: string; label: string }) {
   const catalog = useIssueCatalog();
-  const issue = useQuery(issueDetailOptions(id), teamQueryClient).data;
+  const issue = useQuery({
+    ...issueDetailOptions(id),
+    refetchOnWindowFocus: (query) => query.state.status === 'error'
+      && ![403, 404].includes(decodeTeamError(query.state.error).status) ? 'always' : false,
+  }, teamQueryClient).data;
   if (!issue?.id) return <>{label}</>;
   return (
     <span className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 align-bottom">

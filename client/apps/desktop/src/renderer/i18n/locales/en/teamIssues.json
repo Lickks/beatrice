@@ -24,6 +24,7 @@
     "read": "Read"
   },
   "field": {
+    "requester": "Requested by",
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
@@ -157,6 +158,7 @@
     "board": "Board"
   },
   "create": {
+    "copyParentFields": "Copy fields from parent",
     "button": "New issue",
     "title": "New issue",
     "titlePlaceholder": "Issue title",
@@ -203,6 +205,9 @@
     "blocked": "A file is still uploading. Wait for it to finish (or remove the failed one) before sending"
   },
   "attachment": {
+    "downloading": "Downloading…",
+    "copyContents": "Copy contents",
+    "contentsCopied": "Contents copied",
     "add": "Attach files",
     "delete": "Delete attachment {{name}}",
     "deleteTitle": "Delete this attachment?",
@@ -466,6 +471,9 @@
     "changeOriginal": "Change original"
   },
   "deliverables": {
+    "copyLatestLink": "Copy latest version link",
+    "linkCopied": "Link copied",
+    "copyFailed": "Could not copy link",
     "title": "Outputs",
     "version": "v{{n}}"
   },

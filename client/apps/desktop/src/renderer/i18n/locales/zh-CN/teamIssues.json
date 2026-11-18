@@ -24,6 +24,7 @@
     "read": "已读"
   },
   "field": {
+    "requester": "代建请求人",
     "status": "状态",
     "priority": "优先级",
     "assignee": "负责人",
@@ -157,6 +158,7 @@
     "board": "看板"
   },
   "create": {
+    "copyParentFields": "从父任务复制字段",
     "button": "新建任务",
     "title": "新建任务",
     "titlePlaceholder": "任务标题",
@@ -203,6 +205,9 @@
     "blocked": "有文件还没传完，传完（或移除传失败的）才能发送"
   },
   "attachment": {
+    "downloading": "下载中…",
+    "copyContents": "复制内容",
+    "contentsCopied": "已复制内容",
     "add": "添加附件",
     "delete": "删除附件 {{name}}",
     "deleteTitle": "删除这个附件？",
@@ -461,6 +466,9 @@
     "changeOriginal": "更改原任务"
   },
   "deliverables": {
+    "copyLatestLink": "复制最新版本链接",
+    "linkCopied": "已复制链接",
+    "copyFailed": "复制失败",
     "title": "产物",
     "version": "第 {{n}} 版"
   },

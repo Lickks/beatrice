@@ -3665,7 +3665,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       payload:
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
-        | { type: 'team-issue'; spaceId: string; issueId: string }
+        | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
         | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
@@ -3700,7 +3700,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       } else if (p.type === 'team-issue') {
         if (typeof p.spaceId !== 'string' || !/^[\w-]{1,128}$/.test(p.spaceId) ||
             typeof p.issueId !== 'string' || !/^[\w-]{1,128}$/.test(p.issueId)) return;
-        callback({ type: 'team-issue', spaceId: p.spaceId, issueId: p.issueId });
+        const deliverable = p.deliverable;
+        if (deliverable !== undefined && (typeof deliverable !== 'string' || !deliverable
+          || deliverable.length > 512 || /[\r\n\u0000]/.test(deliverable))) return;
+        callback({ type: 'team-issue', spaceId: p.spaceId, issueId: p.issueId,
+          ...(typeof deliverable === 'string' ? { deliverable } : {}) });
       } else if (p.type === 'session' && typeof p.id === 'string' && p.id.length > 0) {
         callback({
           type: 'session',
@@ -3741,7 +3745,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   takePendingDeepLink: (): Promise<
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
-    | { type: 'team-issue'; spaceId: string; issueId: string }
+    | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
     | { type: 'team-join'; code: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }

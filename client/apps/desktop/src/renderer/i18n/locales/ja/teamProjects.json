@@ -1,5 +1,7 @@
 {
   "page": {
+    "archived": "アーカイブ済みプロジェクト",
+    "archivedEmpty": "アーカイブ済みのプロジェクトはありません",
     "title": "プロジェクト",
     "new": "新規プロジェクト",
     "search": "プロジェクトを検索",
@@ -50,6 +52,9 @@
     "employees": "デジタル社員"
   },
   "action": {
+    "archiveProject": "プロジェクトをアーカイブ",
+    "restoreProject": "プロジェクトを復元",
+    "deletingProject": "削除中…",
     "cancel": "キャンセル",
     "save": "保存",
     "create": "作成",
