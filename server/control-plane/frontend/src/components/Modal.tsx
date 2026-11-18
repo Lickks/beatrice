@@ -14,9 +14,11 @@ export default function Modal({
   children,
   footer,
   wide = false,
+  className = "",
 }: {
   open: boolean;
-  title: string;
+  title: ReactNode;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -37,7 +39,7 @@ export default function Modal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className={`modal form-modal${wide ? " wide" : ""}`}
+        className={`modal form-modal${wide ? " wide" : ""} ${className}`}
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}

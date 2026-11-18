@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { configureNodeDeployment, getNodeDeployment, nodeInstallAction, startNodeInstall, type ControlPlaneNode, type NodeDeploymentOverview, type NodeInstallJob } from "../../api";
 import Modal from "../../components/Modal";
@@ -7,6 +7,7 @@ import { message } from "./shared";
 import "../../styles/node-deployment.css";
 
 const STEPS = [["connect", "连接机器"], ["inspect", "检查环境"], ["runtime", "准备运行环境"], ["image", "传输并校验镜像"], ["database", "准备数据库"], ["configure", "配置节点与对外访问"], ["start", "启动节点"], ["register", "检查接入"], ["engines", "配置引擎"], ["complete", "完成"]];
+const STOPPABLE = ["queued", "running", "waiting_fingerprint", "waiting_confirm", "awaiting_auth"];
 const STATUS: Record<string, string> = {queued: "排队中", running: "执行中", waiting_fingerprint: "确认主机指纹", waiting_confirm: "确认安装", awaiting_auth: "等待引擎配置", succeeded: "部署完成", failed: "未完成", stopped: "已停止", cleaned: "已清理"};
 const EMPTY = {name: "", host: "", port: 22, username: "root", public_url: "", mode: "install", node_id: "", memory_gb: 4, version: "", password: "", private_key: "", passphrase: "", sudo_password: ""};
 
@@ -16,6 +17,8 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
   const [searchParams, setSearchParams] = useSearchParams();
   const [overview, setOverview] = useState<NodeDeploymentOverview | null>(null);
   const [form, setForm] = useState(EMPTY);
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [auth, setAuth] = useState("password");
   const [configOpen, setConfigOpen] = useState(false);
   const [config, setConfig] = useState<Record<string, string | number>>({control_url: "", mysql_host: "", mysql_port: 3306, mysql_user: "", mysql_source: "%", mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: ""});
@@ -39,6 +42,14 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
   useEffect(() => { void load(); const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 3000); return () => window.clearInterval(timer); }, [load]);
   useEffect(() => { setConfirmed(false); setCode(""); setCleanup(false); setEditingConnection(false); setConnection({password: "", private_key: "", passphrase: "", sudo_password: ""}); }, [selected, overview?.jobs.find(j => j.id === selected)?.status]);
   const job = overview?.jobs.find(j => j.id === selected);
+  const currentStep = Math.max(0, STEPS.findIndex(([step]) => step === job?.step));
+  const closeCreate = () => {
+    setCredentialsOpen(false);
+    setPasswordVisible(false);
+    setForm(EMPTY);
+    setError("");
+    onClose();
+  };
   const action = async (fn: () => Promise<unknown>) => {
     setBusy(true); setError("");
     try { await fn(); await load(); onChange(); } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
@@ -48,7 +59,7 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
     event.preventDefault();
     void action(async () => {
       const created = await startNodeInstall(token, {...form, password: auth === "password" ? form.password : "", private_key: auth === "key" ? form.private_key : ""});
-      setForm(EMPTY); setSelected(created.id); onClose();
+      closeCreate(); setSelected(created.id);
     });
   };
   const field = (key: keyof typeof EMPTY, label: string, props: Record<string, unknown> = {}) => <label>{label}<input value={form[key]} onChange={e => setForm({...form, [key]: ["port", "memory_gb"].includes(key) ? Number(e.target.value) : e.target.value})} {...props} /></label>;
@@ -66,13 +77,13 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
         <span className="deploy-job-name" title={item.name}>{item.name}</span><span>{STATUS[item.status] || item.status}</span><RelTime value={item.updated_at} />
       </button>)}</div>}
     </Section>
-    <Modal open={open} title="通过 SSH 添加节点" onClose={onClose} wide footer={<>
-      <button type="button" className="secondary" onClick={onClose}>取消</button>
-      <button type="submit" form="node-install-form" disabled={busy || (form.mode !== "adopt" && !overview?.configured) || !overview?.executor_online}>{busy ? "提交中…" : "连接并检查"}</button>
+    <Modal open={open && !credentialsOpen} title="通过 SSH 添加节点" onClose={closeCreate} footer={<>
+      <button type="button" className="secondary" onClick={closeCreate}>取消</button>
+      <button type="submit" form="node-install-target" disabled={busy || (form.mode !== "adopt" && !overview?.configured) || !overview?.executor_online}>继续</button>
     </>}>
       {!overview?.configured && form.mode !== "adopt" && <p>先关闭此窗口，在「节点部署 → 部署配置」填写数据库、证书等公共配置。</p>}
       {error && <ErrorBar>{error}</ErrorBar>}
-      <form id="node-install-form" onSubmit={create} className="deploy-form">
+      <form id="node-install-target" onSubmit={event => { event.preventDefault(); setCredentialsOpen(true); }} className="deploy-form">
         <label>部署方式<select value={form.mode} onChange={e => setForm({...form, mode: e.target.value, node_id: ""})}>
           <option value="install">新增节点</option><option value="adopt">接管已有节点</option><option value="reinstall">重装已有节点</option>
         </select></label>
@@ -82,14 +93,29 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
         <div className="deploy-grid">{field("name", "节点名称", {required: true, maxLength: 128})}{field("public_url", "节点对外地址", {required: true, type: "url", maxLength: 2048, placeholder: "https://node.example.com"})}</div>
         <div className="deploy-grid">{field("host", "SSH 主机地址", {required: true, maxLength: 253, placeholder: "IP 或域名"})}{field("port", "SSH 端口", {required: true, type: "number", min: 1, max: 65535})}{field("username", "登录账号", {required: true, maxLength: 64})}{field("memory_gb", "节点内存上限（GB）", {required: true, type: "number", min: 2, max: 1048576})}</div>
         {form.mode !== "adopt" && <label>节点版本<select required value={form.version} onChange={e => setForm({...form, version: e.target.value})}><option value="">请选择已上传的签名镜像</option>{overview?.images.map(i => <option key={i.version}>{i.version}</option>)}</select></label>}
-        <label>登录方式<select value={auth} onChange={e => setAuth(e.target.value)}><option value="password">密码</option><option value="key">私钥</option></select></label>
-        {auth === "password" ? field("password", "SSH 登录密码", {required: true, type: "password", maxLength: 4096, autoComplete: "new-password"}) : <>
-          <label>SSH 私钥<textarea value={form.private_key} rows={5} maxLength={32768} required spellCheck={false} onChange={e => setForm({...form, private_key: e.target.value})} /></label>
-          {field("passphrase", "私钥口令（如有）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
-        </>}
-        {form.username !== "root" && field("sudo_password", "sudo 密码（免密 sudo 可留空）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
         <p className="muted">仅支持专用 Ubuntu / Debian x86_64 机器。</p>
       </form>
+    </Modal>
+    <Modal open={open && credentialsOpen} title={<>通过 SSH 添加节点 <small className="deploy-target">{form.username}@{form.host}:{form.port}</small></>} onClose={closeCreate} className="deploy-wizard" footer={<>
+      <span className="muted">登录凭据用于本次部署任务。</span>
+      <button type="button" className="secondary" disabled={busy} onClick={() => { setPasswordVisible(false); setCredentialsOpen(false); }}>上一步</button>
+      <button type="button" className="secondary deploy-stop" disabled={busy} onClick={closeCreate}>停止</button>
+    </>}>
+      <ol className="deploy-steps">
+        {STEPS.map(([key, label], index) => <li key={key} aria-current={index === 0 ? "step" : undefined}>
+          <div className="deploy-step-heading"><span className="deploy-step-mark" aria-hidden="true" />{label}</div>
+          {index === 0 && <form onSubmit={create} className="deploy-step-panel deploy-form">
+            {error && <ErrorBar>{error}</ErrorBar>}
+            <label>登录方式<select value={auth} onChange={e => setAuth(e.target.value)}><option value="password">密码</option><option value="key">私钥</option></select></label>
+            {auth === "password" ? <>{field("password", "SSH 登录密码", {required: true, type: passwordVisible ? "text" : "password", maxLength: 4096, autoComplete: "new-password"})}<button type="button" className="secondary sm" onClick={() => setPasswordVisible(value => !value)}>{passwordVisible ? "隐藏密码" : "显示密码"}</button></> : <>
+              <label>SSH 私钥<textarea value={form.private_key} rows={5} maxLength={32768} required spellCheck={false} onChange={e => setForm({...form, private_key: e.target.value})} /></label>
+              {field("passphrase", "私钥口令（如有）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
+            </>}
+            {form.username !== "root" && field("sudo_password", "sudo 密码（免密 sudo 可留空）", {type: "password", maxLength: 4096, autoComplete: "new-password"})}
+            <div className="deploy-step-actions"><button type="submit" disabled={busy}>{busy ? "正在连接…" : "继续"}</button></div>
+          </form>}
+        </li>)}
+      </ol>
     </Modal>
     <Modal open={configOpen} title="节点部署配置" onClose={() => setConfigOpen(false)} wide footer={<><button type="button" className="secondary" onClick={() => setConfigOpen(false)}>取消</button><button type="submit" form="node-deployment-config" disabled={busy || !overview?.executor_registered}>保存配置</button></>}>
       {error && <ErrorBar>{error}</ErrorBar>}
@@ -99,12 +125,21 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
         {cfgField("mysql_password", "建库账号密码", 4096, true)}{cfgField("mysql_ca", "MySQL CA（PEM）", 32768, true, true)}{cfgField("tls_cert", "节点 TLS 证书链（PEM）", 65536, false, true)}{cfgField("tls_key", "节点 TLS 私钥（PEM）", 32768, true, true)}
       </form>
     </Modal>
-    <Modal open={!!job} title={job ? `部署节点 · ${job.name}` : "节点部署"} onClose={() => setSelected("")} wide>
-      {job && <div className="deploy-form">
+    <Modal open={!!job} title={job ? <>通过 SSH 添加节点 <small className="deploy-target">{job.username}@{job.host}:{job.port}</small></> : "节点部署"} onClose={() => setSelected("")} className="deploy-wizard" footer={job && <>
+      <span className="muted">{STOPPABLE.includes(job.status) ? "关闭窗口后，可从部署记录继续查看。" : STATUS[job.status]}</span>
+      {STOPPABLE.includes(job.status) && <button type="button" className="secondary deploy-stop" disabled={busy || job.cancel_requested} onClick={() => void operate("stop")}>{job.cancel_requested ? "正在停止…" : "停止"}</button>}
+      {job.status === "succeeded" && <Link className="link" to={`/nodes/${encodeURIComponent(job.node_id)}`}>查看节点 →</Link>}
+    </>}>
+      {job && <>
+      <ol className="deploy-steps">
+      {STEPS.map(([key, label], index) => {
+        const done = index < currentStep || job.status === "succeeded";
+        const active = index === currentStep;
+        return <li key={key} className={done ? "done" : ""} aria-current={active ? "step" : undefined}>
+          <div className="deploy-step-heading"><span className="deploy-step-mark" aria-label={done ? "已完成" : undefined}>{done ? "✓" : ""}</span>{label}</div>
+          {active && <div className="deploy-step-panel deploy-form">
+        <strong>{job.status === "succeeded" ? "节点已就绪" : STATUS[job.status] || job.status}</strong>
         {error && <ErrorBar>{error}</ErrorBar>}
-        <p className="deploy-wrap">{job.username}@{job.host}:{job.port} · {STATUS[job.status]} · {job.public_url}</p>
-        <ol className="deploy-steps">{STEPS.map(([key, label], index) => { const current = STEPS.findIndex(([key]) => key === job.step); return <li key={key} className={index < current ? "done" : index === current ? "current" : ""}><span>{index < current ? "✓" : index + 1}</span>{label}{index === current && <small>{STATUS[job.status]}</small>}</li>; })}</ol>
-        {job.events && job.events.length > 0 && <details><summary>步骤记录</summary><ol>{job.events.map((event, index) => <li key={index}>{STEPS.find(([key]) => key === event.step)?.[1] || event.step} · {new Date(event.at).toLocaleTimeString("zh-CN", {hour12: false})}</li>)}</ol></details>}
         {job.error && <ErrorBar>{job.error}</ErrorBar>}
         {job.status === "waiting_fingerprint" && <><p>请核对目标机器的 SSH 主机指纹：</p><code className="deploy-wrap">{job.fingerprint}</code><label className="deploy-check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对这是要部署的机器</label><button disabled={busy || !confirmed} onClick={() => void operate("fingerprint", {fingerprint: job.fingerprint})}>确认并检查环境</button></>}
         {job.status === "waiting_confirm" && <>
@@ -136,9 +171,13 @@ export default function NodeDeployment({token, nodes, open, onClose, onChange}: 
             <button disabled={busy || Boolean(connection.password) === Boolean(connection.private_key)}>更新凭据并重试</button>
           </form>}
         </>}
-        {["queued", "running", "waiting_fingerprint", "waiting_confirm", "awaiting_auth"].includes(job.status) && <button className="secondary" disabled={busy || job.cancel_requested} onClick={() => void operate("stop")}>{job.cancel_requested ? "正在安全停止…" : "停止任务"}</button>}
         {job.mode === "install" && ["failed", "stopped"].includes(job.status) && <><label className="deploy-check"><input type="checkbox" checked={cleanup} onChange={e => setCleanup(e.target.checked)} />清理本次创建的节点容器、数据卷、独立数据库和节点配置；已安装的宿主软件和系统设置保留</label><button className="secondary" disabled={busy || !cleanup} onClick={() => void operate("cleanup", {confirm: true})}>清理本次安装</button></>}
-      </div>}
+          </div>}
+        </li>;
+      })}
+      </ol>
+      {!!job.events?.length && <details className="deploy-history"><summary>步骤记录</summary><ol>{job.events.map((event, index) => <li key={index}>{STEPS.find(([key]) => key === event.step)?.[1] || event.step} · {new Date(event.at).toLocaleTimeString("zh-CN", {hour12: false})}</li>)}</ol></details>}
+      </>}
     </Modal>
   </>;
 }
