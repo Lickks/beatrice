@@ -99,17 +99,8 @@ export interface ManagedBrowserConfigOptions {
  * (`browser-backend-settings-store` resolves `'external'` as the system default,
  * so this config is what a user who never touched the toggle gets.)
  *
- * SECURITY POSTURE:
- *  - Only the fake-IP ranges used by system proxies are exempted from the SSRF
- *    guard. This prevents Surge/Clash/sing-box DNS answers (198.18.0.0/15 or
- *    IPv6 ULA) from making ordinary public sites look like SSRF attempts while
- *    localhost, RFC1918, metadata, link-local, and other special-use addresses
- *    remain blocked.
- *  - Page-context `evaluate` (and recipe `evaluate` steps) run author/agent JS in
- *    Chromium, whose network stack is NOT subject to the Node SSRF guard — a
- *    same-origin `fetch` there can reach any host the browser can. This residual
- *    surface is accepted as inherent to browser automation (it's the same
- *    capability the `act:evaluate` tool already exposes), not a regression.
+ * Direct desktop navigation uses the user's network, including private and
+ * loopback addresses. Explicit proxy launches use a public-hostname allowlist.
  */
 /**
  * Launch arguments for a proxied start.
@@ -249,8 +240,6 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
         ...(useRealProfile ? ['--allow-browser-signin=false'] : []),
         ...(proxyServer ? buildProxyLaunchArgs(proxyServer, route.allowedHostnames) : []),
       ],
-      // DIRECT keeps the product SSRF posture above: only the proxy fake-IP
-      // ranges are exempt, private/loopback/metadata stay blocked.
       // PROXIED is an explicit "only these public hosts, through this
       // operator-chosen egress" contract. It keeps only RFC 2544's
       // 198.18.0.0/15 (Clash/Surge/sing-box fake IPs, nothing real lives
@@ -262,10 +251,7 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
             allowRfc2544BenchmarkRange: true,
             ...(route.allowedHostnames ? { hostnameAllowlist: [...route.allowedHostnames] } : {}),
           }
-        : {
-            allowRfc2544BenchmarkRange: true,
-            allowIpv6UniqueLocalRange: true,
-          },
+        : { dangerouslyAllowPrivateNetwork: true },
       profiles: {
         [defaultProfile]: {
           driver: MANAGED_DRIVER,

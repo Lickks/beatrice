@@ -96,7 +96,7 @@ async function removeAutomation(name) {
   await cell.waitFor({ state: 'detached' });
 }
 
-/** 浏览器自动化切到内置浏览器（右栏 webview）跑完 fn 再按原样放回：外置 Chrome 只放行公网 http(s)，打不开 data: 页面。 */
+/** 用内置浏览器（右栏 webview）运行用例，结束后恢复原设置。 */
 async function withEmbeddedBrowser(fn) {
   const state = await page.evaluate(() => window.electronAPI.browserBackend.getState());
   await page.evaluate(() => window.electronAPI.browserBackend.setKind('rsb-webview'));

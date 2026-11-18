@@ -21,6 +21,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-11-18 | 单条接入 `c7c64e99e0`（#4062）的内网导航行为：内置和外置浏览器都支持直连内网网站，显式代理沿用 HTTPS 公网域名名单。 | `9e244c9ad3` | `Beatrice` |
 | 2026-11-06 | `9e244c9ad..4f9027921d` 一轮 A+B+C **梭哈**（用户拍板「一次性全接」）：908 个 PR 单元里 800 个碰桌面，分档 A 75 / B 70 / C 66 / 已包含 20 / D 569；实际落地 **152 条**，59 条因缺前置或结构分叉没接（清单 `docs/plans/Cindy上游接入清单-2026-11-06.md`）。4 条并行线各在一个 worktree 解冲突后整合。过程要点：① 分档后又补了一轮「上游修的缺陷本仓是否真有」核对，153 条 A/B 里 96 条确有、49 条需按本仓改写、5 条本仓无此路径转 D、3 条已包含；② 上游提交带进来的 24 个 CRLF 文件归一 LF（否则合并整文件报冲突）；③ 合并遗留的「只搬调用没搬定义」逐处补回：`hasCompleteUsageSnapshot`、`dCacheCreate1h`、`requestToleratingArchivedThread`、`isTerminalTurnEvent`、`AgentEvent.hostProjection`、`isToolResultFailureLike`、`ScheduleMutationGuard`/`assertScheduleMutationGuard`；④ 测试与源码版本差按新行为对齐（agent-input-coordinator 342、sessionsStore 26、maker-shared 1298、maker-scheduler 261、maker-core 仅剩基线 3 条环境相关失败）；⑤ `ScheduleFormDialog` 的上游页签式重写没接（合并后 JSX 结构不闭合，回退本仓版本）。验证口径当时只有落点闸门、单包 typecheck 和相关单测，漏掉了 desktop 全量 typecheck，合入后又补了一轮修复（见第 6 步与已知的坑 23、24）。 | `4f9027921d`（main，`v0.1.121` 之后） | `Beatrice` |
 | 2026-10-30 | 协作补齐冷恢复串行取消、持续任务授权、账号选择恢复、回报身份、图片插话、Lead缓存、身份差量、队列失败保留与Worker错误/待确认通知；接入interrupt/merge/update/status/history及带expected_generation的运行配置工具。新增D-1942～D-1951；当前边界和验证见[协作现状](协作模式现状.md)。 | `59fdd45394`（定向协作） | `Beatrice` |
 | 2026-10-30 | Orca 九组定向对账：交付凭证、稳定计划执行快照、回报归属、错误/等待投影、完整创建选择、目标准入与同仓库源分支、FIFO 提示、诊断脱敏。AWB/SSH × Claude/Codex 保留 Server 适配；凭证增加权限/计划往返代次失效。新增 D-1930～D-1935，完整差异与验证边界见 [核查报告](协作模式现状.md)。 | `59fdd45394`（定向取协作逻辑） | `Beatrice` |

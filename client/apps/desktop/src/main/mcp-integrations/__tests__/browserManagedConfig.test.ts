@@ -50,10 +50,9 @@ describe('managed browser runtime config', () => {
     },
   );
 
-  it('allows only proxy fake-IP ranges without disabling private-network protection', () => {
-    expect(buildManagedConfig().browser?.ssrfPolicy).toEqual({
-      allowRfc2544BenchmarkRange: true,
-      allowIpv6UniqueLocalRange: true,
+  it.each([false, true])('allows private-network navigation on direct starts with useRealProfile=%s', (useRealProfile) => {
+    expect(buildManagedConfig({ useRealProfile }).browser?.ssrfPolicy).toEqual({
+      dangerouslyAllowPrivateNetwork: true,
     });
   });
 
@@ -254,15 +253,6 @@ describe('managed browser runtime config', () => {
       // route's public-host-only contract.
       allowRfc2544BenchmarkRange: true,
       hostnameAllowlist: ['*.example.com', 'auth.example.com'],
-    });
-  });
-
-  it('keeps the fake-IP-only SSRF policy for direct starts', () => {
-    // Direct mode keeps the product posture: private, loopback and metadata
-    // addresses stay blocked; proxy support must not widen it.
-    expect(buildManagedConfig({}).browser?.ssrfPolicy).toEqual({
-      allowRfc2544BenchmarkRange: true,
-      allowIpv6UniqueLocalRange: true,
     });
   });
 

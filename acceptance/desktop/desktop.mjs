@@ -669,8 +669,7 @@ export function presetSaveDialog(filePath) {
   writeFileSync(`${USER_DATA}/acc-dialog-response.json`, JSON.stringify({ filePath }));
 }
 
-/** 在本机起一个只回这一页 html 的 http 服务，给 agent 用浏览器工具打开（browser 工具只放行 http(s)，不收 data: 网址；
- * dev 实例和用例在同一台机器上，内置浏览器打得开 127.0.0.1）。用完调 close()。 */
+/** 在 dev 实例所在的电脑启动一个回环 HTTP 服务，供浏览器工具读取测试页面。用完调 close()。 */
 export async function serveHtml(html) {
   const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
