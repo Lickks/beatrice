@@ -71,6 +71,7 @@ interface FakeSessionHarness {
     continuationId: number,
     state: 'awaiting' | 'active' | 'cancelled',
     emit?: boolean,
+    reason?: 'all_wake_tasks_stopped',
   ): void;
 }
 
@@ -82,6 +83,7 @@ function createSessionHarness(sendImpl: SendImpl): FakeSessionHarness {
   const continuationListeners: Array<(
     continuationId: number,
     state: 'awaiting' | 'active' | 'cancelled',
+    reason?: 'all_wake_tasks_stopped',
   ) => void> = [];
   const continuationStates = new Map<
     number,
@@ -131,11 +133,11 @@ function createSessionHarness(sendImpl: SendImpl): FakeSessionHarness {
     emitStatus(status) {
       for (const listener of [...statusListeners]) listener(status);
     },
-    setContinuationState(continuationId, state, emit = false) {
+    setContinuationState(continuationId, state, emit = false, reason) {
       continuationStates.set(continuationId, state);
       if (!emit) return;
       for (const listener of [...continuationListeners]) {
-        listener(continuationId, state);
+        listener(continuationId, state, reason);
       }
     },
   };
@@ -180,6 +182,7 @@ function createRunnerHarness(session: Session) {
   const logger: Logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
   const maker = {
     createSession: vi.fn(async () => session),
+    getSession: vi.fn(() => session),
     getSessionMeta: vi.fn(async () => null),
     isSessionAlive: vi.fn(() => false),
     closeSession: vi.fn(async () => undefined),
@@ -361,13 +364,13 @@ describe('MakerScheduleRunner background subagent task tracking', () => {
     expect(notifiedRun(notifier).resultText).toBe('final summary');
   });
 
-  it('continuation task stopped after done 收到 provider cancellation 后立即收口', async () => {
+  it('records the provider cancellation reason instead of reporting a partial result as complete', async () => {
     const h = createSessionHarness(acceptingSend());
     const { runner, notifier } = createRunnerHarness(h.session);
 
     const firePromise = runner.fire(baseSchedule(), createFireContext());
-    let resolved = false;
-    void firePromise.then(() => { resolved = true; });
+    const expectedError = 'Scheduled turn continuation was cancelled (reason: all_wake_tasks_stopped, continuationId: 3)';
+    const settled = expect(firePromise).rejects.toThrow(expectedError);
     await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalled());
 
     h.emit(taskUpdate('bg-task-1', 'running'));
@@ -375,11 +378,11 @@ describe('MakerScheduleRunner background subagent task tracking', () => {
     h.emit(textFinal('等待后台任务'));
     h.emit({ type: 'done', data: {}, turnContinuationId: 3 });
     await flushMicrotasks();
-    expect(resolved).toBe(false);
+    expect(notifier.notify).not.toHaveBeenCalled();
 
-    h.setContinuationState(3, 'cancelled', true);
-    await firePromise;
-    expect(notifiedRun(notifier).resultText).toBe('等待后台任务');
+    h.setContinuationState(3, 'cancelled', true, 'all_wake_tasks_stopped');
+    await settled;
+    expect(notifiedRun(notifier)).toMatchObject({ status: 'failed', errorMsg: expectedError });
   });
 
   it('host 消费父 done 前 continuation 已 active，仍等待第二个 done', async () => {

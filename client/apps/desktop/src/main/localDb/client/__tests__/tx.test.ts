@@ -2912,7 +2912,7 @@ describe('db worker tx handlers', () => {
         client.tx('orca.reserveWorkerCreation', {
           reservationId: 'replacement',
           teamId: 'team-1',
-          label: 'replacement',
+          label: 'done',
           hardLimit: 2,
           now: 100,
           expiresAt: 200,

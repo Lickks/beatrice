@@ -58,6 +58,7 @@ export interface DispatchOrcaInterAgentMessageParams {
   source: OrcaInterAgentMessageSource;
   senderLabel: string;
   workerId?: string;
+  autoBridgeFailure?: boolean;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
   imagePaths?: string[];
@@ -175,7 +176,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   hydrateActiveOrcaSession?: (sessionId: string, meta: TSessionMeta) => Promise<void>;
   ensureQueueRestored?: (sessionId: string) => Promise<boolean>;
   reserveNextInput?: (sessionId: string, item: AgentInputQueuedMessage) => void;
-  enqueueQueuedMessage: (sessionId: string, item: AgentInputQueuedMessage) => void;
+  enqueueQueuedMessage: (sessionId: string, item: AgentInputQueuedMessage) => void | Promise<void>;
   sendToSessionInternal: (
     params: OrcaInterAgentSendToSessionInternalParams,
   ) => Promise<OrcaInterAgentSendToSessionInternalResult>;
@@ -330,6 +331,8 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       : params.senderLabel;
     const agentMessageText = formatAgentMessage(params.source, params.rawContent, params.workerId, senderLabel);
     const persistedContent = formatOrcaCommunicationMessage(params.source, params.rawContent);
+    const senderWorkerId = params.source === 'worker' ? params.workerId : undefined;
+    const autoBridgeFailureWorkerId = params.autoBridgeFailure ? senderWorkerId : undefined;
     let acceptedDidRun = false;
     let revokeDirectReceipt: (() => void) | undefined;
     const runAccepted = async (): Promise<void> => {
@@ -435,13 +438,24 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         persistedContent,
         rawContent: params.rawContent,
         senderLabel: await resolveSenderLabel(),
+        autoBridgeFailureWorkerId,
+        senderWorkerId,
         createOpts,
         ...(imageFiles.length ? { files: imageFiles } : {}),
       });
       if (params.onAccepted) {
         registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback, params.onAcceptedCommit);
       }
-      deps.enqueueQueuedMessage(params.targetSessionId, queued);
+      try {
+        await deps.enqueueQueuedMessage(params.targetSessionId, queued);
+      } catch (error) {
+        discardQueuedOrcaInterAgentAcceptedCallback(clientId);
+        return failureResult({
+          ...createHostSendFailure('SEND_FAILED', error instanceof Error ? error.message : String(error)),
+          source: params.meta.source,
+          context: params.meta.context,
+        });
+      }
       log.info(logEvent, {
         targetSessionId: params.targetSessionId,
         clientId,
@@ -531,7 +545,8 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       }
     }
 
-    const shouldQueue = deps.shouldQueueNewTurn(params.targetSessionId)
+    const shouldQueue = (senderWorkerId !== undefined && !deps.getLiveSession(params.targetSessionId))
+      || deps.shouldQueueNewTurn(params.targetSessionId)
       || deps.hasSendToSessionLock(params.targetSessionId)
       || deps.getLiveSession(params.targetSessionId)?.isTurnRunning?.() === true;
     if (shouldQueue) {
@@ -552,7 +567,10 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           clientId,
           source: params.meta.source,
           context: params.meta.context,
-          origin: { kind: 'orca', senderLabel, displayText: params.rawContent },
+          origin: {
+            kind: 'orca', senderLabel, displayText: params.rawContent,
+            ...(autoBridgeFailureWorkerId ? { autoBridgeFailureWorkerId } : {}),
+          },
           onAccepted: runAccepted,
         });
         if (result.dispatched) {
@@ -586,6 +604,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           kind: 'orca',
           senderLabel: await resolveSenderLabel(),
           displayText: params.rawContent,
+          ...(autoBridgeFailureWorkerId ? { autoBridgeFailureWorkerId } : {}),
         },
       });
       if (result.ok) {
@@ -742,12 +761,27 @@ export function rebuildQueuedOrcaLeadMessage(
   };
 }
 
+export function rebuildQueuedOrcaWorkerMessage(
+  entry: AgentInputQueuedMessage, raw: string, workerId: string, workerRole: string,
+): AgentInputQueuedMessage {
+  const persistedContent = formatOrcaCommunicationMessage('worker', raw);
+  return {
+    ...entry,
+    text: formatAgentMessage('worker', raw, workerId, workerRole),
+    persistedContent,
+    chatMessage: { ...entry.chatMessage, content: persistedContent },
+    ...(entry.origin?.kind === 'orca' ? { origin: { ...entry.origin, displayText: raw } } : {}),
+  };
+}
+
 function buildQueuedOrcaInterAgentMessage(params: {
   clientId: string;
   agentMessageText: string;
   persistedContent: string;
   rawContent: string;
   senderLabel: string;
+  autoBridgeFailureWorkerId?: string;
+  senderWorkerId?: string;
   createOpts: AgentInputCreateOpts;
   files?: AgentInputSerializedFile[];
 }): AgentInputQueuedMessage {
@@ -773,6 +807,8 @@ function buildQueuedOrcaInterAgentMessage(params: {
       kind: 'orca',
       senderLabel: params.senderLabel,
       displayText: params.rawContent,
+      ...(params.autoBridgeFailureWorkerId ? { autoBridgeFailureWorkerId: params.autoBridgeFailureWorkerId } : {}),
+      ...(params.senderWorkerId ? { senderWorkerId: params.senderWorkerId } : {}),
     },
   };
 }

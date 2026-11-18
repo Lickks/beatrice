@@ -108,6 +108,22 @@ export interface OrcaLeadHistoryPage {
 
 export type OrcaLeadHistoryReader = (params: OrcaLeadHistoryReadParams) => Promise<OrcaLeadHistoryPage>;
 
+export type OrcaWorkerReportOperation =
+  | { action: 'list' }
+  | { action: 'update'; id: string; message: string }
+  | { action: 'cancel'; id: string }
+  | { action: 'merge'; ids: string[]; message: string };
+
+export interface OrcaWorkerReportQueueIdentity {
+  workerId: string;
+  workerSessionId: string;
+  leadSessionId: string;
+}
+
+export type OrcaWorkerReportQueueResult =
+  | { ok: true; messages?: Array<{ queued_message_id: string; position: number; content: string; consuming: boolean }>; queued_message_id?: string }
+  | { ok: false; error: string };
+
 export interface OrcaBridgeMcpDeps {
   /** Capture database ownership synchronously, before resolving the worker link. */
   captureLeadHistoryReader?: () => OrcaLeadHistoryReader;
@@ -144,6 +160,10 @@ export interface OrcaBridgeMcpDeps {
   }>;
   orcaTeamStore?: OrcaTeamStore;
   /** Capture report ownership before dispatch; settle only that captured obligation. */
+  workerReportQueue?: (
+    identity: OrcaWorkerReportQueueIdentity,
+    operation: OrcaWorkerReportOperation,
+  ) => Promise<OrcaWorkerReportQueueResult>;
   captureLocalWorkerReport?: (sessionId: string) => (accepted: boolean) => Promise<void>;
   dispatchInterAgentMessage?: (params: {
     targetSessionId: string;
@@ -692,6 +712,48 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
           leadVendorOptions,
         );
         return { ok: true as const, link, entry };
+      }
+
+      const runReportQueueOperation = async (workerId: string, operation: OrcaWorkerReportOperation): Promise<OrcaToolResult> => {
+        if (operation.action !== 'list') {
+          const authorization = authorizeSendToLeadCaller(resolveRuntimeMcpContext(ctx));
+          if (!authorization.ok) return text(authorization.error, true);
+        }
+        const resolved = await resolveWorkerLink(deps, ctx, workerId);
+        if (!resolved.ok) return text(resolved.error, true);
+        if (!deps.workerReportQueue) return text({ error: 'Lead queue control unavailable' }, true);
+        const { workerId: resolvedWorkerId, workerSessionId, leadSessionId } = resolved.link;
+        try {
+          const result = await deps.workerReportQueue({
+            workerId: resolvedWorkerId, workerSessionId, leadSessionId,
+          }, operation);
+          return text(result, !result.ok);
+        } catch {
+          return text({ error: 'The report queue changed or is currently unavailable.' }, true);
+        }
+      };
+
+      if (deps.workerReportQueue) {
+        const workerId = z.string().min(1).describe('Your assigned worker_id.');
+        const queuedId = z.string().min(1).describe('The queued_message_id returned by get_lead_queue_status.');
+        const message = z.string().trim().min(1).max(128_000).describe('Complete replacement report.');
+        server.tool('get_lead_queue_status', 'List your own pending reports to the Lead.', {
+          worker_id: workerId,
+        }, ({ worker_id }) => runReportQueueOperation(worker_id, { action: 'list' }));
+        server.tool('update_queued_report', 'Replace the body of one of your reports still waiting in the Lead queue.', {
+          worker_id: workerId, queued_message_id: queuedId, message,
+        }, ({ worker_id, queued_message_id, message }) =>
+          runReportQueueOperation(worker_id, { action: 'update', id: queued_message_id, message }));
+        server.tool('cancel_queued_report', 'Withdraw one of your own reports before the Lead consumes it.', {
+          worker_id: workerId, queued_message_id: queuedId,
+        }, ({ worker_id, queued_message_id }) =>
+          runReportQueueOperation(worker_id, { action: 'cancel', id: queued_message_id }));
+        server.tool('merge_queued_reports', 'Replace consecutive reports of your own with one report in the same queue position.', {
+          worker_id: workerId,
+          queued_message_ids: z.array(z.string().min(1)).min(2).max(32),
+          message,
+        }, ({ worker_id, queued_message_ids, message }) =>
+          runReportQueueOperation(worker_id, { action: 'merge', ids: queued_message_ids, message }));
       }
 
       server.tool(

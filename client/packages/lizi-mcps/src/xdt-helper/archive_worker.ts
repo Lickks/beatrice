@@ -17,7 +17,7 @@ export interface ArchiveWorkerDeps {
   archiveWorker: (params: {
     callerLeadSessionId: string;
     workerId: string;
-  }) => Promise<ControlResult<{ workerId: string }, 'WORKER_NOT_FOUND'>>;
+  }) => Promise<ControlResult<{ workerId: string; withdrawnFailureNotices?: number }, 'WORKER_NOT_FOUND'>>;
 }
 
 const DESCRIPTION =
@@ -54,6 +54,7 @@ export function registerArchiveWorkerTool(
       }
       return okPayload({
         worker_id: result.workerId,
+        ...(result.withdrawnFailureNotices ? { withdrawn_failure_notices: result.withdrawnFailureNotices } : {}),
         instruction: 'Worker archived.',
       });
     },

@@ -52,6 +52,7 @@ import type {
   BackgroundTaskSnapshot,
   SendOptions,
   TurnContinuationState,
+  TurnContinuationCancellationReason,
 } from './agents/base-agent.js';
 import {
   ASYNC_QUESTION_ANSWER,
@@ -1056,9 +1057,13 @@ export class Session {
 
   /** Subscribe to provider-owned continuation lifecycle transitions. */
   onTurnContinuationChange(
-    listener: (continuationId: number, state: TurnContinuationState) => void,
+    listener: (continuationId: number, state: TurnContinuationState, reason?: TurnContinuationCancellationReason) => void,
   ): () => void {
     return this.handle.onTurnContinuationChange?.(listener) ?? (() => undefined);
+  }
+
+  getTurnContinuationCancellationReason(continuationId: number): TurnContinuationCancellationReason | undefined {
+    return this.handle.getTurnContinuationCancellationReason?.(continuationId);
   }
 
   /** True when this runtime, not an external caller, started its own teardown. */

@@ -49,6 +49,7 @@ import type { MakerSessionCreateOpts } from '../maker-ipc/sessionRequest.js';
 import {
   dispatchInterAgentMessage,
   captureLocalWorkerReport,
+  manageOrcaWorkerReportQueue,
   isSessionInTurn,
   releaseSessionBindingsForOwnerBoundary,
   wireSessionToIpc,
@@ -956,6 +957,7 @@ export function getMaker(): Maker {
       captureLeadHistoryReader: captureOrcaLeadHistoryReader,
       dispatchInterAgentMessage,
       captureLocalWorkerReport,
+      workerReportQueue: manageOrcaWorkerReportQueue,
     } satisfies OrcaBridgeMcpDeps;
     const orcaWorkerBridgeProvider = createOrcaWorkerBridgeMcpProvider(orcaBridgeDeps);
 

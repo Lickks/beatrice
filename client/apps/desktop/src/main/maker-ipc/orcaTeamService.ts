@@ -9,7 +9,11 @@ import type {
   CollabDispatchQueuedOutcome,
   CollabDispatchSuccessOutcome,
 } from './collabSendOutcome.js';
-import { rebuildQueuedOrcaLeadMessage } from './orcaInterAgentDispatcher.js';
+import { rebuildQueuedOrcaLeadMessage, rebuildQueuedOrcaWorkerMessage } from './orcaInterAgentDispatcher.js';
+import { isOrcaCollaborationInput } from './agent-input-coordinator.js';
+import type {
+  OrcaWorkerReportOperation, OrcaWorkerReportQueueIdentity, OrcaWorkerReportQueueResult,
+} from '@cindy/orca-workflow';
 import {
   createSessionQueueControlService,
   type QueuedSteerFallbackReason,
@@ -76,6 +80,7 @@ export type SendToWorkerResult =
       queuedMessageId?: string;
       /** 请求插话却进了队列时的原因。 */
       steerFallbackReason?: OrcaSteerFallbackReason;
+      supersededFailureNotices?: WithdrawnWorkerFailureNotice[];
     }
   | {
       ok: false;
@@ -143,7 +148,12 @@ export type DispatchWorkerTaskResult =
     };
 
 /** 简单生命周期操作的 domain result，供 IPC 与 MCP adapter 各自翻译。 */
-export type OrcaOkResult = { ok: true; workerId?: string } | { ok: false; errorCode: string; message: string };
+export interface WithdrawnWorkerFailureNotice {
+  queuedMessageId: string;
+  text: string;
+}
+
+export type OrcaOkResult = { ok: true; workerId?: string; withdrawnFailureNotices?: number } | { ok: false; errorCode: string; message: string };
 
 /** worker 排队消息控制(list/update/cancel)对外暴露的失败码。 */
 export type WorkerQueuedMessageFailureCode =
@@ -161,7 +171,7 @@ export type UpdateWorkerResult =
   | { ok: true; workerId: string; role: string; label: string | null }
   | { ok: false; errorCode: string; message: string };
 export type InterruptWorkerResult =
-  | { ok: true; workerId: string; agentKind: AgentKind; queuedMessageId: string; stopOutcome: 'requested' | 'waiting-for-safe-point' | 'no-active-turn' | 'unsupported' | 'unconfirmed'; queuePaused: boolean }
+  | { ok: true; workerId: string; agentKind: AgentKind; queuedMessageId: string; stopOutcome: 'requested' | 'waiting-for-safe-point' | 'no-active-turn' | 'unsupported' | 'unconfirmed'; queuePaused: boolean; supersededFailureNotices?: WithdrawnWorkerFailureNotice[] }
   | { ok: false; errorCode: string; message: string };
 export type MergeWorkerQueuedMessagesResult =
   | { ok: true; workerId: string | null; queuedMessageId: string; messages: WorkerQueuedMessageSnapshot[] }
@@ -207,7 +217,8 @@ export type MoveWorkerQueuedMessageResult =
 
 export type ListWorkerQueuedMessagesResult =
   /** workerId=null = Lead 自己的输入队列。 */
-  | { ok: true; workerId: string | null; workerSessionId: string; status: OrcaWorkerStatus | null; isWorking: boolean; willQueue: boolean; queuePaused: boolean; messages: WorkerQueuedMessageSnapshot[] }
+  | { ok: true; workerId: string | null; workerSessionId: string; status: OrcaWorkerStatus | null; isWorking: boolean; willQueue: boolean; queuePaused: boolean;
+      messages: WorkerQueuedMessageSnapshot[] }
   | { ok: false; errorCode: 'WORKER_NOT_FOUND' | 'INTERNAL'; message: string };
 
 /** worker turn 终止后由 register.ts 的事件 adapter 回调 service。 */
@@ -361,7 +372,7 @@ export interface OrcaTeamServiceDeps {
     onAcceptedRollback?: () => void | Promise<void>;
     onAcceptedCommit?: () => void | Promise<void>;
   }): Promise<DispatchWorkerMessageResult>;
-  sendAutoBridgeToLead(leadSessionId: string, message: string, workerId: string): Promise<{ accepted: boolean }>;
+  sendAutoBridgeToLead(leadSessionId: string, message: string, workerId: string, isFailure?: true): Promise<{ accepted: boolean }>;
   /**
    * 读取目标 session 输入队列的当前快照(pendingQueue + steering 中的 clientId)。
    * 实现方(register.ts)须先 ensureQueueRestored 再读,保证崩溃恢复条目可见。
@@ -376,9 +387,9 @@ export interface OrcaTeamServiceDeps {
     inspectionMessages?: WorkerQueuedMessageSnapshot[];
   }>;
   /** 从队列移除一条排队消息;实现方必须走 coordinator.remove(带 discard settle)。返回是否真的移除。 */
-  removeQueuedMessage(sessionId: string, clientId: string): boolean;
+  removeQueuedMessage(sessionId: string, clientId: string, expected?: AgentInputQueuedMessage): boolean;
   /** 整条替换一条排队消息(同 clientId 原位替换);steering / 已派发返回 false。 */
-  replaceQueuedMessage(sessionId: string, clientId: string, next: AgentInputQueuedMessage): boolean;
+  replaceQueuedMessage(sessionId: string, clientId: string, next: AgentInputQueuedMessage, expected?: AgentInputQueuedMessage): boolean;
   steerStoredQueuedMessage(sessionId: string, clientId: string): Promise<QueuedSteerOutcome>;
   moveQueuedMessage(sessionId: string, clientId: string, position: number): number | null | 'locked';
   log: {
@@ -389,6 +400,7 @@ export interface OrcaTeamServiceDeps {
 
 /** Orca worker 生命周期服务。错误以结构化 result 返回，IPC adapter 再转 throwIpcError。 */
 export interface OrcaTeamService {
+  manageWorkerReportQueue(identity: OrcaWorkerReportQueueIdentity, operation: OrcaWorkerReportOperation): Promise<OrcaWorkerReportQueueResult>;
   interruptWorker(params: { callerLeadSessionId: string; targetSessionId: string; message: string }, assertCurrent?: AssertControlCurrent): Promise<InterruptWorkerResult>;
   updateWorker(params: { callerLeadSessionId: string; workerId: string; role?: string; label?: string | null }, assertCurrent?: AssertControlCurrent): Promise<UpdateWorkerResult>;
   mergeWorkerQueuedMessages(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageIds: string[]; message: string }, assertCurrent?: AssertControlCurrent): Promise<MergeWorkerQueuedMessagesResult>;
@@ -690,9 +702,13 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       : '[Auto-bridged: worker 已完成，系统自动回传结果]';
     let accepted = false;
     try {
-      accepted = (await deps.sendAutoBridgeToLead(
-        state.leadSessionId, `${header}\n\n${finalText}`, state.workerId,
-      )).accepted;
+      const note = turn.status === 'error'
+        ? `\n\n(Host note: the Worker and its worktree are preserved. To retry in place, send_to_worker to session_id ${sessionId}. The Lead can review its model and decide whether to continue.)`
+        : '';
+      const report = `${header}\n\n${finalText}${note}`;
+      accepted = (await (turn.status === 'error'
+        ? deps.sendAutoBridgeToLead(state.leadSessionId, report, state.workerId, true)
+        : deps.sendAutoBridgeToLead(state.leadSessionId, report, state.workerId))).accepted;
     } catch (err) {
       deps.log.warn('orca auto-bridge failed', {
         sessionId, err: err instanceof Error ? err.message : String(err),
@@ -708,6 +724,89 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       state.retryAfterRejectedDelivery = true;
       return 'rejected';
     });
+  }
+
+  async function listQueuedWorkerFailures(leadSessionId: string, workerId: string): Promise<AgentInputQueuedMessage[]> {
+    try {
+      const snapshot = await deps.getSessionQueueSnapshot(leadSessionId);
+      const busy = new Set([...snapshot.consumingClientIds, ...snapshot.steeringClientIds]);
+      return snapshot.pendingQueue.filter(item => !busy.has(item.clientId)
+        && isOrcaCollaborationInput(item) && item.origin.autoBridgeFailureWorkerId === workerId);
+    } catch (error) {
+      deps.log.warn('orca could not inspect queued worker failures', { leadSessionId, workerId });
+      return [];
+    }
+  }
+
+  async function withdrawQueuedWorkerFailures(
+    leadSessionId: string,
+    candidates: AgentInputQueuedMessage[],
+    assertCurrent: AssertControlCurrent,
+  ): Promise<WithdrawnWorkerFailureNotice[]> {
+    if (!candidates.length) return [];
+    try {
+      await assertCurrent();
+    } catch {
+      return [];
+    }
+    const withdrawn: WithdrawnWorkerFailureNotice[] = [];
+    for (const item of candidates) {
+      try {
+        if (item.origin?.kind !== 'orca' || !deps.removeQueuedMessage(leadSessionId, item.clientId, item)) continue;
+        withdrawn.push({ queuedMessageId: item.clientId, text: (item.origin.displayText ?? item.text).slice(0, 1200) });
+      } catch {
+        deps.log.warn('orca could not withdraw a queued worker failure', { leadSessionId, clientId: item.clientId });
+      }
+    }
+    return withdrawn;
+  }
+
+  async function manageWorkerReportQueue(
+    identity: OrcaWorkerReportQueueIdentity,
+    operation: OrcaWorkerReportOperation,
+  ): Promise<OrcaWorkerReportQueueResult> {
+    const fail = (error: string): OrcaWorkerReportQueueResult => ({ ok: false, error });
+    const { leadSessionId, workerId, workerSessionId } = identity;
+    const assertCurrent = await controlAuthority(leadSessionId);
+    const worker = (await deps.listWorkersByLead(leadSessionId))
+      .find(row => row.id === workerId && row.sessionId === workerSessionId);
+    if (!worker) return fail('Worker no longer belongs to this Lead.');
+    const snapshot = await deps.getSessionQueueSnapshot(leadSessionId);
+    const active = (await deps.listWorkersByLead(leadSessionId))
+      .some(row => row.id === workerId && row.sessionId === workerSessionId);
+    await assertCurrent();
+    if (!active) return fail('Worker no longer belongs to this Lead.');
+    const busy = new Set([...snapshot.consumingClientIds, ...snapshot.steeringClientIds]);
+    const ownsReport = (item: AgentInputQueuedMessage): boolean =>
+      isOrcaCollaborationInput(item) && item.origin.senderWorkerId === workerId
+        && item.origin.autoBridgeFailureWorkerId === undefined;
+    if (operation.action === 'list') {
+      return { ok: true, messages: snapshot.pendingQueue.flatMap((item, index) =>
+        ownsReport(item) ? [{
+          queued_message_id: item.clientId,
+          position: index + 1,
+          content: (item.origin?.kind === 'orca' ? item.origin.displayText : undefined) ?? item.text,
+          consuming: busy.has(item.clientId),
+        }] : [],
+      ) };
+    }
+    const ids = operation.action === 'merge' ? operation.ids : [operation.id];
+    const selected = snapshot.pendingQueue.filter(item => ids.includes(item.clientId));
+    if (!selected.length || selected.length !== ids.length || selected.some((item, index) =>
+      item.clientId !== ids[index] || busy.has(item.clientId) || !ownsReport(item))) {
+      return fail('These reports are no longer pending or do not belong to this Worker.');
+    }
+    const first = selected[0]!;
+    if (operation.action === 'cancel') {
+      return deps.removeQueuedMessage(leadSessionId, first.clientId, first)
+        ? { ok: true, queued_message_id: first.clientId } : fail('The report has changed.');
+    }
+    const next = rebuildQueuedOrcaWorkerMessage(first, operation.message, workerId, worker.role);
+    const accepted = operation.action === 'merge'
+      ? deps.mergeQueuedMessages?.(leadSessionId, ids, next, selected)
+      : deps.replaceQueuedMessage(leadSessionId, first.clientId, next, first);
+    return accepted ? { ok: true, queued_message_id: first.clientId }
+      : fail('The reports changed or are not consecutive.');
   }
 
   function uniqueWorkers(workers: OrcaWorkerRecordSnapshot[]): OrcaWorkerRecordSnapshot[] {
@@ -1071,6 +1170,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       };
     }
     const callerWorker = resolved.worker;
+    const staleFailures = callerWorker.status === 'error'
+      ? await listQueuedWorkerFailures(params.callerLeadSessionId, callerWorker.id) : [];
 
     const dispatchResult = await dispatchWorkerTask({
       targetSessionId: callerWorker.sessionId,
@@ -1087,8 +1188,10 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       return sendToWorkerFailureFromDispatchOutcome(dispatchResult.dispatchOutcome);
     }
 
+    const superseded = await withdrawQueuedWorkerFailures(params.callerLeadSessionId, staleFailures, assertCurrent);
     return {
       ok: true,
+      ...(superseded.length ? { supersededFailureNotices: superseded } : {}),
       agentKind: dispatchResult.agentKind,
       wakeKind: dispatchResult.wakeKind,
       targetTitle: dispatchResult.targetTitle,
@@ -1226,6 +1329,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     await assertCurrent();
     if (!found.ok) return workerRefFailureForControl(params.workerId, found);
     const { link, worker } = found;
+    const staleFailures = await listQueuedWorkerFailures(link.leadSessionId, worker.id);
+    await assertCurrent();
     deps.cancelWorkerResume?.(worker.sessionId);
 
     clearRuntimeState(worker.sessionId);
@@ -1238,7 +1343,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     await assertCurrent();
     await deps.updateWorkerStatus(worker.id, 'done');
     deps.broadcastOrcaWorkerChanged(link.leadSessionId);
-    return { ok: true, workerId: worker.id };
+    const withdrawn = await withdrawQueuedWorkerFailures(link.leadSessionId, staleFailures, assertCurrent);
+    return { ok: true, workerId: worker.id, ...(withdrawn.length ? { withdrawnFailureNotices: withdrawn.length } : {}) };
   }
 
   /** 排队消息 source 判定:worker 队列里 orca 条目只可能来自其 lead(通信拓扑为 Lead↔Worker)。 */
@@ -1312,6 +1418,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     if (!found.ok) return workerRefFailureForControl(params.targetSessionId, found);
     if (!params.message.trim()) return { ok: false, errorCode: 'INVALID_ARGS', message: 'replacement message must not be empty' };
     if (!deps.reserveWorkerMessage || !deps.requestWorkerInterrupt) return { ok: false, errorCode: 'INTERNAL', message: 'worker interruption service unavailable' };
+    const staleFailures = found.worker.status === 'error'
+      ? await listQueuedWorkerFailures(params.callerLeadSessionId, found.worker.id) : [];
     const reserved = await dispatchWorkerTask({
       targetSessionId: found.worker.sessionId,
       message: params.message,
@@ -1328,7 +1436,12 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       stop = { stopOutcome: 'unconfirmed', queuePaused: deps.getWorkerQueuePaused?.(found.worker.sessionId) ?? false };
     }
     await assertCurrent();
-    return { ok: true, workerId: found.worker.id, agentKind: found.worker.session.agentKind, queuedMessageId: reserved.queuedMessageId, ...stop };
+    const superseded = await withdrawQueuedWorkerFailures(params.callerLeadSessionId, staleFailures, assertCurrent);
+    return {
+      ok: true, workerId: found.worker.id, agentKind: found.worker.session.agentKind,
+      queuedMessageId: reserved.queuedMessageId, ...stop,
+      ...(superseded.length ? { supersededFailureNotices: superseded } : {}),
+    };
   }
 
   async function mergeWorkerQueuedMessages(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageIds: string[]; message: string }, supplied?: AssertControlCurrent): Promise<MergeWorkerQueuedMessagesResult> {
@@ -1593,6 +1706,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     dispatchWorkerTask,
     sendToWorker,
     idleWorker,
+    manageWorkerReportQueue,
     archiveWorker,
     listWorkerQueuedMessages,
     updateWorkerQueuedMessage,
