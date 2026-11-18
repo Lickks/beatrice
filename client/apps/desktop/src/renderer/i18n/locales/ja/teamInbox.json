@@ -17,7 +17,19 @@
     "priority": "優先度",
     "from": "送信者",
     "clear": "絞り込みを解除",
-    "empty": "条件に一致する通知はありません"
+    "empty": "条件に一致する通知はありません",
+    "types": "通知の種類",
+    "projects": "プロジェクト",
+    "assignees": "担当者",
+    "labels": "ラベル",
+    "due_dates": "期限",
+    "none": "なし",
+    "dates": {
+      "none": "期限なし",
+      "overdue": "期限切れ",
+      "today": "今日",
+      "next_week": "7 日以内"
+    }
   },
   "context_menu": {
     "open": "開く",
@@ -88,7 +100,9 @@
     "goal_achieved": "目標を達成しました",
     "goal_digest": "目標の日次進捗",
     "goal_budget_warning": "目標の予算が尽きそうです",
-    "agent_hop_limit": "デジタル社員同士の呼び出しを停止"
+    "agent_hop_limit": "デジタル社員同士の呼び出しを停止",
+    "issue_created": "タスクを作成しました",
+    "snooze_due": "スヌーズの期限が来ました"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -186,6 +200,18 @@
       "agent_activity": {
         "label": "デジタル社員の活動",
         "description": "デジタル社員の実行が失敗したとき"
+      },
+      "reactions": {
+        "label": "リアクション",
+        "description": "あなたのタスクやコメントにリアクションが付いたとき"
+      },
+      "new_issues": {
+        "label": "新しいタスク",
+        "description": "購読中のプロジェクトにタスクが追加されたときやデジタル社員が代わりに作成したとき"
+      },
+      "chat_replies": {
+        "label": "チャットの返信",
+        "description": "チームチャットでデジタル社員から返信があったときに通知する"
       }
     },
     "system": {
@@ -208,5 +234,30 @@
     "generic": "実行に失敗しました。詳細はタスクのアクティビティへ",
     "window": "Beatrice の 5 時間クォータを使い切りました、{{time}} にリセット",
     "window_soon": "Beatrice の 5 時間クォータを使い切りました、まもなくリセット"
-  }
+  },
+  "snooze": {
+    "action": "スヌーズ",
+    "change": "スヌーズ日時を変更",
+    "return_now": "今すぐ受信箱に戻す",
+    "one_hour": "1 時間",
+    "three_hours": "3 時間",
+    "one_day": "1 日",
+    "three_days": "3 日",
+    "one_week": "1 週間",
+    "custom": "日時を選択",
+    "view": "スヌーズ済み",
+    "empty": "スヌーズした通知はありません",
+    "snoozed": "通知をスヌーズしました",
+    "returned": "受信箱に戻しました",
+    "failed": "スヌーズ日時を更新できませんでした",
+    "cancel": "キャンセル",
+    "save": "保存"
+  },
+  "project_subscription": {
+    "subscribe": "プロジェクトを購読",
+    "unsubscribe": "プロジェクトの購読を解除",
+    "retry": "プロジェクトの購読を再読み込み",
+    "failed": "プロジェクトの購読を更新できませんでした"
+  },
+  "chat_reply": "チームチャットに新しい返信があります"
 }

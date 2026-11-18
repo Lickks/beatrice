@@ -188,6 +188,11 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
   { prefix: 'squad:', keys: (s) => inSpace(s, workspaceKeys.squads) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
+  { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [
+    ...listsFilteredBy(s, qc, 'subscribed='),
+    ...qc.getQueryCache().findAll({ queryKey: ['issue-detail'] })
+      .map((query) => query.queryKey).filter((key) => key.at(-1) === 'subscribers'),
+  ] },
   {
     prefix: 'space:',
     keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],

@@ -17,6 +17,7 @@ import {
   CheckCheck,
   ChevronRight,
   CircleDot,
+  Clock3,
   Filter,
   Inbox,
   MoreHorizontal,
@@ -56,6 +57,7 @@ import { ActorAvatar } from '../avatar/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import {
   EMPTY_FILTERS,
+  EXTRA_INBOX_FILTERS,
   actorKey,
   archiveFilters,
   failureKind,
@@ -64,12 +66,15 @@ import {
   GOAL_CONTRACT_TYPES,
   goalIdOf,
   groupKey,
+  inboxFilterValues,
+  localDateKey,
   toggle,
   type InboxFilters,
   type InboxItem,
   type InboxView,
 } from '../inbox/inboxModel';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
+import { InboxSnoozeDialog, InboxSnoozeMenu } from '../inbox/InboxSnooze';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
 import { GoalStatusIcon } from '../goals/GoalBits';
@@ -237,6 +242,8 @@ interface RowActions {
   onMarkRead: (item: InboxItem) => void;
   onMarkUnread: (item: InboxItem) => void;
   onToggleArchive: (item: InboxItem) => void;
+  onSnooze: (item: InboxItem, until: string | null) => void;
+  onSnoozeCustom: (item: InboxItem) => void;
 }
 
 function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: InboxView; actions: RowActions; t: T }) {
@@ -259,9 +266,12 @@ function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: Inbox
             {t('context_menu.mark_read')}
           </DropdownMenuItem>
         ))}
+      {item.issue_id && view !== 'archived' && (
+        <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(item, until)} onCustom={() => actions.onSnoozeCustom(item)} />
+      )}
       <DropdownMenuItem onSelect={() => actions.onToggleArchive(item)}>
-        {view === 'inbox' ? <Archive size={14} className="mr-2" /> : <ArchiveRestore size={14} className="mr-2" />}
-        {view === 'inbox' ? t('context_menu.archive') : t('context_menu.unarchive')}
+        {view === 'archived' ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
+        {t(view === 'archived' ? 'context_menu.unarchive' : 'context_menu.archive')}
       </DropdownMenuItem>
     </>
   );
@@ -380,7 +390,7 @@ function InboxRow({
                 )}
               </span>
             )}
-            <span>{timeAgo(item.created_at)}</span>
+            <span>{item.snoozed_until ? new Date(item.snoozed_until).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }) : timeAgo(item.created_at)}</span>
           </span>
         </div>
       </div>
@@ -430,6 +440,7 @@ function FilterMenu({
   const tPicker = useTranslation('teamIssues').t;
   const [actorQuery, setActorQuery] = useState('');
   const statusName = useStatusName();
+  const catalog = useIssueCatalog();
   const statuses = facets
     ? [...new Set([...filters.statuses, ...Object.keys(facets.statuses)])]
     : [...new Set(items.flatMap((i) => (i.issue_status ? [i.issue_status] : [])))];
@@ -451,6 +462,15 @@ function FilterMenu({
   const statusCount = (s: string) => (facets ? facets.statuses[s] ?? 0 : countOf((i) => i.issue_status === s));
   const priorityCount = (p: string) => (facets ? facets.priorities[p] ?? 0 : countOf((i) => i.issue_priority === p));
   const actorCount = (key: string) => (facets ? facets.actors[key] ?? 0 : countOf((x) => actorKey(x) === key));
+  const filterLabel = (dim: (typeof EXTRA_INBOX_FILTERS)[number], key: string) => {
+    if (dim === 'types') return t(`types.${key}`, { defaultValue: key });
+    if (dim === 'due_dates') return t(`filters.dates.${key}`);
+    if (key === 'none') return t('filters.none');
+    if (dim === 'projects') return catalog.projects.find((p) => p.id === key)?.title || key;
+    if (dim === 'labels') return catalog.labels.find((l) => l.id === key)?.name || key;
+    const [type, id] = key.split(':');
+    return catalog.actorName(type, id) || key;
+  };
   return (
     <DropdownMenu>
       <TeamTip text={t('filters.tooltip')}>
@@ -555,6 +575,40 @@ function FilterMenu({
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {EXTRA_INBOX_FILTERS.map((dim) => {
+          const choices = facets?.[dim] ?? {};
+          if (!facets) {
+            const now = new Date();
+            for (const item of items) {
+              for (const value of inboxFilterValues(item, dim, now)) {
+                choices[value] = (choices[value] ?? 0) + 1;
+              }
+            }
+          }
+          const keys = [...new Set([...(filters[dim] ?? []), ...Object.keys(choices)])];
+          const options = keys.map((key) => ({ key, label: filterLabel(dim, key) })).sort((a, b) => a.label.localeCompare(b.label));
+          return (
+            <DropdownMenuSub key={dim}>
+              <DropdownMenuSubTrigger disabled={!options.length}>{t(`filters.${dim}`)}</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-96 max-w-64 overflow-y-auto">
+                {options.map(({ key, label }) => (
+                  <DropdownMenuCheckboxItem
+                    key={key}
+                    checked={filters[dim]?.includes(key) ?? false}
+                    disabled={(filters[dim]?.length ?? 0) >= 100 && !filters[dim]?.includes(key)}
+                    onCheckedChange={() => setFilters({ ...filters, [dim]: toggle(filters[dim] ?? [], key) })}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+                    <span className="ml-3 shrink-0 text-12 text-muted-foreground">
+                      {choices[key] ?? 0}
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        })}
         {count > 0 && (
           <>
             <DropdownMenuSeparator />
@@ -577,6 +631,11 @@ function archivedFilterQuery(f: InboxFilters): string {
   if (f.statuses.length) q.set('statuses', [...f.statuses].sort().join(','));
   if (f.priorities.length) q.set('priorities', [...f.priorities].sort().join(','));
   if (f.actors.length) q.set('actors', [...f.actors].sort().join(','));
+  for (const dim of EXTRA_INBOX_FILTERS) {
+    const values = f[dim];
+    if (values?.length) q.set(dim, [...values].sort().join(','));
+  }
+  q.set('today', localDateKey(new Date()));
   if (f.unreadOnly) q.set('unread_only', 'true');
   return q.toString();
 }
@@ -605,11 +664,13 @@ function InboxBody() {
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
+  const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const [params, setParams] = useSearchParams();
   const urlIssue = params.get('issue') ?? '';
-  const urlView: InboxView = params.get('view') === 'archived' ? 'archived' : 'inbox';
+  const viewParam = params.get('view');
+  const urlView: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
   const { key: navKey, pathname } = useLocation();
   // 每次带 ?issue= 进来都选中（同一项再点一次横幅也算；从任务页返回也走这里）
   useEffect(() => {
@@ -729,8 +790,37 @@ function InboxBody() {
     }
   };
 
+  const selectAdjacent = (item: InboxItem) => {
+    const key = groupKey(item);
+    if (key !== selectedKey) return;
+    const index = visible.findIndex((i) => groupKey(i) === key);
+    const next = visible[index + 1] ?? visible[index - 1];
+    setSelectedKey(next ? groupKey(next) : '');
+  };
+
+  const changeSnooze = async (item: InboxItem, until: string | null, undo = false) => {
+    if (!item.issue_id) return;
+    try {
+      const result = await teamApi.put<{ previous_until: string | null }>(
+        `/team/v1/issues/${encodeURIComponent(item.issue_id)}/inbox/snooze`, { until });
+      if ((view === 'snoozed') !== Boolean(until)) selectAdjacent(item);
+      if (!undo) {
+        toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'), {
+          duration: TOAST_ACTION_MS,
+          action: { label: t('toast.undo'), onClick: () => void changeSnooze(item, result.previous_until, true) },
+        });
+      }
+    } catch {
+      toast.error(t('snooze.failed'));
+    } finally {
+      refresh();
+    }
+  };
+
   const actions: RowActions = {
     onOpen: select,
+    onSnooze: (item, until) => void changeSnooze(item, until),
+    onSnoozeCustom: setCustomSnooze,
     onMarkRead: (item) => {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');
@@ -741,12 +831,7 @@ function InboxBody() {
     },
     onToggleArchive: (item) => {
       const key = groupKey(item);
-      if (key === selectedKey) {
-        // 归档当前选中的：选中顺延到相邻一行
-        const idx = visible.findIndex((i) => groupKey(i) === key);
-        const next = visible[idx + 1] ?? visible[idx - 1];
-        setSelectedKey(next ? groupKey(next) : '');
-      }
+      selectAdjacent(item);
       patch((list) => list.filter((i) => groupKey(i) !== key));
       const id = encodeURIComponent(item.id);
       if (view === 'archived') {
@@ -787,7 +872,7 @@ function InboxBody() {
 
   /** 能恢复当前选中的收件箱地址（「在任务页打开」后返回用） */
   const returnTo = selectedKey
-    ? `${pathname}?issue=${encodeURIComponent(selectedKey)}${view === 'archived' ? '&view=archived' : ''}`
+    ? `${pathname}?issue=${encodeURIComponent(selectedKey)}${view !== 'inbox' ? `&view=${view}` : ''}`
     : pathname;
 
   const archivedEntry = (
@@ -800,6 +885,17 @@ function InboxBody() {
         <Archive size={16} />
       </span>
       <span className="min-w-0 flex-1 truncate font-medium">{t('list.archived_title')}</span>
+      <ChevronRight size={16} className="shrink-0" />
+    </button>
+  );
+  const snoozedEntry = (
+    <button
+      type="button"
+      onClick={() => switchView('snoozed')}
+      className="mt-1 flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-12 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center"><Clock3 size={16} /></span>
+      <span className="min-w-0 flex-1 truncate font-medium">{t('snooze.view')}</span>
       <ChevronRight size={16} className="shrink-0" />
     </button>
   );
@@ -824,6 +920,8 @@ function InboxBody() {
   const emptyState =
     view === 'archived' ? (
       <EmptyState icon={Archive} title={t('list.archived_empty')} />
+    ) : view === 'snoozed' ? (
+      <EmptyState icon={Clock3} title={t('snooze.empty')} />
     ) : (
       <EmptyState
         icon={Inbox}
@@ -837,6 +935,10 @@ function InboxBody() {
             <Button variant="secondary" size="sm" compact onClick={() => switchView('archived')}>
               <Archive className="h-3.5 w-3.5" />
               {t('list.archived_title')}
+            </Button>
+            <Button variant="secondary" size="sm" compact onClick={() => switchView('snoozed')}>
+              <Clock3 className="h-3.5 w-3.5" />
+              {t('snooze.view')}
             </Button>
           </>
         }
@@ -866,7 +968,7 @@ function InboxBody() {
           className={LIST_PANE_HEADER}
           style={{ ...WINDOW_DRAG_STYLE, ...LIST_PANE_HEADER_STYLE }}
         >
-          {view === 'archived' ? (
+          {view !== 'inbox' ? (
             <button
               type="button"
               onClick={() => switchView('inbox')}
@@ -874,7 +976,7 @@ function InboxBody() {
               style={WINDOW_NO_DRAG_STYLE}
             >
               <ArrowLeft size={15} />
-              <span className="truncate">{t('list.archived_title')}</span>
+              <span className="truncate">{t(view === 'archived' ? 'list.archived_title' : 'snooze.view')}</span>
             </button>
           ) : (
             <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('page.title')}</h1>
@@ -976,7 +1078,7 @@ function InboxBody() {
                 </Button>
               </div>
             )}
-            {view === 'inbox' && loaded && archivedEntry}
+            {view === 'inbox' && loaded && <>{archivedEntry}{snoozedEntry}</>}
           </div>
         )}
       </div>
@@ -1009,6 +1111,20 @@ function InboxBody() {
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
+            extraActions={view !== 'archived' && (
+              <DropdownMenu>
+                <TeamTip text={t('snooze.action')}>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" aria-label={t('snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
+                      <Clock3 size={14} />
+                    </button>
+                  </DropdownMenuTrigger>
+                </TeamTip>
+                <DropdownMenuContent align="end">
+                  <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(shown, until)} onCustom={() => actions.onSnoozeCustom(shown)} />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           />
         ) : shown?.goal_id ? (
           <GoalDetailEmbed
@@ -1093,6 +1209,16 @@ function InboxBody() {
         onOpenChange={(o) => !o && setManualDraft(null)}
         defaults={manualDraft ?? undefined}
       />
+      {customSnooze && (
+        <InboxSnoozeDialog
+          initial={customSnooze.snoozed_until}
+          onCancel={() => setCustomSnooze(null)}
+          onSave={(until) => {
+            setCustomSnooze(null);
+            void changeSnooze(customSnooze, until);
+          }}
+        />
+      )}
 
       {menu && (
         <DropdownMenu open onOpenChange={(open) => !open && setMenu(null)}>

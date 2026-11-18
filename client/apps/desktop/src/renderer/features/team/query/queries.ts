@@ -293,6 +293,7 @@ export const issueListKeys = {
 export const inboxListKeys = {
   all: (spaceId: string) => ['inbox', spaceId] as const,
   main: (spaceId: string) => ['inbox', spaceId, 'main'] as const,
+  snoozed: (spaceId: string) => ['inbox', spaceId, 'snoozed'] as const,
   archived: (spaceId: string, query: string) => ['inbox', spaceId, 'archived', query] as const,
   facets: (spaceId: string, query: string) => ['inbox', spaceId, 'facets', query] as const,
   group: (spaceId: string, groupKey: string) => ['inbox', spaceId, 'group', groupKey] as const,

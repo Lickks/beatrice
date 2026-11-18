@@ -55,6 +55,7 @@ import {
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
+import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { useSpace } from '../spaces/useSpace';
 import { rememberRecent } from '../search/recent';
@@ -434,6 +435,7 @@ export function ProjectDetailPage() {
                 <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
               </Button>
             </TeamTip>
+            <SubscribeProjectButton projectId={project.id} spaceId={spaceId} />
             <ProjectMenu
               className="flex h-7 w-7 items-center justify-center"
               pinned={isPinned}

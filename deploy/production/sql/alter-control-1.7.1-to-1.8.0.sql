@@ -481,3 +481,21 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
+
+CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
+	issue_id VARCHAR(64) NOT NULL,
+	recipient_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	until VARCHAR(40) NOT NULL,
+	PRIMARY KEY (issue_id, recipient_id),
+	KEY idx_team_inbox_snoozes_until (until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_subscribers (
+	project_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (project_id, user_id),
+	KEY idx_team_project_subscribers_member (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

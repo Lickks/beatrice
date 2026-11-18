@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from awb_cp.team import inbox as inbox_mod
 from awb_cp.team import models as tm
-from awb_cp.team.core import RunIdentity, iso
+from awb_cp.team.core import RunIdentity, iso, iso_after
 from team_harness import TeamHarness
 
 
@@ -125,6 +125,9 @@ def test_mention_notice_carries_the_comment_body_like_new_comment() -> None:
 
 def test_status_priority_dates_comments_reactions() -> None:
     e = Env()
+    for user in (e.bob, e.carol):
+        e.req("PUT", f"/spaces/{e.space}/notification-preferences", user,
+              json={"preferences": {"status_changes": "all"}})
     parent = e.issue(user=e.bob)
     child = e.issue(parent_id=parent["id"])
     e.req("POST", f"/issues/{child['id']}/subscribe", user=e.carol)
@@ -137,11 +140,11 @@ def test_status_priority_dates_comments_reactions() -> None:
     (bubbled,) = e.inbox(e.bob)
     assert (bubbled["type"], bubbled["issue_id"]) == ("status_changed", child["id"])
 
-    # 评论：评论者订阅；订阅者 new_comment（带 comment_id）；@all 通知全体成员
+    # 评论：评论者订阅；@all 与订阅重叠只发 mention
     c = e.comment(child["id"], f"look {m('all', 'all')}", user=e.carol)
     assert e.subs(child["id"])[e.carol["id"]] == "manual"  # 已有订阅不改原因
     alice = [i for i in e.inbox(e.alice) if i["type"] in ("new_comment", "mentioned")]
-    assert sorted(i["type"] for i in alice) == ["mentioned", "new_comment"]
+    assert [i["type"] for i in alice] == ["mentioned"]
     assert all(i["details"]["comment_id"] == c["id"] for i in alice)
     assert "mentioned" in e.types(e.bob) and "new_comment" not in e.types(e.bob)
 
@@ -169,12 +172,71 @@ def test_preferences_mute_groups_but_not_ungrouped() -> None:
     issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
     e.comment(issue["id"], f"hey {m('member', e.bob['id'])}")
     e.req("POST", f"/issues/{issue['id']}/reactions", user=e.carol, json={"emoji": "x"})
-    # 分配、评论静音；提及照常；表情不受偏好控制（创建者是 alice，bob 不收）
+    # 分配、评论静音；提及照常（创建者是 alice，bob 不收表情）
     assert e.types(e.bob) == ["mentioned"]
     with e.h.ctx.session() as s:
         e.h.ctx.services["inbox"].notify(s, space_id=e.space, recipient_id=e.bob["id"], type="children_done",
                                          issue_id=issue["id"], title="T")
     assert e.types(e.bob) == ["children_done", "mentioned"]
+
+
+def test_default_status_mute_and_mentions_fall_back_to_comment() -> None:
+    e = Env()
+    issue = e.issue(user=e.bob)
+    e.patch(issue["id"], status="in_progress")
+    assert e.types(e.bob) == []
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"status_changes": "all", "mentions": "muted", "reactions": "muted"}})
+    e.patch(issue["id"], status="in_review")
+    e.comment(issue["id"], m("member", e.bob["id"]))
+    e.req("POST", f"/issues/{issue['id']}/reactions", json={"emoji": "🎉"})
+    assert e.types(e.bob) == ["new_comment", "status_changed"]
+
+
+def test_project_subscription_covers_existing_and_new_issues_and_respects_opt_out() -> None:
+    e = Env()
+    p = e.req("POST", f"/spaces/{e.space}/projects", json={"title": "Demo"})["id"]
+    given = e.issue(project_id=p)
+    path = f"/projects/{p}/subscription"
+    assert e.req("PUT", path, e.bob, json={"subscribed": True}) == {"subscribed": True}
+    assert e.req("GET", path, e.carol) == {"subscribed": False}
+    assert e.subs(given["id"])[e.bob["id"]] == "project"
+    e.comment(given["id"], "update")
+    fresh = e.issue(project_id=p, title="New")
+    e.req("POST", f"/issues/{given['id']}/unsubscribe", e.bob)
+    e.comment(given["id"], "no more updates")
+    assert e.bob["id"] not in e.subs(given["id"])
+    assert [(r["issue_id"], r["type"]) for r in e.inbox(e.bob)] == [
+        (fresh["id"], "issue_created"), (given["id"], "new_comment"),
+    ]
+    filtered = e.req("GET", f"/spaces/{e.space}/issues?subscribed=true", e.bob)["issues"]
+    assert [r["id"] for r in filtered] == [fresh["id"]]
+    e.req("PUT", path, e.bob, json={"subscribed": False})
+    assert e.bob["id"] not in e.subs(fresh["id"])
+
+
+def test_snooze_personal_removes_from_unread_and_wakes_on_direct_mention_or_due() -> None:
+    e = Env()
+    issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
+    path = f"/issues/{issue['id']}/inbox/snooze"
+    hidden = f"/spaces/{e.space}/inbox/snoozed"
+    e.req("PUT", path, e.carol, status=404, json={"until": iso_after(3600)})
+    e.req("PUT", path, e.bob, status=400, json={"until": "2099-12-31"})
+    e.req("PUT", path, e.bob, json={"until": iso_after(3600)})
+    e.comment(issue["id"], f"all {m('all', 'all')}")
+    assert e.inbox(e.bob) == []
+    assert e.req("GET", "/inbox/unread-summary", e.bob) == {}
+    assert e.req("POST", f"/spaces/{e.space}/inbox/archive-all", e.bob)["count"] == 0
+    assert [x["issue_id"] for x in e.req("GET", hidden, e.bob)] == [issue["id"]]
+    e.comment(issue["id"], m("member", e.bob["id"]))
+    assert e.req("GET", hidden, e.bob) == []
+    assert e.req("GET", "/inbox/unread-summary", e.bob) == {e.space: 1}
+    e.req("PUT", path, e.bob, json={"until": iso_after(3600)})
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamInboxSnooze, (issue["id"], e.bob["id"])).until = iso_after(-60)
+    inbox_mod._expire_snoozes(e.h.ctx)  # noqa: SLF001
+    assert e.req("GET", hidden, e.bob) == []
+    assert e.inbox(e.bob)[0]["type"] == "snooze_due"
 
 
 def test_unsubscribe_tombstone_and_subtree() -> None:
@@ -208,6 +270,8 @@ def test_unsubscribe_tombstone_and_subtree() -> None:
 
 def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     e = Env()
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"status_changes": "all"}})
     emp = e.employee()
     runs = e.h.ctx.services["runs"]
     issues = e.h.ctx.services["issues"]
@@ -221,9 +285,9 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     assert e.subs(made_id) == {emp: "creator", e.bob["id"]: "delegated"}
     before = len(e.inbox(e.bob))
     e.patch(made_id, priority="high")
-    e.comment(made_id, "noise", user=e.carol)
+    e.comment(made_id, "result", user=e.carol)
     e.patch(made_id, status="in_progress")  # 非交接状态：代理人不收，也不经父任务漏进来
-    assert len(e.inbox(e.bob)) == before
+    assert len(e.inbox(e.bob)) == before + 1 and e.inbox(e.bob)[0]["type"] == "new_comment"
     e.patch(made_id, status="in_review")
     assert e.inbox(e.bob)[0]["type"] == "status_changed"
     # 被直接 @ 后升级成直接订阅
@@ -425,6 +489,8 @@ def test_list_shows_one_row_per_group() -> None:
     """列表接口一组一行：同一任务只给最新那条，没带评论的借组里最近的评论 id；最近一次运行失败的标 failed，
     失败原因取失败后数字员工发的报错评论；目标通知各占一行。整份通知不再逐条下发。"""
     e = Env()
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.alice,
+          json={"preferences": {"status_changes": "all"}})
     emp = e.employee()
     issue = e.issue(user=e.bob, assignee_type="member", assignee_id=e.alice["id"])
     other = e.issue(user=e.bob)

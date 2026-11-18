@@ -31,6 +31,7 @@ import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from '@/features/cc-agent/sidebar/men
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { teamQueryClient } from '../query/client';
 import { issueRunsOptions } from '../query/issueDetail';
 import { type ContextMenuState } from '../components/contextMenu';
@@ -249,6 +250,7 @@ function IssueMenuItems({
     if (!ok) return;
     try {
       await teamApi.del(`/team/v1/issues/${issue.id}`);
+      void removeDeletedIssuesFromInbox(issue.space_id, [issue.id]);
       toast.success(t('detail.deleted', { id: issue.identifier }));
       onDeleted?.();
     } catch (e) {

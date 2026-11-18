@@ -17,7 +17,19 @@
     "priority": "Priority",
     "from": "From",
     "clear": "Clear filters",
-    "empty": "No notifications match the filters"
+    "empty": "No notifications match the filters",
+    "types": "Notification type",
+    "projects": "Project",
+    "assignees": "Assignee",
+    "labels": "Label",
+    "due_dates": "Due date",
+    "none": "None",
+    "dates": {
+      "none": "No due date",
+      "overdue": "Overdue",
+      "today": "Today",
+      "next_week": "Next 7 days"
+    }
   },
   "context_menu": {
     "open": "Open",
@@ -88,7 +100,9 @@
     "goal_achieved": "Goal achieved",
     "goal_digest": "Goal daily progress",
     "goal_budget_warning": "Goal is running out of budget",
-    "agent_hop_limit": "Employees stopped pinging each other"
+    "agent_hop_limit": "Employees stopped pinging each other",
+    "issue_created": "Created an issue",
+    "snooze_due": "Snooze ended"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -186,6 +200,18 @@
       "agent_activity": {
         "label": "Digital employee activity",
         "description": "When a digital employee run fails"
+      },
+      "reactions": {
+        "label": "Reactions",
+        "description": "When someone reacts to your issue or comment"
+      },
+      "new_issues": {
+        "label": "New issues",
+        "description": "When a watched project gets a new issue or an employee creates one on your behalf"
+      },
+      "chat_replies": {
+        "label": "Chat replies",
+        "description": "Show a reminder when a digital employee replies in a team chat"
       }
     },
     "system": {
@@ -208,5 +234,30 @@
     "generic": "Run failed, see issue activity",
     "window": "Beatrice 5-hour quota used up, resets at {{time}}",
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
-  }
+  },
+  "snooze": {
+    "action": "Snooze",
+    "change": "Change snooze time",
+    "return_now": "Return to inbox now",
+    "one_hour": "1 hour",
+    "three_hours": "3 hours",
+    "one_day": "1 day",
+    "three_days": "3 days",
+    "one_week": "1 week",
+    "custom": "Choose a date and time",
+    "view": "Snoozed",
+    "empty": "No snoozed notifications",
+    "snoozed": "Notification snoozed",
+    "returned": "Returned to inbox",
+    "failed": "Couldn't update snooze time",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "project_subscription": {
+    "subscribe": "Subscribe to project",
+    "unsubscribe": "Unsubscribe from project",
+    "retry": "Reload project subscription",
+    "failed": "Couldn't update project subscription"
+  },
+  "chat_reply": "You have a new team chat reply"
 }

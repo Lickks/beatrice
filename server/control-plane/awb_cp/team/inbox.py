@@ -6,6 +6,9 @@
 - ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知，一组一行（新在前）
 - ``GET  /team/v1/spaces/{id}/inbox/archived/page``      已归档按组游标分页 + 服务端筛选 → ``{items, next_cursor, has_more}``
 - ``GET  /team/v1/spaces/{id}/inbox/archived/facets``    已归档筛选计数 → ``{statuses, priorities, actors, unread_count}``
+- ``GET  /team/v1/spaces/{id}/inbox/snoozed``            延后的任务通知
+- ``PUT  /team/v1/issues/{id}/inbox/snooze``             ``{until}``，UTC 时间，null 提前返回
+- ``GET|PUT /team/v1/projects/{id}/subscription``       个人项目订阅 ``{subscribed}``
 - ``GET  /team/v1/inbox/unread-summary``                 ``{space_id: 未读任务组数}``（切换器、侧栏）
 - ``GET  /team/v1/spaces/{id}/inbox/unread-count``       ``{count}``
 - ``POST /team/v1/inbox/{id}/read|unread|archive|unarchive`` → 通知视图
@@ -27,6 +30,7 @@ import hashlib
 import json
 import re
 import sys
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -50,7 +54,9 @@ from awb_cp.team.core import (
     iso,
     member_role,
     new_id,
+    now_dt,
     ok,
+    parse_iso,
     publish,
     require_member,
     space_member_ids,
@@ -61,7 +67,7 @@ from awb_cp.team.mentions import Mention, parse_mentions
 from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, CATEGORY_STARTED, status_category
 
-#: 可配置的 6 个偏好组；不在表里的类型（表情、快速创建结果、自动化暂停、子任务全部结束……）始终投递
+#: 没有偏好组的类型（快速创建结果、自动化暂停、子任务全部结束等）始终投递
 NOTIF_GROUP = {
     "issue_assigned": "assignments", "unassigned": "assignments", "assignee_changed": "assignments",
     "status_changed": "status_changes",
@@ -70,15 +76,24 @@ NOTIF_GROUP = {
     "priority_changed": "updates", "start_date_changed": "updates", "due_date_changed": "updates",
     "task_completed": "agent_activity", "task_failed": "agent_activity", "agent_blocked": "agent_activity",
     "agent_completed": "agent_activity",
+    "reaction_added": "reactions",
+    "issue_created": "new_issues",
 }
-PREF_GROUPS = ("assignments", "status_changes", "comments", "mentions", "updates", "agent_activity")
-#: 偏好里还能存的键：``system_notifications`` 只管桌面系统横幅（客户端读），不影响收件箱
-PREF_KEYS = (*PREF_GROUPS, "system_notifications")
+PREF_GROUPS = tuple(dict.fromkeys(NOTIF_GROUP.values()))
+PREF_DEFAULTS = {"status_changes": "muted"}
+#: chat_replies 和 system_notifications 由桌面读取，只控制角落提醒
+PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies")
 #: 只有状态变化会冒泡到父任务的订阅者
 PARENT_BUBBLE = {"status_changed"}
 #: 「代理人」订阅（数字员工替某人建的任务）只收这几类 + 进入交接状态的状态变化
-DELEGATED_ALWAYS = {"mentioned", "task_failed", "agent_blocked"}
+DELEGATED_ALWAYS = {"mentioned", "new_comment", "task_failed", "agent_blocked"}
 LIST_BODY_PREVIEW = 200
+SNOOZE_MAX = timedelta(days=366)
+SNOOZE_INTERRUPT = frozenset({"issue_assigned", "task_failed", "children_done", "unblock_request"})
+INBOX_DIMENSIONS = {
+    "statuses": "status", "priorities": "priority", "actors": "actor", "types": "type",
+    "projects": "project", "assignees": "assignee", "labels": "labels", "due_dates": "due_dates",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -102,11 +117,27 @@ def _preview(body: str) -> str:
     return body[:LIST_BODY_PREVIEW - 1] + "…" if len(body) > LIST_BODY_PREVIEW else body
 
 
+def _issue_labels(session: Session, issue_ids: Any) -> dict[str, list[str]]:
+    by_issue: dict[str, list[str]] = {}
+    if issue_ids:
+        L = tm.TeamIssueLabel
+        for issue_id, label_id in session.execute(select(L.issue_id, L.label_id).where(L.issue_id.in_(issue_ids))):
+            by_issue.setdefault(issue_id, []).append(label_id)
+    return by_issue
+
+
+def _assignee_key(issue: tm.TeamIssue | None) -> str | None:
+    if issue is None:
+        return None
+    return f"{issue.assignee_type}:{issue.assignee_id}" if issue.assignee_id else "none"
+
+
 def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool = False) -> list[dict[str, Any]]:
     """通知视图，带任务编号 / 标题 / 状态 / 优先级（列表按任务分组、筛选用）、目标通知的目标标题 / 状态和演员名字。"""
     issue_ids = {r.issue_id for r in rows if r.issue_id}
     issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))} \
         if issue_ids else {}
+    labels = _issue_labels(session, issue_ids)
     goal_ids = {str(r.details_json.get("goal_id")) for r in rows if (r.details_json or {}).get("goal_id")}
     goals = {g.id: g for g in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.id.in_(goal_ids)))} \
         if goal_ids else {}
@@ -137,6 +168,10 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             "issue_status": issue.status if issue else None,
             "issue_status_category": categories[(issue.space_id, issue.status)] if issue else None,
             "issue_priority": issue.priority if issue else None,
+            "issue_project": (issue.project_id or "none") if issue else None,
+            "issue_assignee": _assignee_key(issue),
+            "issue_label_ids": labels.get(issue.id, []) if issue else None,
+            "issue_due_date": issue.due_date if issue else None,
             "goal_id": goal.id if goal else None,
             "goal_title": goal.title if goal else None,
             "goal_status": goal.status if goal else None,
@@ -205,7 +240,7 @@ def _prefs(session: Session, space_id: str, user_id: str) -> dict[str, str]:
 
 def _muted(session: Session, space_id: str, user_id: str, notif_type: str) -> bool:
     group = NOTIF_GROUP.get(notif_type)
-    return group is not None and _prefs(session, space_id, user_id).get(group) == "muted"
+    return group is not None and _prefs(session, space_id, user_id).get(group, PREF_DEFAULTS.get(group)) == "muted"
 
 
 def _eligible(session: Session, space_id: str, user_id: str) -> bool:
@@ -233,7 +268,18 @@ def notify(
     )
     session.add(row)
     session.flush()
-    publish(session, "inbox:new", {"item": item_view(session, row)}, space_id=space_id, user_id=recipient_id,
+    event = "inbox:new"
+    if issue_id:
+        snooze = session.get(tm.TeamInboxSnooze, (issue_id, recipient_id))
+        if snooze is not None:
+            direct_mention = type == "mentioned" and (details or {}).get("mention_via") != "all"
+            if snooze.until <= _snooze_time(now_dt()) or direct_mention or type in SNOOZE_INTERRUPT:
+                session.execute(delete(tm.TeamInboxSnooze).where(
+                    tm.TeamInboxSnooze.issue_id == issue_id, tm.TeamInboxSnooze.recipient_id == recipient_id,
+                    tm.TeamInboxSnooze.until == snooze.until))
+            else:
+                event = "inbox:snoozed"
+    publish(session, event, {"item": item_view(session, row)}, space_id=space_id, user_id=recipient_id,
             actor_type=actor_type or ACTOR_SYSTEM, actor_id=actor_id or "")
     return row
 
@@ -242,6 +288,39 @@ def _active_subscribers(session: Session, issue_id: str) -> list[tm.TeamSubscrib
     return list(session.scalars(select(tm.TeamSubscriber).where(
         tm.TeamSubscriber.issue_id == issue_id, tm.TeamSubscriber.unsubscribed_at.is_(None))
         .order_by(tm.TeamSubscriber.created_at)))
+
+
+def _project_subscribers(session: Session, issue: tm.TeamIssue) -> list[tm.TeamProjectSubscriber]:
+    if not issue.project_id:
+        return []
+    P = tm.TeamProjectSubscriber
+    return [r for r in session.scalars(select(P).where(P.project_id == issue.project_id, P.space_id == issue.space_id))
+            if not _opted_out_of_tree(session, issue, r.user_id)]
+
+
+def _effective_subscriber_views(session: Session, issue: tm.TeamIssue) -> list[dict[str, Any]]:
+    direct = {r.user_id: subscriber_view(session, r) for r in _active_subscribers(session, issue.id)}
+    for row in _project_subscribers(session, issue):
+        direct.setdefault(row.user_id, {
+            "issue_id": issue.id, "user_id": row.user_id, "user_type": ACTOR_MEMBER,
+            "name": _actor_name(session, ACTOR_MEMBER, row.user_id), "reason": "project", "created_at": row.created_at,
+        })
+    return list(direct.values())
+
+
+def subscribed_issue_condition(space_id: str, user_id: str | None) -> Any:
+    """任务筛选与订阅按钮使用同一套项目订阅和退订规则。"""
+    I, S, P = tm.TeamIssue, tm.TeamSubscriber, tm.TeamProjectSubscriber
+    direct = I.id.in_(select(S.issue_id).where(S.user_id == user_id, S.unsubscribed_at.is_(None)))
+    if user_id is None:
+        return direct
+    muted = select(S.issue_id).where(S.user_id == user_id, S.unsubscribed_at.is_not(None))
+    subtree = muted.join(I, I.id == S.issue_id).where(
+        I.space_id == space_id, S.opt_out_scope == "subtree").cte(recursive=True)
+    subtree = subtree.union(select(I.id).join(subtree, I.parent_id == subtree.c.issue_id)
+                            .where(I.space_id == space_id))
+    projects = select(P.project_id).where(P.space_id == space_id, P.user_id == user_id)
+    return or_(direct, and_(I.project_id.in_(projects), ~I.id.in_(muted), ~I.id.in_(select(subtree.c.issue_id))))
 
 
 def status_is_handoff(session: Session, space_id: str, status: str) -> bool:
@@ -294,27 +373,35 @@ def notify_subscribers(
         session, issue.id, issue, notif_type, severity=severity, body=body, details=details or {},
         actor_type=actor_type, actor_id=actor_id, exclude=exclude)
     if notif_type in PARENT_BUBBLE and issue.parent_id:
-        _notify_issue_subscribers(
+        parent_notified, _ = _notify_issue_subscribers(
             session, issue.parent_id, issue, notif_type, severity=severity, body=body, details=details or {},
             actor_type=actor_type, actor_id=actor_id, exclude=exclude | notified | suppressed)
+        notified.update(parent_notified)
+    _notify_project_subscribers(session, issue, notif_type, exclude=exclude | notified, severity=severity, body=body,
+                                details=details, actor_type=actor_type, actor_id=actor_id)
+
+
+def _notify_project_subscribers(session: Session, issue: tm.TeamIssue, notif_type: str, *,
+                                exclude: set[str], **kwargs: Any) -> None:
+    for row in _project_subscribers(session, issue):
+        if row.user_id not in exclude:
+            notify(session, space_id=issue.space_id, recipient_id=row.user_id, type=notif_type, issue_id=issue.id,
+                   title=issue.title, **kwargs)
 
 
 def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Mention], *, actor_type: str,
-                     actor_id: str, skip: set[str], details: dict[str, Any], body: str = "") -> None:
-    """@成员、@小队（展开成其中的真人）、@all（全体成员）各收一条 mentioned。``body`` 是评论正文（没有评论时留空），
-    和 new_comment 一样存全文，列表里再截成预览。"""
-    recipients: set[str] = set()
-    for m in mentions:
-        if m.type == "member":
-            recipients.add(m.id)
-        elif m.type == "squad":
-            recipients.update(session.scalars(select(tm.TeamSquadMember.member_id).where(
-                tm.TeamSquadMember.squad_id == m.id, tm.TeamSquadMember.member_type == ACTOR_MEMBER)))
-        elif m.type == "all":
-            recipients.update(space_member_ids(session, issue.space_id))
-    for uid in sorted(recipients - skip - {actor_id}):
-        notify(session, space_id=issue.space_id, recipient_id=uid, type="mentioned", issue_id=issue.id,
-               title=issue.title, body=body, actor_type=actor_type, actor_id=actor_id, details=details)
+                     actor_id: str, skip: set[str], details: dict[str, Any], body: str = "") -> set[str]:
+    """@成员、@all 各给命中的人写同一条 mentioned。返回实际收到这条提醒的人。"""
+    direct = {m.id for m in mentions if m.type == "member"}
+    everyone = set(space_member_ids(session, issue.space_id)) if any(m.type == "all" for m in mentions) else set()
+    notified: set[str] = set()
+    for uid in sorted((direct | everyone) - skip - {actor_id}):
+        how = "member" if uid in direct else "all"
+        if notify(session, space_id=issue.space_id, recipient_id=uid, type="mentioned", issue_id=issue.id,
+                  title=issue.title, body=body, actor_type=actor_type, actor_id=actor_id,
+                  details={**details, "mention_via": how}):
+            notified.add(uid)
+    return notified
 
 
 def _publish_batch(session: Session, space_id: str, counts: dict[str, int], **payload: Any) -> None:
@@ -379,16 +466,19 @@ def _opted_out_of_tree(session: Session, issue: tm.TeamIssue, user_id: str) -> b
     return False
 
 
-def _subscribe_delegated(session: Session, issue: tm.TeamIssue, run_id: str | None) -> None:
+def _subscribe_delegated(session: Session, issue: tm.TeamIssue, run_id: str | None) -> str | None:
     """数字员工替某人建的任务：让那个人（运行的发起人）也看得到。快速创建算创建者，其余是「代理人」。"""
     run = session.get(tm.TeamRun, run_id) if run_id else None
     human = run.originator_user_id if run else None
     # ponytail: 只排除自动化发起的运行，不沿 parent_run_id 追根；要更细就照 Multica GetDelegatedSubscriptionFacts 追链
     if run is None or not human or run.kind == "autopilot" or run.trigger_source == "autopilot":
-        return
+        return None
     if member_role(session, issue.space_id, human) is None or _opted_out_of_tree(session, issue, human):
-        return
-    subscribe(session, issue.id, human, "creator" if run.kind == "quick_create" else "delegated")
+        return None
+    if run.kind == "quick_create":
+        subscribe(session, issue.id, human, "creator")
+        return None  # 快速创建的发起人收到本轮的完成通知
+    return human if subscribe(session, issue.id, human, "delegated") else None
 
 
 def _subscribable(session: Session, space_id: str, user_id: str) -> bool:
@@ -442,6 +532,12 @@ def unsubscribe(session: Session, issue: tm.TeamIssue, user_id: str, *, subtree:
         removed.append(issue.id)
     else:
         row = session.get(tm.TeamSubscriber, (issue.id, user_id))
+        if row is None and any(r.user_id == user_id for r in _project_subscribers(session, issue)):
+            if not insert_if_absent(session, tm.TeamSubscriber(
+                issue_id=issue.id, user_id=user_id, reason="project", unsubscribed_at=now, opt_out_scope="issue",
+                created_at=now,
+            )):
+                row = session.get(tm.TeamSubscriber, (issue.id, user_id), with_for_update=True, populate_existing=True)
         if row is not None and row.unsubscribed_at is None:
             row.unsubscribed_at, row.opt_out_scope = now, "issue"
         removed.append(issue.id)
@@ -473,18 +569,24 @@ def on_issue_created(session: Session, issue: tm.TeamIssue, actor_type: str, act
     for m in mentions:
         if m.type in (ACTOR_MEMBER, ACTOR_EMPLOYEE):
             subscribe(session, issue.id, m.id, "mentioned")
-    if issue.creator_type == ACTOR_EMPLOYEE:
-        _subscribe_delegated(session, issue, run_id)
+    human = _subscribe_delegated(session, issue, run_id) if issue.creator_type == ACTOR_EMPLOYEE else None
     # 通知：负责人「已分配」，描述里的 @
     skip = {actor_id}
     if issue.assignee_type == ACTOR_MEMBER and issue.assignee_id:
-        skip.add(issue.assignee_id)
-        notify(session, space_id=issue.space_id, recipient_id=issue.assignee_id, type="issue_assigned",
-               issue_id=issue.id, title=issue.title, severity="action_required", actor_type=actor_type,
-               actor_id=actor_id)
+        if notify(session, space_id=issue.space_id, recipient_id=issue.assignee_id, type="issue_assigned",
+                  issue_id=issue.id, title=issue.title, severity="action_required", actor_type=actor_type,
+                  actor_id=actor_id):
+            skip.add(issue.assignee_id)
     if mentions:
-        _notify_mentions(session, issue, mentions, actor_type=actor_type, actor_id=actor_id, skip=skip,
-                         details={})
+        skip.update(_notify_mentions(session, issue, mentions, actor_type=actor_type, actor_id=actor_id,
+                                     skip=skip, details={}))
+    if human and human not in skip and not issue.goal_id:
+        watches_parent = issue.parent_id and any(
+            row.user_id == human for row in _active_subscribers(session, issue.parent_id))
+        if not watches_parent and notify(session, space_id=issue.space_id, recipient_id=human, type="issue_created",
+                                         issue_id=issue.id, title=issue.title, actor_type=actor_type, actor_id=actor_id):
+            skip.add(human)
+    _notify_project_subscribers(session, issue, "issue_created", exclude=skip, actor_type=actor_type, actor_id=actor_id)
 
 
 def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
@@ -538,10 +640,10 @@ def on_comment_created(session: Session, comment: tm.TeamComment, issue: tm.Team
         return
     subscribe(session, issue.id, comment.author_id, "commenter")
     details = {"comment_id": comment.id}
+    mentioned = _notify_mentions(session, issue, parse_mentions(comment.content), actor_type=actor_type,
+                                 actor_id=actor_id, skip={actor_id}, details=details, body=comment.content)
     notify_subscribers(session, issue, "new_comment", body=comment.content, details=details,
-                       actor_type=actor_type, actor_id=actor_id)
-    _notify_mentions(session, issue, parse_mentions(comment.content), actor_type=actor_type, actor_id=actor_id,
-                     skip={actor_id}, details=details, body=comment.content)
+                       actor_type=actor_type, actor_id=actor_id, exclude=mentioned)
 
 
 def on_reaction_added(session: Session, reaction: tm.TeamReaction, target: Any, actor_type: str, actor_id: str,
@@ -616,6 +718,7 @@ def on_issue_deleted(session: Session, issue: tm.TeamIssue, **_: Any) -> None:
             tm.TeamInboxItem.issue_id == issue.id)):
         counts[recipient_id] = counts.get(recipient_id, 0) + 1
     session.execute(delete(tm.TeamInboxItem).where(tm.TeamInboxItem.issue_id == issue.id))
+    session.execute(delete(tm.TeamInboxSnooze).where(tm.TeamInboxSnooze.issue_id == issue.id))
     _publish_batch(session, issue.space_id, counts, action="delete", issue_id=issue.id)
 
 
@@ -624,6 +727,10 @@ def on_member_removed(session: Session, space_id: str, user_id: str, **_: Any) -
     issue_ids = select(tm.TeamIssue.id).where(tm.TeamIssue.space_id == space_id)
     session.execute(delete(tm.TeamSubscriber).where(tm.TeamSubscriber.user_id == user_id,
                                                     tm.TeamSubscriber.issue_id.in_(issue_ids)))
+    session.execute(delete(tm.TeamProjectSubscriber).where(tm.TeamProjectSubscriber.space_id == space_id,
+                                                            tm.TeamProjectSubscriber.user_id == user_id))
+    session.execute(delete(tm.TeamInboxSnooze).where(tm.TeamInboxSnooze.space_id == space_id,
+                                                      tm.TeamInboxSnooze.recipient_id == user_id))
 
 
 # ---------------------------------------------------------------------------
@@ -645,12 +752,85 @@ def _newest_per_group(rows: list[tm.TeamInboxItem]) -> dict[tuple[str, str], tm.
     return newest
 
 
-def _active_rows(session: Session, user_id: str, space_ids: list[str]) -> list[tm.TeamInboxItem]:
+def _snooze_time(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _has_active_snooze() -> Any:
+    S, T = tm.TeamInboxSnooze, tm.TeamInboxItem
+    return exists().where(S.issue_id == T.issue_id, S.recipient_id == T.recipient_id, S.space_id == T.space_id)
+
+
+def _active_rows(session: Session, user_id: str, space_ids: list[str], *, snoozed: bool = False) -> list[tm.TeamInboxItem]:
     if not space_ids:
         return []
     return list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id.in_(space_ids),
-        tm.TeamInboxItem.archived.is_(False)).order_by(tm.TeamInboxItem.created_at.desc())))
+        tm.TeamInboxItem.archived.is_(False), _has_active_snooze() if snoozed else ~_has_active_snooze())
+        .order_by(tm.TeamInboxItem.created_at.desc())))
+
+
+def _snooze_view(session: Session, user_id: str, space_id: str) -> list[dict[str, Any]]:
+    S = tm.TeamInboxSnooze
+    until = dict(session.execute(select(S.issue_id, S.until).where(S.space_id == space_id, S.recipient_id == user_id)).all())
+    views = grouped_views(session, _active_rows(session, user_id, [space_id], snoozed=True))
+    for view in views:
+        view["snoozed_until"] = until.get(view["issue_id"])
+    return sorted(views, key=lambda v: v["snoozed_until"] or "")
+
+
+def _set_snooze(session: Session, issue: tm.TeamIssue, user_id: str, until: str | None) -> dict[str, Any]:
+    key = (issue.id, user_id)
+    row = session.get(tm.TeamInboxSnooze, key)
+    previous = row.until if row is not None else None
+    if until is None:
+        if row is not None:
+            session.delete(row)
+    else:
+        active = session.scalar(select(tm.TeamInboxItem.id).where(
+            tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.space_id == issue.space_id,
+            tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.archived.is_(False)).limit(1))
+        if not active:
+            raise TeamNotFound("inbox issue not found", "team_inbox_not_found")
+        if row is None and not insert_if_absent(session, tm.TeamInboxSnooze(
+                issue_id=issue.id, recipient_id=user_id, space_id=issue.space_id, until=until)):
+            row = session.get(tm.TeamInboxSnooze, key, with_for_update=True, populate_existing=True)
+            previous = row.until if row is not None else None
+        if row is not None:
+            row.until = until
+    publish(session, "inbox:batch", {"action": "snooze", "issue_id": issue.id}, space_id=issue.space_id,
+            user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return {"until": until, "previous_until": previous}
+
+
+def _expire_snoozes(ctx: TeamContext) -> None:
+    S, T = tm.TeamInboxSnooze, tm.TeamInboxItem
+    with ctx.session() as session:
+        due = list(session.scalars(select(S).where(S.until <= _snooze_time(now_dt())).order_by(S.until).limit(100)))
+        for row in due:
+            removed = session.execute(delete(S).where(S.issue_id == row.issue_id, S.recipient_id == row.recipient_id,
+                                                      S.until == row.until))
+            if not removed.rowcount:
+                continue  # 另一个操作已经处理或改了延后时间
+            issue = session.get(tm.TeamIssue, row.issue_id)
+            if issue is not None and session.scalar(select(T.id).where(
+                    T.issue_id == row.issue_id, T.recipient_id == row.recipient_id, T.archived.is_(False)).limit(1)):
+                notify(session, space_id=row.space_id, recipient_id=row.recipient_id, issue_id=row.issue_id,
+                       type="snooze_due", title=issue.title)
+
+
+def _validate_snooze(body: dict[str, Any]) -> str | None:
+    raw = body.get("until")
+    if "until" in body and raw is None:
+        return None
+    now = now_dt()
+    try:
+        until = parse_iso(raw) if isinstance(raw, str) and len(raw) <= 40 and "T" in raw else None
+        if until is not None and until.tzinfo is not None and now < until <= now + SNOOZE_MAX:
+            return _snooze_time(until)
+    except (ValueError, OverflowError):
+        pass
+    raise TeamError("until must be a future timestamp with timezone within 366 days, or null", "team_inbox_snooze_invalid")
 
 
 def unread_summary(session: Session, user_id: str) -> dict[str, int]:
@@ -666,7 +846,7 @@ def unread_summary(session: Session, user_id: str) -> dict[str, int]:
         select(T.space_id, func.count()).where(
             T.recipient_id == user_id, T.archived.is_(False), T.read.is_(False),
             T.space_id.in_(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)),
-            ~has_newer).group_by(T.space_id)).all()
+            ~has_newer, ~_has_active_snooze()).group_by(T.space_id)).all()
     return {space_id: int(n) for space_id, n in rows}
 
 
@@ -686,14 +866,22 @@ def _group_rows(session: Session, row: tm.TeamInboxItem) -> list[tm.TeamInboxIte
 
 
 def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
-    """``statuses`` / ``priorities`` / ``actors`` 逗号分隔、``unread_only=true|false``（照 Multica parseArchivedInboxFilters）。"""
+    """各维度并列，单维度选项之间为或。日期按客户端当地日历计算。"""
     out: dict[str, Any] = {}
-    for name in ("statuses", "priorities", "actors"):
+    for name in INBOX_DIMENSIONS:
         raw = query.get(name) or ""
         values = sorted(set(raw.split(","))) if raw else []
-        if len(raw) > 8192 or len(values) > 100 or "" in values:
+        if len(raw) > 8192 or len(values) > 100 or any(not v or len(v) > 96 for v in values):
             raise TeamError(f"invalid {name} filter", "team_inbox_filter_invalid")
         out[name] = values
+    out["today"] = query.get("today") or now_dt().date().isoformat()
+    try:
+        day = date.fromisoformat(out["today"])
+        if day.isoformat() != out["today"] or set(out["due_dates"]) - {"none", "overdue", "today", "next_week"}:
+            raise ValueError
+        out["next_week"] = (day + timedelta(days=7)).isoformat()
+    except (ValueError, OverflowError) as exc:
+        raise TeamError("invalid due-date filter", "team_inbox_filter_invalid") from exc
     unread = query.get("unread_only") or "false"
     if unread not in ("true", "false"):
         raise TeamError("invalid unread_only", "team_inbox_filter_invalid")
@@ -701,13 +889,13 @@ def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def _archived_groups(session: Session, user_id: str, space_id: str) -> list[dict[str, Any]]:
+def _archived_groups(session: Session, user_id: str, space_id: str, f: dict[str, Any]) -> list[dict[str, Any]]:
     """已归档的组（该任务还有未归档通知的整组不算），每组看最新一条：时间、id、已读、演员、任务状态 / 优先级。新在前。
 
     ponytail: 每页都把这个人在本空间的归档代表行在进程里扫一遍（只取窄列）；归档上万组再改 SQL 窗口函数。
     """
     T = tm.TeamInboxItem
-    rows = session.execute(select(T.id, T.issue_id, T.created_at, T.read, T.archived, T.actor_type, T.actor_id).where(
+    rows = session.execute(select(T.id, T.issue_id, T.created_at, T.read, T.archived, T.actor_type, T.actor_id, T.type).where(
         T.recipient_id == user_id, T.space_id == space_id)).all()
     active = {r.issue_id for r in rows if not r.archived and r.issue_id}
     newest: dict[str, Any] = {}
@@ -717,20 +905,46 @@ def _archived_groups(session: Session, user_id: str, space_id: str) -> list[dict
                                                                                               newest[key].id)):
             newest[key] = r
     issue_ids = [k for k, r in newest.items() if r.issue_id]
-    issues = {i.id: (i.status, i.priority) for i in session.scalars(select(tm.TeamIssue).where(
+    issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.id.in_(issue_ids)))} if issue_ids else {}
-    groups = [{"key": k, "id": r.id, "created_at": r.created_at, "read": bool(r.read),
-               "actor": f"{r.actor_type or ACTOR_MEMBER}:{r.actor_id}" if r.actor_id else None,
-               "status": issues.get(r.issue_id or "", (None, None))[0],
-               "priority": issues.get(r.issue_id or "", (None, None))[1]} for k, r in newest.items()]
+    labels = _issue_labels(session, issue_ids)
+    groups = []
+    categories: dict[str, str | None] = {}
+    for key, row in newest.items():
+        issue = issues.get(row.issue_id or "")
+        due_dates = []
+        if issue is not None:
+            d = issue.due_date
+            if not d:
+                due_dates.append("none")
+            elif d < f["today"]:
+                if issue.status not in categories:
+                    categories[issue.status] = status_category(session, space_id, issue.status)
+                if categories[issue.status] not in (CATEGORY_DONE, CATEGORY_CLOSED):
+                    due_dates.append("overdue")
+            else:
+                if d == f["today"]:
+                    due_dates.append("today")
+                if d <= f["next_week"]:
+                    due_dates.append("next_week")
+        groups.append({
+            "key": key, "id": row.id, "created_at": row.created_at, "read": bool(row.read), "type": row.type,
+            "actor": f"{row.actor_type or ACTOR_MEMBER}:{row.actor_id}" if row.actor_id else None,
+            "status": issue.status if issue else None, "priority": issue.priority if issue else None,
+            "project": (issue.project_id or "none") if issue else None, "assignee": _assignee_key(issue),
+            "labels": labels.get(row.issue_id, []), "due_dates": due_dates,
+        })
     return sorted(groups, key=lambda g: (g["created_at"], g["id"]), reverse=True)
 
 
 def _archive_match(g: dict[str, Any], f: dict[str, Any], skip: str = "") -> bool:
-    return ((skip == "statuses" or not f["statuses"] or g["status"] in f["statuses"])
-            and (skip == "priorities" or not f["priorities"] or g["priority"] in f["priorities"])
-            and (skip == "actors" or not f["actors"] or g["actor"] in f["actors"])
-            and (skip == "unread" or not f["unread_only"] or not g["read"]))
+    for dim, field in INBOX_DIMENSIONS.items():
+        if skip == dim or not f[dim]:
+            continue
+        values = g[field] if isinstance(g[field], list) else [g[field]]
+        if not set(f[dim]).intersection(values):
+            return False
+    return skip == "unread" or not f["unread_only"] or not g["read"]
 
 
 def _archive_scope(user_id: str, space_id: str, f: dict[str, Any], group_id: str) -> str:
@@ -760,7 +974,7 @@ def archived_page(session: Session, user_id: str, space_id: str, query: dict[str
             before = (str(cur["time"]), str(cur["id"]))
         except Exception as exc:  # noqa: BLE001
             raise TeamError("invalid archive cursor", "team_inbox_cursor_invalid") from exc
-    groups = [g for g in _archived_groups(session, user_id, space_id)
+    groups = [g for g in _archived_groups(session, user_id, space_id, f)
               if _archive_match(g, f) and (not group_id or g["key"] == group_id)
               and (before is None or (g["created_at"], g["id"]) < before)][:limit + 1]
     has_more = len(groups) > limit
@@ -782,14 +996,15 @@ def archived_page(session: Session, user_id: str, space_id: str, query: dict[str
 def archived_facets(session: Session, user_id: str, space_id: str, query: dict[str, str]) -> dict[str, Any]:
     """筛选菜单的计数（照 Multica ArchivedInboxFacets）：每一维按「其他维的筛选」计数，覆盖全部归档；另带 ``actor_names``。"""
     f = _archive_filters(query)
-    groups = _archived_groups(session, user_id, space_id)
-    out: dict[str, Any] = {"statuses": {}, "priorities": {}, "actors": {}}
-    for dim, field in (("statuses", "status"), ("priorities", "priority"), ("actors", "actor")):
+    groups = _archived_groups(session, user_id, space_id, f)
+    out: dict[str, Any] = {dim: {} for dim in INBOX_DIMENSIONS}
+    for dim, field in INBOX_DIMENSIONS.items():
         for g in groups:
-            if g[field] is not None:
-                out[dim].setdefault(g[field], 0)
+            values = g[field] if isinstance(g[field], list) else [g[field]]
+            for value in (v for v in values if v is not None):
+                out[dim].setdefault(value, 0)
                 if _archive_match(g, f, skip=dim):
-                    out[dim][g[field]] += 1
+                    out[dim][value] += 1
     out["unread_count"] = sum(1 for g in groups if not g["read"] and _archive_match(g, f, skip="unread"))
     # 演员名字（Multica 客户端从成员缓存取；我们的列表只拿到已翻到的页，菜单里没翻到的演员也要有名字）
     out["actor_names"] = {key: _actor_name(session, *key.split(":", 1)) for key in out["actors"]}
@@ -802,7 +1017,8 @@ def mark_issue_read(session: Session, issue: tm.TeamIssue, user_id: str) -> int:
     归档的不动。有改动才发 ``inbox:batch``，客户端据此刷新收件箱和未读数。"""
     rows = list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id == issue.space_id,
-        tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.archived.is_(False), tm.TeamInboxItem.read.is_(False))))
+        tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.archived.is_(False), tm.TeamInboxItem.read.is_(False),
+        ~_has_active_snooze())))
     for r in rows:
         r.read = True
     if rows:
@@ -858,6 +1074,23 @@ def _validate_prefs(value: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()}
 
 
+def _project_subscribed(session: Session, project: tm.TeamProject, user_id: str) -> bool:
+    return session.get(tm.TeamProjectSubscriber, (project.id, user_id)) is not None
+
+
+def _set_project_subscription(session: Session, project: tm.TeamProject, user_id: str, subscribed: bool) -> bool:
+    if subscribed:
+        changed = insert_if_absent(session, tm.TeamProjectSubscriber(
+            project_id=project.id, user_id=user_id, space_id=project.space_id, created_at=iso()))
+    else:
+        changed = session.execute(delete(tm.TeamProjectSubscriber).where(
+            tm.TeamProjectSubscriber.project_id == project.id, tm.TeamProjectSubscriber.user_id == user_id)).rowcount
+    if changed:
+        publish(session, "project:subscription_changed", {"project_id": project.id}, space_id=project.space_id,
+                user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return subscribed
+
+
 # ---------------------------------------------------------------------------
 # 数字员工工具
 # ---------------------------------------------------------------------------
@@ -884,7 +1117,7 @@ def _register_tools(ctx: TeamContext) -> None:
 
     def list_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = tl._issue(session, c, ident, args["issue_id"])  # noqa: SLF001
-        return [subscriber_view(session, r) for r in _active_subscribers(session, issue.id)]
+        return _effective_subscriber_views(session, issue)
 
     def add_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = tl._issue(session, c, ident, args["issue_id"])  # noqa: SLF001
@@ -904,6 +1137,37 @@ def _register_tools(ctx: TeamContext) -> None:
     reg("issue_subscriber_remove", "Unsubscribe a member or digital employee from an issue (defaults to yourself).",
         {"issue_id": issue_prop, "user": user_prop}, remove_fn)
 
+    def project_subscription(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        project = tl._project(session, ident, args["project"])  # noqa: SLF001
+        if "subscribed" in args:
+            state = _set_project_subscription(session, project, ident.employee_id, args["subscribed"])
+        else:
+            state = _project_subscribed(session, project, ident.employee_id)
+        return {"subscribed": state}
+
+    schema = {"type": "object", "properties": {
+        "project": tl._p("string", "Project id or title."),
+        "subscribed": tl._p("boolean", "Set personal subscription. Omit to check its current state."),
+    }, "required": ["project"], "additionalProperties": False}
+    ctx.tools.register(
+        "project_subscription", category="project",
+        description="Check, start, or stop your project subscription. Watching a project also covers new issues.",
+        input_schema=schema, visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER,
+    )(tl._checked(schema, project_subscription))
+
+    def snooze_tool(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        issue = tl._issue(session, c, ident, args["issue_id"])
+        return _set_snooze(session, issue, ident.employee_id, _validate_snooze(args))
+
+    schema = {"type": "object", "properties": {
+        "issue_id": issue_prop,
+        "until": tl._p(["string", "null"], "Future timestamp with timezone within 366 days. Pass null to return it now."),
+    }, "required": ["issue_id", "until"], "additionalProperties": False}
+    ctx.tools.register(
+        "issue_inbox_snooze", category="issue", description="Snooze or return this issue in your personal inbox.",
+        input_schema=schema, visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER,
+    )(tl._checked(schema, snooze_tool))
+
 
 # ---------------------------------------------------------------------------
 # 路由
@@ -918,6 +1182,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                      ("member.removed", on_member_removed)):
         ctx.bus.on(name, fn)
     _register_tools(ctx)
+    ctx.jobs.add("team-inbox-snooze", 15.0, lambda: _expire_snoozes(ctx))
     current_user = user_dependency(ctx)
 
     @router.get("/v1/spaces/{space_id}/inbox")
@@ -925,6 +1190,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(grouped_views(session, _active_rows(session, user["id"], [space_id])))
+
+    @router.get("/v1/spaces/{space_id}/inbox/snoozed")
+    def list_snoozed(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(_snooze_view(session, user["id"], space_id))
 
     @router.get("/v1/spaces/{space_id}/inbox/archived/page")
     def list_archived_page(space_id: str, request: Request, user: dict = Depends(current_user)):
@@ -962,6 +1233,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 for r in _group_rows(session, row):
                     r.archived = action == "archive"
                 if action == "archive":
+                    snooze = session.get(tm.TeamInboxSnooze, (row.issue_id, row.recipient_id)) if row.issue_id else None
+                    if snooze is not None:
+                        session.delete(snooze)
                     event, payload = "inbox:archived", {"item_id": row.id, "issue_id": row.issue_id}
                 else:
                     event, payload = "inbox:batch", {"action": "unarchive", "item_id": row.id,
@@ -991,11 +1265,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         require_member(session, issue.space_id, user_id)
         return issue
 
+    @router.put("/v1/issues/{issue_id}/inbox/snooze")
+    def snooze_issue(issue_id: str, body: dict[str, Any] = Body(...), user: dict = Depends(current_user)):
+        until = _validate_snooze(body)
+        with ctx.session() as session:
+            issue = _issue_for(session, issue_id, user["id"])
+            return ok(_set_snooze(session, issue, user["id"], until))
+
     @router.get("/v1/issues/{issue_id}/subscribers")
     def list_subscribers(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue = _issue_for(session, issue_id, user["id"])
-            return ok([subscriber_view(session, r) for r in _active_subscribers(session, issue.id)])
+            return ok(_effective_subscriber_views(session, issue))
 
     @router.post("/v1/issues/{issue_id}/subscribe")
     def subscribe_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1022,6 +1303,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def unsubscribe_subtree_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
                                   user: dict = Depends(current_user)):
         return _unsubscribe_route(issue_id, body, user, True)
+
+    def _project_for(session: Session, project_id: str, user_id: str) -> tm.TeamProject:
+        project = session.get(tm.TeamProject, project_id)
+        if project is None:
+            raise TeamNotFound("project not found", "team_project_not_found")
+        require_member(session, project.space_id, user_id)
+        return project
+
+    @router.get("/v1/projects/{project_id}/subscription")
+    def get_project_subscription(project_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            project = _project_for(session, project_id, user["id"])
+            return ok({"subscribed": _project_subscribed(session, project, user["id"])})
+
+    @router.put("/v1/projects/{project_id}/subscription")
+    def put_project_subscription(project_id: str, body: dict[str, Any] = Body(...), user: dict = Depends(current_user)):
+        if type(body.get("subscribed")) is not bool:
+            raise TeamError("subscribed must be a boolean", "team_project_subscription_invalid")
+        with ctx.session() as session:
+            project = _project_for(session, project_id, user["id"])
+            return ok({"subscribed": _set_project_subscription(session, project, user["id"], body["subscribed"])})
 
     @router.get("/v1/spaces/{space_id}/notification-preferences")
     def get_prefs(space_id: str, user: dict = Depends(current_user)):

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
-import { inboxListKeys } from '../query/queries';
+import { inboxKeys, inboxListKeys } from '../query/queries';
 import type { InboxItem, InboxView } from './inboxModel';
 
 /** 已归档的筛选计数（照 Multica archived/facets）：覆盖全部归档，不只已翻到的页 */
@@ -19,6 +19,11 @@ export interface ArchivedFacets {
   statuses: Record<string, number>;
   priorities: Record<string, number>;
   actors: Record<string, number>;
+  types?: Record<string, number>;
+  projects?: Record<string, number>;
+  assignees?: Record<string, number>;
+  labels?: Record<string, number>;
+  due_dates?: Record<string, number>;
   actor_names: Record<string, string>;
   unread_count: number;
 }
@@ -38,19 +43,33 @@ export function mapInboxCache(old: unknown, fn: (items: InboxItem[]) => InboxIte
   return old;
 }
 
+/** 删除成功后先清本地旧行，再与服务端对账。实时连接断开时也生效。 */
+export async function removeDeletedIssuesFromInbox(spaceId: string, issueIds: readonly string[]): Promise<void> {
+  const inbox = { queryKey: inboxListKeys.all(spaceId) };
+  const deleted = new Set(issueIds);
+  await teamQueryClient.cancelQueries(inbox);
+  teamQueryClient.setQueriesData(inbox, (old: unknown) =>
+    mapInboxCache(old, (items) => items.filter((item) => !item.issue_id || !deleted.has(item.issue_id))));
+  await Promise.all([
+    teamQueryClient.invalidateQueries(inbox),
+    teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
+  ]);
+}
+
 const groupItems = (rs: Array<{ data?: ArchivedPage }>) => rs.flatMap((r) => r.data?.items ?? []);
 const EMPTY: InboxItem[] = [];
 
 export function useInboxList(spaceId: string, view: InboxView, archivedQuery: string, selectedKey: string, groupKeyOf: (i: InboxItem) => string) {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
-  const inbox = view === 'inbox';
+  const inbox = view !== 'archived';
+  const snoozed = view === 'snoozed';
   const ready = !!spaceId;
 
   const main = useQuery(
     {
-      queryKey: inboxListKeys.main(spaceId),
+      queryKey: snoozed ? inboxListKeys.snoozed(spaceId) : inboxListKeys.main(spaceId),
       queryFn: async () => {
-        const list = await teamApi.get<InboxItem[]>(base);
+        const list = await teamApi.get<InboxItem[]>(snoozed ? `${base}/snoozed` : base);
         return Array.isArray(list) ? list : EMPTY;
       },
       enabled: ready && inbox,

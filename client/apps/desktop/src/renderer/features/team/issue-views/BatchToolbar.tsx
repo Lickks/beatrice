@@ -15,6 +15,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { canDeleteIssue } from '../issues/deletePermission';
@@ -148,6 +149,7 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch-delete`,
         { issue_ids: selected },
       );
+      void removeDeletedIssuesFromInbox(spaceId, selected);
       toast.success(t('batch.deleted', { count: deleted }), { duration: TOAST_READ_MS });
       onClear();
       onDone();

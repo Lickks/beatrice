@@ -6,6 +6,7 @@
  * - `commentId`：评论类通知的那条评论，任务详情打开后滚过去高亮（照 Multica highlightCommentId）。
  */
 import { ExternalLink } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
@@ -23,9 +24,10 @@ interface IssueEmbedActions {
   /** 任务详情头部「标记为已完成 / 归档」处理完后调：归档这条通知 */
   onDone?: () => void;
   onDeleted?: () => void;
+  extraActions?: ReactNode;
 }
 
-function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
+function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId, extraActions }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
   const { t } = useTranslation('teamInbox');
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -49,7 +51,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId 
     <div className="flex min-h-0 min-w-0 flex-1">
       <Routes location={`${base}/${encodeURIComponent(id)}`}>
         {kind === 'issue' ? (
-          <Route path=":issueId" element={<IssueDetailPage extraActions={open} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={commentId} readsInbox={false} />} />
+          <Route path=":issueId" element={<IssueDetailPage extraActions={<>{extraActions}{open}</>} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={commentId} readsInbox={false} />} />
         ) : (
           <Route path=":goalId" element={<GoalDetailPage extraActions={open} back={back} />} />
         )}

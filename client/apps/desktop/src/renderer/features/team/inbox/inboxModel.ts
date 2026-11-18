@@ -25,6 +25,11 @@ export interface InboxItem {
   issue_status: string | null;
   issue_status_category: string | null;
   issue_priority: string | null;
+  issue_project?: string | null;
+  issue_assignee?: string | null;
+  issue_label_ids?: string[] | null;
+  issue_due_date?: string | null;
+  snoozed_until?: string | null;
   /** 目标通知（没有任务）：通知指向的目标；目标已删时为 null */
   goal_id?: string | null;
   goal_title?: string | null;
@@ -35,7 +40,7 @@ export interface InboxItem {
   failure_text?: string;
 }
 
-export type InboxView = 'inbox' | 'archived';
+export type InboxView = 'inbox' | 'archived' | 'snoozed';
 
 /** 目标带来的、要人当场处理的通知：各占一行，右侧嵌目标详情（即使 details 里也带着任务） */
 export const GOAL_CONTRACT_TYPES = new Set([
@@ -61,7 +66,15 @@ export interface InboxFilters {
   priorities: string[];
   /** `actor_type:actor_id` */
   actors: string[];
+  types?: string[];
+  projects?: string[];
+  assignees?: string[];
+  labels?: string[];
+  due_dates?: string[];
 }
+
+export const EXTRA_INBOX_FILTERS = ['types', 'projects', 'assignees', 'labels', 'due_dates'] as const;
+type ExtraFilter = (typeof EXTRA_INBOX_FILTERS)[number];
 
 export const EMPTY_FILTERS: InboxFilters = { unreadOnly: false, idleOnly: false, statuses: [], priorities: [], actors: [] };
 
@@ -69,11 +82,32 @@ export const actorKey = (item: InboxItem): string | null =>
   item.actor_id ? `${item.actor_type ?? 'member'}:${item.actor_id}` : null;
 
 export function filterCount(f: InboxFilters): number {
-  return (f.unreadOnly ? 1 : 0) + (f.idleOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length;
+  return (f.unreadOnly ? 1 : 0) + (f.idleOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length +
+    EXTRA_INBOX_FILTERS.reduce((count, key) => count + (f[key]?.length ?? 0), 0);
 }
 
 /** 已归档在服务端筛选，没有「没人在跑」这一维：选择先留着，不生效 */
 export const archiveFilters = (f: InboxFilters): InboxFilters => (f.idleOnly ? { ...f, idleOnly: false } : f);
+
+export function localDateKey(date: Date): string {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+}
+
+export function inboxFilterValues(item: InboxItem, key: ExtraFilter, now = new Date()): string[] {
+  if (key === 'types') return [item.type];
+  if (key === 'projects') return item.issue_project ? [item.issue_project] : [];
+  if (key === 'assignees') return item.issue_assignee ? [item.issue_assignee] : [];
+  if (key === 'labels') return item.issue_label_ids ?? [];
+  if (!item.issue_id) return [];
+  const due = item.issue_due_date;
+  if (!due) return ['none'];
+  const today = localDateKey(now);
+  if (due < today) return item.issue_status_category === 'done' || item.issue_status_category === 'closed' ? [] : ['overdue'];
+  const end = new Date(now);
+  end.setDate(end.getDate() + 7);
+  if (due === today) return ['today', 'next_week'];
+  return due <= localDateKey(end) ? ['next_week'] : [];
+}
 
 /**
  * `activeIssueIds`：有数字员工在跑（运行中或排队中）的任务（照 Multica idleOnly）。没有任务的通知（目标）不算「没人在跑」。
@@ -84,6 +118,7 @@ export function filterItems(
   f: InboxFilters,
   { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null } = {},
 ): InboxItem[] {
+  const now = new Date();
   return items.filter(
     (i) =>
       (!f.unreadOnly || !i.read) &&
@@ -92,7 +127,8 @@ export function filterItems(
         (pinnedIdleKey != null && groupKey(i) === pinnedIdleKey)) &&
       (f.statuses.length === 0 || (i.issue_status != null && f.statuses.includes(i.issue_status))) &&
       (f.priorities.length === 0 || (i.issue_priority != null && f.priorities.includes(i.issue_priority))) &&
-      (f.actors.length === 0 || f.actors.includes(actorKey(i) ?? '')),
+      (f.actors.length === 0 || f.actors.includes(actorKey(i) ?? '')) &&
+      EXTRA_INBOX_FILTERS.every((key) => !f[key]?.length || inboxFilterValues(i, key, now).some((value) => f[key]?.includes(value))),
   );
 }
 

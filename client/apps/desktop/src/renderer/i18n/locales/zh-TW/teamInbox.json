@@ -17,7 +17,19 @@
     "priority": "優先級",
     "from": "來自",
     "clear": "清除篩選",
-    "empty": "沒有符合篩選條件的通知"
+    "empty": "沒有符合篩選條件的通知",
+    "types": "通知類型",
+    "projects": "專案",
+    "assignees": "負責人",
+    "labels": "標籤",
+    "due_dates": "截止日期",
+    "none": "無",
+    "dates": {
+      "none": "無截止日期",
+      "overdue": "已逾期",
+      "today": "今天",
+      "next_week": "七天內"
+    }
   },
   "context_menu": {
     "open": "開啟",
@@ -88,7 +100,9 @@
     "goal_achieved": "目標已達成",
     "goal_digest": "目標每日進展",
     "goal_budget_warning": "目標額度快用完了",
-    "agent_hop_limit": "數位員工互相 @ 已停下"
+    "agent_hop_limit": "數位員工互相 @ 已停下",
+    "issue_created": "建立了任務",
+    "snooze_due": "延後時間已到"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -186,6 +200,18 @@
       "agent_activity": {
         "label": "數位員工活動",
         "description": "數位員工運行失敗時"
+      },
+      "reactions": {
+        "label": "表情回應",
+        "description": "有人用表情回應你的任務或留言時"
+      },
+      "new_issues": {
+        "label": "新任務",
+        "description": "訂閱的專案建立新任務，或數位員工幫你建立任務時"
+      },
+      "chat_replies": {
+        "label": "對話回覆",
+        "description": "數位員工在團隊對話中回覆時顯示提醒"
       }
     },
     "system": {
@@ -208,5 +234,30 @@
     "generic": "執行失敗，詳情見任務動態",
     "window": "Beatrice 5 小時額度已用完，{{time}} 恢復",
     "window_soon": "Beatrice 5 小時額度已用完，稍後恢復"
-  }
+  },
+  "snooze": {
+    "action": "延後",
+    "change": "更改延後時間",
+    "return_now": "現在返回收件匣",
+    "one_hour": "1 小時",
+    "three_hours": "3 小時",
+    "one_day": "1 天",
+    "three_days": "3 天",
+    "one_week": "1 週",
+    "custom": "選擇日期和時間",
+    "view": "已延後",
+    "empty": "沒有已延後的通知",
+    "snoozed": "已延後通知",
+    "returned": "已返回收件匣",
+    "failed": "更新延後時間失敗",
+    "cancel": "取消",
+    "save": "儲存"
+  },
+  "project_subscription": {
+    "subscribe": "訂閱專案",
+    "unsubscribe": "取消訂閱專案",
+    "retry": "重新載入專案訂閱",
+    "failed": "更新專案訂閱失敗"
+  },
+  "chat_reply": "你有一則新的團隊對話回覆"
 }

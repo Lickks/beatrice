@@ -1495,9 +1495,9 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
-    if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 我订阅的：退订的墓碑不算（照 inbox._active_subscribers）
-        conds.append(I.id.in_(select(tm.TeamSubscriber.issue_id).where(
-            tm.TeamSubscriber.user_id == user_id, tm.TeamSubscriber.unsubscribed_at.is_(None))))
+    if str(params.get("subscribed") or "").lower() in ("1", "true"):
+        from awb_cp.team.inbox import subscribed_issue_condition
+        conds.append(subscribed_issue_condition(space_id, user_id))
     if read_states := set(_csv(params.get("read_state"))):
         # 已读状态：未读 = 我这条任务上有未读行（issue_unread），已读 = 没有。两个都选 = 不筛
         bad = read_states - {"unread", "read"}
@@ -1532,7 +1532,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（含两端），是 ``tz``
       （IANA 时区，带了日期就必填）里的本地日期
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
-    - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
+    - ``subscribed=true``：我的任务或项目订阅（退订的不算；需要 ``user_id``）
     - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
     - ``archived`` = exclude（默认，不含已归档）| include | only
 

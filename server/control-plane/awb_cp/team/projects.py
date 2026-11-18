@@ -575,6 +575,7 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
         if (res.ref_json or {}).get("source") == "shared":
             drop_resource_files(session, ctx, res.id)
     session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
+    session.execute(delete(tm.TeamProjectSubscriber).where(tm.TeamProjectSubscriber.project_id == row.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
     space_id = row.space_id
     session.delete(row)

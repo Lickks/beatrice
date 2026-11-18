@@ -43,7 +43,8 @@ def render() -> str:
         if keys:
             body = body.rstrip() + ", \n" + ", \n".join(keys)
         rendered = body.rstrip() + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
-        if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions"}:
+        if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions",
+                          "team_inbox_snoozes", "team_project_subscribers"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
         parts.append(rendered)
     parts.append(END)
