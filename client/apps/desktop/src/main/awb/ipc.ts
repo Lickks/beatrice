@@ -9,7 +9,7 @@ import { getActiveAppSession } from '../appSessionState.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { createAwbNodeClient, getPersonalUsageHistory, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { createAwbNodeClient, getPersonalUsageHistory, getPersonalUsageTaskRanking, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
 import { InvalidAwbControlPlaneUrlError, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
@@ -321,6 +321,7 @@ export function registerAwbIpc(): void {
       'issue_get',
       'model_list',
       'personal_usage_history',
+      'personal_usage_task_ranking',
       'node_usage',
       'claude_subscription_usage',
       'codex_subscription_usage',
@@ -350,6 +351,8 @@ export function registerAwbIpc(): void {
       const client = createAwbNodeClient();
       const result = method === 'personal_usage_history'
         ? await getPersonalUsageHistory(Number(params.days))
+        : method === 'personal_usage_task_ranking'
+          ? await getPersonalUsageTaskRanking(params.start_date, params.end_date)
         : method === 'node_usage' ? await getNodeUsage(params)
         : await client.rpc(method, params);
       markAwbOk();

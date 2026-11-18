@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +14,7 @@ from awb_common.config import Settings
 from awb_common.store.models import UsageDailyRow
 from awb_common.store.types import _TZ
 from awb_cp.app import create_control_plane_app
-from awb_cp.personal_usage import usage_history
+from awb_cp.personal_usage import usage_history, usage_task_ranking
 from awb_cp.service import ControlPlaneError
 from test_mysql_util import store_for_test
 from test_operator_migration import _store
@@ -77,7 +77,8 @@ def test_stable_owner_history_survives_cleanup_and_return_migration(history_stor
     store.delete_operator(op.id, keep_history=True)
     after = store.operator_usage_history(user, days=280)
     assert sum(r["total_tokens"] for r in before["daily_by_engine_model"]) == 100
-    assert before["daily_by_engine_model"] == after["daily_by_engine_model"]
+    sort_key = lambda row: (row["day"], row["engine"], row["model"])
+    assert sorted(before["daily_by_engine_model"], key=sort_key) == sorted(after["daily_by_engine_model"], key=sort_key)
     assert sum(r["total_tokens"] for r in after["task_daily"]) == 80
     assert {t["session_id"] for t in after["tasks"]} == set(sessions)
     assert {t["engine"] for t in after["tasks"]} == {"claude", "codex"}
@@ -92,35 +93,79 @@ def test_stable_owner_history_survives_cleanup_and_return_migration(history_stor
     assert sum(r["total_tokens"] for r in history["daily_by_engine_model"]) == 107
     assert sum(r["total_tokens"] for r in history["task_daily"]) == 87
     assert store.operator_usage_history("user_unknown", days=280)["tasks"] == []
+    today = datetime.now(_TZ).date()
+    totals = store.operator_usage_task_totals(user, today, today)
+    assert dict(totals["totals"]) == {sessions[0]: 30, sessions[1]: 50, sess["id"]: 7}
+    assert totals["first_day"] == today.isoformat()
+    yesterday = today - timedelta(days=1)
+    assert store.operator_usage_task_totals(user, yesterday, yesterday)["totals"] == []
+    metadata = store.operator_usage_task_metadata(user, [sessions[0], sess["id"], other_sess["id"]])
+    assert {t["session_id"] for t in metadata["tasks"]} == {sessions[0], sess["id"]}
+    assert [t["session_id"] for t in metadata["sessions"]] == [sess["id"]]
 
 
-def test_personal_http_merges_history_and_enriches_current_session(personal_app, monkeypatch):
-    client, service, user, a, b, token = personal_app
+
+def test_personal_http_merges_overview_without_querying_tasks(personal_app, monkeypatch):
+    client, service, user, a, _, token = personal_app
     seen = []
     service.store.update_node(a, status="disabled")
 
     def request(req, *, timeout):
         payload = json.loads(req.data)
-        seen.append((req.full_url, payload))
+        seen.append(payload["method"])
         assert payload["params"]["user_id"] == user["id"]
-        if payload["method"] == "user_history_sessions":
-            assert "current" in req.full_url
-            assert payload["params"]["session_ids"] == ["sess_shared"]
-            data = [{"session_id": "sess_shared", "title": "current title", "resume_id": "thread-x"}]
-        else:
-            data = _history(30 if "old" in req.full_url else 20)
+        data = {"daily_by_engine_model": _history(30 if "old" in req.full_url else 20)["daily_by_engine_model"]}
         return io.BytesIO(json.dumps({"result": data}).encode())
 
     monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", request)
     response = client.post("/me/usage-history", headers={"Authorization": "Bearer " + token}, json={"days": 280})
     assert response.status_code == 200, response.text
     result = response.json()["result"]
+    assert set(result) == {"days", "daily_by_engine_model", "errors"}
     assert result["errors"] == []
     assert result["daily_by_engine_model"][0]["total_tokens"] == 50
-    assert result["task_daily"][0]["total_tokens"] == 50
-    assert result["tasks"][0]["title"] == "current title"
-    assert result["tasks"][0]["resume_id"] == "thread-x"
-    assert len(seen) == 3
+    assert seen == ["user_usage_history"] * 2
+
+
+def test_task_ranking_merges_before_cutoff_and_fetches_metadata_for_only_eight(personal_app, monkeypatch):
+    client, service, user, a, _, token = personal_app
+    service.store.update_node(a, status="disabled")
+    headers = {"Authorization": "Bearer " + token}
+    seen = []
+
+    def request(req, *, timeout):
+        payload = json.loads(req.data)
+        params = payload["params"]
+        assert params["user_id"] == user["id"]
+        old = "old" in req.full_url
+        if payload["method"] == "user_usage_task_totals":
+            assert params["start_date"] == "2026-11-16"
+            assert params["end_date"] == "2026-11-18"
+            # Shared session ranks ninth locally on each node, first overall.
+            prefix = "a" if old else "b"
+            local = [[f"{prefix}{i}", 40] for i in range(8)]
+            data = {"totals": [*local, ["sess_shared", 30]], "first_day": "2026-11-17"}
+        else:
+            assert payload["method"] == "user_usage_task_metadata"
+            seen.append(params["session_ids"])
+            row = _history(0, when="2026-11-18T10:00:00+08:00" if old else "2026-11-17T10:00:00+08:00")["tasks"][0]
+            data = {"tasks": [row], "sessions": [] if old else [
+                {"session_id": "sess_shared", "title": "current title", "resume_id": "thread-x"}]}
+        return io.BytesIO(json.dumps({"result": data}).encode())
+
+    monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", request)
+    response = client.post("/me/usage-task-ranking", headers=headers,
+                           json={"start_date": "2026-11-16", "end_date": "2026-11-18"})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert result["errors"] == []
+    assert result["coverage_start"] == "2026-11-17"
+    assert len(result["tasks"]) == 8
+    first = result["tasks"][0]
+    assert (first["session_id"], first["total_tokens"]) == ("sess_shared", 60)
+    assert (first["title"], first["resume_id"]) == ("current title", "thread-x")
+    assert first["last_active_at"] == "2026-11-18T10:00:00+08:00"
+    assert seen == [["sess_shared", *[f"a{i}" for i in range(7)]]] * 2
 
 
 @pytest.mark.parametrize("mode", ["one_offline", "all_offline", "metadata_offline"])
@@ -132,18 +177,27 @@ def test_partial_history_never_claims_completeness(personal_app, mode):
             raise TimeoutError("unreachable")
         return _history(20)
 
-    def sessions(*_args):
-        if mode == "metadata_offline":
-            raise TimeoutError("unreachable")
-        return []
+    def totals(nid, *_args):
+        history(nid)
+        return {"totals": [["sess_shared", 20]], "first_day": "2026-11-17"}
 
+    def metadata(nid, *_args):
+        if mode == "metadata_offline" and nid == b:
+            raise TimeoutError("unreachable")
+        return {"tasks": _history(20)["tasks"], "sessions": []}
+
+    today = date(2026, 11, 17)
     if mode == "all_offline":
         with pytest.raises(ControlPlaneError):
-            usage_history(service, user, 280, history, sessions)
+            usage_history(service, user, 280, history)
+        with pytest.raises(ControlPlaneError):
+            usage_task_ranking(service, user, today, today, totals, metadata)
     else:
-        result = usage_history(service, user, 280, history, sessions)
-        assert result["errors"] == [{"node_id": a if mode == "one_offline" else b, "code": "history_unavailable"}]
+        result = usage_history(service, user, 280, history)
+        ranking = usage_task_ranking(service, user, today, today, totals, metadata)
         assert result["daily_by_engine_model"][0]["total_tokens"] == (20 if mode == "one_offline" else 40)
+        assert ranking["tasks"][0]["total_tokens"] == (20 if mode == "one_offline" else 40)
+        assert ranking["errors"] == [{"node_id": a if mode == "one_offline" else b, "code": "history_unavailable"}]
 
 
 @pytest.mark.parametrize("kind", ["missing", "tampered", "expired", "admin", "workspace", "revoked", "disabled"])
@@ -167,6 +221,9 @@ def test_personal_history_rejects_invalid_login(personal_app, monkeypatch, kind)
     headers = {} if kind == "missing" else {"Authorization": "Bearer " + token}
     result = client.post("/me/usage-history", headers=headers, json={"days": 280})
     assert result.status_code == 401, result.text
+    ranking = client.post("/me/usage-task-ranking", headers=headers,
+                          json={"start_date": "2026-11-17", "end_date": "2026-11-17"})
+    assert ranking.status_code == 401, ranking.text
 
 
 @pytest.mark.parametrize("body", [{"days": 0}, {"days": 281}, {}, {"days": 30, "user_id": "another"}])
@@ -197,4 +254,17 @@ def test_node_history_reads_even_without_a_projected_account(history_store):
     ops.admin = AdminService(store)
     result = ops.dispatch("user_usage_history", {"user_id": "never-projected", "days": 280})
     assert result["daily_by_engine_model"] == []
-    assert result["task_daily"] == []
+    assert set(result) == {"daily_by_engine_model"}
+
+
+@pytest.mark.parametrize("body", [
+    {},
+    {"start_date": "2026-02-30", "end_date": "2026-03-01"},
+    {"start_date": "2026-03-01", "end_date": "2026-02-28"},
+    {"start_date": "2025-01-01", "end_date": "2026-11-17"},
+    {"start_date": "2026-11-17", "end_date": "2026-11-17", "user_id": "another"},
+])
+def test_task_ranking_rejects_invalid_ranges_and_other_accounts(personal_app, body):
+    client, _, _, _, _, token = personal_app
+    response = client.post("/me/usage-task-ranking", headers={"Authorization": "Bearer " + token}, json=body)
+    assert response.status_code == 422, response.text

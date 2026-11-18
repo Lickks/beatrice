@@ -11,15 +11,12 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/hooks/useAwbUsageHistory', () => ({
   useAwbUsageHistory: () => ({ history: state.history, refreshing: false, partial: state.partial, retry: state.retry }),
-}));
-vi.mock('../UsageTaskTable', () => ({
-  buildUsageTaskRows: (_history: unknown, range: string) => {
-    state.taskRange = range;
-    return [];
+  useAwbUsageTaskRanking: (start?: string, end?: string) => {
+    state.taskRange = start && end ? `${start}:${end}` : '';
+    return { rows: [] };
   },
-  usageTaskCoverageStart: () => null,
-  UsageTaskTable: () => null,
 }));
+vi.mock('../UsageTaskTable', () => ({ UsageTaskTable: () => null }));
 vi.mock('../UsageStatRow', () => ({
   UsageStatRow: (props: unknown) => <output data-testid="summary">{JSON.stringify(props)}</output>,
 }));
@@ -110,14 +107,15 @@ describe('Usage history selection behavior', () => {
     expect(trigger(view).disabled).toBe(true);
     fireEvent.click(trigger(view));
     expect(document.querySelector('[data-date-picker]')).toBeNull();
-    expect(state.taskRange).toBe('30d');
+    expect(state.taskRange).toBe('');
 
     state.history = history();
     view.rerender(<UsageHistorySection />);
+    expect(state.taskRange).toBe('2026-07-24:2026-08-22');
     expect(trigger(view).disabled).toBe(false);
     expect(trigger(view).textContent).toContain('datePicker.noDate');
     pickDay(view, '2026-08-21');
-    expect(state.taskRange).toBe('day:2026-08-21');
+    expect(state.taskRange).toBe('2026-08-21:2026-08-21');
     // 今天（todayKey）之后的日子在日历里置灰
     ensureOpen(view);
     expect((document.querySelector('[data-date="2026-08-22"]') as HTMLButtonElement).disabled).toBe(false);
@@ -159,41 +157,41 @@ describe('Usage history selection behavior', () => {
     const initialMarks = marks();
     const snapshot = () =>
       ['summary', 'agents', 'models'].map((id) => view.getByTestId(id).textContent);
-    expect(state.taskRange).toBe('30d');
+    expect(state.taskRange).toBe('2026-07-24:2026-08-22');
     expect(view.container.querySelector('[aria-pressed="true"]')).toBeNull();
     const date = trigger(view);
     expect(date.textContent).toContain('datePicker.noDate');
     const dayTargets = () => view.getAllByRole('button', { name: /Aug 21, 2026/ });
     expect(dayTargets()).toHaveLength(2);
     fireEvent.click(dayTargets()[0]);
-    expect(state.taskRange).toBe('day:2026-08-21');
+    expect(state.taskRange).toBe('2026-08-21:2026-08-21');
     const heatmapResult = snapshot();
     expect(date.textContent).toContain('08/21/2026');
     pickDay(view, '2026-08-20');
-    expect(state.taskRange).toBe('day:2026-08-20');
+    expect(state.taskRange).toBe('2026-08-20:2026-08-20');
     pickDay(view, '2026-08-21');
     expect(snapshot()).toEqual(heatmapResult);
     ensureOpen(view);
     expect((document.querySelector('[data-date="2026-08-23"]') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(document.querySelector('[data-date="2026-08-23"]')!);
-    expect(state.taskRange).toBe('day:2026-08-21');
+    expect(state.taskRange).toBe('2026-08-21:2026-08-21');
     clearDay(view);
-    expect(state.taskRange).toBe('30d');
+    expect(state.taskRange).toBe('2026-07-24:2026-08-22');
     fireEvent.click(view.getAllByRole('button', { name: /Aug 20, 2026/ })[0]);
     fireEvent.click(dayTargets()[1]);
     expect(snapshot()).toEqual(heatmapResult);
     fireEvent.click(dayTargets()[1]);
     fireEvent.click(view.getByRole('heading'));
-    expect(state.taskRange).toBe('day:2026-08-21');
+    expect(state.taskRange).toBe('2026-08-21:2026-08-21');
     expect(snapshot()).toEqual(heatmapResult);
     expect(marks()).toEqual(initialMarks);
     // Zero-usage and padded history dates retain the same exact-day route.
     const oldestTarget = view.container.querySelector<HTMLButtonElement>('[aria-pressed]')!;
     fireEvent.click(oldestTarget);
-    expect(state.taskRange).toMatch(/^day:/);
+    expect(state.taskRange).toMatch(/^(\d{4}-\d{2}-\d{2}):\1$/);
     expect(oldestTarget.getAttribute('aria-pressed')).toBe('true');
     ensureOpen(view);
-    expect(document.querySelector(`[data-date="${state.taskRange.slice(4)}"]`)?.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector(`[data-date="${state.taskRange.slice(0, 10)}"]`)?.getAttribute('aria-pressed')).toBe('true');
     expect(marks()).toEqual(initialMarks);
   });
 

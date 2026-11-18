@@ -87,7 +87,7 @@ export type {
 
 const D_LIST_TOOLS =
   '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
-  `传 category=beatrice → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id / get_usage_history);` +
+  `传 category=beatrice → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id / get_usage_history / get_usage_task_ranking);` +
   '问「某功能在哪个界面 / 怎么操作」时用 get_capabilities({scope:"help"}) 先取帮助文档目录,再按 key 读整篇;' +
   '传 category=control → 会话控制工具(标题/归档、本人排队消息编辑撤回、same-turn 插话、优雅停止、运行探针);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
@@ -97,7 +97,7 @@ const D_LIST_TOOLS =
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 beatrice_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
-  'get_usage_history 查询登录者本人跨节点的用量历史；返回 errors 时结果不完整，不能报成完整历史。' +
+  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。' +
   '获取工具名后用 call_tool({name, args}) 执行。' +
   '(协同 team 工具 start_team / create_worker 等在 beatrice_orca server 直接顶层注册, 不在本入口下。)';
 
@@ -237,6 +237,7 @@ export type ControlDispatchOutcome =
 
 export interface XdtHelperMcpDeps {
   usageHistory?: (days: number) => Promise<unknown>;
+  usageTaskRanking?: (startDate: string, endDate: string) => Promise<unknown>;
   logger?: LiziMcpLogger;
   /** 产品帮助文档(设置页帮助助手同一份),供 get_capabilities scope=help 读取;不注入则该 scope 返回 HELP_UNAVAILABLE。 */
   productHelpDocs?: readonly import('./xdt-helper/get_capabilities.js').ProductHelpDoc[];
@@ -316,21 +317,31 @@ export function createXdtHelperMcpServer(
     getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
   });
 
+  const usageResult = async (request: () => Promise<unknown>) => {
+    try {
+      const data = await request();
+      return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, data }) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text' as const,
+        text: JSON.stringify({ ok: false, errorCode: 'USAGE_UNAVAILABLE',
+          message: error instanceof Error ? error.message : String(error) }) }] };
+    }
+  };
   if (deps.usageHistory) {
     registry.register({
       name: 'get_usage_history', category: 'beatrice',
-      description: '查询当前登录用户跨节点的个人用量历史。days 为 1–280 天，默认 280；任务明细近 30 天。包括 Claude、Codex 和迁移前的记录，不代表 5 小时额度。返回 errors 非空表示部分历史暂不可用，须明确告知用户；不接受其他账号参数。',
+      description: '查询当前登录用户的跨节点日用量，按引擎和模型统计。days 为 1–280 天，默认 280。包括 Claude、Codex 和迁移前的记录，不代表 5 小时额度。返回 errors 非空表示部分历史暂不可用，须明确告知用户。任务排行用 get_usage_task_ranking。',
       inputShape: { days: z.number().int().min(1).max(280).default(280) },
-      handler: async ({ days }) => {
-        try {
-          const data = await deps.usageHistory!(days);
-          return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, data }) }] };
-        } catch (error) {
-          return { isError: true, content: [{ type: 'text' as const,
-            text: JSON.stringify({ ok: false, errorCode: 'USAGE_UNAVAILABLE',
-              message: error instanceof Error ? error.message : String(error) }) }] };
-        }
-      },
+      handler: ({ days }) => usageResult(() => deps.usageHistory!(days)),
+    });
+  }
+  if (deps.usageTaskRanking) {
+    const day = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+    registry.register({
+      name: 'get_usage_task_ranking', category: 'beatrice',
+      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。',
+      inputShape: { start_date: day, end_date: day },
+      handler: ({ start_date, end_date }) => usageResult(() => deps.usageTaskRanking!(start_date, end_date)),
     });
   }
 

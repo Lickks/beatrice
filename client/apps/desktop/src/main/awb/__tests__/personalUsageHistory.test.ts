@@ -19,7 +19,7 @@ vi.mock('../httpClient.js', async (importOriginal) => ({
     requestJson = state.request;
   },
 }));
-import { getPersonalUsageHistory, getNodeUsage } from '../controlPlane';
+import { getPersonalUsageHistory, getPersonalUsageTaskRanking, getNodeUsage } from '../controlPlane';
 afterEach(() => { state.request.mockReset(); state.scoped = false; });
 
 describe('personal usage control-plane client', () => {
@@ -35,9 +35,19 @@ describe('personal usage control-plane client', () => {
     state.credentials!.nodeAccessToken = 'old-token';
   });
 
+  it('queries ranked tasks for an inclusive date range', async () => {
+    state.request.mockResolvedValue({ result: { tasks: [], errors: [] } });
+    expect(await getPersonalUsageTaskRanking('2026-11-01', '2026-11-17')).toEqual({ tasks: [], errors: [] });
+    expect(state.request).toHaveBeenCalledWith('/me/usage-task-ranking', {
+      method: 'POST', authenticated: true,
+      body: { start_date: '2026-11-01', end_date: '2026-11-17' }, timeoutMs: 120_000,
+    });
+  });
+
   it('rejects employee scope instead of querying the desktop owner on its behalf', async () => {
     state.scoped = true;
     await expect(getPersonalUsageHistory(30)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(getPersonalUsageTaskRanking('2026-11-01', '2026-11-17')).rejects.toMatchObject({ code: 'forbidden' });
     expect(state.request).not.toHaveBeenCalled();
   });
 

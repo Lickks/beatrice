@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
+from time import monotonic
 from typing import Any, Callable
 
 from awb_common.node_tokens import NodeTokenError
@@ -25,63 +27,90 @@ def authenticated_user(service: Any, token: str) -> dict[str, Any]:
     return user
 
 
-def usage_history(service: Any, user: dict[str, Any], days: int,
-                  fetch_history: Callable, fetch_sessions: Callable) -> dict[str, Any]:
-    # 停用节点也可能保存历史。它不再接新任务，不等于它的历史应被隐藏。
-    nodes = service.store.list_nodes()
-    user_id = user["id"]
-    models: dict[tuple, dict] = {}
-    daily: dict[tuple, int] = {}
-    tasks: dict[str, dict] = {}
-    errors: dict[str, dict] = {}
-    succeeded = 0
+def _fetch(node_ids: list[str], fetch: Callable, *args: Any, lists: tuple[str, ...]) -> tuple[dict, dict]:
+    def read(nid: str) -> Any:
+        started = monotonic()
+        try:
+            return fetch(nid, *args)
+        finally:
+            elapsed = monotonic() - started
+            if elapsed >= 1:
+                log.info("slow personal usage node=%s fields=%s elapsed_ms=%.0f",
+                         nid, ",".join(lists), elapsed * 1000)
 
-    def unavailable(node_id: str) -> None:
-        errors[node_id] = {"node_id": node_id, "code": "history_unavailable"}
-
-    fetched = call_nodes([n["id"] for n in nodes], lambda nid: fetch_history(nid, user_id, days))
-    for node, (data, error) in zip(nodes, fetched):
-        nid = node["id"]
-        if error is not None or not isinstance(data, dict) or any(
-            not isinstance(data.get(key), list) for key in ("daily_by_engine_model", "task_daily", "tasks")
+    data, errors = {}, {}
+    for nid, (result, error) in zip(node_ids, call_nodes(node_ids, read)):
+        if error is not None or not isinstance(result, dict) or any(
+            not isinstance(result.get(key), list) for key in lists
         ):
-            log.warning("personal history unavailable node=%s", nid)
-            unavailable(nid)
-            continue
-        succeeded += 1
-        for row in data["daily_by_engine_model"]:
+            log.warning("personal usage unavailable node=%s fields=%s", nid, ",".join(lists))
+            errors[nid] = {"node_id": nid, "code": "history_unavailable"}
+        else:
+            data[nid] = result
+    return data, errors
+
+
+def _require_data(data: dict) -> None:
+    if not data:
+        raise ControlPlaneError("个人用量历史暂不可用，请稍后重试")
+
+
+def usage_history(service: Any, user: dict[str, Any], days: int, fetch: Callable) -> dict[str, Any]:
+    # 停用节点也可能保留账号移走前的历史。
+    nodes = [node["id"] for node in service.store.list_nodes()]
+    data, errors = _fetch(nodes, fetch, user["id"], days, lists=("daily_by_engine_model",))
+    _require_data(data)
+    models: dict[tuple, dict] = {}
+    for payload in data.values():
+        for row in payload["daily_by_engine_model"]:
             key = (row["day"], row["engine"], row["model"])
             acc = models.setdefault(key, {"day": key[0], "engine": key[1], "model": key[2],
                                           **{field: 0 for field in TOKEN_FIELDS}})
             for field in TOKEN_FIELDS:
                 acc[field] += int(row.get(field) or 0)
-        for row in data["task_daily"]:
-            key = (row["day"], row["session_id"])
-            daily[key] = daily.get(key, 0) + int(row["total_tokens"])
-        for row in data["tasks"]:
+    return {"days": days, "daily_by_engine_model": [models[k] for k in sorted(models)],
+            "errors": list(errors.values())}
+
+
+def usage_task_ranking(service: Any, user: dict[str, Any], start: date, end: date,
+                       fetch_totals: Callable, fetch_metadata: Callable) -> dict[str, Any]:
+    nodes = [node["id"] for node in service.store.list_nodes()]
+    user_id = user["id"]
+    data, errors = _fetch(nodes, fetch_totals, user_id, start.isoformat(), end.isoformat(), lists=("totals",))
+    _require_data(data)
+    totals: dict[str, int] = {}
+    for payload in data.values():
+        for sid, count in payload["totals"]:
+            totals[sid] = totals.get(sid, 0) + int(count)
+
+    # A session may rank below eighth on every node and still win after merging.
+    ids = sorted((sid for sid, total in totals.items() if total > 0),
+                 key=lambda sid: (-totals[sid], sid))[:8]
+    if not ids:
+        return {"tasks": [], "coverage_start": None, "errors": list(errors.values())}
+
+    metadata, metadata_errors = _fetch(list(data), fetch_metadata, user_id, ids, lists=("tasks", "sessions"))
+    errors.update(metadata_errors)
+    tasks: dict[str, dict] = {}
+    for payload in metadata.values():
+        for row in payload["tasks"]:
             sid = row["session_id"]
             previous = tasks.get(sid)
             if previous is None or row["last_active_at"] > previous["last_active_at"]:
                 tasks[sid] = dict(row)
-    if not succeeded:
-        raise ControlPlaneError("个人用量历史暂不可用，请稍后重试")
 
-    # 会话跟随账号迁移，已清源节点上的历史只有 session_id；从当前节点补元数据。
     assignment = service.store.get_user_assignment(user_id)
-    current = assignment["node_id"] if assignment else None
-    ids = sorted(tasks)
-    if ids and current and current not in errors:
-        try:
-            for offset in range(0, len(ids), 1000):
-                for meta in fetch_sessions(current, user_id, ids[offset:offset + 1000]):
-                    if meta["session_id"] in tasks:
-                        task = tasks[meta["session_id"]]
-                        for field in ("title", "resume_id"):
-                            task[field] = meta.get(field) or task.get(field)
-        except Exception:
-            log.warning("personal history session metadata unavailable node=%s", current)
-            unavailable(current)
-    return {"days": days, "daily_by_engine_model": [models[k] for k in sorted(models)],
-            "task_daily": [{"day": day, "session_id": sid, "total_tokens": value}
-                           for (day, sid), value in sorted(daily.items())],
-            "tasks": [tasks[sid] for sid in sorted(tasks)], "errors": list(errors.values())}
+    current = metadata.get(assignment["node_id"]) if assignment else None
+    if current:
+        for row in current["sessions"]:
+            sid = row["session_id"]
+            task = tasks.setdefault(sid, {"session_id": sid})
+            for field in ("title", "resume_id"):
+                task[field] = row.get(field) or task.get(field)
+
+    first_day = min((p["first_day"] for p in data.values() if p.get("first_day")), default=None)
+    return {
+        "tasks": [{"session_id": sid, **tasks.get(sid, {}), "total_tokens": totals[sid]} for sid in ids],
+        "coverage_start": first_day if first_day and start.isoformat() < first_day else None,
+        "errors": list(errors.values()),
+    }

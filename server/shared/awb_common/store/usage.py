@@ -216,7 +216,7 @@ _SQL_OP_TASK_DAY = (
     "COALESCE(t.cache_read_tokens,0) + COALESCE(t.cache_creation_tokens,0)),0) AS total_tokens "
     "FROM turns t LEFT JOIN sessions s ON s.id = t.session_id AND s.operator_id = t.operator_id "
     "WHERE t.operator_id IN :owners AND t.created_at >= :since "
-    "AND SUBSTR(t.created_at, 1, 10) >= :hw AND t.note LIKE '" + USER_TURN_NOTE_LIKE + "'"
+    "AND SUBSTR(t.created_at, 1, 10) >= :hw AND t.note LIKE '" + USER_TURN_NOTE_LIKE + "'{session_filter}"
     " GROUP BY SUBSTR(t.created_at, 1, 10), t.session_id, s.title, t.engine, s.resume_id, "
     + _model_expr("t.") + ", t.auth_mode"
 )
@@ -283,6 +283,16 @@ _SQL_ALL_OP_BUCKET = (
     "AND SUBSTR(t.created_at, 1, 10) >= :hw "
     "GROUP BY t.operator_id, {bucket} ORDER BY t.operator_id, day"
 )
+
+
+def parse_usage_task_range(start: str, end: str) -> tuple[date, date]:
+    if not all(isinstance(day, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
+               for day in (start, end)):
+        raise ValueError("start_date and end_date must be YYYY-MM-DD")
+    start_day, end_day = date.fromisoformat(start), date.fromisoformat(end)
+    if not 0 <= (end_day - start_day).days < 280 or end_day == date.max:
+        raise ValueError("task range must be between 1 and 280 days")
+    return start_day, end_day
 
 
 def _rows(s: SASession, sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -955,7 +965,9 @@ class UsageMixin:
         op = self.get_operator_by_name(user_id)
         return list(dict.fromkeys([user_id, *([op.id] if op else [])]))
 
-    def operator_usage_history(self, user_id: str, *, days: int, user_only: bool = True) -> dict[str, Any]:
+    def operator_usage_history(
+        self, user_id: str, *, days: int, user_only: bool = True, include_tasks: bool = True
+    ) -> dict[str, Any]:
         if not 1 <= days <= 280:
             raise ValueError("days must be between 1 and 280")
         since = _days_ago_iso(days)
@@ -973,8 +985,8 @@ class UsageMixin:
                 _SQL_OP_DAY_ENGINE_MODEL.format(user_only=_USER_TURNS_ONLY if user_only else ""),
                 since=since, hw=usage_high_water_day(self) or _HW_NONE)
             task_rows = query(s,
-                _SQL_OP_TASK_DAY,
-                since=max(since, frontier), hw=frontier) if user_only else []
+                _SQL_OP_TASK_DAY.format(session_filter=""),
+                since=max(since, frontier), hw=frontier) if user_only and include_tasks else []
             if since[:10] < frontier:
                 engine_model_rows += query(s,
                     "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
@@ -982,6 +994,42 @@ class UsageMixin:
                     "GROUP BY day, engine, model", day_from=since[:10], day_until=frontier)
         return {"operator": user_id, "days": days, "since": since,
                 **_history_block(engine_model_rows, task_rows)}
+
+    def operator_usage_task_totals(self, user_id: str, start: date, end: date) -> dict[str, Any]:
+        frontier = datetime.now(_TZ).date() - timedelta(days=USAGE_RETENTION_DAYS)
+        if end < frontier:
+            return {"totals": [], "first_day": None}
+        owners = self._usage_owner_ids(user_id)
+        # Session totals are merged across nodes before ranking, so all nonzero totals are needed.
+        source = " FROM turns WHERE operator_id IN :owners" + _USER_TURNS_ONLY
+        tokens = text(
+            "SELECT session_id, " + _SQL_TOKEN_TOTAL + source
+            + " AND created_at >= :since AND created_at < :until GROUP BY session_id HAVING total <> 0"
+        ).bindparams(bindparam("owners", expanding=True))
+        first = text(
+            "SELECT created_at" + source + " AND created_at >= :frontier ORDER BY created_at LIMIT 1"
+        ).bindparams(bindparam("owners", expanding=True))
+        with self._session() as s:
+            totals = s.execute(tokens, {
+                "owners": owners, "since": max(start, frontier).isoformat(),
+                "until": (end + timedelta(days=1)).isoformat(),
+            }).all()
+            first_at = s.execute(first, {"owners": owners, "frontier": frontier.isoformat()}).scalar()
+        return {"totals": [[sid, _as_int(total)] for sid, total in totals if sid],
+                "first_day": first_at[:10] if first_at else None}
+
+    def operator_usage_task_metadata(self, user_id: str, session_ids: list[str]) -> dict[str, Any]:
+        frontier = (datetime.now(_TZ).date() - timedelta(days=USAGE_RETENTION_DAYS)).isoformat()
+        owners = self._usage_owner_ids(user_id)
+        sql = text(_SQL_OP_TASK_DAY.format(session_filter=" AND t.session_id IN :ids")).bindparams(
+            bindparam("owners", expanding=True), bindparam("ids", expanding=True)
+        )
+        with self._session() as s:
+            rows = [dict(row) for row in s.execute(sql, {
+                "owners": owners, "ids": session_ids, "since": frontier, "hw": frontier,
+            }).mappings()]
+        return {"tasks": _history_block([], rows)["tasks"],
+                "sessions": self.operator_history_sessions(user_id, session_ids)}
 
     def operator_history_sessions(self, user_id: str, session_ids: list[str]) -> list[dict[str, Any]]:
         if not session_ids:

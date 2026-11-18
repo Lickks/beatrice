@@ -148,17 +148,30 @@ export async function logoutAwbSession(credentials: AwbSessionCredentials): Prom
 
 /** 本人历史跨节点汇总；不使用员工工位票，也不接受查询其他账号的参数。 */
 export async function getPersonalUsageHistory(days: number): Promise<unknown> {
-  if (scopedEmployeeTicket()) throw new AwbHttpError('个人历史仅供登录用户本人查询', 'forbidden', 403);
   if (!Number.isInteger(days) || days < 1 || days > 280) {
     throw new AwbHttpError('days must be between 1 and 280', 'bad_params', 400);
   }
+  return requestPersonalUsage('/me/usage-history', { days });
+}
+
+export async function getPersonalUsageTaskRanking(startDate: unknown, endDate: unknown): Promise<unknown> {
+  const day = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  if (typeof startDate !== 'string' || !day.test(startDate) ||
+      typeof endDate !== 'string' || !day.test(endDate)) {
+    throw new AwbHttpError('start_date and end_date must be YYYY-MM-DD', 'bad_params', 400);
+  }
+  return requestPersonalUsage('/me/usage-task-ranking', { start_date: startDate, end_date: endDate });
+}
+
+async function requestPersonalUsage(path: string, body: Record<string, unknown>): Promise<unknown> {
+  if (scopedEmployeeTicket()) throw new AwbHttpError('个人历史仅供登录用户本人查询', 'forbidden', 403);
   const client = new AwbHttpClient(() => {
     const current = readAwbSessionCredentials();
     if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
     return { baseUrl: resolveAwbControlPlaneUrl(current), accessToken: current.nodeAccessToken };
   }, refreshAwbSession);
-  const response = await client.requestJson<{ result: unknown }>('/me/usage-history', {
-    method: 'POST', authenticated: true, body: { days }, timeoutMs: 120_000,
+  const response = await client.requestJson<{ result: unknown }>(path, {
+    method: 'POST', authenticated: true, body, timeoutMs: 120_000,
   });
   if (!response.result) throw new AwbHttpError('empty usage history', 'empty_result');
   return response.result;

@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Iterator
 
 import pytest
@@ -249,10 +251,17 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
         result = response.result
         assert result["errors"] == [], result
         assert sum(row["total_tokens"] for row in result["daily_by_engine_model"]) == original + new_usage
-        task_total = sum(row["total_tokens"] for row in result["task_daily"] if row["session_id"] == sess["id"])
-        assert task_total == original + new_usage
-        assert sum(task["session_id"] == sess["id"] for task in result["tasks"]) == 1
-        return result
+        assert set(result) == {"days", "daily_by_engine_model", "errors"}
+
+        now = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        ranking = http("POST", f"{CP_URL}/me/usage-task-ranking", token=moved.token,
+                       json_body={"start_date": (now - timedelta(days=29)).isoformat(), "end_date": now.isoformat()},
+                       timeout=120)
+        assert ranking.ok, ranking.body
+        assert ranking.result["errors"] == [], ranking.result
+        tasks = [task for task in ranking.result["tasks"] if task["session_id"] == sess["id"]]
+        assert len(tasks) == 1 and tasks[0]["total_tokens"] == original + new_usage
+        return {"overview": result, "ranking": ranking.result}
 
     before_cleanup = personal_history()
     cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
