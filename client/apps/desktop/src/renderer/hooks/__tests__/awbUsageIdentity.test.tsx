@@ -105,6 +105,25 @@ describe('额度随节点身份刷新', () => {
     hook.unmount();
   });
 
+  it('个人额度刷新失败时保留数值，重试成功后清除错误', async () => {
+    const { useAwbPersonalQuota, useAwbPersonalQuotaStatus, retryAwbPersonalQuota } =
+      await import('../useAwbPersonalQuota');
+    const hook = renderHook(() => ({
+      quota: useAwbPersonalQuota(true),
+      status: useAwbPersonalQuotaStatus(true),
+    }));
+    await waitFor(() => expect(hook.result.current.quota?.used).toBe(40));
+    rpc.mockRejectedValueOnce(new Error('temporarily unavailable'));
+    act(retryAwbPersonalQuota);
+    await waitFor(() => expect(hook.result.current.status.failed).toBe(true));
+    expect(hook.result.current.quota?.used).toBe(40);
+    rpc.mockResolvedValueOnce({ result: { used: 55, limit: 100, resetsAt: null } });
+    act(retryAwbPersonalQuota);
+    await waitFor(() => expect(hook.result.current.quota?.used).toBe(55));
+    expect(hook.result.current.status).toEqual({ failed: false, refreshing: false });
+    hook.unmount();
+  });
+
   it('初始化身份晚到时不覆盖新的迁移广播；同节点广播不重复查额度', async () => {
     const initial = deferred<typeof identity>();
     (window as any).electronAPI.awb.get = () => initial.promise;
