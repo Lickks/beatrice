@@ -45,6 +45,65 @@
         that: '("Loaded image: " ~ image) in loaded.stdout'
         fail_msg: 镜像包里不是 {{ image }}
 
+    - name: 将旧节点的 MySQL CA 迁到持久目录
+      vars:
+        legacy_ca: /run/secrets/mysql-ca.pem
+        legacy_mount: "-v {{ legacy_ca }}:{{ legacy_ca }}:ro"
+        persistent_ca_dir: /etc/beatrice/node-cas
+        persistent_ca: "{{ persistent_ca_dir }}/{{ node_container }}.pem"
+      when: (' ' ~ legacy_mount ~ ' ') in (' ' ~ node_run_args ~ ' ')
+      block:
+        - ansible.builtin.assert:
+            that: node_container is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+            fail_msg: 无法为此容器名生成持久 CA 路径
+
+        - ansible.builtin.file:
+            path: "{{ persistent_ca_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - ansible.builtin.stat:
+            path: "{{ persistent_ca }}"
+          register: saved_ca
+
+        - name: 首次升级时复制当前 CA
+          when: not saved_ca.stat.exists
+          block:
+            - ansible.builtin.stat:
+                path: "{{ legacy_ca }}"
+              register: source_ca
+            - ansible.builtin.assert:
+                that:
+                  - source_ca.stat.isreg | default(false)
+                  - source_ca.stat.size | default(0) > 0
+                fail_msg: 旧节点缺少可迁移的 MySQL CA，恢复 CA 文件后再升级
+            - ansible.builtin.copy:
+                src: "{{ legacy_ca }}"
+                dest: "{{ persistent_ca }}"
+                remote_src: true
+                force: false
+                owner: root
+                group: root
+                mode: "0644"
+
+        - ansible.builtin.stat:
+            path: "{{ persistent_ca }}"
+          register: installed_ca
+
+        - ansible.builtin.assert:
+            that:
+              - installed_ca.stat.isreg | default(false)
+              - installed_ca.stat.size | default(0) > 0
+            fail_msg: MySQL CA 持久文件不可用，检查后再升级
+
+        - name: 为新版和回滚容器使用持久 CA
+          ansible.builtin.set_fact:
+            node_upgrade_run_args: >-
+              {{ (' ' ~ node_run_args ~ ' ') | replace(' ' ~ legacy_mount ~ ' ',
+                 ' --mount type=bind,src=' ~ persistent_ca ~ ',dst=' ~ legacy_ca ~ ',readonly ') | trim }}
+
     - name: 记下当前镜像 ID（回滚用）
       ansible.builtin.command: docker inspect --format {% raw %}'{{.Image}}'{% endraw %} {{ node_container }}
       register: old_image
@@ -66,7 +125,7 @@
           ansible.builtin.command: docker rm {{ node_container }}
 
         - name: 用新镜像起容器
-          ansible.builtin.shell: docker run -d --name {{ node_container }} --init {{ node_run_args }} {{ image }}
+          ansible.builtin.shell: docker run -d --name {{ node_container }} --init {{ node_upgrade_run_args | default(node_run_args) }} {{ image }}
 
         - name: 等节点就绪
           ansible.builtin.command: docker exec {{ node_container }} curl -fsS http://127.0.0.1:8788/ready
@@ -81,7 +140,7 @@
         - name: 回滚到旧镜像
           ansible.builtin.shell: >-
             docker rm -f {{ node_container }};
-            docker run -d --name {{ node_container }} --init {{ node_run_args }} {{ old_image.stdout }}
+            docker run -d --name {{ node_container }} --init {{ node_upgrade_run_args | default(node_run_args) }} {{ old_image.stdout }}
 
         - name: 等回滚后的节点就绪
           ansible.builtin.command: docker exec {{ node_container }} curl -fsS http://127.0.0.1:8788/ready
