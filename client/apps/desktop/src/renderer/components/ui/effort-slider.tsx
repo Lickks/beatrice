@@ -13,6 +13,10 @@ import './effort-slider.css';
 import { cn } from '@/lib/utils';
 import type { Effort } from '@/lib/userPreferences.types';
 
+function markerLeft(percent: number): string {
+  return `clamp(var(--effort-thumb-radius), ${percent}%, calc(100% - var(--effort-thumb-radius)))`;
+}
+
 /** Shows the current effort and commits the nearest supported stop on pointer release. */
 export function EffortSlider({
   stops,
@@ -181,11 +185,18 @@ export function EffortSlider({
       >
         <div aria-hidden className="cindy-effort-track">
           <div className="cindy-effort-fill" style={{ width: percent + '%' }} />
+          {stops.map((stop, index) => (
+            <span
+              key={stop}
+              className="cindy-effort-tick"
+              style={{ left: markerLeft(lastIndex > 0 ? (index / lastIndex) * 100 : 0) }}
+            />
+          ))}
         </div>
         <div
           aria-hidden
           className="cindy-effort-thumb"
-          style={{ left: 'clamp(10px, ' + percent + '%, calc(100% - 10px))' }}
+          style={{ left: markerLeft(percent) }}
         />
       </div>
     </div>

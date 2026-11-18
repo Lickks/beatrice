@@ -1,4 +1,5 @@
 .cindy-effort-slider {
+  --effort-thumb-radius: 10px;
   --effort-ribbon: linear-gradient(100deg, #087c9e, #15b8d7 43%, #586dff);
   cursor: ew-resize;
 }
@@ -33,10 +34,22 @@
   transition: width var(--motion-base) var(--motion-ease-out);
 }
 
+.cindy-effort-tick {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  background: rgb(15 22 51 / 26%);
+  box-shadow: 1px 0 0 rgb(255 255 255 / 28%);
+  pointer-events: none;
+}
+
 .cindy-effort-thumb {
   position: absolute;
-  width: 20px;
-  height: 20px;
+  width: calc(2 * var(--effort-thumb-radius));
+  height: calc(2 * var(--effort-thumb-radius));
   transform: translateX(-50%);
   border-radius: 50%;
   background: linear-gradient(145deg, #fff, #ded7ff);
@@ -57,19 +70,14 @@
     content: '';
     position: absolute;
     inset: 0;
-    background:
-      radial-gradient(circle at 13px 5px, #e5f9ffcf 1px, transparent 1.8px) 0 0 / 47px 20px,
-      radial-gradient(circle at 29px 14px, #f5ddffb3 1.5px, transparent 2.2px) 0 0 / 61px 20px,
-      radial-gradient(circle at 8px 11px, #fff9 0.75px, transparent 1.5px) 0 0 / 73px 20px,
-      linear-gradient(110deg, transparent 35%, #f2e8ff91 50%, transparent 65%);
-    background-repeat: repeat-x, repeat-x, repeat-x, no-repeat;
-    background-size: 47px 20px, 61px 20px, 73px 20px, 65% 100%;
+    background: linear-gradient(110deg, transparent 38%, #f2e8ff54 50%, transparent 62%)
+      no-repeat 0 0 / 58% 100%;
     animation: effort-light-flow 3s linear infinite;
   }
 
   @keyframes effort-light-flow {
-    from { background-position: 0 0, 0 0, 0 0, -200% 0; }
-    to { background-position: -47px 0, -61px 0, -73px 0, 300% 0; }
+    from { background-position: -150% 0; }
+    to { background-position: 250% 0; }
   }
 }
 
