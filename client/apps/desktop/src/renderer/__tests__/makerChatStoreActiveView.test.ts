@@ -50,6 +50,7 @@ import * as messageService from '@/lib/messageService';
 import {
   markSessionAutomaticHistoryLoadCompleted,
   restoreSessionAutomaticHistoryLoadAttempts,
+  registerRenderWindowFloor,
   saveSessionScroll,
   clearSessionScroll,
 } from '@/lib/sessionScrollStore';
@@ -229,6 +230,29 @@ describe('makerChatStore active view tracking', () => {
     expect(makerChatStore.getSnapshot(a.id).messages).toHaveLength(200);
     expect(makerChatStore.getSnapshot(b.id).messages).toBe(b.messages);
     expect(makerChatStore.getSnapshot(c.id).messages).toBe(c.messages);
+  });
+
+  it('trims mounted histories only below the oldest live view and ignores stale reading state', async () => {
+    const view = await readingWindow('mounted-tail');
+    enter(view.id);
+    const unregisterTail = registerRenderWindowFloor(view.id, Symbol(), 'client-200');
+    const otherView = Symbol();
+    const stopReading = registerRenderWindowFloor(view.id, otherView, null);
+    vi.advanceTimersByTime(30_000);
+    expect(makerChatStore.getSnapshot(view.id).messages).toHaveLength(350);
+    stopReading();
+
+    const unregisterOlderFloor = registerRenderWindowFloor(view.id, otherView, 'client-40');
+    vi.advanceTimersByTime(30_000);
+    expect(makerChatStore.getSnapshot(view.id).messages[0]?.clientId).toBe('client-40');
+    unregisterOlderFloor();
+
+    const unregisterNewerFloor = registerRenderWindowFloor(view.id, otherView, 'client-190');
+    vi.advanceTimersByTime(30_000);
+    expect(makerChatStore.getSnapshot(view.id).messages).toHaveLength(200);
+    expect(makerChatStore.getSnapshot(view.id).messages[0]?.clientId).toBe('client-150');
+    unregisterTail();
+    unregisterNewerFloor();
   });
 
   it('does not reserve tail views, oversized row counts or oversized text windows', async () => {

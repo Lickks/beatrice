@@ -43,7 +43,7 @@ function run({ targetTop = 42, missing = false, loading = false, exact = false, 
       top = value;
       writes.push(value);
     },
-    getBoundingClientRect: () => ({ top: 0 }),
+    getBoundingClientRect: () => ({ top: 0, bottom: 700 }),
   };
   let anchorTop = measuredBeforeTop ?? targetTop;
   const target = {
@@ -58,6 +58,7 @@ function run({ targetTop = 42, missing = false, loading = false, exact = false, 
     useEffect: (fn: () => void) => fn(),
     scrollRef: { current: el },
     itemsRef: { current: { children: missing ? [] : [target] } },
+    messageViewportRef: { current: { getViewportTopRow: () => missing ? null : target } },
     visibleRenderItemsRef: { current: items },
     visibleRenderItems: items,
     prevScrollHeightRef: previousHeight,
@@ -110,6 +111,7 @@ describe('history viewport compensation', () => {
       useCallback: (fn: unknown) => fn,
       scrollRef: { current: { getBoundingClientRect: () => ({ top: 0, bottom: 700 }) } },
       itemsRef: { current: { children: [estimatedRow, readingRow] } },
+      messageViewportRef: { current: { getViewportTopRow: () => estimatedRow } },
       visibleRenderItemsRef: { current: [{ key: 'null-row' }, { key: 'estimated-row' }, { key: 'reading-row' }] },
       lastViewportTopRef: { current: previous },
       findRenderItemElement,

@@ -132,6 +132,7 @@ import { clearSessionStarting, markSessionStarting } from '@/lib/sessionStarting
 import { createLogger } from '@/lib/logger';
 import {
   markSessionAutomaticHistoryLoadCompleted,
+  readRenderWindowFloors,
   readSessionScroll,
   resetSessionAutomaticHistoryLoadCompletion,
 } from '@/lib/sessionScrollStore';
@@ -3389,6 +3390,7 @@ function _purgeSession(sessionId: string): void {
   clearWakeBridgeReconcileTimer(sessionId);
   cancelIdlePlanDiscovery(sessionId);
   sessions.delete(sessionId);
+  _locallyEngagedSessions.delete(sessionId);
   localSentUserMessageIds.delete(sessionId);
   pendingLocalRetryIntents.delete(sessionId);
   // 状态快照同步失效:该会话若有 running / pending / 待投递 transition 条目,
@@ -3763,8 +3765,35 @@ function _trimMessagesIfNeeded(): void {
 function _trimSessionMessages(sessionId: string): void {
   const state = sessions.get(sessionId);
   if (!state || state.messages.length <= TRIM_THRESHOLD) return;
-  if (_isSessionBusy(sessionId, state)) return;
-  if (_activeViewSessions.has(sessionId)) return;
+  const viewCount = _activeViewSessions.get(sessionId) ?? 0;
+  const floors = readRenderWindowFloors(sessionId);
+  const busy = _isSessionBusy(sessionId, state);
+  let start = state.messages.length - TRIM_TARGET;
+  if (viewCount > 0 || floors.length > 0 || busy) {
+    // A mirrored device can disconnect at any time. Its active transcript
+    // must remain available even when the origin is temporarily unreadable.
+    if (!state.historyLoaded || isRemoteSessionSticky(sessionId)) return;
+    if (floors.length < viewCount) return;
+    for (const floor of floors) {
+      if (floor === null) return;
+      const index = messageIndexByClientId(state.messages, floor);
+      if (index < 0) return;
+      start = Math.min(start, index);
+    }
+    if (busy) {
+      if (state.pendingAskUser || state.protectedAskUser || state.pendingPermission ||
+        state.pendingPlanReview || hasPendingPluginSetupInteraction(state.pendingPluginSetup, state.pendingPluginSetupQueue))
+        return;
+      const inFlightStart = state.messages.findLastIndex((message) =>
+        message.role === 'user' && message.delivery !== 'steer' && !message.isSyntheticTrigger,
+      );
+      if (inFlightStart < 0) return;
+      start = Math.min(start, inFlightStart);
+    }
+    const unresolved = state.messages.findIndex((message) => !isReloadableMessage(message));
+    if (unresolved >= 0) start = Math.min(start, unresolved);
+  }
+  if (start <= 0) return;
 
   // 裁剪等于一次代际重置:它砍掉窗口中段。in-flight 的翻页 / 跳转补齐若仍按 pre-trim
   // 游标提交,就会把更老的一页直接接到保留的尾部上 —— 中间被裁掉的区间成了新的空洞,
@@ -3778,7 +3807,7 @@ function _trimSessionMessages(sessionId: string): void {
     if (s.messages.length <= TRIM_THRESHOLD) {
       return s.isLoadingMore ? { ...s, isLoadingMore: false } : s;
     }
-    const retained = s.messages.slice(-TRIM_TARGET);
+    const retained = s.messages.slice(start);
     // 连续尾段被裁短、孤岛已不在保留窗口里:游标清成 null,loadOlderMessages 走
     // beforeTs(messages[0]),从新的窗口下沿接着往更早翻。
     // 保留窗口里还夹着孤岛(最新连续尾段不足 200 行):必须留下「最新连续段最老一行」
@@ -3793,7 +3822,7 @@ function _trimSessionMessages(sessionId: string): void {
       hasMoreMessages: true,
       oldestMessageId: keepGapCursor ? s.oldestMessageId : null,
       isLoadingMore: false,
-      // 孤岛集合按保留窗口收口:`slice(-TRIM_TARGET)` 只保证"取最新的 200 行",不保证这 200 行
+      // 孤岛集合按保留窗口收口:裁剪保留尾部,但保留的消息不一定
       // 连续 —— 若先前几次深跳留下多个孤岛、而真正连续的尾段不足 200 行,裁剪结果里就还夹着
       // 孤岛。整座被裁掉的孤岛随洞一起消失;被拦腰裁断的那座只保留存活部分(最老边界换成本
       // 窗口最老行,见 pruneIslandsForTrimmedWindow)。漏收口会让 canFocusWithoutJumpLoad
@@ -3822,6 +3851,9 @@ const SOFT_EVICTION_CHECK_INTERVAL_MS = 30_000;
 const REMOTE_TASK_SELF_HEAL_IDLE_MS = 5 * 60_000;
 
 const _lastViewedAt = new Map<string, number>();
+const _locallyEngagedSessions = new Set<string>();
+const UNOPENED_MESSAGE_CAP = 10;
+const UNOPENED_CHARACTER_BUDGET = 128 * 1024;
 let _softEvictionTimerHandle: ReturnType<typeof setInterval> | null = null;
 
 // MEM-OPT-2 active-view set: 哪些 session 当前被 mounted view 看着。
@@ -4040,6 +4072,48 @@ function _messageCharacters(message: ChatMessage): number {
   return size;
 }
 
+function isReloadableMessage(message: ChatMessage): boolean {
+  return Boolean(message.id && !message.isPendingPersist && !message.isStreaming && !message.cacheHydrated);
+}
+
+function isUnopenedSession(sessionId: string, state: SessionChatState): boolean {
+  return !state.historyLoaded &&
+    !_activeViewSessions.has(sessionId) &&
+    !_historyFetchInFlight.has(sessionId) &&
+    !_locallyEngagedSessions.has(sessionId) &&
+    !_lastViewedAt.has(sessionId) &&
+    readRenderWindowFloors(sessionId).length === 0 &&
+    !isRemoteSessionSticky(sessionId);
+}
+
+function capUnopenedSessionMessages(
+  sessionId: string,
+  state: SessionChatState,
+): SessionChatState {
+  let start = state.messages.length;
+  let characters = 0;
+  while (start > 0 && state.messages.length - start < UNOPENED_MESSAGE_CAP) {
+    characters += _messageCharacters(state.messages[start - 1]);
+    if (characters > UNOPENED_CHARACTER_BUDGET) break;
+    start--;
+  }
+  // Keep a contiguous suffix, and preserve any renderer-only or in-flight rows.
+  for (let index = 0; index < start; index++) {
+    if (!isReloadableMessage(state.messages[index])) start = index;
+  }
+  if (start === 0) return state;
+
+  bumpMessagesEpoch(sessionId);
+  return {
+    ...state,
+    messages: state.messages.slice(start),
+    hasMoreMessages: true,
+    oldestMessageId: null,
+    isLoadingMore: false,
+    historyWindowIslands: EMPTY_WINDOW_ISLANDS,
+  };
+}
+
 function _softEvictIdleSessions(): void {
   const now = Date.now();
   let messageCount = 0;
@@ -4100,7 +4174,10 @@ function _softEvictSession(sessionId: string): void {
 
 function _ensureSoftEvictionTimer(): void {
   if (_softEvictionTimerHandle) return;
-  _softEvictionTimerHandle = setInterval(_softEvictIdleSessions, SOFT_EVICTION_CHECK_INTERVAL_MS);
+  _softEvictionTimerHandle = setInterval(() => {
+    _trimMessagesIfNeeded();
+    _softEvictIdleSessions();
+  }, SOFT_EVICTION_CHECK_INTERVAL_MS);
 }
 
 function _stopSoftEvictionTimer(): void {
@@ -8100,8 +8177,9 @@ function initGlobalListeners(): void {
       (mapped.role === 'tool_use' || mapped.role === 'tool_result');
     // Stop 会乐观置 Idle，但真正的 interrupt 可能还在 IPC 队列里；此时旧 turn 继续喷出的
     // live tool + DB echo 仍必须走批通知，否则按钮一按下就退化回事故中的逐行 React fan-out。
+    const capLocalRows = !ingress.remoteDeviceId && isUnopenedSession(sessionId, current);
     const deferNotification =
-      current.agentStatus.isRunning || current.isStreaming || isLiveToolEcho;
+      current.agentStatus.isRunning || current.isStreaming || isLiveToolEcho || capLocalRows;
     setState(
       sessionId,
       (s) => {
@@ -8125,21 +8203,23 @@ function initGlobalListeners(): void {
           if (hydrated === existing) return s;
           const nextMessages = s.messages.slice();
           nextMessages[existingIdx] = hydrated;
-          return {
+          const next = {
             ...s,
             messages: nextMessages,
             isFirstMessage: mapped.role === 'user' ? false : s.isFirstMessage,
           };
+          return capLocalRows ? capUnopenedSessionMessages(sessionId, next) : next;
         }
         const nextMessages = mergeMessages([mapped], s.messages, hydrateOptions);
         const pendingQueue = s.pendingQueue.filter((item) => item.clientId !== mapped.clientId);
         if (nextMessages === s.messages && pendingQueue.length === s.pendingQueue.length) return s;
-        return {
+        const next = {
           ...s,
           messages: nextMessages,
           pendingQueue,
           isFirstMessage: mapped.role === 'user' ? false : s.isFirstMessage,
         };
+        return capLocalRows ? capUnopenedSessionMessages(sessionId, next) : next;
       },
       { deferNotification },
     );
@@ -9142,6 +9222,14 @@ function getSessionNotificationEventId(
       ?? state.pendingPluginSetup?.requestId;
   }
   if (kind === 'error' && state.errorPersistId) return state.errorPersistId;
+  const userIndex = state.messages.findLastIndex((message) => message.role === 'user');
+  if (kind === 'done') {
+    const replyIndex = state.messages.findLastIndex((message) =>
+      message.role === 'assistant' && !message.systemCardType && message.content.length > 0,
+    );
+    if (replyIndex > userIndex) return `reply:${state.messages[replyIndex].clientId}`;
+  }
+  if (userIndex >= 0) return `input:${state.messages[userIndex].clientId}`;
   const startedAt = state.agentStatus.startedAt;
   return startedAt ? `turn:${startedAt}` : undefined;
 }
@@ -13266,6 +13354,7 @@ function sendMessage(
   if ((!text.trim() && (!files || files.length === 0)) || !workingDir)
     return Promise.resolve(false);
   if (isRemoteDeletedSessionSendBlocked(sessionId)) return Promise.resolve(false);
+  _locallyEngagedSessions.add(sessionId);
   const remoteScopeAtStart = captureRemoteOptimisticSendScope(
     sessionId,
     opts?.onRemoteOptimisticFailure,
@@ -14167,6 +14256,7 @@ function stopSession(
   },
 ): void {
   if (!sessionId) return;
+  _locallyEngagedSessions.add(sessionId);
   const remoteDeviceId = getStickySessionDeviceId(sessionId);
   // Stop 的乐观终态必须立即作废此前同源查询与旧操作；不能等响应回来，
   // 否则旧结果会在 abort 往返期间把刚清掉的 owner 重新写回。先推进再捕获，

@@ -373,7 +373,7 @@ describe('ComposerListIndentDecoration in a real editor', () => {
     }
   });
 
-  it('suspends list decoration but keeps stable CJK punctuation during IME composition', () => {
+  it('keeps single-line list spacing and CJK punctuation stable during IME composition', () => {
     vi.useFakeTimers();
     editor = new Editor({
       element: document.createElement('div'),
@@ -398,7 +398,7 @@ describe('ComposerListIndentDecoration in a real editor', () => {
 
     editor.view.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     expect(editor.view.composing).toBe(true);
-    expect(editor.view.dom.querySelector('.composer-list-block-indent')).toBeNull();
+    expect(editor.view.dom.querySelector('.composer-list-block-indent')).not.toBeNull();
     expect(editor.view.dom.querySelectorAll('span[style*="font-family"]')).toHaveLength(
       punctuationCount,
     );
@@ -407,7 +407,7 @@ describe('ComposerListIndentDecoration in a real editor', () => {
       editor.state.tr.insertText('中', editor.state.doc.content.size - 1).setMeta('composition', 1),
     );
     expect(editor.getText()).toBe('1. 《旧》中');
-    expect(editor.view.dom.querySelector('.composer-list-block-indent')).toBeNull();
+    expect(editor.view.dom.querySelector('.composer-list-block-indent')).not.toBeNull();
     expect(editor.view.dom.querySelectorAll('span[style*="font-family"]')).toHaveLength(
       punctuationCount,
     );

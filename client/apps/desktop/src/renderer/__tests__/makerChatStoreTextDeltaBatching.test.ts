@@ -608,6 +608,27 @@ describe('makerChatStore text delta batching', () => {
     unsubscribe();
   });
 
+  it('caps durable rows for unopened local sessions and preserves the window once opened', () => {
+    const start = Date.now();
+    const append = (index: number, content = 'body') => emitDbMessageCreated({
+      clientId: `background-${index}`,
+      role: 'assistant',
+      content,
+      createdAt: new Date(start + index).toISOString(),
+    });
+    for (let index = 0; index < 15; index++) append(index);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(10);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages[0]?.clientId).toBe('background-5');
+
+    append(15, 'x'.repeat(150_000));
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(0);
+    append(16);
+    const leaveView = makerChatStore.enterView(SESSION_ID);
+    for (let index = 17; index < 32; index++) append(index);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(16);
+    leaveView();
+  });
+
   it('stretches the delta notification cadence while the composer is being typed in, then restores it', () => {
     let notifyCount = 0;
     const unsubscribe = makerChatStore.subscribe(SESSION_ID, () => {

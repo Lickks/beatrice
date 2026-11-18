@@ -3289,16 +3289,12 @@ function CompleteMessageStream({
 
   const [renderWindowView] = useState(() => Symbol());
   const renderWindowFloor = useMemo(() => {
-    for (const item of visibleRenderItems) {
-      const [clientId] = collectDeleteAnchorClientIds([item]);
-      if (clientId) return clientId;
-    }
-    return null;
+    const first = visibleRenderItems[0];
+    if (!first) return null;
+    if (first.type === 'agent_plan') return first.sourceClientIds[0] ?? null;
+    if (first.type === 'ghost_card') return first.toolCall.clientId;
+    return collectDeleteAnchorClientIds([first])[0] ?? null;
   }, [visibleRenderItems]);
-  useLayoutEffect(() => {
-    if (!sessionId) return;
-    return registerRenderWindowFloor(sessionId, renderWindowView, renderWindowFloor);
-  }, [sessionId, renderWindowView, renderWindowFloor]);
 
   const visibleMetadataItems = visibleMetadataProjection(visibleRenderItems);
 
@@ -3326,14 +3322,20 @@ function CompleteMessageStream({
     const container = scrollRef.current;
     const items = itemsRef.current;
     if (!container || !items) return null;
-    const cTop = container.getBoundingClientRect().top;
+    const viewport = container.getBoundingClientRect();
+    const cTop = viewport.top;
     const indexedRow = messageViewportRef.current?.getViewportTopRow();
-    // The viewport connects during mount; retain the DOM fallback until its
-    // index is available. Normal scrolling reads only the indexed visible row.
-    const children = indexedRow ? [indexedRow] : items.children;
+    const indexedRect = indexedRow?.getBoundingClientRect();
+    // An index refreshed before the current layout can still point at a
+    // placeholder or a now-offscreen row. Fall back to mounted DOM in that case.
+    const indexedRowVisible = indexedRect && indexedRect.height > 0 &&
+      indexedRect.bottom > cTop && indexedRect.top < viewport.bottom;
+    const children = indexedRow && indexedRowVisible ? [indexedRow] : items.children;
     for (let i = 0; i < children.length; i++) {
       const itemElement = children[i] as HTMLElement;
-      const rect = itemElement.getBoundingClientRect();
+      const rect = itemElement === indexedRow && indexedRect
+        ? indexedRect
+        : itemElement.getBoundingClientRect();
       // 第一条「底边还在容器顶边下方」的 item = 正好跨过视口顶边的那条。
       if (rect.height > 0 && rect.bottom - cTop > 0) {
         const key = children[i].getAttribute('data-render-item-key');
@@ -4381,6 +4383,13 @@ function CompleteMessageStream({
   // Restored history starts unfollowed. Initialize the indicator from the same
   // snapshot as the scroll gate: later input may correctly leave false unchanged.
   const [isNearBottom, setIsNearBottom] = useState<boolean>(() => isNearBottomRef.current);
+  useLayoutEffect(() => {
+    if (!sessionId) return;
+    // This state follows the live view. A scroll snapshot from an earlier
+    // mount must not reserve old history after this view returns to the tail.
+    const floor = isNearBottom && firstVisibleItemKey === null ? renderWindowFloor : null;
+    return registerRenderWindowFloor(sessionId, renderWindowView, floor);
+  }, [sessionId, renderWindowView, renderWindowFloor, isNearBottom, firstVisibleItemKey]);
   const [unreadKeys, setUnreadKeys] = useState<ReadonlySet<string>>(NO_UNREAD_KEYS);
   const unreadCount = unreadKeys.size;
   /** 上一次 render 已见过的 clientId 集合，用于 O(n) diff 出"首次出现"的消息。 */

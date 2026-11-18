@@ -1,3 +1,4 @@
+import '@/styles/chatContentDirection.css';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * UserMessage
@@ -1473,7 +1474,7 @@ export function UserMessage({
             </button>
             {orcaExpanded && (
               <div className="border-t border-[var(--msg-tool-card-border)] px-3 py-2">
-                <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[length:calc(var(--app-code-font-size)_-_2px)] leading-[calc(var(--app-code-font-size)_+_4px)] text-[var(--foreground)]">
+                <pre className="chat-content-text m-0 whitespace-pre-wrap break-words font-mono text-[length:calc(var(--app-code-font-size)_-_2px)] leading-[calc(var(--app-code-font-size)_+_4px)] text-[var(--foreground)]">
                   {displayContent}
                 </pre>
               </div>
@@ -1598,7 +1599,7 @@ export function UserMessage({
                         aria-hidden="true"
                         className={cn(
                           'invisible absolute inset-x-4 top-0 max-h-0 overflow-hidden',
-                          'whitespace-pre-wrap [overflow-wrap:anywhere]',
+                          'chat-content-text whitespace-pre-wrap [overflow-wrap:anywhere]',
                         )}
                       >
                         {collapseMeasureBody}
@@ -1607,7 +1608,7 @@ export function UserMessage({
                     {inlineQuoteCount > 0 ? (
                       <div
                         className={cn(
-                          'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]',
+                          'chat-content-text min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]',
                           longMessageCollapsed &&
                             (automationOrigin ? 'line-clamp-3' : 'line-clamp-10'),
                         )}
@@ -1684,7 +1685,7 @@ export function UserMessage({
                     ) : displayBubbleBody.trim() ? (
                       <div
                         className={cn(
-                          'whitespace-pre-wrap [overflow-wrap:anywhere]',
+                          'chat-content-text whitespace-pre-wrap [overflow-wrap:anywhere]',
                           longMessageCollapsed &&
                             (automationOrigin ? 'line-clamp-3' : 'line-clamp-10'),
                         )}
