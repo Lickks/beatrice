@@ -20,6 +20,9 @@ run_in_container() {
   export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
   # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
   export LANGUAGE=zh_CN:zh XDT_DESKTOP_LOW_MEMORY_BUILD=1
+  # Vite 的 esbuild 同时扫描依赖时限制 Go 堆和线程，给 Electron 留出空间。
+  export GOMEMLIMIT=384MiB GOMAXPROCS=2
+  export NODE_OPTIONS="--max-old-space-size=2304"
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
@@ -66,6 +69,7 @@ if [[ "${1:-}" == --container ]]; then
     if [[ -n "${desktop_pid:-}" ]]; then kill "$desktop_pid" 2>/dev/null || true; fi
     if [[ -r /sys/fs/cgroup/memory.peak ]]; then cat /sys/fs/cgroup/memory.peak > /output/memory-peak-bytes; fi
     if [[ -r /sys/fs/cgroup/memory.swap.peak ]]; then cat /sys/fs/cgroup/memory.swap.peak > /output/swap-peak-bytes; fi
+    if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events > /output/memory-events; fi
   ' EXIT
   run_in_container "$2"
   exit
