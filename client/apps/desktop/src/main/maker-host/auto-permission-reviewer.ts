@@ -20,7 +20,7 @@ interface AutoPermissionReviewerLogger {
 }
 
 export interface AutoPermissionReviewerDeps {
-  requestText(request: AutoReviewRequest, prompt: string): Promise<string | null>;
+  requestText(request: AutoReviewRequest, prompt: string): Promise<string | { failure: 'no_available_model' } | null>;
   logger: AutoPermissionReviewerLogger;
   /**
    * 本次请求允许的单次耗时。缺省用构造时的 timeoutPolicy.requestTimeoutMs。
@@ -68,7 +68,7 @@ const RETRY_BACKOFF_MS = AUTO_REVIEW_RETRY_BACKOFF_MS;
 const RETRY_SCHEDULING_SLACK_MS = AUTO_REVIEW_RETRY_SCHEDULING_SLACK_MS;
 
 /** 单次尝试的失败形态。区分它们决定了「该不该再试一次」。 */
-type AttemptFailure = 'timeout' | 'empty' | 'malformed' | 'error';
+type AttemptFailure = 'timeout' | 'empty' | 'malformed' | 'error' | 'no_available_model';
 
 /**
  * 只有基础设施性的失败才值得重试。
@@ -244,6 +244,7 @@ async function attemptReview(
     ]);
     if (text === REVIEW_TIMEOUT) return { failure: 'timeout' };
     if (!text) return { failure: 'empty' };
+    if (typeof text !== 'string') return text;
     const decision = parseAutoPermissionReviewDecision(text);
     if (!decision) return { failure: 'malformed' };
     return { decision };
@@ -346,6 +347,9 @@ export function createAutoPermissionReviewer(
           durationMs: Date.now() - startedAt,
         });
         return result.decision;
+      }
+      if (result.failure === 'no_available_model') {
+        return { verdict: 'ask', unavailable: true, unavailableReason: 'no_available_model' };
       }
       lastFailure = result.failure;
       deps.logger.warn('auto permission reviewer attempt failed', {

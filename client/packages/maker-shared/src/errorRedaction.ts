@@ -201,10 +201,32 @@ const AGENT_CHAT_ERROR_CODES: ReadonlySet<string> = new Set([
   'DEVICE_LINK_CONTROL_DISABLED',
   'DEVICE_LINK_MEDIA_TRANSFER_FAILED',
   'AUTO_REVIEW_UNAVAILABLE',
+  'AUTO_REVIEW_NO_AVAILABLE_MODEL',
   'AUTO_REVIEW_CONFIRM_UNDELIVERED',
   'MCP_APPROVAL_AUTO_BLOCKED',
   'MCP_APPROVAL_CONFIRMATION_TIMEOUT',
   'MCP_APPROVAL_CONFIRMATION_UNAVAILABLE',
+]);
+
+const MCP_REVIEW_BLOCK_PREFIX = 'Automatic approval review blocked this tool call. No user rejection was received. ';
+const MCP_REVIEW_BLOCK_REASON_CODES = new Map([
+  ['File-write review needs a concrete destination path.', 'MISSING_EVIDENCE'],
+  ['Command review needs concrete command text.', 'MISSING_EVIDENCE'],
+  ['Network review needs a concrete destination or query.', 'MISSING_EVIDENCE'],
+  ['Unknown actions cannot be reviewed without concrete action details.', 'MISSING_EVIDENCE'],
+  ['File-change review needs concrete paths.', 'MISSING_EVIDENCE'],
+  ['User instructions changed; retry against the current request.', 'AUTHORIZATION_CHANGED'],
+  ['User instructions changed; retry against the latest authorization.', 'AUTHORIZATION_CHANGED'],
+  ['Current user instructions are not synchronized with task history; automatic authorization is blocked.', 'AUTHORIZATION_CHANGED'],
+  ['Directory permissions changed; retry with the current scope.', 'AUTHORIZATION_CHANGED'],
+  ['Delegated authorization changed; retry against the current scope.', 'AUTHORIZATION_CHANGED'],
+  ['Plugin or task Auto authorization is no longer active.', 'AUTHORIZATION_CHANGED'],
+  ['No user request authorizes this action; only reads may run without one.', 'NO_AUTHORIZATION'],
+  ['Team plan exceeds the supported size; automatic authorization is blocked.', 'PLAN_NOT_CURRENT'],
+  ['Coordinator does not match its registered route.', 'PLAN_NOT_CURRENT'],
+  ['Worker does not match the active registered plan.', 'PLAN_NOT_CURRENT'],
+  ['Task working directory changed.', 'AUTHORIZATION_CHANGED'],
+  ['Host-registered delegated task scope is missing or invalid.', 'NO_AUTHORIZATION'],
 ]);
 
 /** Parse the runtime envelope, including Electron and device-link IPC wrappers.
@@ -220,7 +242,12 @@ export function parseAgentErrorCode(message: string): { code: string; fallback: 
   if (!match || (!/^REMOTE_[A-Z_]+$/.test(match[1]) && !AGENT_CHAT_ERROR_CODES.has(match[1]))) {
     return null;
   }
-  return { code: match[1], fallback: match[2] || message };
+  let code = match[1];
+  if (code === 'MCP_APPROVAL_AUTO_BLOCKED' && match[2].startsWith(MCP_REVIEW_BLOCK_PREFIX)) {
+    const alias = MCP_REVIEW_BLOCK_REASON_CODES.get(match[2].slice(MCP_REVIEW_BLOCK_PREFIX.length).trim());
+    if (alias) code = `${code}_${alias}`;
+  }
+  return { code, fallback: match[2] || message };
 }
 
 /**

@@ -3855,38 +3855,28 @@ async function settleSilentStopDone(
   fireSilentStopSettled(sessionId, reason);
 }
 
-async function surfaceSilentStopExhaustedBanner(sessionId: string): Promise<void> {
-  await createDbMessage(
-    sessionId,
-    {
-      clientId: randomUUID(),
-      role: 'error',
-      content: {
-        message: '模型连续多次返回空响应,自动续跑已暂停。点击「继续」恢复任务。',
-        isTerminal: true,
-        reason: 'silent-stop-exhausted',
-      },
-    },
-    { shouldBroadcast: () => false },
-  ).catch((err) => {
+async function surfaceSilentStopExhaustedBanner(
+  session: NonNullable<ReturnType<Maker['getSession']>>,
+  cause: import('./silentStopAutoResume').SilentStopFailureCause,
+): Promise<void> {
+  const sessionId = session.id;
+  const data = {
+    message: `检测到空响应，自动续跑已暂停。\nsilentStopFailureCause=${cause}`,
+    isTerminal: true,
+    reason: 'silent-stop-exhausted',
+    silentStopFailureCause: cause,
+  };
+  await createDbMessage(sessionId, {
+    clientId: randomUUID(), role: 'error', content: data,
+  }, { shouldBroadcast: () => false }).catch((err) => {
     log.warn('silent-stop exhausted marker persist failed', {
-      sessionId,
-      error: err instanceof Error ? err.message : String(err),
+      sessionId, error: err instanceof Error ? err.message : String(err),
     });
   });
   broadcastToAllWindows(MAKER_PUSH.EVENT, {
-    sessionId,
-    event: {
-      type: 'error',
-      data: {
-        message: '模型连续多次返回空响应,自动续跑已暂停。点击「继续」恢复任务。',
-        isTerminal: true,
-        reason: 'silent-stop-exhausted',
-      },
-      source: 'claude-code',
-    },
+    sessionId, event: { type: 'error', data, source: session.agentKind },
   });
-  log.warn('silent-stop auto-resume exhausted — surfaced continue banner', { sessionId });
+  log.warn('silent-stop auto-resume paused', { sessionId, cause });
 }
 
 async function handleSilentStopTurnEnd(
@@ -3959,7 +3949,7 @@ async function handleSilentStopTurnEnd(
           sessionId: session.id,
           reason: outcome.reason,
         });
-        await surfaceSilentStopExhaustedBanner(session.id);
+        await surfaceSilentStopExhaustedBanner(session, 'dispatch-not-accepted');
         await settleSilentStopDone(session.id, 'exhausted', turnLeaseId);
       } else {
         log.info('silent-stop auto-resume dispatched', { sessionId: session.id });
@@ -3970,13 +3960,13 @@ async function handleSilentStopTurnEnd(
         sessionId: session.id,
         error: err instanceof Error ? err.message : String(err),
       });
-      await surfaceSilentStopExhaustedBanner(session.id);
+      await surfaceSilentStopExhaustedBanner(session, 'dispatch-error');
       await settleSilentStopDone(session.id, 'exhausted', turnLeaseId);
     }
     return;
   }
   if (decision.action === 'exhausted') {
-    await surfaceSilentStopExhaustedBanner(session.id);
+    await surfaceSilentStopExhaustedBanner(session, decision.cause);
     await settleSilentStopDone(session.id, 'exhausted', turnLeaseId);
   }
   if (decision.action === 'skip') {

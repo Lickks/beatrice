@@ -28,6 +28,7 @@ export type AutoReviewDecision = {
    * 是这次请求没法审，属于正常判定。
    */
   unavailable?: boolean;
+  unavailableReason?: 'no_available_model';
 };
 
 /**
@@ -36,6 +37,7 @@ export type AutoReviewDecision = {
  * （见 apps/desktop 的 chat.remoteError.*），不新增协议、不新增事件类型。
  */
 export const AUTO_REVIEW_UNAVAILABLE_CODE = 'AUTO_REVIEW_UNAVAILABLE';
+export const AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE = 'AUTO_REVIEW_NO_AVAILABLE_MODEL';
 
 /**
  * 未落地 i18n 的宿主看到的兜底英文，两个引擎共用这一句。少打断只能指向
@@ -60,7 +62,8 @@ const AUTO_REVIEW_UNAVAILABLE_FALLBACK_TEXT =
  */
 export function isAutoReviewUnavailableNotice(message: unknown): boolean {
   return typeof message === 'string'
-    && message.startsWith(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`);
+    && (message.startsWith(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`) ||
+      message.startsWith(`[${AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE}]`));
 }
 
 /**
@@ -72,13 +75,15 @@ export function isAutoReviewUnavailableNotice(message: unknown): boolean {
  */
 export function createAutoReviewUnavailableNotice(
   emit: (message: string) => void,
-): { notify(): void; reset(): void } {
+): { notify(reason?: AutoReviewDecision['unavailableReason']): void; reset(): void } {
   let sent = false;
   return {
-    notify(): void {
+    notify(reason): void {
       if (sent) return;
       sent = true;
-      emit(`[${AUTO_REVIEW_UNAVAILABLE_CODE}] ${AUTO_REVIEW_UNAVAILABLE_FALLBACK_TEXT}`);
+      emit(reason === 'no_available_model'
+        ? `[${AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE}] No model is available for automatic review. Actions still need your confirmation.`
+        : `[${AUTO_REVIEW_UNAVAILABLE_CODE}] ${AUTO_REVIEW_UNAVAILABLE_FALLBACK_TEXT}`);
     },
     reset(): void {
       sent = false;
@@ -470,6 +475,10 @@ export async function resolveAutoReviewDecision(
       return {
         verdict: decision.verdict,
         ...(reason ? { reason } : {}),
+        ...(decision.verdict === 'ask' && decision.unavailable === true ? {
+          unavailable: true,
+          ...(decision.unavailableReason === 'no_available_model' ? { unavailableReason: decision.unavailableReason } : {}),
+        } : {}),
       };
     }
   } catch {

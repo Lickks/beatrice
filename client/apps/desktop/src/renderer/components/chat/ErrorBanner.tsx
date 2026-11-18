@@ -46,7 +46,7 @@ import { isStreamInterruptedErrorMessage } from '@/utils/streamInterruptError';
 import { isQuotaExhaustedErrorMessage } from '@/utils/quotaError';
 import { parseTerminalRateLimitRetryProgress } from '@/utils/rateLimitRetry';
 import type { UsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
-import { ERROR_REASON_I18N_KEYS } from './errorReasonI18n';
+import { errorReasonI18nKeyFor } from './errorReasonI18n';
 import {
   CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON,
   CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON,
@@ -117,6 +117,7 @@ interface ErrorBannerProps {
    * 此时余额不足的错误保持原样文案、不加按钮（加一个点不出结果的按钮比不加更糟）。
    */
   onViewBalance?: () => void;
+  onOpenAutoReviewModelSettings?: () => void;
   /**
    * **产生这条错误的** provider(错误发生时刻的快照)。余额分类只认它,不认上面的
    * `providerId` —— providerId 是会话当前值,任务中途可切换并持久化:历史错误恢复
@@ -160,6 +161,7 @@ export function ErrorBanner({
   providerId,
   onSwitchToClaudeSubscription,
   onViewBalance,
+  onOpenAutoReviewModelSettings,
   errorSourceProviderId,
   silentEncryptedRetryEnabled = false,
   onForkStripEncrypted,
@@ -353,7 +355,7 @@ export function ErrorBanner({
   const isOverloadError = isOverloadErrorMessage(error, undefined, errorReason);
   const isStreamInterrupted = isStreamInterruptedErrorMessage(error, errorReason);
   const overloadRetryProgress = parseOverloadRetryProgress(error);
-  const errorReasonI18nKey = errorReason ? ERROR_REASON_I18N_KEYS[errorReason] : undefined;
+  const errorReasonI18nKey = errorReasonI18nKeyFor(errorReason, error);
   // 主进程/远端把已知失败场景包成 `[CODE] 原文` 的方括号信封(见 parseAgentErrorCode);
   // 认得这个 code 才翻成本地化指引,认不出的 code 落回原文,不臆造指引。
   const remoteErrorCode = parseAgentErrorCode(error)?.code;
@@ -788,6 +790,12 @@ export function ErrorBanner({
             >
               <Spinner icon={RefreshCw} size={12} spinning={syncing} />
               {syncing ? t('chat.errorBanner.syncAuthSyncing') : t('chat.errorBanner.syncAuth')}
+            </Button>
+          )}
+          {remoteErrorCode === 'AUTO_REVIEW_NO_AVAILABLE_MODEL' && onOpenAutoReviewModelSettings && (
+            <Button size="sm" compact type="button" data-split-pane-route-action=""
+              onClick={onOpenAutoReviewModelSettings}>
+              {t('settings.tabs.providers')}
             </Button>
           )}
           {isSilentStopExhausted && onSilentStopContinue && (

@@ -319,12 +319,13 @@ export function remoteErrorMessageForBanner(msg: string): string {
  * key('empty-response' / 'turn-failed'), message 仅作非 renderer 消费方(IM/orca)的兜底。
  */
 function liveErrorBannerText(message: string, reason: string | undefined): string {
+  if (parseAgentErrorCode(message)?.code === 'AUTO_REVIEW_NO_AVAILABLE_MODEL') return message;
   return reason === 'empty-response'
     ? i18n.t('logic.errors.emptyResponse')
     : reason === 'turn-failed'
       ? i18n.t('logic.errors.turnFailed')
       : reason === 'silent-stop-exhausted'
-        ? i18n.t('logic.errors.silentStopExhausted')
+        ? message
         : reason === 'codex-auto-review-unavailable'
           ? i18n.t('logic.errors.codexAutoReviewUnavailable')
           : remoteErrorMessageForBanner(message);

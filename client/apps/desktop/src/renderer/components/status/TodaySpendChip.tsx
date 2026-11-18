@@ -55,7 +55,7 @@ import {
   type ClaudeSubscriptionUsageSnapshot,
 } from '@/hooks/useClaudeSubscriptionUsage';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
-import { useAwbCodexMyQuota } from '@/hooks/useAwbCodexMyQuota';
+import { useAwbCodexMyQuotaState } from '@/hooks/useAwbCodexMyQuota';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import {
   isClaudeSubscriptionRejected,
@@ -1313,7 +1313,8 @@ export function TodaySpendChip({
   // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
   const latestTurnKey = latestTurnUsage?.turnKey ?? null;
   // AWB Codex 订阅的个人额度只能问节点,chip 的 5h 段要用它,所以挪到窗口计算之前。
-  const awbCodexMyQuota = useAwbCodexMyQuota(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
+  const codexMyQuotaState = useAwbCodexMyQuotaState(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
+  const awbCodexMyQuota = codexMyQuotaState.quota;
   // 当前形态下 chip 展示的限额窗口段 (Codex 订阅 / Claude 订阅共用结构);
   // 其它形态为空数组, 两个 rollup slot 空转。
   const chipWindows: ChipWindowSegment[] = usesCodexQuotaForm
@@ -1522,6 +1523,15 @@ export function TodaySpendChip({
               t,
               isAwbClaudeSubscriptionForm ? t('quotaCard.sharedNodeNote') : null,
             );
+    }
+    if (isAwbCodexSession && usesCodexQuotaForm && codexMyQuotaState.failed) {
+      account.refreshFailure = {
+        retry: () => {
+          codexMyQuotaState.refresh();
+          requestCodexAccountRefresh();
+        },
+        retrying: codexMyQuotaState.refreshing,
+      };
     }
   } else {
     const slots = computeMetricSlots(claudeQuota, creditTotals, sessionSegment, t);

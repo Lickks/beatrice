@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import { computeQuotaPace, type QuotaPace } from '@/lib/quotaPace';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { formatQuotaResetAt, type UsageCardAccount, type UsageCardWindow } from './usageCardModel';
 import { QuotaBar, quotaSeverity, type QuotaSeverity } from './QuotaBar';
 
@@ -432,6 +433,15 @@ function AccountSection({
         />
       ))}
       {emptyText ? <div className="px-4 py-2 text-[var(--text-secondary)]">{emptyText}</div> : null}
+      {account.refreshFailure && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[var(--text-secondary)]">
+          <span>{t('quotaCard.personalQuotaRefreshFailed')}</span>
+          <Button size="sm" variant="secondary" disabled={account.refreshFailure.retrying}
+            onClick={account.refreshFailure.retry}>
+            {t(account.refreshFailure.retrying ? 'quotaCard.retryingQuota' : 'quotaCard.retryQuota')}
+          </Button>
+        </div>
+      )}
       {notices.map((notice, index) => (
         <React.Fragment key={index}>
           <CardDivider />

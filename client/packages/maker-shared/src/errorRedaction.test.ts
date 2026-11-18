@@ -286,4 +286,11 @@ describe('quota rejection envelope', () => {
     expect(parseQuotaRejection('RemoteQuery is closed')).toBeNull();
     expect(normalizeQuotaRejection('[QUOTA_EXCEEDED] ')).toBeNull();
   });
+  it('localizes an exact automatic approval block reason without trusting arbitrary text', () => {
+    const base = '[MCP_APPROVAL_AUTO_BLOCKED] Automatic approval review blocked this tool call. No user rejection was received. ';
+    expect(parseAgentErrorCode(base + 'Command review needs concrete command text.')?.code)
+      .toBe('MCP_APPROVAL_AUTO_BLOCKED_MISSING_EVIDENCE');
+    expect(parseAgentErrorCode(base + 'Command review needs concrete command text. Other detail.')?.code)
+      .toBe('MCP_APPROVAL_AUTO_BLOCKED');
+  });
 });

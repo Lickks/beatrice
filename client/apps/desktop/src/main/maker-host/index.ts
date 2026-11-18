@@ -291,7 +291,10 @@ const reviewAutoPermissionAction = createAutoPermissionReviewer({
       timeoutMs: budget.timeoutMs,
       ...(budget.reasoningEffort ? { reasoningEffort: budget.reasoningEffort } : {}),
     });
-    return result.ok ? result.text : null;
+    if (result.ok) return result.text;
+    return result.reason === 'no_candidate' &&
+      result.attempts.every((attempt) => attempt.status === 'skipped' && attempt.reason !== 'auth_probe_failed')
+      ? { failure: 'no_available_model' } as const : null;
   },
 });
 

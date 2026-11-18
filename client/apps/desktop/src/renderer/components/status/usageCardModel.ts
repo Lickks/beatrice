@@ -37,6 +37,7 @@ export interface UsageCardAccount {
   details?: string[];
   notices?: Array<{ text: string; tone: 'warn' | 'crit' }>;
   emptyText?: string;
+  refreshFailure?: { retry: () => void; retrying: boolean };
   updatedAt?: number | null;
   /** AWB 节点共享订阅说明；本机订阅不填。 */
   note?: string | null;

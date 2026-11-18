@@ -24,7 +24,7 @@ import {
   extractModelUnavailableModelId,
 } from '../../../shared/modelUnavailableError';
 import { decodeRemoteErrorMessage, remoteErrorI18nKey } from '../../lib/makerChatStore';
-import { ERROR_REASON_I18N_KEYS } from './errorReasonI18n';
+import { errorReasonI18nKeyFor } from './errorReasonI18n';
 
 export function ErrorMessageCard({
   message,
@@ -42,7 +42,7 @@ export function ErrorMessageCard({
   const quotaHint = parseQuotaRejection(message);
   const remoteKey = remoteErrorI18nKey(message);
   const remoteGuidance = remoteKey && i18n.exists(remoteKey) ? t(remoteKey) : undefined;
-  const i18nKey = reason ? ERROR_REASON_I18N_KEYS[reason] : undefined;
+  const i18nKey = errorReasonI18nKeyFor(reason, message);
   const isStreamInterrupted = isStreamInterruptedErrorMessage(message, reason);
   // 这条 reason 的文案要带模型名，但历史行只剩落库时那条原文 —— 从里面抠出
   // `… for model <id> under group …` 的 id；抠不到就走不带模型名的变体（live

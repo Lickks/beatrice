@@ -4807,6 +4807,8 @@ export function CCAgentSessionView({
                   canSwitchToClaudeSubscription ? handleSwitchToClaudeSubscription : undefined
                 }
                 onViewBalance={canAccessBilling ? handleViewBalance : undefined}
+                onOpenAutoReviewModelSettings={!awbBackedSession && !remoteDeviceId && !session?.remoteHostId
+                  ? () => navigate('/settings?tab=providers') : undefined}
                 errorSourceProviderId={liveErrorSourceProviderId}
                 silentEncryptedRetryEnabled={silentEncryptedRetryEnabled}
                 onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
