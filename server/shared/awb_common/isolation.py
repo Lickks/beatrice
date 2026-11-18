@@ -1066,6 +1066,7 @@ def build_bwrap_command(
         "/etc/ssl",
         "/etc/ssl/certs",
         "/etc/fonts",
+        "/etc/libreoffice",
         "/etc/ca-certificates",
         "/etc/localtime",
         "/etc/timezone",
