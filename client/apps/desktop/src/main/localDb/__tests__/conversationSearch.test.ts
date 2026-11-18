@@ -138,6 +138,15 @@ function createSearchDb(): Database.Database {
       project_key TEXT PRIMARY KEY, alias TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
   `);
+  const migrations = resolve(__dirname, '../../../../drizzle');
+  for (const migration of [
+    '0106_task_tags.sql',
+    '0107_task_tags_sort_order.sql',
+    '0108_backfill_task_tag_order.sql',
+    '0109_task_tags_name_customized.sql',
+  ]) {
+    db.exec(readFileSync(resolve(migrations, migration), 'utf8'));
+  }
   return db;
 }
 
@@ -228,8 +237,15 @@ describe('conversationSearch plugin background tasks', () => {
       insertSearchSession(db, 'shown', 10, null);
       insertSearchSession(db, 'background', 20, null);
       db.prepare('UPDATE sessions SET hidden_at = 5 WHERE id = ?').run('background');
+      db.prepare('INSERT INTO session_task_tags (session_id, tag_id) VALUES (?, ?)').run(
+        'background',
+        'default:red',
+      );
       const response = await searchConversations({ query: 'needle', semanticMode: 'keyword' });
       expect(response.results.map((result) => result.session.id).sort()).toEqual(['background', 'shown']);
+      expect(response.results.find(({ session }) => session.id === 'background')?.session.tags)
+        .toEqual([expect.objectContaining({ id: 'default:red', color: 'red' })]);
+      expect(response.results.find(({ session }) => session.id === 'shown')?.session.tags).toEqual([]);
       expect(mocks.searchChatHistoryHybrid).toHaveBeenCalledWith(
         expect.objectContaining({ sessionIds: expect.arrayContaining(['background', 'shown']) }),
       );
