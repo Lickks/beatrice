@@ -1981,6 +1981,10 @@ let orcaCollabServiceHolder: OrcaCollabService | null = null;
 let orcaTeamServiceForEvents: OrcaTeamService | null = null;
 let cancelOrcaWorkerResumesForOwnerBoundary: (() => void) | null = null;
 
+export const manageOrcaWorkerReportQueue: OrcaTeamService['manageWorkerReportQueue'] = (identity, operation) =>
+  orcaTeamServiceForEvents?.manageWorkerReportQueue(identity, operation) ??
+    Promise.resolve({ ok: false, error: 'Lead queue control unavailable' });
+
 export function captureLocalWorkerReport(sessionId: string): (accepted: boolean) => Promise<void> {
   return orcaTeamServiceForEvents?.captureLocalWorkerReport(sessionId) ?? (async () => {});
 }
@@ -10916,13 +10920,37 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const result = await rehydrateActiveOrcaSessionIfNeeded(sessionId, options as CreateOpts);
       if (result?.kind === 'failure') throw new Error('Orca session could not load its collaboration runtime');
     }),
-    enqueueQueuedMessage: (sessionId, item) => {
-      // 先 await 恢复再 enqueue:确保恢复的排队 prompt 在新消息之前,且恢复后
-      // 队列处于 paused 态不会被新消息的 getDrainableHead 立刻 drain。
-      void (async () => {
+    enqueueQueuedMessage: async (sessionId, item) => {
+      const workerId = item.origin?.kind === 'orca' ? item.origin.senderWorkerId : undefined;
+      if (!workerId) {
         await inputCoordinator.ensureQueueRestored(sessionId).catch(() => undefined);
         inputCoordinator.enqueue(sessionId, item);
-      })();
+        return;
+      }
+      const assertCurrent = await captureOrcaTaskAuthority(sessionId);
+      const link = await getWorkerLink({ workerId });
+      if (!link || link.leadSessionId !== sessionId) {
+        throw new Error('Worker report no longer belongs to this Lead');
+      }
+      await inputCoordinator.ensureQueueRestored(sessionId);
+      await assertCurrent();
+      // Keep the queue behind this admission fence until the report is durable.
+      // Once it is visible as queued to the Worker, a crash can restore it.
+      const lock = `orca-report-persistence:${item.clientId}`;
+      inputCoordinator.setInteractionLock(sessionId, lock, true, { preserveOnStop: true });
+      try {
+        inputCoordinator.enqueue(sessionId, item);
+        await awaitAgentInputQueueSnapshotPersistence(sessionId);
+        await assertCurrent();
+        if (!inputCoordinator.hasQueuedItemWhere(sessionId, entry => entry.clientId === item.clientId)) {
+          throw new Error('Worker report was removed before becoming durable');
+        }
+      } catch (error) {
+        inputCoordinator.remove(sessionId, item.clientId);
+        throw error;
+      } finally {
+        inputCoordinator.setInteractionLock(sessionId, lock, false);
+      }
     },
     ensureQueueRestored: async (sessionId) => {
       await inputCoordinator.ensureQueueRestored(sessionId);
@@ -11575,25 +11603,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           .map((entry) => entry.queuedMessageId),
       };
     },
-    removeQueuedMessage: (sessionId, clientId) => {
-      if (!inputCoordinator.hasQueuedItemWhere(sessionId, (item) => item.clientId === clientId)) {
+    removeQueuedMessage: (sessionId, clientId, expected) => {
+      if (!inputCoordinator.hasQueuedItemWhere(sessionId, (item) =>
+        item.clientId === clientId && (expected === undefined || item === expected))) {
         return false;
       }
       // remove 内部对 steering 条目静默拒绝,以移除后的队列状态为准判定成败。
       inputCoordinator.remove(sessionId, clientId);
       return !inputCoordinator.hasQueuedItemWhere(sessionId, (item) => item.clientId === clientId);
     },
-    replaceQueuedMessage: (sessionId, clientId, next) =>
-      inputCoordinator.replaceQueuedMessage(sessionId, clientId, next),
+    replaceQueuedMessage: (sessionId, clientId, next, expected) =>
+      inputCoordinator.replaceQueuedMessage(sessionId, clientId, next, expected),
     steerStoredQueuedMessage: steerStoredControlMessage,
     moveQueuedMessage: moveStoredControlMessage,
-    sendAutoBridgeToLead: async (leadSessionId, message, workerId) => {
+    sendAutoBridgeToLead: async (leadSessionId, message, workerId, isFailure) => {
       const result = await dispatchInterAgentMessage({
         targetSessionId: leadSessionId,
         rawContent: message,
         source: 'worker',
         senderLabel: 'Worker',
         workerId,
+        ...(isFailure ? { autoBridgeFailure: true } : {}),
         meta: {
           source: 'maker-ipc/auto-bridge',
           context: `worker_auto_bridge/${leadSessionId}/${workerId}`,

@@ -15,6 +15,7 @@ export type DbTxName =
   | 'orca.renewWorkerCreationReservation'
   | 'orca.releaseWorkerCreationReservation'
   | 'orca.upsertWorker'
+  | 'orca.updateWorkerIdentity'
   | 'orca.setWorkerFocus'
   | 'orca.removeWorker'
   | 'orca.cancelStaleTeams'
@@ -863,6 +864,7 @@ export type DbTxArgsByName = {
   'embedding.recordFailures': EmbeddingRecordFailuresArgs;
   'embedding.enqueue': EmbeddingEnqueueArgs;
   'orca.reserveWorkerCreation': OrcaReserveWorkerCreationArgs;
+  'orca.updateWorkerIdentity': { workerId: string; role?: string; label?: string | null; now: number };
   'orca.renewWorkerCreationReservation': OrcaRenewWorkerCreationReservationArgs;
   'orca.releaseWorkerCreationReservation': OrcaReleaseWorkerCreationReservationArgs;
   'orca.upsertWorker': OrcaUpsertWorkerArgs;
@@ -916,6 +918,9 @@ export type DbTxResultByName = {
   'embedding.recordFailures': { failCount: number };
   'embedding.enqueue': { inserted: number; skipped: number };
   'orca.reserveWorkerCreation': OrcaReserveWorkerCreationResult;
+  'orca.updateWorkerIdentity':
+    | { ok: true; workerId: string; role: string; label: string | null }
+    | { ok: false; errorCode: 'NOT_FOUND' | 'DUPLICATE_LABEL'; message: string };
   'orca.renewWorkerCreationReservation': boolean;
   'orca.releaseWorkerCreationReservation': undefined;
   'orca.upsertWorker': undefined;

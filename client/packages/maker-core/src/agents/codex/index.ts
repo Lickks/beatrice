@@ -33,6 +33,7 @@ import {
   AgentNotAuthenticatedError,
   TurnPermissionPolicyUnsupportedError,
   type AgentSessionHandle,
+  type TurnContinuationCancellationReason,
   type AgentDeps,
   type CodexExtraSpawnConfig,
   type StartSessionOptions,
@@ -1259,6 +1260,7 @@ type CodexInternalSendOptions = SendOptions & {
 type InteractionContinuationClaim = {
   id: number;
   state: 'awaiting' | 'active' | 'cancelled';
+  cancellationReason?: TurnContinuationCancellationReason;
   settled: boolean;
   pendingBoundaryEvents: number;
   turnIds: Set<string>;
@@ -1270,6 +1272,7 @@ type InteractionContinuationClaim = {
 type YieldContinuationClaim = {
   id: number;
   state: 'awaiting' | 'active' | 'cancelled';
+  cancellationReason?: TurnContinuationCancellationReason;
   cells: YieldedExecCell[];
   settledCellIds: Set<string>;
   pendingBoundaryEvents: number;
@@ -3059,6 +3062,7 @@ export class CodexAgent extends BaseAgent {
     const yieldContinuationListeners = new Set<(
       continuationId: number,
       state: 'awaiting' | 'active' | 'cancelled',
+      reason?: TurnContinuationCancellationReason,
     ) => void>();
     let nextYieldContinuationId = 1;
     let activeYieldContinuationId: number | null = null;
@@ -3069,10 +3073,12 @@ export class CodexAgent extends BaseAgent {
     const emitYieldContinuationState = (
       continuationId: number,
       state: 'awaiting' | 'active' | 'cancelled',
+      reason?: TurnContinuationCancellationReason,
     ): void => {
       for (const listener of [...yieldContinuationListeners]) {
         try {
-          listener(continuationId, state);
+          if (reason === undefined) listener(continuationId, state);
+          else listener(continuationId, state, reason);
         } catch (e) {
           log.warn('yield continuation listener threw', { error: String(e) });
         }
@@ -3104,22 +3110,32 @@ export class CodexAgent extends BaseAgent {
     const releaseInteractionClaim = (claim: InteractionContinuationClaim): void => {
       if (claim.settled && claim.pendingBoundaryEvents === 0) interactionContinuationClaims.delete(claim.id);
     };
-    const retireInteractionClaim = (claim: InteractionContinuationClaim, cancelled: boolean, notifyCancellation = cancelled): void => {
+    const retireInteractionClaim = (
+      claim: InteractionContinuationClaim,
+      cancelled: boolean,
+      notifyCancellation = cancelled,
+      reason?: TurnContinuationCancellationReason,
+    ): void => {
       claim.settled = true;
       if (interactionContinuation === claim) interactionContinuation = null;
       if (cancelled) {
-        // Failure must be delivered as an error, not as a cancellation callback:
-        // scheduled consumers treat that callback as successful teardown.
+        // A failure emits its own terminal event with the engine's error.
         claim.state = notifyCancellation ? 'cancelled' : 'active';
         claim.abort.abort();
-        if (notifyCancellation) emitYieldContinuationState(claim.id, 'cancelled');
+        if (notifyCancellation) {
+          claim.cancellationReason = reason;
+          emitYieldContinuationState(claim.id, 'cancelled', reason);
+        }
       }
       releaseInteractionClaim(claim);
     };
     const cancelInteractionContinuation = (reason: string, notifyCancellation = false): InteractionContinuationClaim | null => {
       const claim = interactionContinuation;
       if (!claim) return null;
-      retireInteractionClaim(claim, true, notifyCancellation);
+      const cancellationReason = reason === 'turn_interrupted' ? 'user_stop'
+        : reason === 'session_closed' ? 'session_closed'
+        : undefined;
+      retireInteractionClaim(claim, true, notifyCancellation, cancellationReason);
       for (const requestId of claim.requestIds) {
         eventQueue.push({ type: 'interaction_dismissed',
           data: { requestId, reason, resolvedAs: 'deny' }, source: 'codex' });
@@ -3361,11 +3377,14 @@ export class CodexAgent extends BaseAgent {
       abortYieldContinuationSend();
       if (!claim || claim.settled) return null;
       claim.state = 'cancelled';
+      claim.cancellationReason = reason === 'aborted' ? 'user_stop'
+        : reason === 'new send' ? 'new_input'
+        : 'engine_interrupted';
       claim.settled = true;
       activeYieldContinuationId = null;
       yieldContinuationInFlight = false;
       log.info('yield continuation cancelled', { reason, continuationId: claim.id });
-      emitYieldContinuationState(claim.id, 'cancelled');
+      emitYieldContinuationState(claim.id, 'cancelled', claim.cancellationReason);
       releaseSettledYieldContinuationClaim(claim);
       flushYieldContinuationIdleWaiters(true);
       // Cancel is a product terminal. Do not leak a deferred plan cycle into the
@@ -13290,6 +13309,11 @@ export class CodexAgent extends BaseAgent {
         if (continuationId === undefined) return null;
         return yieldContinuationClaims.get(continuationId)?.state
           ?? interactionContinuationClaims.get(continuationId)?.state ?? null;
+      },
+
+      getTurnContinuationCancellationReason(continuationId: number) {
+        return yieldContinuationClaims.get(continuationId)?.cancellationReason
+          ?? interactionContinuationClaims.get(continuationId)?.cancellationReason;
       },
 
       onTurnContinuationChange(listener) {

@@ -229,6 +229,10 @@ export interface AgentInputQueuedMessage {
         kind: 'orca';
         senderLabel: string;
         displayText?: string;
+        /** Set by Main for a terminal failure report the host generated. */
+        autoBridgeFailureWorkerId?: string;
+        /** The sending Worker for reports assembled by Main. */
+        senderWorkerId?: string;
       }
     | {
         /**

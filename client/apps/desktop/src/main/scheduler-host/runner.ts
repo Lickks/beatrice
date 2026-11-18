@@ -32,7 +32,7 @@ import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 
 import { randomUUID } from 'node:crypto';
 
-import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
+import { isTerminalAgentErrorEvent, safeTurnContinuationCancellationReason } from '@cindy/maker-core';
 import type {
   Maker,
   AgentEvent,
@@ -2913,6 +2913,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
         reject(err);
       };
 
+      const failCancelledContinuation = (continuationId: number | undefined, rawReason: unknown): void => {
+        const reason = safeTurnContinuationCancellationReason(rawReason) ?? 'unknown';
+        const id = typeof continuationId === 'number' && Number.isSafeInteger(continuationId) && continuationId > 0
+          ? continuationId : 'unknown';
+        this.deps.logger.warn?.('[runner] turn continuation cancelled', { sessionId, continuationId: id, reason });
+        fail(new Error(`Scheduled turn continuation was cancelled (reason: ${reason}, continuationId: ${id})`));
+      };
+
       const onSessionStatus = (
         owner: Session,
         status: 'active' | 'aborting' | 'closed' | 'error',
@@ -3018,8 +3026,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
             : owner.beginTurnContinuationWait?.(continuationId) ?? null;
           if (continuationState === 'cancelled') {
             // Provider already observed an explicit stop/teardown. Session
-            // gets a separate ordered boundary; this run can settle now.
-            finish();
+            // gets a separate ordered boundary; the partial result is not a completed run.
+            failCancelledContinuation(continuationId, continuationId === undefined
+              ? undefined : owner.getTurnContinuationCancellationReason?.(continuationId));
             return;
           }
           if (continuationState === 'awaiting' || continuationState === 'active') {
@@ -3027,7 +3036,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
             // turn —— 不定格，等待续 turn 自己的 done。
             pendingContinuationUnsub?.();
             pendingContinuationUnsub = owner.onTurnContinuationChange?.(
-              (changedContinuationId, state) => {
+              (changedContinuationId, state, reason) => {
                 if (
                   state !== 'cancelled' ||
                   (continuationId !== undefined && changedContinuationId !== continuationId)
@@ -3036,7 +3045,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
                 }
                 pendingContinuationUnsub?.();
                 pendingContinuationUnsub = undefined;
-                finish();
+                failCancelledContinuation(changedContinuationId, reason);
               },
             );
             this.deps.logger.info?.(

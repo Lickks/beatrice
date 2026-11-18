@@ -1359,9 +1359,11 @@ describe('OrcaTeamService', () => {
         `updateWorkerStatus:${status}`,
         'broadcastOrcaWorkerChanged',
       ]);
-      expect(leadMessages).toEqual([
+      expect(leadMessages).toHaveLength(1);
+      expect(leadMessages[0]).toContain(
         `${status === 'error' ? '[Auto-bridged: worker 异常终止]' : '[Auto-bridged: worker 已完成，系统自动回传结果]'}\n\n完成了`,
-      ]);
+      );
+      if (status === 'error') expect(leadMessages[0]).toContain('send_to_worker to session_id worker-session-1');
     },
   );
 

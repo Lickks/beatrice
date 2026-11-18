@@ -1486,6 +1486,24 @@ export interface BackgroundTaskSnapshot {
  */
 export type TurnContinuationState = 'awaiting' | 'active' | 'cancelled';
 
+const TURN_CONTINUATION_CANCELLATION_REASONS = [
+  'all_wake_tasks_stopped',
+  'bridge_aborted',
+  'engine_interrupted',
+  'graceful_stop',
+  'new_input',
+  'session_closed',
+  'user_stop',
+  'wake_contract_unfulfilled',
+] as const;
+
+export type TurnContinuationCancellationReason = typeof TURN_CONTINUATION_CANCELLATION_REASONS[number];
+
+/** Scheduler history receives fixed codes and never includes provider output. */
+export function safeTurnContinuationCancellationReason(reason: unknown): TurnContinuationCancellationReason | undefined {
+  return TURN_CONTINUATION_CANCELLATION_REASONS.find((code) => code === reason);
+}
+
 /**
  * 一个已启动的 agent 会话句柄。
  * 上层 Session 类持有此句柄并对外暴露 UI 友好的 API。
@@ -1579,8 +1597,10 @@ export interface AgentSessionHandle {
    * wake task does not necessarily produce another provider `done`.
    */
   onTurnContinuationChange?(
-    listener: (continuationId: number, state: TurnContinuationState) => void,
+    listener: (continuationId: number, state: TurnContinuationState, reason?: TurnContinuationCancellationReason) => void,
   ): () => void;
+
+  getTurnContinuationCancellationReason?(continuationId: number): TurnContinuationCancellationReason | undefined;
 
   /** 关闭会话，清理子进程 */
   close(): Promise<void>;

@@ -63,6 +63,8 @@ export function tx(db: Database.Database, args: unknown): unknown {
       return orcaRenewWorkerCreationReservation(db, txArgs);
     case 'orca.releaseWorkerCreationReservation':
       return orcaReleaseWorkerCreationReservation(db, txArgs);
+    case 'orca.updateWorkerIdentity':
+      return orcaUpdateWorkerIdentity(db, txArgs);
     case 'orca.upsertWorker':
       return orcaUpsertWorker(db, txArgs);
     case 'orca.setWorkerFocus':
@@ -2026,6 +2028,41 @@ function orcaReconcileInactiveTeamWorkersForLead(
   return transaction() as string[];
 }
 
+// Inactive Worker rows retain their historical names, but the unique index must
+// allow a new active Worker to use the old label. The separator is not a valid label.
+function releaseInactiveOrcaWorkerLabel(db: Database.Database, teamId: string,
+  sessionId: string, label: string, now: number) {
+  db.prepare(`UPDATE orca_workers SET label = label || '~' || id, updated_at = ?
+    WHERE team_id = ? AND label = ? COLLATE NOCASE AND session_id != ?
+    AND session_id IN (SELECT id FROM sessions WHERE status != 'active')`).run(now, teamId, label, sessionId);
+}
+
+function orcaUpdateWorkerIdentity(db: Database.Database, args: unknown) {
+  const payload = asRecord(args, 'orca.updateWorkerIdentity args');
+  const workerId = expectString(payload.workerId, 'workerId');
+  const now = expectNumber(payload.now, 'now');
+  return db.transaction(() => {
+    const existing = db.prepare('SELECT team_id, session_id, role, label FROM orca_workers WHERE id = ?')
+      .get(workerId) as { team_id: string; session_id: string; role: string; label: string | null } | undefined;
+    if (!existing) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
+    const role = payload.role === undefined ? existing.role : expectString(payload.role, 'role');
+    const label = payload.label === undefined ? existing.label : nullableString(payload.label);
+    if (typeof payload.label === 'string') {
+      const duplicate = db.prepare(`SELECT 1 FROM orca_workers w INNER JOIN sessions s ON s.id = w.session_id
+        WHERE w.team_id = ? AND w.label = ? COLLATE NOCASE AND w.id != ? AND s.status = 'active' LIMIT 1`)
+        .get(existing.team_id, payload.label, workerId);
+      const reserved = db.prepare(`SELECT 1 FROM orca_worker_creation_reservations
+        WHERE team_id = ? AND label = ? COLLATE NOCASE AND expires_at > ? LIMIT 1`)
+        .get(existing.team_id, payload.label, now);
+      if (duplicate || reserved) return { ok: false, errorCode: 'DUPLICATE_LABEL', message: 'label already used in this team' };
+      releaseInactiveOrcaWorkerLabel(db, existing.team_id, existing.session_id, payload.label, now);
+    }
+    db.prepare('UPDATE orca_workers SET role = ?, label = ?, updated_at = ? WHERE id = ?')
+      .run(role, label, now, workerId);
+    return { ok: true, workerId, role, label };
+  }).immediate();
+}
+
 function orcaUpsertWorker(db: Database.Database, args: unknown): void {
   const payload = asRecord(args, 'orca.upsertWorker args');
   const id = expectString(payload.id, 'id');
@@ -2033,6 +2070,9 @@ function orcaUpsertWorker(db: Database.Database, args: unknown): void {
   const sessionId = expectString(payload.sessionId, 'sessionId');
   const now = expectNumber(payload.now, 'now');
   db.transaction(() => {
+    if (typeof payload.label === 'string') {
+      releaseInactiveOrcaWorkerLabel(db, teamId, sessionId, payload.label, now);
+    }
     if (payload.focused === true) {
       db.prepare('UPDATE orca_workers SET focused = 0, updated_at = ? WHERE team_id = ? AND focused = 1').run(now, teamId);
     }
@@ -2095,7 +2135,8 @@ function orcaReserveWorkerCreation(db: Database.Database, args: unknown): unknow
     // DELETE 即使没有命中也会先取得 writer lock，后续检查与 INSERT 因而跨连接串行。
     db.prepare('DELETE FROM orca_worker_creation_reservations WHERE expires_at <= ?').run(now);
     const duplicateWorker = db.prepare(
-      'SELECT 1 FROM orca_workers WHERE team_id = ? AND label = ? COLLATE NOCASE LIMIT 1',
+      `SELECT 1 FROM orca_workers w INNER JOIN sessions s ON s.id = w.session_id
+       WHERE w.team_id = ? AND w.label = ? COLLATE NOCASE AND s.status = 'active' LIMIT 1`,
     ).get(teamId, label);
     const duplicateReservation = db.prepare(
       'SELECT 1 FROM orca_worker_creation_reservations WHERE team_id = ? AND label = ? COLLATE NOCASE LIMIT 1',

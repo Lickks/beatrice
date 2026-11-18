@@ -494,27 +494,7 @@ export async function updateWorkerIdentity(input: {
   role?: string;
   label?: string | null;
 }): Promise<OrcaWorkerIdentityUpdateResult> {
-  const db = getDbClient().drizzle;
-  const [existing] = await db
-    .select({ id: orcaWorkers.id })
-    .from(orcaWorkers)
-    .where(eq(orcaWorkers.id, input.workerId))
-    .limit(1);
-  if (!existing) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
-  try {
-    const [updated] = await db
-      .update(orcaWorkers)
-      .set({ ...(input.role !== undefined ? { role: input.role } : {}), ...(input.label !== undefined ? { label: input.label } : {}), updatedAt: Date.now() })
-      .where(eq(orcaWorkers.id, input.workerId))
-      .returning({ role: orcaWorkers.role, label: orcaWorkers.label });
-    if (!updated) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
-    return { ok: true, workerId: input.workerId, role: updated.role, label: updated.label };
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('uniq_orca_workers_team_label')) {
-      return { ok: false, errorCode: 'DUPLICATE_LABEL', message: 'label already used in this team' };
-    }
-    throw error;
-  }
+  return getDbClient().tx('orca.updateWorkerIdentity', { ...input, now: Date.now() });
 }
 
 export async function updateWorkerStatus(

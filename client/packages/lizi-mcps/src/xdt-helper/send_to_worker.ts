@@ -17,6 +17,8 @@ export type OrcaMessageDelivery = 'queue' | 'steer';
 /** 请求 steer 但未插成、消息进入队列时的原因。 */
 export type SteerFallbackReason = 'STEER_UNSUPPORTED' | 'INPUT_BOUNDARY_BUSY' | 'STEER_UNCERTAIN';
 
+export type WorkerFailureNotice = { queuedMessageId: string; text: string };
+
 export interface SendToWorkerDeps {
   getSessionContext?: () => {
     sessionId?: string;
@@ -37,6 +39,7 @@ export interface SendToWorkerDeps {
         queuedMessageId?: string;
         /** 请求了 steer 但消息进了队列时的原因;空闲直发不带。 */
         steerFallbackReason?: SteerFallbackReason;
+        supersededFailureNotices?: WorkerFailureNotice[];
       },
       'NOT_FOUND' | 'ARCHIVED' | 'DELETED' | 'BUSY' | 'AGENT_NOT_READY' | 'INVALID_ARGS'
     >
@@ -57,6 +60,7 @@ export interface SendToWorkerDeps {
           | 'unconfirmed'
           | 'unsupported';
         queuePaused: boolean;
+        supersededFailureNotices?: WorkerFailureNotice[];
       },
       'NOT_FOUND' | 'ARCHIVED' | 'DELETED' | 'BUSY' | 'AGENT_NOT_READY' | 'INVALID_ARGS'
     >
@@ -69,6 +73,7 @@ const DESCRIPTION =
   '在它被消费前可用 get_worker_queue_status / update_queued_message / cancel_queued_message 查看、修改或撤回。' +
   '纠错或 worker 正在等的信息可用 delivery=steer 插进其当前 turn(返回 steered=true);新任务保持默认。' +
   '没插成时照常直发或排队,排队时附 steer_fallback_reason。' +
+  '重新派活后返回已撤下的旧异常回报 superseded_failure_notices，原任务里的历史保留。' +
   '失败码: LEAD_NOT_SUPPORTED / NOT_FOUND / ARCHIVED / DELETED / BUSY / AGENT_NOT_READY。';
 
 export function registerSendToWorkerTool(
@@ -125,6 +130,7 @@ export function registerSendToWorkerTool(
         target_last_user_send_at: result.targetLastUserSendAt,
         ...(result.queuedMessageId ? { queued_message_id: result.queuedMessageId } : {}),
         ...(result.steerFallbackReason ? { steer_fallback_reason: result.steerFallbackReason } : {}),
+        ...(result.supersededFailureNotices ? { superseded_failure_notices: result.supersededFailureNotices } : {}),
       });
     },
   });
@@ -161,6 +167,7 @@ export function registerSendToWorkerTool(
         queued_message_id: result.queuedMessageId,
         stop_outcome: result.stopOutcome,
         queue_paused: result.queuePaused,
+        ...(result.supersededFailureNotices ? { superseded_failure_notices: result.supersededFailureNotices } : {}),
       });
     },
   });

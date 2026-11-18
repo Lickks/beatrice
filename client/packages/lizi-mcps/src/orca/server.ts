@@ -124,6 +124,7 @@ export interface OrcaMcpDeps {
         queuedMessageId?: string;
         /** 请求 steer 但消息进了队列时的原因。 */
         steerFallbackReason?: SteerFallbackReason;
+        supersededFailureNotices?: import('../xdt-helper/send_to_worker.js').WorkerFailureNotice[];
       },
       'NOT_FOUND' | 'ARCHIVED' | 'DELETED' | 'BUSY' | 'AGENT_NOT_READY' | 'INVALID_ARGS'
     >
