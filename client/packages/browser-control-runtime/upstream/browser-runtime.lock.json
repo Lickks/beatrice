@@ -43,6 +43,10 @@
       "desc": "pass chipName into decorateOpenClawProfile instead of the disk key"
     },
     {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "contain the managed browser startup and observe early process failure"
+    },
+    {
       "file": "extension/src/browser/config.ts",
       "desc": "preserve narrow fake-IP SSRF allowances from the host config without enabling general private-network access"
     },
@@ -61,6 +65,10 @@
     {
       "file": "extension/src/browser/pw-session.ts",
       "desc": "export a non-blocking quarantine so the popup-overflow path can mark a target unusable without awaiting close() (a hung page must not keep the interaction pending)"
+    },
+    {
+      "file": "extension/src/browser/pw-session.ts",
+      "desc": "bound individual CDP page identity probes"
     },
     {
       "file": "extension/src/browser/pw-tools-core.interactions.ts",
@@ -116,7 +124,7 @@
     }
   ],
   "fileCount": 335,
-  "contentHash": "1e5b9ed7f2156b726934dd3f3fd1f2c306129d12dc25bdd1471b2e233e390d24",
+  "contentHash": "036a87909e782f0d08ea6c64d7568994d371ee2b2b96bd85733a1f44a4e47c14",
   "fsSafe": {
     "package": "@openclaw/fs-safe",
     "version": "0.4.0"
