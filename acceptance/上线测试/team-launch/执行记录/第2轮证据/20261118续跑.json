@@ -169,5 +169,18 @@
       "valid_link_preserved": false,
       "test_spaces_removed": true
     }
+  },
+  "BEAT-24_lab": {
+    "sha": "3b9712c5793a415ce03d2cf13c45226129826f79",
+    "engines": [
+      "claude",
+      "codex"
+    ],
+    "direct_creation": "目录外模型返回 400 team_employee_model_invalid，员工列表无新增，目录内模型可创建并读回",
+    "W-1090": "两引擎通过",
+    "total_passed": 4,
+    "pytest_seconds": 48.51,
+    "temporary_pytest_file_removed": true,
+    "lab_unlocked": true
   }
 }
