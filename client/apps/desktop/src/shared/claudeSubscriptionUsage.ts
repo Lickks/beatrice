@@ -465,7 +465,7 @@ export function isClaudeSubscriptionRejected(
   const exhausted = (window: ClaudeUsageWindow | null | undefined): boolean =>
     typeof window?.utilization === 'number' && Number.isFinite(window.utilization) && window.utilization >= 100;
   const scoped = matchScopedWindowForModel(snapshot.scoped, modelId);
-  if ([snapshot.myQuota, snapshot.fiveHour, snapshot.sevenDay, scoped].some(exhausted)) return true;
+  if ([snapshot.fiveHour, snapshot.sevenDay, scoped].some(exhausted)) return true;
   return !snapshot.scoped?.some(exhausted);
 }
 

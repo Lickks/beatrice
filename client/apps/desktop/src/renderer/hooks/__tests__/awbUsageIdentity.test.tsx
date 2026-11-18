@@ -89,7 +89,7 @@ describe('额度随节点身份刷新', () => {
 
   it('个人额度换节点立即重查，旧节点晚到的数据不能复活', async () => {
     const { useAwbPersonalQuota } = await import('../useAwbPersonalQuota');
-    const hook = renderHook(() => useAwbPersonalQuota(true, null));
+    const hook = renderHook(() => useAwbPersonalQuota(true));
     await waitFor(() => expect(hook.result.current?.used).toBe(40));
     const old = deferred<unknown>();
     rpc.mockReturnValueOnce(old.promise);

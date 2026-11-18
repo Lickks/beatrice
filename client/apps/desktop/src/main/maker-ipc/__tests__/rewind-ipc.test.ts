@@ -33,6 +33,7 @@ vi.mock('../../messagePersistBroadcaster.js', () => ({
 
 vi.mock('../register.js', () => ({
   withSessionInputStoppedForRewind: mocks.withSessionInputStoppedForRewind,
+  withRewindHistoryRuntime: (_sessionId: string, action: () => Promise<unknown>) => action(),
 }));
 
 vi.mock('../../goal-host/index.js', () => ({

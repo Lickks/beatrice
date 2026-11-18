@@ -280,7 +280,7 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).toContain(compact('if (sessionSegment) chipSegments.push(sessionSegment);'));
     // 告警判定是纯数据判定, 统一收在 shared/claudeSubscriptionUsage.ts (有直接单测:
     // main/usage/__tests__/claudeSubscriptionUsage.test.ts), 组件只消费, 不再本地重写。
-    expect(compact(source)).toContain(compact('isClaudeSubscriptionAlerting,'));
+    expect(compact(source)).toContain(compact('isClaudeSubscriptionRejected,'));
     expect(compact(source)).not.toContain(compact('function isClaudeSubscriptionAlerting('));
     expect(compact(source)).not.toContain(compact('function hasAlertingClaudeSessionWindow('));
     // 告警只染达到条件的那一段:窗口自身 alerting 优先，chip 上一个都没达标时才整条兜底

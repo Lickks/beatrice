@@ -150,10 +150,12 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   }),
 }));
 vi.mock('@/hooks/useAwbPersonalQuota', async (importOriginal) => {
-  const { useAwbPersonalQuota } = await importOriginal<typeof import('@/hooks/useAwbPersonalQuota')>();
+  const actual = await importOriginal<typeof import('@/hooks/useAwbPersonalQuota')>();
   return {
+    ...actual,
+    useAwbPersonalQuotaStatus: (enabled: boolean) => actual.useAwbPersonalQuotaStatus(enabled && mocks.useRealPersonalQuota),
     useAwbPersonalQuota: (enabled: boolean) => {
-      const quota = useAwbPersonalQuota(enabled && mocks.useRealPersonalQuota);
+      const quota = actual.useAwbPersonalQuota(enabled && mocks.useRealPersonalQuota);
       return mocks.useRealPersonalQuota ? quota : enabled ? mocks.personalQuota : null;
     },
   };
@@ -470,7 +472,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(trigger.textContent).toContain('本任务价值 $7.82');
   });
 
-  it('受限但 chip 上没有达到条件的数字时整条变红兜底', () => {
+  it('受限时以独立提示显示，不染红其他额度', () => {
     mocks.claudeSnapshot = {
       source: 'unified-headers',
       rateLimitStatus: 'rejected',
@@ -481,8 +483,8 @@ describe('TodaySpendChip Claude subscription popover', () => {
     renderClaudeSubscriptionChip();
 
     const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
-    expect(trigger.className).toContain('error-fg');
-    expect(trigger.querySelector('[class*="error-fg"]')).toBeNull();
+    expect(trigger.className).not.toContain('error-fg');
+    expect(trigger.querySelector('[class*="error-fg"]')?.textContent).toBe('暂时受限');
   });
 
   it('完整渲染 Codex app-server 的两个权威窗口', () => {
