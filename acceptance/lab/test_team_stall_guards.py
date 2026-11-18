@@ -13,8 +13,6 @@ from test_team_squads import UNFINISHED, runs, stop_all
 
 ENGINES = ["claude", "codex"]
 RUN_TIMEOUT = 900
-#: 模型写成网关上不存在的名字：运行很快失败，不用等真模型，只看平台有没有起这次运行
-BAD_MODEL = "acc-no-such-model"
 
 
 def activities(me: Node, issue_id: str, action: str) -> list[dict[str, Any]]:
@@ -79,9 +77,10 @@ def test_worker_finishing_without_mention_wakes_coordinator(cp: Cp, me: Node, en
 def test_child_in_review_wakes_parent_assignee(cp: Cp, me: Node, engine: str) -> None:
     my_id = me.login["user"]["id"]
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space", engine=engine, model=BAD_MODEL)
+        emp = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)
         parent = must(team("POST", f"/spaces/{sid}/issues", me, {
-            "title": acc_name("parent"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建父任务")
+            "title": acc_name("parent"), "assignee_type": "employee", "assignee_id": emp["id"],
+            "description": fake({"text": "done"})}), "建父任务")
         pid = parent["id"]
         child = must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("child"), "parent_id": pid, "assignee_type": "member", "assignee_id": my_id}), "建子任务")

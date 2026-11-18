@@ -309,6 +309,7 @@ def test_install_items_are_validated(env: Env) -> None:
     assert code(s1={"action": "skip", "name": "x"}) == (400, "template_invalid")
     assert code(p1={"action": "create", "name": "P", "model": "m1"}) == (400, "template_invalid")
     assert code(e1={**items["e1"], "env": {"OTHER": "v"}}) == (400, "template_invalid")
+    assert code(e2={**items["e2"], "model": "gpt-x"}) == (400, "team_employee_model_invalid")
     r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
                  json={"space_id": env.dst, "items": {**items, "e1": {"action": "skip"}}})
     assert (r.status_code, r.json()["code"], r.json()["data"]) == (
@@ -316,6 +317,7 @@ def test_install_items_are_validated(env: Env) -> None:
     assert code(**{k: {"action": "skip"} for k in items}) == (400, "template_nothing_to_install")
     with env.h.ctx.session() as s:
         assert s.scalars(select(tm.TeamTemplateInstall)).all() == []
+        assert not s.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == env.dst)).all()
 
 
 def test_selective_install_maps_onto_existing_and_skips(env: Env) -> None:

@@ -58,7 +58,7 @@ class TeamHarness:
         )
         self.node_calls: list[tuple[str, str, dict[str, Any]]] = []
         #: 测试可替换：(node_id, method, params) -> result
-        self.node_handler = node_handler or (lambda node_id, method, params: {"ok": True})
+        self.node_handler = node_handler or self.default_node_handler
         self.pushed: list[tuple[str, dict[str, Any]]] = []
         self.ctx = TeamContext(
             store=self.store,
@@ -81,6 +81,13 @@ class TeamHarness:
         mount_team(self.app, self.ctx, start_jobs=False)
         self.client = TestClient(self.app)
         self.default_node = self.add_node("node-default")
+
+    @staticmethod
+    def default_node_handler(node_id: str, method: str, params: dict[str, Any]) -> Any:
+        if method == "team_models":
+            extra = "gpt-x" if params["engine"] == "codex" else "claude-x"
+            return {"models": [{"id": model} for model in ("m", "m1", "m2", "model", extra)]}
+        return {"ok": True}
 
     def _node_call(self, node_id: str, method: str, params: dict[str, Any], timeout: float = 30) -> Any:
         self.node_calls.append((node_id, method, params))

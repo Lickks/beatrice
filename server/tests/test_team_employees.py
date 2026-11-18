@@ -118,6 +118,21 @@ def test_create_validation() -> None:
     assert sum(1 for u in h.store.list_users() if u["kind"] == "ai") == 1
 
 
+def test_create_model_must_be_listed_for_the_owners_engine() -> None:
+    h = TeamHarness(node_handler=_catalogs)
+    node_b = h.add_node("node-b")
+    alice = h.add_user("alice", node=node_b)
+    sid = _space(h, alice)
+
+    rejected = _create(h, alice, sid, engine="codex", model="m1")
+
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_model_invalid")
+    assert h.node_calls == [(node_b["id"], "team_models", {"user_id": alice["id"], "engine": "codex"})]
+    assert not h.pushed
+    assert all(user["kind"] != "ai" for user in h.store.list_users())
+    assert _emp(h, alice, sid, engine="codex", model="gpt-x")["model"] == "gpt-x"
+
+
 def test_view_manage_invoke_matrix() -> None:
     h = TeamHarness()
     owner, admin, member, listed = (h.add_user(n) for n in ("owner", "admin", "member", "listed"))
@@ -279,7 +294,9 @@ def test_delete_stops_at_archived_when_node_cleanup_fails() -> None:
     def node(node_id: str, method: str, params: dict) -> Any:
         if method == "user_delete":
             raise RuntimeError("node offline")
-        return {"ok": True, "bytes": 2048}
+        if method == "user_data_size":
+            return {"bytes": 2048}
+        return TeamHarness.default_node_handler(node_id, method, params)
 
     h = TeamHarness(node_handler=node)
     alice = h.add_user("alice")
@@ -299,10 +316,11 @@ def test_disk_usage_is_null_when_node_unreachable() -> None:
     def node(node_id: str, method: str, params: dict) -> Any:
         raise RuntimeError("node offline")
 
-    h = TeamHarness(node_handler=node)
+    h = TeamHarness()
     alice = h.add_user("alice")
     sid = _space(h, alice)
     emp = _emp(h, alice, sid)
+    h.node_handler = node
     assert h.client.get(f"/team/v1/employees/{emp['id']}/disk-usage",
                         headers=alice["headers"]).json()["result"] == {"bytes": None}
 
@@ -429,10 +447,10 @@ def test_space_deleted_archives_employees_and_purges_ai_users(monkeypatch) -> No
 
 def test_space_deleted_purge_keeps_ai_user_when_node_fails() -> None:
     """节点清不掉就留着 AI 账号（管理端「遗留员工」里手动删），不先删控制面这行。"""
-    def fail(_node_id, method, _params):
+    def fail(node_id, method, params):
         if method == "user_delete":
             raise RuntimeError("node down")
-        return {"ok": True}
+        return TeamHarness.default_node_handler(node_id, method, params)
     h = TeamHarness(node_handler=fail)
     alice = h.add_user("alice")
     sid = _space(h, alice)

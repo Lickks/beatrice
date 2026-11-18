@@ -459,6 +459,12 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
         ids[key] = obj_id
         created[kind].append({"key": key, "id": obj_id, "name": choices[key]["name"], **extra})
 
+    employee_choices = todo("employees")
+    catalogs = {engine: employees._model_catalog(ctx, user_id, engine)
+                for engine in dict.fromkeys(choice["engine"] for _, choice in employee_choices)}
+    for _, choice in employee_choices:
+        employees._require_model_listed(catalogs[choice["engine"]], choice["model"])
+
     for s, c in todo("skills"):
         # 第 29 项的版本在 create_skill 里写（REST 新建同一入口）
         row = skills.create_skill(session, space_id=space_id, creator_id=user_id, name=c["name"],
@@ -466,7 +472,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
                                   files={f["path"]: f["content"] for f in s.get("files") or []})
         done("skills", s["key"], row.id)
 
-    for e, c in todo("employees"):
+    for e, c in employee_choices:
         fields = {
             "name": c["name"], "avatar": e["avatar"], "description": e["description"],
             "instructions": e["instructions"], "starters_json": list(e.get("starters") or []), "engine": c["engine"],

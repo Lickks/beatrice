@@ -171,9 +171,10 @@ def test_avatar_from_image_bytes() -> None:
 def test_ssh_host_tools_manage_the_employees_own_hosts() -> None:
     """员工的 SSH 主机经工具增删改测：落到员工自己身上的 team_ssh_host_*，参数改名对齐节点，权限同 employee_update。"""
     e = Env()
-    e.h.node_handler = lambda _n, method, _p: {"hosts": [{"id": "web"}]} if method.endswith("_list") else {"ok": True}
     token, _ = e.token()
     target = e.employee(e.space, "Ops")
+    e.h.node_calls.clear()
+    e.h.node_handler = lambda _n, method, _p: {"hosts": [{"id": "web"}]} if method.endswith("_list") else {"ok": True}
     conn = {"host": "10.0.9.227", "port": 13002, "user": "dev", "auth": "password"}
     e.ok(token, "employee_ssh_host_add", {"employee_id": target, "host_id": "web", **conn, "secret": "pw"})
     e.ok(token, "employee_ssh_host_test", {"employee_id": target, "host_id": "web"})
@@ -188,9 +189,10 @@ def test_ssh_host_tools_manage_the_employees_own_hosts() -> None:
     assert calls[4][1] == {"id": "web2", "user_id": target}
 
     # 所有者 bob 不能管 alice 的员工：节点一次都不调
-    e.h.node_calls.clear()
     _add_member(e, e.bob)
+    e.h.node_handler = e.h.default_node_handler
     bobs_token, _ = e.token(employee=_api_employee(e, e.bob, "Bobs"))
+    e.h.node_calls.clear()
     r = e.call(bobs_token, "employee_ssh_host_list", {"employee_id": target})
     assert r.status_code == 403 and r.json()["code"] == "team_employee_manage_forbidden", r.text
     assert e.h.node_calls == []
@@ -247,7 +249,8 @@ def test_engine_and_allow_manage_through_update() -> None:
     e = SoloEnv()
     prev = e.h.node_handler  # codex 的模型目录：换引擎时新模型要在里面
     e.h.node_handler = lambda node_id, method, params: (
-        {"models": [{"id": "gpt-x"}], "default_model": "gpt-x"} if method == "team_models" else prev(node_id, method, params))
+        {"models": [{"id": "gpt-x"}], "default_model": "gpt-x"}
+        if method == "team_models" and params["engine"] == "codex" else prev(node_id, method, params))
     solo, sp = e.solo_token(), {"space": e.space, "employee_id": e.emp}
     r = e.call(solo, "employee_update", {**sp, "engine": "codex"})
     assert r.status_code == 400 and r.json()["code"] == "team_employee_invalid"  # 换引擎要带模型

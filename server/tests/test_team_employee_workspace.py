@@ -127,12 +127,12 @@ def _harness() -> TeamHarness:
     ]
     HOSTS[:] = [{"id": "lab-02", "host": "10.0.0.2", "user": "deploy", "auth": "key", "projects": []}]
 
-    def node(_node_id: str, method: str, params: dict) -> Any:
+    def node(node_id: str, method: str, params: dict) -> Any:
         if method == "user_workspace_list":
             return {"workspaces": LISTED}
         if method == "team_ssh_host_list":
             return {"hosts": HOSTS}
-        return {"ok": True}
+        return TeamHarness.default_node_handler(node_id, method, params)
 
     return TeamHarness(node_handler=node)
 

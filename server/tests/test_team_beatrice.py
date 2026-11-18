@@ -14,7 +14,14 @@ MODELS = {"models": [{"id": "m-other"}, {"id": "m-default", "default_effort": "h
 
 
 def _harness() -> TeamHarness:
-    return TeamHarness(node_handler=lambda _node, method, _params: MODELS if method == "team_models" else {"ok": True})
+    def node(node_id: str, method: str, params: dict[str, Any]) -> Any:
+        if method == "team_models":
+            if params["engine"] == "codex":
+                return MODELS
+            return {**MODELS, "models": [*MODELS["models"], {"id": "m1"}]}
+        return TeamHarness.default_node_handler(node_id, method, params)
+
+    return TeamHarness(node_handler=node)
 
 
 def _space(h: TeamHarness, owner: dict, *members: dict) -> str:
@@ -62,6 +69,8 @@ def test_enable_takes_the_chosen_model_and_effort_together() -> None:
 
     assert _enable(h, alice, sid, model="m-other").json()["code"] == "team_employee_invalid", "给了模型没给强度"
     assert _enable(h, alice, sid, effort="low").json()["code"] == "team_employee_invalid", "给了强度没给模型"
+    wrong_engine = _enable(h, alice, sid, model="m1", effort="low")
+    assert (wrong_engine.status_code, wrong_engine.json()["code"]) == (400, "team_employee_model_invalid")
     r = _enable(h, alice, sid, model="m-other", effort="low")
     assert r.status_code == 200, r.text
     emp = r.json()["result"]

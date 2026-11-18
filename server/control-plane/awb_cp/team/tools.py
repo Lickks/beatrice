@@ -2054,7 +2054,7 @@ _CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exis
            "instructions": _p("string", "Instructions included in every run"),
            "conversation_starters": _p("array", "Up to 3 chat starters", items={"type": "object"}),
            "engine": _p("string", "claude or codex", enum=["claude", "codex"]),
-           "model": _p("string", "Model id from the engine's model catalog"),
+           "model": _p("string", "Model id in your owner's catalog for the selected engine"),
            "thinking_level": _p("string", "Reasoning effort"),
            "max_concurrent_tasks": _p("integer", "Max concurrent runs for this employee; the node may still queue runs while its memory is busy", minimum=1),
            "skill_ids": _p("array", "Space skill ids to bind", items={"type": "string"}),
