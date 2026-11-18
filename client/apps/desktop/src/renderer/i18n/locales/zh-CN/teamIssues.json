@@ -290,6 +290,7 @@
     "jumpLatestUnread": "跳到最新 · {{count}} 条新评论"
   },
   "activity": {
+    "createdFor": "{{who}} 应 {{requester}} 的请求创建了任务",
     "system": "系统",
     "someone": "某人",
     "empty": "空",

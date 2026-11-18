@@ -360,6 +360,14 @@ it('routes personal history through the control plane rather than the current no
   expect(H.nodeRpc).not.toHaveBeenCalled();
 });
 
+it('reads the signed-in account’s personal quota from its current node', async () => {
+  H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };
+  const status = { limit: 1000, used: 278, resetsAt: 1_800_000_100, exceeded: false };
+  H.nodeRpc.mockResolvedValueOnce(status);
+  await expect(getHandler('awb:rpc')({}, 'quota_status', {})).resolves.toEqual({ result: status });
+  expect(H.nodeRpc).toHaveBeenCalledWith('quota_status', {});
+});
+
 
 it('routes node leader requests to the control plane instead of the node RPC', async () => {
   H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };

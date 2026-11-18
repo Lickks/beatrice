@@ -176,6 +176,14 @@ describe('Timeline', () => {
     expect(document.querySelector('[data-comment-id="gone"][data-deleted]')?.textContent).toBe('comment.deleted');
   });
 
+  it('shows who asked a digital employee to create the issue', () => {
+    render(<Timeline issue={{ ...ISSUE, requester_id: 'u1' }} entries={[{
+      type: 'activity', id: 'created', issue_id: ISSUE.id, actor_type: 'employee', actor_id: 'e1',
+      action: 'created', details: {}, created_at: '2026-10-24T09:00:00Z',
+    }]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(activitySentence('activity.createdFor|Eve|Alice')).toBeTruthy();
+  });
+
   it('shows steer delivery status on the comment', () => {
     render(
       <Timeline

@@ -3,10 +3,8 @@ import type { TFunction } from 'i18next';
 import type { CodexRateLimitResetSummary } from '@cindy/maker-shared/session-controls';
 import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
 import type { XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
-import type {
-  ClaudeMyQuotaWindow,
-  ClaudeSubscriptionUsageSnapshot,
-} from '../../../shared/claudeSubscriptionUsage';
+import type { AwbPersonalQuotaWindow } from '@/hooks/useAwbPersonalQuota';
+import type { ClaudeSubscriptionUsageSnapshot } from '../../../shared/claudeSubscriptionUsage';
 import { formatCompactTokens } from '@/lib/usageFormat';
 
 export interface UsageCardWindow {
@@ -93,7 +91,7 @@ export function formatQuotaResetAt(
 
 /** AWB 个人额度(两个引擎共用的每人 5 小时 token 份额)的卡片窗口。 */
 export function myQuotaWindow(
-  myQuota: ClaudeMyQuotaWindow | null | undefined,
+  myQuota: AwbPersonalQuotaWindow | null | undefined,
   t: TFunction,
 ): UsageCardWindow | null {
   if (!myQuota || !Number.isFinite(myQuota.utilization)) return null;
@@ -108,14 +106,21 @@ export function myQuotaWindow(
   };
 }
 
+/** 只有实际用尽或全满时才显示 0% 或 100%。 */
+export function roundRemainingQuotaPercent(percent: number): number {
+  if (!Number.isFinite(percent) || percent <= 0) return 0;
+  if (percent >= 100) return 100;
+  return Math.min(99, Math.max(1, Math.round(percent)));
+}
+
 /**
- * Claude 订阅(本机或 AWB 节点代查)投影成卡片数据。个人额度(myQuota,仅 AWB 节点共享
- * 订阅下发)排在最前 —— 用户先关心「我还能发多少」，再关心节点整体订阅余量。
+ * Claude 订阅(本机或 AWB 节点代查)投影成卡片数据。AWB 个人额度排在最前。
  */
 export function buildClaudeUsageCard(
   snapshot: ClaudeSubscriptionUsageSnapshot | null,
   t: TFunction,
   note?: string | null,
+  myQuota?: AwbPersonalQuotaWindow | null,
 ): UsageCardAccount {
   if (!snapshot) return { title: 'Claude', windows: [], emptyText: t('quotaCard.waiting'), note };
   const windows: UsageCardWindow[] = [];
@@ -129,7 +134,7 @@ export function buildClaudeUsageCard(
     if (window && Number.isFinite(window.utilization))
       windows.push({ key, title, window, paceWindowMinutes, announcements });
   };
-  const mine = myQuotaWindow(snapshot.myQuota, t);
+  const mine = myQuotaWindow(myQuota, t);
   if (mine) windows.push(mine);
   add('five-hour', t('quotaCard.fiveHourLabel'), snapshot.fiveHour);
   add('seven-day', t('quotaCard.weeklyLabel'), snapshot.sevenDay, 10_080);
@@ -178,7 +183,7 @@ export function buildCodexUsageCard(
   nowMs: number,
   locale?: string,
   /** AWB 个人额度;和 Claude 卡片一样排在最前。 */
-  myQuota?: ClaudeMyQuotaWindow | null,
+  myQuota?: AwbPersonalQuotaWindow | null,
 ): UsageCardAccount {
   const windows: UsageCardWindow[] = [];
   const mine = myQuotaWindow(myQuota, t);

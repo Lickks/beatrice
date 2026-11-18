@@ -127,7 +127,7 @@ export function mergeRepeatedRunErrors(entries: TimelineEntry[]): { entries: Tim
   return { entries: entries.filter((e) => !isRunError(e) || latest.get(e.content.trim()) === e), repeats };
 }
 
-export function useActivitySentence(): (entry: ActivityEntry) => string {
+export function useActivitySentence(requesterId?: string | null): (entry: ActivityEntry) => string {
   const { t } = useTranslation('teamIssues');
   const { t: tw } = useTranslation('teamWakeups');
   const { t: ts } = useTranslation('teamSpaces');
@@ -164,8 +164,10 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         : t('activity.reverted', { who, field });
     }
     switch (e.action) {
-      case 'created':
-        return t('activity.created', { who });
+      case 'created': {
+        const requester = requesterId ? catalog.actorName('member', requesterId) : '';
+        return requester ? t('activity.createdFor', { who, requester }) : t('activity.created', { who });
+      }
       case 'status_changed':
         return t('activity.status', { who, from: status(d.from), to: status(d.to) }) + via(status);
       case 'workflow_handoff':
@@ -402,10 +404,10 @@ function BoldActor({ text, name }: { text: string; name: string }) {
   );
 }
 
-function ActivityLine({ row }: { row: ActivityRow }) {
+function ActivityLine({ row, requesterId }: { row: ActivityRow; requesterId?: string | null }) {
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const sentence = useActivitySentence();
+  const sentence = useActivitySentence(requesterId);
   const timeLabel = useTimeLabel();
   const { entry, count } = row;
   const name = entry.actor_type === 'system' ? t('activity.system') : catalog.actorName(entry.actor_type, entry.actor_id);
@@ -447,20 +449,22 @@ const ActivityBlock = memo(function ActivityBlock({
   expanded,
   onToggle: toggle,
   trailing,
+  requesterId,
 }: {
   id: string;
   rows: ActivityRow[];
   expanded: boolean;
   onToggle: (id: string) => void;
   trailing: boolean;
+  requesterId?: string | null;
 }) {
   const onToggle = () => toggle(id);
   const { t } = useTranslation('teamIssues');
-  const sentence = useActivitySentence();
+  const sentence = useActivitySentence(requesterId);
   const [showOlder, setShowOlder] = useState(false);
   const found = useFindHit(() => rows.map((r) => sentence(r.entry)));
   const toggleClass = 'flex items-center gap-1.5 py-1 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
-  if (rows.length === 1) return <ActivityLine row={rows[0]} />;
+  if (rows.length === 1) return <ActivityLine row={rows[0]} requesterId={requesterId} />;
   if (!expanded && !found) {
     return (
       <button type="button" aria-expanded={false} className={toggleClass} onClick={onToggle} data-activity-block>
@@ -484,7 +488,7 @@ const ActivityBlock = memo(function ActivityBlock({
         </button>
       )}
       {rows.slice(hidden).map((r) => (
-        <ActivityLine key={r.entry.id} row={r} />
+        <ActivityLine key={r.entry.id} row={r} requesterId={requesterId} />
       ))}
     </div>
   );
@@ -1259,6 +1263,7 @@ export const Timeline = memo(function Timeline({
           <ActivityBlock
             id={b.id}
             rows={b.rows}
+            requesterId={issue.requester_id}
             expanded={toggled[b.id] ?? b.id === lastActivities}
             trailing={b.id === lastActivities}
             onToggle={toggleActivity}

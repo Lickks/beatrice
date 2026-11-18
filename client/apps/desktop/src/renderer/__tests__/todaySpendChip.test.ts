@@ -139,12 +139,12 @@ describe('TodaySpendChip dashboard routing', () => {
     // AWB 托管的 codex 例外:订阅还是网关是 Server 侧事实(catalog auth_mode),
     // 不能跟上游原生 SSH remote 一样"有 remoteHostId 就当订阅"。
     expect(source).toMatch(
-      /const isRemoteCodexSession =\s*vendorKey === 'codex' &&\s*Boolean\(remoteHostId\) &&\s*\(!isAwbCodexSession \|\| awbCodexUsesSubscription\);/,
+      /const isRemoteCodexSession =\s*vendorKey === 'codex' &&\s*\(Boolean\(remoteHostId\) \|\| isAwbCodexSession\) &&\s*\(!isAwbCodexSession \|\| awbCodexUsesSubscription\);/,
     );
     // SSH(remoteHostId)与 device-link(deviceLinkDeviceId)远程会话都抑制本机账户快照读取
     expect(compact(source)).toContain(compact('deviceLinkDeviceId?: string | null'));
     expect(compact(source)).toContain(
-      compact('const isAnyRemoteSession = Boolean(remoteHostId) || Boolean(deviceLinkDeviceId);'),
+      compact('const isAnyRemoteSession = Boolean(remoteHostId || deviceLinkDeviceId) || isAwbClaudeSession || isAwbCodexSession;'),
     );
     expect(compact(source)).toContain(
       compact(
@@ -301,7 +301,7 @@ describe('TodaySpendChip dashboard routing', () => {
     // 远端 Claude 会话不显示本机订阅余量; Server 托管会话(awb:// 与 ssh:// 项目)
     // 改读节点共享窗口。
     expect(compact(source)).toContain(
-      compact("const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);"),
+      compact("const isRemoteClaudeSession = vendorKey === 'cc' && (Boolean(remoteHostId) || isAwbClaudeSession);"),
     );
     expect(source).toMatch(
       /const isAwbClaudeSession =\s*vendorKey === 'cc' && isAwbBackedSession\(workingDir, remoteHostId, deviceLinkDeviceId\);/,
@@ -359,8 +359,12 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).not.toContain(compact('window.setInterval('));
     // 重置滚动动画: chip 最多两个窗口段, 固定两个 slot 无条件调 hook (Rules of Hooks);
     // 剩余百分比经 useQuotaResetRollup 后再格式化 (重置时 0% → 100% 快速跳动)
-    expect(compact(source)).toContain(compact('const rollupA = useQuotaResetRollup(windowSlotA);'));
-    expect(compact(source)).toContain(compact('const rollupB = useQuotaResetRollup(windowSlotB);'));
+    expect(compact(source)).toContain(
+      compact('const rollupA = useQuotaResetRollup(windowSlotA === personalWindow ? null : windowSlotA);'),
+    );
+    expect(compact(source)).toContain(
+      compact('const rollupB = useQuotaResetRollup(windowSlotB === personalWindow ? null : windowSlotB);'),
+    );
     // 揭晓仪式: 重置滚动启动的上升沿放一次撒花 (QuotaResetConfetti, DESIGN §14.4
     // 第三类 sanctioned motion); 锚点 = 正在揭晓的窗口段元素(粒子沿整段文字宽度散布),
     // 兜底 chip 容器
@@ -519,11 +523,12 @@ describe('shared usage-card provider projections', () => {
   it('shows the personal AWB quota window first, ahead of the node-wide subscription windows', () => {
     const card = buildClaudeUsageCard(
       {
-        myQuota: { utilization: 40, used: 4000, limit: 10000 },
         fiveHour: { utilization: 10 },
         subscriptionType: 'max',
       },
       t,
+      null,
+      { utilization: 40, used: 4000, limit: 10000, resetsAt: null },
     );
     expect(card.windows[0].key).toBe('my-quota');
     expect(card.windows[0].title).toBe('quotaCard.myQuotaLabel:{"remaining":"6.0k","limit":"10.0k"}');

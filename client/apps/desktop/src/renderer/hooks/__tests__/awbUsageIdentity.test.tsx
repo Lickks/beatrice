@@ -24,7 +24,7 @@ describe('额度随节点身份刷新', () => {
     pushes = [];
     onEvent = vi.fn(() => () => {});
     getAccount = vi.fn(async () => usage(40));
-    rpc = vi.fn(async () => ({ myQuota: { used: 40, limit: 100, utilization: 40 } }));
+    rpc = vi.fn(async () => ({ result: { used: 40, limit: 100, resetsAt: null } }));
     (window as any).electronAPI = {
       awb: { get: async () => identity, onChanged: (cb: typeof changed) => { changed = cb; return () => {}; }, rpc },
       maker: { onEvent, usage: { getAccount, onCodexAccountChanged: (cb: (snapshot: unknown) => void) => { pushes.push(cb); return () => {}; } } },
@@ -88,19 +88,19 @@ describe('额度随节点身份刷新', () => {
   });
 
   it('个人额度换节点立即重查，旧节点晚到的数据不能复活', async () => {
-    const { useAwbCodexMyQuota } = await import('../useAwbCodexMyQuota');
-    const hook = renderHook(() => useAwbCodexMyQuota(true, null));
+    const { useAwbPersonalQuota } = await import('../useAwbPersonalQuota');
+    const hook = renderHook(() => useAwbPersonalQuota(true, null));
     await waitFor(() => expect(hook.result.current?.used).toBe(40));
     const old = deferred<unknown>();
     rpc.mockReturnValueOnce(old.promise);
     identity = { ...identity, nodeId: 'node-b' };
     act(() => changed(identity));
     expect(hook.result.current).toBeNull();
-    rpc.mockResolvedValue({ myQuota: { used: 55, limit: 100, utilization: 55 } });
+    rpc.mockResolvedValue({ result: { used: 55, limit: 100, resetsAt: null } });
     identity = { ...identity, nodeId: 'node-c' };
     act(() => changed(identity));
     await waitFor(() => expect(hook.result.current?.used).toBe(55));
-    await act(async () => { old.resolve({ myQuota: { used: 10, limit: 100, utilization: 10 } }); });
+    await act(async () => { old.resolve({ result: { used: 10, limit: 100, resetsAt: null } }); });
     expect(hook.result.current?.used).toBe(55);
     hook.unmount();
   });

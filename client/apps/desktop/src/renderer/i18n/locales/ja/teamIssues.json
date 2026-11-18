@@ -290,6 +290,7 @@
     "jumpLatestUnread": "最新に移動 · 新着 {{count}} 件"
   },
   "activity": {
+    "createdFor": "{{who}} が {{requester}} の依頼でタスクを作成しました",
     "system": "システム",
     "someone": "誰か",
     "empty": "空",

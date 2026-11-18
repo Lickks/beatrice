@@ -11,7 +11,12 @@ import { useTranslation } from 'react-i18next';
 import { computeQuotaPace, type QuotaPace } from '@/lib/quotaPace';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { formatQuotaResetAt, type UsageCardAccount, type UsageCardWindow } from './usageCardModel';
+import {
+  formatQuotaResetAt,
+  roundRemainingQuotaPercent,
+  type UsageCardAccount,
+  type UsageCardWindow,
+} from './usageCardModel';
 import { QuotaBar, quotaSeverity, type QuotaSeverity } from './QuotaBar';
 
 export interface QuotaHoverCardTurnUsage {
@@ -136,7 +141,9 @@ function WindowBlock({
 }) {
   const titleId = React.useId();
   const usedPercent = clampPercent(window.utilization);
-  const percentText = t('quotaCard.remainingPercent', { percent: Math.round(100 - usedPercent) });
+  const percentText = t('quotaCard.remainingPercent', {
+    percent: roundRemainingQuotaPercent(100 - usedPercent),
+  });
   const severity = effectiveQuotaSeverity(window);
   const severityAnnouncement =
     severity === 'crit'

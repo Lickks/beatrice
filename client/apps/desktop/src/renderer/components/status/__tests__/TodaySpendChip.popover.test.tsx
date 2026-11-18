@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   codexQuotaSource: undefined as unknown,
   awbClaudeAvailable: false,
   awbClaudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
-  codexMyQuota: null as { utilization: number; resetsAt: number | null; used: number; limit: number } | null,
+  personalQuota: null as { utilization: number; resetsAt: number | null; used: number; limit: number } | null,
+  useRealPersonalQuota: false,
   awbClaudeRefresh: vi.fn(),
   awbCodexAuthMode: 'gateway' as string | null,
   xaiRateLimit: null as { remainingRequests?: number; limitRequests?: number; remainingTokens?: number; limitTokens?: number } | null,
@@ -73,6 +74,7 @@ vi.mock('react-i18next', () => ({
         'quotaCard.usedPercent': '已用 {{percent}}%',
         'quotaCard.remainingPercent': '剩余 {{percent}}%',
         'quotaCard.resetAt': '{{at}} 重置',
+        'sidebarQuota.fiveHour': '5h {{percent}}%',
         'quotaCard.turnCostUnavailable': '本轮费用暂无法估算',
         'quotaCard.tokenLabel': 'Token',
         'quotaCard.tokenBreakdown': '（输入 {{input}} · 输出 {{output}}）',
@@ -147,9 +149,15 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
     refresh: mocks.awbClaudeRefresh,
   }),
 }));
-vi.mock('@/hooks/useAwbCodexMyQuota', () => ({
-  useAwbCodexMyQuota: (enabled: boolean) => (enabled ? mocks.codexMyQuota : null),
-}));
+vi.mock('@/hooks/useAwbPersonalQuota', async (importOriginal) => {
+  const { useAwbPersonalQuota } = await importOriginal<typeof import('@/hooks/useAwbPersonalQuota')>();
+  return {
+    useAwbPersonalQuota: (enabled: boolean) => {
+      const quota = useAwbPersonalQuota(enabled && mocks.useRealPersonalQuota);
+      return mocks.useRealPersonalQuota ? quota : enabled ? mocks.personalQuota : null;
+    },
+  };
+});
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: () => ({
     active: true,
@@ -178,6 +186,7 @@ vi.mock('@/lib/makerChatStore', () => ({
 }));
 
 import { requestCodexAccountRefresh } from '@/hooks/useAccountUsage';
+import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 import { formatCompactTimeUntilReset, TodaySpendChip } from '../TodaySpendChip';
 import { QuotaFullCelebrations, quotaFullCelebrations } from '../quotaFullCelebrations';
 
@@ -257,7 +266,8 @@ beforeEach(() => {
   mocks.awbCodexAuthMode = 'gateway';
   mocks.awbClaudeAvailable = false;
   mocks.awbClaudeSnapshot = null;
-  mocks.codexMyQuota = null;
+  mocks.personalQuota = null;
+  mocks.useRealPersonalQuota = false;
   mocks.xaiRateLimit = null;
   mocks.gatewaySnapshot = null;
   mocks.sessionTokens = null;
@@ -1109,6 +1119,81 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(screen.getByText('todaySpend.codex.unavailableLabel')).toBeTruthy();
   });
 
+  it('侧栏与会话共用个人额度，入账后和换档时两处一起更新', async () => {
+    mocks.useRealPersonalQuota = true;
+    const now = Math.floor(Date.now() / 1000);
+    let status = { limit: 1000, used: 240, resetsAt: now + 60 };
+    const rpc = vi.fn(async () => ({ result: status }));
+    let makerEvent!: (payload: unknown) => void;
+    let teamEvent!: (payload: unknown) => void;
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        awb: {
+          get: async () => ({ configured: true, operator: 'test', nodeId: 'node' }),
+          onChanged: () => () => {},
+          rpc,
+        },
+        maker: { onEvent: (listener: typeof makerEvent) => { makerEvent = listener; return () => {}; } },
+        team: { onEvent: (listener: typeof teamEvent) => { teamEvent = listener; return () => {}; } },
+      },
+    });
+    const scene = (vendorKey?: 'cc' | 'codex', workingDir?: string) => (
+      <>
+        <SidebarQuotaEntry />
+        {vendorKey && <TodaySpendChip
+          vendorKey={vendorKey}
+          sessionId="session"
+          providerId={null}
+          modelId={null}
+          workingDir={workingDir}
+        />}
+      </>
+    );
+    const view = render(scene('codex', 'awb://default'));
+    await act(async () => {});
+    const sidebar = screen.getByTestId('sidebar-quota-entry');
+    const bottom = () => screen.getByRole('button', { name: '用量明细' });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('quota_status', {});
+    expect(sidebar.textContent).toContain('5h 76%');
+    expect(bottom().textContent).toContain('剩余 76%');
+
+    // 设置页卸载两个入口，期间收到的回合结束通知在返回时兑现。
+    view.rerender(<></>);
+    await act(async () => { makerEvent({ refreshAwbPersonalQuota: true }); });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    view.rerender(scene());
+    await act(async () => {});
+    expect(rpc).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 76%');
+    status = { ...status, used: 278 };
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    view.rerender(scene('codex', 'awb://default'));
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
+    expect(bottom().textContent).toContain('剩余 72%');
+
+    view.rerender(scene('cc', 'ssh://lab/project'));
+    expect(bottom().textContent).toContain('剩余 72%');
+    status = { ...status, used: 0, resetsAt: now + 18_060 };
+    rpc.mockRejectedValueOnce(new Error('temporary failure'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
+    expect(bottom().textContent).toContain('剩余 72%');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(rpc).toHaveBeenCalledTimes(6);
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 100%');
+    expect(bottom().textContent).toContain('5小时 剩余 100%');
+
+    view.rerender(scene());
+    await act(async () => { teamEvent({ type: 'run:completed', payload: { issue_id: 'issue' } }); });
+    expect(rpc).toHaveBeenCalledTimes(6);
+    status = { ...status, used: 100 };
+    await act(async () => { teamEvent({ type: 'run:completed', payload: { chat_id: 'chat' } }); });
+    expect(rpc).toHaveBeenCalledTimes(7);
+    expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 90%');
+  });
+
   it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的），chip 不落回网关空态文案', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     renderAwbCodexChip();
@@ -1152,7 +1237,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
   it('订阅模式：个人额度排在卡片最前，和 Claude 卡片一致', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     mocks.codexSnapshot = { planType: 'plus', primary: { usedPercent: 22, windowMinutes: 300 } };
-    mocks.codexMyQuota = { utilization: 40, resetsAt: null, used: 4000, limit: 10000 };
+    mocks.personalQuota = { utilization: 40, resetsAt: null, used: 4000, limit: 10000 };
     renderAwbCodexChip();
     act(() => screen.getByRole('button', { name: '用量明细' }).focus());
     const card = screen.getByTestId('quota-hover-card');
@@ -1171,7 +1256,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
       primary: { usedPercent: 22, windowMinutes: 300, resetsAt: nowSec + 2 * 3600 },
       secondary: { usedPercent: 34, windowMinutes: 10_080 },
     };
-    mocks.codexMyQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
+    mocks.personalQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
     const { container } = renderAwbCodexChip();
     expect(container.textContent).toContain('剩余 60%');
     expect(container.textContent).not.toContain('剩余 78%');
@@ -1186,7 +1271,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
       primary: { usedPercent: 0, windowMinutes: 10_080, resetsAt: nowSec + 5 * 86400 },
       secondary: null,
     };
-    mocks.codexMyQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
+    mocks.personalQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
     const { container } = renderAwbCodexChip();
     // 5 小时段是个人额度(剩余 60%),周限段是 primary 槽位里的 10080 窗口(剩余 100%)。
     expect(container.textContent).toContain('剩余 60%');
@@ -1196,11 +1281,11 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
   it('AWB Claude 订阅：有个人额度时 chip 的 5h 段显示个人额度，周限段仍是引擎窗口', () => {
     const nowSec = Math.floor(Date.now() / 1000);
     mocks.awbClaudeAvailable = true;
+    mocks.personalQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
     mocks.awbClaudeSnapshot = {
       source: 'oauth-endpoint',
       fiveHour: { utilization: 12, resetsAt: nowSec + 2 * 3600 },
       sevenDay: { utilization: 25 },
-      myQuota: { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 },
     };
     const { container } = render(
       <TodaySpendChip

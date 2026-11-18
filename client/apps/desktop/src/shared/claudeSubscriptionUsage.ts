@@ -51,19 +51,9 @@ export interface ClaudeExtraUsageSnapshot {
   monthlyLimit?: number | null;
 }
 
-/** 登录账号自己在当前 5 小时档里的 token 额度(仅 AWB 会话;管理员没配额度时为 null)。 */
-export interface ClaudeMyQuotaWindow extends ClaudeUsageWindow {
-  /** 本档已处理 token(输入+输出+缓存读+缓存写)。 */
-  used: number;
-  /** 本档上限 token。 */
-  limit: number;
-}
-
 export interface ClaudeSubscriptionUsageSnapshot {
   /** 5 小时滚动窗口。 */
   fiveHour?: ClaudeUsageWindow | null;
-  /** 本账号在同一个 5 小时档里的个人 token 额度(AWB 节点下发)。 */
-  myQuota?: ClaudeMyQuotaWindow | null;
   /** 总周限窗口。 */
   sevenDay?: ClaudeUsageWindow | null;
   /** 分模型周窗口(仅 oauth-endpoint 源有)。 */
