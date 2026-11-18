@@ -10,7 +10,7 @@ def test_node_leader_report(cp: Cp, tmp_account):
     leader, member = tmp_account(), tmp_account()
     login, ordinary = leader.login(), member.login()
     home = leader.node_id
-    avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGJQAAAABJRU5ErkJggg=="
+    avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     profile = http("PATCH", f"{CP_URL}/team/v1/me/profile", token=ordinary.token, json_body={"avatar": avatar})
     assert profile.ok, profile.body
     before = cp.must("admin_node_usage_leader_get", {"node_id": home})["leader_id"]
