@@ -317,7 +317,9 @@ def _available_commands(f: _Facts) -> str:
         "Git commits use your configured identity. Preserve it unless the user requests another identity. In a "
         "managed checkout, use `git config --worktree user.name` / `user.email` for an intentional task-local "
         "override; plain `git config` or `--local` can write into a shared cache and affect other tasks. Never change "
-        "global Git identity for a task.\n\n"
+        "global Git identity for a task. Managed Git worktrees share their stash list. "
+        "Do not use git stash in a managed checkout. Use a temporary commit or a separate worktree to set aside "
+        "changes.\n\n"
     )
     if f.leader:
         out += (

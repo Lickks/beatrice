@@ -204,6 +204,9 @@ export interface TriggerOutcome {
   reason_code: string;
 }
 
+/** 创建或更新的调用方回执，详情与实时同步仍使用 TeamIssue。 */
+export type IssueWriteResult = TeamIssue & { trigger_outcomes?: TriggerOutcome[] };
+
 export interface TeamComment {
   id: string;
   issue_id: string;

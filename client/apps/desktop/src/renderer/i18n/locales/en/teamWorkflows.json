@@ -98,7 +98,7 @@
     "to": "Hand to",
     "mode": {
       "none": "No handoff",
-      "employee": "Hand to a digital employee",
+      "employee": "Hand to a digital employee or squad",
       "member": "Hand to a member"
     },
     "modeHint": {
@@ -106,7 +106,7 @@
       "employee": "Starts a run right away",
       "member": "Changes the assignee; nothing runs"
     },
-    "pickEmployee": "Choose a digital employee",
+    "pickEmployee": "Choose a digital employee or squad",
     "pickMember": "Choose a member",
     "instructions": "What this step does",
     "instructionsPlaceholder": "What should happen in this step?",

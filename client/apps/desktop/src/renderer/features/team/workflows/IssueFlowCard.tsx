@@ -49,15 +49,15 @@ export function IssueFlowCard({
       <PopoverTrigger asChild>
         <button
           type="button"
+          title={name}
           className="-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-[var(--surface-hover)] data-[state=open]:bg-[var(--surface-hover)]"
         >
           <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
           <span className="truncate">{name}</span>
-          <span className="shrink-0 text-[var(--text-tertiary)]">{t('detail.followsProject')}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="z-[10001] w-72 p-3" aria-label={name}>
-        <p className="mb-2 text-12 text-muted-foreground">{t('detail.cardTitle', { workflow: name, project: project.title })}</p>
+      <PopoverContent align="start" className="z-[10001] w-72 max-w-[calc(100vw-16px)] p-3" aria-label={name}>
+        <p className="mb-2 break-words text-12 text-muted-foreground">{t('detail.cardTitle', { workflow: name, project: project.title })}</p>
         <ol className="flex flex-col gap-0.5">
           {workflow.steps.map((step) => {
             const label = handlerName(step);
@@ -70,7 +70,7 @@ export function IssueFlowCard({
                 {label && (
                   <span className="flex min-w-0 items-center gap-1 text-12 font-normal text-muted-foreground">
                     {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" />}
-                    <span className="truncate">{label}</span>
+                    <span className="truncate" title={label}>{label}</span>
                   </span>
                 )}
               </li>

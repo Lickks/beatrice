@@ -12,8 +12,9 @@
 Default 没有 owner、只限 owner/admin；建状态只限 owner/admin，复用已有状态不限）：
 
 - ``GET    /team/v1/spaces/{id}/workflows``          ``{workflows, total}``，首次读取时把 Default 存成一行
-- ``POST   /team/v1/spaces/{id}/workflows``          ``{name, description?, steps:[{status_key | new_status{name,category?,color?},
-  handler?{type: none|employee|member|project_lead, id?}, instructions?, next_status_key?, back_status_key?}]}``
+- ``POST   /team/v1/spaces/{id}/workflows``          ``{name, description?, steps:[{status_key | new_status{name,category?,color?,icon?},
+  handler?{type: none|employee|squad|member|project_lead, id?}, instructions?, next_status_key?, back_status_key?}]}``；
+  小队由当前队长接手步骤。
 - ``GET|PATCH|DELETE /team/v1/workflows/{id}``       PATCH 多 ``status_mapping{被移除状态: 目标}``、``dry_run``；
   DELETE 要求没有项目在用
 - ``PUT    /team/v1/workflows/{id}/handoffs/{status}``  只改一列的交接（看板列头、完整流程面板用）；
@@ -219,8 +220,9 @@ FIXED_HEAD = ("backlog", "todo")
 FIXED_TAIL = ("blocked", "done", "cancelled")
 REQUIRED = ("todo", "done", "cancelled")
 NEVER_HANDS_OFF = ("backlog", "done", "cancelled")
-H_NONE, H_EMPLOYEE, H_MEMBER, H_LEAD = "none", ACTOR_EMPLOYEE, ACTOR_MEMBER, "project_lead"
-HANDLERS = (H_NONE, H_EMPLOYEE, H_MEMBER, H_LEAD)
+H_NONE, H_EMPLOYEE, H_MEMBER, H_SQUAD, H_LEAD = "none", ACTOR_EMPLOYEE, ACTOR_MEMBER, ACTOR_SQUAD, "project_lead"
+NAMED_HANDLERS = (H_EMPLOYEE, H_MEMBER, H_SQUAD)
+HANDLERS = (H_NONE, *NAMED_HANDLERS, H_LEAD)
 
 
 def _invalid(message: str) -> TeamError:
@@ -232,7 +234,7 @@ def normalize_step(raw: Any) -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     handler = raw.get("handler") if isinstance(raw.get("handler"), dict) else {}
     h_type = str(handler.get("type") or "").strip() or H_NONE
-    h_id = str(handler.get("id") or "").strip() if h_type in (H_EMPLOYEE, H_MEMBER) else ""
+    h_id = str(handler.get("id") or "").strip() if h_type in NAMED_HANDLERS else ""
     step: dict[str, Any] = {
         "status_key": str(raw.get("status_key") or "").strip(),
         "handler": {"type": h_type, **({"id": h_id} if h_id else {})},
@@ -246,7 +248,7 @@ def normalize_step(raw: Any) -> dict[str, Any]:
 
 
 def hands_off(step: dict[str, Any] | None) -> bool:
-    return bool(step) and step["handler"]["type"] in (H_EMPLOYEE, H_MEMBER, H_LEAD)
+    return bool(step) and step["handler"]["type"] in (*NAMED_HANDLERS, H_LEAD)
 
 
 def encode_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -332,10 +334,8 @@ def validate_handoff(step: dict[str, Any], flow: Flow) -> None:
         raise _invalid(f"status {key!r} is not part of this workflow")
     h_type = step["handler"]["type"]
     if h_type not in HANDLERS:
-        if h_type in (ACTOR_SQUAD, "creator"):
-            raise _invalid("hand off to an employee, a member or the project lead")
         raise _invalid(f"unknown handler type {h_type!r}")
-    if h_type in (H_EMPLOYEE, H_MEMBER) and not step["handler"].get("id"):
+    if h_type in NAMED_HANDLERS and not step["handler"].get("id"):
         raise _invalid(f"choose a {h_type} to hand off to")
     if hands_off(step) and key in NEVER_HANDS_OFF:
         raise _invalid(f"issues entering {key!r} cannot be handed off")
@@ -446,7 +446,7 @@ def resolve_handler(step: dict[str, Any] | None, project: tm.TeamProject | None)
     if not hands_off(step):
         return None
     h = step["handler"]
-    if h["type"] in (H_EMPLOYEE, H_MEMBER):
+    if h["type"] in NAMED_HANDLERS:
         return (h["type"], h["id"]) if h.get("id") else None
     if project is not None and project.lead_type and project.lead_id:
         return project.lead_type, project.lead_id
@@ -492,12 +492,16 @@ def _status_label(name: str, key: str) -> str:
     return f'"{key}"' if not name or name == key else f'"{name}" ({key})'
 
 
-def step_moved_error(session: Session, issue: tm.TeamIssue, step: str) -> TeamError:
-    catalog = status_map(session, issue.space_id)
+def _last_status_mover(session: Session, issue: tm.TeamIssue) -> str:
     last = session.scalar(select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id,
                                                         tm.TeamActivity.action == "status_changed")
                           .order_by(tm.TeamActivity.created_at.desc()).limit(1))
-    mover = actor_label(session, last.actor_type, last.actor_id) if last else ""
+    return actor_label(session, last.actor_type, last.actor_id) if last else ""
+
+
+def step_moved_error(session: Session, issue: tm.TeamIssue, step: str) -> TeamError:
+    catalog = status_map(session, issue.space_id)
+    mover = _last_status_mover(session, issue)
     name = lambda key: catalog[key].name if key in catalog else key  # noqa: E731
     return TeamConflict(
         f"{identifier(session, issue)} is no longer at {_status_label(name(step), step)}: {mover or 'someone else'} "
@@ -564,6 +568,7 @@ def _handlerless_span(flow: Flow, key: str) -> dict[str, str] | None:
 def brief(
     flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
     handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
+    bound_step: str = "", moved_by: str = "",
 ) -> str:
     """工作流说明（Multica issueworkflow.Brief）。
 
@@ -587,9 +592,16 @@ def brief(
     if project := _brief_line(project_name):
         title = f"{title} ({project})"
     out = [f"This project's workflow — {title}\n"]
-    span = None if observer else _handlerless_span(flow, status_key)
+    step_moved = bool(bound_step and bound_step != status_key)
+    span = None if observer or step_moved else _handlerless_span(flow, status_key)
     until = span["until"] if span else ""
-    if observer:
+    if step_moved:
+        out.append(f"This run remains bound to {_status_label(name(bound_step), bound_step)}, but {ident} is now at "
+                   f"{_status_label(name(status_key), status_key)} (last moved by "
+                   f"{_brief_line(moved_by) or 'someone else'}).\n"
+                   "Leave the issue at its current status for the rest of this run. If it needs attention, leave "
+                   "a comment. A member can review the current step and explicitly rerun the work.\n")
+    elif observer:
         who = _brief_line(assignee_name)
         out.append(f'{ident} is at the "{name(status_key)}" step and '
                    f"{'is assigned to ' + who if who else 'is unassigned'}. You are not its assignee: leave the status "
@@ -616,6 +628,8 @@ def brief(
         if s["status_key"] == status_key:
             line += "   ← current"
         out.append(line + "\n")
+    if step_moved:
+        return "".join(out)
     if observer:
         out.append("\nMoving the issue into a step that hands off reassigns it to that step's handler and starts "
                    "their run.\n")
@@ -663,7 +677,7 @@ def _step_handler_name(session: Session, project: tm.TeamProject | None) -> Call
 
 
 def issue_brief(session: Session, flow: Flow, project: tm.TeamProject | None, issue: Any, *, status_key: str,
-                observer: bool = False) -> str:
+                observer: bool = False, bound_step: str = "") -> str:
     catalog = status_map(session, issue.space_id)
     return brief(
         flow, project_name=project.title if project else "", status_key=status_key,
@@ -672,6 +686,7 @@ def issue_brief(session: Session, flow: Flow, project: tm.TeamProject | None, is
         status_name=lambda k: catalog[k].name if k in catalog else k,
         handler_name=_step_handler_name(session, project), observer=observer,
         assignee_name=actor_label(session, issue.assignee_type, issue.assignee_id) if observer else "",
+        bound_step=bound_step, moved_by=_last_status_mover(session, issue) if bound_step else "",
     )
 
 
@@ -684,7 +699,7 @@ def _runs_for_assignee(issue: tm.TeamIssue, run: tm.TeamRun) -> bool:
     if issue.assignee_type == ACTOR_EMPLOYEE:
         return run.employee_id == issue.assignee_id
     if issue.assignee_type == ACTOR_SQUAD:
-        return run.squad_id == issue.assignee_id
+        return bool(run.is_leader and run.squad_id == issue.assignee_id)
     return False
 
 
@@ -703,6 +718,11 @@ def has_project_workflow(session: Session, run: tm.TeamRun) -> bool:
     return not (flow.is_default and not flow.hands_off_anywhere())
 
 
+def _step_has_moved(flow: Flow, issue: tm.TeamIssue, run: tm.TeamRun | None) -> bool:
+    return bool(run is not None and run.issue_id == issue.id and run.workflow_step and run.workflow_step != issue.status
+                and (not flow.is_default or flow.hands_off_anywhere()))
+
+
 def turn_block(session: Session, run: tm.TeamRun) -> str | None:
     """每轮 prompt 的 ``[Project workflow]`` 块（Multica claimProjectWorkflow + buildProjectWorkflowBlock）。"""
     if not has_project_workflow(session, run):
@@ -711,7 +731,8 @@ def turn_block(session: Session, run: tm.TeamRun) -> str | None:
     project = session.get(tm.TeamProject, issue.project_id)
     flow = flow_for_project(session, project)
     text = issue_brief(session, flow, project, issue, status_key=issue.status,
-                       observer=not _runs_for_assignee(issue, run))
+                       observer=not _runs_for_assignee(issue, run),
+                       bound_step=run.workflow_step if _step_has_moved(flow, issue, run) else "")
     return "[Project workflow]\n" + text.strip()
 
 
@@ -758,9 +779,7 @@ def prepare_issue_write(
     if new_status and (new_status != issue.status or (moving and not flow.is_default)):
         check_status(flow, new_status)
     run = session.get(tm.TeamRun, run_id) if run_id and actor_type == ACTOR_EMPLOYEE else None
-    if (run is not None and run.issue_id == issue.id and run.workflow_step and run.workflow_step != issue.status
-            and (not flow.is_default or flow.hands_off_anywhere()) and explicit and new_status
-            and new_status != issue.status):
+    if _step_has_moved(flow, issue, run) and explicit and new_status and new_status != issue.status:
         raise step_moved_error(session, issue, run.workflow_step)
     if assignee_touched or moving or not explicit or not new_status or new_status == issue.status:
         return
@@ -843,7 +862,8 @@ def _register_issue_effects(ctx: TeamContext) -> None:
                 if runs is not None and not (actor_type == ACTOR_EMPLOYEE and run.employee_id == actor_id):
                     runs.cancel(session, run.id, actor_type=actor_type, actor_id=actor_id)
         started = next((o for o in (outcomes or []) if o.get("target_id") == issue.assignee_id
-                        and o.get("status") in ("queued", "coalesced", "deferred")), None)
+                        and o.get("status") in ("queued", "coalesced", "deferred")
+                        and o.get("reason_code") not in ("issue_in_backlog", "run_suppressed")), None)
         record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                         action="workflow_handoff", details={
                             "workflow": hand["workflow"], "status": hand["status"], "to_type": issue.assignee_type,
@@ -980,7 +1000,8 @@ def _resolve_inputs(session: Session, space_id: str, inputs: Any, *,
                     raise TeamForbidden("only team space owners and admins can create statuses",
                                         "status_create_forbidden")
                 category = new.get("category") if new.get("category") in CATEGORIES else "started"
-                existing = create_status(session, space_id, name=name, category=category, color=new.get("color") or "")
+                existing = create_status(session, space_id, name=name, category=category,
+                                         color=new.get("color") or "", icon=new.get("icon", ""))
                 created = True
             key = existing.key
         steps.append(normalize_step({**raw, "status_key": key}))
@@ -993,7 +1014,7 @@ def _check_handlers(session: Session, space_id: str, steps: list[dict[str, Any]]
     before = {(s["handler"]["type"], s["handler"].get("id")) for s in previous}
     for s in steps:
         h = s["handler"]
-        if h["type"] not in (H_EMPLOYEE, H_MEMBER) or (h["type"], h.get("id")) in before:
+        if h["type"] not in NAMED_HANDLERS or (h["type"], h.get("id")) in before:
             continue
         try:
             validate_assignee(session, space_id, h["type"], h["id"], actor_type=ACTOR_MEMBER, actor_id=user_id)
@@ -1063,6 +1084,31 @@ def _load_status(session: Session, status_id: str, user_id: str) -> tm.TeamStatu
         raise TeamNotFound("issue status not found", "team_status_not_found")
     require_admin(session, row.space_id, user_id)
     return row
+
+
+def _check_status_editable(row: tm.TeamStatus) -> None:
+    if row.is_system:
+        raise TeamForbidden("built-in statuses cannot be modified", "team_status_builtin")
+    if row.archived_at:
+        raise TeamConflict("archived statuses cannot be modified", "team_status_archived")
+
+
+def _set_status_icon(row: tm.TeamStatus, icon: Any) -> None:
+    if icon not in ICONS:
+        raise _bad("invalid status icon")
+    row.icon = icon
+
+
+def set_status_icon_for(session: Session, space_id: str, status_key: str, user_id: str, icon: str) -> dict[str, Any]:
+    require_admin(session, space_id, user_id)
+    row = status_map(session, space_id).get(status_key)
+    if row is None:
+        raise TeamNotFound("issue status not found", "team_status_not_found")
+    _check_status_editable(row)
+    _set_status_icon(row, icon)
+    row.updated_at = iso()
+    _status_changed(session, space_id, user_id, "updated")
+    return status_view(row)
 
 
 # ---------------------------------------------------------------------------
@@ -1288,10 +1334,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                       user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _load_status(session, status_id, user["id"])
-            if row.is_system:
-                raise TeamForbidden("built-in statuses cannot be modified", "team_status_builtin")
-            if row.archived_at:
-                raise TeamConflict("archived statuses cannot be modified", "team_status_archived")
+            _check_status_editable(row)
             if "name" in body:
                 name = _name(body["name"])
                 if any(s.id != row.id and not s.archived_at and s.name.lower() == name.lower()
@@ -1303,9 +1346,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if "color" in body:
                 row.color = _color(body["color"])
             if "icon" in body:
-                if body["icon"] not in ICONS:
-                    raise _bad("invalid status icon")
-                row.icon = body["icon"] or ""
+                _set_status_icon(row, body["icon"])
             row.updated_at = iso()
             _status_changed(session, row.space_id, user["id"], "updated")
             return ok(status_view(row))

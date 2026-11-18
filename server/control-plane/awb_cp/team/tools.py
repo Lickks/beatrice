@@ -50,6 +50,7 @@ from awb_cp.team.core import (
 from awb_cp.team.issue_views import issue_views_for, view_query_params
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
+from awb_cp.team.workflows import ICONS
 
 #: 附件经工具上下行的上限（MCP → 节点回环 → 控制面都是一个 JSON 请求）
 MAX_TOOL_BYTES = 20 * 1024 * 1024
@@ -1514,7 +1515,8 @@ def project_file_delete(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
 _WORKFLOW_REF = _p("string", "Workflow id, exact name, or default (the team space's Default workflow)")
 _HANDLER = _p("string", "Who takes the issue when it enters this status: none (keep the assignee), project_lead, "
-                        "or a member / digital employee name or id")
+                        "or a member, digital employee or squad name or id. For a squad, its current leader runs the step.")
+_STATUS_ICON = _p("string", "Status display icon. An empty string uses the category default.", enum=list(ICONS))
 _STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
     "status_key": _p("string", "An existing status key (see space_get statuses)"),
     "new_status": {"type": "object", "additionalProperties": False, "required": ["name"],
@@ -1522,7 +1524,7 @@ _STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
                                   "needs a team-space owner / admin)",
                    "properties": {"name": {"type": "string"},
                                   "category": {"type": "string", "enum": ["unstarted", "started", "done", "closed"]},
-                                  "color": {"type": "string", "description": "#rrggbb"}}},
+                                  "color": {"type": "string", "description": "#rrggbb"}, "icon": _STATUS_ICON}},
     "handler": _HANDLER,
     "instructions": _p("string", "What the handler should do in this step"),
     "next_status_key": _p("string", "Where the handler moves the issue when done (default: the next column)"),
@@ -1547,8 +1549,6 @@ def _handler(session: Session, ident: RunIdentity, ref: Any) -> dict[str, Any]:
     if ref in ("", "none", "project_lead"):
         return {"type": ref or "none"}
     kind, actor_id = _resolve_actor(session, ident.space_id, ref)
-    if kind == ACTOR_SQUAD:
-        raise _bad("hand off to a member, a digital employee or project_lead, not a squad")
     return {"type": kind, "id": actor_id}
 
 
@@ -1629,6 +1629,16 @@ def workflow_handoff_set(session: Session, ctx: TeamContext, ident: RunIdentity,
     if args.get("copy_for_project"):
         body["copy_for_project_id"] = _project(session, ident, args["copy_for_project"]).id
     return wf.set_handoff_for(session, ctx, row.id, args["status_key"], _owner(session, ident), body)
+
+
+@_tool("workflow_status_set_icon", "workflow", "Change a custom status's display icon. Needs a team-space "
+       "owner / admin. To move an issue to another status, use issue_status.", {
+           "status_key": _p("string", "Custom status key from space_get statuses"),
+           "icon": _STATUS_ICON,
+       }, required=("status_key", "icon"))
+def workflow_status_set_icon(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx).set_status_icon_for(session, ident.space_id, args["status_key"], _owner(session, ident),
+                                              args["icon"])
 
 
 @_tool("project_workflow_get", "workflow", "The workflow a project uses now (multica project workflow get).",

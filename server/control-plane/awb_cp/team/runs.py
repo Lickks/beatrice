@@ -502,19 +502,27 @@ class RunService:
             # 合并同一 (任务, 员工, 话题) 上还排着队的运行。但带着不同 head_sha 的不合并：HEAD 前进之后的那次
             # 评审是新目标，不能被旧提交的排队任务吞掉（TEN-356）。
             head_sha = str(context.get("head_sha") or "")
-            pending = session.scalars(
-                select(tm.TeamRun)
-                .where(
-                    tm.TeamRun.issue_id == issue_id,
-                    tm.TeamRun.employee_id == employee_id,
-                    tm.TeamRun.comment_thread_id == thread_id,
-                    tm.TeamRun.status == "queued",
-                )
-                .order_by(tm.TeamRun.created_at.desc())
-            ).first()
+            query = select(tm.TeamRun).where(
+                tm.TeamRun.issue_id == issue_id,
+                tm.TeamRun.employee_id == employee_id,
+                tm.TeamRun.comment_thread_id == thread_id,
+                tm.TeamRun.status == "queued",
+            )
+            if is_leader and squad_id:
+                # 普通待运行可以升级为队长，其他小队或队员身份要保留各自的运行。
+                query = query.where(or_(
+                    tm.TeamRun.is_leader.is_(True) & (tm.TeamRun.squad_id == squad_id),
+                    tm.TeamRun.is_leader.is_(False) & tm.TeamRun.squad_id.is_(None),
+                ))
+            if handoff_revision := context.get("workflow_handoff_revision"):
+                query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
+            pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
             if pending is not None and str((pending.context_json or {}).get("head_sha") or "") != head_sha:
                 pending = None
             if pending is not None:
+                if is_leader and squad_id:
+                    pending.is_leader = True
+                    pending.squad_id = squad_id
                 if trigger_comment_id and trigger_comment_id != pending.trigger_comment_id:
                     coalesced = [c for c in (pending.coalesced_comment_ids_json or []) if c != trigger_comment_id]
                     if pending.trigger_comment_id:

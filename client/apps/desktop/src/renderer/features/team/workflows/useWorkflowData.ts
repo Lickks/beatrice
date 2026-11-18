@@ -5,12 +5,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
+import { useIssueCatalog } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import {
-  employeeListOptions,
   issueStatusKeys,
   issueWorkflowKeys,
-  memberListOptions,
   projectKeys,
   projectListOptions,
   statusListOptions,
@@ -19,36 +18,19 @@ import {
 } from '../query/queries';
 import type { TeamProjectLite, TeamStatus, Workflow } from './model';
 
-export interface EmployeeLite {
-  id: string;
-  name: string;
-  archived_at?: string | null;
-}
-
-export interface MemberLite {
-  user_id: string;
-  username: string;
-  display_name: string;
-  kind?: string;
-}
-
 const NONE: never[] = [];
 
 export function useWorkflowData(spaceId: string) {
+  const catalog = useIssueCatalog();
   const statusesQ = useQuery(statusListOptions(spaceId), teamQueryClient);
   const workflowsQ = useQuery(workflowListOptions(spaceId), teamQueryClient);
   const projectsQ = useQuery(projectListOptions(spaceId), teamQueryClient);
-  const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
-  const membersQ = useQuery(memberListOptions(spaceId), teamQueryClient);
 
   const statuses = (statusesQ.data ?? NONE) as TeamStatus[];
   const workflows = (workflowsQ.data ?? NONE) as Workflow[];
   const projects = (projectsQ.data ?? NONE) as TeamProjectLite[];
-  const allEmployees = employeesQ.data;
-  const allMembers = membersQ.data;
-  const employees = useMemo(() => (allEmployees ?? NONE).filter((e) => !e.archived_at) as EmployeeLite[], [allEmployees]);
-  const members = useMemo(() => (allMembers ?? NONE).filter((x) => x.kind !== 'ai') as MemberLite[], [allMembers]);
-  const loaded = !!spaceId && [statusesQ, workflowsQ, projectsQ, employeesQ, membersQ].every((q) => !q.isPending);
+  const members = useMemo(() => catalog.members.filter((m) => m.kind !== 'ai'), [catalog.members]);
+  const loaded = !!spaceId && catalog.loaded && [statusesQ, workflowsQ, projectsQ].every((q) => !q.isPending);
 
   /** 工作流设置页改完后手动重取（实时事件会再失效一次，请求被合并） */
   const reload = useCallback(() => {
@@ -59,26 +41,15 @@ export function useWorkflowData(spaceId: string) {
       projectKeys.list(spaceId),
       workspaceKeys.employees(spaceId),
       workspaceKeys.members(spaceId),
+      workspaceKeys.squads(spaceId),
     ]) {
       void teamQueryClient.invalidateQueries({ queryKey });
     }
   }, [spaceId]);
 
   const statusOf = useMemo(() => new Map(statuses.map((s) => [s.key, s])), [statuses]);
-  const actorName = useCallback(
-    (type: string | null | undefined, id: string | null | undefined): string => {
-      if (!type || !id) return '';
-      if (type === 'employee') return employees.find((x) => x.id === id)?.name ?? '';
-      if (type === 'member') {
-        const m = members.find((x) => x.user_id === id);
-        return m ? m.display_name || m.username : '';
-      }
-      return '';
-    },
-    [employees, members],
-  );
-
-  return { statuses, statusOf, workflows, projects, employees, members, loaded, reload, actorName };
+  return { statuses, statusOf, workflows, projects, members, loaded, reload,
+    employees: catalog.employees, squads: catalog.squads, actorName: catalog.actorName };
 }
 
 export type WorkflowData = ReturnType<typeof useWorkflowData>;

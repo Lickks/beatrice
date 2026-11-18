@@ -8,13 +8,14 @@
  * - `isAllowed(key)`：命名工作流和 Default 都只收它列的状态；任务已在别的状态上时照旧显示、保存当前状态不被拒
  * - `handlerLabel(key)` / `handlerActor(key)`：进入该状态会交给谁；没项目、不交接或项目负责人没设时为空
  * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
- * - `handoffFor(projectId, key)`：同上，另带「会不会开始运行」（处理人是数字员工）；拖着卡片经过交接列时的提示用，不交接为 null
+ * - `handoffFor(projectId, key)`：同上，另带「会不会开始运行」（处理人是数字员工或小队）；拖着卡片经过交接列时的提示用，不交接为 null
  * - `blockedFor(projectId, key)`：任意项目里的任务进不了 key 时是那个工作流的名字（拖放遮罩 / 提示用），能进为 null
  * - `data`：底下的工作流数据（看板列头的交接、工作流菜单直接用，不再各取一份）
  */
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isAgentAssignee } from '../issues/catalog';
 import { handsOff, projectWorkflow, stepHandlerActor, type TeamStatus, type WorkflowStep } from './model';
 import { useWorkflowData } from './useWorkflowData';
 
@@ -64,7 +65,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
       if (!name) return null;
       const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
       const step = projectWorkflow(data.workflows, proj)?.steps.find((s) => s.status_key === key);
-      return { name, run: stepHandlerActor(step, proj)?.type === 'employee' };
+      return { name, run: isAgentAssignee(stepHandlerActor(step, proj)?.type) };
     },
     [data, handlerLabelFor],
   );

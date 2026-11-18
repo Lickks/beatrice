@@ -377,8 +377,12 @@ def test_assigned_squad_leader_loop() -> None:
     _, out = e.emp_comment(issue["id"], worker, f"see [ACM-9](mention://issue/{other['id']})", run_id=w_run)
     assert [o["status"] for o in out] == ["queued"]
     e.set_runs(issue["id"], "completed")
-    # 显式 @ 成员 / 员工：路由信号，leader 让位
-    assert e.emp_comment(issue["id"], worker, f"{m('member', e.bob['id'])} please review", run_id=w_run)[1] == []
+    # 通知真人评审的同时，把员工的进展交回给队长。
+    _, out = e.emp_comment(issue["id"], worker, f"{m('member', e.bob['id'])} please review", run_id=w_run)
+    assert out == [{"target_type": "squad", "target_id": sq, "status": "queued", "reason_code": "queued"}]
+    (run,) = e.runs_of(issue["id"], status="queued")
+    assert (run.employee_id, run.is_leader, run.squad_id) == (lead, True, sq)
+    e.set_runs(issue["id"], "completed")
     # leader 自己的评论（出自 leader 运行）不唤醒自己
     l_run = e.run(lead, issue["id"], leader_of=sq)
     assert e.emp_comment(issue["id"], lead, "delegated", run_id=l_run)[1] == []

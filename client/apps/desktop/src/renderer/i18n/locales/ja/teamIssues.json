@@ -414,6 +414,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} を保存しました · {{reason}}",
     "label": "トリガー結果",
     "status": {
       "queued": "キューに追加済み",
@@ -423,9 +424,12 @@
       "blocked": "未トリガー"
     },
     "reason": {
+      "issue_in_backlog": "バックログにあるため実行は保留中です",
+      "run_suppressed": "実行は後で開始します",
+      "coalesced": "キュー内の実行に統合しました",
       "already_active": "すでに処理中",
       "invocation_not_allowed": "このデジタル社員を呼び出す権限がありません",
-      "target_unavailable": "利用不可（アーカイブ済み、または所有者が無効）",
+      "target_unavailable": "引き継ぎ先は現在利用できません",
       "self_trigger_suppressed": "自身はトリガーされません",
       "iteration_limit": "連続実行回数が上限を超えました",
       "ssh_disabled": "このメンバーのSSHツールはオフです"

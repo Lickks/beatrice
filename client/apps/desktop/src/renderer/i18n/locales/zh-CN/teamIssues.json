@@ -414,6 +414,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} 已保存 · {{reason}}",
     "label": "触发结果",
     "status": {
       "queued": "已排队",
@@ -423,9 +424,12 @@
       "blocked": "未触发"
     },
     "reason": {
+      "issue_in_backlog": "任务仍在待规划，暂未开始运行",
+      "run_suppressed": "已选择暂不开始运行",
+      "coalesced": "已合并到排队中的运行",
       "already_active": "已在处理",
       "invocation_not_allowed": "你无权调用这个数字员工",
-      "target_unavailable": "不可用（已归档或所有者停用）",
+      "target_unavailable": "目标当前不可用",
       "self_trigger_suppressed": "不会触发自己",
       "iteration_limit": "连续运行次数过多",
       "ssh_disabled": "这名数字员工的「SSH 工具」已关闭"

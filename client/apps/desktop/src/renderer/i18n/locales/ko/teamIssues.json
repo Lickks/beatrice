@@ -414,6 +414,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} 저장됨 · {{reason}}",
     "label": "실행 결과",
     "status": {
       "queued": "대기열에 추가됨",
@@ -423,9 +424,12 @@
       "blocked": "실행되지 않음"
     },
     "reason": {
+      "issue_in_backlog": "백로그 상태여서 실행을 시작하지 않았습니다",
+      "run_suppressed": "실행을 나중으로 미뤘습니다",
+      "coalesced": "기존 대기 중인 실행에 합쳤습니다",
       "already_active": "이미 처리 중",
       "invocation_not_allowed": "이 디지털 직원을 호출할 권한이 없습니다",
-      "target_unavailable": "사용할 수 없음(보관됨 또는 소유자 비활성화)",
+      "target_unavailable": "대상을 현재 사용할 수 없습니다",
       "self_trigger_suppressed": "자신은 실행하지 않음",
       "iteration_limit": "연속 실행 횟수가 너무 많습니다",
       "ssh_disabled": "이 직원의 SSH 도구가 꺼져 있습니다"

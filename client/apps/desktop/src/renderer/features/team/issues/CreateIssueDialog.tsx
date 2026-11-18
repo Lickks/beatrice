@@ -55,7 +55,8 @@ import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStor
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
-import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
+import { useIssueDispatchNotice } from './runConfirm';
+import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 import { TOAST_READ_MS } from '../components/motion';
 
@@ -259,6 +260,7 @@ export function CreateIssueDialog({
   anchorCommentId?: string;
 }) {
   const { t } = useTranslation('teamIssues');
+  const showDispatchNotice = useIssueDispatchNotice();
   const common = useTranslation().t;
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
@@ -580,10 +582,11 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         ...attachmentIds(draft.description),
       };
-      const issue = anchorCommentId
+      const saved = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
-        : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
-      if (!issue) return;
+        : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
+      if (!saved) return;
+      const issue = showDispatchNotice(saved);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);

@@ -419,6 +419,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} saved · {{reason}}",
     "label": "Trigger results",
     "status": {
       "queued": "queued",
@@ -428,9 +429,12 @@
       "blocked": "not triggered"
     },
     "reason": {
+      "issue_in_backlog": "The issue is in the backlog",
+      "run_suppressed": "The run was left for later",
+      "coalesced": "Merged into an existing queued run",
       "already_active": "already working on this",
       "invocation_not_allowed": "you cannot invoke this digital employee",
-      "target_unavailable": "unavailable (archived or owner disabled)",
+      "target_unavailable": "The recipient is currently unavailable",
       "self_trigger_suppressed": "would trigger itself",
       "iteration_limit": "too many runs in a row",
       "ssh_disabled": "This employee's SSH tool is turned off"

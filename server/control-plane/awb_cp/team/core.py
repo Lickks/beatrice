@@ -429,7 +429,7 @@ class JobRunner:
 USER_TOOLS = frozenset({
     "node_usage_get",
     "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
-    "project_workflow_get", "project_workflow_set",
+    "workflow_status_set_icon", "project_workflow_get", "project_workflow_set",
     "project_file_list", "project_file_download", "project_file_upload", "project_file_delete",
     "view_list", "view_get", "view_issues",
     "issue_wakeup_create", "issue_wakeup_update", "issue_wakeup_list", "issue_wakeup_get", "issue_wakeup_disable",

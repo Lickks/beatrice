@@ -98,7 +98,7 @@
     "to": "전달 대상",
     "mode": {
       "none": "전달 안 함",
-      "employee": "디지털 직원에게 전달",
+      "employee": "디지털 직원 또는 스쿼드에게 전달",
       "member": "멤버에게 전달"
     },
     "modeHint": {
@@ -106,7 +106,7 @@
       "employee": "즉시 실행을 시작합니다",
       "member": "담당자만 변경되고 실행되지 않습니다"
     },
-    "pickEmployee": "디지털 직원 선택",
+    "pickEmployee": "디지털 직원 또는 스쿼드 선택",
     "pickMember": "멤버 선택",
     "instructions": "이 단계에서 하는 일",
     "instructionsPlaceholder": "이 단계에서 무엇을 해야 하나요?",

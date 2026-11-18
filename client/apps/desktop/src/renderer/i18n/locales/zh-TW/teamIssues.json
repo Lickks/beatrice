@@ -414,6 +414,7 @@
     }
   },
   "outcome": {
+    "issueSaved": "{{issue}} 已儲存 · {{reason}}",
     "label": "觸發結果",
     "status": {
       "queued": "已排隊",
@@ -423,9 +424,12 @@
       "blocked": "未觸發"
     },
     "reason": {
+      "issue_in_backlog": "任務仍在待規劃，尚未開始執行",
+      "run_suppressed": "已選擇暫不開始執行",
+      "coalesced": "已合併到排隊中的執行",
       "already_active": "已在處理",
       "invocation_not_allowed": "你無權調用這個數字員工",
-      "target_unavailable": "不可用（已歸檔或所有者停用）",
+      "target_unavailable": "目標目前無法使用",
       "self_trigger_suppressed": "不會觸發自己",
       "iteration_limit": "連續運行次數過多",
       "ssh_disabled": "這名員工的 SSH 工具已關閉"
