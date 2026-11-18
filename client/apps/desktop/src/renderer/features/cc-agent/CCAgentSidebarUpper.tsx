@@ -1030,7 +1030,7 @@ function ExpandedView({
   // 是 `[]` 依赖的稳定回调,直接闭包 t 会钉住首次渲染的语言。
   const unnamedLabelRef = useRef('');
   unnamedLabelRef.current = t('ccAgent.common.unnamedSession');
-  // 角落卡片第一行的项目名和侧栏同一个叫法；项目目录（projectUniverse）在下面才算出来，这里先占 ref
+  // 角落卡片第一行用项目目录（projectUniverse）里的显示名。目录在下面才算出来，这里先占 ref。
   const notificationProjectsRef = useRef<readonly ProjectNode[]>([]);
   const fireSessionNotification = useCallback(
     (sessionId: string, kind: 'done' | 'error' | 'needs-reply') => {

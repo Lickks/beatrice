@@ -81,10 +81,34 @@ describe('sessionNotificationProject', () => {
     displayName: 'epm-platform',
     segments: 1,
     sessions: [],
-  } as unknown as ProjectNode;
+    latestActivityAt: '',
+  } satisfies ProjectNode;
 
-  it('uses the same name as the sidebar project row', () => {
+  it('uses the display name of a local project', () => {
     expect(sessionNotificationProject(local, [project])).toBe('epm-platform');
+  });
+
+  it.each([
+    { workingDir: 'awb://beatrice', remoteHostId: 'awb' },
+    { workingDir: 'ssh://dev/work/beatrice', remoteHostId: 'dev' },
+  ])('keeps the project name without the machine suffix for $workingDir', (remote) => {
+    const session = { ...local, ...remote };
+    const remoteProject: ProjectNode = {
+      ...project,
+      projectKey: projectIdentityKeyForSession(session)!,
+      scope: 'remote',
+      workingDir: remote.workingDir,
+      remoteHostId: remote.remoteHostId,
+      remoteMachineIdentity: {
+        kind: 'ssh',
+        label: remote.remoteHostId,
+        detail: null,
+        displayLabel: remote.remoteHostId,
+      },
+      displayName: 'work/Beatrice',
+      segments: 2,
+    };
+    expect(sessionNotificationProject(session, [project, remoteProject])).toBe('work/Beatrice');
   });
 
   it('is null for sessions outside any project, or when the session is unknown', () => {
