@@ -231,11 +231,18 @@ def _ensure_ready(root: Path, op: Operator) -> None:
 
     # ``git rev-parse --git-path <marker>`` resolves inside the real git dir even
     # for a linked worktree, where .git is a file.
-    for marker in _BLOCKED_STATE_MARKERS:
-        p = _run(root, ["rev-parse", "--git-path", marker], op=op)
-        if p.returncode != 0:
-            continue
-        marker_path = Path((p.stdout or b"").decode("utf-8", "replace").strip())
+    paths = _run(
+        root,
+        ["rev-parse", *[part for marker in _BLOCKED_STATE_MARKERS for part in ("--git-path", marker)]],
+        op=op,
+    )
+    if paths.returncode != 0:
+        raise SavepointError("could not resolve repository state paths", "blocked_git_state")
+    resolved_paths = (paths.stdout or b"").decode("utf-8", "replace").splitlines()
+    if len(resolved_paths) != len(_BLOCKED_STATE_MARKERS):
+        raise SavepointError("could not resolve repository state paths", "blocked_git_state")
+    for marker, resolved_path in zip(_BLOCKED_STATE_MARKERS, resolved_paths):
+        marker_path = Path(resolved_path)
         if not marker_path.is_absolute():
             marker_path = root / marker_path
         if marker_path.exists():
