@@ -10,7 +10,10 @@
     "T36",
     "T99",
     "T109",
-    "T170"
+    "T170",
+    "T610",
+    "T657",
+    "T531"
   ],
   "formal_failed": [
     "T1226"
@@ -23,26 +26,31 @@
     "T156",
     "T194",
     "T201",
-    "T1205"
+    "T1205",
+    "T581",
+    "T658"
   ],
-  "formal_not_started": 986,
+  "formal_not_started": 981,
   "checkpoint_2026_11_18": {
     "verified_new_results": "20261118续跑.json",
     "new_fixes": {
       "BEAT-12(b)": "150f2427f2",
-      "BEAT-24": "87d08e426b"
+      "BEAT-24": "87d08e426b",
+      "BEAT-46": "696c42716f"
     },
     "desktop_continuation": "C:/Users/marcus/dsh-work/runs/20261118-r2-p0-next-resume",
-    "desktop_followup": "C:/Users/marcus/dsh-work/runs/20261118-r2-desktop-followup"
+    "desktop_followup": "C:/Users/marcus/dsh-work/runs/20261118-r2-desktop-followup",
+    "peer": "C:/Users/marcus/dsh-work/runs/20261118-r2-peer"
   },
   "ones_live_read_and_write": "工具未下发，待恢复后先回读确认新旧号再回写",
   "scheduler": "尚未创建，03:35一次性续跑偏好问题尚无答复",
   "next_actions": [
     "T64、T218 已补一部分成员步骤，还有两端同时在线、重新启动及成员移出场景；T1205 仍须完整执行。",
     "为T201造2MB工位文件，为T103准备可控MCP服务验证地址变更效果。",
-    "T1226 步骤 7 在修复版本走桌面，保留旧结果；步骤 6 先核对未读例外。BEAT-46 用单次失效深链采样。",
+    "T1226 步骤 7 修复版本实机通过，步骤 6 待排除未读例外。BEAT-46 修复版本待复验有效和失效深链。",
     "继续其余P0，再按模块的selection-final.json执行未完成用例。",
     "每段先确认本机可用/双方锁，再部署固定基线；结束即恢复Beatrice和放锁，之后复盘归档；不占北京时间00:30–03:30。",
-    "继续前按运行目录回读结果与清理记录，避免重复评论或执行已完成步骤。"
+    "继续前按运行目录回读结果与清理记录，避免重复评论或执行已完成步骤。",
+    "恢复 Windows 执行工具后，在两锁内启动已准备的隔离第二客户端，补 T64、T218、T1205。"
   ]
 }
