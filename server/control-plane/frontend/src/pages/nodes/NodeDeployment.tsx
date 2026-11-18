@@ -1,6 +1,6 @@
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { configureNodeDeployment, getNodeDeployment, nodeInstallAction, startNodeInstall, type NodeDeploymentOverview, type NodeInstallJob } from "../../api";
+import { getNodeDeployment, nodeInstallAction, startNodeInstall, type NodeDeploymentOverview, type NodeInstallJob } from "../../api";
 import Modal from "../../components/Modal";
 import { ErrorBar, RelTime, Section, StatusDot } from "../../components/ui";
 import { message } from "./shared";
@@ -23,13 +23,10 @@ function stepGroup(step: string) {
 export default function NodeDeployment({token, target, list, onClose, onChange}: {
   token: string; target: DeploymentTarget | null; list: boolean; onClose: () => void; onChange: () => void;
 }) {
-  const [searchParams, setSearchParams] = useSearchParams();
   const [overview, setOverview] = useState<NodeDeploymentOverview | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [auth, setAuth] = useState("password");
-  const [configOpen, setConfigOpen] = useState(false);
-  const [config, setConfig] = useState<Record<string, string | number>>({control_url: "", mysql_host: "", mysql_port: 3306, mysql_user: "", mysql_source: "%", mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: "", node_https_port: 443});
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,12 +35,6 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
   const [cleanup, setCleanup] = useState(false);
   const [editingConnection, setEditingConnection] = useState(false);
   const [connection, setConnection] = useState({password: "", private_key: "", passphrase: "", sudo_password: ""});
-  useEffect(() => {
-    if (overview && searchParams.get("action") === "deployment-config") {
-      setConfig(current => ({...current, ...overview.config})); setConfigOpen(true);
-      setSearchParams(current => { const next = new URLSearchParams(current); next.delete("action"); return next; }, {replace: true});
-    }
-  }, [overview, searchParams, setSearchParams]);
   const load = useCallback(async () => {
     try { setOverview(await getNodeDeployment(token)); } catch (reason) { setError(message(reason)); }
   }, [token]);
@@ -87,25 +78,12 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
     });
   };
   const field = (key: keyof typeof EMPTY, label: string, props: Record<string, unknown> = {}) => <label>{label}<input value={form[key]} onChange={e => setForm({...form, [key]: key === "port" ? Number(e.target.value) : e.target.value})} {...props} /></label>;
-  const cfgField = (key: string, label: string, limit: number, secret = false, multiline = false) => <label key={key}>{label}{multiline
-    ? <textarea rows={4} value={config[key] || ""} maxLength={limit} required onChange={e => setConfig({...config, [key]: e.target.value})} spellCheck={false} />
-    : <input value={config[key] || ""} maxLength={limit} required type={secret ? "password" : typeof config[key] === "number" ? "number" : "text"} autoComplete="off" onChange={e => setConfig({...config, [key]: typeof config[key] === "number" ? Number(e.target.value) : e.target.value})} />}</label>;
   return <>
     {list && !!overview?.jobs.length && <Section title="部署记录">
       <div className="deploy-jobs">{overview.jobs.map(item => <button type="button" className="deploy-job secondary" key={item.id} onClick={() => setSelected(item.id)}>
         <span className="deploy-job-name" title={item.name}>{item.name}</span><span>{STATUS[item.status] || item.status}</span><RelTime value={item.updated_at} />
       </button>)}</div>
     </Section>}
-    <Modal open={configOpen} title="节点部署初始化" onClose={() => setConfigOpen(false)} wide footer={<><button type="button" className="secondary" onClick={() => setConfigOpen(false)}>取消</button><button type="submit" form="node-deployment-config" disabled={busy || !overview?.executor_registered}>保存配置</button></>}>
-      {error && <ErrorBar>{error}</ErrorBar>}
-      {!overview?.executor_online && <p className="warn">安装执行器未连接，请联系平台运维检查执行器。</p>}
-      <p className="muted">初始化一次，新增节点自动复用。请提供可建独立库的专用账号，节点 HTTPS 地址使用 SSH 主机名和下面的默认端口。</p>
-      <form id="node-deployment-config" className="deploy-form" onSubmit={e => { e.preventDefault(); void action(async () => { await configureNodeDeployment(token, config); setConfigOpen(false); setConfig({...config, mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: ""}); }); }}>
-        {cfgField("control_url", "控制面对外地址", 2048)}<div className="deploy-grid">{cfgField("mysql_host", "MySQL 主机", 253)}{cfgField("mysql_port", "MySQL 端口", 5)}{cfgField("mysql_user", "建库账号", 128)}{cfgField("mysql_source", "节点数据库账号允许来源", 253)}</div>
-        {cfgField("mysql_password", "建库账号密码", 4096, true)}{cfgField("mysql_ca", "MySQL CA（PEM）", 32768, true, true)}{cfgField("tls_cert", "节点 TLS 证书链（PEM）", 65536, false, true)}{cfgField("tls_key", "节点 TLS 私钥（PEM）", 32768, true, true)}
-        <details><summary>节点默认值</summary><div className="deploy-grid">{cfgField("node_https_port", "HTTPS 端口", 5)}</div></details>
-      </form>
-    </Modal>
     <Modal open={!!(target || job)} title={<>{TITLES[job?.mode || target?.mode || "install"]}{job && <small className="deploy-target">{job.username}@{job.host}</small>}</>} onClose={job ? () => setSelected("") : closeCreate} className="deploy-wizard" footer={job ? <>
       <span className="muted">{STOPPABLE.includes(job.status) ? "关闭窗口后，可从部署记录继续查看。" : STATUS[job.status]}</span>
       {STOPPABLE.includes(job.status) && <button type="button" className="secondary deploy-stop" disabled={busy || job.cancel_requested} onClick={() => void operate("stop")}>{job.cancel_requested ? "正在停止…" : "停止"}</button>}
@@ -124,7 +102,7 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
             {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
             {!overview && !error && <p className="muted">正在检查部署条件…</p>}
             {overview && !overview.executor_online && <p className="warn">安装执行器未连接，请联系平台运维检查执行器。</p>}
-            {overview?.executor_online && needsSetup && <><p>平台尚未初始化节点部署环境。</p><Link className="link" to="/nodes?action=deployment-config" onClick={closeCreate}>前往平台初始化 →</Link></>}
+            {overview?.executor_online && needsSetup && <p>平台尚未准备节点建库账号。请联系平台运维完成发布包的节点部署准备。</p>}
             {overview?.executor_online && !needsSetup && needsImage && <><p>平台缺少 {overview.version} 的签名节点镜像。</p><Link className="link" to="/upgrades?tab=images" onClick={closeCreate}>查看节点镜像 →</Link></>}
             {readyToConnect && <form id="node-install-target" onSubmit={create} className="deploy-form">
               {"name" in target && <strong>{target.name}</strong>}

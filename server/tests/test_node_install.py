@@ -23,7 +23,7 @@ def env(monkeypatch):
     api = NodeInstallService(store, upgrades, core, call)
     key = X25519PrivateKey.generate()
     api.claim(public_key(key))
-    api.configure(dict(control_url="https://cp.example", mysql_host="mysql.example", mysql_port=3306, mysql_user="provisioner", mysql_source="10.%", mysql_password="db-secret", mysql_ca="CA", tls_cert="CERT", tls_key="TLS-PRIVATE"))
+    api.configure(dict(control_url="https://cp.example", mysql_host="mysql.example", mysql_port=3306, mysql_user="provisioner", mysql_source="10.%", mysql_password="db-secret", mysql_ca="CA"))
     params = dict(host="node.example", port=22, username="root", mode="install", password="ssh-secret", private_key="", sudo_password="sudo-secret")
     return SimpleNamespace(api=api, store=store, core=core, key=key, params=params, call=call)
 
@@ -49,12 +49,13 @@ def confirmed(e):
 def test_no_plaintext_credentials_in_db_or_admin_responses(env):
     e = env
     created = e.api.start(e.params)
-    for value in ("db-secret", "ssh-secret", "sudo-secret", "TLS-PRIVATE"):
+    for value in ("db-secret", "ssh-secret", "sudo-secret"):
         assert value not in json.dumps(e.api.overview())
         assert value not in json.dumps(e.store.get_platform_setting(KEY))
     job = claim(e)
     assert unseal(e.key, job["sealed"])["password"] == "ssh-secret"
-    assert unseal(e.key, job["config"]["sealed"])["mysql_password"] == "db-secret"
+    assert unseal(e.key, job["config"]["sealed"]) == {"mysql_password": "db-secret", "mysql_ca": "CA"}
+    assert job["external_tls"] is True
     with pytest.raises(ValueError):
         unseal(X25519PrivateKey.generate(), job["sealed"])
     assert "lease" not in created and "credential_hash" not in created
@@ -301,3 +302,17 @@ def test_installation_stopped_before_runtime_cleans_without_host_changes(env):
     cleaned = e.api.action(dict(job_id=job["id"], action="cleanup", confirm=True))
     assert cleaned["status"] == "cleaned"
     assert claim(e) is None
+
+
+def test_deployment_config_reuses_control_plane_database_and_ca(env, tmp_path):
+    ca = tmp_path / "mysql-ca.pem"
+    ca.write_text("test CA")
+    env.core.settings.mysql_ssl_ca = str(ca)
+    env.core.settings.mysql_host = "db.internal"
+    env.core.settings.mysql_port = 3307
+    configured = env.api.configure({"control_url": "https://cp.example", "mysql_source": "10.%",
+                                    "mysql_user": "provisioner", "mysql_password": "test-password"})
+    assert configured["config"]["mysql_host"] == "db.internal"
+    assert configured["config"]["mysql_port"] == 3307
+    env.api.start(env.params)
+    assert unseal(env.key, claim(env)["config"]["sealed"])["mysql_ca"] == "test CA"

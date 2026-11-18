@@ -128,7 +128,9 @@ def install(p):
     if step == "runtime":
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
         run(["apt-get", "update"], env=env)
-        packages = ["nginx", "apparmor", "ca-certificates", "curl"]
+        packages = ["apparmor", "ca-certificates", "curl"]
+        if not job.get("external_tls"):
+            packages.append("nginx")
         if not shutil.which("docker"):
             packages.append("docker.io")
         run(["apt-get", "install", "-y", *packages], env=env)
@@ -158,7 +160,8 @@ def install(p):
         return {"runtime": True}
     if step == "configure":
         config, secret = p["config"], p["secrets"]
-        for field in ("mysql_ca", "tls_cert", "tls_key"):
+        pem_fields = ("mysql_ca",) if job.get("external_tls") else ("mysql_ca", "tls_cert", "tls_key")
+        for field in pem_fields:
             write(root / f"{field}.pem", secret[field] + "\n")
         write(root / "node-token.pub", p["public_key"], 0o644)
         for engine in ("claude", "codex"):
@@ -180,6 +183,8 @@ def install(p):
         if any("\n" in v or "\r" in v for v in values.values()):
             raise ValueError("节点配置不能包含换行")
         write(root / "node.env", "".join(f"{k}={v}\n" for k, v in values.items()))
+        if job.get("external_tls"):
+            return {"configured": True}
         from urllib.parse import urlsplit
         endpoint = urlsplit(job["public_url"])
         listen = endpoint.port or 443
@@ -260,10 +265,11 @@ def install(p):
                 run(["docker", "rm", "-f", saved["container"]])
             if subprocess.run(["docker", "volume", "inspect", saved["volume"]], capture_output=True).returncode == 0:
                 run(["docker", "volume", "rm", saved["volume"]])
-        Path(f"/etc/nginx/conf.d/beatrice-{node}.conf").unlink(missing_ok=True)
-        if shutil.which("nginx"):
-            run(["nginx", "-t"])
-            run(["systemctl", "reload", "nginx"])
+        if not job.get("external_tls"):
+            Path(f"/etc/nginx/conf.d/beatrice-{node}.conf").unlink(missing_ok=True)
+            if shutil.which("nginx"):
+                run(["nginx", "-t"])
+                run(["systemctl", "reload", "nginx"])
         shutil.rmtree(root)
         return {"cleaned": True}
     raise ValueError("安装步骤不正确")

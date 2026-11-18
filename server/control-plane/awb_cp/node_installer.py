@@ -258,19 +258,25 @@ class Installer:
         sockets = self._exec(client, "awk 'NR>1 && $4==\"0A\" {print $2}' /proc/net/tcp /proc/net/tcp6").splitlines()
         occupied = {int(line.rsplit(":", 1)[1], 16) for line in sockets if ":" in line}
         listen_port = urlsplit(job["public_url"]).port or 443
-        if job["mode"] == "install" and occupied.intersection({8788, listen_port}):
+        reserved_ports = {8788} if job.get("external_tls") else {8788, listen_port}
+        if job["mode"] == "install" and occupied.intersection(reserved_ports):
             marker = shlex.quote(f"/etc/beatrice/nodes/{job['node_id']}/installation.json")
             command = "sh -c " + shlex.quote(f"if test -f {marker}; then cat {marker}; else echo '{{}}'; fi")
             owner = self._exec(client, self._sudo(job, credentials, command), self._data(job, credentials))
             if json.loads(owner) != {"job_id": job["id"], "node_id": job["node_id"]}:
                 raise InstallFailure("节点服务端口或 HTTPS 端口已占用，请换一台专用机器")
+        if job["mode"] == "reinstall" and job.get("external_tls"):
+            vhost = shlex.quote(f"/etc/nginx/conf.d/beatrice-{job['node_id']}.conf")
+            active = self._exec(client, self._sudo(job, credentials, f"sh -c 'if test -f {vhost}; then echo managed; fi'"), self._data(job, credentials))
+            if active.strip() == "managed":
+                raise InstallFailure("该节点仍由旧部署管理 HTTPS，请先迁移到现有 HTTPS 入口再重装")
         config = job["config"].get("public", {})
         for hostname, target_port in (() if job["mode"] == "adopt" else ((config["mysql_host"], config["mysql_port"]), (urlsplit(config["control_url"]).hostname, urlsplit(config["control_url"]).port or (443 if config["control_url"].startswith("https") else 80)))):
             # 宿主到 CP/MySQL 的 TCP 连通性，通过 shell 的 bash TCP 内建检测，不依赖 nc/python。
             command = "timeout 10 bash -c " + shlex.quote(f"exec 3<>/dev/tcp/{hostname}/{target_port}")
             self._exec(client, command, timeout=15)
         return {"system": parts[0], "architecture": parts[1], "memory_gb": int(parts[2]), "disk_free_gb": int(parts[3]),
-                "changes": "核验已有节点并加入统一维护，保留容器、数据库和登录。" if job["mode"] == "adopt" else "安装 Docker、Nginx；配置 AppArmor/userns、TLS、独立数据库和节点容器；不会自动重启宿主机。"}
+                "changes": "核验已有节点并加入统一维护，保留容器、数据库和登录。" if job["mode"] == "adopt" else "安装 Docker，配置 AppArmor/userns、独立数据库和节点容器。"}
 
     def _maintenance(self, job, credentials):
         path = self.work / f"{job['node_id']}.key"
@@ -513,7 +519,7 @@ class Installer:
             client = self._connect(job, credentials)
             if job["action"] == "inspect":
                 stage("inspect")
-                if job["mode"] != "adopt":
+                if job["mode"] != "adopt" and not job.get("external_tls"):
                     self._validate_tls(job, unseal(self.private, job["config"]["sealed"]))
                 report = self._inspect(client, job, credentials)
                 self._progress(job, status="waiting_confirm", report=report)
@@ -544,7 +550,8 @@ class Installer:
                 self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]}, timeout=140)
                 return
             stage("inspect")
-            self._validate_tls(job, unseal(self.private, job["config"]["sealed"]))
+            if not job.get("external_tls"):
+                self._validate_tls(job, unseal(self.private, job["config"]["sealed"]))
             self._inspect(client, job, credentials)
             stage("runtime")
             self._exec(client, self._sudo(job, credentials, "sh -c 'command -v python3 >/dev/null || (apt-get update && apt-get install -y python3)'"), self._data(job, credentials))
@@ -564,7 +571,10 @@ class Installer:
             database, db_user = self._database(job, secret, config)
             stage("configure")
             admitted = self.request("POST", f"/upgrader/install/{job['id']}/admit", {"lease": job["lease"], "node_credential": credentials["node_credential"]})
-            self._remote(client, job, credentials, "configure", config=config, secrets=secret,
+            fields = ("db_password", "mysql_ca", "node_credential", "admin_token")
+            if not job.get("external_tls"):
+                fields += ("tls_cert", "tls_key")
+            self._remote(client, job, credentials, "configure", config=config, secrets={key: secret[key] for key in fields},
                          database=database, db_user=db_user, public_key=admitted["public_key"])
             stage("start")
             run = self._remote(client, job, credentials, "start", image_id=image_id)

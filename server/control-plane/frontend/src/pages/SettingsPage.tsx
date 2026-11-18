@@ -448,7 +448,6 @@ export default function SettingsPage() {
 
           {settings && (
             <Section title="连接">
-              <SettingsRow label="节点部署"><Link className="link" to="/nodes?action=deployment-config">平台初始化 →</Link></SettingsRow>
               <SettingsRow label="对外地址">
                 <span className="mono">{saved.publicUrl || "-"}</span>
                 <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>

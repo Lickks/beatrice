@@ -1436,6 +1436,5 @@ export type NodeDeploymentOverview = {
   executor_online: boolean; executor_registered: boolean; image_ready: boolean; version: string;
 };
 export const getNodeDeployment = (token: string) => rpc<NodeDeploymentOverview>(token, "admin_node_install_overview");
-export const configureNodeDeployment = (token: string, params: Record<string, unknown>) => rpc<NodeDeploymentOverview>(token, "admin_node_install_configure", params);
 export const startNodeInstall = (token: string, params: Record<string, unknown>) => rpc<NodeInstallJob>(token, "admin_node_install_start", params);
 export const nodeInstallAction = (token: string, jobId: string, action: string, params: Record<string, unknown> = {}) => rpc<NodeInstallJob>(token, "admin_node_install_action", {job_id: jobId, action, ...params});

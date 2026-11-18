@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import ipaddress
 import os
+from pathlib import Path
 import re
 import secrets
 import threading
@@ -107,18 +108,24 @@ class NodeInstallService:
                 "version": self._release_version()}
 
     def configure(self, params: dict[str, Any]) -> dict[str, Any]:
-        public = {"control_url": url(params.get("control_url"), "控制面对外地址"),
-                  "mysql_host": host(params.get("mysql_host")),
-                  "mysql_port": port(params.get("mysql_port"), "MySQL 端口"),
+        public = {"control_url": url(params.get("control_url", self.service.public_base_url()), "控制面对外地址"),
+                  "mysql_host": host(params.get("mysql_host", self.service.settings.mysql_host)),
+                  "mysql_port": port(params.get("mysql_port", self.service.settings.mysql_port), "MySQL 端口"),
                   "mysql_user": text(params.get("mysql_user"), "建库账号", 128),
                   "mysql_source": text(params.get("mysql_source"), "节点数据库账号允许来源", 253),
                   "node_https_port": port(params.get("node_https_port", 443), "节点 HTTPS 端口")}
         if not re.fullmatch(r"[A-Za-z0-9.%_:-]+", public["mysql_source"]):
             raise NodeUpgradeError("数据库来源只能填 IP、网段匹配或 %", "invalid_parameter")
-        private = {name: text(params.get(name), name, limit) for name, limit in (
-            ("mysql_password", 4096), ("mysql_ca", 32768), ("tls_cert", 65536), ("tls_key", 32768))}
-        # PEM 私钥保持原文，密码不能 strip；同样不把密码写回公开配置。
-        private["mysql_password"] = params["mysql_password"]
+        mysql_ca = params.get("mysql_ca")
+        if mysql_ca is None:
+            ca_path = self.service.settings.mysql_ssl_ca
+            try:
+                mysql_ca = Path(ca_path).read_text() if ca_path else None
+            except (OSError, UnicodeError) as error:
+                raise NodeUpgradeError("无法读取控制面的 MySQL CA", "mysql_ca_unavailable") from error
+        private = {"mysql_ca": text(mysql_ca, "MySQL CA", 32768),
+                   "mysql_password": params.get("mysql_password")}
+        text(private["mysql_password"], "建库账号密码", 4096)
         with self.lock:
             state = self._load()
             if any(j["status"] in BUSY for j in state["jobs"]):
@@ -128,6 +135,8 @@ class NodeInstallService:
             for job in state["jobs"]:
                 if job["status"] in ("failed", "stopped") and job["action"] != "inspect":
                     old = job["config"].get("public", {})
+                    if not job.get("external_tls"):
+                        raise NodeUpgradeError("请先完成或清理使用旧证书配置的部署任务", "deployment_config_in_use", 409)
                     if any(old.get(k) != public[k] for k in ("mysql_host", "mysql_port", "mysql_source")):
                         raise NodeUpgradeError("未完成安装可能已创建数据库，请先清理，或保持数据库主机、端口与账号来源不变", "deployment_config_in_use", 409)
             state["config"] = {"public": public, "sealed": seal(state["executor_key"], private)}
@@ -165,7 +174,7 @@ class NodeInstallService:
             if time.monotonic() - self.executor_seen >= 30:
                 raise NodeUpgradeError("安装执行器未连接，请联系平台运维检查执行器", "executor_offline", 409)
             if mode != "adopt" and not state["config"]:
-                raise NodeUpgradeError("请先在平台设置中完成节点部署初始化", "deployment_unconfigured", 409)
+                raise NodeUpgradeError("请联系平台运维准备节点建库配置", "deployment_unconfigured", 409)
             if any(j["status"] in BUSY for j in state["jobs"]):
                 raise NodeUpgradeError("请先完成或停止当前安装任务", "job_active", 409)
             public_config = state["config"].get("public", {})
@@ -198,14 +207,14 @@ class NodeInstallService:
             job_id = secrets.token_hex(8)
             credential = secrets.token_urlsafe(48)
             job = {"id": job_id, "node_id": node_id, "name": name, "host": target, "port": ssh_port,
-                   "username": username, "public_url": public_url, "mode": mode,
+                   "username": username, "public_url": public_url, "mode": mode, "external_tls": True,
                    "version": image["version"], "image": {k: image[k] for k in ("sha256", "signature", "size")},
                    "status": "queued", "step": "connect", "action": "inspect", "engines": {},
                    "created_at": iso_utc(), "updated_at": iso_utc(), "credential_hash": hash_secret(credential),
                    "config": copy.deepcopy(state["config"]),
                    "sealed": seal(state["executor_key"], {"password": password, "private_key": private_key,
                        "passphrase": params.get("passphrase", ""), "sudo_password": params.get("sudo_password", ""),
-                       "binding": {"id": job_id, "node_id": node_id, "host": target, "port": ssh_port, "username": username, "public_url": public_url, "mode": mode, "version": image["version"]},
+                       "binding": {"id": job_id, "node_id": node_id, "host": target, "port": ssh_port, "username": username, "public_url": public_url, "mode": mode, "external_tls": True, "version": image["version"]},
                        "node_credential": credential, "db_password": secrets.token_urlsafe(40), "admin_token": secrets.token_urlsafe(40)}),
                    "cancel_requested": False, "lease": None, "events": []}
             # 未完成任务不能被历史截断丢掉，否则未就绪节点会失去分配闸。

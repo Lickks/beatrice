@@ -129,7 +129,13 @@ bash prepare-node-deployment.sh /path/to/control-plane.env
 
 执行器使用 `beatrice-node-upgrader-data` 持久卷。已有执行器若由 `docker run` 管理，先确认原持久卷，并在无任务运行时删除旧容器、保留原数据卷，再切到 Compose。已有手工维护清单时，也要在 Compose 中挂回原清单目录并沿用原 `AWB_UPGRADER_DIR`。使用其他卷名时，将 Compose 文件中的卷名改成实际持有执行器身份的卷。
 
-首次使用时，在管理端「平台设置 → 节点部署 → 平台初始化」保存公共数据库和证书配置。此后每次加节点直接从「节点 → 添加节点」进入。执行器失联时，在控制面主机查看执行器日志与持久卷。
+首次使用时，给上述命令加第二个参数，传入只允许运维读取的建库配置请求文件。之后每次加节点直接从「节点 → 添加节点」进入。
+
+```json
+{"method":"admin_node_install_configure","params":{"mysql_user":"<专用建库账号>","mysql_password":"<密码>","mysql_source":"<允许节点连接的来源>"}}
+```
+
+控制面对外地址、MySQL 主机、端口与 CA 默认沿用控制面现有配置。如果它们仅在控制面容器内可用，在 `params` 提供节点能访问的 `control_url`、`mysql_host`、`mysql_port` 或对应的 `mysql_ca`。节点 HTTPS 由现场入口管理。执行器失联时，在控制面主机查看执行器日志与持久卷。
 
 ## 4. 聊天工具渠道（可选）
 
