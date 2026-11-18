@@ -259,3 +259,30 @@ def test_ssh_unreachable_host_fails_fast(me: Node) -> None:
         assert elapsed < 25, f"不可达主机应在限定时间内报错，实际耗时 {elapsed:.1f}s"
     finally:
         me.rpc("ssh_host_remove", {"id": host_id})
+
+
+@pytest.mark.case("S-09")
+def test_editor_save_rejects_retargeted_ssh_link(me: Node, ssh_host: str) -> None:
+    root = f"/home/{TARGET_USER}/{acc_name('s9-editor')}"
+    try:
+        status, output = target_sh(
+            f"mkdir -p {root}/first {root}/second && "
+            f"printf first > {root}/first/note.txt && printf second > {root}/second/note.txt && "
+            f"ln -s first {root}/link"
+        )
+        assert status == 0, output
+        initial = _fs(me, ssh_host, "ssh_fs_read", path=f"{root}/link/note.txt", editor_target=True)
+        assert initial.ok and initial.result["content"] == "first", initial.body
+        status, output = target_sh(f"ln -sfn second {root}/link")
+        assert status == 0, output
+        response = _fs(
+            me, ssh_host, "ssh_fs_write", path=f"{root}/link/note.txt",
+            content="edited", expected_target_id=initial.result["targetId"],
+        )
+        assert not response.ok and "file target changed" in str(response.body), response.body
+        for directory in ("first", "second"):
+            read = _fs(me, ssh_host, "ssh_fs_read", path=f"{root}/{directory}/note.txt")
+            assert read.ok and read.result["content"] == directory, read.body
+    finally:
+        status, output = target_sh(f"rm -rf -- {root}")
+        assert status == 0, output

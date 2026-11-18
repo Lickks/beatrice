@@ -220,3 +220,24 @@ def test_large_file_upload_download_hash_matches(me: Node, workspace: str) -> No
     dl = me.get(f"/fs/download?workspace={workspace}&path=uploads/f09_big.bin")
     assert dl.status == 200
     assert hashlib.sha256(dl.body).hexdigest() == hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.case("F-16")
+def test_editor_save_rejects_retargeted_awb_link(me: Node, workspace: str) -> None:
+    for directory in ("acc-original", "acc-other"):
+        me.must("fs_write", {"workspace": workspace, "path": f"{directory}/note.txt", "content": directory})
+    for target in ("acc-original", "acc-other"):
+        result = me.must("workspace_exec", {"workspace": workspace, "cmd": f"ln -sfn {target} acc-editor-link"})
+        assert result["exitCode"] == 0, result
+        if target == "acc-original":
+            initial = me.must("fs_read", {"workspace": workspace, "path": "acc-editor-link/note.txt"})
+            assert initial["content"] == target
+    response = me.rpc("fs_write", {
+        "workspace": workspace,
+        "path": "acc-editor-link/note.txt",
+        "content": "edited",
+        "expected_target_id": initial["targetId"],
+    })
+    assert not response.ok and response.code == "fs_target_changed", response.body
+    for directory in ("acc-original", "acc-other"):
+        assert me.must("fs_read", {"workspace": workspace, "path": f"{directory}/note.txt"})["content"] == directory
