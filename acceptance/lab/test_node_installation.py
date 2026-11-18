@@ -70,7 +70,8 @@ def test_new_node_installs_and_reports_ready(cp: Cp, installed_node):
             try:
                 bridge.hello()
                 bridge.start(session_id=acc_name("sess"), cwd=cwd, model=pick_cheap_model(assigned, "claude-code"),
-                             permission_mode="default")
+                             permission_mode="default",
+                             extra_options={"pathToClaudeCodeExecutable": "/usr/local/bin/claude"})
                 bridge.send_text(fake({"text": "BEATRICE_NODE_READY"}))
                 result = bridge.drain_turn(timeout=90)
                 assert "BEATRICE_NODE_READY" in result["text"], result["text"]

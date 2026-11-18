@@ -364,11 +364,13 @@ class NodeInstallService:
             return {"public_key": self.service.signer.public_key_pem}
 
     def _check_engines(self, job: dict[str, Any]) -> None:
+        # 通过 CP 的正式管理链路读取节点实际能提供的模型。
+        settings = self.node_call(job["node_id"], "settings_get", {})
         subscriptions = []
-        for engine in ("claude", "codex"):
+        for engine, catalog in (("claude", "catalog"), ("codex", "codex_catalog")):
             status = self.node_call(job["node_id"], f"{engine}_credential_status", {})
             if status.get("mode") == "gateway":
-                job["engines"][engine] = bool(status.get("ready"))
+                job["engines"][engine] = bool(status.get("ready") and settings.get(catalog, {}).get("models"))
             else:
                 subscriptions.append(engine)
                 result = self.node_call(job["node_id"], f"{engine}_credential_verify", {})
@@ -380,7 +382,7 @@ class NodeInstallService:
         else:
             job.update(status="awaiting_auth", step="engines", login=None, error=None)
             if any(not ready and engine not in subscriptions for engine, ready in job["engines"].items()):
-                job["error"] = "有引擎的网关尚未就绪，请检查平台认证配置后重新检查"
+                job["error"] = "有引擎的网关尚未就绪，请检查平台认证配置和模型目录后重试"
         job["updated_at"] = iso_utc()
 
     def authorized(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -411,8 +413,6 @@ class NodeInstallService:
             desired = self.service.runtime_config()["revision"]
             if not node or node["status"] != "online" or node.get("config_sync_status") != "applied" or node.get("applied_config_revision") != desired:
                 raise NodeUpgradeError("等待节点完成注册并应用平台配置", "node_not_ready", 409)
-            # 通过 CP 到节点的正式管理链路验签，不能只看宿主内的 /ready。
-            self.node_call(job["node_id"], "settings_get", {})
             self._check_engines(job)
             self._save(state)
             return {"ready": True}

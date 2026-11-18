@@ -254,9 +254,16 @@ def test_gateway_readiness_does_not_require_subscription_login(env):
     e.api.admit(job["id"], {"lease": job["lease"]})
     desired = e.core.runtime_config()["revision"]
     e.store.update_node(job["node_id"], status="online", config_sync_status="applied", applied_config_revision=desired)
-    e.call.return_value = {"mode": "gateway", "ready": True, "verify": {"ok": False}}
+    e.call.return_value = {"mode": "gateway", "ready": True, "verify": {"ok": False},
+                           "catalog": {"models": [{"id": "test-claude"}]}, "codex_catalog": {"models": []}}
     assert e.api.ready(job["id"], {"lease": job["lease"]})["ready"]
-    finished = e.api.overview()["jobs"][0]
+    waiting = e.api.overview()["jobs"][0]
+    assert waiting["status"] == "awaiting_auth"
+    assert waiting["engines"] == {"claude": True, "codex": False}
+    assert waiting["subscription_engines"] == []
+    assert e.api.blocks_assignment(job["node_id"])
+    e.call.return_value["codex_catalog"]["models"] = [{"id": "test-codex"}]
+    finished = e.api.action({"job_id": job["id"], "action": "check"})
     assert finished["engines"] == {"claude": True, "codex": True}
     assert finished["status"] == "succeeded"
     assert not e.api.blocks_assignment(job["node_id"])
