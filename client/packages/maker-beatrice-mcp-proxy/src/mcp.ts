@@ -16,6 +16,8 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
+  ErrorCode,
+  McpError,
   ListToolsRequestSchema,
   type CallToolResult,
   type ListToolsResult,
@@ -66,9 +68,7 @@ export function createBeatriceMcpProxyServer(deps: BeatriceMcpProxyDeps): Server
   server.setRequestHandler(ListToolsRequestSchema, async (): Promise<ListToolsResult> => {
     const result = await forwardMcpRequest(deps, 'listTools');
     if (!result.ok) {
-      // 拿不到工具表时报空表, 不抛:抛出去会让整个 MCP server 在 SDK 侧
-      // 被标记为坏掉, 桌面一会儿连上了也不会重问。
-      return { tools: [] };
+      throw new McpError(ErrorCode.InternalError, result.errorCode);
     }
     return result.payload as ListToolsResult;
   });

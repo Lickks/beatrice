@@ -312,6 +312,7 @@ export async function openAwbCodexSession(opts: {
   config: Record<string, unknown>;
   developerInstructionsAppend: string;
   makerMemoryAvailable: boolean;
+  resetDesktopMcpStreams: () => void;
 }> {
   await bindSshSessionTarget(opts.sessionId, opts.workingDir);
 
@@ -402,5 +403,8 @@ export async function openAwbCodexSession(opts: {
     )],
     sshProjectNote: projectNote.length > 0,
   });
-  return { config, developerInstructionsAppend, makerMemoryAvailable };
+  return {
+    config, developerInstructionsAppend, makerMemoryAvailable,
+    resetDesktopMcpStreams: () => disposeCustomMcpStreamSession(opts.sessionId),
+  };
 }

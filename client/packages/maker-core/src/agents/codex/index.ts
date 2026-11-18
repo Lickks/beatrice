@@ -5373,6 +5373,8 @@ export class CodexAgent extends BaseAgent {
      */
     let awbCodexSessionConfig: Record<string, unknown> = {};
     let awbCodexProjectNote = '';
+    let resetDesktopMcpStreams: (() => void) | undefined;
+    const failedMcpServers = new Set<string>();
 
     // 显式上下文预算(AWB 为 Server 目录的 context_window):Codex 对目录外模型只按
     // 自己的默认窗口算自动压缩,1M 窗口的网关模型会「才两成就压缩」。按 thread 下发
@@ -5708,6 +5710,7 @@ export class CodexAgent extends BaseAgent {
       });
       assertCurrentHost('awb codex session prepare');
       awbCodexSessionConfig = prepared.config ?? {};
+      resetDesktopMcpStreams = prepared.resetDesktopMcpStreams;
       awbCodexProjectNote = prepared.developerInstructionsAppend ?? '';
       // 回连桥起不来时 host 只下发 beatrice_ssh。提示词与工具面必须同源同值:
       // 留着 rules + MEMORY.md 索引会让模型去调一个不存在的 beatrice_memory,
@@ -6253,6 +6256,7 @@ export class CodexAgent extends BaseAgent {
       return (async () => {
         if (signal?.aborted || closed) throw new Error('Codex context settings update cancelled');
         if (!threadMayHaveRollout) {
+          failedMcpServers.clear();
           await replaceUnusedThreadWithCurrentProfile(signal);
         } else {
           const released = await releaseCurrentThreadSubscription('context settings refresh', { retireHostOnFailure: false });
@@ -6261,6 +6265,8 @@ export class CodexAgent extends BaseAgent {
             assertCurrentHost('context settings refresh');
             if (closed || signal?.aborted) throw new Error('Codex context settings update cancelled');
             const workspaceConfig = currentThreadWorkspaceConfig(desired);
+            if (forceMcpRefresh) resetDesktopMcpStreams?.();
+            failedMcpServers.clear();
             const resp = await requestProfileLifecycle<ThreadResumeResponse>({
               action: 'refresh', signal,
               request: () => host.request<ThreadResumeResponse>(Method.ThreadResume, {
@@ -6296,6 +6302,35 @@ export class CodexAgent extends BaseAgent {
         }
         appliedContextLimit = desired;
       })();
+    };
+
+    const recoverMcpForNextTurn = async (signal?: AbortSignal): Promise<void> => {
+      if (reviewMode || isTurnInFlight || failedMcpServers.size === 0 || signal?.aborted) return;
+      const deadline = Date.now() + 2_000;
+      const pending = new Set(failedMcpServers);
+      let cursor: string | null = null;
+      let recovered = false;
+      try {
+        for (let page = 0; page < 5 && Date.now() < deadline; page += 1) {
+          const status: CodexMcpServerStatusListResponse = await host.request(
+            Method.McpServerStatusList,
+            { cursor, limit: 100, detail: 'toolsAndAuthOnly', threadId },
+            { timeoutMs: Math.max(1, deadline - Date.now()) },
+          );
+          recovered = status.data.some((server) =>
+            pending.has(server.name) && !server.toolsError &&
+            (Object.keys(server.tools).length > 0 || server.runtimeStatus === 'connected' ||
+              (Object.hasOwn(server, 'toolsError') && server.serverInfo != null)));
+          if (recovered || status.nextCursor === null || status.nextCursor === cursor) break;
+          cursor = status.nextCursor;
+        }
+      } catch {
+        log.debug('Codex MCP availability probe failed', { threadId });
+        return;
+      }
+      if (recovered && !closed && !isTurnInFlight && !signal?.aborted) {
+        await ensureContextLimitForNextTurn(signal, true);
+      }
     };
 
     // The host-level MCP probe can be green while a loaded thread still has an
@@ -10635,6 +10670,9 @@ export class CodexAgent extends BaseAgent {
 
     // ── subscribeThread: notification 路由 + approval handlers ─────────────
     const handlers: ThreadEventHandlers = {
+      mcpStartupStatus: ({ name, status }) => {
+        if (status === 'failed' && typeof name === 'string') failedMcpServers.add(name);
+      },
       // 强制退役(账号切换/auth 失效)时由 host 发结构化信号，按本会话自身真实状态收口。
       // 空闲/已完成 → 静默失效；真实在飞(turn in-flight / turn/start pending /
       // overload retry) → 清理在途状态并推终态 error + Done。
@@ -11841,6 +11879,7 @@ export class CodexAgent extends BaseAgent {
         let turnWorkspaceConfig: ReturnType<typeof currentTurnWorkspaceConfig>;
         let turnThreadWorkspaceConfig: ReturnType<typeof currentThreadWorkspaceConfig>;
         try {
+          if (failedMcpServers.size > 0) await recoverMcpForNextTurn(sendOpts?.signal);
           const contextRefresh = ensureContextLimitForNextTurn(sendOpts?.signal);
           if (contextRefresh) await contextRefresh;
           const profileRefresh = ensureReadonlyReferencesProfileForNextTurn(sendOpts?.signal);
@@ -12355,6 +12394,8 @@ export class CodexAgent extends BaseAgent {
                 ...(mutableServiceTier !== undefined ? { serviceTier: mutableServiceTier } : {}),
                 ...(developerInstructions && !useProxyChannel ? { developerInstructions } : {}),
               };
+              failedMcpServers.clear();
+              resetDesktopMcpStreams?.();
               const resumeResp = await requestToleratingArchivedThread<ThreadResumeResponse>(
                 host,
                 Method.ThreadResume,
@@ -12411,6 +12452,7 @@ export class CodexAgent extends BaseAgent {
                   turnParams.collaborationMode.settings.developer_instructions = null;
                 }
               }
+              if (failedMcpServers.size > 0) await recoverMcpForNextTurn(sendOpts?.signal);
               log.info('thread/resume after stale daemon ok, retrying turn/start', { threadId });
               const resp = await host.request<TurnStartResponse>(Method.TurnStart, turnParams, {
                 timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,

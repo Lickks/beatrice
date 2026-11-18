@@ -2,8 +2,7 @@
  * mcp.test.ts —— 节点侧 MCP 壳的透传语义。
  *
  * 关键不变量:壳自己不认识任何浏览器工具。工具表来自桌面, 调用结果来自桌面;
- * 桌面不可用时 tools/list 报空表(不抛, 否则 SDK 会把整个 server 判死, 桌面
- * 稍后连上也不会重问), tools/call 报结构化 isError。
+ * 桌面不可用时 tools/list 回协议错误，tools/call 报结构化 isError。
  */
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -47,7 +46,7 @@ describe('桌面能力 MCP 的节点壳', () => {
     expect(forwardMcpRequest).toHaveBeenCalledWith(expect.anything(), 'listTools');
   });
 
-  it('桌面不可用时 tools/list 报空表而不是抛错', async () => {
+  it('桌面不可用时 tools/list 报协议错误', async () => {
     forwardMcpRequest.mockResolvedValue({
       ok: false,
       errorCode: 'HOST_NOT_READY',
@@ -55,7 +54,7 @@ describe('桌面能力 MCP 的节点壳', () => {
     });
     const client = await connectShell();
 
-    await expect(client.listTools()).resolves.toEqual({ tools: [] });
+    await expect(client.listTools()).rejects.toThrow('HOST_NOT_READY');
   });
 
   it('tools/call 把 params 原样转发,结果原样回传', async () => {

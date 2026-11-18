@@ -53,9 +53,11 @@ export async function runRawStdioRelay(deps: StreamForwardDeps, opts: RawStdioRe
       if (closed) break;
       const result = await forward('push', line);
       if (!result.ok) {
-        // 单行 push 失败不该打断整条流——真正的终止信号来自 pull 侧的
-        // STREAM_CLOSED,这里只是留个诊断痕迹。
+        // A dropped request or notification leaves the peer in an unknown protocol state.
+        // Close the relay so the next connection starts with a fresh handshake.
         stderr.write(`[beatrice_mcp_proxy] push failed: ${result.message}\n`);
+        rl.close();
+        break;
       }
     }
   })();

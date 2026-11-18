@@ -100,6 +100,7 @@ const SUBSCRIBED_METHODS = [
   'item/reasoning/textDelta',        // raw inner reasoning 增量 (开源模型才发, OpenAI 通常空)
   'account/rateLimits/updated',      // 账号配额变化 (无 threadId, 走全局 fan-out 路径)
   'thread/status/changed',           // 线程级 active_flags (waiting on approval / user input) — turn lifecycle 部分我们自己拼
+  'mcpServer/startupStatus/updated',
   'thread/settings/updated',         // 中途 thread/settings/update 后 server 回带的权威设置快照 (serviceTier / model / effort)
   'serverRequest/resolved',          // 原生 requestUserInput / approval 请求被 server 端自动清理
   'item/autoApprovalReview/started',
@@ -116,7 +117,6 @@ const NOTIFICATIONS_TO_OPT_OUT = [
   // 以下高频通知全仓无消费方 (client 只会落一条 unhandled notification 日志, 实测合计
   // ~2万条/天)。要消费其中任一项时, 先从这里移除再加进 SUBSCRIBED_METHODS。
   'turn/moderationMetadata',
-  'mcpServer/startupStatus/updated',
   'remoteControl/status/changed',
   'item/commandExecution/terminalInteraction',
 ];
@@ -136,6 +136,7 @@ function extractThreadId(method: string, params: unknown): string | null {
 
 export interface ThreadEventHandlers {
   threadStarted?: (params: ThreadStartedNotification['params']) => void;
+  mcpStartupStatus?: (params: { name: string; status: string; failureReason?: string | null }) => void;
   descendantThreadStarted?: (params: ThreadStartedNotification['params']) => void;
   /**
    * 子线程(子代理)自己的 notification,按 lineage 归到 root 订阅者。
@@ -1076,7 +1077,7 @@ export class AppServerHost {
         return;
       }
       // Process-level warnings (config / feature notices) have no thread to route to.
-      if (method === 'warning') return;
+      if (method === 'warning' || method === 'mcpServer/startupStatus/updated') return;
       this.logger.warn('notification missing threadId', { method });
       return;
     }
@@ -1478,6 +1479,7 @@ export class AppServerHost {
     let fn: ((p: never) => void) | undefined;
     switch (method) {
       case 'thread/started': fn = handlers.threadStarted as (p: never) => void; break;
+      case 'mcpServer/startupStatus/updated': fn = handlers.mcpStartupStatus as (p: never) => void; break;
       case 'turn/started': fn = handlers.turnStarted as (p: never) => void; break;
       case 'turn/completed': fn = handlers.turnCompleted as (p: never) => void; break;
       case 'turn/diff/updated': fn = handlers.turnDiffUpdated as (p: never) => void; break;

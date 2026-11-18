@@ -766,6 +766,7 @@ export interface AgentDeps {
   }) => Promise<{
     config?: Record<string, unknown>;
     developerInstructionsAppend?: string;
+    resetDesktopMcpStreams?: () => void;
     /**
      * `beatrice_memory` 这次**真的**下发到工具面了没有。
      *

@@ -223,6 +223,8 @@ def test_codex_turn_drives_app_server() -> None:
     refresh = next(m for m in received if m.get("id") == 77 and "result" in m)
     assert refresh["result"] == {"accessToken": "x"}
     assert [m["type"] for m in sink.messages] == ["tool_use", "tool_result", "text"]
+    assert received[-1]["method"] == "thread/unsubscribe"
+    assert received[-1]["params"] == {"threadId": "th-1"}
 
 
 def test_codex_empty_final_answer_is_not_commentary() -> None:

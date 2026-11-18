@@ -1313,6 +1313,16 @@ class CodexTurn(NativeConversation):
                 self._run_turn()
             except EngineError as error:
                 self._fail(str(error), error.reason)
+            finally:
+                # Keep the rollout, but make the next run initialize its own MCP catalog.
+                # Only release after Codex confirms the current turn is terminal.
+                with self._descendant_changed:
+                    idle = not self._descendant_turns and self._turn_id in self._completed_turns
+                if self._thread_id and idle:
+                    try:
+                        self._call("thread/unsubscribe", {"threadId": self._thread_id}, 3)
+                    except EngineError as error:
+                        log.debug("codex team thread release failed: %s", error.reason)
         return self._result
 
     def control(self, command: dict[str, Any]) -> dict[str, Any]:

@@ -112,7 +112,7 @@ describe('runRawStdioRelay', () => {
     expect(await relay).toBe(0);
   });
 
-  it('单行 push 失败只记诊断日志,不打断后续行', async () => {
+  it('push 失败后结束连接并保留诊断', async () => {
     const { stdin, stdout, stderr } = makeStdio();
     const pushed: Array<string | undefined> = [];
     const relay = runRawStdioRelay(
@@ -135,8 +135,8 @@ describe('runRawStdioRelay', () => {
       },
     );
     stdin.end('{"first":true}\n{"second":true}\n');
-    await relay;
-    expect(pushed).toEqual(['{"first":true}', '{"second":true}']);
+    await expect(relay).resolves.toBe(1);
+    expect(pushed).toEqual(['{"first":true}']);
     expect(readAll(stderr)).toContain('push failed');
   });
 

@@ -7954,6 +7954,35 @@ describe('CodexAgent MCP thread context hooks', () => {
     await resumeHandle.close();
   });
 
+  it('rebuilds the same thread before sending when an MCP that failed during startup recovers', async () => {
+    const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const agent = new CodexAgent(createDeps());
+    let available = false;
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadResume) return { thread: { id: threadId } };
+      if (method === Method.McpServerStatusList) return {
+        data: [{ name: 'custom-http', tools: available ? { ping: {} } : {}, toolsError: available ? null : 'unavailable' }],
+        nextCursor: null,
+      };
+      if (method === Method.TurnStart) return { turn: { id: 'mcp-recovery-turn' } };
+      return undefined;
+    });
+    const handle = await agent.startSession({
+      sessionId: 'session-custom-mcp', resumeSessionId: threadId,
+      model: 'gpt-5.4', workingDir: '/repo',
+    });
+    host.getThreadHandlers()!.mcpStartupStatus?.({ name: 'custom-http', status: 'failed' });
+    host.getThreadHandlers()!.mcpStartupStatus?.({ name: 'custom-http', status: 'ready' });
+    available = true;
+    await handle.send({ type: 'user', content: 'Continue.' });
+    const calls = host.request.mock.calls;
+    const resumeIndex = calls.map(([method]) => method).lastIndexOf(Method.ThreadResume);
+    expect(calls[resumeIndex]?.[1]).toMatchObject({ threadId });
+    expect(calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(2);
+    expect(resumeIndex).toBeLessThan(calls.findIndex(([method]) => method === Method.TurnStart));
+    await handle.close();
+  });
+
   it('cold-resumes the same Codex thread when its configured scheduler MCP is missing', async () => {
     const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const agent = new CodexAgent(createDeps({ systemPrompt: 'HOST PRODUCT PROMPT' }));
