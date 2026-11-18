@@ -989,14 +989,16 @@ class RunExecution(threading.Thread):
             file_snapshot = None
             if isinstance(sink, RawEventSink):
                 file_snapshot = self.runner.capture_chat_files(op, cwd, self.payload, "turn-start")
+            start_rejected = True
             started = self.runner.cp.post(f"/node/v1/runs/{self.run_id}/start",
-                                {"node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch,
+                                {"run_token": self.payload["run_token"],
+                                 "node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch,
                                  **({"generation": sink.generation, "chat_temp_dir": sink.chat_temp_dir,
                                      "file_snapshot": file_snapshot}
                                     if isinstance(sink, RawEventSink) else {})})
             if not isinstance(started, dict) or started.get("status") != "running" or started.get("cancel"):
-                start_rejected = True
                 raise EngineError("run start rejected", "cancelled")
+            start_rejected = False
             self.status = "running"
             req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))

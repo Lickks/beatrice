@@ -283,12 +283,14 @@ def test_temporary_failure_keeps_production_question_waiting_until_recovery(monk
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
-@pytest.mark.parametrize("rejection", ["claim", "start"])
+@pytest.mark.parametrize("rejection", ["claim", "start", "start_http"])
 def test_rejected_dispatch_never_runs_an_engine(monkeypatch, tmp_path, engine, rejection):
     f = production_run(monkeypatch, tmp_path, engine, [])
     original = f.runner.cp.post
 
     def post(path, body, **kwargs):
+        if path.endswith("/start") and rejection == "start_http":
+            raise mod.CPError("dispatch ended", status=409)
         if path.endswith("/" + rejection):
             return {"accepted": False} if rejection == "claim" else {"status": "failed", "cancel": False}
         return original(path, body, **kwargs)
@@ -302,5 +304,5 @@ def test_rejected_dispatch_never_runs_an_engine(monkeypatch, tmp_path, engine, r
     assert called == []
     assert f.cp.attempts == []
     assert not any(p.endswith(("/complete", "/fail")) for p in f.cp.paths)
-    if rejection == "start":
+    if rejection != "claim":
         assert len(f.released) == 1

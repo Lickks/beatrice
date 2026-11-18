@@ -81,6 +81,17 @@ class TeamHarness:
         mount_team(self.app, self.ctx, start_jobs=False)
         self.client = TestClient(self.app)
         self.default_node = self.add_node("node-default")
+        self.dispatched_runs: dict[str, dict[str, Any]] = {}
+
+    def start_dispatch(self, dispatch: dict[str, Any], details: dict[str, Any]) -> dict[str, Any]:
+        path = f"/team/node/v1/runs/{dispatch['run_id']}"
+        receipt = {"run_token": dispatch["run_token"]}
+        headers = self.default_node["headers"]
+        claimed = self.client.post(path + "/claim", json=receipt, headers=headers)
+        assert claimed.status_code == 200 and claimed.json()["result"]["accepted"], claimed.text
+        response = self.client.post(path + "/start", json={**details, **receipt}, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()["result"]
 
     @staticmethod
     def default_node_handler(node_id: str, method: str, params: dict[str, Any]) -> Any:

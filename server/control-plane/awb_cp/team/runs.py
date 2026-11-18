@@ -1213,16 +1213,23 @@ class RunService:
             raise TeamNotFound("run not found", "team_run_not_found")
         return run
 
+    @staticmethod
+    def _valid_dispatch_token(session: Session, run: tm.TeamRun, token: Any) -> bool:
+        if not isinstance(token, str) or not token:
+            return False
+        receipt = session.get(tm.TeamRunToken, sha256_hex(token))
+        if receipt is None or receipt.run_id != run.id or receipt.revoked_at is not None:
+            return False
+        expires = parse_iso(receipt.expires_at)
+        return expires is not None and expires > now_dt()
+
     def report_claim(self, node_id: str, run_id: str, token: str) -> dict[str, bool]:
         """先确认本次派发，节点获准后才能准备工位。未确认的派发可撤销并复用运行 ID。"""
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
-            receipt = session.get(tm.TeamRunToken, sha256_hex(token))
-            expires = parse_iso(receipt.expires_at) if receipt is not None else None
             context = run.context_json or {}
             if (run.status != "dispatched" or context.get("dispatch_received") is not False
-                    or receipt is None or receipt.run_id != run.id or receipt.revoked_at is not None
-                    or expires is None or expires <= now_dt()):
+                    or not self._valid_dispatch_token(session, run, token)):
                 return {"accepted": False}
             run.context_json = {**context, "dispatch_received": True}
             run.last_seen_at = iso()
@@ -1236,6 +1243,7 @@ class RunService:
             return
         if (run.status == "dispatched" and run.started_at is None
                 and (run.context_json or {}).get("dispatch_received") is False):
+            # 只有新协议明确记录为未接单时才复用 ID，旧数据无法证明未执行。
             self._revoke_tokens(session, run.id)
             self._set_status(session, run, "queued", node_id=None, dispatched_at=None, last_seen_at=None,
                              lock_key=None, delivered_comment_ids_json=[])
@@ -1247,6 +1255,9 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             if run.status not in ("dispatched", "running"):
                 return {"status": run.status, "cancel": True}
+            if (run.context_json or {}).get("dispatch_received") is not True or not self._valid_dispatch_token(
+                    session, run, body.get("run_token")):
+                raise TeamConflict("run dispatch is no longer current", "team_run_dispatch_stale")
             from awb_cp.team.chat_native import validate_report
             validate_report(session, run, body)
             if run.chat_id and "file_snapshot" in body:
@@ -1263,7 +1274,6 @@ class RunService:
             if body.get("session_id"):
                 run.session_id = body["session_id"]
             if run.status == "dispatched":
-                run.context_json = {**(run.context_json or {}), "dispatch_received": True}
                 self._set_status(session, run, "running", started_at=iso(), last_seen_at=iso())
             return {"status": run.status, "cancel": False}
 

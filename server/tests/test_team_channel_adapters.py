@@ -414,7 +414,8 @@ def test_issue_from_weaver_reports_each_run_back() -> None:
             run = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id))
             run_id, issue_id = run.id, issue.id
         def comment_then_finish(content: str) -> None:
-            c.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
+            polled = c.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
+            dispatch = next(cmd["run"] for cmd in polled.json()["result"]["commands"] if cmd["type"] == "run")
             with x.h.ctx.session() as s:
                 blob = save_blob(s, x.h.ctx, space_id="tsp", filename="r.pdf", content_type="application/pdf",
                                  data=b"%PDF", created_by_type="employee", created_by_id=x.emp)
@@ -427,9 +428,9 @@ def test_issue_from_weaver_reports_each_run_back() -> None:
                 s.add(tm.TeamAttachment(id=new_id("tatt"), space_id="tsp", blob_id=blob.id, comment_id=cm.id,
                                         uploader_type="employee", uploader_id=x.emp, filename="r.pdf",
                                         content_type="application/pdf", size_bytes=4, created_at=iso()))
-            for path, body in ((f"runs/{run_id}/start", {"work_dir": "/w"}),
-                               (f"runs/{run_id}/complete", {"output": "x", "session_id": "s1", "work_dir": "/w"})):
-                assert c.post(f"/team/node/v1/{path}", json=body, headers=x.h.default_node["headers"]).status_code == 200
+            x.h.start_dispatch(dispatch, {"work_dir": "/w"})
+            assert c.post(f"/team/node/v1/runs/{run_id}/complete", headers=x.h.default_node["headers"],
+                          json={"output": "x", "session_id": "s1", "work_dir": "/w"}).status_code == 200
 
         before = len(plugin.commands)
         comment_then_finish("修好了")

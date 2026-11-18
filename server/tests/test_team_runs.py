@@ -49,10 +49,17 @@ def poll(h, runs=(), wait=0):
     r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [{"run_id": i, "status": "running"} for i in runs], "wait_sec": wait},
                       headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
-    return r.json()["result"]["commands"]
+    commands = r.json()["result"]["commands"]
+    for command in commands:
+        if command["type"] == "run":
+            dispatch = command["run"]
+            h.dispatched_runs[dispatch["run_id"]] = dispatch
+    return commands
 
 
 def node(h, path, body):
+    if path.endswith("/start"):
+        return h.start_dispatch(h.dispatched_runs[path.split("/")[1]], body)
     r = h.client.post(f"/team/node/v1/{path}", json=body, headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
     return r.json()["result"]
@@ -979,12 +986,22 @@ def test_lost_unaccepted_dispatch_returns_to_queue_without_retry() -> None:
     assert replacement["run"]["run_id"] == run_id
     renewed = replacement["run"]["run_token"]
     assert renewed != token
+    premature = h.client.post(f"/team/node/v1/runs/{run_id}/start", json={"run_token": renewed},
+                              headers=h.default_node["headers"])
+    assert premature.status_code == 409
     assert node(h, f"runs/{run_id}/claim", {"run_token": token}) == {"accepted": False}
     assert node(h, f"runs/{run_id}/claim", {"run_token": renewed}) == {"accepted": True}
     assert node(h, f"runs/{run_id}/claim", {"run_token": renewed}) == {"accepted": False}
+    late = h.client.post(f"/team/node/v1/runs/{run_id}/start", json={"run_token": token},
+                         headers=h.default_node["headers"])
+    assert late.status_code == 409 and late.json()["code"] == "team_run_dispatch_stale"
     with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).status == "dispatched"
         assert s.get(tm.TeamRun, run_id).attempt == 1
         assert s.query(tm.TeamRun).count() == 1
+    current = h.client.post(f"/team/node/v1/runs/{run_id}/start", json={"run_token": renewed},
+                            headers=h.default_node["headers"])
+    assert current.status_code == 200 and current.json()["result"]["status"] == "running"
 
 
 def test_recovery_of_an_accepted_dispatch_still_uses_a_new_run() -> None:
@@ -1002,3 +1019,20 @@ def test_recovery_of_an_accepted_dispatch_still_uses_a_new_run() -> None:
         assert s.get(tm.TeamRun, run_id).status == "failed"
         retry = s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one()
         assert retry.attempt == 2
+
+
+def test_recovery_does_not_reissue_a_legacy_dispatch_with_unknown_receipt() -> None:
+    from awb_cp.team.core import iso_after
+
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        run.dispatched_at = iso_after(-61)
+        run.context_json = {k: v for k, v in run.context_json.items() if k != "dispatch_received"}
+    poll(h)
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).failure_reason == "runtime_recovery"
+        assert s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one().attempt == 2
