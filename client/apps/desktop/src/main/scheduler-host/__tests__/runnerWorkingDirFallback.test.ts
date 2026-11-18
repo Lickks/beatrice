@@ -137,12 +137,19 @@ function createRunnerHarness(
 ) {
   const notifier: Notifier = { notify: vi.fn(async () => undefined) };
   const logger: Logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
-  const createSession = vi.fn(async (_opts: unknown) => session);
+  let liveSession: Session | undefined;
+  const createSession = vi.fn(async (_opts: unknown) => {
+    liveSession = session;
+    return session;
+  });
   const maker = {
     createSession,
+    getSession: vi.fn((id: string) => liveSession?.id === id ? liveSession : undefined),
     getSessionMeta: vi.fn(async () => null),
     isSessionAlive: vi.fn(() => false),
-    closeSession: vi.fn(async () => undefined),
+    closeSession: vi.fn(async (id: string) => {
+      if (liveSession?.id === id) liveSession = undefined;
+    }),
   } as unknown as Maker;
   const runner = new MakerScheduleRunner({
     maker,

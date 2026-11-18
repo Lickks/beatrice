@@ -3354,7 +3354,7 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(h.sendToAgent.mock.calls[1]?.[1]).toEqual({ type: 'user', content: 'next' });
   });
 
-  it('preserveInputBoundary keeps the input signal alive but still clears active state (#1930)', async () => {
+  it('preserveInputBoundary keeps the replacement input alive until the replacement turn ends (#1930)', async () => {
     const h = createHarness();
     const sid = 'session-close-preserve-input-boundary';
     const sendStarted = deferred<void>();
@@ -3377,13 +3377,17 @@ describe('AgentInputCoordinator send transaction', () => {
     await flush();
     expect(capturedSignal?.aborted).toBe(false);
 
-    // 但其余清理照常:activeTurn 已清,新消息可排队。
+    // 后续消息可以排队，旧进程 close 不替新进程完成这轮。
     h.sendToAgent.mockResolvedValueOnce(sendSuccess());
     h.coordinator.enqueue(sid, makeItem('q-2', 'second'));
     sendGate.resolve(sendSuccess());
     await sendPromise;
     await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+    h.coordinator.onTurnEvent(sid, 'done');
+    await flush();
     expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+    expect(h.sendToAgent.mock.calls[1]?.[1]).toEqual({ type: 'user', content: 'second' });
   });
 
   it('aborts the input boundary on plain session close (no preserve flag)', async () => {

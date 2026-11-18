@@ -380,7 +380,7 @@ describe('sendToSession ordering', () => {
     expect(createBranch).toContain('const sendResult = await sendUserMessageWithAwaitedGitBaseline(session, message, clientId, {');
     expect(createBranch).toContain('planMode: false,');
     expectOrder(createBranch, 'onAccepted: async () => {', 'notifyAgentIslandUserPrompt(session, persistedContent ?? message, {');
-    expectOrder(createBranch, 'notifyAgentIslandUserPrompt(session, persistedContent ?? message, {', 'await createDbMessage(session.id, {');
+    expectOrder(createBranch, 'notifyAgentIslandUserPrompt(session, persistedContent ?? message, {', 'await createUserMessageDurably(session.id, {');
     expect(createBranch).toContain('content: persistedContent ?? message,');
     expect(createBranch).not.toContain('persist user message failed (non-fatal)');
     expect(createBranch).toContain('if (isSessionRunningError(err))');
@@ -405,11 +405,11 @@ describe('sendToSession ordering', () => {
       createBranch.indexOf(sendCallEndNeedle) + sendCallEndNeedle.length,
     );
 
-    expect(acceptedBlock).toContain('await createDbMessage(session.id, {');
+    expect(acceptedBlock).toContain('await createUserMessageDurably(session.id, {');
     expect(acceptedBlock).toContain('notifyAgentIslandUserPrompt(session, persistedContent ?? message, {');
     expect(acceptedBlock).toContain('broadcastSessionCreated(session.id);');
-    expectOrder(acceptedBlock, 'notifyAgentIslandUserPrompt(session, persistedContent ?? message, {', 'await createDbMessage(session.id, {');
-    expectOrder(acceptedBlock, 'await createDbMessage(session.id, {', 'broadcastSessionCreated(session.id);');
+    expectOrder(acceptedBlock, 'notifyAgentIslandUserPrompt(session, persistedContent ?? message, {', 'await createUserMessageDurably(session.id, {');
+    expectOrder(acceptedBlock, 'await createUserMessageDurably(session.id, {', 'broadcastSessionCreated(session.id);');
     expect(afterSendResolves).not.toContain('broadcastSessionCreated(session.id);');
     expect(countOccurrences(createBranch, 'broadcastSessionCreated(session.id);')).toBe(1);
   });
@@ -532,8 +532,8 @@ describe('sendToSession ordering', () => {
   it('publishes Agent Island prompt preview from send intent and wires commit rollback', () => {
     const makerSendCreateDbMessageBlock = extractBetween(
       source,
-      'const createUserMessageDurably:',
-      'const { sendToAgentAccepted: sendToAgentAcceptedUnlocked }',
+      'async function createUserMessageDurably(',
+      'const readAutoReviewHistory = async',
     );
     const makerSendPreviewHookBlock = extractBetween(
       source,
@@ -575,8 +575,8 @@ describe('sendToSession ordering', () => {
     const block = extractSendToSessionSource();
     // 同 sendPersistedUserMessageToSession 的顺序硬约束(Codex review P2):
     // prompt preview 可先发,但 accepted 副作用仍必须等落库成功后才执行。
-    expectOrder(block, 'notifyAgentIslandUserPrompt(previewSessionMeta', 'await createDbMessage(targetSessionId, {');
-    expectOrder(block, 'await createDbMessage(targetSessionId, {', 'await runAcceptedCallback(onAccepted, targetSessionId, clientId);');
+    expectOrder(block, 'notifyAgentIslandUserPrompt(previewSessionMeta', 'await createUserMessageDurably(targetSessionId, {');
+    expectOrder(block, 'await createUserMessageDurably(targetSessionId, {', 'await runAcceptedCallback(onAccepted, targetSessionId, clientId);');
     const liveBranch = extractBetween(
       block,
       'live = maker.getSession(targetSessionId);',

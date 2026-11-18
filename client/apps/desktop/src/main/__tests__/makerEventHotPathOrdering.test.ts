@@ -620,11 +620,12 @@ describe('maker:event hot path ordering', () => {
     );
   });
 
-  it('preserves only a waiting Codex reconnect-stall retry across its exact provider rebuild', () => {
+  it('preserves only a waiting reconnect or Worker-stream retry across its exact provider rebuild', () => {
     const closedBlock = extractReleaseWiredSessionSource();
 
     expect(source).toContain('const pendingCodexReconnectStalledRebuilds = new WeakMap<Session, number>();');
-    expect(source).toContain("if (signals.reason === 'codex_reconnect_stalled') {");
+    expect(source).toContain("if (signals.reason === 'codex_reconnect_stalled' || workerStreamEnded) {");
+    expect(source).toContain("item.origin?.kind === 'orca' && isUnexpectedWorkerStreamEnd(signals)");
     expect(source).toContain(
       'pendingCodexReconnectStalledRebuilds.set(runtimeSession, decision.attemptToken);',
     );

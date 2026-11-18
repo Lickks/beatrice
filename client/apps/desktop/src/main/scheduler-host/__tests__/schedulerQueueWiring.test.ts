@@ -4,6 +4,7 @@ import type { StartSchedulerDeps } from '../index';
 
 const mocks = vi.hoisted(() => ({
   restore: vi.fn<(sessionId: string) => Promise<boolean>>(),
+  pendingInput: vi.fn<(sessionId: string) => boolean>(),
   lastUserActionAt: vi.fn<(sessionId: string) => number | null>(),
   runnerDeps: null as MakerScheduleRunnerDeps | null,
 }));
@@ -32,6 +33,7 @@ vi.mock('../../maker-ipc/register.js', () => ({
   recordDispatchedModel: vi.fn(),
   broadcastSessionCreated: vi.fn(), cancelSchedulerAutoResume: vi.fn(),
   enqueueSchedulerPrompt: vi.fn(), hasQueuedSchedulerPrompt: vi.fn(),
+  hasPendingSchedulerTargetInput: mocks.pendingInput,
   isSchedulerAutoResumePending: vi.fn(), isSchedulerPromptTracked: vi.fn(),
   isSchedulerTargetSessionBusy: vi.fn(), onSchedulerAutoResumeFailed: vi.fn(),
   removeQueuedSchedulerPrompt: vi.fn(),
@@ -60,6 +62,7 @@ import { resetScheduler, startScheduler } from '../index';
 afterEach(async () => {
   await resetScheduler();
   mocks.restore.mockReset();
+  mocks.pendingInput.mockReset();
   mocks.lastUserActionAt.mockReset();
   mocks.runnerDeps = null;
 });
@@ -77,6 +80,9 @@ describe('scheduler queue wiring', () => {
     expect(restore).toBe(mocks.restore);
     await expect(restore!('restored-session')).resolves.toBe(restored);
     expect(mocks.restore).toHaveBeenCalledExactlyOnceWith('restored-session');
+    mocks.pendingInput.mockReturnValue(restored);
+    expect(mocks.runnerDeps?.schedulerQueue?.hasPendingInput?.('restored-session')).toBe(restored);
+    expect(mocks.pendingInput).toHaveBeenCalledExactlyOnceWith('restored-session');
     // #7104 / unit: runner tests inject this bridge directly; startup must also
     // forward the live recovery clock so old messages still receive courtesy.
     const actionAt = restored ? 1_000_000 : null;
