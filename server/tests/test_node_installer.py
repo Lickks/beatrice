@@ -162,3 +162,48 @@ def test_osc8_hyperlink_does_not_append_terminal_control_characters():
 @pytest.mark.parametrize("target", ["https://claude.com.attacker.example/authorize", "https://evil-claude.com/authorize", "https://user:password@claude.com/authorize", "http://claude.com/authorize"])
 def test_claude_authorization_does_not_publish_untrusted_links(target):
     assert "url" not in login_view(target, "claude")
+
+
+def test_database_retry_reuses_the_same_database_and_account(installer, monkeypatch):
+    created = {"database": False, "account": False}
+    cursor = Mock()
+    cursor.__enter__ = Mock(return_value=cursor)
+    cursor.__exit__ = Mock(return_value=False)
+    connection = Mock()
+    connection.cursor.return_value = cursor
+    job = {"id": "test-install", "config": {"public": {"mysql_host": "mysql.example", "mysql_port": 3306}}}
+    config = {**job["config"]["public"], "mysql_user": "provisioner", "mysql_source": "192.0.2.%"}
+    secret = {"mysql_ca": "test-ca", "mysql_password": "test-password", "db_password": "node-password"}
+    interrupted = False
+
+    def execute(statement, params=None):
+        nonlocal interrupted
+        statement = statement.lstrip()
+        if statement.startswith("SELECT SCHEMA_NAME"):
+            cursor.fetchone.return_value = ("bn_test-install",) if created["database"] else None
+        elif statement.startswith("SELECT User FROM"):
+            cursor.fetchone.return_value = ("bn_test-install",) if created["account"] else None
+        elif statement.startswith("CREATE DATABASE"):
+            assert not created["database"]
+            created["database"] = True
+        elif statement.startswith("CREATE USER"):
+            assert not created["account"]
+            created["account"] = True
+        elif statement.startswith("SHOW TABLES"):
+            cursor.fetchall.return_value = (("beatrice_installation",), ("schema_meta",))
+        elif statement.startswith("SELECT id FROM"):
+            cursor.fetchall.return_value = ((job["id"],),)
+        elif statement.startswith("CREATE TABLE IF NOT EXISTS operators") and not interrupted:
+            interrupted = True
+            raise OSError("connection lost during schema initialization")
+
+    cursor.execute.side_effect = execute
+    monkeypatch.setattr("awb_cp.node_installer.pymysql.connect", lambda **_options: connection)
+    monkeypatch.setattr("awb_cp.node_installer.ASSETS", Path(__file__).resolve().parents[2] / "deploy/production/sql")
+
+    with pytest.raises(OSError, match="connection lost"):
+        installer._database(job, secret, config)
+    db, account = installer._database(job, secret, config)
+    assert db == account == "bn_test-install"
+    assert created == {"database": True, "account": True}
+    assert connection.close.call_count == 2

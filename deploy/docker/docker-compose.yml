@@ -112,7 +112,7 @@ services:
       args:
         DEBIAN_MIRROR: ${AWB_BUILD_DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn}
         PYTHON_PACKAGE_INDEX: ${AWB_BUILD_PYTHON_INDEX:-https://mirrors.aliyun.com/pypi/simple/}
-        AWB_SERVER_VERSION: lab
+        AWB_SERVER_VERSION: 0.0.0-lab
     image: beatrice-control-plane:lab
     logging: *default-logging
     container_name: beatrice-control-plane
@@ -160,7 +160,7 @@ services:
       args:
         DEBIAN_MIRROR: ${AWB_BUILD_DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn}
         PYTHON_PACKAGE_INDEX: ${AWB_BUILD_PYTHON_INDEX:-https://mirrors.aliyun.com/pypi/simple/}
-        AWB_SERVER_VERSION: lab
+        AWB_SERVER_VERSION: 0.0.0-lab
         NPM_REGISTRY: ${AWB_ENGINE_NPM_REGISTRY:-https://registry.npmmirror.com}
     image: beatrice-execution-node:lab
     container_name: beatrice-node-a
