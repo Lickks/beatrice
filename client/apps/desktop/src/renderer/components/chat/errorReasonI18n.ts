@@ -48,3 +48,19 @@ export const ERROR_REASON_I18N_KEYS: Record<string, string> = {
   // `{{model}}` 的键，否则任何直接 `t(map[reason])` 的消费方会渲染出裸占位符。
   [MODEL_UNAVAILABLE_REASON]: 'chat.errorBanner.modelUnavailableNoModel',
 };
+
+const SILENT_STOP_CAUSE_KEYS: Record<string, string> = {
+  budget: 'logic.errors.silentStopBudget',
+  'rate-limit': 'logic.errors.silentStopRateLimit',
+  'session-breaker': 'logic.errors.silentStopBreaker',
+  'dispatch-not-accepted': 'logic.errors.silentStopDispatchRejected',
+  'dispatch-error': 'logic.errors.silentStopDispatchError',
+};
+
+export function errorReasonI18nKeyFor(reason: string | null | undefined, message: string): string | undefined {
+  if (reason === 'silent-stop-exhausted') {
+    const cause = /\nsilentStopFailureCause=([a-z-]+)$/.exec(message)?.[1];
+    if (cause && Object.hasOwn(SILENT_STOP_CAUSE_KEYS, cause)) return SILENT_STOP_CAUSE_KEYS[cause];
+  }
+  return reason ? ERROR_REASON_I18N_KEYS[reason] : undefined;
+}

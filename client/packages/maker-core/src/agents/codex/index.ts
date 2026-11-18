@@ -6830,7 +6830,7 @@ export class CodexAgent extends BaseAgent {
             // 审阅器故障降级来的 ask 提示一次,让用户知道为何突然开始被问。
             // 用户点「允许」只批准当前这一次,不再重新跑审阅器。
             if (decision.unavailable) {
-              autoReviewUnavailableNotice.notify();
+              autoReviewUnavailableNotice.notify(decision.unavailableReason);
               unavailableHandoff = true;
               if (approvalRequest.kind === 'permission') {
                 approvalRequest = annotatePermissionRequestForUnavailableReview(approvalRequest);
