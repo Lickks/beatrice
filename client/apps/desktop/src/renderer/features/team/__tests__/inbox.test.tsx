@@ -54,12 +54,13 @@ vi.mock('../components/motion', async (orig) => {
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
-  IssueDetailPage: ({ back, extraActions, onDone }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void }) => {
+  IssueDetailPage: ({ back, extraActions, onDone, onDeleted }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void; onDeleted?: () => void }) => {
     const { issueId, spaceId } = useParams();
     return (
       <div>
         <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>
         {onDone && <button onClick={onDone}>detail-done</button>}
+        {onDeleted && <button onClick={onDeleted}>detail-deleted</button>}
         {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
         {extraActions}
       </div>
@@ -556,6 +557,18 @@ describe('InboxPage layout & recovery', () => {
         </Routes>
       </MemoryRouter>,
     );
+
+  it('drops the deleted task and keeps the inbox open when the embedded detail is deleted', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Other task' })]);
+    renderAt('/team/s1/inbox?issue=i1');
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'detail-deleted' }));
+
+    await waitFor(() => expect(screen.queryByTestId('issue-detail')).toBeNull());
+    expect(screen.getByText('Other task')).toBeTruthy();
+    expect(screen.queryByText('Fix it')).toBeNull();
+  });
 
   it('selected row uses the Solo active colors; failed runs get a badge and a plain-language reason', async () => {
     api.get.mockResolvedValue([

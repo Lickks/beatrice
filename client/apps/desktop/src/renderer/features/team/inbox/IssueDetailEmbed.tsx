@@ -18,7 +18,14 @@ interface EmbedProps {
   onBack?: () => void;
 }
 
-function DetailEmbed({ kind, id, returnTo, onBack, onDone, commentId }: EmbedProps & { kind: 'issue' | 'goal'; id: string; commentId?: string; onDone?: () => void }) {
+interface IssueEmbedActions {
+  commentId?: string;
+  /** 任务详情头部「标记为已完成 / 归档」处理完后调：归档这条通知 */
+  onDone?: () => void;
+  onDeleted?: () => void;
+}
+
+function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
   const { t } = useTranslation('teamInbox');
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -42,7 +49,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, commentId }: EmbedPro
     <div className="flex min-h-0 min-w-0 flex-1">
       <Routes location={`${base}/${encodeURIComponent(id)}`}>
         {kind === 'issue' ? (
-          <Route path=":issueId" element={<IssueDetailPage extraActions={open} onDone={onDone} back={back} highlightCommentId={commentId} readsInbox={false} />} />
+          <Route path=":issueId" element={<IssueDetailPage extraActions={open} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={commentId} readsInbox={false} />} />
         ) : (
           <Route path=":goalId" element={<GoalDetailPage extraActions={open} back={back} />} />
         )}
@@ -51,7 +58,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, commentId }: EmbedPro
   );
 }
 
-export function IssueDetailEmbed({ issueId, ...rest }: EmbedProps & { issueId: string; commentId?: string; /** 任务详情头部「标记为已完成 / 归档」处理完后调：归档这条通知 */ onDone?: () => void }) {
+export function IssueDetailEmbed({ issueId, ...rest }: EmbedProps & IssueEmbedActions & { issueId: string }) {
   return <DetailEmbed kind="issue" id={issueId} {...rest} />;
 }
 
