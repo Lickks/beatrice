@@ -62,10 +62,10 @@
 
 ## 行为验收用例
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。干活的会话只写代码、跑单测、写用例、push，不碰 lab 和 `Beatrice-dev`；只改界面层时 push 后热替换到本机 dev，见下文「同步到本机」。真环境里的验证集中在验收轮：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。开发中需要端到端验证时，优先在 227 跑本次相关用例，按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)选层。定时验收轮独立运行：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
 
 - 完成标准：相关单测通过、本次新增 / 改动的用例已写好入库、已 push。收尾汇报写清这些用例编号，以及用户在验收轮之后去哪儿验、该看到什么
-- 调试非得在真环境里反复跑时才自己动手，跑完就放：lab 用 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh <用例文件或 文件::用例名>`（重建到最新的 `Beatrice` 再只跑这些）；桌面按下文「手动重启」重启 dev，再 `ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`（周档用例加 `ACC_WEEKLY=1 ALLOW_FULL=1`）。桌面用例连着 lab 的 CP，有人在跑桌面用例时别重建 lab
+- 开发期验证：Server / 管理端走 227 lab；跨平台桌面用例以 227 上的预构建 Linux 客户端为目标。当前只验证了 Linux 客户端能启动到登录页，客户端连 lab 的自动化入口待跑通。开发中需要立即验证桌面链路时，仍用本机 `Beatrice-dev` 跑对应单条用例，见[测试规范第 4 节](docs/guides/测试规范.md#4-l4桌面-ui-走查)。
 - 改到 `server/**`（含 admin-ui、`libexec` 脚本）：push 后 lab 不会自动更新，客户端新、节点旧时功能可能静默不出现。收尾汇报第一句写清这个功能现在在 lab 上能不能用；用户要马上测，就用下文的 `lab_deploy.sh` 重建，确认节点已是新代码、功能的前置配置满足后，再让用户测
 - 新功能、修 bug：每个行为只在一层测，能往下放就往下放（单测、组件测试优先），选层按[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。要写端到端用例的，先在清单加行（不用等用户拍板）、标上「为什么下层测不到」（标签见清单开头，`check_cases.py` push 时查），再写用例、再改代码
 - 已入库用例随行为变更直接改期望和步骤，不用等用户确认，收尾汇报写明改了哪些；不为凑绿 skip、删掉或放宽断言
@@ -107,9 +107,9 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 |---|---|---|
 | 开发工作区（Linux，本仓所在） | 写代码、commit、push；Python 单测、单文件 / 单包检查 | `Bash` |
 | 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
-| 远程测试机（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器01` |
+| 远程测试机（`10.0.9.227`） | Docker lab（CP、执行节点、MySQL）、开发期端到端验证 | `beatrice_ssh`，主机 `测试服务器01` |
 
-- 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
+- 开发工作区负责构建客户端。227 通过容器运行预构建的 Linux Electron 客户端。Windows 专属行为及 Windows 安装包在 Windows 环境验证。
 - desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
 - Server 测试在开发工作区跑，只跑改动相关的文件：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。不带路径的全量 pytest 只在动 `server/**` 目录结构、改共用基建 / 测试基建、schema / 协议、发版前跑，「保险起见」「收尾确认一下」都不算理由；连库用例自动借测试机的 MySQL 真跑，只剩要 root 的跳过，去测试机容器补跑，见测试规范第 8 节
 - 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、周档和整套桌面用例；属于上面列的场景时，在命令里加 `ALLOW_FULL=1` 放行，并在汇报里写明理由
