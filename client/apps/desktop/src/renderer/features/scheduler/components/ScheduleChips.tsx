@@ -1084,7 +1084,7 @@ export function ModelEffortChip({
   onChangeProviderId: (providerId: string) => void;
   /** 0 个 / 引导连接来源时跳设置→供应商页;不传则来源轨不显示「连接」入口。 */
   onNavigateToProviders?: () => void;
-  /** Fast 模式状态 + 回调(与聊天一致，放在模型列表底部)。绑定任务同样保存，下一次触发时应用。 */
+  /** 绑定任务保存的 Fast 状态，下一次触发时应用。 */
   fastMode?: boolean;
   onChangeFast?: (v: boolean) => void;
 }) {

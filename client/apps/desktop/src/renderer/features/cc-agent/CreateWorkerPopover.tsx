@@ -849,11 +849,8 @@ export function CreateWorkerPopover({
             <div className="mb-2 text-12 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">
               {t('orca.createWorker.modelLabel')}
             </div>
-            {/* composer 同款全功能标准面板(2026-07 用户定稿基准:全软件一个模型选择面板,
-                处处同行为):供应商分段、订阅来源、列表底部的推理强度和 Fast;选定来源随创建参数显式下发,由 OrcaWorkerCreationService
-                精确 preflight。device-link 远程创建维持既有退化:被控端纯列表、无来源维度,
-                面板内的 Fast 依赖来源目录，故远程仍用
-                外置 FastModeToggle,不能删。 */}
+            {/* 模型目录与聊天共用选择器。选定来源随创建参数下发，由服务端校验。
+                device-link 远程创建保留独立的 Fast 开关。 */}
             <div className="flex min-w-0 items-center gap-2">
               {deviceId && currentModelSupportsFast && (
                 <FastModeToggle enabled={fast} onToggle={() => setFast((v) => !v)} />

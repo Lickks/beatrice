@@ -2412,7 +2412,7 @@ describe('ModelSelector trigger variants', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('toggles Fast for the selected model from the footer', () => {
+  it('keeps the footer limited to effort for Fast-capable models', () => {
     const onFastModeChange = vi.fn();
     agentCapabilitiesRef.capabilities = {
       ...agentCapabilitiesRef.DEFAULT_CAPABILITIES,
@@ -2439,18 +2439,12 @@ describe('ModelSelector trigger variants', () => {
         onEffortChange: vi.fn(),
         onFastModeChange,
       } as const;
-      const { rerender } = render(React.createElement(ModelSelectorContent, props));
-      const fast = screen.getByRole('button', { name: 'Fast Mode' });
-      expect(screen.getByRole('listbox').contains(fast)).toBe(false);
-      fireEvent.click(fast);
-      expect(onFastModeChange).toHaveBeenCalledWith(true);
-      expect(props.onProviderChange).not.toHaveBeenCalled();
-
-      rerender(React.createElement(ModelSelectorContent, {
-        ...props,
-        modelId: 'claude-opus-4-8',
-      }));
+      render(React.createElement(ModelSelectorContent, props));
       expect(screen.queryByRole('button', { name: 'Fast Mode' })).toBeNull();
+      const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
+      fireEvent.keyDown(slider, { key: 'End' });
+      expect(props.onEffortChange).toHaveBeenCalledWith('high');
+      expect(onFastModeChange).not.toHaveBeenCalled();
     } finally {
       agentCapabilitiesRef.capabilities = agentCapabilitiesRef.DEFAULT_CAPABILITIES;
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;

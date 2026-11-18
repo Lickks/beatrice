@@ -44,7 +44,6 @@ import { XDIncMark } from '@/components/icons/XDIncMark';
 import { hasProviderLogo, ProviderLogoMark } from '@/components/icons/ProviderLogoMark';
 import { agentOptionOf } from './agentOptions';
 import type { SelectableVendor } from '@/lib/agentVendors';
-import { FastModeToggle } from './FastModeToggle';
 import {
   UnifiedModelPanel,
   type UnifiedModelPanelProps,
@@ -492,7 +491,7 @@ interface ModelSelectorProps {
   sourceDisconnected?: boolean;
   /** 语义同 ModelSelectorContentProps.actualRoute(仅已建会话传 true)。 */
   actualRoute?: boolean;
-  /** 支持 Fast 的模型在列表底部用此回调切换。 */
+  /** 当前模型的 Fast 状态和统一面板的配置回调。 */
   fastMode?: boolean;
   /** 语义同 onEffortChange(含返回值口径)。 */
   onFastModeChange?: (enabled: boolean) => void | boolean | Promise<void | boolean>;
@@ -2214,9 +2213,6 @@ function ModelSelectorContentView({
     ? effort
     : (footerModel?.defaultEffort ?? footerEfforts[0] ?? null);
 
-  const showFooterFast = fastEditable(activeSourceId, modelId);
-  const footerDisabled = interactionDisabled || modelDisabledOf(currentModelProvider ?? null, modelId);
-
   // 普通菜单宽 320，字段形态跟随触发按钮的宽度。
   const pane = (
     <div
@@ -2335,30 +2331,19 @@ function ModelSelectorContentView({
         )}
       </div>
 
-      {!browsing && !followSession?.active && configurationEnabled && (footerEfforts.length > 1 || showFooterFast) && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--model-dropdown-border)] px-2 pt-2">
-          {footerEfforts.length > 1 && (
-            <div data-testid="model-effort-footer" className="min-w-0 flex-1">
-              <EffortSlider
-                key={JSON.stringify([activeSourceId, modelId, currentAgentKind])}
-                stops={footerEfforts}
-                value={footerEffort}
-                labelOf={(value) => modelEffortLabel(t, footerModel, value, effortMeta.get(value))}
-                onChange={onEffortChange}
-                disabled={footerDisabled}
-              />
-            </div>
-          )}
-          {showFooterFast && (
-            <FastModeToggle
-              enabled={fastMode}
-              disabled={footerDisabled}
-              onToggle={() => void onFastModeChange?.(!fastMode)}
-              hideIcon
-              accentVar="var(--text-primary)"
-              thumbVar="var(--surface-on-card)"
-            />
-          )}
+      {!browsing && !followSession?.active && configurationEnabled && footerEfforts.length > 1 && (
+        <div
+          data-testid="model-effort-footer"
+          className="shrink-0 border-t border-[var(--model-dropdown-border)] px-2 pt-2"
+        >
+          <EffortSlider
+            key={JSON.stringify([activeSourceId, modelId, currentAgentKind])}
+            stops={footerEfforts}
+            value={footerEffort}
+            labelOf={(value) => modelEffortLabel(t, footerModel, value, effortMeta.get(value))}
+            onChange={onEffortChange}
+            disabled={interactionDisabled || modelDisabledOf(currentModelProvider ?? null, modelId)}
+          />
         </div>
       )}
 
