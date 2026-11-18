@@ -19,14 +19,14 @@ run_in_container() {
   export ACC_APP_CHECKOUT="$PWD" ACC_CDP_URL=http://127.0.0.1:9222
   export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
   # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
-  export LANGUAGE=zh_CN:zh
+  export LANGUAGE=zh_CN:zh XDT_DESKTOP_LOW_MEMORY_BUILD=1
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
     bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
   ' > /output/desktop.log 2>&1 &
   desktop_pid=$!
-  local deadline=$((SECONDS + 180))
+  local deadline=$((SECONDS + 360))
   until node --input-type=module -e '
     const targets = await fetch(process.env.ACC_CDP_URL + "/json/list", { signal: AbortSignal.timeout(1000) })
       .then(r => r.json());
@@ -65,6 +65,7 @@ if [[ "${1:-}" == --container ]]; then
   trap '
     if [[ -n "${desktop_pid:-}" ]]; then kill "$desktop_pid" 2>/dev/null || true; fi
     if [[ -r /sys/fs/cgroup/memory.peak ]]; then cat /sys/fs/cgroup/memory.peak > /output/memory-peak-bytes; fi
+    if [[ -r /sys/fs/cgroup/memory.swap.peak ]]; then cat /sys/fs/cgroup/memory.swap.peak > /output/swap-peak-bytes; fi
   ' EXIT
   run_in_container "$2"
   exit
