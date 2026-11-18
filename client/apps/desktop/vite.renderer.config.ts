@@ -350,6 +350,8 @@ const rendererConfig = {
     dedupe: [...TIPTAP_AND_PROSEMIRROR_PACKAGES, ...CODEMIRROR_RUNTIME_PACKAGES],
   },
   optimizeDeps: {
+    // 远程桌面冒烟按页面的实际导入发现依赖，避免与主进程构建同时扫描整棵前端依赖树。
+    ...(process.env.XDT_DESKTOP_LOW_MEMORY_BUILD === '1' ? { entries: [] } : {}),
     exclude: [
       ...TIPTAP_AND_PROSEMIRROR_OPTIMIZE_EXCLUDES,
       ...CODEMIRROR_OPTIMIZE_EXCLUDES,
