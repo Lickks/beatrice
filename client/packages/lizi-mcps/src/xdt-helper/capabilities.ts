@@ -390,6 +390,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 工具：可为指定任务关联或解除已同步的 GitLab MR，并调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，运行历史可停止有管理权限的仅运行自动化。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。批量任务更新可以改项目、父任务、标签、日期和自定义属性，并返回逐条结果。',
       'Solo 可以在团队空间管理自己的保存视图；永久删任务时先确认准确的任务范围，再按原有删除权限执行。',
+      '任务时间线按页加载，可查找和定位历史评论、跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants。',
       'MR 卡片: 任务详情右栏"合并请求"里开着的 MR 显示改动了几个文件和合并状态(可合并 / 有冲突 / 落后目标分支 / 暂不能合并), Beatrice 每次收到这个 MR 的 GitLab 事件后去查一次, 推了新提交后要等查完才显示; beatrice_team 的 issue_pull_requests 返回同样的 changed_files 和 merge_status。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
       '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',

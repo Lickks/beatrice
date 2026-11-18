@@ -283,7 +283,11 @@
     "restoreToInbox": "恢复到收件箱",
     "restoredToInbox": "已恢复到收件箱",
     "selectAllSubIssues": "全选子任务",
-    "archivedNote": "已归档：默认列表和搜索里不显示，重新打开会自动取消归档"
+    "archivedNote": "已归档：默认列表和搜索里不显示，重新打开会自动取消归档",
+    "loadOlder": "加载更早的动态",
+    "loadingOlder": "正在加载更早的动态…",
+    "jumpLatest": "跳到最新",
+    "jumpLatestUnread": "跳到最新 · {{count}} 条新评论"
   },
   "activity": {
     "system": "系统",

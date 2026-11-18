@@ -416,16 +416,20 @@ describe('mention chips', () => {
 });
 
 describe('timeline', () => {
-  it('fetches the whole timeline in one request, without paging', async () => {
+  it('fetches earlier activity only on demand and deduplicates context roots', async () => {
+    const root = comment({ id: 'root', thread_root_id: 'root', created_at: '2026-10-22T10:00:00Z' });
     get.mockImplementation(async (path: string) => {
-      if (path.includes('/timeline')) return { entries: [comment({ id: 'old', thread_root_id: 'old' }), comment({})], truncated: null };
+      if (path.endsWith('/timeline')) return { entries: [root, comment({})], next_cursor: 'boundary' };
+      if (path.includes('/timeline?cursor=')) return { entries: [root, comment({ id: 'old', created_at: '2026-10-23T10:00:00Z' })], next_cursor: null };
       return path.endsWith('/runs') ? [] : { id: 'i1' };
     });
     const { result } = renderHook(() => useIssueDetail('i1'));
-    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['old', 'c1']));
+    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'c1']));
     expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline');
-    act(() => result.current.loadTimeline());
-    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline');
+    expect(get).not.toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'old', 'c1']));
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
   });
 });
 

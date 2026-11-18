@@ -11,9 +11,9 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 import type { TeamEvent } from '../events';
-import { upsertComment } from '../issues/detail/timelineEdits';
+import { updateTimeline, upsertComment } from '../issues/detail/timelineEdits';
 import type { TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../issues/types';
-import type { IssueDuplicates } from './issueDetail';
+import type { IssueDuplicates, TimelineData } from './issueDetail';
 import { isDetailKey, issueDetailKeys, runDetailKey } from './issueDetail';
 
 const DEBOUNCE_MS = 100;
@@ -114,7 +114,10 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       const cached = qc.getQueryData<TeamIssue>(key);
       if (cached && issue && type !== 'issue_labels:changed') {
         if ((issue.revision ?? 0) > cached.revision) qc.setQueryData<TeamIssue>(key, { ...cached, ...issue });
-        if (Array.isArray(p.changes) && p.changes.includes('attachments')) soon(key);
+        if (Array.isArray(p.changes) && p.changes.includes('attachments')) {
+          soon(key);
+          soon(issueDetailKeys.timelineAttachments(id));
+        }
       } else soon(key);
     }
     for (const parent of new Set([issue?.parent_id, prev?.parent_id])) if (parent) soon(issueDetailKeys.children(parent));
@@ -122,6 +125,9 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       const ids = [id, issue?.duplicate_of_issue_id, prev?.duplicate_of_issue_id, p.issue_id];
       soonWhere('duplicates', (own, data) => ids.includes(own) || ((data as IssueDuplicates | undefined)?.duplicates ?? []).some((d) => ids.includes(d.id)));
       if (id) soon(issueDetailKeys.pullRequests(id));
+      if (type === 'issue:deleted' || issue?.parent_id !== prev?.parent_id || p.changes?.includes?.('title')) {
+        soonWhere('subtree-runs', () => true);
+      }
     }
   };
 
@@ -142,15 +148,25 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       return;
     }
     const key = issueDetailKeys.timeline(id);
-    const cached = qc.getQueryData<TimelineEntry[]>(key);
+    const cached = qc.getQueryData<TimelineData>(key);
     // 正在重取时服务端的结果会盖掉增量，这时不写，等重取完再失效一次
-    const next = cached && qc.isFetching({ queryKey: key }) === 0 ? applyTimelineEvent(cached, type, p) : null;
+    const next = cached && qc.isFetching({ queryKey: key }) === 0 ? updateTimeline(cached, (entries) => {
+      const comment = p.comment as TeamComment | undefined;
+      if (type === 'comment:created' && comment && !entries.some((e) => e.id === comment.thread_root_id)
+        && comment.id !== comment.thread_root_id) return null;
+      return applyTimelineEvent(entries, type, p);
+    }) : null;
     if (next) {
-      if (next !== cached) qc.setQueryData<TimelineEntry[]>(key, next);
+      if (next !== cached) qc.setQueryData<TimelineData>(key, next);
       void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
     } else soon(key);
     // 评论变了，产物跟着变
-    if (type.startsWith('comment:')) soon(issueDetailKeys.deliverables(id));
+    if (type.startsWith('comment:')) {
+      soon(issueDetailKeys.deliverables(id));
+      soon(issueDetailKeys.timelineAttachments(id));
+      soonWhere('timeline-search', (issueId) => issueId === id);
+    }
+    soonWhere('timeline-thread', (issueId) => issueId === id);
   };
 
   const onRun = (p: Payload) => {
@@ -158,6 +174,7 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
     if (run.id) soon(runDetailKey(run.id));
     const issueId = run.issue_id;
     if (!issueId) return;
+    soonWhere('subtree-runs', () => true);
     const key = issueDetailKeys.runs(issueId);
     const cached = qc.getQueryData<TeamRun[]>(key);
     if (cached && run.id && run.status && qc.isFetching({ queryKey: key }) === 0) qc.setQueryData<TeamRun[]>(key, upsertRun(cached, run));

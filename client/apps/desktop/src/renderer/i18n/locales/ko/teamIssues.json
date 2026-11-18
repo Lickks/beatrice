@@ -283,7 +283,11 @@
     "restoreToInbox": "받은편지함으로 복원",
     "restoredToInbox": "받은편지함으로 복원했습니다",
     "selectAllSubIssues": "하위 작업 모두 선택",
-    "archivedNote": "보관됨: 기본 목록과 검색에 표시되지 않으며, 다시 열면 보관이 해제됩니다"
+    "archivedNote": "보관됨: 기본 목록과 검색에 표시되지 않으며, 다시 열면 보관이 해제됩니다",
+    "loadOlder": "이전 활동 불러오기",
+    "loadingOlder": "이전 활동 불러오는 중…",
+    "jumpLatest": "최신으로 이동",
+    "jumpLatestUnread": "최신으로 이동 · 새 댓글 {{count}}개"
   },
   "activity": {
     "system": "시스템",

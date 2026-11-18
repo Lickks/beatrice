@@ -833,11 +833,16 @@ def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> l
     return [run_view(session, r) for r in rows]
 
 
-@_tool("issue_runs", "issue", "Run (execution) history of an issue, newest first (multica issue runs).", {
-    "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1)}, required=("issue_id",))
+@_tool("issue_runs", "issue", "Run (execution) history of an issue, optionally including all its sub-issues, newest first.", {
+    "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1),
+    "include_descendants": _p("boolean", "Include sub-issue runs and identify their source issue."),
+}, required=("issue_id",))
 def issue_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.runs import issue_run_history
+
     issue = _issue(session, ctx, ident, args["issue_id"])
-    return {"runs": _runs(session, ctx, [tm.TeamRun.issue_id == issue.id], args.get("limit") or 50)}
+    return {"runs": issue_run_history(session, issue, include_descendants=args.get("include_descendants", False),
+                                      limit=args.get("limit") or 50)}
 
 
 @_tool("issue_run_messages", "issue", "Execution log of one run (multica issue run-messages).", {

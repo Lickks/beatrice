@@ -4,15 +4,20 @@
  * 当前那个另一种颜色；Enter 下一个，Shift+Enter 上一个，显示「当前 / 总数」，Esc 或 × 关闭。
  * - 任务详情挂着时接管 Ctrl+F（findInPageOwnership），应用级的整页查找让位；离开任务详情就还给它，Solo 不受影响
  * - 正文里默认收起的东西（长评论、已解决讨论里的回复、折起来的动态、运行报错原文）命中查找词时跟着展开，关掉查找条恢复原样：
- *   组件用 useFindHit 看自己收起的那部分文字里有没有查找词（Multica 是查找时把时间线整个平铺）
+ *   组件用 useFindHit 展开命中的正文，时间线仍虚拟渲染，命中旧评论时按需挂上它的讨论
  * - 标题是 textarea，里面的字画不了高亮：查找条开着时在它底下垫一层同字体、透明字的镜像（FindMirror），高亮画在镜像上
  * - 匹配只在单个文本节点里找（跨加粗等元素边界的不算），和 Multica 一样
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type { JSONContent } from '@tiptap/core';
 
 import { acquireFindInPage } from '@/components/find-in-page/findInPageOwnership';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { DocSearchBar } from '@/features/cc-agent/workdir-browse/DocSearchBar';
+import { markdownToDoc } from '../../comments/CommentEditor';
+import { teamQueryClient } from '../../query/client';
+import { issueTimelineSearchOptions } from '../../query/issueDetail';
 
 const HIGHLIGHT = 'team-issue-find';
 const ACTIVE_HIGHLIGHT = 'team-issue-find-active';
@@ -24,7 +29,7 @@ export interface TextMatch {
 }
 
 /** root 下每个文本节点里查找词（不区分大小写）的位置，按文档顺序；跳过 textarea / input 和 `[data-find-ignore]` */
-export function collectTextMatches(root: HTMLElement, query: string): TextMatch[] {
+export function collectTextMatches(root: HTMLElement, query: string, omitTimeline = false): TextMatch[] {
   const needle = query.toLowerCase();
   const matches: TextMatch[] = [];
   if (!needle) return matches;
@@ -33,6 +38,7 @@ export function collectTextMatches(root: HTMLElement, query: string): TextMatch[
       const parent = node.parentElement;
       if (!parent || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(parent.tagName)) return NodeFilter.FILTER_REJECT;
       if (parent.closest('[data-find-ignore]')) return NodeFilter.FILTER_REJECT;
+      if (omitTimeline && parent.closest('[data-timeline-find]')) return NodeFilter.FILTER_REJECT;
       return node.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     },
   });
@@ -65,13 +71,50 @@ export function useFindHit(texts: () => (string | null | undefined)[]): boolean 
   return Boolean(q) && texts().some((t) => t?.toLowerCase().includes(q));
 }
 
-export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | null) {
+function expandedRange(match: TextMatch): Range {
+  const range = new Range();
+  range.setStart(match.node, match.start);
+  range.setEnd(match.node, match.end);
+  return range;
+}
+
+function commentMatchCount(content: string, needle: string): number {
+  const visit = (node: JSONContent): number => {
+    const source = (node.text ?? node.attrs?.label ?? '').toString().toLowerCase();
+    let count = 0;
+    for (let index = source.indexOf(needle); index !== -1; index = source.indexOf(needle, index + needle.length)) count++;
+    return count + (node.content ?? []).reduce((sum, child) => sum + visit(child), 0);
+  };
+  return visit(markdownToDoc(content, true));
+}
+
+export function useIssueFind(
+  root: HTMLElement | null,
+  scroller: HTMLElement | null,
+  issueId: string,
+  selectComment: (id: string | null) => void,
+) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [count, setCount] = useState(0);
   const [active, setActive] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const ranges = useRef<Range[]>([]);
+  const needle = open ? query.trim().toLowerCase() : '';
+  const [lookup, setLookup] = useState('');
+  useEffect(() => {
+    if (!needle) return;
+    const timer = window.setTimeout(() => setLookup(needle), 150);
+    return () => window.clearTimeout(timer);
+  }, [needle]);
+  const search = useQuery(issueTimelineSearchOptions(issueId, needle === lookup ? lookup : ''), teamQueryClient);
+  const timelineHits = useMemo(() => {
+    if (!needle || needle !== lookup || !Array.isArray(search.data)) return [];
+    return search.data.map(({ id, content }) => ({ id, count: commentMatchCount(content, needle) }))
+      .filter((hit) => hit.count > 0);
+  }, [needle, lookup, search.data]);
+  const timelineCount = timelineHits.reduce((total, hit) => total + hit.count, 0);
+  const pendingMatch = useRef<{ id: string; occurrence: number } | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -80,7 +123,17 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
 
   const paintActive = useCallback(
     (index: number, scroll: boolean) => {
-      const range = ranges.current[index];
+      let occurrence = index - ranges.current.length;
+      const timelineHit = occurrence >= 0 ? timelineHits.find((hit) => {
+        if (occurrence < hit.count) return true;
+        occurrence -= hit.count;
+        return false;
+      }) : undefined;
+      const body = timelineHit && root
+        ? [...root.querySelectorAll<HTMLElement>('[data-comment-content]')].find((e) => e.dataset.commentContent === timelineHit.id)
+        : undefined;
+      const match = body ? collectTextMatches(body, needle)[occurrence] : undefined;
+      const range = index < ranges.current.length ? ranges.current[index] : (match ? expandedRange(match) : undefined);
       const reg = highlights();
       if (reg) {
         if (range) {
@@ -89,9 +142,17 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
           reg.set(ACTIVE_HIGHLIGHT, h);
         } else reg.delete(ACTIVE_HIGHLIGHT);
       }
-      if (range && scroll) scrollToRange(scroller, range);
+      if (scroll) {
+        pendingMatch.current = timelineHit && !range ? { id: timelineHit.id, occurrence } : null;
+        selectComment(timelineHit?.id ?? null);
+        if (range) scrollToRange(scroller, range);
+      } else if (range && pendingMatch.current?.id === timelineHit?.id
+        && pendingMatch.current?.occurrence === occurrence) {
+        pendingMatch.current = null;
+        scrollToRange(scroller, range);
+      }
     },
-    [scroller],
+    [root, scroller, timelineHits, needle, selectComment],
   );
 
   /** 按当前 DOM 重算命中；`reset` 时从第一个开始并滚过去，否则保住当前序号（内容变了不乱跳） */
@@ -99,25 +160,22 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
     (reset: boolean) => {
       const reg = highlights();
       const q = query.trim();
-      const found = open && root && q ? collectTextMatches(root, q) : [];
-      ranges.current = found.map((m) => {
-        const r = new Range();
-        r.setStart(m.node, m.start);
-        r.setEnd(m.node, m.end);
-        return r;
-      });
-      setCount(found.length);
-      if (!found.length) {
+      const found = open && root && q ? collectTextMatches(root, q, true) : [];
+      ranges.current = found.map(expandedRange);
+      const total = found.length + timelineCount;
+      setCount(total);
+      if (!total) {
         reg?.delete(HIGHLIGHT);
         reg?.delete(ACTIVE_HIGHLIGHT);
         return setActive(-1);
       }
-      reg?.set(HIGHLIGHT, new Highlight(...ranges.current));
-      const next = reset || activeRef.current < 0 ? 0 : Math.min(activeRef.current, found.length - 1);
+      const visible = open && root && q ? collectTextMatches(root, q).map(expandedRange) : [];
+      reg?.set(HIGHLIGHT, new Highlight(...visible));
+      const next = reset || activeRef.current < 0 ? 0 : Math.min(activeRef.current, total - 1);
       setActive(next);
       paintActive(next, reset);
     },
-    [open, query, root, paintActive],
+    [open, query, root, timelineCount, paintActive],
   );
   const recomputeRef = useRef(recompute);
   recomputeRef.current = recompute;
@@ -127,6 +185,11 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
     const raf = requestAnimationFrame(() => recomputeRef.current(true));
     return () => cancelAnimationFrame(raf);
   }, [open, query, root]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => recomputeRef.current(false));
+    return () => cancelAnimationFrame(raf);
+  }, [timelineHits]);
 
   // 内容变了（新评论、展开、实时推送）就重算，合并到一帧
   useEffect(() => {
@@ -171,7 +234,7 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
 
   const step = (d: 1 | -1) =>
     setActive((prev) => {
-      const n = ranges.current.length;
+      const n = ranges.current.length + timelineCount;
       if (!n) return -1;
       return prev < 0 ? (d === 1 ? 0 : n - 1) : (prev + d + n) % n;
     });
@@ -183,7 +246,10 @@ export function useIssueFind(root: HTMLElement | null, scroller: HTMLElement | n
     active,
     inputRef,
     setQuery,
-    close: () => setOpen(false),
+    close: () => {
+      selectComment(null);
+      setOpen(false);
+    },
     next: () => step(1),
     prev: () => step(-1),
     /** 给 useFindHit 的查找词：开着且非空才有 */

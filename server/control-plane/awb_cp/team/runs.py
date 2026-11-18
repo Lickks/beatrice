@@ -1648,6 +1648,41 @@ class RunService:
         )
 
 
+def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descendants: bool = False,
+                      include_supplements: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
+    I, R = tm.TeamIssue, tm.TeamRun
+    if include_descendants:
+        subtree = select(I.id).where(I.id == issue.id).cte(recursive=True)
+        subtree = subtree.union(select(I.id).join(subtree, subtree.c.id == I.parent_id)
+                                .where(I.space_id == issue.space_id))
+        scope = R.issue_id.in_(select(subtree.c.id))
+    else:
+        scope = R.issue_id == issue.id
+    query = select(R).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
+    if limit is not None:
+        query = query.limit(limit)
+    rows = list(session.scalars(query))
+    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
+    sups: dict[str, list[dict[str, Any]]] = {}
+    if include_supplements and rows:
+        for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
+            sups.setdefault(sup.run_id, []).append(supplement_view(sup))
+    source_ids = {r.issue_id for r in rows if r.issue_id} - {issue.id}
+    sources = {child.id: child for child in session.scalars(select(I).where(
+        I.space_id == issue.space_id, I.id.in_(source_ids)))} if source_ids else {}
+    space = session.get(tm.TeamSpace, issue.space_id)
+    views = []
+    for row in rows:
+        view = run_view(session, row)
+        if include_supplements:
+            view["supplements"] = sups.get(row.id, [])
+        if child := sources.get(row.issue_id):
+            view["source_issue"] = {"id": child.id, "title": child.title,
+                                    "identifier": f"{space.issue_prefix if space else ''}-{child.number}"}
+        views.append(view)
+    return views
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     service = RunService(ctx)
     ctx.services["runs"] = service
@@ -1673,25 +1708,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     # ---------------- 桌面 ----------------
 
     @router.get("/v1/issues/{issue_id}/runs")
-    def list_issue_runs(issue_id: str, user: dict = Depends(current_user)) -> Any:
-        """任务的全部运行，每行带 ``supplements``（插话回执），页面不用再逐个运行取。"""
+    def list_issue_runs(issue_id: str, include_descendants: bool = Query(default=False),
+                        user: dict = Depends(current_user)) -> Any:
+        """任务的全部运行，可含子任务，带来源任务与插话回执。"""
         with ctx.session() as session:
             issue = session.get(tm.TeamIssue, issue_id)
             if issue is None:
                 raise TeamNotFound("issue not found", "team_issue_not_found")
             require_member(session, issue.space_id, user["id"])
-            rows = session.scalars(
-                select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id).order_by(tm.TeamRun.created_at.desc())
-            ).all()
-            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-            sups: dict[str, list[dict[str, Any]]] = {}
-            if rows:
-                for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
-                    sups.setdefault(sup.run_id, []).append(supplement_view(sup))
-            views = [run_view(session, r) for r in rows]
-            for v in views:
-                v["supplements"] = sups.get(v["id"], [])
-            return ok(views)
+            return ok(issue_run_history(session, issue, include_descendants=include_descendants, include_supplements=True))
 
     @router.get("/v1/spaces/{space_id}/runs")
     def list_space_runs(

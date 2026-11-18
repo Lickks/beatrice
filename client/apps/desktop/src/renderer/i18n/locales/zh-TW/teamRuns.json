@@ -295,5 +295,7 @@
       "changed_by_others": "別人改過，沒刪",
       "bad_name": "檔名不能用"
     }
-  }
+  },
+  "includeChildren": "包含子任務執行",
+  "scopeRetry": "載入子任務執行失敗，按這裡重試"
 }

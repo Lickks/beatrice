@@ -71,13 +71,13 @@ describe('BatchToolbar pre-selects the common value', () => {
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.priority'));
     await screen.findAllByRole('option');
-    await waitFor(() => expect(selectedOptions()).toEqual(['priority.high']));
+    expect(selectedOptions()).toEqual(['priority.high']);
     cleanup();
 
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.status'));
     await screen.findAllByRole('option');
-    await waitFor(() => expect(selectedOptions()).toEqual(['statusName.todo']));
+    expect(selectedOptions()).toEqual(['statusName.todo']);
   });
 
   it('ticks nothing when the values differ, and ticks the shared assignee', async () => {
@@ -85,14 +85,14 @@ describe('BatchToolbar pre-selects the common value', () => {
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.priority'));
     await screen.findAllByRole('option');
-    await waitFor(() => expect(selectedOptions()).toEqual([]));
+    expect(selectedOptions()).toEqual([]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     cleanup();
 
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.assignee'));
     await screen.findAllByRole('option');
-    await waitFor(() => expect(selectedOptions().join()).toContain('Bob'));
+    expect(selectedOptions().join()).toContain('Bob');
   });
 
   it('can be embedded: inline placement is not absolutely positioned', () => {

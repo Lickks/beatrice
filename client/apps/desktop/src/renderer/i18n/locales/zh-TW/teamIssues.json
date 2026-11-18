@@ -283,7 +283,11 @@
     "restoreToInbox": "恢復到收件箱",
     "restoredToInbox": "已恢復到收件箱",
     "selectAllSubIssues": "全選子任務",
-    "archivedNote": "已歸檔：預設列表和搜尋中不顯示，重新打開會自動取消歸檔"
+    "archivedNote": "已歸檔：預設列表和搜尋中不顯示，重新打開會自動取消歸檔",
+    "loadOlder": "載入較早的動態",
+    "loadingOlder": "正在載入較早的動態…",
+    "jumpLatest": "跳到最新",
+    "jumpLatestUnread": "跳到最新 · {{count}} 則新留言"
   },
   "activity": {
     "system": "系統",

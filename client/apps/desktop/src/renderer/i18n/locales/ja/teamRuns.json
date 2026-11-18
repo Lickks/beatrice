@@ -295,5 +295,7 @@
       "changed_by_others": "他の人が変更したため削除せず",
       "bad_name": "使えないファイル名"
     }
-  }
+  },
+  "includeChildren": "子タスクの実行を含める",
+  "scopeRetry": "子タスクの実行を読み込めませんでした。再試行"
 }

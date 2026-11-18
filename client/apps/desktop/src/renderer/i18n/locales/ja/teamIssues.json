@@ -283,7 +283,11 @@
     "restoreToInbox": "受信トレイに戻す",
     "restoredToInbox": "受信トレイに戻しました",
     "selectAllSubIssues": "サブ Issue をすべて選択",
-    "archivedNote": "アーカイブ済み：既定の一覧と検索に表示されません。再オープンすると解除されます"
+    "archivedNote": "アーカイブ済み：既定の一覧と検索に表示されません。再オープンすると解除されます",
+    "loadOlder": "以前の動きを読み込む",
+    "loadingOlder": "以前の動きを読み込み中…",
+    "jumpLatest": "最新に移動",
+    "jumpLatestUnread": "最新に移動 · 新着 {{count}} 件"
   },
   "activity": {
     "system": "システム",

@@ -5,12 +5,11 @@
  * 任务 id 全局唯一所以不带空间。运行详情单独 `["run-detail", runId]`。
  * 实时更新见 `issueDetailSync.ts`：详情按 revision 打补丁，时间线 / 运行按事件载荷增量写进缓存，其余失效重取。
  */
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions, type InfiniteData } from '@tanstack/react-query';
 
 import { decodeTeamError, teamApi } from '../api';
 import type { Deliverables } from '../issues/detail/DeliverablesSection';
-import { reuseEntries } from '../issues/detail/timelineEdits';
-import type { ChildrenResult, TeamIssue, TeamRun, TimelineEntry } from '../issues/types';
+import type { ChildrenResult, TeamAttachment, TeamIssue, TeamRun, TimelineEntry } from '../issues/types';
 import type { IssueSubscriber } from '../inbox/SubscribeButton';
 import type { IssuePullRequests } from '../vcs/types';
 
@@ -20,7 +19,11 @@ export const issueDetailKeys = {
   all: (issueId: string) => ['issue-detail', issueId] as const,
   detail: (issueId: string) => ['issue-detail', issueId, 'detail'] as const,
   timeline: (issueId: string) => ['issue-detail', issueId, 'timeline'] as const,
+  timelineThread: (issueId: string, commentId: string) => ['issue-detail', issueId, 'timeline-thread', commentId] as const,
+  timelineSearch: (issueId: string, query: string) => ['issue-detail', issueId, 'timeline-search', query] as const,
+  timelineAttachments: (issueId: string) => ['issue-detail', issueId, 'timeline-attachments'] as const,
   runs: (issueId: string) => ['issue-detail', issueId, 'runs'] as const,
+  subtreeRuns: (issueId: string) => ['issue-detail', issueId, 'subtree-runs'] as const,
   children: (issueId: string) => ['issue-detail', issueId, 'children'] as const,
   deliverables: (issueId: string) => ['issue-detail', issueId, 'deliverables'] as const,
   duplicates: (issueId: string) => ['issue-detail', issueId, 'duplicates'] as const,
@@ -43,21 +46,54 @@ export const issueDetailOptions = (issueId: string) =>
     enabled: !!issueId,
   });
 
-/** 时间线照 Multica 不分页，一次全取（服务端评论、动态各留最新 2000 条）；重取回来内容没变的条目沿用旧对象 */
+export interface TimelinePage {
+  entries: TimelineEntry[];
+  next_cursor: string | null;
+}
+
+export type TimelineData = InfiniteData<TimelinePage, string | null>;
+
+/** 先取最新一页，往开头加载历史；查询页按从新到旧存储。 */
 export const issueTimelineOptions = (issueId: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: issueDetailKeys.timeline(issueId),
-    queryFn: async () => (await teamApi.get<{ entries: TimelineEntry[] }>(`${issuePath(issueId)}/timeline`))?.entries ?? [],
-    structuralSharing: (old, next) => (Array.isArray(old) && Array.isArray(next) ? reuseEntries(old as TimelineEntry[], next as TimelineEntry[]) : next),
+    queryFn: async ({ pageParam }): Promise<TimelinePage> => {
+      const page = await teamApi.get<TimelinePage>(
+        `${issuePath(issueId)}/timeline${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`);
+      return { entries: page?.entries ?? [], next_cursor: page?.next_cursor ?? null };
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last?.next_cursor ?? undefined,
+    enabled: !!issueId,
+  });
+
+export const issueTimelineThreadOptions = (issueId: string, commentId: string) =>
+  queryOptions({
+    queryKey: issueDetailKeys.timelineThread(issueId, commentId),
+    queryFn: () => teamApi.get<TimelineEntry[]>(`${issuePath(issueId)}/timeline/thread/${encodeURIComponent(commentId)}`),
+    retry: retryUnlessNotFound,
+  });
+
+export const issueTimelineSearchOptions = (issueId: string, query: string) =>
+  queryOptions({
+    queryKey: issueDetailKeys.timelineSearch(issueId, query),
+    queryFn: () => teamApi.get<{ id: string; content: string }[]>(`${issuePath(issueId)}/timeline/search?q=${encodeURIComponent(query)}`),
+    enabled: !!issueId && !!query && query.length <= 256,
+  });
+
+export const issueTimelineAttachmentsOptions = (issueId: string) =>
+  queryOptions({
+    queryKey: issueDetailKeys.timelineAttachments(issueId),
+    queryFn: () => teamApi.get<TeamAttachment[]>(`${issuePath(issueId)}/timeline/attachments`),
     enabled: !!issueId,
   });
 
 /** 任务的全部运行，每行带插话回执（`supplements`），不用再逐个运行取 */
-export const issueRunsOptions = (issueId: string) =>
+export const issueRunsOptions = (issueId: string, includeDescendants = false) =>
   queryOptions({
-    queryKey: issueDetailKeys.runs(issueId),
+    queryKey: includeDescendants ? issueDetailKeys.subtreeRuns(issueId) : issueDetailKeys.runs(issueId),
     queryFn: async () => {
-      const v = await teamApi.get<TeamRun[]>(`${issuePath(issueId)}/runs`);
+      const v = await teamApi.get<TeamRun[]>(`${issuePath(issueId)}/runs${includeDescendants ? '?include_descendants=true' : ''}`);
       return Array.isArray(v) ? v : [];
     },
     enabled: !!issueId,

@@ -288,7 +288,11 @@
     "restoreToInbox": "Restore to inbox",
     "restoredToInbox": "Restored to inbox",
     "selectAllSubIssues": "Select all sub-issues",
-    "archivedNote": "Archived: hidden from default lists and search. Reopening it unarchives it."
+    "archivedNote": "Archived: hidden from default lists and search. Reopening it unarchives it.",
+    "loadOlder": "Load earlier activity",
+    "loadingOlder": "Loading earlier activity…",
+    "jumpLatest": "Jump to latest",
+    "jumpLatestUnread": "Jump to latest · {{count}} new"
   },
   "activity": {
     "system": "System",

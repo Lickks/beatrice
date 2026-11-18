@@ -3,8 +3,41 @@
  * 发评论把返回的评论并进去，设为结论 / 重新打开先改本地、失败再回滚，重取回来的数据没变就不换引用。
  */
 import type { TeamComment, TimelineEntry } from '../types';
+import type { TimelineData } from '../../query/issueDetail';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
+
+const chronological = (a: TimelineEntry, b: TimelineEntry) =>
+  a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at < b.created_at ? -1 : 1;
+
+export function mergeTimelineEntries(groups: readonly (readonly TimelineEntry[])[]): TimelineEntry[] {
+  const byId = new Map<string, TimelineEntry>();
+  for (const entries of groups) {
+    for (const entry of entries) if (!byId.has(entry.id)) byId.set(entry.id, entry);
+  }
+  return [...byId.values()].sort(chronological);
+}
+
+/** 实时和乐观更新保留每页的游标与划分，跨页重复的讨论根一起更新。 */
+export function updateTimeline(
+  timeline: TimelineData,
+  update: (entries: TimelineEntry[]) => TimelineEntry[] | null,
+): TimelineData | null {
+  const current = mergeTimelineEntries(timeline.pages.map((p) => p.entries));
+  const next = update(current);
+  if (!next) return null;
+  if (next === current) return timeline;
+  const before = new Set(current.map((entry) => entry.id));
+  const byId = new Map(next.map((entry) => [entry.id, entry]));
+  const inserted = next.filter((entry) => !before.has(entry.id));
+  const pages = timeline.pages.map((page, index) => {
+    const entries = page.entries.flatMap((entry) => byId.get(entry.id) ?? []);
+    if (index === 0 && inserted.length) entries.push(...inserted);
+    const shared = reuseEntries(page.entries, entries.sort(chronological));
+    return shared === page.entries ? page : { ...page, entries: shared };
+  });
+  return pages.every((p, i) => p === timeline.pages[i]) ? timeline : { ...timeline, pages };
+}
 
 /** 评论接口返回的评论 → 时间线条目（时间线里 `type` 是条目种类，评论自己的类型在 `comment_type`） */
 export function toCommentEntry(c: TeamComment): CommentEntry {
@@ -24,7 +57,7 @@ export function upsertComment(entries: TimelineEntry[], comment: TeamComment): T
   const next = entries.map((e) =>
     e.type === 'comment' && e.id === entry.thread_root_id && entry.id !== entry.thread_root_id && e.resolved_at ? { ...e, ...cleared } : e,
   );
-  return [...next, entry].sort((a, b) => (a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at < b.created_at ? -1 : 1));
+  return [...next, entry].sort(chronological);
 }
 
 export interface Resolution {

@@ -304,6 +304,7 @@ export interface TeamRun {
   employee_name: string;
   kind: string;
   issue_id: string | null;
+  source_issue?: { id: string; title: string; identifier: string };
   status: RunStatus;
   trigger_source: string;
   trigger_comment_id: string | null;

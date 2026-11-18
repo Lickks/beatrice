@@ -10,10 +10,12 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('../catalog', () => ({ useIssueCatalog: () => ({ employees: [], actorName: () => 'Eve', actorAvatar: () => null }) }));
+vi.mock('../../useTeamMe', () => ({ useTeamMe: () => null }));
 vi.mock('../../api', () => ({ teamApi: { get: vi.fn(), post: vi.fn() }, decodeTeamError: () => ({ code: 'unknown', message: '' }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { ExecutionLog } from '../detail/ExecutionLog';
+import { teamApi } from '../../api';
 import type { TeamRun } from '../types';
 
 const run = (over: Partial<TeamRun> & { id: string }): TeamRun => ({
@@ -34,6 +36,18 @@ function renderLog(runs: TeamRun[]) {
 }
 
 afterEach(() => cleanup());
+
+it('includes descendants only on request and links each run to its source', async () => {
+  const own = run({ id: 'one' });
+  vi.mocked(teamApi.get).mockResolvedValueOnce([
+    own, run({ id: 'two', issue_id: 'child', source_issue: { id: 'child', title: 'Child task', identifier: 'S-2' } }),
+  ]);
+  render(<MemoryRouter><ExecutionLog runs={[own]} issueId="i1" hasChildren onChanged={() => {}} /></MemoryRouter>);
+  expect(teamApi.get).not.toHaveBeenCalledWith('/team/v1/issues/i1/runs?include_descendants=true');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'includeChildren' }));
+  const link = await screen.findByRole('link', { name: 'S-2 Child task' });
+  expect(link.getAttribute('href')).toBe('/team/s1/issues/child');
+});
 
 describe('执行日志：已结束的运行一行', () => {
   it('每次运行只占一行：员工 · 触发来源 + token，用时、费用和模型放在悬停提示里，没有第二行字', () => {

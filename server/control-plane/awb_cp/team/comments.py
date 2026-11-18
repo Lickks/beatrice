@@ -11,8 +11,10 @@
 - ``POST   /team/v1/comments/{id}/resolve``      线程根 → 整条讨论已解决；回复 → 设为结论并解决
 - ``DELETE /team/v1/comments/{id}/resolve``      重开该评论所在的讨论
 - ``POST|DELETE /team/v1/comments/{id}/reactions`` ``{emoji}``；任务本身的表情 ``POST|DELETE /team/v1/issues/{id}/reactions``
-- ``GET    /team/v1/issues/{id}/timeline``       评论与动态按时间合并、一次全取 ``{entries, truncated}``（照 Multica 不分页）；
-  评论、动态各自只留最新 2000 条，``truncated`` 写被截的是哪类（``activity`` / ``comment`` / ``activity,comment``，没截为 null）
+- ``GET    /team/v1/issues/{id}/timeline``       最新一页评论与动态 ``{entries, next_cursor}``，用 cursor 取更早的记录
+- ``GET    /team/v1/issues/{id}/timeline/thread/{comment_id}``  评论定位所需讨论上下文
+- ``GET    /team/v1/issues/{id}/timeline/search``  页内查找，返回匹配的评论正文
+- ``GET    /team/v1/issues/{id}/timeline/attachments``  描述及所有评论的附件顺序
 
 线程状态都记在线程根上：``resolved_at`` / ``resolved_by_*`` / ``conclusion_comment_id``。
 批注照 Multica 由客户端拼成 Markdown 引用，服务端不建表。
@@ -20,13 +22,17 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import sys
 from collections import defaultdict
+from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
-from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Body, Depends, Query
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
@@ -118,45 +124,54 @@ def list_comments(session: Session, issue_id: str) -> list[tm.TeamComment]:
                                 .order_by(tm.TeamComment.created_at, tm.TeamComment.id)))
 
 
-#: 照 Multica（activity.go timelineHardCap、comment.go commentThreadContextBudget）：评论、动态各自只留最新 2000 条；
-#: 被截断切开的讨论在 2000 条的预算内补全，补不全就整条不给，不出半截讨论
-TIMELINE_HARD_CAP = 2000
-THREAD_CONTEXT_BUDGET = 2000
+TIMELINE_PAGE_SIZE = 80
 
 
-def _newest_comments(comments: list[tm.TeamComment]) -> list[tm.TeamComment]:
-    """``comments`` 时间正序；超过上限时留最新的，根被截掉的讨论补全或整条去掉。"""
-    if len(comments) <= TIMELINE_HARD_CAP:
-        return comments
-    window = comments[-TIMELINE_HARD_CAP:]
-    kept = {c.id for c in window}
-    cut_roots = {c.thread_root_id for c in window if c.thread_root_id not in kept}
-    missing = [c for c in comments[:-TIMELINE_HARD_CAP] if c.thread_root_id in cut_roots]
-    if len(missing) <= THREAD_CONTEXT_BUDGET:
-        window = missing + window
-    else:
-        window = [c for c in window if c.thread_root_id not in cut_roots]
-    return sorted(window, key=lambda c: (c.created_at, c.id))
+def _timeline_cursor(cursor: str | None) -> tuple[str, str] | None:
+    if cursor is None:
+        return None
+    try:
+        at, item_id = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+        if not isinstance(at, str) or len(at) > 40 or datetime.fromisoformat(at).tzinfo is None:
+            raise ValueError
+        if not isinstance(item_id, str) or not item_id or len(item_id) > 64:
+            raise ValueError
+    except (ValueError, TypeError, binascii.Error) as exc:
+        raise TeamError("invalid timeline cursor", "team_timeline_cursor_invalid") from exc
+    return at, item_id
 
 
-def timeline(session: Session, issue: tm.TeamIssue) -> tuple[list[dict[str, Any]], str | None]:
-    """评论（``type: "comment"``，评论自己的类型在 ``comment_type``）与动态（``type: "activity"``）按时间合并。
-    返回 ``(entries, truncated)``。"""
-    # ponytail: 整条时间线读进内存再截，单任务上万条后改成 SQL 带 limit 读
-    all_comments = list_comments(session, issue.id)
-    comments = _newest_comments(all_comments)
-    activities = list(session.scalars(select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id)
-                                      .order_by(tm.TeamActivity.created_at, tm.TeamActivity.id)))
-    cut = [kind for kind, n in (("activity", len(activities)), ("comment", len(all_comments))) if n > TIMELINE_HARD_CAP]
-    entries = []
-    for view in comment_views(session, comments):
-        entries.append({**view, "type": "comment", "comment_type": view["type"]})
-    for a in activities[-TIMELINE_HARD_CAP:]:
-        entries.append({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
-                        "actor_id": a.actor_id, "action": a.action, "details": a.details_json or {},
-                        "created_at": a.created_at})
+def _comment_entries(session: Session, comments: list[tm.TeamComment]) -> list[dict[str, Any]]:
+    return [{**view, "type": "comment", "comment_type": view["type"]} for view in comment_views(session, comments)]
+
+
+def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None) -> dict[str, Any]:
+    """按创建时间与 ID 分页，补齐本页回复所属的讨论根。"""
+    before = _timeline_cursor(cursor)
+    C, A = tm.TeamComment, tm.TeamActivity
+    candidates = []
+    for model in (C, A):
+        query = select(model).where(model.issue_id == issue.id)
+        if before:
+            at, item_id = before
+            query = query.where(or_(model.created_at < at, and_(model.created_at == at, model.id < item_id)))
+        candidates.extend(session.scalars(query.order_by(model.created_at.desc(), model.id.desc())
+                                          .limit(TIMELINE_PAGE_SIZE + 1)))
+    page = sorted(candidates, key=lambda item: (item.created_at, item.id), reverse=True)[:TIMELINE_PAGE_SIZE]
+    comments = [item for item in page if isinstance(item, C)]
+    roots = {c.thread_root_id for c in comments} - {c.id for c in comments}
+    if roots:
+        comments.extend(session.scalars(select(C).where(C.issue_id == issue.id, C.id.in_(roots))))
+    entries = _comment_entries(session, comments)
+    entries.extend({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
+                    "actor_id": a.actor_id, "action": a.action, "details": a.details_json or {},
+                    "created_at": a.created_at} for a in page if isinstance(a, A))
     entries.sort(key=lambda e: (e["created_at"], e["id"]))
-    return entries, ",".join(cut) or None
+    next_cursor = None
+    if len(candidates) > len(page):
+        last = page[-1]
+        next_cursor = base64.urlsafe_b64encode(json.dumps([last.created_at, last.id]).encode()).decode()
+    return {"entries": entries, "next_cursor": next_cursor}
 
 
 # ---------------------------------------------------------------------------
@@ -561,8 +576,54 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     reaction_routes("issue", load_issue_for_user)
 
     @router.get("/v1/issues/{issue_id}/timeline")
-    def timeline_route(issue_id: str, user: dict = Depends(current_user)):
+    def timeline_route(issue_id: str, cursor: str | None = Query(default=None, max_length=192),
+                       user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            entries, truncated = timeline(session, issue)
-            return ok({"entries": entries, "truncated": truncated})
+            return ok(timeline(session, issue, cursor))
+
+    @router.get("/v1/issues/{issue_id}/timeline/thread/{comment_id}")
+    def timeline_thread(issue_id: str, comment_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            target = get_comment(session, comment_id, live=False)
+            if target.issue_id != issue.id:
+                raise TeamNotFound("comment not found", "team_comment_not_found")
+            C = tm.TeamComment
+            rows = list(session.scalars(select(C).where(C.issue_id == issue.id, C.thread_root_id == target.thread_root_id)
+                                        .order_by(C.created_at.desc(), C.id.desc()).limit(TIMELINE_PAGE_SIZE)))
+            known = {c.id for c in rows}
+            if target.id not in known:
+                rows.append(target)
+                known.add(target.id)
+            if target.thread_root_id not in known:
+                root = get_comment(session, target.thread_root_id, live=False)
+                if root.issue_id == issue.id:
+                    rows.append(root)
+            return ok(_comment_entries(session, rows))
+
+    @router.get("/v1/issues/{issue_id}/timeline/search")
+    def timeline_search(issue_id: str, q: str = Query(min_length=1, max_length=256),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            C = tm.TeamComment
+            if not q.strip():
+                return ok([])
+            root = aliased(C)
+            rows = session.execute(select(C.id, C.content).outerjoin(
+                root, and_(root.id == C.thread_root_id, root.issue_id == issue.id)).where(
+                    C.issue_id == issue.id, C.deleted_at.is_(None),
+                    func.lower(C.content).contains(q.casefold(), autoescape=True)).order_by(
+                        func.coalesce(root.created_at, C.created_at), C.thread_root_id, C.created_at, C.id).limit(2000))
+            return ok([{"id": ident, "content": content} for ident, content in rows])
+
+    @router.get("/v1/issues/{issue_id}/timeline/attachments")
+    def timeline_attachments(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            A, C = tm.TeamAttachment, tm.TeamComment
+            rows = session.scalars(select(A).outerjoin(C, and_(C.id == A.comment_id, C.issue_id == issue.id)).where(
+                A.issue_id == issue.id, or_(A.comment_id.is_(None), and_(C.id.is_not(None), C.deleted_at.is_(None)))
+            ).order_by(A.comment_id.is_not(None), C.created_at, C.id, A.created_at, A.id))
+            return ok([attachment_view(row) for row in rows])

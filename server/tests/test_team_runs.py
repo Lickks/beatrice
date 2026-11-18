@@ -58,6 +58,29 @@ def node(h, path, body):
     return r.json()["result"]
 
 
+def test_parent_execution_history_includes_descendant_sources_on_request() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    root_run = enqueue(h, x)["run_id"]
+    with h.ctx.session() as session:
+        for i, (issue_id, parent_id) in enumerate((("child", "tis"), ("grandchild", "child"), ("unrelated", None)), start=2):
+            session.add(tm.TeamIssue(id=issue_id, space_id="tsp", number=i, title=issue_id, parent_id=parent_id,
+                                     status="todo", priority="none", creator_type="member", creator_id=x.alice["id"],
+                                     properties_json={}, last_activity_at=iso(), created_at=iso(), updated_at=iso()))
+        session.flush()
+        child_run = x.runs.enqueue(session, employee_id=x.emp, trigger_source="assign", issue_id="grandchild")["run_id"]
+        x.runs.enqueue(session, employee_id=x.emp, trigger_source="assign", issue_id="unrelated")
+    path = "/team/v1/issues/tis/runs"
+    own = h.client.get(path, headers=x.bob["headers"])
+    assert own.status_code == 200, own.text
+    assert [row["id"] for row in own.json()["result"]] == [root_run]
+    all_runs = h.client.get(path, params={"include_descendants": "true"}, headers=x.bob["headers"])
+    assert all_runs.status_code == 200, all_runs.text
+    rows = {row["id"]: row for row in all_runs.json()["result"]}
+    assert set(rows) == {root_run, child_run}
+    assert rows[child_run]["source_issue"] == {"id": "grandchild", "title": "grandchild", "identifier": "S-3"}
+
+
 def test_comment_triggers_coalesce_into_one_queued_run() -> None:
     h = TeamHarness()
     x = setup(h)
