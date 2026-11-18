@@ -101,7 +101,7 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
   const canOpenMenu = canRevealInFolder || canSaveRemote;
   async function handleSaveVideo(): Promise<void> {
     try {
-      await window.electronAPI.saveMediaAs({ url: src });
+      await window.electronAPI.saveMediaAs({ url: src, kind: 'video' });
     } catch {
       toast.warning(t('chat.media.videoUnavailable'));
     }

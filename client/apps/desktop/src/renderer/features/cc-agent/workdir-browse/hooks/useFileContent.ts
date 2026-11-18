@@ -452,12 +452,15 @@ export function useFileContent(
   const setLocal = useCallback(
     (data: { content: string; size: number; mtimeMs: number; truncated: boolean }) => {
       if (!relPath) return;
+      const previous = getCachedFileContent(contentCacheScope, relPath);
+      const targetId = previous?.kind === 'text' ? previous.targetId : undefined;
       setCachedFileContent(contentCacheScope, {
         content: data.content,
         relPath,
         size: data.size,
         mtimeMs: data.mtimeMs,
         truncated: data.truncated,
+        targetId,
       });
       setState({
         workdir,
@@ -469,6 +472,7 @@ export function useFileContent(
           size: data.size,
           mtimeMs: data.mtimeMs,
           truncated: data.truncated,
+          targetId,
         },
       });
     },

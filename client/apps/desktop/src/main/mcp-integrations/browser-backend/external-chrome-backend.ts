@@ -643,7 +643,7 @@ export class ExternalChromeBackend implements BrowserBackend {
     if (!result.ok) {
       const profile = this.options.managedProfileName;
       const ownProfile = typeof profile === 'function' ? profile() : profile;
-      if ((!request.profile || request.profile === ownProfile) && await this.terminateManagedPortOwner()) {
+      if ((request.profile === undefined || request.profile === ownProfile) && await this.terminateManagedPortOwner()) {
         await this.disposeAuth();
         this.resetStoppedRuntime();
         return actionWithProxy({ ok: true, action: 'stop', status: 200, data: { stopped: true } }, undefined);

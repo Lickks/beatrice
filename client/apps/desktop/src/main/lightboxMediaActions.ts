@@ -305,7 +305,7 @@ export interface CacheForSessionResult {
 
 export interface LightboxMediaHandlers {
   openWithDefaultApp(params: { url: string }): Promise<void>;
-  saveAs(params: { url: string }): Promise<{ canceled: boolean; savedPath?: string }>;
+  saveAs(params: { url: string; kind?: "video" }): Promise<{ canceled: boolean; savedPath?: string }>;
   cacheForSession(params: {
     url: string;
     sessionId: string;
@@ -474,11 +474,11 @@ export function createLightboxMediaHandlers(deps: LightboxMediaDeps): LightboxMe
       const videoPath = remoteUrl ? extractMediaPathQuery(remoteUrl) ?? remoteUrl : source.kind === 'http' ? source.url : '';
       const videoExt = /\.(mp4|webm|mov|m4v|mkv)(?:[?#]|$)/i.exec(videoPath)?.[1]?.toLowerCase();
       const streamPorts = deps.streamSave;
-      const streamSource = streamPorts && videoExt && (source.kind === 'remote-media' || source.kind === 'http')
+      const streamSource = streamPorts && (videoExt || params.kind === 'video') && (source.kind === 'remote-media' || source.kind === 'http')
         ? source
         : undefined;
       if (streamSource) {
-        suggested = `video-${deps.now()}.${videoExt}`;
+        suggested = `video-${deps.now()}.${videoExt ?? 'mp4'}`;
       } else if (source.kind === 'remote-media') {
         try {
           remoteBytes = await deps.fetchRemoteMediaImage(source.url);
