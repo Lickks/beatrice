@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/avatar/Avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,9 +32,14 @@ type View = 'members' | 'ai' | 'models' | 'engines';
 type Order = 'tokens' | 'delta' | 'quota';
 const PAGE_SIZE = 8;
 const heading =
-  'whitespace-nowrap px-3 py-2 text-right text-12 font-medium text-[var(--text-secondary)]';
+  'whitespace-nowrap px-3 py-1.5 text-right text-12 font-medium text-[var(--text-secondary)]';
 const cell = 'whitespace-nowrap px-3 py-2 text-right text-13 tabular-nums';
 const hint = 'text-12 text-[var(--text-secondary)]';
+
+function formatShare(percent: number, digits: number) {
+  if (percent > 0 && percent < 0.1) return '<0.1%';
+  return percent.toFixed(percent > 0 && percent < 1 ? 1 : digits) + '%';
+}
 
 function accountRows(quotas: Quotas | null, history: History | null): Row[] {
   const previous = new Map(history?.previous?.members.map((m) => [m.account_key, m]));
@@ -103,6 +109,7 @@ export function NodeUsageTable({
   quotaLoading,
   historyLoading,
   comparison,
+  period,
   onSelect,
 }: {
   history: History | null;
@@ -110,6 +117,7 @@ export function NodeUsageTable({
   quotaLoading: boolean;
   historyLoading: boolean;
   comparison: string | null;
+  period: string;
   onSelect: (person: UsagePerson) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -125,13 +133,15 @@ export function NodeUsageTable({
       quotas?.members.filter((q) => utilization(q) >= 0).map((q) => q.token_quota_resets_at!),
     ),
   ];
-  const resetTime = (epoch: number) =>
-    new Date(epoch * 1000).toLocaleString(i18n.language, {
-      month: 'short',
-      day: 'numeric',
+  const resetTime = (epoch: number) => {
+    const reset = new Date(epoch * 1000);
+    const sameDay = reset.toDateString() === new Date().toDateString();
+    return reset.toLocaleString(i18n.language, {
+      ...(sameDay ? {} : { month: 'short', day: 'numeric' }),
       hour: '2-digit',
       minute: '2-digit',
     });
+  };
   const needle = query.trim().toLocaleLowerCase();
   const source = accounts
     ? accountRows(quotas, history).filter((r) =>
@@ -141,6 +151,7 @@ export function NodeUsageTable({
   const showResetPerRow = showQuota && quotaTimes.length > 1;
   const quotaMissing = (r: Row) =>
     r.quota ? quotaState(r.quota) === 'unavailable' : r.current && !quotaLoading;
+  const unavailableCount = showQuota ? source.filter(quotaMissing).length : 0;
   const rows = source.filter(
     (r) =>
       (!needle ||
@@ -173,17 +184,19 @@ export function NodeUsageTable({
         setOrder(sortBy);
         setPage(0);
       }}
+      className="-mr-1.5 inline-flex gap-1"
     >
       {label}
-      {order === sortBy && ' ↓'}
+      {order === sortBy && <ArrowDown size={12} aria-hidden="true" />}
     </Button>
   );
   return (
     <section
       aria-label={t('nodeUsage.details')}
-      className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]"
+      className="overflow-hidden rounded-xl border border-[var(--border-default)]"
+      style={{ backgroundColor: 'var(--surface-elevated)' }}
     >
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
         <SegmentedControl
           aria-label={t('nodeUsage.details')}
           value={view}
@@ -224,7 +237,11 @@ export function NodeUsageTable({
               }}
               options={['all', 'attention', 'unavailable'].map((value) => ({
                 value,
-                label: t('nodeUsage.' + value),
+                label:
+                  t('nodeUsage.' + value) +
+                  (value === 'unavailable' && unavailableCount
+                    ? ' (' + unavailableCount + ')'
+                    : ''),
               }))}
             />
           )}
@@ -234,39 +251,49 @@ export function NodeUsageTable({
         <table className="w-full min-w-[590px] border-collapse">
           <thead>
             {showQuota && (
-              <tr className={hint + ' border-t border-[var(--border-default)]'}>
-                <th />
+              <tr className="border-t border-[var(--border-default)] bg-[var(--surface-chip)]">
+                <th
+                  rowSpan={2}
+                  scope="col"
+                  className={cn(heading, 'w-full min-w-[132px] pl-4 text-left align-bottom')}
+                >
+                  {t('nodeUsage.member')}
+                </th>
                 <th
                   scope="colgroup"
                   colSpan={showResetPerRow ? 3 : 2}
-                  className="px-3 pt-2 text-left font-normal"
+                  className="px-3 pt-2 text-left text-13 font-medium"
                 >
                   {t('nodeUsage.currentQuota')}
-                  {quotaTimes.length === 1 &&
-                    ' · ' + t('nodeUsage.resetsAt', { time: resetTime(quotaTimes[0]) })}
+                  {quotaTimes.length === 1 && (
+                    <span className={hint + ' ml-2 inline-block whitespace-nowrap font-normal'}>
+                      {t('nodeUsage.resetsAt', { time: resetTime(quotaTimes[0]) })}
+                    </span>
+                  )}
                 </th>
                 <th
                   scope="colgroup"
                   colSpan={2 + Number(!!comparison) + Number(visibleCost)}
-                  className="border-l border-[var(--border-default)] px-3 pt-2 text-left font-normal"
+                  className="border-l border-[var(--border-default)] px-3 pt-2 text-left text-13 font-medium"
                 >
-                  {t('nodeUsage.history')}
+                  {t('nodeUsage.history')}{' '}
+                  <span className={hint + ' ml-1 font-normal'}>{period}</span>
                 </th>
               </tr>
             )}
-            <tr>
-              <th scope="col" className={heading + ' w-full text-left'}>
-                {t(
-                  accounts
-                    ? view === 'ai'
-                      ? 'nodeUsage.ai'
-                      : 'nodeUsage.member'
-                    : 'nodeUsage.name',
-                )}
-              </th>
+            <tr className="bg-[var(--surface-chip)]">
+              {!showQuota && (
+                <th scope="col" className={cn(heading, 'w-full pl-4 text-left')}>
+                  {t(accounts ? 'nodeUsage.ai' : 'nodeUsage.name')}
+                </th>
+              )}
               {showQuota && (
                 <>
-                  <th scope="col" className={heading + ' min-w-[160px]'}>
+                  <th
+                    scope="col"
+                    aria-sort={order === 'quota' ? 'descending' : undefined}
+                    className={heading + ' min-w-[180px]'}
+                  >
                     {header(t('nodeUsage.usedLimit'), 'quota')}
                   </th>
                   <th scope="col" className={heading}>
@@ -286,17 +313,23 @@ export function NodeUsageTable({
               )}
               <th
                 scope="col"
+                aria-sort={order === 'tokens' ? 'descending' : undefined}
                 className={heading + (showQuota ? ' border-l border-[var(--border-default)]' : '')}
               >
-                {header(t('nodeUsage.tokens'), 'tokens')}
+                {header(t(accounts ? 'nodeUsage.tokensAndShare' : 'nodeUsage.tokens'), 'tokens')}
               </th>
               {comparison && accounts && (
                 <th
                   scope="col"
                   className={heading}
-                  title={t('nodeUsage.compareDates', { dates: comparison })}
+                  aria-sort={order === 'delta' ? 'descending' : undefined}
+                  title={
+                    t('nodeUsage.delta') +
+                    ' · ' +
+                    t('nodeUsage.compareDates', { dates: comparison })
+                  }
                 >
-                  {header(t('nodeUsage.delta'), 'delta')}
+                  {header(t('nodeUsage.compareDates', { dates: comparison }), 'delta')}
                 </th>
               )}
               <th scope="col" className={heading}>
@@ -323,8 +356,11 @@ export function NodeUsageTable({
               const tokens = history ? (row.total_tokens ?? 0) : null;
               const share = ((tokens ?? 0) / (history?.current.totals.total_tokens || 1)) * 100;
               return (
-                <tr key={row.key} className="border-t border-[var(--border-default)]">
-                  <td className={cell + ' max-w-0 text-left'}>
+                <tr
+                  key={row.key}
+                  className="border-t border-[var(--border-default)] transition-colors hover:bg-[var(--surface-hover)] focus-within:bg-[var(--surface-hover)]"
+                >
+                  <td className={cn(cell, 'max-w-0 pl-4 text-left')}>
                     <div className="flex min-w-0 items-center gap-2">
                       {accounts && (
                         <Avatar
@@ -361,9 +397,11 @@ export function NodeUsageTable({
                         {q && ratio >= 0 ? (
                           <>
                             <div className="flex justify-between gap-2">
-                              <span>
-                                {usageTokens(q.token_quota_used)} /{' '}
-                                {usageTokens(q.token_quota_limit)}
+                              <span className="font-medium">
+                                {usageTokens(q.token_quota_used)}{' '}
+                                <span className={hint + ' font-normal'}>
+                                  / {usageTokens(q.token_quota_limit)}
+                                </span>
                               </span>
                               <span
                                 style={{ color }}
@@ -373,7 +411,7 @@ export function NodeUsageTable({
                                     : undefined
                                 }
                               >
-                                {ratio.toFixed(0)}%
+                                {formatShare(ratio, 0)}
                               </span>
                             </div>
                             <div className="mt-0.5 h-[3px] rounded-full bg-[var(--quota-bar-track)]">
@@ -385,11 +423,18 @@ export function NodeUsageTable({
                           </>
                         ) : (
                           <span className={hint}>
-                            {state === 'unlimited'
-                              ? t('nodeUsage.unlimited')
-                              : quotaMissing(row)
-                                ? t('nodeUsage.unavailable')
-                                : '—'}
+                            {state === 'unlimited' ? (
+                              t('nodeUsage.unlimited')
+                            ) : quotaMissing(row) ? (
+                              <>
+                                <span aria-hidden="true" title={t('nodeUsage.unavailable')}>
+                                  —
+                                </span>
+                                <span className="sr-only">{t('nodeUsage.unavailable')}</span>
+                              </>
+                            ) : (
+                              '—'
+                            )}
                           </span>
                         )}
                       </td>
@@ -407,21 +452,25 @@ export function NodeUsageTable({
                   <td
                     className={cell + (showQuota ? ' border-l border-[var(--border-default)]' : '')}
                   >
-                    {usageTokens(tokens)}
+                    <span className={tokens ? 'font-medium' : 'text-[var(--text-tertiary)]'}>
+                      {usageTokens(tokens)}
+                    </span>
                     {accounts && !!tokens && (
-                      <span className={hint + ' ml-2'}>
-                        {share < 0.1 ? '<0.1%' : share.toFixed(1) + '%'}
-                      </span>
+                      <span className={hint + ' ml-2'}>{formatShare(share, 1)}</span>
                     )}
                   </td>
                   {comparison && accounts && (
-                    <td className={cell}>
+                    <td className={cn(cell, !row.difference && 'text-[var(--text-tertiary)]')}>
                       {row.difference && row.difference > 0 ? '+' : ''}
                       {usageTokens(row.difference)}
                     </td>
                   )}
-                  <td className={cell}>
-                    {accounts ? (history ? (row.turns ?? 0) : '—') : share.toFixed(1) + '%'}
+                  <td className={cn(cell, accounts && !row.turns && 'text-[var(--text-tertiary)]')}>
+                    {accounts
+                      ? history
+                        ? (row.turns ?? 0).toLocaleString(i18n.language)
+                        : '—'
+                      : share.toFixed(1) + '%'}
                   </td>
                   {visibleCost && (
                     <td className={cell}>
@@ -442,7 +491,7 @@ export function NodeUsageTable({
         </p>
       )}
       {last > 0 && (
-        <footer className="flex items-center gap-2 border-t border-[var(--border-default)] px-3 py-1">
+        <footer className="flex items-center gap-2 border-t border-[var(--border-default)] px-4 py-1.5">
           <span className={hint}>
             {t('nodeUsage.pageCount', {
               from: index * PAGE_SIZE + 1,
@@ -454,7 +503,6 @@ export function NodeUsageTable({
             <Button
               size="sm"
               variant="secondary"
-              tone="quiet"
               compact
               aria-label={t('nodeUsage.previousPage')}
               disabled={index === 0}
@@ -465,7 +513,6 @@ export function NodeUsageTable({
             <Button
               size="sm"
               variant="secondary"
-              tone="quiet"
               compact
               aria-label={t('nodeUsage.nextPage')}
               disabled={index === last}

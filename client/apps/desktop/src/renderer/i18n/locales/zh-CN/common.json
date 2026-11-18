@@ -15095,6 +15095,7 @@
     "rangecustom": "自定义",
     "start": "开始日期",
     "end": "结束日期",
+    "tokensAndShare": "Token / 节点占比",
     "tokens": "总 token",
     "unpriced": "未计价",
     "recordedCost": "记录费用",

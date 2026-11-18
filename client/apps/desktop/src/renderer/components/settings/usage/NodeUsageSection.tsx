@@ -203,6 +203,46 @@ export function NodeUsageSection({
   const activeMembers = history?.current.members.filter(
     (m) => m.kind === 'human' && m.current && (m.total_tokens ?? 0) > 0,
   ).length;
+  const dateControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <SelectField
+        size="sm"
+        ariaLabel={t('nodeUsage.range')}
+        value={range}
+        onValueChange={chooseRange}
+        options={['1', '7', '30', '90', 'custom'].map((value) => ({
+          value,
+          label: t('nodeUsage.range' + value),
+        }))}
+      />
+      {range === 'custom' ? (
+        <>
+          <DateField
+            ariaLabel={t('nodeUsage.start')}
+            min={changeDay(today, -279)}
+            max={end}
+            value={start}
+            onChange={(v) => {
+              if (v) setStart(v);
+            }}
+          />
+          <DateField
+            ariaLabel={t('nodeUsage.end')}
+            min={start}
+            max={today}
+            value={end}
+            onChange={(v) => {
+              if (v) setEnd(v);
+            }}
+          />
+        </>
+      ) : (
+        <span className={muted} title={start + ' – ' + end + ' · UTC+8'}>
+          {dateRange(start, end)}
+        </span>
+      )}
+    </div>
+  );
   return (
     <div className="usage-history-charts flex flex-col gap-3 pb-2">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -240,44 +280,7 @@ export function NodeUsageSection({
           </span>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <SelectField
-          size="sm"
-          ariaLabel={t('nodeUsage.range')}
-          value={range}
-          onValueChange={chooseRange}
-          options={['1', '7', '30', '90', 'custom'].map((value) => ({
-            value,
-            label: t('nodeUsage.range' + value),
-          }))}
-        />
-        {range === 'custom' ? (
-          <>
-            <DateField
-              ariaLabel={t('nodeUsage.start')}
-              min={changeDay(today, -279)}
-              max={end}
-              value={start}
-              onChange={(v) => {
-                if (v) setStart(v);
-              }}
-            />
-            <DateField
-              ariaLabel={t('nodeUsage.end')}
-              min={start}
-              max={today}
-              value={end}
-              onChange={(v) => {
-                if (v) setEnd(v);
-              }}
-            />
-          </>
-        ) : (
-          <span className={muted} title={start + ' – ' + end + ' · UTC+8'}>
-            {dateRange(start, end)}
-          </span>
-        )}
-      </div>
+
       {quotaError && notice(quotaError, retryQuota)}
       {historyError && notice(historyError, retryHistory)}
       {historyLoading && (
@@ -323,94 +326,112 @@ export function NodeUsageSection({
           )}
         </div>
       )}
-      {history && (
-        <>
-          {memberPayload ? (
-            <UsageStatRow
-              summary={buildSummary(memberPayload)}
-              rangeLabel={dateRange(start, end)}
-              hideToday={start === end}
-            />
-          ) : (
-            <div className={panel + ' grid grid-cols-2 gap-y-2 py-2 sm:grid-cols-4'}>
-              {[
-                [
-                  t('nodeUsage.tokens'),
-                  usageTokens(totals.total_tokens ?? 0),
-                  delta == null ? '' : (delta > 0 ? '+' : '') + delta.toFixed(1) + '%',
-                  comparison ?? undefined,
-                ],
-                [
-                  t('nodeUsage.recordedCost'),
-                  totals.total_cost_usd
-                    ? '$' + totals.total_cost_usd.toFixed(2)
-                    : t('nodeUsage.unpriced'),
-                  '',
-                  t('nodeUsage.costHint'),
-                ],
-                [t('nodeUsage.activeMembers'), activeMembers + ' / ' + history.member_count],
-                [t('nodeUsage.turns'), (totals.turns ?? 0).toLocaleString(i18n.language)],
-              ].map(([label, value, note, hint]) => (
-                <div key={label} className="min-w-0 px-4" title={hint}>
-                  <div className={muted}>{label}</div>
-                  <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-                    <span className="text-18 font-medium">{value}</span>
-                    {note && <span className={muted}>{note}</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          <section className={panel + ' px-4 pb-2 pt-3'}>
-            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h3 className="text-14 font-medium">{t('nodeUsage.trend')}</h3>
-              {comparison && (
-                <span
-                  className={muted + ' inline-flex items-center gap-1.5'}
-                  title={priorStart + ' – ' + priorEnd + ' · UTC+8'}
-                >
-                  <span
-                    className="w-3 border-t border-dashed border-[var(--text-secondary)]"
-                    aria-hidden="true"
-                  />
-                  {t('nodeUsage.compareDates', { dates: comparison })}
-                </span>
-              )}
-              <SelectField
-                size="sm"
-                className="ml-auto"
-                ariaLabel={t('nodeUsage.metric')}
-                value={visibleMetric}
-                onValueChange={setMetric}
-                options={[
-                  { value: 'total_tokens', label: 'Token' },
-                  {
-                    value: 'turns',
-                    label: t('nodeUsage.turns'),
-                    disabled: !!person && !currentDaily.some((p) => p.turns !== undefined),
-                  },
-                  {
-                    value: 'total_cost_usd',
-                    label: t('nodeUsage.recordedCost'),
-                    disabled: !showCost,
-                  },
-                ]}
-              />
-            </div>
-            {currentDaily.length ? (
-              <Trend
-                points={currentDaily}
-                previous={oldDaily}
-                metric={visibleMetric}
-                locale={i18n.language}
-                onDay={history.granularity === 'day' ? inspectDay : undefined}
-              />
+      <section
+        className="rounded-xl border border-[var(--border-default)]"
+        style={{ backgroundColor: 'var(--surface-elevated)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <h3 className="text-14 font-medium">{t('nodeUsage.trend')}</h3>
+          {dateControls}
+        </div>
+        {history && (
+          <>
+            {memberPayload ? (
+              <div className="px-4 pb-3">
+                <UsageStatRow
+                  summary={buildSummary(memberPayload)}
+                  rangeLabel={dateRange(start, end)}
+                  hideToday={start === end}
+                />
+              </div>
             ) : (
-              <p className={muted + ' py-4'}>{t('nodeUsage.empty')}</p>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-[var(--border-default)] px-4 pb-3 pt-2 sm:grid-cols-4">
+                {[
+                  [
+                    t('nodeUsage.tokens'),
+                    usageTokens(totals.total_tokens ?? 0),
+                    delta == null ? '' : (delta > 0 ? '+' : '') + delta.toFixed(1) + '%',
+                    comparison ?? undefined,
+                  ],
+                  [
+                    t('nodeUsage.recordedCost'),
+                    totals.total_cost_usd
+                      ? '$' + totals.total_cost_usd.toFixed(2)
+                      : t('nodeUsage.unpriced'),
+                    '',
+                    t('nodeUsage.costHint'),
+                  ],
+                  [t('nodeUsage.activeMembers'), activeMembers + ' / ' + history.member_count],
+                  [t('nodeUsage.turns'), (totals.turns ?? 0).toLocaleString(i18n.language)],
+                ].map(([label, value, note, hint]) => (
+                  <div key={label} className="min-w-0" title={hint}>
+                    <div className={muted + ' mb-0.5'}>{label}</div>
+                    <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                      <span
+                        className={
+                          label === t('nodeUsage.tokens')
+                            ? 'text-24 font-semibold leading-tight'
+                            : 'text-20 font-medium leading-tight'
+                        }
+                      >
+                        {value}
+                      </span>
+                      {note && <span className={muted}>{note}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </section>
-        </>
-      )}
+            <div className="px-4 pb-2 pt-2">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                {comparison && (
+                  <span
+                    className={muted + ' inline-flex items-center gap-1.5'}
+                    title={priorStart + ' – ' + priorEnd + ' · UTC+8'}
+                  >
+                    <span
+                      className="w-3 border-t border-dashed border-[var(--text-secondary)]"
+                      aria-hidden="true"
+                    />
+                    {t('nodeUsage.compareDates', { dates: comparison })}
+                  </span>
+                )}
+                <SelectField
+                  size="sm"
+                  className="ml-auto"
+                  ariaLabel={t('nodeUsage.metric')}
+                  value={visibleMetric}
+                  onValueChange={setMetric}
+                  options={[
+                    { value: 'total_tokens', label: 'Token' },
+                    {
+                      value: 'turns',
+                      label: t('nodeUsage.turns'),
+                      disabled: !!person && !currentDaily.some((p) => p.turns !== undefined),
+                    },
+                    {
+                      value: 'total_cost_usd',
+                      label: t('nodeUsage.recordedCost'),
+                      disabled: !showCost,
+                    },
+                  ]}
+                />
+              </div>
+              {currentDaily.length ? (
+                <Trend
+                  points={currentDaily}
+                  previous={oldDaily}
+                  metric={visibleMetric}
+                  locale={i18n.language}
+                  onDay={history.granularity === 'day' ? inspectDay : undefined}
+                />
+              ) : (
+                <p className={muted + ' py-4'}>{t('nodeUsage.empty')}</p>
+              )}
+            </div>
+          </>
+        )}
+      </section>
       {!person && (
         <NodeUsageTable
           history={history}
@@ -418,6 +439,7 @@ export function NodeUsageSection({
           quotaLoading={quotaLoading}
           historyLoading={historyLoading}
           comparison={comparison}
+          period={dateRange(start, end)}
           onSelect={setPerson}
         />
       )}
@@ -490,11 +512,22 @@ function Trend({
   const [focus, setFocus] = useState<number | null>(null);
   const values = points.map((p) => Number(p[metric] ?? 0));
   const old = previous.map((p) => Number(p[metric] ?? 0));
-  const max = Math.max(1, ...values, ...old);
+  const peak = Math.max(0, ...values, ...old);
+  const unit = 10 ** Math.floor(Math.log10(peak || 1));
+  const max = (Math.ceil(peak / unit) || 1) * unit;
+  const formatValue = (value: number) =>
+    metric === 'total_cost_usd'
+      ? new Intl.NumberFormat(locale, {
+          style: 'currency',
+          currency: 'USD',
+          maximumFractionDigits: 2,
+        }).format(value)
+      : usageTokens(value);
   const h = 74;
   const w = 840;
-  const step = w / Math.max(1, points.length);
-  const x = (i: number) => (i + 0.5) * step;
+  const axis = 46;
+  const step = (w - axis) / Math.max(1, points.length);
+  const x = (i: number) => axis + (i + 0.5) * step;
   return (
     <div className="relative" onMouseLeave={() => setFocus(null)} onBlur={() => setFocus(null)}>
       <svg
@@ -503,19 +536,30 @@ function Trend({
         aria-label={t('nodeUsage.trend')}
         style={{ width: '100%', height: 98, display: 'block' }}
       >
-        {[0, 0.5, 1].map((v) => (
-          <line
-            key={v}
-            x1={0}
-            x2={w}
-            y1={h - v * h}
-            y2={h - v * h}
-            stroke="var(--border-default)"
-          />
+        {[0, 0.5, 1].map((fraction) => (
+          <g key={fraction}>
+            <line
+              x1={axis}
+              x2={w}
+              y1={h - fraction * h + 8}
+              y2={h - fraction * h + 8}
+              stroke="var(--border-default)"
+            />
+            <text
+              x={axis - 7}
+              y={h - fraction * h + 12}
+              textAnchor="end"
+              fill="var(--text-secondary)"
+              fontSize={12}
+            >
+              {formatValue(max * fraction)}
+            </text>
+          </g>
         ))}
         {values.map((v, i) => (
           <g
             key={points[i].day}
+            className="group"
             tabIndex={0}
             role={onDay ? 'button' : undefined}
             aria-label={`${points[i].day}: ${v.toLocaleString(locale)}`}
@@ -529,14 +573,15 @@ function Trend({
             onFocus={() => setFocus(i)}
             onMouseEnter={() => setFocus(i)}
           >
-            <rect x={i * step} y={0} width={step} height={h} fill="transparent" />
+            <rect x={axis + i * step} y={8} width={step} height={h} fill="transparent" />
             <rect
               x={x(i) - Math.min(9, step * 0.3)}
-              y={h - (v / max) * h}
+              y={h - (v / max) * h + 8}
               width={Math.min(18, step * 0.6)}
-              height={Math.max(2, (v / max) * h)}
+              height={v === 0 ? 0 : Math.max(1, (v / max) * h)}
               rx={2}
               fill="var(--process-agent-task-icon)"
+              className="opacity-75 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
             >
               <title>
                 {points[i].day}: {v.toLocaleString(locale)}
@@ -546,17 +591,18 @@ function Trend({
         ))}
         {old.length === values.length && old.length > 0 && (
           <polyline
-            points={old.map((v, i) => `${x(i)},${h - (v / max) * h}`).join(' ')}
+            points={old.map((v, i) => `${x(i)},${h - (v / max) * h + 8}`).join(' ')}
             fill="none"
             stroke="var(--text-secondary)"
             strokeWidth={1.5}
             strokeDasharray="5 4"
+            pointerEvents="none"
           />
         )}
-        <text x={0} y={h + 18} fill="var(--text-tertiary)" fontSize={11}>
+        <text x={axis} y={h + 22} fill="var(--text-tertiary)" fontSize={11}>
           {points[0]?.day}
         </text>
-        <text x={w} y={h + 18} textAnchor="end" fill="var(--text-tertiary)" fontSize={11}>
+        <text x={w} y={h + 22} textAnchor="end" fill="var(--text-tertiary)" fontSize={11}>
           {points.at(-1)?.day}
         </text>
       </svg>

@@ -15148,6 +15148,7 @@
     "rangecustom": "Custom",
     "start": "Start date",
     "end": "End date",
+    "tokensAndShare": "Tokens / node share",
     "tokens": "Total tokens",
     "unpriced": "Unpriced",
     "recordedCost": "Reported cost",

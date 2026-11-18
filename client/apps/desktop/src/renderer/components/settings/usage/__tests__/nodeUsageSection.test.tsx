@@ -189,7 +189,7 @@ it('labels comparison with the preceding equal date range and paginates the same
         },
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByText('nodeUsage.compareDates 9/19 – 10/18');
+  await screen.findByRole('columnheader', { name: 'nodeUsage.compareDates 9/19 – 10/18' });
   expect(screen.getAllByRole('table')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Extra 8' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'nodeUsage.nextPage' }));
