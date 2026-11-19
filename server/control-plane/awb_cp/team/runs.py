@@ -294,9 +294,23 @@ def _context_receipt(raw: Any) -> dict[str, Any] | None:
         return min(value, 2_147_483_647) if type(value) is int and value >= 0 else 0
 
     packages = raw.get("packages")
+    sources = raw.get("sources")
+    mcp = raw.get("mcp_servers")
+    source_kinds = {"team_rules", "employee_instructions", "space_context", "project_context",
+                    "runtime_context", "run_input", "instruction_file"}
+    instruction_names = {"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"}
     return {
         **{key: amount(raw.get(key)) for key in ("brief_bytes", "input_bytes", "inline_skill_bytes")},
         "resumed": raw.get("resumed") is True,
+        "model": str(raw.get("model") or "")[:128],
+        "mcp_servers": [m[:128] for m in (mcp[:100] if isinstance(mcp, list) else []) if isinstance(m, str)],
+        "sources": [
+            {"kind": item["kind"], "size_bytes": amount(item.get("size_bytes")), "delivery": item["delivery"],
+             **({"name": item["name"]} if isinstance(item.get("name"), str) and item["name"] in instruction_names else {})}
+            for item in (sources[:24] if isinstance(sources, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in source_kinds
+            and item.get("delivery") in ("inline", "available")
+        ],
         "packages": [
             {"id": str(item.get("id") or "")[:64], "name": str(item.get("name") or "")[:128],
              "version": amount(item.get("version")), "size_bytes": amount(item.get("size_bytes")),
@@ -1021,6 +1035,7 @@ class RunService:
             "workspace": spec,
             "resume": resume,
             "brief": built.get("brief", ""),
+            "context_sources": built.get("context_sources", []),
             "prompt": built.get("prompt", ""),
             "fresh_prompt": fresh_built.get("prompt", ""),
             "env": dict(employee.custom_env_json or {}),
@@ -1351,6 +1366,13 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             from awb_cp.team.chat_native import validate_report
             chat = validate_report(session, run, body)
+            if "context_receipt" in body:
+                if run.status != "running" or not self._valid_dispatch_token(session, run, body.get("run_token")):
+                    raise TeamConflict("run dispatch is no longer current", "team_run_dispatch_stale")
+                if receipt := _context_receipt(body["context_receipt"]):
+                    run.context_json = {**(run.context_json or {}), "context_receipt": receipt}
+                    _publish_run(session, "run:context", {"run_id": run.id, "issue_id": run.issue_id,
+                                                        "chat_id": run.chat_id}, run)
             if body.get("session_id"):
                 run.session_id = str(body["session_id"])
                 if chat is not None:

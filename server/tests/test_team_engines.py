@@ -225,8 +225,12 @@ def test_codex_turn_drives_app_server() -> None:
     assert start["config"]["mcp_servers.beatrice_team.command"] == "python3"
     assert start["config"]["shell_environment_policy"]["set"]["GITLAB_TOKEN"] == "g"
     assert start["developerInstructions"] == "BRIEF"
-    assert result.context_receipt == {"brief_bytes": 5, "input_bytes": 5, "inline_skill_bytes": 0,
-        "resumed": False, "packages": [{"id": "s", "name": "Review", "version": 2, "size_bytes": 42, "delivery": "linked"}]}
+    assert result.context_receipt == {
+        "brief_bytes": 5, "input_bytes": 5, "inline_skill_bytes": 0, "model": "m",
+        "mcp_servers": ["beatrice_team"], "resumed": False,
+        "sources": [{"kind": "run_input", "size_bytes": 5, "delivery": "inline"}],
+        "packages": [{"id": "s", "name": "Review", "version": 2, "size_bytes": 42, "delivery": "linked"}],
+    }
     turn = next(m for m in received if m.get("method") == "turn/start")["params"]
     assert turn["input"] == [{"type": "text", "text": "do it"}, {"type": "skill", "name": skill.name, "path": skill.path}]
     refresh = next(m for m in received if m.get("id") == 77 and "result" in m)

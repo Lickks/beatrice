@@ -1017,6 +1017,7 @@ class RunExecution(threading.Thread):
             self.status = "running"
             req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))
+            req.report_context = lambda receipt: self._report_context(sink, receipt)
             if isinstance(sink, RawEventSink):
                 sink.raw_event({"type": "team_run_started", "model": req.model,
                                 "fresh_execution": not bool(req.resume_id)})
@@ -1066,6 +1067,18 @@ class RunExecution(threading.Thread):
         finally:
             # 收尾哪一步抛了也要结束：否则节点一直把它报成 running，控制面不会判失败
             self.status = "finished"
+
+    def _report_context(self, sink: "MessageSink", receipt: dict[str, Any]) -> None:
+        def send() -> None:
+            body = {"run_token": self.payload["run_token"], "context_receipt": receipt}
+            if isinstance(sink, RawEventSink):
+                body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir)
+            try:
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/session", body)
+            except Exception:  # noqa: BLE001 - 收尾时随运行结果再上报
+                log.debug("team run %s: live context receipt was not recorded", self.run_id, exc_info=True)
+
+        threading.Thread(target=send, name=f"team-context-{self.run_id[-8:]}", daemon=True).start()
 
     def _wrap_up(self, op: Any, result: TurnResult, sink: "MessageSink", *, node_session_id: str | None,
                  cwd: str | None, branch: str | None, prepared: dict[str, Any], gc_dir: str | None,
@@ -1946,13 +1959,28 @@ class TeamRunner:
                 alias="team-" + skill_slug(str(skill.get("slug") or skill.get("name") or "")),
                 size_bytes=len(content.encode("utf-8")) + files,
             ))
+        brief = "\n\n".join(part for part in brief_parts if part.strip())
+        sources = list(payload.get("context_sources") or [])
+        additional = len(brief.encode("utf-8")) - sum(int(source.get("size_bytes") or 0) for source in sources)
+        if additional > 0:
+            sources.append({"kind": "runtime_context", "size_bytes": additional, "delivery": "inline"})
+        instruction_names = ("CLAUDE.md", ".claude/CLAUDE.md") if engine == "claude" else ("AGENTS.md",)
+        for name in instruction_names:
+            path = Path(cwd) / name
+            try:
+                info = path.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and path.resolve().is_relative_to(Path(cwd).resolve()):
+                sources.append({"kind": "instruction_file", "name": name, "size_bytes": info.st_size,
+                                "delivery": "available"})
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             awb_session_id=node_session_id,
             cwd=cwd,
             model=self.resolve_model(op, engine, str(payload.get("model") or "")),
             prompt=prompt,
-            brief="\n\n".join(p for p in brief_parts if p.strip()),
+            brief=brief,
             env=env,
             mcp_servers=mcp,
             resume_id=resume_id,
@@ -1962,6 +1990,7 @@ class TeamRunner:
             resume_anchor=anchor,
             selected_skills=selected_skills,
             skill_packages=packages,
+            context_sources=sources,
         )
 
     @staticmethod

@@ -1,5 +1,15 @@
 {
   "contextReceipt": {
+    "available": "実行環境で参照可能",
+    "source": {
+      "team_rules": "チームのルール",
+      "employee_instructions": "デジタル社員への指示",
+      "space_context": "チームスペースの情報",
+      "project_context": "プロジェクト情報とリソース",
+      "runtime_context": "実行環境の追加指示",
+      "run_input": "今回送信した入力",
+      "instruction_file": "既存の指示ファイル"
+    },
     "title": "エンジンに送ったコンテキスト",
     "brief": "追加のシステム指示",
     "input": "今回の入力",

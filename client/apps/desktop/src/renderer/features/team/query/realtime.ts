@@ -19,6 +19,7 @@ import { groupKey, type InboxItem } from '../inbox/inboxModel';
 import { getInboxPage, type ArchivedPage } from '../inbox/useInboxList';
 import { teamQueryClient } from './client';
 import { createChatSync } from './chatSync';
+import { runDetailKey } from './issueDetail';
 import { createIssueDetailSync } from './issueDetailSync';
 import { createRunMessageSink, RUN_MESSAGE_EVENT } from './runMessages';
 import type { TeamRunMessage } from '../issues/types';
@@ -399,6 +400,11 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (event.type === 'reset') {
         // 重连：断档期间错过的事件无从得知，全部标过期，在看的立刻重取
         void qc.invalidateQueries();
+        return;
+      }
+      if (event.type === 'run:context') {
+        const runId = payloadOf(event).run_id;
+        if (typeof runId === 'string') void qc.invalidateQueries({ queryKey: runDetailKey(runId), exact: true });
         return;
       }
       if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);

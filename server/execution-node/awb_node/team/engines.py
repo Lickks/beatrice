@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 log = logging.getLogger("awb.team.engines")
 
@@ -85,6 +85,8 @@ class TurnRequest:
     resume_anchor: dict[str, Any] = field(default_factory=dict)
     selected_skills: list[SelectedSkill] = field(default_factory=list)
     skill_packages: list[SkillContextPackage] = field(default_factory=list)
+    context_sources: list[dict[str, Any]] = field(default_factory=list)
+    report_context: Callable[[dict[str, Any]], None] | None = None
 
 
 def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str:
@@ -99,9 +101,13 @@ def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str
 
 def context_receipt(req: TurnRequest, delivered: str, *, inline: bool) -> dict[str, Any]:
     selected = {skill.name for skill in req.selected_skills}
-    return {
+    input_bytes = len(delivered.encode("utf-8"))
+    receipt = {
         "brief_bytes": len(req.brief.encode("utf-8")),
-        "input_bytes": len(delivered.encode("utf-8")),
+        "input_bytes": input_bytes,
+        "model": req.model,
+        "mcp_servers": sorted(req.mcp_servers),
+        "sources": [*req.context_sources, {"kind": "run_input", "size_bytes": input_bytes, "delivery": "inline"}],
         "inline_skill_bytes": sum(len(skill.content.encode("utf-8")) for skill in req.selected_skills) if inline else 0,
         "resumed": bool(req.resume_id),
         "packages": [
@@ -110,6 +116,9 @@ def context_receipt(req: TurnRequest, delivered: str, *, inline: bool) -> dict[s
             for package in req.skill_packages
         ],
     }
+    if req.report_context:
+        req.report_context(receipt)
+    return receipt
 
 
 @dataclass

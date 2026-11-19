@@ -975,6 +975,24 @@ function RunContextReceipt({ receipt }: { receipt: TeamRunContextReceipt }) {
         <dt>{t('contextReceipt.inlineSkills')}</dt><dd>{formatBytes(receipt.inline_skill_bytes)}</dd>
         <dt>{t('contextReceipt.packages')}</dt><dd>{formatBytes(mounted)}</dd>
       </dl>
+      {Boolean(receipt.model || receipt.mcp_servers?.length) && (
+        <p className="mt-2 break-words text-[var(--text-secondary)]">
+          {[receipt.model, receipt.mcp_servers?.length ? 'MCP · ' + receipt.mcp_servers.join(', ') : ''].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      {!!receipt.sources?.length && (
+        <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
+          {receipt.sources.map((source) => (
+            <li key={source.kind + ':' + (source.name ?? '')} className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <span>{source.name || t('contextReceipt.source.' + source.kind)}</span>
+              <span className="shrink-0 text-[var(--text-secondary)]">
+                {source.delivery === 'available' ? t('contextReceipt.available') + ' · ' : ''}
+                {formatBytes(source.size_bytes)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       {receipt.packages.length > 0 && (
         <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
           {receipt.packages.map((skill) => (

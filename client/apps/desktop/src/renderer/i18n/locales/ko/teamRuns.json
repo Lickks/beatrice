@@ -1,5 +1,15 @@
 {
   "contextReceipt": {
+    "available": "실행 환경에서 읽기 가능",
+    "source": {
+      "team_rules": "팀 규칙",
+      "employee_instructions": "디지털 직원 지시",
+      "space_context": "팀 공간 정보",
+      "project_context": "프로젝트 정보 및 리소스",
+      "runtime_context": "실행 환경 보충 지시",
+      "run_input": "이번 실행에 전달된 입력",
+      "instruction_file": "기존 지시 파일"
+    },
     "title": "엔진으로 전달한 컨텍스트",
     "brief": "추가 시스템 지시",
     "input": "이번 실행의 입력",

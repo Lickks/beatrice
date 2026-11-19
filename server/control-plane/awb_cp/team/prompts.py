@@ -79,6 +79,7 @@ class _Facts:
         self.session = session
         self.run = run
         self.selected_skill_ids: list[str] = []
+        self.context_sources: list[dict[str, Any]] = []
         self.installed_skill_names = skill_names or {}
         self.space = session.get(tm.TeamSpace, run.space_id)
         self.employee = session.get(tm.TeamEmployee, run.employee_id)
@@ -1429,23 +1430,27 @@ class PromptService:
                 **dict(run.issue_snapshot_json or {}),
                 "title": f.issue.title, "description_sha256": _sha(f.issue.description),
             }
-        return {"brief": self.brief(f), "prompt": self.prompt(f, resume), "selected_skill_ids": f.selected_skill_ids}
+        return {"brief": self.brief(f), "prompt": self.prompt(f, resume), "selected_skill_ids": f.selected_skill_ids,
+                "context_sources": f.context_sources}
 
     def brief(self, f: _Facts) -> str:
         """Multica buildMetaSkillContentSlim 的段落顺序与按 kind 的取舍。"""
         kind = f.kind
+        identity = _agent_identity(f, self._run_extensions(self.brief_extensions, f.session, f.run))
+        workspace_context = _workspace_context(f)
+        project_context = _project_context(f)
         parts = [
             _header(),
             _background_task_safety(),
-            _agent_identity(f, self._run_extensions(self.brief_extensions, f.session, f.run)),
+            identity,
             _requesting_user(f),
-            _workspace_context(f),
+            workspace_context,
             _available_commands_quick_create() if kind == "quick_create" else _available_commands(f),
             _issue_body_formatting(),
         ]
         if kind == "issue":
             parts.append(_comment_formatting())
-        parts.append(_project_context(f))
+        parts.append(project_context)
         if kind == "issue":
             parts.append(_instruction_precedence())
         parts.append("### Workflow\n\n")
@@ -1472,7 +1477,18 @@ class PromptService:
             parts += [_always_use_mcp(), _installing(), goal_output(f.run)]
         else:
             parts += [_always_use_mcp(), _installing(), _output(f)]
-        return "".join(parts)
+        brief = "".join(parts)
+        source_blocks = {"employee_instructions": identity, "space_context": workspace_context,
+                         "project_context": project_context}
+        f.context_sources = [
+            {"kind": kind, "size_bytes": len(value.encode("utf-8")), "delivery": "inline"}
+            for kind, value in source_blocks.items() if value
+        ]
+        f.context_sources.insert(0, {
+            "kind": "team_rules", "size_bytes": len(brief.encode("utf-8")) - sum(x["size_bytes"] for x in f.context_sources),
+            "delivery": "inline",
+        })
+        return brief
 
     def prompt(self, f: _Facts, resume: dict[str, Any] | None) -> str:
         """Multica buildPromptBody 的优先级 + perTurnContextBlocks。"""

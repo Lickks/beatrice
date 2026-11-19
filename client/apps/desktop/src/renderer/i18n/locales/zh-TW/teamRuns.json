@@ -1,5 +1,15 @@
 {
   "contextReceipt": {
+    "available": "執行環境可讀",
+    "source": {
+      "team_rules": "團隊操作規則",
+      "employee_instructions": "數位員工指令",
+      "space_context": "團隊空間說明",
+      "project_context": "專案說明與資源",
+      "runtime_context": "執行環境補充",
+      "run_input": "本輪送入的內容",
+      "instruction_file": "現有指令檔案"
+    },
     "title": "本次送入引擎的上下文",
     "brief": "系統補充指令",
     "input": "本輪輸入",

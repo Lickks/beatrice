@@ -1,5 +1,15 @@
 {
   "contextReceipt": {
+    "available": "Available to the runtime",
+    "source": {
+      "team_rules": "Team rules",
+      "employee_instructions": "Digital employee instructions",
+      "space_context": "Team space information",
+      "project_context": "Project information",
+      "runtime_context": "Execution environment instructions",
+      "run_input": "Input sent for this run",
+      "instruction_file": "Existing instruction file"
+    },
     "title": "Context delivered to the engine",
     "brief": "System additions",
     "input": "Input for this run",

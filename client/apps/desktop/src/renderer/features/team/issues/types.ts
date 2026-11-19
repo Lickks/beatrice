@@ -305,6 +305,14 @@ export interface TeamRunContextReceipt {
   input_bytes: number;
   inline_skill_bytes: number;
   resumed: boolean;
+  model?: string;
+  mcp_servers?: string[];
+  sources?: {
+    kind: 'team_rules' | 'employee_instructions' | 'space_context' | 'project_context' | 'runtime_context' | 'run_input' | 'instruction_file';
+    size_bytes: number;
+    delivery: 'inline' | 'available';
+    name?: string;
+  }[];
   packages: {
     id: string;
     name: string;
