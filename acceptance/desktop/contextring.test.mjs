@@ -53,8 +53,10 @@ for (const kind of ['AWB', 'SSH']) {
     await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash));
     const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
     const route = `#/cc-agent/${id}`;
+    const headerMenu = page.getByRole('button', { name: '更多操作', exact: true })
+      .and(page.locator('[aria-haspopup="menu"]'));
     const runHeaderAction = async (name) => {
-      await press(page.getByRole('button', { name: '更多操作', exact: true }));
+      await press(headerMenu);
       await press(page.getByRole('menuitem', { name, exact: true }));
     };
     try {
@@ -68,7 +70,7 @@ for (const kind of ['AWB', 'SSH']) {
       await stream.getByText(prompt, { exact: true }).waitFor();
       await runHeaderAction('取消归档');
       // The header switches back to its active menu once the status is persisted.
-      await press(page.getByRole('button', { name: '更多操作', exact: true }));
+      await press(headerMenu);
       await page.getByRole('menuitem', { name: '归档', exact: true }).waitFor();
       await page.keyboard.press('Escape');
 
