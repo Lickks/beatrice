@@ -1,8 +1,6 @@
 # Multica 上游跟进手册
 
-> Team 模式的上游是 [multica-ai/multica](https://github.com/multica-ai/multica)。本文说明：**怎么从 Multica 的提交记录里发现值得我们参考的功能点**。
->
-> 和 [Cindy 上游接入手册](Cindy上游接入手册.md) 的区别：Cindy 是同栈 fork，挑提交直接合代码；Multica 是 Go + TS，我们的 Team 是 Python Server + Electron，**不引入它的代码，只读它的提交，发现功能点，自己实现**（ADR-0023）。所以本手册只到「出清单、交用户拍板」为止，没有 cherry-pick、闸门脚本和基线对比。
+> Team 模式以上游 [multica-ai/multica](https://github.com/multica-ai/multica) 的行为为参照。先从上游提交选出值得接的功能，用户拍板后在 Beatrice 自行实现，再逐项复核。只借鉴行为和边界（ADR-0023）。
 
 ## 当前基线
 
@@ -10,10 +8,10 @@
 |---|---|
 | 上游仓库 | [github.com/multica-ai/multica](https://github.com/multica-ai/multica) |
 | 只读参照 | `.multica-upstream/`（独立克隆，已 gitignore），检出在 `cb190810a`（2026-11-18，`main`） |
-| 已跟进到 | `cb190810a`（2026-11-18），A、B 档已拍板接入 |
+| 已扫描到 | `cb190810a`（2026-11-18） |
 | 本轮拉取时的上游最新 | `cb190810a`（`main`），最新 tag 是 `v0.11.0` |
 
-> 记录方式：每轮出完清单后，把「已跟进到」改为这一轮的终点提交，并在「跟进历史」追加一行。
+> 每轮出完清单后，更新「已扫描到」并在「跟进历史」追加一行。已批准条目的接入结果在第 7 步更新。
 
 ### 跟进历史
 
@@ -31,7 +29,7 @@ cd .multica-upstream && git fetch origin --tags && git checkout <目标提交或
 git log -1 --format='%h %cs %s'
 ```
 
-范围是「已跟进到..目标」。远端 fetch 较慢时加 `--filter=blob:none` 只取提交和树，超时就重跑。
+范围是「已扫描到..目标」。远端 fetch 较慢时加 `--filter=blob:none` 只取提交和树，超时就重跑。
 经镜像拉取时，对照 GitHub 官方仓库的 `main` 和 tag。镜像落后时从官方仓库拉取。
 
 ### 2. 枚举功能单元
@@ -39,7 +37,7 @@ git log -1 --format='%h %cs %s'
 **单元是 PR，不是 first-parent 提交。** 标题以 `(#N)` 结尾的 squash 提交就是一个 PR；有 `Merge pull request #N` 的 merge 提交也算。**枚举时不加路径过滤**，`git log -- <路径>` 会做历史简化，把一部分 merge PR 整条省掉。
 
 ```bash
-git log --format='%h|%cs|%s' <已跟进到>..HEAD | grep -E '\(#[0-9]+\)$|\|Merge pull request #'
+git log --format='%h|%cs|%s' <已扫描到>..HEAD | grep -E '\(#[0-9]+\)$|\|Merge pull request #'
 # 每个 PR 改了哪些文件
 git show --stat --format='%h %s' <sha>
 ```
@@ -86,11 +84,15 @@ git show --stat --format='%h %s' <sha>
 
 清单顶部写范围（起止提交、PR 总数、各档条数）。写完停下，交用户逐档拍板，**A 档也一样**；「开始」「走起」只授权到出清单为止。
 
-### 6. 拍板之后
+### 6. 实现获批条目
 
-拍板后的实现不在本手册范围，按 Team 新功能的常规流程走：先在 `acceptance/用例清单.md` 加行，再写用例，再改代码。提交说明写「参考 Multica #N」。和 Multica 不一致的地方追加到 ADR-0024（实现差异）/ 0025（界面）/ 0026（追加能力）。
+按 Team 新功能的常规流程，在 Beatrice 自行实现获批的行为。按[测试规范](测试规范.md#31-验收用例的三条要求)选择验证层级。需要端到端验收的，先在 `acceptance/用例清单.md` 加行，再写用例和代码。提交说明写「参考 Multica #N」。已批准的差异追加到 ADR-0024（实现差异）、ADR-0025（界面）或 ADR-0026（追加能力）。
 
-最后回到本手册，更新「已跟进到」和「跟进历史」。
+### 7. 独立复核、并回和环境验收
+
+按[上游接入独立复核](上游接入独立复核.md)，从本批固定的 Multica 源码确认每项具体行为，再查 Team 的实际实现。涉及交互时，从用户操作追到服务端状态，再核对界面如何展示结果。按改动核对角色权限、状态跳转、刷新后的表现，以及是否需要通知、实时事件或数字员工工具同步。发现偏离时核对对应 ADR 或用户批准记录。
+
+复核通过后按[任务 worktree 流程](../../AGENTS.md#任务走-worktree)并回、推送。需要真环境验证的，按根 `AGENTS.md` 的约定在对应提交上跑本批用例。复核和验收完成后，把对应条目的结论写回清单和「跟进历史」。
 
 ## 已知的坑
 

@@ -14,7 +14,7 @@
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
-> 记录方式：每次接入一批后，把上表「对齐的官方 tag / 上游当前最新」改为当时的最新值，并在下方「接入历史」追加一行。README 的「底座版本」节与本表保持同步。fork 点不变——我们是挑着合，不移动分叉点。
+> 接入通过独立复核和适用验收后，按第 8 步更新当前基线、README 和接入历史。
 
 ### 接入历史
 
@@ -163,11 +163,12 @@ D 档不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个
 
 分档清单写进 `docs/plans/` 后停下，交用户拍板，**A 档也一样**。给用户：每档条数、A / B 档逐条一句话（改了什么、用户能感知到什么）、待拍板项和推荐。用户逐档明确说接哪些之后，才开第 4 步。只批了哪几档就只接哪几档。「开始接入」「走起」只授权到分档为止，不是接入令。
 
-### 4. 开分支，cherry-pick 选中项
+### 4. 开任务 worktree，cherry-pick 选中项
 
 ```bash
-git checkout -b sync/cindy-<版本> Beatrice
-git cherry-pick -x -X subtree=client <commit-sha>
+git worktree add -b task/cindy-<版本> .task-worktrees/cindy-<版本> Beatrice
+cd .task-worktrees/cindy-<版本>
+git -c rerere.enabled=false cherry-pick -x -X subtree=client <commit-sha>
 ```
 
 - `-X subtree=client` 是核心：自动做路径偏移，不用手动搬文件。
@@ -180,7 +181,7 @@ git cherry-pick -x -X subtree=client <commit-sha>
 - 碰到 AWB 登录 / 品牌裁剪相关文件，按我们的语义保留（例如上游改的供应商目录，我们模型走 Server catalog，就保留 catalog 口径）。
 - 解完 `git add` 后 `git cherry-pick --continue`。
 
-### 6. 验证 + 并回 + 推送
+### 6. 接入验证
 
 先跑出口闸门。它拦两类事故：**接进来了产品模式下不执行的代码**（解冲突时「我们侧为空、
 上游侧有内容就整块取 theirs」最容易漏），以及**悬空 import**（上游整份替换某个文件时，
@@ -197,7 +198,7 @@ scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 或悬空 import
 的文件（`?raw` 之类按目标文件是否存在判断）。测试文件和 `scripts/fixtures/` 不扫——那里的
 内联 fixture 字符串会被误判。
 
-**基线对比是唯一可信的验收口径。** 要比的是**接入前后的失败集合是否逐条一致**，不是「有没有报错」。
+类型检查和单测按同一套命令比对接入前后的失败集合，清零新增错误。
 
 上游接入属于跨 package 改动，**必须跑 desktop 全量 typecheck**（AGENTS.md 允许跨 package 时跑，先 `ps aux | grep tsc` 确认没人在跑）。单包 typecheck 看不到 renderer 和 main：2026-11-06 那轮只跑了单包，desktop 留下 300 个类型错误，其中 `Cannot find name` / 方法不存在的都是运行时必抛的错（登录后主界面崩、思考块不落库、费用记不上），全部是合完才被用户撞到。
 
@@ -218,18 +219,18 @@ cd client && node scripts/check-i18n.mjs
 
 `check:i18n` 只比五种语言的 key 是否一致，**查不出「代码引用了、五种语言都没有」的 key**。接入后对改到的源码再扫一遍 `t('…')` 字面量和 `` t(`前缀.${x}`) `` 的前缀是否在 `zh-CN/common.json` 里（11-06 那轮漏了定时任务周期描述、本地库错误页等十几处，界面直接显示 key）。
 
-```bash
-# 按 AGENTS.md「手动重启」用 restart:desktop:remote 重启桌面
-# 起来后看日志确认接入生效，而不只是「没报错」
+### 7. 独立复核、并回和环境验收
 
-git checkout Beatrice
-git merge --no-ff sync/cindy-<版本>
-git push origin Beatrice
-```
+按[上游接入独立复核](上游接入独立复核.md)逐条对照 Cindy 的上游行为和整合后的 Beatrice 实现。复核时重点检查本批涉及的这些细节。
 
-### 7. 更新基线记录
+- 上游本地会话行为在 AWB 会话及 SSH 项目的对应入口是否生效。共用逻辑核对 Solo / Team，按涉及的分支核对 Claude Code / Codex。确认隐藏入口和产品模式的门禁仍符合 Beatrice 的约定。
+- 冲突处理和路径映射是否漏掉了前置依赖、调用点、协议字段、旧数据迁移、译文或原本随 PR 落地的边界处理。对照上游实现和测试确认这些细节在产品里可达。
 
-把本文顶部「当前基线」表和 README「底座版本」节改为新基线，并在「接入历史」追加一行。
+复核通过后按[任务 worktree 流程](../../AGENTS.md#任务走-worktree)并回、推送。需要实机验收时，按根 `AGENTS.md` 的约定同步 lab 或本机 dev，通过实际入口验证本批行为并记录结果。
+
+### 8. 更新基线记录
+
+通过本批复核和适用验收后，更新顶部「当前基线」表和 README「底座版本」节，在「接入历史」追加本批复核和验收记录。「已接入进度」填写验证过的范围。保留原 fork 点和清单里仍待处理的条目。
 
 只读参照 `.cindy-upstream/latest` 跟进到新 tag：在该 worktree 里 `git checkout <新 tag>`，再改 `AGENTS.md`「查 Cindy 原版」表里的版本号。要看中间版本就 `git worktree add --detach .cindy-upstream/<tag> <tag>`，看完 `git worktree remove`。
 
