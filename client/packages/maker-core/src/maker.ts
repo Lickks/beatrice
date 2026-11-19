@@ -113,6 +113,8 @@ export interface MakerDeps {
 
 export interface CreateSessionOptions extends StartSessionOptions {
   agentKind: AgentKind;
+  /** Revalidate a caller's account or dispatch lease across startup waits. */
+  assertStartCurrent?: () => void;
   /** 可选：UI 显示用 */
   title?: string;
   /** 可选：父会话 id，用于 fork / orchestration 等会话关系。 */
@@ -343,6 +345,7 @@ export class Maker {
    * 继续聊"以及多个后台入口同时恢复同一会话的场景。
    */
   async createSession(opts: CreateSessionOptions): Promise<Session> {
+    opts.assertStartCurrent?.();
     if (!opts.id) {
       return this.createSessionOnce(opts);
     }
@@ -354,12 +357,17 @@ export class Maker {
     const existing = this.activeSessions.get(opts.id);
     if (existing?.getStatus() === 'error') {
       await existing.close();
+      opts.assertStartCurrent?.();
     }
     const reusable = this.activeSessions.get(opts.id);
     if (reusable) return reusable;
 
     const inFlight = this.inFlightSessionCreations.get(opts.id);
-    if (inFlight) return inFlight.promise;
+    if (inFlight) {
+      const session = await inFlight.promise;
+      opts.assertStartCurrent?.();
+      return session;
+    }
 
     const creation = { promise: this.createSessionOnce(opts) };
     this.inFlightSessionCreations.set(opts.id, creation);
@@ -394,9 +402,10 @@ export class Maker {
     });
 
     const startedAt = Date.now();
-    const startOpts: CreateSessionOptions = { ...opts };
+    const { assertStartCurrent, ...startOpts } = opts;
     if (this.lifecycleHooks.prepareStartOptions) {
       await this.lifecycleHooks.prepareStartOptions(id, startOpts);
+      assertStartCurrent?.();
     }
     if (this.lifecycleHooks.onBeforeStart) {
       try {
@@ -437,6 +446,7 @@ export class Maker {
     // business id 在 close/rebuild 后会复用；另铸一个只活在本次内存实例里的
     // 代号，让迟到的旧 MCP 请求不能借用新 Session 的权限状态。
     const sessionInstanceId = generateSessionId();
+    assertStartCurrent?.();
     let codexThreadClaim =
       opts.agentKind === 'codex' && isClaimableCodexThreadId(startOpts.resumeSessionId)
         ? this.claimCodexThread({
@@ -502,7 +512,9 @@ export class Maker {
     // 落地元数据 —— storage 已有同 id 的 row 时跳过 insert, 走 update 把 sdkSessionId 写回
     let meta: SessionMeta;
     try {
+      assertStartCurrent?.();
       const existingRow = opts.id ? await this.storage.get(opts.id) : null;
+      assertStartCurrent?.();
       if (existingRow) {
         meta = handle.id !== '<pending>' && existingRow.sdkSessionId !== handle.id
           ? await this.storage.update(id, { sdkSessionId: handle.id })
@@ -526,17 +538,18 @@ export class Maker {
           sdkSessionId: handle.id !== '<pending>' ? handle.id : undefined,
         });
       }
+      assertStartCurrent?.();
     } catch (error) {
-      if (codexThreadClaim) {
+      if (codexThreadClaim || assertStartCurrent) {
         try {
           await handle.close();
         } catch (closeError) {
-          this.logger.warn('failed to close Codex handle after session storage failure', {
+          this.logger.warn('failed to close agent handle after session startup was rejected', {
             sessionId: id,
             error: String(closeError),
           });
         }
-        codexThreadClaim.release();
+        codexThreadClaim?.release();
       }
       throw error;
     }

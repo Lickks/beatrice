@@ -14,7 +14,9 @@ import { createLogger } from '../logger.js';
 import { previewRewindAtMessage, commitRewindAtMessage } from '../maker-orchestration/rewind.js';
 import { drainPersistQueue } from '../messagePersistBroadcaster.js';
 import { getGoalController } from '../goal-host/index.js';
-import { captureDataOwnerBroadcastScope } from '../device-link/broadcast-tap.js';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
+import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
+import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { broadcastSubagentRunsInvalidated } from '../localDb/ipc/subagentRuns.js';
 import {
   listVisibleSubagentObservationIdentities,
@@ -37,10 +39,16 @@ const log = createLogger('maker-ipc/rewind');
 const STOPPED_REWIND_RETRY_MS = 100;
 const STOPPED_REWIND_TIMEOUT_MS = 15_000;
 
+function assertRewindOwner(scope: ReturnType<typeof captureDataOwnerBroadcastScope>): void {
+  if (!isDataOwnerBroadcastScopeCurrent(scope)) {
+    throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
+  }
+}
+
 async function commitAfterStopping(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean; allowFileRestore?: boolean },
+  opts: { requireLatestUser: boolean; allowFileRestore?: boolean; assertAccess: () => void },
 ) {
   const deadline = Date.now() + STOPPED_REWIND_TIMEOUT_MS;
   while (true) {
@@ -58,7 +66,7 @@ async function commitAfterStopping(
 async function commitAfterPersistBarrier(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean; allowFileRestore?: boolean },
+  opts: { requireLatestUser: boolean; allowFileRestore?: boolean; assertAccess: () => void },
 ) {
   // Rewind must see every chat/Subagent observation that was already queued
   // before its transaction chooses the visible tail. Otherwise a delayed
@@ -66,6 +74,7 @@ async function commitAfterPersistBarrier(
   // withdrawn work visible again. Drain first, then let commitRewindAtMessage
   // reload its target and transaction boundary from the durable store.
   await drainPersistQueue();
+  opts.assertAccess();
   return commitRewindAtMessage(sessionId, clientId, opts);
 }
 
@@ -79,14 +88,17 @@ export function registerMakerRewindIpc(): void {
   ipcMain.handle(
     MAKER_INVOKE.REWIND_PREVIEW,
     async (
-      _event: Electron.IpcMainInvokeEvent,
+      event: Electron.IpcMainInvokeEvent,
       sessionId: unknown,
       clientId: unknown,
     ) => {
+      if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event);
+      const ownerScope = captureDataOwnerBroadcastScope();
       const sid = requireString(sessionId, 'sessionId');
       const cid = requireString(clientId, 'clientId');
       try {
-        return await withRewindHistoryRuntime(sid, () => previewRewindAtMessage(sid, cid));
+        return await withRewindHistoryRuntime(sid, () => previewRewindAtMessage(sid, cid),
+          false, () => assertRewindOwner(ownerScope));
       } catch (err) {
         log.warn('rewind:preview failed', { sid, cid, error: String(err) });
         wrapErr(err);
@@ -97,14 +109,16 @@ export function registerMakerRewindIpc(): void {
   ipcMain.handle(
     MAKER_INVOKE.REWIND_COMMIT,
     async (
-      _event: Electron.IpcMainInvokeEvent,
+      event: Electron.IpcMainInvokeEvent,
       sessionId: unknown,
       clientId: unknown,
       opts?: unknown,
     ) => {
+      if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event);
       const sid = requireString(sessionId, 'sessionId');
       const cid = requireString(clientId, 'clientId');
       const ownerScope = captureDataOwnerBroadcastScope();
+      const assertCurrent = () => assertRewindOwner(ownerScope);
       // edit-last-message 专用可选项:要求 target 必须是会话最新 user 消息,
       // 在 main 侧权威校验(renderer 的切片判定有 TOCTOU 窗口)。普通 Rewind
       // 不传 → 保持"可回到任意历史消息"的既有语义。
@@ -123,6 +137,7 @@ export function registerMakerRewindIpc(): void {
           : undefined;
       const commitOpts = {
         requireLatestUser,
+        assertAccess: assertCurrent,
         ...(allowFileRestore === false ? { allowFileRestore: false as const } : {}),
       };
       let subagentFence: SubagentRewindFence | null = null;
@@ -139,8 +154,9 @@ export function registerMakerRewindIpc(): void {
         // Normal Rewind owns stop -> authoritative idle -> commit as one main
         // transaction. Edit-last-message keeps its existing direct orchestration.
         const result = await withRewindHistoryRuntime(sid, () => stopIfRunning
-          ? withSessionInputStoppedForRewind(sid, () => commitAfterStopping(sid, cid, commitOpts))
-          : commitAfterPersistBarrier(sid, cid, commitOpts), true);
+          ? withSessionInputStoppedForRewind(sid, () => commitAfterStopping(sid, cid, commitOpts), assertCurrent)
+          : commitAfterPersistBarrier(sid, cid, commitOpts), true, assertCurrent);
+        assertCurrent();
         visibleSubagentIdentitiesAfterCommit =
           await listVisibleSubagentObservationIdentities(sid);
         // The fence may advance generations only after the post-commit

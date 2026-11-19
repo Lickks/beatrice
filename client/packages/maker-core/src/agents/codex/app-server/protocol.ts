@@ -694,6 +694,9 @@ export interface CommandExecutionRequestApprovalParams {
   reason?: string | null;
   command?: string | null;
   cwd?: string | null;
+  kind?: 'command' | 'humanCommand' | 'writeStdin' | null;
+  environmentId?: string | null;
+  networkApprovalContext?: { host: string; protocol: string } | null;
   availableDecisions?: unknown[] | null;
   [k: string]: unknown;
 }
@@ -1306,6 +1309,7 @@ export const Method = {
   ThreadStart: 'thread/start',
   ThreadResume: 'thread/resume',
   ThreadCompactStart: 'thread/compact/start',
+  ThreadBackgroundTerminalsList: 'thread/backgroundTerminals/list',
   ThreadFork: 'thread/fork',
   ThreadTurnsList: 'thread/turns/list',
   ThreadUnsubscribe: 'thread/unsubscribe',

@@ -259,17 +259,20 @@ export function ScheduleFormDialog({
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [promptDirty, setPromptDirty] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
+  const initialId = initial?.id;
   const promptExpandButtonRef = useRef<HTMLButtonElement>(null);
   const expandedPromptRef = useRef<HTMLTextAreaElement>(null);
   const restorePromptFocus = useRef(false);
   useEffect(() => {
-    if (!open) {
-      restorePromptFocus.current = false;
-      setPromptExpanded(false);
-    } else if (promptExpanded) {
+    restorePromptFocus.current = false;
+    setPromptExpanded(false);
+  }, [open, initialId]);
+  useEffect(() => {
+    if (!open) return;
+    if (promptExpanded) {
       expandedPromptRef.current?.focus();
     } else if (restorePromptFocus.current) {
-      promptExpandButtonRef.current?.focus();
+      promptExpandButtonRef.current?.focus({ preventScroll: true });
       restorePromptFocus.current = false;
     }
   }, [open, promptExpanded]);
@@ -296,7 +299,6 @@ export function ScheduleFormDialog({
     ? t('scheduler.editor.promptDialog.save')
     : t('scheduler.editor.promptDialog.create');
 
-  const initialId = initial?.id;
   useEffect(() => {
     if (!open) return;
     reset(initial, initialValues ?? undefined);
@@ -743,7 +745,10 @@ export function ScheduleFormDialog({
           )}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <header className={cn(promptExpanded && 'sr-only', "flex h-[72px] shrink-0 items-center gap-4 pt-[22px] pr-4 pb-[14px] pl-6")}>
+          <header
+            inert={promptExpanded || undefined}
+            className="flex h-[72px] shrink-0 items-center gap-4 pt-[22px] pr-4 pb-[14px] pl-6"
+          >
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <Dialog.Title className="text-24 font-normal leading-[1.33] text-[var(--msg-assistant-text)]">
                 {isProjectAutomationMode
@@ -762,7 +767,7 @@ export function ScheduleFormDialog({
                   : t('scheduler.editor.promptDialog.subtitle')}
               </p>
             </div>
-            {!promptExpanded && !isEdit && !isProjectAutomationMode && (
+            {!isEdit && !isProjectAutomationMode && (
               <div className="flex h-[34px] shrink-0 items-center gap-0.5 rounded-full bg-[var(--chat-input-chip-bg)] p-[3px] dark:border dark:border-[var(--cmd-palette-border)] dark:bg-[var(--cmd-palette-bg)]">
                 <button
                   type="button"
@@ -798,7 +803,7 @@ export function ScheduleFormDialog({
                 </button>
               </div>
             )}
-            {!promptExpanded && <button
+            <button
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label={t('scheduler.button.close')}
@@ -810,34 +815,21 @@ export function ScheduleFormDialog({
               )}
             >
               <X size={16} />
-            </button>}
+            </button>
           </header>
 
-          {promptExpanded ? (
-            <div className="flex h-[76vh] min-h-0 flex-col gap-4 p-6">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="min-w-0 text-lg font-medium">{t('scheduler.editor.fields.prompt')}</h2>
-                <Button type="button" variant="secondary" size="sm" onClick={collapsePrompt}>
-                  <Minimize2 size={14} aria-hidden />
-                  {t('scheduler.editor.promptDialog.collapsePrompt')}
-                </Button>
-              </div>
-              <div className="min-h-0 flex-1 rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-4">
-                {promptInput(true)}
-              </div>
-            </div>
-          ) : !isEdit && !isProjectAutomationMode && mode === 'gallery' ? (
+          {!isEdit && !isProjectAutomationMode && mode === 'gallery' ? (
             // 固定高度对齐表单模式"默认(未勾前置检查)"的常态内容高,空白/模板两个 tab 来回切不跳变。
             // 546 = pt18 + 名称块68(label16+gap8+input44) + gap18 + 计划行34 + gap18 + 运行会话行34
             //     + gap18 + 前置检查行34 + gap18 + 提示词块264(label16+gap8+编辑框240) + pb22。
             // 表单新增/删除常驻区块时需同步更新此值;前置检查勾选等临时展开态与画廊的高度差属预期。
-            <div className="h-[546px] min-h-0 overflow-y-auto px-6 pt-[18px] pb-[22px]">
+            <div inert={promptExpanded || undefined} className="h-[546px] min-h-0 overflow-y-auto px-6 pt-[18px] pb-[22px]">
               <TemplateGallery onSelect={applyTemplateToForm} selectedId={selectedTemplate?.id} />
             </div>
           ) : (
           // overflow-y-auto:内容超过弹窗 max-h 时整体滚动;
           // 提示词编辑框是固定高度,不会被可展开区块挤压。
-          <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto pt-[18px] pr-6 pb-[22px] pl-6">
+          <div inert={promptExpanded || undefined} className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto pt-[18px] pr-6 pb-[22px] pl-6">
             {submitError && (
               <ErrorNotice
                 message={t(`chat.remoteError.${parseAgentErrorCode(submitError)?.code}`)}
@@ -1575,7 +1567,7 @@ export function ScheduleFormDialog({
               </div>
               <div className="flex h-[240px] flex-col overflow-hidden rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)]">
                 <div className="min-h-0 flex-1 p-4">
-                  {promptInput(false)}
+                  {!promptExpanded && promptInput(false)}
                 </div>
                 <div className="flex h-[52px] shrink-0 items-center gap-0 border-t border-[var(--settings-input-border)] px-2.5 py-2">
                   <div className="flex min-w-0 flex-1 items-center gap-0">
@@ -1687,6 +1679,28 @@ export function ScheduleFormDialog({
             </div>
             )}
           </div>
+          )}
+          {promptExpanded && (
+            <div
+              role="group"
+              aria-label={t('scheduler.editor.fields.prompt')}
+              className="absolute inset-0 z-10 flex flex-col bg-[var(--confirm-bg)]"
+            >
+              <header className="flex h-[72px] shrink-0 items-center gap-4 px-6 pt-[22px] pb-[14px]">
+                <h2 className="min-w-0 flex-1 text-24 font-normal leading-[1.33] text-[var(--msg-assistant-text)]">
+                  {t('scheduler.editor.fields.prompt')}
+                </h2>
+                <Button type="button" variant="secondary" size="lg" onClick={collapsePrompt}>
+                  <Minimize2 size={12} aria-hidden />
+                  {t('scheduler.editor.promptDialog.collapsePrompt')}
+                </Button>
+              </header>
+              <div className="min-h-0 flex-1 px-6 pb-6">
+                <div className="h-full rounded-lg border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-4">
+                  {promptInput(true)}
+                </div>
+              </div>
+            </div>
           )}
         </Dialog.Content>
       </Dialog.Portal>

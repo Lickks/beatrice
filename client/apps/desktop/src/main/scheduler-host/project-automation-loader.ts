@@ -256,8 +256,26 @@ export class ProjectAutomationLoader {
         config,
       ],
     };
-    await this.writeProjectAutomationsFile(workingDir, next);
-    return this.reconcileAfterWrite(workingDir);
+    const current = (await this.deps.storage.list()).find((schedule) =>
+      schedule.source === 'project' && sameWorkingDir(schedule.workingDir, workingDir) &&
+      schedule.projectConfigId === config.id,
+    );
+    const inserted = current ? 0 : 1;
+    const updated = current && schedulesDiffer(current, config, workingDir) ? 1 : 0;
+    const written = await this.writeProjectAutomationsFile(workingDir, next);
+    try {
+      if (!current) {
+        await this.deps.scheduler.create(scheduleConfigToCreateInput(config, workingDir) as ProjectCreateScheduleInput);
+      } else if (updated) {
+        await this.deps.scheduler.update(current.id, scheduleConfigToUpdateInput(config, workingDir) as ProjectUpdateScheduleInput);
+      }
+    } catch (error) {
+      await this.restoreRejectedScheduleWrite(workingDir, read, written);
+      throw error;
+    }
+    this.emit({ type: 'reconciled', workingDir, inserted, updated, deleted: 0,
+      isFirstTime: !current, hashChanged: true });
+    return { workingDir, inserted, updated, deleted: 0, skipped: null };
   }
 
   async removeSchedule(workingDir: string, id: string): Promise<ReconcileResult> {
@@ -370,7 +388,7 @@ export class ProjectAutomationLoader {
   private async writeProjectAutomationsFile(
     workingDir: string,
     file: ProjectAutomationsFile,
-  ): Promise<void> {
+  ): Promise<string> {
     const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
     const dir = path.dirname(filePath);
     await fs.mkdir(dir, { recursive: true });
@@ -378,6 +396,37 @@ export class ProjectAutomationLoader {
     const content = `${JSON.stringify(file, null, 2)}\n`;
     await fs.writeFile(tmpPath, content, 'utf8');
     await fs.rename(tmpPath, filePath);
+    this.cache.delete(path.resolve(workingDir));
+    return content;
+  }
+
+  private async restoreRejectedScheduleWrite(
+    workingDir: string,
+    before: CachedRead,
+    written: string,
+  ): Promise<void> {
+    if (before.kind !== 'loaded' && before.kind !== 'missing') return;
+    const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
+    const temporary = before.kind === 'loaded' ? `${filePath}.tmp.${randomUUID()}` : undefined;
+    try {
+      if (temporary && before.kind === 'loaded') await fs.writeFile(temporary, before.content, 'utf8');
+      if (await fs.readFile(filePath, 'utf8') !== written) return;
+      if (temporary) await fs.rename(temporary, filePath);
+      else await fs.rm(filePath, { force: true });
+    } catch (error) {
+      if (!isNodeError(error) || error.code !== 'ENOENT') {
+        this.deps.logger.warn?.('[project-automation] failed to restore rejected save', {
+          workingDir, error: String(error),
+        });
+      }
+    } finally {
+      this.cache.delete(path.resolve(workingDir));
+      if (temporary) await fs.rm(temporary, { force: true }).catch((error: unknown) => {
+        this.deps.logger.warn?.('[project-automation] failed to remove restoration file', {
+          workingDir, error: String(error),
+        });
+      });
+    }
   }
 
   private async listKnownWorkingDirs(): Promise<string[]> {

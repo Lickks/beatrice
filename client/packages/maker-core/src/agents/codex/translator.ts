@@ -93,6 +93,7 @@ export interface CodexRuntimeState {
   generationDurationMs: number;
   /** Model time sampled with the latest accepted output usage. */
   generationOutputDurationMs: number;
+  generationUnpairedOutputTokens: number;
   generationTurnId: string | null;
   /** False when a tool boundary is incomplete/out of order; unreliable TPS is omitted. */
   generationTimingReliable: boolean;
@@ -143,6 +144,7 @@ export function newCodexRuntimeState(): CodexRuntimeState {
     generationPendingToolIds: new Set(),
     generationDurationMs: 0,
     generationOutputDurationMs: 0,
+    generationUnpairedOutputTokens: 0,
     generationTurnId: null,
     generationTimingReliable: true,
     generationHeartbeatAt: null,
@@ -197,6 +199,7 @@ export function resetCodexGenerationTiming(rt: CodexRuntimeState): void {
   rt.generationPendingToolIds.clear();
   rt.generationDurationMs = 0;
   rt.generationOutputDurationMs = 0;
+  rt.generationUnpairedOutputTokens = 0;
   rt.generationTurnId = null;
   rt.generationTimingReliable = true;
 }
@@ -424,14 +427,41 @@ function failSamplingSegment(rt: CodexRuntimeState, threadId: string, turnId: st
 export function finishCodexSamplingTurn(
   rt: CodexRuntimeState, threadId: string, turnId: string, status: string,
   error?: { message?: string; codexErrorInfo?: Parameters<typeof codexErrorInfoTag>[0] } | null,
+  failedBeforeCompletion = false,
 ) {
   const key = JSON.stringify([threadId, turnId]);
   const segment = rt.samplingSegments.get(key);
   const failure = status !== 'completed' && segment &&
-    (segment.attempt > 1 || (error && isSamplingStreamFailure(codexErrorInfoTag(error.codexErrorInfo), error.message ?? '')))
+    (failedBeforeCompletion || segment.attempt > 1 || (error && isSamplingStreamFailure(codexErrorInfoTag(error.codexErrorInfo), error.message ?? '')))
     ? failSamplingSegment(rt, threadId, turnId) : undefined;
   rt.samplingSegments.delete(key);
   return failure;
+}
+
+export function translateOmittedItem(
+  phase: 'started' | 'completed' | 'updated',
+  notification: { threadId: string; turnId: string; item: { id?: string; type?: string; status?: string } },
+  queue: AsyncQueue<AgentEvent>,
+  ctx: CodexTranslateContext,
+): void {
+  const { item } = notification;
+  noteCodexGenerationBoundary(ctx.rt, phase, item, notification);
+  if (phase !== 'completed' || !item.id) return;
+  const id = item.id;
+  const segmentKey = JSON.stringify([notification.threadId, notification.turnId]);
+  if (item.type && SAMPLING_ACCEPTED_TOOL_TYPES.has(item.type))
+    ctx.rt.samplingSegments.delete(segmentKey);
+  for (const byItem of [
+    ctx.rt.itemTextLen, ctx.rt.itemRawText, ctx.rt.itemDeltaText, ctx.rt.itemSnapshotText,
+    ctx.rt.itemMessagePhase, ctx.rt.reasoningStartedAt, ctx.rt.reasoningTextLen,
+    ctx.rt.pendingWebSearchInput, ctx.rt.emittedWebSearchInput,
+  ]) byItem.delete(id);
+  if (!ctx.rt.emittedToolUse.delete(id)) return;
+  const summary = 'Result omitted: too large to display.';
+  queue.push({ type: 'tool_result_full', source: 'codex', data: {
+    toolUseId: id, fullText: summary, outputOmitted: 'oversized', isError: item.status === 'failed',
+  } });
+  queue.push({ type: 'tool_result', source: 'codex', data: { summary, toolUseIds: [id] } });
 }
 
 export function translateItemNotification(

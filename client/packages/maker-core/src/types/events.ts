@@ -11,6 +11,7 @@
 
 import type { WorkflowProgressEntry } from '@cindy/maker-shared/agent-task';
 import type { SubagentObservation } from '@cindy/maker-shared/subagent-observation';
+import type { TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 import type { ContextUsageData } from './context-usage.js';
 import type { PiRuntimeCapabilityManifest } from './pi-runtime-capabilities.js';
 
@@ -51,6 +52,7 @@ export interface TurnDiffEventData {
   cwd: string;
   /** False when concurrent provider snapshots could not be safely composed. */
   isComplete?: boolean;
+  omitted?: 'oversized';
 }
 
 export interface AgentErrorEventData {
@@ -419,8 +421,8 @@ export interface UsageSnapshot {
   generationActive?: boolean;
   /** False when live TPS must be hidden. Omitted on placeholder status frames. */
   generationReliable?: boolean;
-  /** Calibrated display rate; excluded from billing and context accounting. */
-  generationRate?: number | null;
+  /** Calibrated generation measurement for display. */
+  tokenSpeed?: TokenSpeedSnapshot | null;
 }
 
 /**

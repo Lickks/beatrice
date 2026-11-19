@@ -238,9 +238,19 @@ def _ensure_ready(root: Path, op: Operator) -> None:
     )
     if paths.returncode != 0:
         raise SavepointError("could not resolve repository state paths", "blocked_git_state")
-    resolved_paths = (paths.stdout or b"").decode("utf-8", "replace").splitlines()
-    if len(resolved_paths) != len(_BLOCKED_STATE_MARKERS):
-        raise SavepointError("could not resolve repository state paths", "blocked_git_state")
+    resolved_paths = os.fsdecode((paths.stdout or b"").removesuffix(b"\n")).split("\n")
+    if len(resolved_paths) != len(_BLOCKED_STATE_MARKERS) or any(
+        Path(resolved).name != marker
+        for marker, resolved in zip(_BLOCKED_STATE_MARKERS, resolved_paths)
+    ):
+        # A linked worktree's Git directory can contain a literal newline.
+        # Individual calls can distinguish it from the record separator.
+        resolved_paths = []
+        for marker in _BLOCKED_STATE_MARKERS:
+            resolved = _run(root, ["rev-parse", "--git-path", marker], op=op)
+            if resolved.returncode != 0 or not resolved.stdout:
+                raise SavepointError("could not resolve repository state paths", "blocked_git_state")
+            resolved_paths.append(os.fsdecode(resolved.stdout.removesuffix(b"\n")))
     for marker, resolved_path in zip(_BLOCKED_STATE_MARKERS, resolved_paths):
         marker_path = Path(resolved_path)
         if not marker_path.is_absolute():

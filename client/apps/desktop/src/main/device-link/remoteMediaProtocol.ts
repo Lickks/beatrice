@@ -268,11 +268,11 @@ async function handleRemoteMedia(
   if (!parsed) return new Response(null, { status: 400 });
   if (parsed.origin.kind === 'awb') {
     const { serveAwbRemoteMedia } = await import('../file-browser/awb-media');
-    return serveAwbRemoteMedia(parsed.origin, parsed.origUrl, rangeHeader);
+    return serveAwbRemoteMedia(parsed.origin, parsed.origUrl, rangeHeader, undefined, signal);
   }
   if (parsed.origin.kind === 'ssh' && parsed.origin.workdir.startsWith('ssh://')) {
     const { serveAwbSshProjectMedia } = await import('../file-browser/awb-media');
-    return serveAwbSshProjectMedia(parsed.origin, parsed.origUrl, rangeHeader);
+    return serveAwbSshProjectMedia(parsed.origin, parsed.origUrl, rangeHeader, undefined, signal);
   }
   if (parsed.origin.kind === 'ssh') {
     // 惰性加载:ssh 管线拖着 file-service / SSH pool 的依赖链,device-only
@@ -359,8 +359,8 @@ async function handleRemoteMedia(
  * 不重复实现取件逻辑。仅面向图片:stream 型条目(视频/音频/超大文件)不会由
  * 图片动作触达,返回非 2xx 时抛错交由调用方包装。
  */
-export function fetchRemoteMediaForSave(url: string): Promise<Response> {
-  return handleRemoteMedia(url, null);
+export function fetchRemoteMediaForSave(url: string, signal?: AbortSignal): Promise<Response> {
+  return handleRemoteMedia(url, null, signal);
 }
 
 export async function fetchRemoteMediaImageBytes(

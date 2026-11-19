@@ -11,6 +11,7 @@
  *   into Markdown image nodes before HTML filtering.
  */
 
+import '@/styles/chatContentDirection.css';
 import { splitRichAnswer, richMediaSource, richMarkdown, richString, youtubeVideo, type RichNode } from '@cindy/maker-shared/rich-answer';
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { TeamChatLink, teamChatLinkRoute } from './TeamChatLink';
@@ -435,6 +436,7 @@ interface MarkdownRendererProps {
   renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
   /** 调用方接管某些图片的渲染（Team 的附件图片）：返回 null / undefined 走默认图片。src 是 urlTransform 之后的值 */
   renderImage?: (src: string, alt: string) => ReactNode | null | undefined;
+  missingRichImageAction?: ReactNode;
   /**
    * 调用方接管某些代码块的渲染（Team 的 ```html 就地预览）：拿到语言、原文和围栏 info 串里语言后面的部分
    * （如 `title="…"`），返回 null / undefined 走默认代码块。不传时代码块渲染不变（Solo 不传）。
@@ -688,7 +690,7 @@ const baseComponents: Components = {
   // Lists
   ul({ children, ...props }) {
     return (
-      <ul className="my-2 ml-6 list-disc space-y-1" {...props}>
+      <ul className="my-2 list-disc space-y-1" {...props}>
         {children}
       </ul>
     );
@@ -696,10 +698,14 @@ const baseComponents: Components = {
 
   ol({ children, ...props }) {
     return (
-      <ol className="my-2 ml-6 list-decimal space-y-1" {...props}>
+      <ol className="my-2 list-decimal space-y-1" {...props}>
         {children}
       </ol>
     );
+  },
+
+  li({ children, ...props }) {
+    return <li {...props} dir="auto">{children}</li>;
   },
 
   // Paragraphs
@@ -883,12 +889,14 @@ function LightboxImage({
   alt,
   onZoom,
   streaming = false,
+  missingRichImageAction,
   ...props
 }: {
   src?: string;
   alt?: string;
   onZoom: (src: string) => void;
   streaming?: boolean;
+  missingRichImageAction?: ReactNode;
   [key: string]: unknown;
 }) {
   const { t } = useTranslation();
@@ -906,13 +914,14 @@ function LightboxImage({
   if (imageStatus) {
     let fallbackName = src?.split(/[\\/]/).pop() ?? 'image';
     try { fallbackName = decodeURIComponent(fallbackName); } catch { /* malformed link */ }
-    return (
+    return <>
       <ImageMissingPlaceholder
         filename={alt || fallbackName}
         status={imageStatus}
         onRetry={canRetry ? retry : undefined}
       />
-    );
+      {imageStatus !== 'loading' && missingRichImageAction}
+    </>;
   }
 
   const zoomLabel = alt || t('chat.media.clickToZoom');
@@ -1827,6 +1836,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   emitSourceLines = false,
   renderLink,
   renderImage,
+  missingRichImageAction,
   renderCodeBlock,
   extraRemarkPlugins,
   renderRichAnswers,
@@ -1974,6 +1984,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         return (
           <LightboxImage
             streaming={isStreaming}
+            missingRichImageAction={missingRichImageAction}
             src={normalized ? rewriteToRemoteMediaOrigin(normalized, remoteMediaOrigin) : normalized}
             alt={alt}
             onZoom={setLightboxSrc}
@@ -2120,6 +2131,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       remoteMediaOrigin,
       renderLink,
       renderImage,
+      missingRichImageAction,
       renderCodeBlock,
       unterminatedFenceBody,
     ],
@@ -2188,8 +2200,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
   const instanceKey = useId();
   const sessionFileCtx = useChatSessionFile();
   const source = useStreamingThrottle(props.content, props.isStreaming ?? false);
-  const renderMedia = (node: RichNode) => {
-    if (node.kind === 'image') return <MarkdownRendererBase {...props} content={richMarkdown(node) ?? ''} isStreaming={false} />;
+  const renderMedia = (node: RichNode, missingRichImageAction?: ReactNode) => {
+    if (node.kind === 'image') return <MarkdownRendererBase {...props} content={richMarkdown(node) ?? ''} isStreaming={false} missingRichImageAction={missingRichImageAction} />;
     const raw = richMediaSource(node);
     if (!raw) return null;
     if (node.kind === 'video' && youtubeVideo(raw)) return <VideoSitePreview src={raw} title={richString(node, 'alt', 'YouTube')} />;

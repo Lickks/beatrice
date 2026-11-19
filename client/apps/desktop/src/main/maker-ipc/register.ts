@@ -3010,10 +3010,28 @@ let historyRuntime: (<T>(
   sessionId: string,
   action: () => Promise<T>,
   keepClaudeRewind: boolean,
+  assertCurrent: () => void,
 ) => Promise<T>) | undefined;
 
-export function withRewindHistoryRuntime<T>(sessionId: string, action: () => Promise<T>, keepClaudeRewind = false): Promise<T> {
-  return historyRuntime ? historyRuntime(sessionId, action, keepClaudeRewind) : action();
+export function withRewindHistoryRuntime<T>(
+  sessionId: string,
+  action: () => Promise<T>,
+  keepClaudeRewind = false,
+  assertOwner?: () => void,
+): Promise<T> {
+  const generation = getActiveAppSession().generation;
+  const assertCurrent = () => {
+    assertOwner?.();
+    if (getActiveAppSession().generation !== generation)
+      throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
+  };
+  const scopedAction = async () => {
+    assertCurrent();
+    const result = await action();
+    assertCurrent();
+    return result;
+  };
+  return historyRuntime ? historyRuntime(sessionId, scopedAction, keepClaudeRewind, assertCurrent) : scopedAction();
 }
 
 /**
@@ -3023,6 +3041,7 @@ export function withRewindHistoryRuntime<T>(sessionId: string, action: () => Pro
 export async function withSessionInputStoppedForRewind<T>(
   sessionId: string,
   action: () => Promise<T>,
+  assertCurrent?: () => void,
 ): Promise<T> {
   const coordinator = agentInputCoordinatorHolder;
   let releaseInputLockOnExit = true;
@@ -3036,6 +3055,7 @@ export async function withSessionInputStoppedForRewind<T>(
   rewindInputSessions.add(sessionId);
   try {
     await coordinator.ensureQueueRestored(sessionId).catch(() => undefined);
+    assertCurrent?.();
     if (!coordinator.isQueueRestored(sessionId)) {
       throwIpcError('INTERNAL', 'Failed to restore queued input before rewind');
     }
@@ -3046,6 +3066,7 @@ export async function withSessionInputStoppedForRewind<T>(
     if (coordinator.hasActiveTurnForRewind(sessionId)) {
       // Pause /goal before abort so the terminal event cannot auto-resume it.
       await goalStopObserver?.(sessionId);
+      assertCurrent?.();
       coordinator.stop(sessionId, { keepQueue: true, pauseQueue: true });
     } else {
       coordinator.pausePendingQueueForRewind(sessionId);
@@ -15861,12 +15882,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return written;
   });
 
-  historyRuntime = (sessionId, action, keepClaudeRewind) => withSendToSessionLock(sessionId, async () => {
-    const generation = getActiveAppSession().generation;
-    const assertCurrent = () => {
-      if (getActiveAppSession().generation !== generation)
-        throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
-    };
+  historyRuntime = (sessionId, action, keepClaudeRewind, assertCurrent) => withSendToSessionLock(sessionId, async () => {
+    assertCurrent();
     if (maker.getSession(sessionId)) return action();
     const [row] = await getDbClient().drizzle.select().from(sessions)
       .where(eq(sessions.id, sessionId)).limit(1);

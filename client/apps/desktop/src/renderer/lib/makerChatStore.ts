@@ -25,6 +25,8 @@ import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement, isAnswered
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 import type { ContextUsageData } from '@cindy/maker-core';
+import { findErrorTailMessage } from './errorTailMessage';
+import { readTokenSpeedSnapshot, type TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -678,7 +680,7 @@ export interface AgentStatus {
   generationActive?: boolean;
   /** False hides live TPS. Omitted on placeholder status frames. */
   generationReliable?: boolean;
-  generationRate?: number | null;
+  tokenSpeed?: TokenSpeedSnapshot;
   /**
    * Side-channel running (mivo MJ 按钮等不走 LLM 的后台任务)。
    * RunningStatusBar 据此把 token 计数行隐藏掉, 避免显示"上一轮残留 718 tokens"
@@ -6800,7 +6802,7 @@ function mergeLiveGenerationStatus(
   previous: AgentStatus,
 ): Pick<
   AgentStatus,
-  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable' | 'generationRate'
+  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable' | 'tokenSpeed'
 > {
   // Turn start drops leftover metrics from the previous turn, then keeps any
   // live fields carried by this same status. A reconnect-shaped first event
@@ -6812,25 +6814,25 @@ function mergeLiveGenerationStatus(
         generationDurationMs: 0,
         generationActive: false,
         generationReliable: true,
-        generationRate: null,
+        tokenSpeed: undefined,
       }
     : previous;
   const hasLiveFields =
     typeof update.outputTokens === 'number' ||
     typeof update.generationDurationMs === 'number' ||
     typeof update.generationActive === 'boolean' ||
-    typeof update.generationReliable === 'boolean' || update.generationRate !== undefined;
+    typeof update.generationReliable === 'boolean' || update.tokenSpeed !== undefined;
   if (!hasLiveFields) {
     return {
       outputTokens: baseline.outputTokens,
       generationDurationMs: baseline.generationDurationMs,
       generationActive: update.isRunning ? baseline.generationActive : false,
       generationReliable: baseline.generationReliable,
-      generationRate: baseline.generationRate,
+      tokenSpeed: update.isRunning || baseline.tokenSpeed?.streaming !== true ? baseline.tokenSpeed : undefined,
     };
   }
   const merged = {
-    generationRate: update.generationRate !== undefined ? update.generationRate : baseline.generationRate,
+    tokenSpeed: update.tokenSpeed === undefined ? baseline.tokenSpeed : readTokenSpeedSnapshot(update.tokenSpeed),
     outputTokens:
       typeof update.outputTokens === 'number' ? update.outputTokens : baseline.outputTokens,
     generationDurationMs:
@@ -6847,7 +6849,7 @@ function mergeLiveGenerationStatus(
         : baseline.generationReliable,
   };
   if (!update.isRunning) {
-    return { ...merged, generationActive: false };
+    return { ...merged, generationActive: false, tokenSpeed: merged.tokenSpeed?.streaming ? undefined : merged.tokenSpeed };
   }
   return merged;
 }
@@ -14504,9 +14506,11 @@ function markLiveErrorRowDisposed(sessionId: string, clientId: string): void {
  * 关闭的错误可能还没落库：尾部仍是同文案的旧行时，这里会把旧行一起标掉(它不在尾部之后
  * 就不再显示，没有可见影响)，真正那一行由 claimDisposedLiveErrorRow 等它落库后补标。
  */
-function persistedTailRowIdForLiveError(state: SessionChatState): string | null {
+export function persistedTailRowIdForLiveError(
+  state: Pick<SessionChatState, 'error' | 'historyLoaded' | 'messages' | 'disposedErrorPersistId'>,
+): string | null {
   if (!state.error || !state.historyLoaded) return null;
-  const tail = state.messages[state.messages.length - 1];
+  const tail = findErrorTailMessage(state.messages, state.disposedErrorPersistId);
   return tail && isUndisposedErrorRowFor(tail, state.error, state.disposedErrorPersistId)
     ? tail.clientId
     : null;
@@ -15978,7 +15982,7 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
   // session when the action started.
   const remoteDeviceId = getStickySessionDeviceId(sessionId);
   const triggerApi = remoteDeviceId ? makerApiForDevice(remoteDeviceId) : makerApiFor(sessionId);
-  const originalTail = state.messages[state.messages.length - 1];
+  const originalTail = findErrorTailMessage(state.messages, state.disposedErrorPersistId);
   const isContinuation = syntheticTriggerKind(prompt) === 'continue';
   const pending = isContinuation && !state.dispatchPending && !state.continuationInFlightClientId &&
     !isDispatchBoundaryBusy(state) && !state.queuePaused &&
@@ -17117,7 +17121,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
     if (mcpApp) return {
       clientId: m.clientId, role: 'assistant' as const, content: '', isStreaming: false,
       systemCardType: 'mcp-app' as const,
-      systemCardData: { title: mcpApp.title, fallbackText: mcpApp.text },
+      systemCardData: { title: mcpApp.title, fallbackText: mcpApp.text, customMcpName: mcpApp.customMcpName },
       mcpAppClientId: m.clientId,
     };
     if (m.role === 'tool_use' && m.content && typeof m.content === 'object') {

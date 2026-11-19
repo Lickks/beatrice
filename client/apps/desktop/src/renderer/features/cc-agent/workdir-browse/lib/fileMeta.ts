@@ -1,6 +1,7 @@
 /**
  * Shared file metadata helpers for workdir-browse preview surfaces.
  */
+import { isAwbBackedSession, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -29,6 +30,17 @@ export function joinPath(a: string, b: string): string {
   if (!b) return a;
   if (a.endsWith('/') || a.endsWith('\\')) return a + b;
   return `${a}/${b}`;
+}
+
+export function filePathForClipboard(
+  workdir: string,
+  relPath: string,
+  remoteHostId?: string | null,
+): string {
+  if (isAwbBackedSession(workdir, remoteHostId)) {
+    return joinPath(reconstructSshProjectWorkingDir(workdir, remoteHostId) ?? workdir, relPath);
+  }
+  return toOsAbsolutePath(workdir, relPath);
 }
 
 /**

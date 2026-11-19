@@ -252,11 +252,13 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 原生 !==,归一化成本挪到基准写入时(setBaseline)一次性支付。
   const initialContentNormalizedRef = useRef('');
   const latestDiskContentRef = useRef('');
+  const editorTargetRef = useRef<string | undefined>(undefined);
 
   /** dirty 比对基准的唯一写入口:同步维护原文与归一化两份。 */
-  const setBaseline = useCallback((raw: string) => {
+  const setBaseline = useCallback((raw: string, loaded?: { targetId?: string }) => {
     initialContentRef.current = raw;
     initialContentNormalizedRef.current = normalizeBaseline(raw);
+    if (loaded) editorTargetRef.current = loaded.targetId;
   }, []);
 
   // markdown 静默自动保存调度器。writeToDisk 是 useCallback、身份随 deps 变,
@@ -411,6 +413,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (dirty || savingRef.current) return;
     if (editMode && !alwaysEdit) return;
     if (content.kind !== 'text') return;
+    if (content.targetId !== editorTargetRef.current) return;
     const editor = editorRef.current;
     if (!editor) return;
     // setValue 内部已经做了"相同则跳过"检查, 这里再做一次是为了避免
@@ -442,7 +445,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (content.kind !== 'text') return;
     if (lastInitRelPathRef.current === relPath) return;
     lastInitRelPathRef.current = relPath;
-    setBaseline(content.content);
+    setBaseline(content.content, content);
     setDirty(false);
     setEditMode(true);
   }, [alwaysEdit, content, relPath, setBaseline]);
@@ -465,8 +468,6 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 写盘成功后同步推进 initialContentRef = next,这样下一次 setDirty 比对的基
   // 准就是磁盘最新内容 —— 用户继续敲字的 dirty 判定才正确。
   // 返回值:true = 已保存且当前输入无新增差异；false = IO 失败或仍有新输入。
-  const editorTargetRef = useRef<string | undefined>(undefined);
-  if (!dirty && content.kind === 'text') editorTargetRef.current = content.targetId;
   const saveCallbacksRef = useRef({ onSaved, t });
   saveCallbacksRef.current = { onSaved, t };
   const saveCoordinatorRef = useRef<ReturnType<typeof createFileSaveCoordinator> | null>(null);

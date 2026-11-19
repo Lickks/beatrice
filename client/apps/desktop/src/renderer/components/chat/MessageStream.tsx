@@ -3293,11 +3293,15 @@ function CompleteMessageStream({
 
   const [renderWindowView] = useState(() => Symbol());
   const renderWindowFloor = useMemo(() => {
-    const first = visibleRenderItems[0];
-    if (!first) return null;
-    if (first.type === 'agent_plan') return first.sourceClientIds[0] ?? null;
-    if (first.type === 'ghost_card') return first.toolCall.clientId;
-    return collectDeleteAnchorClientIds([first])[0] ?? null;
+    for (const item of visibleRenderItems) {
+      const anchor = item.type === 'agent_plan'
+        ? item.sourceClientIds[0]
+        : item.type === 'ghost_card'
+          ? item.toolCall.clientId
+          : collectDeleteAnchorClientIds([item])[0];
+      if (anchor) return anchor;
+    }
+    return null;
   }, [visibleRenderItems]);
 
   const visibleMetadataItems = visibleMetadataProjection(visibleRenderItems);
@@ -6420,6 +6424,8 @@ const MessageItem = memo(function MessageItem({
         return sessionId ? (
           <McpAppCard sessionId={sessionId} clientId={message.clientId}
             title={String(message.systemCardData?.title ?? '')}
+            customMcpName={typeof message.systemCardData?.customMcpName === 'string'
+              ? message.systemCardData.customMcpName : undefined}
             fallbackText={String(message.systemCardData?.fallbackText ?? '')} />
         ) : null;
       }

@@ -1,11 +1,4 @@
-interface TokenSpeedSnapshot {
-  rate: number;
-  average: number;
-  tokens: number;
-  elapsedMs: number;
-  streaming: boolean;
-  peak?: number;
-}
+import type { TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 
 /**
  * Live tok/s for harnesses that report real output only when a request ends

@@ -12,7 +12,7 @@ import { shouldShowOpenPathError } from '../../../shared/openPathResult';
  *     no poster (model-viewer shows its progress bar during parse).
  *
  * Failure semantics:
- *   - <model-viewer> load/parse failure ('error' event) → toast, lightbox
+ *   - <model-viewer> load/parse failure ('error' event) offers a retry. The lightbox
  *     stays open (poster/backdrop still visible, right-click menu still
  *     works). Without this listener a load failure looks like a frozen 2D
  *     image — the exact symptom of the 2026-06 scheme-privilege regression.
@@ -158,16 +158,14 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
   // <model-viewer> 加载/解析失败只派发 'error' 事件,UI 会一直停留在 poster
   // 上——不监听就是"看起来像一张拖不动的静态图"的静默失败(历史上协议特权
   // 丢失导致 fetch 被拒时正是这个表现)。失败时保留 lightbox(poster 仍可
-  // 看、右键"打开模型"仍可用),toast 告知即可,不自动关闭。
+  // 看、右键"打开模型"仍可用)，允许在当前预览中重试。
   useLayoutEffect(() => {
     const el = modelViewerRef.current;
     if (!el) return;
-    const onError = () => {
-      toast.error(t('chat.media.modelLoadFailed', 'Failed to load 3D model'));
-    };
+    const onError = () => setViewerFailed(true);
     el.addEventListener('error', onError);
     return () => el.removeEventListener('error', onError);
-  }, [t, viewerReady]);
+  }, [viewerReady, viewerAttempt]);
 
   async function handleModelAction(action: 'open' | 'reveal'): Promise<void> {
     if (modelPending) return;
@@ -278,6 +276,7 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
       }}
       >
         {viewerReady && (<model-viewer
+          key={viewerAttempt}
           ref={modelViewerRef}
           // src is omitted until the lazy download resolves — model-viewer
           // shows the poster (chat thumbnail) until then. Once src lands,

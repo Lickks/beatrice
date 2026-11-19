@@ -939,8 +939,16 @@ function renameOldPathsToRemove(files: readonly SnapshotCommitFile[]): string[] 
 }
 
 async function detectBlockedGitState(repoPath: string): Promise<SnapshotBlockedGitState | null> {
-  for (const { reason, marker } of BLOCKED_GIT_STATE_MARKERS) {
-    const markerPath = await resolveGitInternalPath(repoPath, marker);
+  const markers = BLOCKED_GIT_STATE_MARKERS;
+  const { stdout } = await gitExec(['rev-parse', ...markers.flatMap(({ marker }) => ['--git-path', marker])], repoPath);
+  const paths = stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  const unambiguous = paths.length === markers.length && markers.every(({ marker }, index) =>
+    path.basename(paths[index]) === marker,
+  );
+  for (const [index, { reason, marker }] of markers.entries()) {
+    const markerPath = unambiguous
+      ? path.resolve(repoPath, paths[index])
+      : await resolveGitInternalPath(repoPath, marker);
     if (markerPath && (await pathExists(markerPath))) {
       return { reason, marker, markerPath };
     }
@@ -950,7 +958,7 @@ async function detectBlockedGitState(repoPath: string): Promise<SnapshotBlockedG
 
 async function resolveGitInternalPath(repoPath: string, marker: string): Promise<string | null> {
   const { stdout } = await gitExec(['rev-parse', '--git-path', marker], repoPath);
-  const gitPath = stdout.trim();
+  const gitPath = stdout.replace(/\r?\n$/, '');
   if (!gitPath) return null;
   return path.isAbsolute(gitPath) ? gitPath : path.resolve(repoPath, gitPath);
 }

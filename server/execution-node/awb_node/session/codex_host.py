@@ -343,7 +343,8 @@ def is_blocked_upstream_method(method: Any) -> bool:
 # ── 额度闸:上行「新建会话 / 开新一轮」的请求要过 token 额度 ────────────────
 #
 # 管两个方法,对应 codex 会话模型里两种「从零开始一次真正调用」的入口:
-# ``thread/start`` 建一条全新 thread,``turn/start`` 在一个 thread 上开一轮。
+# ``thread/start`` 建一条全新 thread，``turn/start`` 开一轮生成，
+# ``thread/compact/start`` 开一轮会产生模型用量的原生压缩。
 #
 # ``thread/start`` 必须一起管:它是唯一凭空新建 thread 的方法,而 codex 的
 # ``thread/archive`` 对「没跑过轮、磁盘上没有 rollout」的 thread 会报
@@ -358,7 +359,7 @@ def is_blocked_upstream_method(method: Any) -> bool:
 # (rollout 存在,可被 archive 回收),都不产生上面那个空 thread 缺口。
 # ``turn/steer``(运行中途插话)是否也该计入额度闸,协议语义还没验证过,
 # 故意不猜,留给以后有实测结论再补。
-_CODEX_TOKEN_GATED_METHODS = ("thread/start", "turn/start")
+_CODEX_TOKEN_GATED_METHODS = ("thread/start", "turn/start", "thread/compact/start")
 _CODEX_PATH_POLICY_METHODS = frozenset({"thread/start", "thread/resume", "thread/fork"})
 _CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
 # 审批请求一直没人应答时，节点代答拒绝的时限。与 cc-mgr 的 30 分钟一致：桌面没接住
@@ -1571,8 +1572,8 @@ class CodexHost:
         ``_CODEX_APPROVAL_TIMEOUT_SEC`` is declined on the client's behalf, and
         the client's late answer to it is dropped.
 
-        ``send_gate`` 是发消息的准入检查(token 额度):只有 ``turn/start``
-        (见 ``_CODEX_TOKEN_GATED_METHODS``)要过它,返回非空字符串就把这条
+        ``send_gate`` 为 ``_CODEX_TOKEN_GATED_METHODS`` 检查 token 额度。
+        返回非空字符串就把这条
         请求拦下来、原地回一个 JSON-RPC error,不转发给 daemon。
 
         ``on_refusal`` 是 codex 结构化拒答信号(见 ``scan_codex_refusal``)的
@@ -1658,8 +1659,7 @@ class CodexHost:
                 )
 
         async def send_text_upstream(text: str) -> None:
-            """把一行入站文本转给 codex：先按字段校验工作目录，``turn/start``
-            再过一遍 token 额度闸。
+            """先按字段校验工作目录，再按方法检查 token 额度。
 
             越界 / 超额都回一条 JSON-RPC error 给桌面并**不**转发。直接断连的
             话桌面只看到 socket 掉线，排查时看不出是路径还是额度的问题。

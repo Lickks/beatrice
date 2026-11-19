@@ -704,6 +704,7 @@ interface PendingAutoResumeRecovery {
   recovery: Extract<AgentInputRecovery, { kind: 'active-turn' }>;
   error: string | null;
   stickyError: string | null;
+  errorPersistBinding: SessionInputState['errorPersistBinding'];
   autoResumeInfo: AutoResumeInfo | null;
   attemptToken: number;
 }
@@ -2876,6 +2877,7 @@ export class AgentInputCoordinator {
     }
     const previousError = state.error;
     const previousStickyError = state.stickyError;
+    const previousErrorPersistBinding = state.errorPersistBinding;
     let retryItem = recovery.kind === 'active-turn' ? recovery.item : null;
     if (
       !continueItem &&
@@ -2892,6 +2894,7 @@ export class AgentInputCoordinator {
     }
     state.error = null;
     state.stickyError = null;
+    state.errorPersistBinding = undefined;
     // 接管态在补发这一刻结束:聊天流里的「重新连接中」活动行交棒给落库的
     // autoResume 行(渲染成「已重新连接」活动行,详情同样可展开)。
     state.autoResumePending = null;
@@ -2924,6 +2927,7 @@ export class AgentInputCoordinator {
           recovery,
           error: previousError,
           stickyError: previousStickyError,
+          errorPersistBinding: previousErrorPersistBinding,
           autoResumeInfo: previousAutoResumeInfo,
           attemptToken,
         });
@@ -4967,6 +4971,7 @@ export class AgentInputCoordinator {
     this.pendingAutoResumeRecoveries.delete(clientId);
     state.error = pending.error;
     state.stickyError = pending.stickyError;
+    state.errorPersistBinding = pending.errorPersistBinding;
     state.recovery = pending.recovery;
     state.autoResumePending = pending.autoResumeInfo;
     this.emit(sessionId);

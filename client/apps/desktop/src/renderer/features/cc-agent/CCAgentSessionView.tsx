@@ -193,6 +193,7 @@ import type { Session } from '@/lib/ccAgent.types';
 import { toast } from '@/lib/toast';
 import {
   buildCreateOptsForCurrentSession,
+  persistedTailRowIdForLiveError,
   remoteErrorMessageForBanner,
   makerChatStore,
   type AgentStatus,
@@ -241,6 +242,7 @@ import {
   resolveRunningUsageMeta,
 } from './lib/runningTokenUsage';
 import { RunningTokenRatePopover, useRunningTokenRateHistory } from './RunningTokenRatePopover';
+import type { TokenSpeedSnapshot } from './lib/runningTokenRateHistory';
 import { matchNavigationCommandName, tryHandleNavigationCommand } from '@/lib/navigationCommands';
 import { extractIpcError } from '@/utils/ipcError';
 import { listActiveRunsForSession } from '@/features/learn/useLearnRun';
@@ -2328,6 +2330,7 @@ export function CCAgentSessionView({
   // 落实 UI 副作用; 这是 palette refactor 的核心约束: desktop commands 走 main 派发。
   // 必须放在 useCCAgentChat 解构之后, 才能拿到 insertSystemCard / clearSession。
   const getHelpCommandsSnapshot = useCallback(async (): Promise<UnifiedCommand[]> => {
+    if (!session?.id || !session.workingDir) return [];
     const cached = allCommandsRef.current;
     if (cached.length > 0) return cached;
     const agentKind = dbToMakerAgentKind(session?.agentKind);
@@ -4307,7 +4310,9 @@ export function CCAgentSessionView({
       // a TS-narrowing fallback, never expected to fire at runtime.
       workingDir={session?.workingDir ?? ''}
       messages={messages}
-      activeErrorClientId={renderLiveError ? errorPersistId : renderErrorTail && errorTailMsg ? errorTailMsg.clientId : null}
+      activeErrorClientId={renderLiveError
+        ? errorPersistId ?? persistedTailRowIdForLiveError({ error, historyLoaded, messages, disposedErrorPersistId })
+        : renderErrorTail && errorTailMsg ? errorTailMsg.clientId : null}
       historyLoaded={historyLoaded}
       historyCleared={Boolean(session?.clearedAt)}
       taskUpdates={taskUpdates}
@@ -4599,7 +4604,7 @@ export function CCAgentSessionView({
                   outputTokens={agentStatus.outputTokens ?? 0}
                   generationDurationMs={agentStatus.generationDurationMs ?? 0}
                   generationReliable={agentStatus.generationReliable ?? true}
-                  generationRate={agentStatus.generationRate}
+                  tokenSpeed={showDispatchPending ? undefined : agentStatus.tokenSpeed}
                   startedAt={
                     agentStatus.startedAt ?? (showDispatchPending ? dispatchPending.since : null)
                   }
@@ -5405,7 +5410,7 @@ function RunningStatusBar({
   outputTokens = 0,
   generationDurationMs = 0,
   generationReliable = true,
-  generationRate,
+  tokenSpeed,
   startedAt,
   visible,
   inputWidth,
@@ -5427,7 +5432,7 @@ function RunningStatusBar({
   outputTokens?: number;
   generationDurationMs?: number;
   generationReliable?: boolean;
-  generationRate?: number | null;
+  tokenSpeed?: TokenSpeedSnapshot;
   startedAt: number | null;
   visible: boolean;
   inputWidth?: number;
@@ -5585,36 +5590,36 @@ function RunningStatusBar({
 
   // Keep authoritative text for the accessible popover label. Interpolation
   // belongs to the displayed counter leaf, so rate-only/hidden rows do no RAF work.
+  const rateOutputTokens = tokenSpeed?.tokens ?? outputTokens;
+  const rateDurationMs = tokenSpeed?.elapsedMs ?? generationDurationMs;
+  const displayTokens = tokenUsage > 0 ? tokenUsage : rateOutputTokens;
   const tokenCountText = t('chat.runningStatus.tokenCount', {
-    tokens: formatRunningTokenCount(tokenUsage),
+    tokens: formatRunningTokenCount(displayTokens),
   });
   const rateHistory = useRunningTokenRateHistory({
     sessionKey,
     startedAt,
     outputTokens,
     generationDurationMs,
+    tokenSpeed,
     generationReliable:
-      generationReliable &&
+      (tokenSpeed !== undefined || generationReliable) &&
       !reconnecting &&
       !sideTaskRunning &&
       !backgroundTasksRunning &&
       !workflowWaiting,
   });
-  const showGenerationRate = generationReliable && !sideTaskRunning && !backgroundTasksRunning && !workflowWaiting;
-  const calibratedRate = showGenerationRate && generationRate != null && generationRate > 0
-    ? generationRate
-    : null;
-  const latestRate = generationRate === undefined ? rateHistory.latestRate : calibratedRate;
+  const latestRate = tokenSpeed && !tokenSpeed.streaming ? null : rateHistory.latestRate;
   const usageMeta = resolveRunningUsageMeta({
-    outputTokens,
-    generationDurationMs,
-    generationReliable,
-    tokenUsage,
+    outputTokens: rateOutputTokens,
+    generationDurationMs: rateDurationMs,
+    generationReliable: tokenSpeed !== undefined || generationReliable,
+    tokenUsage: displayTokens,
     latestRate,
   });
   const latestRateText = latestRate !== null ? formatRecentOutputTokenRate(latestRate) : null;
   const rateText =
-    !reconnecting && !isHidden && (usageMeta.kind === 'rate' || calibratedRate !== null)
+    !reconnecting && !isHidden && usageMeta.kind === 'rate'
       ? latestRateText !== null
         ? t('chat.runningStatus.tokenRate', { rate: latestRateText })
         : null
@@ -5715,14 +5720,14 @@ function RunningStatusBar({
                 rateText={
                   workflowWaiting || sideTaskRunning || backgroundTasksRunning
                     ? null
-                    : usageMeta.kind === 'tokens'
-                      ? tokenCountText
-                      : rateText
+                    : tokenSpeed && !tokenSpeed.streaming
+                      ? null
+                      : rateText ?? (displayTokens > 0 ? tokenCountText : null)
                 }
-                isTokenCount={usageMeta.kind === 'tokens'}
-                tokenUsage={tokenUsage}
+                isTokenCount={rateText === null && displayTokens > 0}
+                tokenUsage={displayTokens}
                 averageRate={usageMeta.kind === 'rate' ? usageMeta.rate : null}
-                outputTokens={outputTokens}
+                outputTokens={tokenSpeed?.totalOutputTokens ?? rateOutputTokens}
                 history={rateHistory}
                 onPinnedChange={setRatePanelPinned}
               />

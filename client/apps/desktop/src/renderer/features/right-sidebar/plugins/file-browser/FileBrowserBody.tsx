@@ -84,7 +84,8 @@ import {
   FILTER_RESULT_LIMIT,
   filterFiles,
 } from '@/features/cc-agent/workdir-browse/lib/filterFiles';
-import { toOsAbsolutePath } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
+import { filePathForClipboard, toOsAbsolutePath } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
+import { isAwbBackedSession } from '@/../shared/awbProfile';
 import {
   isValidEntryName,
   migrateExpandedPaths,
@@ -183,6 +184,7 @@ function FileBrowserBodyWithWorkdir({
   );
   const remoteHostId = deviceId ? null : ctx.remoteHostId;
   const isRemote = Boolean(remoteHostId) || Boolean(deviceId);
+  const canCopyFilePath = !isRemote || isAwbBackedSession(workdir, remoteHostId, deviceId);
   const tree = useFileTree({ workdir, hideMetaFiles: true, remoteHostId, deviceId });
   const git = useGitDecorations({ workdir, remoteHostId, deviceId, entries: tree.entries });
   const fileContent = useFileContent(workdir, state.selectedFilePath, remoteHostId, deviceId);
@@ -550,7 +552,7 @@ function FileBrowserBodyWithWorkdir({
 
   const handleCopyFilePath = useCallback(
     async (entry: DirEntry) => {
-      const abs = toOsAbsolutePath(workdir, entry.relPath);
+      const abs = filePathForClipboard(workdir, entry.relPath, remoteHostId);
       try {
         await navigator.clipboard.writeText(abs);
         toast.success(t('ccAgent.workdirBrowse.pathCopied'));
@@ -558,7 +560,7 @@ function FileBrowserBodyWithWorkdir({
         toast.warning(t('ccAgent.workdirBrowse.copyFailed'));
       }
     },
-    [workdir, t],
+    [workdir, remoteHostId, t],
   );
 
   // entry.relPath 本身就是相对工作区根的 POSIX 路径,不需要 toOsAbsolutePath,
@@ -949,7 +951,7 @@ function FileBrowserBodyWithWorkdir({
                 renamingPath={renamingPath}
                 onRenameSubmit={handleRenameSubmit}
                 onRenameCancel={() => setRenamingPath(null)}
-                onCopyFilePath={!isRemote ? handleCopyFilePath : undefined}
+                onCopyFilePath={canCopyFilePath ? handleCopyFilePath : undefined}
                 onCopyRelativePath={handleCopyRelativePath}
                 onRevealInFolder={!isRemote ? handleRevealInFolder : undefined}
                 onOpenInFileBrowser={ctx.sessionId ? handleOpenInFileBrowser : undefined}

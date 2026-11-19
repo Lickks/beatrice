@@ -658,7 +658,19 @@ export class MakerScheduleRunner implements ScheduleRunner {
       if (!isDataOwnerBroadcastScopeCurrent(holder.ownerScope) ||
         this.deps.maker.getSession(sessionId) !== session) return;
       try {
-        if (holder.closeOnAbort || !busy()) {
+        const generation = session.getTurnGeneration();
+        let providerBusy = false;
+        if (!holder.closeOnAbort && !busy()) {
+          try {
+            providerBusy = await session.hasLiveBackgroundWork?.() === true;
+          } catch {
+            // Retry a failed provider probe before releasing its runtime.
+            providerBusy = true;
+          }
+        }
+        if (!isDataOwnerBroadcastScopeCurrent(holder.ownerScope) ||
+          this.deps.maker.getSession(sessionId) !== session) return;
+        if (holder.closeOnAbort || (!providerBusy && !busy() && session.getTurnGeneration() === generation)) {
           await this.deps.maker.closeSession(sessionId);
           return;
         }
@@ -1307,6 +1319,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     try {
       session = await this.deps.maker.createSession({
         id: sessionId,
+        assertStartCurrent: () => assertFireCurrent(ctx, 'session creation'),
         agentKind: effectiveAgentKind,
         workingDir,
         remoteHostId,

@@ -1587,6 +1587,8 @@ export interface AgentSessionHandle {
    * 不支持的 agent 留空(Session 层回退为空数组)。
    */
   listBackgroundTasks?(): BackgroundTaskSnapshot[];
+  /** Probe provider-owned work before an automatic idle release. */
+  hasLiveBackgroundWork?(): Promise<boolean>;
 
   /**
    * Resolve the provider claim attached atomically to a specific `done` event.

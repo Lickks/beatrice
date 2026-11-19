@@ -252,11 +252,12 @@ export async function awbOpenRangeWithContext(
   workdir: string | null,
   path: string,
   range: string | null,
+  signal?: AbortSignal,
 ): Promise<Response> {
   assertBoundAwbFsContextCurrent(context);
-  if (workdir === null) return context.client.fsDownload(null, path, range);
+  if (workdir === null) return context.client.fsDownload(null, path, range, signal);
   const scope = awbWorkdirScope(workdir);
-  return context.client.fsDownload(scope.workspace, awbRpcPath(scope, path), range);
+  return context.client.fsDownload(scope.workspace, awbRpcPath(scope, path), range, signal);
 }
 
 export async function awbPersonalDownloadWithContext(

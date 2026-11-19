@@ -567,8 +567,17 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     }
 
     try {
-      await deps.hydrateActiveOrcaSession?.(params.targetSessionId, meta);
+      try {
+        await deps.hydrateActiveOrcaSession?.(params.targetSessionId, meta);
+      } catch (error) {
+        if (!senderWorkerId) throw error;
+        log.warn('Orca Lead hydration failed before report delivery', { sessionId: params.targetSessionId });
+        return enqueueQueuedMessage('orca report queued after Lead hydration failed');
+      }
       const live = deps.getLiveSession(params.targetSessionId);
+      if (senderWorkerId && !live) {
+        return enqueueQueuedMessage('orca report queued after Lead runtime closed');
+      }
       if (live?.isTurnRunning?.() || deps.hasSendToSessionLock(params.targetSessionId)) {
         return enqueueQueuedMessage('orca inter-agent message queued after runtime preparation');
       }
@@ -595,6 +604,10 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         if (result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_RUNNING') {
           await rollbackAcceptedForRequeue();
           return enqueueQueuedMessage('orca inter-agent message queued after SESSION_RUNNING race');
+        }
+        if (senderWorkerId && !acceptedDidRun && deps.getLiveSession(params.targetSessionId) !== live &&
+          result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'NOT_FOUND') {
+          return enqueueQueuedMessage('orca report queued after Lead runtime changed before acceptance');
         }
         return failureResult(result.dispatchOutcome);
       }

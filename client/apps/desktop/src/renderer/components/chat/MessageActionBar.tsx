@@ -623,6 +623,7 @@ export function MessageActionBar({
     <div
       // 操作栏是纯交互件:分享图片的光栅化会按这个标记整条剔除,不进产物。
       {...{ [SHARE_EXCLUDE_ATTR]: '' }}
+      data-chat-copy-exclude=""
       className={cn(
         'flex flex-wrap items-center gap-0.5',
         align === 'right' ? 'justify-end' : 'justify-start',

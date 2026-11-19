@@ -888,9 +888,10 @@ async function loadCodexRewindNativeBoundary(
 export async function commitRewindAtMessage(
   sessionId: string,
   clientId: string,
-  opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean },
+  opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean; assertAccess?: () => void },
 ): Promise<Session> {
   const ctx = await loadRewindContext(sessionId, clientId, opts);
+  opts?.assertAccess?.();
 
   // makerSession 必有 (loadRewindContext 已 guard); 这里只为类型收紧。
   const makerSession = getMaker().getSession(sessionId);
@@ -919,8 +920,10 @@ export async function commitRewindAtMessage(
     // /clear 可能在读完时间线之后、SDK 换空线程之前落库。副作用前再核一次代次,
     // 最终 rewind.commit 事务再 CAS 同一值。
     await assertClearGenerationUnchanged(sessionId, expectedClearedAt, ctx.targetCreatedAt);
-    const commitThreadRollback = () =>
-      makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop, ...nativeBoundary });
+    const commitThreadRollback = () => {
+      opts?.assertAccess?.();
+      return makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop, ...nativeBoundary });
+    };
     // Preview 告诉用户"仅截断对话、文件不动"之后,确认阶段不能因为期间冒出的
     // 保存点又重新算出 file-restore/file-rewind 计划、悄悄把文件也恢复了
     // (接入 3a7de7ce4 的 allowFileRestore 穿透部分)。AWB 与本机 git 两条分支
@@ -929,6 +932,7 @@ export async function commitRewindAtMessage(
       rewindResult = await commitThreadRollback();
     } else {
       const filePlan = await buildCodexFilePlanForSession(sessionId, clientId, ctx.codexUserMessages ?? [], makerSession);
+      opts?.assertAccess?.();
       const logCompensationError = (compErr: unknown, rollbackCommit: string | null) => {
         log.error(`[rewind commit] ${ctx.agentKind} file rewind compensation failed`, {
           sessionId,
@@ -975,6 +979,7 @@ export async function commitRewindAtMessage(
   } else {
     expectedClearedAt = await rereadSessionClearedAt(sessionId);
     await assertClearGenerationUnchanged(sessionId, expectedClearedAt, ctx.targetCreatedAt);
+    opts?.assertAccess?.();
     if (ctx.userUuid && opts?.allowFileRestore !== false) {
       rewindResult = await makerSession.commitRewindFiles(ctx.userUuid, ctx.assistantUuid!);
     } else {
@@ -998,6 +1003,7 @@ export async function commitRewindAtMessage(
   // 命中时文件回滚可能已发生,但**对话历史仍完好**:宁可留下"文件已回退、
   // 对话未裁剪"的可恢复态并报错,也不静默软删刚追加的新轮次。
   const now = Date.now();
+  opts?.assertAccess?.();
   try {
     await getDbClient().tx('rewind.commit', {
       sessionId,

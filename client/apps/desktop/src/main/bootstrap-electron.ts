@@ -6449,7 +6449,7 @@ const registerIpcHandlers = () => {
       fetchRemoteMediaImage: (url) => fetchRemoteMediaImageBytes(url),
       streamSave: {
         fetchHttp: (url, signal) => net.fetch(url, { signal }),
-        fetchRemote: (url) => fetchRemoteMediaForSave(url),
+        fetchRemote: (url, signal) => fetchRemoteMediaForSave(url, signal),
       },
       getTempDir: () => {
         fs.mkdirSync(remoteImagesTmpDir, { recursive: true });

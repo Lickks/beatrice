@@ -1060,6 +1060,11 @@ export class Session {
     return this.handle.listBackgroundTasks?.() ?? [];
   }
 
+  async hasLiveBackgroundWork(): Promise<boolean> {
+    if (this.status === 'closed' || this.status === 'error') return false;
+    return this.listBackgroundTasks().length > 0 || await this.handle.hasLiveBackgroundWork?.() === true;
+  }
+
   /**
    * Resolve the provider-owned continuation claim already attached to this
    * exact `done`. Host observers must never infer this from the current task
