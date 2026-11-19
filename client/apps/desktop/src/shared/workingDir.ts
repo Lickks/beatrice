@@ -69,6 +69,6 @@ function stripWindowsLongPathPrefix(p: string): string {
   return p;
 }
 
-function isWindowsPathLike(p: string): boolean {
+export function isWindowsPathLike(p: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\') || p.startsWith('//');
 }

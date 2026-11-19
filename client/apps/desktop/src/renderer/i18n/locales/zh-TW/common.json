@@ -5507,6 +5507,12 @@
       "waiting": "請稍候…"
     },
     "workdirBrowse": {
+      "previewFile": "預覽",
+      "filterDirectory": "篩選目前資料夾…",
+      "projectTree": "專案檔案樹",
+      "systemPreview": "系統預覽",
+      "listView": "列表",
+      "gridView": "縮圖",
       "createFailed": "建立失敗：{{message}}",
       "tabMenu": {
         "close": "關閉",

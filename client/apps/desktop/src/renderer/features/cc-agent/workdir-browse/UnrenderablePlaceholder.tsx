@@ -88,6 +88,7 @@ export function UnrenderablePlaceholder({
         // dirname——按两种分隔符取父目录(规则 15)。
         <OpenInSystemActions
           absPath={localCopyPath}
+                systemPreview={false}
           folderPath={localCopyPath.slice(
             0,
             Math.max(localCopyPath.lastIndexOf('/'), localCopyPath.lastIndexOf('\\')),

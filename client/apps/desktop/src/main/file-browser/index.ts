@@ -1,3 +1,7 @@
+import { registerHtmlPreviewIpc } from './html-preview-ipc.js';
+import { statSshPreviewMetadata } from './html-preview-read.js';
+import { parseEmployeeRemoteHostId } from '../../shared/awbProfile.js';
+import { withEmployeeScope } from '../awb/nodeScope.js';
 /**
  * registerFileBrowserIpc — main-side handlers for the workdir file-browser.
  *
@@ -631,6 +635,31 @@ export function registerFileBrowserIpc(): void {
   // file-browser-core 是宿主无关的共享包(也跑在远端 file-service daemon 里),
   // 日志设施由宿主注入——desktop 侧接统一 logger(规则 12),scope 与抽包前一致。
   setFileBrowserCoreLoggerFactory(createLogger);
+  registerHtmlPreviewIpc({
+    stat: async (args, root, relPath, signal) => {
+      signal?.throwIfAborted();
+      if (args.origin.kind === 'device') {
+        return deviceOpInvoke<import('@cindy/file-browser-core').FileStat>(args.origin.deviceId, {
+          op: 'stat', workdir: root, relPath,
+        });
+      }
+      if (args.origin.kind === 'local') throw new Error('BAD_ARGS');
+      const host = args.origin.remoteHostId;
+      const sshDir = sshProjectWorkdir(root, host);
+      if (sshDir) return sshStat(sshDir, relPath);
+      if (isAwbRemoteHostId(host) || parseEmployeeRemoteHostId(host)) {
+        return withEmployeeScope(host, () => awbStat(root, relPath));
+      }
+      return statSshPreviewMetadata(getRemoteFileBrowser(), args, root, relPath, signal);
+    },
+    read: (args, root, entry, signal) => {
+      const deviceId = args.origin.kind === 'device' ? args.origin.deviceId : undefined;
+      const host = args.origin.kind === 'ssh' ? args.origin.remoteHostId : undefined;
+      return withEmployeeScope(host, (remoteHostId) => fetchRemoteBigFile({
+        workdir: root, relPath: entry.relPath, size: entry.size, mtimeMs: entry.mtimeMs, deviceId, remoteHostId,
+      }, () => {}, signal));
+    },
+  });
 
   // 缓存启动清扫(残留 .part + 超容量 LRU),异步不阻塞注册。
   void sweepCacheOnStartup();

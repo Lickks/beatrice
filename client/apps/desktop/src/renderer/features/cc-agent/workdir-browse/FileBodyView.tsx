@@ -1,5 +1,7 @@
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { Button } from '@/components/ui/button';
+import { DownloadRing } from '@/components/ui/download-meter';
+import { createFileTransferProgressValues } from '@/lib/fileTransferProgress';
 /**
  * FileBodyView — middle pane of the workdir-browse view.
  *
@@ -88,12 +90,12 @@ import { DocSearchBar } from './DocSearchBar';
 import { setActiveFileBodyHandle } from './lib/activeFileBodyHandle';
 import { createFileSaveCoordinator, type FileSaveOptions } from './lib/fileSaveCoordinator';
 import { loadFileScroll, saveFileScroll } from './lib/fileScrollStore';
-import { basename, formatBytes, formatMtime } from './lib/fileMeta';
+import { isVideoPath } from './lib/videoExt';
+import { basename, formatBytes, formatMtime, toOsAbsolutePath } from './lib/fileMeta';
 import { OpenInSystemActions } from './OpenInSystemActions';
 import { isDrawioPath } from './lib/drawioExt';
 import { isImagePath } from './lib/imageExt';
 import { isPdfPath } from './lib/pdfExt';
-import { isPlayableVideoPath } from './lib/videoExt';
 import { rewriteToRemoteMediaOrigin } from '../../../../shared/remoteMediaUrl';
 import { shouldConsumeStaleSearchJump } from './lib/fileSelectionParams';
 import {
@@ -144,6 +146,10 @@ function getContextMenuPosition(x: number, y: number): { x: number; y: number } 
 
 export interface FileBodyViewProps {
   workdir: string;
+  /** A retained sidebar page can stay mounted while its player is hidden. */
+  visible?: boolean;
+  /** A resumed editor has checked its current contents before saving a draft. */
+  autosaveReady?: boolean;
   /**
    * 非空 = SSH remote 会话:保存(writeFile)经 main 路由到远端 file-service;
    * 图片 / PDF 预览与"在系统中打开"依赖本机文件路径,remote 下降级为占位卡。
@@ -217,6 +223,8 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     onSaved,
     allowEdit = true,
     enableProjectActions = true,
+    visible = true,
+    autosaveReady = true,
     jumpQuery,
     jumpLine,
     onSearchJumpConsumed,
@@ -288,6 +296,9 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     });
   }
   const autosave = autosaveRef.current;
+  useLayoutEffect(() => {
+    autosave.setPaused(!visible || !autosaveReady);
+  }, [autosave, autosaveReady, visible]);
 
   // ── Search state ────────────────────────────────────────────────────────
   // barVisible 控制 DocSearchBar 的可见性(Ctrl+F 用户开 / Esc 关)。
@@ -826,9 +837,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }
 
   if (content.kind === 'fetching') {
-    return (
-      <FetchingProgress received={content.received} total={content.total} phase={content.phase} />
-    );
+    return <FetchingProgress key={content.requestId} {...content} />;
   }
 
   if (content.kind === 'cached') {
@@ -840,6 +849,8 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         stat={content.stat}
         cachePath={content.cachePath}
         stale={content.stale === true}
+        progress={content.progress}
+        visible={visible}
       />
     );
   }
@@ -859,7 +870,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }
 
   if (content.kind === 'binary') {
-    if (imageRemoteOrigin?.kind === 'awb' && isPlayableVideoPath(content.stat.relPath)) {
+    if (imageRemoteOrigin?.kind === 'awb' && isVideoPath(content.stat.relPath)) {
       // AWB 视频不整读也不落缓存:按播放进度向 Server 要 Range(见 useFileContent)。
       return (
         <VideoPreview
@@ -869,6 +880,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
           )}
           workdir={workdir}
           stat={content.stat}
+          visible={visible}
         />
       );
     }
@@ -882,6 +894,15 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
           size={content.stat.size}
           mtimeMs={content.stat.mtimeMs}
           remote
+        />
+      );
+    }
+    if (isVideoPath(content.stat.relPath)) {
+      const filePath = toOsAbsolutePath(workdir, content.stat.relPath);
+      return (
+        <VideoFilePreview
+          key={JSON.stringify([filePath, content.stat.size, content.stat.mtimeMs])}
+          workdir={workdir} stat={content.stat} filePath={filePath} visible={visible}
         />
       );
     }
@@ -1321,30 +1342,93 @@ function CachedFileView({
   stat,
   cachePath,
   stale,
+  progress,
+  visible,
 }: {
   workdir: string;
   stat: { relPath: string; size: number; mtimeMs: number };
   cachePath: string;
+  visible: boolean;
   /** true = 实时取回失败后回落的历史副本(可能非远端最新),顶部标注提示。 */
   stale?: boolean;
+  progress?: Extract<FileContent, { kind: 'fetching' }>;
 }) {
   const { t } = useTranslation();
-  const body = <CachedFileBody workdir={workdir} stat={stat} cachePath={cachePath} />;
-  if (!stale) return body;
-  // stale 副本:顶部一条 amber 标注(配色沿用本文件 EditingChip 的 warning
-  // amber 系,语义豁免色),正文照常预览。
   return (
-    <div className="flex h-full w-full flex-col">
-      <div
-        className={cn(
-          'shrink-0 border-b px-4 py-1.5 text-center text-12',
-          'border-amber-200/60 bg-amber-50/80 text-amber-800',
-          'dark:border-amber-800/50 dark:bg-amber-950/60 dark:text-amber-200',
-        )}
-      >
-        {t('ccAgent.workdirBrowse.fileBody.cachedStaleNotice')}
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      {progress && <FetchingProgress key={progress.requestId} {...progress} compact />}
+      {stale && (
+        <div
+          className={cn(
+            'shrink-0 border-b px-4 py-1.5 text-center text-12',
+            'border-[var(--upgrade-banner-border)] bg-[var(--upgrade-banner-bg)] text-[var(--upgrade-banner-fg)]',
+          )}
+        >
+          {t('ccAgent.workdirBrowse.fileBody.cachedStaleNotice')}
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <CachedFileBody workdir={workdir} stat={stat} cachePath={cachePath} visible={visible} />
       </div>
-      <div className="min-h-0 flex-1">{body}</div>
+    </div>
+  );
+}
+
+function VideoFilePreview({ workdir, stat, filePath, visible, cached = false }: {
+  workdir: string;
+  stat: { relPath: string; size: number; mtimeMs: number };
+  filePath: string;
+  visible: boolean;
+  cached?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!visible || !video) return;
+    return () => { if (!video.paused) video.pause(); };
+  }, [visible, videoFailed]);
+  if (videoFailed) {
+    return (
+      <UnrenderablePlaceholder
+        workdir={workdir}
+        relPath={stat.relPath}
+        size={stat.size}
+        mtimeMs={stat.mtimeMs}
+        remote={cached}
+        localCopyPath={cached ? filePath : null}
+      />
+    );
+  }
+  // 布局对齐 ImagePreview:播放器 flex-1 自适应,元信息 + 系统打开按钮
+  // shrink-0 固定(min-h-0 + overflow-hidden 防大视频撑破 flex 边界)。
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+        {/* 缓存副本是本地文件,xdt-file:// range 流式,2GB 也可拖进度条 */}
+        <video
+          ref={videoRef}
+          controls
+          className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
+          preload="metadata"
+          src={toLocalFileUrl(filePath, `${stat.mtimeMs}-${stat.size}`)}
+          onPlay={event => { if (!visible) event.currentTarget.pause(); }}
+          onError={() => setVideoFailed(true)}
+        />
+      </div>
+      <div className="shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
+        {basename(stat.relPath)}
+        {stat.size > 0 && (
+          <>
+            {' · '}
+            {formatBytes(stat.size)}
+            {' · '}
+            {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(stat.mtimeMs) })}
+          </>
+        )}
+      </div>
+      <OpenInSystemActions absPath={filePath} folderPath={filePath.slice(0, Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')))} systemPreview={!cached} className="shrink-0" />
     </div>
   );
 }
@@ -1361,15 +1445,21 @@ function VideoPreview({
   stat,
   localCopyPath,
   actions,
+  visible,
 }: {
   src: string;
   workdir: string;
   stat: { relPath: string; size: number; mtimeMs: number };
   localCopyPath?: string;
   actions?: ReactNode;
+  visible: boolean;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!visible) video.current?.pause();
+  }, [visible]);
   useEffect(() => setFailed(false), [src]);
   if (failed) {
     return (
@@ -1387,7 +1477,9 @@ function VideoPreview({
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
       <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
         <video
+          ref={video}
           controls
+          onPlay={(event) => { if (!visible) event.currentTarget.pause(); }}
           className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
           src={src}
           onError={() => setFailed(true)}
@@ -1432,10 +1524,12 @@ function CachedFileBody({
   workdir,
   stat,
   cachePath,
+  visible,
 }: {
   workdir: string;
   stat: { relPath: string; size: number; mtimeMs: number };
   cachePath: string;
+  visible: boolean;
 }) {
   const sep = Math.max(cachePath.lastIndexOf('/'), cachePath.lastIndexOf('\\'));
   const cacheDir = cachePath.slice(0, sep);
@@ -1448,7 +1542,8 @@ function CachedFileBody({
   const requestedSvg = /\.svg$/i.test(stat.relPath) && !isDrawioPath(stat.relPath);
   const isImg = isImagePath(stat.relPath) && !requestedSvg;
   const isPdf = isPdfPath(stat.relPath);
-  const isVideo = isPlayableVideoPath(stat.relPath);
+  // Chromium 可原生播放的视频容器;其余视频格式落占位卡走系统播放器。
+  const isVideo = isVideoPath(stat.relPath);
   // 载入缓存副本(读盘 + IPC + 首次渲染)对 30MB 级文本是秒级的,同样走
   // 延迟门控 loading:小文件保持空白零跳变,大文件超阈值后浮现 spinner。
   const showLoading = useDelayedFlag(!probed && !isImg && !isPdf);
@@ -1482,12 +1577,9 @@ function CachedFileBody({
   }
   if (isVideo) {
     return (
-      <VideoPreview
-        src={toLocalFileUrl(cachePath)}
-        workdir={workdir}
-        stat={stat}
-        localCopyPath={cachePath}
-        actions={<OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />}
+      <VideoFilePreview
+        key={JSON.stringify([cachePath, stat.size, stat.mtimeMs])}
+        workdir={workdir} stat={stat} filePath={cachePath} visible={visible} cached
       />
     );
   }
@@ -1556,47 +1648,47 @@ function FetchingProgress({
   received,
   total,
   phase,
+  compact = false,
 }: {
   received: number;
   total: number;
   phase?: 'upload' | 'download';
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
-  const sample = useRef<{ t: number; bytes: number; speed: number; phase?: string }>({
-    t: 0,
-    bytes: 0,
-    speed: 0,
-    phase: undefined,
-  });
-  const now = performance.now();
-  const st = sample.current;
-  if (st.phase !== phase) {
-    st.phase = phase;
-    st.t = now;
-    st.bytes = received;
-    st.speed = 0;
-  } else if (now - st.t >= 800) {
-    const inst = Math.max(0, received - st.bytes) / ((now - st.t) / 1000);
-    st.speed = st.speed > 0 ? st.speed * 0.6 + inst * 0.4 : inst;
-    st.t = now;
-    st.bytes = received;
+  const sample = useRef(createFileTransferProgressValues());
+  const values = sample.current({ received, total, phase });
+  const status = t(
+    values.preparing
+      ? 'chat.remoteFile.fetching'
+      : total <= 0
+        ? phase === 'upload'
+          ? 'chat.remoteFile.uploadProgressUnknown'
+          : 'chat.remoteFile.downloadProgressUnknown'
+        : phase === 'upload'
+          ? 'ccAgent.workdirBrowse.fileBody.fetchingRemoteUpload'
+          : 'ccAgent.workdirBrowse.fileBody.fetchingRemote',
+    values,
+  );
+  if (compact) {
+    return (
+      <div className="flex shrink-0 border-b border-[var(--cmd-palette-border)] px-3 py-1.5">
+        <DownloadRing
+          label={t('chat.remoteFile.fetching')}
+          status={status}
+          progress={{
+            phase: values.preparing ? 'preparing' : 'downloading', loaded: received, total: total > 0 ? total : null,
+            percent: values.percent ?? null, speedBps: 0, etaSeconds: null,
+          }}
+        />
+      </div>
+    );
   }
-  const pct = total > 0 ? Math.floor((received / total) * 100) : 0;
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3">
       <Spinner size={18} className="text-[var(--cmd-palette-item-meta)]" />
       <span className="text-13 text-[var(--cmd-palette-item-meta)]">
-        {t(
-          phase === 'upload'
-            ? 'ccAgent.workdirBrowse.fileBody.fetchingRemoteUpload'
-            : 'ccAgent.workdirBrowse.fileBody.fetchingRemote',
-          {
-            percent: pct,
-            received: formatBytes(received),
-            total: formatBytes(total),
-            speed: st.speed > 0 ? `${formatBytes(st.speed)}/s` : '—',
-          },
-        )}
+        {status}
       </span>
     </div>
   );

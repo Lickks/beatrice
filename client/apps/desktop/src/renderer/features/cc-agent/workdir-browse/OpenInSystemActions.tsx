@@ -1,6 +1,7 @@
+import { Button } from '@/components/ui/button';
 import { isDangerousAttachmentName } from '../../../../shared/attachmentSafety';
 import { shouldShowOpenPathError } from '../../../../shared/openPathResult';
-import { ExternalLink, FolderOpen } from 'lucide-react';
+import { Eye, ExternalLink, FolderOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/lib/toast';
@@ -13,12 +14,14 @@ export interface OpenInSystemActionsProps {
   folderPath: string;
   /** Extra classes applied to the outer button row. */
   className?: string;
+  systemPreview?: boolean;
 }
 
 export function OpenInSystemActions({
   absPath,
   folderPath,
   className,
+  systemPreview = true,
 }: OpenInSystemActionsProps) {
   const { t } = useTranslation();
 
@@ -56,18 +59,19 @@ export function OpenInSystemActions({
   };
 
   return (
-    <div className={cn('flex items-center gap-2', className)}>
-      <button
-        type="button"
-        onClick={onOpenFile}
-        className={cn(
-          'flex h-8 items-center justify-center gap-1.5 rounded-lg px-3.5 text-13 font-medium',
-          'bg-[var(--lightbox-cta-bg)] text-[var(--lightbox-cta-fg)] hover:bg-[var(--lightbox-cta-hover)]',
-        )}
-      >
+    <div className={cn('flex flex-wrap items-center justify-center gap-2', className)}>
+      {systemPreview && !isDangerousAttachmentName(absPath) && typeof window.electronAPI.openSystemPreview === 'function' &&
+        ['darwin', 'win32'].includes(window.electronAPI.platform) && (
+        <Button variant="secondary" size="md" compact type="button" onClick={async () => {
+          if (!(await window.electronAPI.openSystemPreview(absPath).catch(() => false))) toast.error(t('ccAgent.common.openFailed'));
+        }}>
+          <Eye size={14} />{t('ccAgent.workdirBrowse.systemPreview')}
+        </Button>
+      )}
+      <Button variant="cta" size="md" compact type="button" onClick={onOpenFile}>
         <ExternalLink size={14} />
         {t('ccAgent.workdirBrowse.unrenderable.openInSystem')}
-      </button>
+      </Button>
       <button
         type="button"
         onClick={onOpenFolder}

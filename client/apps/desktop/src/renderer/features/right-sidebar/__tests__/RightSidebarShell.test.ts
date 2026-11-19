@@ -60,6 +60,7 @@ vi.mock('../lib/rsbBrowserBridge', async () => {
 
 import { RightSidebarShell } from '../RightSidebarShell';
 import { BrowserTabBody } from '../plugins/web-browser/BrowserTabBody';
+import { InlineHtmlPreview } from '../plugins/file-browser/InlineHtmlPreview';
 import type { WebBrowserState } from '../plugins/web-browser';
 import type { TabKindPlugin } from '../types';
 
