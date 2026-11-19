@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, null, update
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
@@ -290,7 +290,10 @@ def test_submission_requires_current_invocation_access_even_for_chat_owner() -> 
         assert response["code"] == "invocation_not_allowed"
 
 
-def test_legacy_submission_without_a_snapshot_remains_retryable() -> None:
+@pytest.mark.parametrize("startup_backfill", [False, True])
+def test_legacy_submission_without_a_snapshot_remains_retryable(startup_backfill: bool) -> None:
+    from awb_cp.control_store import ControlStore
+
     h = TeamHarness()
     x = setup(h)
     chat = new_chat(h, x, title="Legacy receipt")
@@ -299,12 +302,16 @@ def test_legacy_submission_without_a_snapshot_remains_retryable() -> None:
     first = api(h, "POST", path, x.alice, request)
     with h.ctx.session() as s:
         receipt = s.get(tm.TeamChatSubmission, (chat["id"], request["request_id"]))
-        receipt.message_json = None
         receipt.request_hash = hashlib.sha256(json.dumps([request["content"], []]).encode("utf-8")).hexdigest()
+        s.execute(update(tm.TeamChatSubmission).where(tm.TeamChatSubmission.chat_id == chat["id"])
+                  .values(message_json=null()))
     retry_request = {**request, "content": " Original ", "attachment_ids": None}
-    assert api(h, "POST", path, x.alice, retry_request) == first
+    if startup_backfill:
+        ControlStore(engine=h.store.engine)
+    else:
+        assert api(h, "POST", path, x.alice, retry_request) == first
     api(h, "POST", f"/v1/runs/{first['run_id']}/cancel", x.alice)
-    assert api(h, "POST", path, x.alice, retry_request) == {**first, "message": None}
+    assert api(h, "POST", path, x.alice, retry_request) == first
 
 
 def test_read_all_marks_only_my_active_chats_and_delivers_a_private_receipt() -> None:

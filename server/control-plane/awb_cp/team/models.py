@@ -1143,7 +1143,7 @@ class TeamChatSubmission(ControlBase):
     message_id: Mapped[str] = _id()
     run_id: Mapped[str] = _id()
     queued: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    #: 首发的消息视图与实际绑定附件。添加此列之前的存量回执没有快照。
+    #: 首发的消息和实际附件。升级时用仍可恢复的消息补写，并保留旧哈希的标识。
     message_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
