@@ -30,7 +30,7 @@ import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopov
 import type { SessionMoveTarget } from '../sessionMoveTarget';
 
 export interface UnclassifiedSectionProps {
-  sessions: Session[];
+  sessions: readonly Session[];
   /**
    * F-PJ-10：父组件根据 filter.projects 是否为具体多选状态置 true →
    * 整段不渲染（只有 'all' 时才有"未分类"的视觉位置）。

@@ -206,8 +206,8 @@ function PrChip({ prRef, status: githubStatus }: { prRef: SessionPrRef; status: 
           )}
           <div className="flex flex-wrap items-center gap-1">
             <Button size="sm" variant="secondary" onClick={openLink}>{t('chat.markdownRenderer.openInDefaultBrowser')}</Button>
-            <Button size="sm" variant="ghost" onClick={copyLink}>{t('chat.markdownRenderer.copyLink')}</Button>
-            {prRef.manual && <Button size="sm" variant="ghost" onClick={remove}>{t('ccAgent.gitContext.pr.removeFromHeader')}</Button>}
+            <Button size="sm" variant="secondary" tone="quiet" onClick={copyLink}>{t('chat.markdownRenderer.copyLink')}</Button>
+            {prRef.manual && <Button size="sm" variant="secondary" tone="quiet" onClick={remove}>{t('ccAgent.gitContext.pr.removeFromHeader')}</Button>}
           </div>
       </PopoverContent>
     </Popover>
