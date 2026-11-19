@@ -231,6 +231,7 @@ function ParentPicker({
   const current = issues.find((i) => i.id === value);
   return (
     <OptionsPicker
+      modal
       ariaLabel={t('field.parent')}
       options={[
         { value: 'none', label: t('parent.none') },
@@ -288,7 +289,7 @@ function ParentFieldPicker({ parent, apply, disabled }: {
   }
   const chosen = fields.filter((field) => selected.includes(field.key));
   return (
-    <Popover open={open} onOpenChange={(next) => {
+    <Popover modal open={open} onOpenChange={(next) => {
       if (next) setSelected([]);
       setOpen(next);
     }}>

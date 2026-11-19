@@ -103,6 +103,7 @@ export function OptionsPicker({
   defaultOpen = false,
   header,
   wrapLabels = false,
+  modal = false,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -130,6 +131,8 @@ export function OptionsPicker({
   header?: ReactNode;
   /** 行文字换行显示、不截断（项目名这种要看全的列表用） */
   wrapLabels?: boolean;
+  /** 嵌在对话框里时，让点击外面只关闭最上层的选择器。 */
+  modal?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const [innerOpen, setInnerOpen] = useState(defaultOpen);
@@ -276,7 +279,7 @@ export function OptionsPicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover modal={modal} open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild aria-label={ariaLabel}>{trigger}</PopoverTrigger>
       <PopoverContent
         align={align}

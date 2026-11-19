@@ -259,6 +259,21 @@ describe('CreateIssueDialog submit without a title', () => {
 });
 
 describe('CreateIssueDialog drafts', () => {
+  it('父任务选择器打开时点遮罩只关选择器，并留住预填弹窗里正在写的标题', async () => {
+    const onOpenChange = vi.fn();
+    renderIssueDialog(<CreateIssueDialog spaceId="s-parent-mask" open onOpenChange={onOpenChange}
+      defaults={{ status: 'todo', parent_id: 'i-parent' }} />);
+    const title = screen.getByLabelText('field.title');
+    fireEvent.change(title, { target: { value: 'Keep this draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'field.parent', exact: true }));
+    await screen.findByRole('listbox', { name: 'field.parent' });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(document.querySelector('.modal-scrim')!, { pointerType: 'mouse', button: 0 });
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'field.parent' })).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect((title as HTMLInputElement).value).toBe('Keep this draft');
+  });
+
   it('keeps an unsent draft, lets it be discarded, and offers "create another"', async () => {
     const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
     expect(screen.queryByText('create.discardDraft')).toBeNull();
