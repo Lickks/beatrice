@@ -1091,7 +1091,8 @@ def issue_comment_add(session: Session, ctx: TeamContext, ident: RunIdentity, ar
 _COMMENT_ID = _p("string", "Comment id")
 
 
-@_tool("issue_comment_update", "comment", "Edit your own comment (multica issue comment update).", {
+@_tool("issue_comment_update", "comment", "Edit your own comment. New mentions use the editing run's permissions; "
+       "a digital employee cannot trigger itself again on the same issue.", {
     "comment_id": _COMMENT_ID, "content": _p("string", "New Markdown body"),
     "expected_revision": _p("integer", "Fail with a conflict if the comment changed since this revision"),
 }, required=("comment_id", "content"))

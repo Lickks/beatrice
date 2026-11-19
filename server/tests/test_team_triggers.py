@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import iso, new_id
+from awb_cp.team.core import iso, iso_after, new_id, new_token, sha256_hex
 from team_harness import TeamHarness
 
 
@@ -93,6 +93,18 @@ class Env:
                                     originator_user_id=originator)
             s.get(tm.TeamRun, res["run_id"]).status = status
         return res["run_id"]
+
+    def edit_via_run(self, run_id: str, comment_id: str, content: str) -> dict:
+        token = new_token("trt")
+        with self.h.ctx.session() as session:
+            run = session.get(tm.TeamRun, run_id)
+            session.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run.id, employee_id=run.employee_id,
+                                        space_id=run.space_id, expires_at=iso_after(60), created_at=iso()))
+        response = self.h.client.post("/team/node/v1/tool", headers=self.h.default_node["headers"], json={
+            "token": token, "name": "issue_comment_update", "args": {"comment_id": comment_id, "content": content},
+        })
+        assert response.status_code == 200, response.text
+        return response.json()["result"]
 
 
 def m(kind: str, ident: str, label: str = "x") -> str:
@@ -328,6 +340,44 @@ def test_edit_only_triggers_newly_added_mentions() -> None:
     out = e.req("PATCH", f"/comments/{c['id']}", json={"content": f"{m('employee', a)} {m('employee', b)} please"})
     assert [o["target_id"] for o in out["trigger_outcomes"]] == [b]
     assert [r.employee_id for r in e.runs_of(issue["id"], status="queued")] == [b]
+
+
+def test_employee_edit_suppresses_same_issue_self_mention_using_its_own_permissions() -> None:
+    e = Env()
+    employee, private = e.employee(), e.employee(access="private")
+    issue, other = e.issue()["id"], e.issue()["id"]
+    original = e.fake_run(employee, other, e.alice["id"], status="completed")
+    e.emp_comment(issue, employee, "before editing", run_id=original)
+    with e.h.ctx.session() as session:
+        comment_id = session.scalar(select(tm.TeamComment.id).where(tm.TeamComment.source_run_id == original))
+    editor = e.fake_run(employee, issue, e.bob["id"])
+
+    edited = e.edit_via_run(editor, comment_id, f"{m('employee', employee)} {m('employee', private)}")
+
+    assert edited["source_run_id"] == original
+    assert {o["target_id"]: (o["status"], o["reason_code"]) for o in edited["trigger_outcomes"]} == {
+        employee: ("deferred", "already_active"), private: ("blocked", "invocation_not_allowed"),
+    }
+    assert [r.id for r in e.runs_of(issue)] == [editor]
+
+
+def test_cross_issue_employee_edit_delegates_as_the_editor_run() -> None:
+    e = Env()
+    employee, private = e.employee(), e.employee(access="private")
+    issue, other = e.issue()["id"], e.issue()["id"]
+    original = e.fake_run(employee, issue, e.bob["id"], status="completed")
+    e.emp_comment(issue, employee, "before editing", run_id=original)
+    with e.h.ctx.session() as session:
+        comment_id = session.scalar(select(tm.TeamComment.id).where(tm.TeamComment.source_run_id == original))
+    editor = e.fake_run(employee, other, e.alice["id"])
+
+    edited = e.edit_via_run(editor, comment_id, f"{m('employee', employee)} {m('employee', private)}")
+
+    assert edited["source_run_id"] == original
+    assert {(o["target_id"], o["status"]) for o in edited["trigger_outcomes"]} == {(employee, "queued"), (private, "queued")}
+    queued = e.queued(issue)
+    assert {r.employee_id for r in queued} == {employee, private}
+    assert {(r.originator_user_id, r.delegated_from_run_id) for r in queued} == {(e.alice["id"], editor)}
 
 
 def test_edit_suppress_replaces_the_comment_skip_list() -> None:
