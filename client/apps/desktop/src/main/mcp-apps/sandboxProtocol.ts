@@ -8,6 +8,7 @@ import {
   type McpAppDocument,
 } from '../../shared/mcpApps.js';
 import { mcpAppDirectSandboxDocument } from './sandboxBridge.js';
+import { readViewStateAsset, withViewStateSdk } from './viewStateAssets.js';
 
 export const mcpAppSchemePrivilege = {
   scheme: 'cindy-mcp-app',
@@ -22,6 +23,7 @@ const documents = new Map<
   string,
   {
     document: McpAppDocument; owner: object | null; caller?: string;
+    viewStateSdk: boolean;
     dispose?: () => void;
     bridge?: { key: string; frame?: WebFrameMain; invoke(input: unknown): Promise<unknown> };
   }
@@ -81,8 +83,13 @@ export function supplyMcpAppDocument(
   dispose?: () => void,
   context?: McpAppThemeContext,
 ): void {
+  const viewStateSdk = Boolean(document.viewStateSdk && context && invoke && caller?.startsWith('renderer:'));
+  const html = viewStateSdk
+    ? withViewStateSdk(document.html, 'cindy-mcp-app://' + document.viewId + '-view')
+    : document.html;
   documents.set(document.viewId, {
-    document: context ? { ...document, html: withMcpAppTheme(document.html, context) } : document,
+    document: { ...document, html: context ? withMcpAppTheme(html, context) : html },
+    viewStateSdk,
     owner: getCurrentDbClientSnapshot(), caller, dispose,
     bridge: invoke ? { key: randomUUID(), invoke } : undefined,
   });
@@ -255,6 +262,16 @@ export function registerMcpAppProtocol(): void {
       }
     }
     if (request.method !== 'GET') return new Response(null, { status: 404 });
+    if (entry.viewStateSdk && url.hostname === id + '-view' && !url.search && !url.hash) {
+      const asset = readViewStateAsset(url.pathname);
+      if (asset !== undefined) return new Response(asset, {
+        headers: {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
     const isSandbox = url.pathname === '/sandbox';
     if (
       isSandbox

@@ -12,7 +12,8 @@ import { throwIpcError } from '../utils/ipcValidate.js';
 import { createLogger } from '../logger.js';
 import { getMcpAppRevisionKey } from '../secrets/providerSecretStore.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
-import { McpAppsHost, type McpAppsHostDeps } from './host.js';
+import { appServerRevision, McpAppsHost, type McpAppsHostDeps } from './host.js';
+import { createViewStateStorage } from './viewStateStore.js';
 import { readAppServer, setMcpAppsHost } from './runtime.js';
 import { MCP_APPS_INVOKE, parseMcpAppRecord } from '../../shared/mcpApps.js';
 import { handleMcpAppOperation, handleMcpAppFrameOperation } from './operations.js';
@@ -47,6 +48,23 @@ export function registerMcpAppsIpc(
     owner: currentOwner,
     config: readAppServer,
     revisionKey: getMcpAppRevisionKey,
+    viewState: (captured, sessionId, clientId, record) => {
+      const owner = currentOwner();
+      if (!owner || owner !== captured) throw new Error('MCP_APP_OWNER_CHANGED');
+      return createViewStateStorage(owner.client, {
+        sessionId,
+        clientId,
+        serverId: record.serverId,
+        serverRevision: record.serverRevision,
+        resourceUri: record.resourceUri,
+        toolName: record.tool.name,
+      }, () => {
+        const config = readAppServer(record.serverId);
+        if (currentOwner() !== owner || config?.transport !== 'stdio' ||
+            appServerRevision(config, getMcpAppRevisionKey()) !== record.serverRevision)
+          throw Object.assign(new Error('MCP_APP_CARD_UNAVAILABLE'), { code: 'MCP_APP_CARD_UNAVAILABLE' });
+      });
+    },
     readCard: async (sessionId, clientId) => {
       const { owner } = await assertSession(sessionId);
       const [row] = await owner.client.drizzle

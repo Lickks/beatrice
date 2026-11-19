@@ -155,7 +155,7 @@ await createMockAppServer().connect(new StdioServerTransport());
 `;
 }
 
-test(acc.case('D-118', '本机 MCP 表单显示工具参数，进出全屏保留草稿（Claude · AWB 项目）'), async () => {
+test(acc.case('D-118', '本机 MCP 表单进出全屏和重开沙箱时保留草稿（Claude · AWB 项目）'), async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acc-mcp-apps-'));
   const script = join(dir, 'server.mjs');
   writeFileSync(script, stdioMockScript());
@@ -201,6 +201,17 @@ test(acc.case('D-118', '本机 MCP 表单显示工具参数，进出全屏保留
     await fullscreen.waitFor();
     assert.equal(await body.inputValue(), 'acc-草稿');
     await waitSessionIdle(page, id, 20_000);
+    const previousView = await sandbox.getAttribute('src');
+    await body.fill('acc-离开前的草稿');
+    await go(page, '#/cc-agent/new');
+    await card.waitFor({ state: 'detached' });
+    await go(page, '#/cc-agent/' + id);
+    await card.waitFor({ timeout: 15_000 });
+    await card.scrollIntoViewIfNeeded();
+    await form.getByText('核对并修改后可创建模拟申请', { exact: true }).waitFor({ timeout: 15_000 });
+    assert.notEqual(await sandbox.getAttribute('src'), previousView, '重开必须加载新的沙箱');
+    assert.equal(await title.inputValue(), 'acc-标题');
+    assert.equal(await body.inputValue(), 'acc-离开前的草稿', '重开后应恢复切走前确认保存的草稿');
   } finally {
     await closeMenus(page);
     await go(page, TOOLS);

@@ -52,6 +52,30 @@ const document = {
   prefersBorder: true,
 };
 describe('MCP App local protocol isolation', () => {
+  it('provides View State modules only for the owning local App resource', async () => {
+    let handler!: (request: Request) => Promise<Response> | Response;
+    vi.spyOn(protocol, 'handle').mockImplementation((_scheme, callback) => { handler = callback; });
+    registerMcpAppProtocol();
+    const html = '<!doctype html><head><script type="importmap">' +
+      '{"imports":{"@modelcontextprotocol/ext-apps":"/author-app.js"}}</script></head><body>Form</body>';
+    const local = { ...document, html, viewStateSdk: true as const };
+    supplyMcpAppDocument(local, 'renderer:1', async () => ({}), undefined, {});
+    const resource = await handler(new Request('cindy-mcp-app://untrusted-id-view/resource'));
+    const body = await resource.text();
+    expect(body).toContain('"@modelcontextprotocol/ext-apps":"/author-app.js"');
+    expect(body).toContain('"@cindy/ext-apps":"cindy-mcp-app://untrusted-id-view/__cindy/sdk/cindy/view-state.js"');
+    const endpoint = '/__cindy/sdk/cindy/view-state.js';
+    const script = await handler(new Request('cindy-mcp-app://untrusted-id-view' + endpoint));
+    expect(script.headers.get('Content-Type')).toBe('text/javascript; charset=utf-8');
+    expect(await script.text()).toContain('export function createViewState');
+    expect((await handler(new Request('cindy-mcp-app://untrusted-id' + endpoint))).status).toBe(404);
+
+    const remote = mountRemoteAppDocument(local, 'renderer:1', async () => ({}));
+    expect((await handler(new Request('cindy-mcp-app://' + remote + '-view' + endpoint))).status).toBe(404);
+    state.owner = {};
+    expect((await handler(new Request('cindy-mcp-app://untrusted-id-view' + endpoint))).status).toBe(404);
+  });
+
   it('gives remotely mounted documents the same authenticated bridge and releases their Main binding', async () => {
     let handler!: (request: Request) => Promise<Response> | Response;
     vi.spyOn(protocol, 'handle').mockImplementation((_scheme, callback) => { handler = callback; });
