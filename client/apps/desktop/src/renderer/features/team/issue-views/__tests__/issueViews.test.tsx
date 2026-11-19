@@ -6,13 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STATE } from '../../stateColors';
 import { teamQueryClient } from '../../query/client';
-const { post, get, patch, confirm } = vi.hoisted(() => ({
+const { post, get, patch, confirm, confirmRun } = vi.hoisted(() => ({
   post: vi.fn(),
   get: vi.fn(),
   patch: vi.fn(),
   confirm: vi.fn(),
+  confirmRun: vi.fn(),
 }));
 const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
+const catalogState = vi.hoisted(() => ({
+  employees: [] as TeamEmployeeLite[],
+  properties: null as TeamProperty[] | null,
+  role: 'owner' as 'owner' | 'member',
+}));
 
 // jsdom 里没有拖拽所需的几何：DndContext 换成只收下处理函数的壳，用合成事件驱动
 vi.mock('@dnd-kit/core', async (orig) => ({
@@ -23,7 +29,16 @@ vi.mock('@dnd-kit/core', async (orig) => ({
   },
 }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, counts?: { updated?: number; unchanged?: number; deleted?: number; skipped?: number }) => {
+      if (key === 'batch.outcomeSummary') return `${key}:${counts?.updated}/${counts?.unchanged}/${counts?.skipped}`;
+      if (key === 'batch.deletePartial') return `${key}:${counts?.deleted}/${counts?.skipped}`;
+      return key;
+    },
+  }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
 vi.mock('../../api', async (orig) => ({
   ...((await orig()) as object),
   teamApi: { post, get, patch, del: vi.fn() },
@@ -32,7 +47,11 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
-  useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }),
+  useOptionalConfirmDialog: () => ({ confirm, confirmThree: confirmRun }),
+}));
+vi.mock('../../inbox/useInboxList', async (orig) => ({
+  ...((await orig()) as object),
+  removeDeletedIssuesFromInbox: vi.fn(),
 }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => ({
@@ -95,13 +114,13 @@ vi.mock('../../issues/catalog', async (orig) => ({
     spaceId: 's1',
     statuses: STATUSES,
     labels: [{ id: 'l1', space_id: 's1', name: 'bug', color: '#f00', description: '' }],
-    properties: PROPS,
+    properties: catalogState.properties ?? PROPS,
     members: [{ user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' }],
-    employees: [],
+    employees: catalogState.employees,
     squads: [],
     projects: [{ id: 'pr1', title: 'Apollo', icon: '' }],
     loaded: true,
-    me: { user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' },
+    me: { user_id: 'u1', role: catalogState.role, username: 'alice', display_name: 'Alice' },
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' && id === 'u1' ? 'Alice' : ''),
@@ -114,7 +133,8 @@ import { teamTimezone } from '../../timezone';
 import { toast } from '@/lib/toast';
 
 import { IssuesView } from '../../issues/IssuesView';
-import { latestFailedRun, type TeamIssue, type TeamRun } from '../../issues/types';
+import { latestFailedRun, type TeamEmployeeLite, type TeamIssue, type TeamProperty, type TeamRun } from '../../issues/types';
+import { removeDeletedIssuesFromInbox } from '../../inbox/useInboxList';
 import { BatchToolbar } from '../BatchToolbar';
 import { DisplayMenu } from '../DisplayMenu';
 import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
@@ -194,7 +214,12 @@ function serveGrouped(list: TeamIssue[]) {
 
 beforeEach(() => {
   teamQueryClient.clear();
-  for (const m of [post, get, patch, confirm]) m.mockReset();
+  for (const m of [post, get, patch, confirm, confirmRun]) m.mockReset();
+  vi.mocked(removeDeletedIssuesFromInbox).mockClear();
+  for (const m of [toast.success, toast.warning, toast.error]) vi.mocked(m).mockClear();
+  catalogState.role = 'owner';
+  catalogState.employees = [];
+  catalogState.properties = null;
   get.mockResolvedValue({ issues: [], total: 0 });
   localStorage.clear();
 });
@@ -1201,73 +1226,258 @@ describe('FilterChipsBar', () => {
 });
 
 describe('BatchToolbar', () => {
+  async function deleteItem() {
+    openMenu(screen.getByRole('button', { name: 'detail.more' }));
+    return screen.findByRole('menuitem', { name: 'batch.delete' });
+  }
+
+  async function changePriority() {
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click(await screen.findByRole('option', { name: 'priority.high' }));
+  }
+
+  async function assignEmployee() {
+    fireEvent.click(screen.getByText('batch.assignee'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
+  }
+
+  function offerEmployee() {
+    catalogState.employees = [{ id: 'emp1', name: 'Eve', owner_id: 'u1', avatar: '', archived_at: null, can_invoke: true }];
+  }
+
   it('confirms before deleting and sends one batch-delete', async () => {
-    confirm.mockResolvedValue(true);
-    post.mockResolvedValue({ deleted: 2 });
+    let approve: (confirmed: boolean) => void = () => {};
+    confirm.mockReturnValue(new Promise<boolean>((resolve) => { approve = resolve; }));
+    post.mockResolvedValue({ deleted: 2, results: [
+      { issue_id: 'a', outcome: 'deleted' },
+      { issue_id: 'b', outcome: 'deleted' },
+    ] });
     const onDone = vi.fn();
     const onClear = vi.fn();
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} onClear={onClear} onDone={onDone} />);
-    fireEvent.click(screen.getByText('batch.delete'));
+    fireEvent.click(await deleteItem());
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmText: 'batch.delete', confirmVariant: 'destructive' }));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => approve(true));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch-delete', {
         issue_ids: ['a', 'b'],
       }),
     );
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(removeDeletedIssuesFromInbox).toHaveBeenCalledWith('s1', ['a', 'b']);
     expect(onClear).toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('clears the selection after a full apply only when asked (sub-issues, Multica #9449)', async () => {
-    post.mockResolvedValue({ updated: 2 });
+  it('treats unchanged rows as applied and only clears the selection when asked (Multica #9449)', async () => {
+    post.mockResolvedValue({ updated: 1, unchanged: 1, results: [
+      { issue_id: 'a', outcome: 'updated' },
+      { issue_id: 'b', outcome: 'unchanged' },
+    ] });
     const onClear = vi.fn();
     const { unmount } = render(<BatchToolbar spaceId="s1" selected={['a', 'b']} onClear={onClear} onDone={() => {}} />);
-    fireEvent.click(screen.getByText('batch.priority'));
-    fireEvent.click(await screen.findByText('priority.high'));
-    await waitFor(() => expect(post).toHaveBeenCalled());
+    await changePriority();
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(onClear).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'batch.results' })).toBeNull();
     unmount();
 
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} clearSelectionOnApply onClear={onClear} onDone={() => {}} />);
-    fireEvent.click(screen.getByText('batch.priority'));
-    fireEvent.click(await screen.findByText('priority.high'));
+    await changePriority();
     await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
   });
 
-  it('keeps the selection when only part of the batch applied, so it can be retried', async () => {
-    post.mockResolvedValue({ updated: 1 });
+  it('shows why writes and dispatch were skipped, keeping only the failed edits selectable for retry', async () => {
+    offerEmployee();
+    confirmRun.mockResolvedValue('confirm');
+    post.mockResolvedValue({ updated: 1, unchanged: 1, results: [
+      { issue_id: 'a', outcome: 'updated', trigger_outcomes: [
+        { target_type: 'employee', target_id: 'emp1', status: 'deferred', reason_code: 'issue_in_backlog' },
+      ] },
+      { issue_id: 'b', outcome: 'unchanged' },
+      { issue_id: 'c', outcome: 'skipped', message: 'This assignee cannot work on this issue' },
+    ] });
     const onClear = vi.fn();
-    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} clearSelectionOnApply onClear={onClear} onDone={() => {}} />);
-    fireEvent.click(screen.getByText('batch.priority'));
-    fireEvent.click(await screen.findByText('priority.high'));
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.partial'));
+    const onSelectSkipped = vi.fn();
+    const rows = [issue('a', { status: 'backlog' }), issue('b'), issue('c')];
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b', 'c']} issues={rows} clearSelectionOnApply
+      onClear={onClear} onSelectSkipped={onSelectSkipped} onDone={() => {}} />);
+    await assignEmployee();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.outcomeSummary:1/1/1'));
+    expect(confirmRun).toHaveBeenCalledTimes(1);
+    expect(onClear).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'batch.results' }));
+    expect(await screen.findByText('batch.outcomeSummary:1/1/1')).toBeTruthy();
+    const reason = await screen.findByText('outcome.reason.issue_in_backlog');
+    expect(reason.closest('li')?.textContent).toContain('S-a');
+    expect(screen.getByText('This assignee cannot work on this issue').closest('li')?.textContent).toContain('S-c');
+    expect(screen.queryByText('S-b')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'batch.selectSkipped' }));
+    expect(onSelectSkipped).toHaveBeenCalledWith(['c']);
+  });
+
+  it('offers common fields directly and puts the remaining edits and delete under more', async () => {
+    render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
+    const bar = within(screen.getByRole('toolbar'));
+    for (const field of ['batch.status', 'batch.priority', 'batch.assignee', 'field.labels', 'field.project', 'field.dueDate']) {
+      expect(bar.getByText(field)).toBeTruthy();
+    }
+    expect(bar.queryByText('batch.delete')).toBeNull();
+    expect(await deleteItem()).toBeTruthy();
+    for (const action of ['field.startDate', 'menu.setParent', 'batch.customProperties', 'image.copyLink']) {
+      expect(screen.getByRole('menuitem', { name: action })).toBeTruthy();
+    }
+  });
+
+  it('performs no writes when deletion is cancelled', async () => {
+    confirm.mockResolvedValue(false);
+    const onClear = vi.fn();
+    render(<BatchToolbar spaceId="s1" selected={['a']} onClear={onClear} onDone={() => {}} />);
+    fireEvent.click(await deleteItem());
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(post).not.toHaveBeenCalled();
+    expect(removeDeletedIssuesFromInbox).not.toHaveBeenCalled();
     expect(onClear).not.toHaveBeenCalled();
   });
 
-  it('offers only status / priority / assignee / delete (Multica)', () => {
-    render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
-    const labels = [...screen.getByRole('toolbar').querySelectorAll('button')].map((b) => b.textContent);
-    expect(labels.filter(Boolean)).toEqual(['batch.status', 'batch.priority', 'batch.assignee', 'batch.delete']);
+  it('disables batch deletion for members who cannot delete every selected issue', async () => {
+    catalogState.role = 'member';
+    const rows = [issue('a'), issue('b', { creator_id: 'u2' })];
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
+    const menuItem = await deleteItem();
+    expect(menuItem.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(menuItem);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
 
-  it('does nothing when the delete is not confirmed, and reports partial updates', async () => {
-    confirm.mockResolvedValue(false);
-    render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
-    fireEvent.click(screen.getByText('batch.delete'));
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(post).not.toHaveBeenCalled();
+  it('reports partial deletion and removes only successfully deleted issues from the inbox', async () => {
+    confirm.mockResolvedValue(true);
+    post.mockResolvedValue({ deleted: 1, results: [
+      { issue_id: 'a', outcome: 'deleted' },
+      { issue_id: 'b', outcome: 'skipped', message: 'Issue is unavailable' },
+    ] });
+    const onClear = vi.fn();
+    const onSelectSkipped = vi.fn();
+    const toolbar = (selected: string[]) => <BatchToolbar spaceId="s1" selected={selected} onClear={onClear}
+      onSelectSkipped={onSelectSkipped} onDone={() => {}} />;
+    const { rerender } = render(toolbar(['a', 'b']));
+    fireEvent.click(await deleteItem());
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.deletePartial:1/1'));
+    expect(removeDeletedIssuesFromInbox).toHaveBeenCalledWith('s1', ['a']);
+    expect(onClear).not.toHaveBeenCalled();
+    rerender(toolbar(['b']));
+    fireEvent.click(screen.getByRole('button', { name: 'batch.results' }));
+    expect(await screen.findByText('Issue is unavailable')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'batch.selectSkipped' }));
+    expect(onSelectSkipped).toHaveBeenCalledWith(['b']);
+  });
 
-    post.mockResolvedValue({ updated: 0 });
-    fireEvent.click(screen.getByText('batch.priority'));
-    fireEvent.click(await screen.findByText('priority.high'));
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', {
-        issue_ids: ['a'],
-        fields: { priority: 'high' },
-      }),
-    );
-    // 结果走 Solo 同一套提示条
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.partial'));
+  it('assigns an all-backlog selection directly and keeps the reason in the result', async () => {
+    offerEmployee();
+    post.mockResolvedValue({ updated: 2, unchanged: 0, results: ['a', 'b'].map((issue_id) => ({
+      issue_id, outcome: 'updated', trigger_outcomes: [
+        { target_type: 'employee', target_id: 'emp1', status: 'deferred', reason_code: 'issue_in_backlog' },
+      ],
+    })) });
+    const rows = [issue('a', { status: 'backlog' }), issue('b', { status: 'backlog' })];
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
+    await assignEmployee();
+    expect(confirmRun).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { assignee_type: 'employee', assignee_id: 'emp1' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'batch.results' }));
+    expect(await screen.findAllByText('outcome.reason.issue_in_backlog')).toHaveLength(2);
+  });
+
+  it('lets the user suppress dispatch before assigning a mixed selection', async () => {
+    offerEmployee();
+    confirmRun.mockResolvedValue('tertiary');
+    post.mockResolvedValue({ updated: 2, unchanged: 0, results: ['a', 'b'].map((issue_id) => ({
+      issue_id, outcome: 'updated', trigger_outcomes: [
+        { target_type: 'employee', target_id: 'emp1', status: 'deferred', reason_code: 'run_suppressed' },
+      ],
+    })) });
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', { status: 'backlog' }), issue('b')]}
+      onClear={() => {}} onDone={() => {}} />);
+    await assignEmployee();
+    expect(confirmRun).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { assignee_type: 'employee', assignee_id: 'emp1' }, suppress_run: true,
+    }));
+    expect(screen.queryByRole('button', { name: 'batch.results' })).toBeNull();
+  });
+
+  it('toggles labels one at a time and can clear all labels', async () => {
+    post.mockResolvedValue({ updated: 1, unchanged: 1, results: [
+      { issue_id: 'a', outcome: 'unchanged' }, { issue_id: 'b', outcome: 'updated' },
+    ] });
+    const rows = [issue('a', { labels: [{ id: 'l1', space_id: 's1', name: 'bug', color: '#f00', description: '' }] }), issue('b')];
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'field.labels' }));
+    const option = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'bug' });
+    expect(option.indeterminate).toBe(true);
+    fireEvent.click(option);
+    await waitFor(() => expect(option.checked).toBe(true));
+    expect(post).toHaveBeenNthCalledWith(1, '/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { add_label_ids: ['l1'] },
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'batch.clearLabels' }));
+    await waitFor(() => expect(post).toHaveBeenNthCalledWith(2, '/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { label_ids: [] },
+    }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'bug' })).toBeNull());
+  });
+
+  it('preserves a shared multi-select value and rolls back a failed next edit', async () => {
+    catalogState.properties = [{
+      id: 'tags',
+      name: 'Platform',
+      space_id: 's1',
+      type: 'multi_select',
+      description: '',
+      position: 1,
+      archived_at: null,
+      config: { options: [
+        { id: 'web', name: 'Web', color: '#f00' },
+        { id: 'mobile', name: 'Mobile', color: '#0f0' },
+        { id: 'server', name: 'Server', color: '#00f' },
+      ] },
+    }];
+    post.mockResolvedValueOnce({ updated: 2, unchanged: 0, results: [
+      { issue_id: 'a', outcome: 'updated' }, { issue_id: 'b', outcome: 'updated' },
+    ] }).mockRejectedValueOnce(new Error('Failed to update properties'));
+    const rows = ['a', 'b'].map((id) => issue(id, { properties: { tags: ['web'] } }));
+    const onDone = vi.fn();
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={onDone} />);
+    openMenu(screen.getByRole('button', { name: 'detail.more' }));
+    const properties = await screen.findByRole('menuitem', { name: 'batch.customProperties' });
+    fireEvent.keyDown(properties, { key: 'ArrowRight' });
+    const trigger = await screen.findByRole('button', { name: 'Platform' });
+    fireEvent.click(trigger);
+    const picker = document.getElementById(trigger.getAttribute('aria-controls') ?? '');
+    expect(picker).toBeTruthy();
+    const option = (id: string) => within(picker!).getAllByRole('option', { hidden: true }).find((el) => el.dataset.value === id)!;
+    expect(option('web').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(option('mobile'));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenNthCalledWith(1, '/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { properties: { tags: ['web', 'mobile'] } },
+    });
+    expect(option('mobile').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(option('server'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to update properties'));
+    expect(post).toHaveBeenNthCalledWith(2, '/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { properties: { tags: ['web', 'mobile', 'server'] } },
+    });
+    expect(option('server').getAttribute('aria-selected')).toBe('false');
+    expect(option('mobile').getAttribute('aria-selected')).toBe('true');
+    expect(option('web').getAttribute('aria-selected')).toBe('true');
   });
 });
 
@@ -1540,9 +1750,14 @@ describe('IssuesView list groups and empty state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'sort.direction' }));
     expect(onConfig).toHaveBeenLastCalledWith({ sort: 'created_at', direction: 'asc' });
     fireEvent.click(sortButton);
-    expect(await screen.findByRole('option', { name: 'sort.updated_at' })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: 'sort.position' })).toBeNull();
-    fireEvent.click(screen.getByRole('option', { name: 'sort.title' }));
+    const picker = document.getElementById(sortButton.getAttribute('aria-controls') ?? '');
+    expect(picker).toBeTruthy();
+    // jsdom has no geometry for Radix's detached-anchor check. Inspect the
+    // opened listbox's mounted choices without depending on its timing.
+    const options = within(picker!).getAllByRole('option', { hidden: true });
+    expect(options.some((option) => option.dataset.value === 'updated_at')).toBe(true);
+    expect(options.some((option) => option.dataset.value === 'position')).toBe(false);
+    fireEvent.click(options.find((option) => option.dataset.value === 'title')!);
     expect(onConfig).toHaveBeenLastCalledWith({ sort: 'title', direction: 'desc' });
     // 按状态分组：还是存着的「手动」，没有方向按钮
     rerender(<DisplayMenu config={DEFAULT_CONFIG} onConfig={onConfig} columns={[]} />);

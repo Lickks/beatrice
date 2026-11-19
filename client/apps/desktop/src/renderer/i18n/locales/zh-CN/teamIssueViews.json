@@ -163,11 +163,15 @@
     "assignee": "负责人",
     "delete": "删除",
     "deleteTitle": "删除 {{count}} 条任务？",
-    "deleteDescription": "选中的 {{count}} 条任务及其评论会被删除，无法恢复。",
+    "deleteDescription": "永久删除选中的 {{count}} 条任务及其评论、附件关联。进行中的运行会停止，未选中的子任务会成为独立任务。",
     "deleteRestricted": "选中的任务里有你不能删除的，整批都不会删除",
     "updated": "已更新 {{count}} 条任务",
     "deleted": "已删除 {{count}} 条任务",
-    "partial": "已更新 {{updated}}/{{count}} 条任务"
+    "outcomeSummary": "已更新 {{updated}} 条 · 无变化 {{unchanged}} 条 · 跳过 {{skipped}} 条",
+    "deletePartial": "已删除 {{deleted}} 条 · 跳过 {{skipped}} 条",
+    "clearLabels": "清除全部标签",
+    "selectSkipped": "仅选跳过项",
+    "writeFailed": "这条任务未能完成操作。"
   },
   "sort": {
     "properties": "属性"

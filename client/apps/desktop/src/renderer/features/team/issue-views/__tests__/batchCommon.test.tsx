@@ -44,7 +44,7 @@ import type { TeamIssue } from '../../issues/types';
 import { BatchToolbar, commonIssueFields } from '../BatchToolbar';
 
 const issue = (id: string, over: Partial<TeamIssue>): TeamIssue =>
-  ({ id, status: 'todo', priority: 'high', assignee_type: null, assignee_id: null, project_id: null, ...over }) as TeamIssue;
+  ({ id, status: 'todo', priority: 'high', assignee_type: null, assignee_id: null, project_id: null, labels: [], ...over }) as TeamIssue;
 
 afterEach(cleanup);
 
@@ -114,7 +114,7 @@ describe('BatchToolbar pre-selects the common value', () => {
 describe('BatchToolbar optimistic update', () => {
   it('shows the new value on the selected issues before the server answers, and does not lock the toolbar', async () => {
     const { teamApi } = await import('../../api');
-    let done: (v: { updated: number }) => void = () => {};
+    let done: (v: { updated: number; unchanged: number; results: { issue_id: string; outcome: 'updated' }[] }) => void = () => {};
     vi.mocked(teamApi.post).mockReturnValue(new Promise((resolve) => (done = resolve)));
     const onLocal = vi.fn();
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} onLocal={onLocal} />);
@@ -122,7 +122,7 @@ describe('BatchToolbar optimistic update', () => {
     fireEvent.click((await screen.findAllByRole('option')).find((o) => o.textContent === 'statusName.in_progress')!);
     expect(onLocal).toHaveBeenCalledWith(['a', 'b'], { status: 'in_progress', status_category: 'started', status_name: 'In Progress' });
     expect(screen.getByText('batch.priority').closest('button')!.hasAttribute('disabled')).toBe(false);
-    done({ updated: 2 });
+    done({ updated: 2, unchanged: 0, results: ['a', 'b'].map((issue_id) => ({ issue_id, outcome: 'updated' })) });
   });
 
   it('toasts and reloads the list when the batch write fails', async () => {

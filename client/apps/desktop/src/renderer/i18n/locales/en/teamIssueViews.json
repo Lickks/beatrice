@@ -168,11 +168,15 @@
     "assignee": "Assignee",
     "delete": "Delete",
     "deleteTitle": "Delete {{count}} issues?",
-    "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
+    "deleteDescription": "Permanently delete the {{count}} selected issues, their comments, and attachment links. Active runs will stop. Unselected sub-issues will become standalone issues.",
     "deleteRestricted": "Some selected issues can't be deleted by you, so none will be deleted",
     "updated": "Updated {{count}} issues",
     "deleted": "Deleted {{count}} issues",
-    "partial": "Updated {{updated}} of {{count}} issues"
+    "outcomeSummary": "Updated {{updated}} · unchanged {{unchanged}} · skipped {{skipped}}",
+    "deletePartial": "Deleted {{deleted}} · skipped {{skipped}}",
+    "clearLabels": "Clear all labels",
+    "selectSkipped": "Select only skipped issues",
+    "writeFailed": "The operation did not complete for this issue."
   },
   "sort": {
     "properties": "Properties"

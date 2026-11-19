@@ -121,7 +121,8 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   await page.getByRole('checkbox', { name: `选中 ${a.identifier}`, exact: true }).uncheck();
   await page.getByRole('checkbox', { name: `选中 ${b.identifier}`, exact: true }).uncheck();
   await page.getByRole('checkbox', { name: `选中 ${c.identifier}`, exact: true }).check();
-  await press(bar.getByRole('button', { name: '删除', exact: true }));
+  await press(bar.getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await table.locator(`[data-issue-id="${c.id}"]`).waitFor({ state: 'detached' });
 

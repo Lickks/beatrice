@@ -927,6 +927,7 @@ export function IssuesView({
         issues={issues}
         onClear={() => setSelected(new Set())}
         onDone={refresh}
+        onSelectSkipped={(ids) => setSelected(new Set(ids))}
         onLocal={(ids, p) => ids.forEach((id) => patchLocal(id, p))}
         className={hiddenFooter ? 'bottom-11' : undefined}
       />
