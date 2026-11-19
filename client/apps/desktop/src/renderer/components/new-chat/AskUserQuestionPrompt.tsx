@@ -602,29 +602,13 @@ function AskUserQuestionForm({
         {showCustomInput ? (
           <div className="flex items-start gap-2 px-[16px] py-[14px]">
             {isMultiSelect && (
-              <div
-                className={cn(
-                  'mt-[2px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px]',
-                  customInput.trim()
-                    ? 'bg-[var(--ask-checkbox-checked-bg)]'
-                    : 'border-[1.5px] border-[var(--ask-checkbox-border)]',
-                )}
-              >
-                {customInput.trim() && (
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="var(--ask-checkbox-checked-icon)"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                )}
-              </div>
+              <Checkbox
+                aria-hidden="true"
+                checked={Boolean(customInput.trim())}
+                readOnly
+                tabIndex={-1}
+                className="pointer-events-none mt-[2px]"
+              />
             )}
             <AutoGrowingAnswerTextarea
               textareaRef={inputRef}
@@ -688,7 +672,7 @@ function AskUserQuestionForm({
           >
             <div className="flex items-center gap-3">
               {isMultiSelect && (
-                <div className="h-[18px] w-[18px] shrink-0 rounded-[4px] border-[1.5px] border-[var(--ask-checkbox-border)]" />
+                <Checkbox aria-hidden="true" checked={false} readOnly tabIndex={-1} className="pointer-events-none" />
               )}
               <span className="text-14 italic text-[var(--ask-option-custom)]">
                 {t('chat.askUserQuestion.customAnswer')}

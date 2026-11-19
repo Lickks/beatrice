@@ -82,7 +82,7 @@ export default function HookTaskCard({ im, userText, threadContext }: HookTaskCa
 
       {/* Body: 用户实际提问 */}
       <div className="px-[14px] pb-[12px] flex flex-col gap-2">
-        <div className="chat-content-text text-14 leading-[1.6] text-[var(--text-primary)] whitespace-pre-wrap break-words">
+        <div data-selection-quote-body="" className="chat-content-text text-14 leading-[1.6] text-[var(--text-primary)] whitespace-pre-wrap break-words">
           {userText}
         </div>
 

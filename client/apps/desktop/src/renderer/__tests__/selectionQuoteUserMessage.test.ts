@@ -2,9 +2,16 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import HookTaskCard from '../components/chat/HookTaskCard';
 import { readQuoteText } from '../components/chat/SelectionQuoteButton';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 
 // Windows checkout(core.autocrlf)下源码是 CRLF;统一归一成 LF,含 \n 的多行片段断言才跨平台成立。
 const readTextLf = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
@@ -75,6 +82,21 @@ describe('SelectionQuoteButton — shared user and assistant selections', () => 
     const selection = window.getSelection()!;
     selection.addRange(range);
     expect(readQuoteText(selection, range)).toBe('Previous message');
+  });
+
+  it('quotes the body of a sent channel message without its source or thread controls', () => {
+    document.body.innerHTML = renderToStaticMarkup(
+      createElement('div', { 'data-selection-quote-scope': '' }, createElement(HookTaskCard, {
+        im: 'telegram',
+        userText: 'Please check the report',
+        threadContext: [{ author: 'Teammate', text: 'Earlier context' }],
+      })),
+    );
+    const range = document.createRange();
+    range.selectNodeContents(document.body.firstElementChild!);
+    const selection = window.getSelection()!;
+    selection.addRange(range);
+    expect(readQuoteText(selection, range)).toBe('Please check the report');
   });
 
   it('keeps just the selected part of each message in a cross-message quote', () => {
