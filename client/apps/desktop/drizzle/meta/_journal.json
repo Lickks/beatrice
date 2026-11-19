@@ -827,6 +827,13 @@
       "when": 1795087485533,
       "tag": "0117_track_removed_session_pr_refs",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1795092542387,
+      "tag": "0118_solo_project_icon",
+      "breakpoints": true
     }
   ]
 }
