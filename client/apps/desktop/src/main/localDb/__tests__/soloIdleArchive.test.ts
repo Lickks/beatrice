@@ -55,7 +55,7 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
   const cases = [
     'awb', 'ssh', 'draft', 'viewed', 'unread', 'queued', 'automation', 'goal', 'pinned',
     'worktree', 'attached', 'running', 'fresh', 'race', 'orca', 'hidden', 'auto', 'new-empty',
-    'other-window-draft', 'other-window-split',
+    'other-window-draft', 'other-window-split', 'opening',
   ];
   for (const id of cases) insert.run(id, id === 'ssh' ? 'ssh://host/repo' : 'awb://test', old, old);
   raw.exec(`
@@ -73,7 +73,7 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
   `);
   raw.prepare('UPDATE sessions SET user_send_at = ? WHERE id = ?').run(now, 'fresh');
   const secondary = Object.assign(new EventEmitter(), {
-    id: 10, getURL: () => 'http://localhost:5173/#/cc-agent/new',
+    id: 10, getURL: () => 'http://localhost:5173/#/cc-agent/boot?bootSession=opening',
   });
   const contents = secondary as unknown as WebContents;
   windows.mockReturnValue([{ isDestroyed: () => false, webContents: contents }]);
@@ -81,6 +81,7 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
     reportSoloArchiveProtection(contents, { ...owner, ownerGeneration: 1 }, 'draft', ['other-window-draft']);
     expect(await archiveIdleSoloTasks(7, new Set(), () => false)).toBe(0);
     reportSoloArchiveProtection(contents, owner, 'draft', ['other-window-draft']);
+    expect(await archiveIdleSoloTasks(7, new Set(), () => false)).toBe(0);
     reportSoloArchiveProtection(contents, owner, 'viewed', ['other-window-split']);
     const count = await archiveIdleSoloTasks(7, new Set(['draft', 'viewed']), (id) => {
       if (id === 'race') raw!.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, id);

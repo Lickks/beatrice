@@ -50,7 +50,8 @@ function isOpenInWindow(sessionId: string): boolean {
     if (window.isDestroyed()) return false;
     try {
       const url = new URL(window.webContents.getURL());
-      const path = url.hash.slice(1).split('?')[0];
+      const [path, query] = url.hash.slice(1).split('?');
+      if (path === '/cc-agent/boot' && new URLSearchParams(query).get('bootSession') === sessionId) return true;
       return path === `/cc-agent/${sessionId}` || path === `/cc-agent/files/${sessionId}` ||
         path === `/cc-agent/orca/${sessionId}`;
     } catch {

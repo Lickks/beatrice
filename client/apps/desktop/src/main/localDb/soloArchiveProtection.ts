@@ -33,10 +33,13 @@ export function hasSoloArchiveProtection(sessionId: string, owner: DataOwnerPush
 }
 
 export function isSoloArchiveProtectionReady(sender: WebContents, owner: DataOwnerPushStamp): boolean {
+  const url = sender.getURL();
+  const needsViewed = /#\/(?:cc-agent|settings|issues|skillhub|plugins)(?:[/#?]|$)/.test(url);
   const entry = byWindow.get(sender.id);
   if (!entry) {
     // Cold task windows must publish their account before maintenance can start.
-    return !/#\/(?:cc-agent|team|settings)(?:[/#?]|$)/.test(sender.getURL());
+    return !needsViewed && !/#\/team(?:[/#?]|$)/.test(url);
   }
-  return sameDataOwnerPushStamp(entry.owner, owner) && entry.draft !== undefined;
+  return sameDataOwnerPushStamp(entry.owner, owner) && entry.draft !== undefined &&
+    (!needsViewed || entry.viewed !== undefined);
 }

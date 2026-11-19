@@ -13,6 +13,8 @@ export function useSoloIdleArchive(viewedSessionIds: readonly string[]) {
   const { dataOwnerId } = useAuth();
   const { idleArchiveDays } = useSoloTaskPreferences(dataOwnerId);
   const owner = getDataOwnerGeneration();
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
   const viewed = useRef(viewedSessionIds);
   viewed.current = viewedSessionIds;
   const viewedKey = viewedSessionIds.join('\n');
@@ -21,8 +23,12 @@ export function useSoloIdleArchive(viewedSessionIds: readonly string[]) {
     const stamp = rendererDataOwnerStamp(owner);
     api?.reportSoloArchiveProtection?.(stamp, 'draft', getDraftSessionIds());
     api?.reportSoloArchiveProtection?.(stamp, 'viewed', [...viewed.current]);
-    return () => api?.reportSoloArchiveProtection?.(stamp, 'viewed', []);
   }, [viewedKey, owner]);
+  useLayoutEffect(() => () => {
+    window.electronAPI?.localDb?.sessions?.reportSoloArchiveProtection?.(
+      rendererDataOwnerStamp(ownerRef.current), 'viewed', [],
+    );
+  }, []);
   useEffect(() => {
     if (!dataOwnerId || !idleArchiveDays || !isAwbProductModeEnabled()) return;
     let busy = false;
