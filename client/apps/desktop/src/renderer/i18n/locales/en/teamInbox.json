@@ -10,6 +10,23 @@
     "archive_completed": "Archive completed"
   },
   "filters": {
+    "received_dates": "Received",
+    "received": {
+      "today": "Today",
+      "last_7_days": "Last 7 days",
+      "last_30_days": "Last 30 days"
+    },
+    "agents_working": "Digital employees working",
+    "excludeSelected": "Exclude selected values",
+    "typeGroups": {
+      "mention": "Mentions",
+      "comment": "Comments",
+      "assign": "Assignments",
+      "review": "Review",
+      "change": "Issue changes",
+      "run": "Runs",
+      "system": "System"
+    },
     "tooltip": "Filter inbox",
     "unread_only": "Unread only",
     "no_agents_working": "No digital employees working",
@@ -161,6 +178,8 @@
     "load_failed": "Couldn't load notifications"
   },
   "subscribe": {
+    "viaProject": "Subscribed through project",
+    "projectUnsubscribeHint": "Unsubscribing here applies to this issue. The project subscription stays active.",
     "subscribe": "Subscribe",
     "unsubscribe": "Unsubscribe",
     "unsubscribe_this": "Unsubscribe from this issue",
@@ -236,6 +255,7 @@
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
   },
   "snooze": {
+    "updatesWhileAway": "{{count}} new updates while snoozed",
     "action": "Snooze",
     "change": "Change snooze time",
     "return_now": "Return to inbox now",

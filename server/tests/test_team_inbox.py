@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from awb_cp.team import inbox as inbox_mod
 from awb_cp.team import models as tm
-from awb_cp.team.core import RunIdentity, iso, iso_after
+from awb_cp.team.core import RunIdentity, iso, iso_after, now_dt
 from team_harness import TeamHarness
 
 
@@ -237,6 +237,7 @@ def test_snooze_personal_removes_from_unread_and_wakes_on_direct_mention_or_due(
     inbox_mod._expire_snoozes(e.h.ctx)  # noqa: SLF001
     assert e.req("GET", hidden, e.bob) == []
     assert e.inbox(e.bob)[0]["type"] == "snooze_due"
+    assert e.inbox(e.bob)[0]["details"]["updates"] == 0
 
 
 def test_unsubscribe_tombstone_and_subtree() -> None:
@@ -300,6 +301,21 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
         again = issues.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=emp,
                                     fields={"title": "sub2", "parent_id": made_id}, run_id=run_id).id
     assert e.bob["id"] not in e.subs(again)
+
+
+def test_automation_descendant_does_not_subscribe_the_arming_user() -> None:
+    e = Env()
+    employee = e.employee()
+    issues, runs = e.h.ctx.services["issues"], e.h.ctx.services["runs"]
+    base = e.issue()
+    with e.h.ctx.session() as session:
+        root = runs.enqueue(session, employee_id=employee, kind="autopilot", trigger_source="autopilot",
+                            originator_user_id=e.bob["id"])["run_id"]
+        delegated = runs.enqueue(session, employee_id=employee, issue_id=base["id"], trigger_source="assign",
+                                 originator_user_id=e.bob["id"], delegated_from_run_id=root)["run_id"]
+        made = issues.create_issue(session, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=employee, allow_duplicate=True,
+                                   fields={"title": "Automated downstream issue"}, run_id=delegated).id
+    assert e.bob["id"] not in e.subs(made)
 
 
 def test_delegated_subscriber_of_a_goal_issue_only_gets_mentions() -> None:
@@ -549,3 +565,27 @@ def test_active_inbox_pages_groups_and_filters_outside_first_page() -> None:
     facets = e.req("GET", f"{base}/facets", e.bob)
     assert facets["priorities"] == {"high": 1, "low": 51}
     assert facets["unread_count"] == 52
+
+
+def test_inbox_filters_group_notifications_by_type_and_local_received_day() -> None:
+    e = Env()
+    today_issue = e.issue(title="Today's assignment", assignee_type="member", assignee_id=e.bob["id"])
+    old_issue = e.issue(title="Older assignment", assignee_type="member", assignee_id=e.bob["id"])
+    third_issue = e.issue(user=e.bob, title="Commented task")
+    e.comment(third_issue["id"], "An update")
+    today = now_dt().date().isoformat()
+    with e.h.ctx.session() as s:
+        for item in s.scalars(select(tm.TeamInboxItem).where(tm.TeamInboxItem.recipient_id == e.bob["id"])):
+            item.created_at = iso_after(-10 * 86400) if item.issue_id == old_issue["id"] else f"{today}T00:10:00Z"
+
+    base = f"/spaces/{e.space}/inbox"
+    assignment = {"types": "group:assign", "today": today, "time_zone": "UTC"}
+    this_week = e.req("GET", base, e.bob, params={**assignment, "received_dates": "last_7_days"})
+    assert [row["issue_id"] for row in this_week["items"]] == [today_issue["id"]]
+    today_in_los_angeles = e.req("GET", base, e.bob, params={**assignment, "received_dates": "today",
+                                                         "time_zone": "America/Los_Angeles"})
+    assert today_in_los_angeles["items"] == []
+    other_types = e.req("GET", base, e.bob, params={**assignment, "negated": "types"})
+    assert [row["issue_id"] for row in other_types["items"]] == [third_issue["id"]]
+    facets = e.req("GET", f"{base}/facets", e.bob, params=assignment)
+    assert facets["received_dates"] == {"today": 1, "last_7_days": 1, "last_30_days": 2}

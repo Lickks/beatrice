@@ -41,6 +41,7 @@ import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { LoadFailed } from '../components/LoadStates';
+import { IssueInboxSnoozeButton } from '../inbox/IssueInboxSnoozeButton';
 import { IssueInboxRestoreButton } from '../inbox/IssueInboxRestoreButton';
 import { useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
@@ -595,6 +596,7 @@ export function IssueDetailBody({
           />
           {/* 收件箱里打开时（给了 onDone）归档 / 恢复由收件箱管 */}
           {!onDone && <IssueInboxRestoreButton spaceId={spaceId} issueId={issue.id} />}
+          {readsInbox && !peek && <IssueInboxSnoozeButton spaceId={spaceId} issueId={issue.id} />}
           {onDone &&
             (category === 'done' || category === 'closed' ? (
               <TeamTip text={t('detail.archiveNotification')} keys={archiveKey}>

@@ -20,6 +20,8 @@ export interface ArchivedFacets {
   actor_names: Record<string, string>;
   unread_count: number;
   idle_count?: number;
+  running_count?: number;
+  received_dates?: Record<string, number>;
 }
 
 export interface ArchivedPage {

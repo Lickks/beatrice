@@ -10,6 +10,23 @@
     "archive_completed": "完了したタスクの通知をアーカイブ"
   },
   "filters": {
+    "received_dates": "受信日時",
+    "received": {
+      "today": "今日",
+      "last_7_days": "過去7日間",
+      "last_30_days": "過去30日間"
+    },
+    "agents_working": "デジタル従業員が稼働中",
+    "excludeSelected": "選択した値を除外",
+    "typeGroups": {
+      "mention": "メンション",
+      "comment": "コメント",
+      "assign": "割り当て",
+      "review": "レビュー",
+      "change": "タスクの変更",
+      "run": "実行",
+      "system": "システム"
+    },
     "tooltip": "受信トレイを絞り込む",
     "unread_only": "未読のみ",
     "no_agents_working": "作業中のデジタル社員なし",
@@ -161,6 +178,8 @@
     "load_failed": "通知を読み込めませんでした"
   },
   "subscribe": {
+    "viaProject": "プロジェクト経由で購読中",
+    "projectUnsubscribeHint": "解除は現在のタスクにのみ適用されます。",
     "subscribe": "購読",
     "unsubscribe": "購読解除",
     "unsubscribe_this": "このタスクの購読を解除",
@@ -236,6 +255,7 @@
     "window_soon": "Beatrice の 5 時間クォータを使い切りました、まもなくリセット"
   },
   "snooze": {
+    "updatesWhileAway": "スヌーズ中の更新 {{count}} 件",
     "action": "スヌーズ",
     "change": "スヌーズ日時を変更",
     "return_now": "今すぐ受信箱に戻す",

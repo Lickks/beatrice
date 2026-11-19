@@ -497,10 +497,6 @@ CREATE TABLE IF NOT EXISTS team_chat_submissions (
 	PRIMARY KEY (chat_id, request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 14, UTC_TIMESTAMP())
-ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
-
 CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	issue_id VARCHAR(64) NOT NULL,
 	recipient_id VARCHAR(64) NOT NULL,
@@ -510,6 +506,14 @@ CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	KEY idx_team_inbox_snoozes_until (until)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 保留通知延后开始时间，供到期回收时统计新增动态。
+SET @stmt := IF(
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_inbox_snoozes' AND COLUMN_NAME = 'snoozed_at'),
+    'DO 0', 'ALTER TABLE team_inbox_snoozes ADD COLUMN snoozed_at VARCHAR(40) NULL'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 CREATE TABLE IF NOT EXISTS team_project_subscribers (
 	project_id VARCHAR(64) NOT NULL,
 	user_id VARCHAR(64) NOT NULL,
@@ -518,3 +522,7 @@ CREATE TABLE IF NOT EXISTS team_project_subscribers (
 	PRIMARY KEY (project_id, user_id),
 	KEY idx_team_project_subscribers_member (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('control-plane', 14, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

@@ -798,6 +798,7 @@ CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	recipient_id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,
 	until VARCHAR(40) NOT NULL,
+	snoozed_at VARCHAR(40),
 	PRIMARY KEY (issue_id, recipient_id),
 	KEY idx_team_inbox_snoozes_until (until)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
