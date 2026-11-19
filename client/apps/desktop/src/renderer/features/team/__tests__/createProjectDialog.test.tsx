@@ -15,6 +15,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
+import { teamQueryClient } from '../query/client';
 
 type Ed = HTMLElement & { editor: { commands: { focus: (at: string) => void; insertContent: (t: string) => void }; getText: () => string } };
 
@@ -25,6 +26,8 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
 }
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
+  teamQueryClient.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   api.get.mockResolvedValue({ issues: [] });
   api.post.mockResolvedValue({ id: 'p9' });
@@ -75,6 +78,25 @@ describe('CreateProjectDialog description', () => {
 });
 
 describe('CreateProjectDialog submit', () => {
+  it('adds a person to a private project through the app picker', async () => {
+    api.get.mockImplementation(async (path: string) => path.endsWith('/members') ? [
+      { user_id: 'person', username: 'alice', display_name: 'Alice', kind: 'user' },
+      { user_id: 'employee', username: 'bot', display_name: 'Bot', kind: 'ai' },
+    ] : { issues: [] });
+    open();
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    fireEvent.click(screen.getByRole('button', { name: 'access.label' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'access.private' }));
+    const members = screen.getByRole('combobox', { name: 'access.addMember' });
+    fireEvent.keyDown(members, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Alice' }));
+    await screen.findByText('Alice');
+    fireEvent.click(screen.getByLabelText('field.title'));
+    fireEvent.click(create());
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects',
+      expect.objectContaining({ visibility: 'private', member_ids: ['person'] })));
+  });
+
   it('名称为空：创建按钮 aria-disabled，点一下把焦点送回名称框、不建项目；填了名称就恢复', () => {
     open();
     const title = screen.getByLabelText('field.title') as HTMLInputElement;

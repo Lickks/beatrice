@@ -18,7 +18,7 @@ import {
 } from '@tiptap/react';
 import hljs from 'highlight.js/lib/common';
 import { Check, Code2, Copy, Eye, Maximize2 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MarkdownMermaidBlock } from '@/components/chat/MarkdownMermaidBlock';
@@ -27,10 +27,12 @@ import {
   CHAT_CODE_SURFACE_CLASS,
   CHAT_ICON_BUTTON_CLASS,
 } from '@/components/chat/chatChrome';
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
 import { HtmlFrame, PreviewDialog, ReloadButton } from '../issues/preview';
+import { movePicker, scrollPickerRowIntoView } from '../components/pickerKeys';
 import { TeamTip } from '../components/TeamTip';
 
 // ---------------------------------------------------------------- 语法高亮
@@ -141,10 +143,109 @@ const HEADER_BUTTON = cn(
   'h-7 w-7 border border-[var(--msg-code-block-border)] bg-[var(--msg-code-block-bg)] text-[var(--msg-tool-text)]',
 );
 
+function CodeLanguagePicker({ language, label, editable, onCommit, onReturnToEditor }: {
+  language: string;
+  label: string;
+  editable: boolean;
+  onCommit: (language: string | null) => void;
+  onReturnToEditor: () => void;
+}) {
+  const listId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(-1);
+  const options = LANGUAGE_HINTS.filter((hint) => hint.includes(query.trim().toLowerCase()));
+  const expanded = editable && open && options.length > 0;
+
+  useEffect(() => scrollPickerRowIntoView(list.current), [active]);
+
+  const select = (value: string) => {
+    if (!input.current) return;
+    input.current.value = value;
+    input.current.blur();
+    onReturnToEditor();
+  };
+
+  return (
+    <Popover open={expanded} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>
+        <input
+          ref={input}
+          role="combobox"
+          aria-label={label}
+          aria-autocomplete="list"
+          aria-expanded={expanded}
+          aria-controls={expanded ? listId : undefined}
+          aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
+          defaultValue={language}
+          readOnly={!editable}
+          spellCheck={false}
+          placeholder={label}
+          className="h-7 w-24 rounded-md bg-transparent px-1.5 text-right text-xs text-[var(--text-tertiary)] outline-none placeholder:text-[var(--text-placeholder)] focus:bg-[var(--surface-hover)] focus:text-[var(--text-primary)]"
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setQuery(event.currentTarget.value);
+            setActive(-1);
+            setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (!editable || event.nativeEvent.isComposing) return;
+            const next = movePicker(event, active, options.length);
+            if (next !== null) {
+              setActive(next);
+              setOpen(true);
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              select((expanded && options[active]) || event.currentTarget.value);
+            } else if (event.key === 'Escape') {
+              event.currentTarget.value = language;
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={(event) => {
+            setOpen(false);
+            setQuery('');
+            setActive(-1);
+            const next = splitFenceInfo(event.currentTarget.value).language;
+            if (editable && (next ?? '') !== language) onCommit(next);
+          }}
+        />
+      </PopoverAnchor>
+      <PopoverContent
+        align="end"
+        role="presentation"
+        className="z-[10010] w-40 p-1"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onInteractOutside={(event) => {
+          if (event.target === input.current) event.preventDefault();
+        }}
+      >
+        <div ref={list} id={listId} role="listbox" aria-label={label} data-picker-keys=""
+          className="max-h-[min(12rem,var(--radix-popover-content-available-height))] overflow-auto">
+          {options.map((option, index) => (
+            <button key={option} type="button" role="option" tabIndex={-1}
+              id={`${listId}-${index}`} aria-selected={index === active}
+              className="flex w-full rounded-md px-2 py-1.5 text-left text-13 hover:bg-[var(--surface-hover)] aria-selected:bg-[var(--surface-hover)]"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => select(option)}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   const { t } = useTranslation('teamIssues');
   const { t: tc } = useTranslation();
-  const listId = useId();
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [reloads, setReloads] = useState(0);
@@ -189,37 +290,14 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
             'group-hover:opacity-100 focus-within:opacity-100',
           )}
         >
-          <input
-            // 换了语言（撤销、重载）就重建，输入框里的字永远跟着节点
+          <CodeLanguagePicker
             key={language}
-            list={listId}
-            defaultValue={language}
-            readOnly={!editor.isEditable}
-            spellCheck={false}
-            aria-label={t('codeBlock.language')}
-            placeholder={t('codeBlock.language')}
-            className="h-7 w-24 rounded-md bg-transparent px-1.5 text-right text-xs text-[var(--text-tertiary)] outline-none placeholder:text-[var(--text-placeholder)] focus:bg-[var(--surface-hover)] focus:text-[var(--text-primary)]"
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                e.currentTarget.blur();
-                editor.commands.focus();
-              } else if (e.key === 'Escape') {
-                e.currentTarget.value = language;
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={(e) => {
-              const next = splitFenceInfo(e.currentTarget.value).language ?? '';
-              if (next !== language) updateAttributes({ language: next || null });
-            }}
+            language={language}
+            label={t('codeBlock.language')}
+            editable={editor.isEditable}
+            onCommit={(next) => updateAttributes({ language: next })}
+            onReturnToEditor={() => editor.commands.focus()}
           />
-          <datalist id={listId}>
-            {LANGUAGE_HINTS.map((l) => (
-              <option key={l} value={l} />
-            ))}
-          </datalist>
           {kind && (
             <TeamTip text={toggleLabel}>
               <button

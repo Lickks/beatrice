@@ -14,6 +14,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -158,11 +159,14 @@ function FilterRows({ rows, disabled, onChange }: { rows: FilterRow[]; disabled:
                 <Input size="sm" className="min-w-32 flex-1" value={c.path} disabled={disabled} maxLength={256}
                   aria-label={t('webhook.conditionPath')} placeholder="object_attributes.target_branch"
                   onChange={(path) => changeCondition(j, { path })} />
-                <select className="rounded border border-[var(--border-default)] bg-[var(--surface-elevated)] px-1 py-1 text-12"
-                  disabled={disabled} aria-label={t('webhook.conditionOperator')} value={c.op}
-                  onChange={(e) => changeCondition(j, { op: e.target.value as PayloadOperator })}>
-                  {payloadOperators.map((op) => <option key={op} value={op}>{t(`webhook.conditionOperators.${op}`)}</option>)}
-                </select>
+                <SelectField
+                  size="sm"
+                  disabled={disabled}
+                  ariaLabel={t('webhook.conditionOperator')}
+                  value={c.op}
+                  options={payloadOperators.map((op) => ({ value: op, label: t(`webhook.conditionOperators.${op}`) }))}
+                  onValueChange={(op) => changeCondition(j, { op })}
+                />
                 {c.op !== 'exists' && (
                   <Input size="sm" className="min-w-20 flex-1" value={c.input} disabled={disabled}
                     aria-label={t('webhook.conditionValue')} placeholder={c.op === 'in' ? '["main", "dev"]' : 'main'}

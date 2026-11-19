@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
@@ -59,13 +60,19 @@ function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immu
       {value === 'private' && (
         <>
           {canManage && (
-            <select aria-label={t('access.addMember')} value="" className="w-full min-w-0 rounded border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1"
-              disabled={busy} onChange={(event) => changeMembers([...listed, event.target.value])}>
-              <option value="" disabled>{t('access.addMember')}</option>
-              {members.filter((member) => member.kind !== 'ai' && !listed.includes(member.user_id)).map((member) => (
-                <option key={member.user_id} value={member.user_id}>{member.display_name || member.username}</option>
-              ))}
-            </select>
+            <SelectField
+              ariaLabel={t('access.addMember')}
+              placeholder={t('access.addMember')}
+              value=""
+              size="sm"
+              className="w-full min-w-0"
+              disabled={busy}
+              options={members.filter((member) => member.kind !== 'ai' && !listed.includes(member.user_id)).map((member) => ({
+                value: member.user_id,
+                label: member.display_name || member.username,
+              }))}
+              onValueChange={(id) => changeMembers([...listed, id])}
+            />
           )}
           <ul className="max-h-52 space-y-1 overflow-auto">
             {listed.map((id) => {

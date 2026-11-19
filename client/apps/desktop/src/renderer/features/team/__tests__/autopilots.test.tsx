@@ -735,10 +735,12 @@ describe('AutopilotDetailPage webhook trigger', () => {
     expect(within(dialog).getByRole('alert').textContent).toBe('webhook.invalidFilter');
     expect(api.patch).not.toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/webb', expect.anything());
     fireEvent.change(within(dialog).getByLabelText('webhook.conditionPath'), { target: { value: 'ref' } });
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'webhook.conditionOperator' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'webhook.conditionOperators.contains' }));
     fireEvent.change(within(dialog).getByLabelText('webhook.conditionValue'), { target: { value: 'main' } });
     fireEvent.click(save);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/webb', {
-      event_filters: [{ event: 'push', conditions: [{ path: 'ref', op: 'equals', value: 'main' }] }],
+      event_filters: [{ event: 'push', conditions: [{ path: 'ref', op: 'contains', value: 'main' }] }],
     }));
     expect(api.patch).not.toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/weba', expect.anything());
   });
