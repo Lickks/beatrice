@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createLogger } from '@/lib/logger';
-import type { ProjectAlias } from '../../../../shared/projectAliases';
+import type { ProjectAlias, ProjectIcon } from '../../../../shared/projectAliases';
 import { listProjectAliases, onProjectAliasesChanged, setProjectAlias } from '@/lib/projectAliasService';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, type DataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 const log = createLogger('useProjectAliases');
+const emptyRows: ProjectAlias[] = [];
 
 function toAliasMap(rows: readonly ProjectAlias[]): Map<string, string> {
   const map = new Map<string, string>();
@@ -17,13 +19,23 @@ function toAliasMap(rows: readonly ProjectAlias[]): Map<string, string> {
 
 export function useProjectAliases(): {
   aliases: ReadonlyMap<string, string>;
-  updateAlias: (projectKey: string, alias: string) => Promise<void>;
+  icons: ReadonlyMap<string, ProjectIcon>;
+  ready: boolean;
+  updateAlias: (projectKey: string, alias: string, icon?: ProjectIcon | null) => Promise<void>;
 } {
-  const [rows, setRows] = useState<ProjectAlias[]>([]);
+  const owner = getDataOwnerGeneration();
+  const [snapshot, setSnapshot] = useState<{ owner: DataOwnerGeneration; rows: ProjectAlias[] }>();
+  const request = useRef(0);
+  const rows = snapshot?.owner === owner ? snapshot.rows : emptyRows;
 
   const refresh = useCallback(async () => {
+    const scope = getDataOwnerGeneration();
+    const sequence = ++request.current;
     try {
-      setRows(await listProjectAliases());
+      const rows = await listProjectAliases();
+      if (sequence === request.current && isDataOwnerGenerationCurrent(scope)) {
+        setSnapshot({ owner: scope, rows });
+      }
     } catch (err) {
       log.warn('failed to load project aliases', err);
     }
@@ -34,29 +46,30 @@ export function useProjectAliases(): {
     return onProjectAliasesChanged(() => {
       void refresh();
     });
-  }, [refresh]);
+  }, [owner, refresh]);
 
   const aliases = useMemo(() => toAliasMap(rows), [rows]);
-
-  const updateAlias = useCallback(async (projectKey: string, alias: string) => {
-    const nextAlias = alias.trim();
-    const previousRows = rows;
-    setRows((prev) => {
-      const remaining = prev.filter((row) => row.projectKey !== projectKey);
-      if (!nextAlias) return remaining;
-      return [
-        { projectKey, alias: nextAlias, updatedAt: new Date().toISOString() },
-        ...remaining,
-      ];
-    });
-
-    try {
-      await setProjectAlias(projectKey, nextAlias);
-    } catch (err) {
-      setRows(previousRows);
-      throw err;
-    }
+  const icons = useMemo(() => {
+    const next = new Map<string, ProjectIcon>();
+    for (const row of rows) if (row.icon) next.set(row.projectKey, row.icon);
+    return next;
   }, [rows]);
 
-  return { aliases, updateAlias };
+  const updateAlias = useCallback(async (projectKey: string, alias: string, icon?: ProjectIcon | null) => {
+    const scope = getDataOwnerGeneration();
+    const saved = await setProjectAlias(projectKey, alias.trim(), icon);
+    if (isDataOwnerGenerationCurrent(scope)) {
+      request.current += 1;
+      setSnapshot((previous) => ({
+        owner: scope,
+        rows: [
+          ...(saved ? [saved] : []),
+          ...(previous?.owner === scope ? previous.rows.filter((row) => row.projectKey !== projectKey) : []),
+        ],
+      }));
+      void refresh();
+    }
+  }, [refresh]);
+
+  return { aliases, icons, ready: snapshot?.owner === owner, updateAlias };
 }

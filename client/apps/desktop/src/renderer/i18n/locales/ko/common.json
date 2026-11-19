@@ -8034,6 +8034,20 @@
           "system": "상태"
         }
       },
+      "projectAppearance": {
+        "title": "프로젝트 정보",
+        "name": "프로젝트 이름",
+        "icon": "프로젝트 아이콘",
+        "defaultIcon": "기본 아이콘",
+        "icons": {
+          "code": "코드",
+          "book": "책",
+          "rocket": "로켓",
+          "chart": "차트",
+          "database": "데이터베이스",
+          "briefcase": "서류 가방"
+        }
+      },
       "projectAction": {
         "rename": "프로젝트 이름 변경",
         "pin": "프로젝트 고정",

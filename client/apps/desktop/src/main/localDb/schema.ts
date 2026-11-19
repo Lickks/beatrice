@@ -1085,6 +1085,7 @@ export const projectAliases = sqliteTable(
   {
     projectKey: text('project_key').primaryKey(),
     alias: text('alias').notNull(),
+    icon: text('icon'),
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => ({

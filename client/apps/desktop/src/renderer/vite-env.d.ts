@@ -4604,6 +4604,7 @@ interface ElectronAPI {
       set: (input: {
         projectKey: string;
         alias: string;
+        icon?: import('../shared/projectAliases').ProjectIcon | null;
       }) => Promise<import('../shared/projectAliases').ProjectAlias | null>;
       delete: (projectKey: string) => Promise<void>;
       onChanged: (cb: () => void) => () => void;

@@ -143,6 +143,7 @@ import {
 } from '@/hooks/useKnownAwbProjects';
 import { useProjectGroups } from './hooks/useProjectGroups';
 import { useProjectAliases } from './hooks/useProjectAliases';
+import { ProjectAppearanceContext } from './ProjectAppearance';
 import { useCollapsedProjects } from './hooks/useCollapsedProjects';
 import { useOrcaLeadWorkerMap } from './hooks/useOrcaLeadWorkerMap';
 import { mergeOrcaLeadNotifications, useOrcaLeadWorkerAttention, useSessionAttentionKindsWithOrcaLeads } from './lib/orcaLeadWorkerAttention';
@@ -653,6 +654,7 @@ export function CCAgentSidebarUpper() {
     // skipDelayDuration 放宽到 1500ms(默认 200):tip 弹出过之后在列表行间移动
     // 保持"热态"即时切换——PR tips 行间穿插着无 tip 的普通行,默认窗口太短,
     // 路过几行热态就丢了,体感退回"每行都要重新等 500ms"(session-git-pr-context)。
+    <ProjectAppearanceContext.Provider value={projectAliases}>
     <Tooltip.Provider skipDelayDuration={1500}>
       <SessionAttentionUrgencyProvider urgentSessionIds={unreadFailedScheduleSessionIds}>
         <div className="relative flex flex-1 flex-col overflow-hidden">
@@ -738,6 +740,7 @@ export function CCAgentSidebarUpper() {
         </div>
       </SessionAttentionUrgencyProvider>
     </Tooltip.Provider>
+    </ProjectAppearanceContext.Provider>
   );
 }
 /* ============================== Types ============================== */

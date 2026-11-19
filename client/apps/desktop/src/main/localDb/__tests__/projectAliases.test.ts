@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -52,6 +53,19 @@ describe('projectAliases localDb helpers', () => {
     expect(await listProjectAliases()).toEqual([]);
   });
 
+  it('keeps the icon when renaming, supports icon-only projects, and validates the choice', async () => {
+    setCurrentDbClient(createTestDbClient(), 'test-user');
+    const { upsertProjectAlias, listProjectAliases } = await import('../ipc/projectAliases.js');
+    const key = 'remote:awb:awb://demo';
+    await upsertProjectAlias(key, 'Initial', 'rocket');
+    await expect(upsertProjectAlias(key, 'Renamed')).resolves.toMatchObject({ alias: 'Renamed', icon: 'rocket' });
+    await expect(upsertProjectAlias(key, '')).resolves.toMatchObject({ alias: '', icon: 'rocket' });
+    await expect(upsertProjectAlias(key, 'Broken', '<img>')).rejects.toThrow('invalid project icon');
+    expect(await listProjectAliases()).toMatchObject([{ alias: '', icon: 'rocket' }]);
+    await upsertProjectAlias(key, '', null);
+    expect(await listProjectAliases()).toEqual([]);
+  });
+
   function createTestDbClient(): DbClient {
     const dbHandle = new Database(':memory:');
     rawDb = dbHandle;
@@ -63,6 +77,7 @@ describe('projectAliases localDb helpers', () => {
       );
       CREATE INDEX idx_project_aliases_updated_at ON project_aliases (updated_at);
     `);
+    dbHandle.exec(readFileSync(new URL('../../../../drizzle/0118_solo_project_icon.sql', import.meta.url), 'utf8'));
     const db = drizzle(dbHandle, { schema });
     const client: DbClient = {
       query: async <T = unknown>(sql: string, params: unknown[] = []) =>

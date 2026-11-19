@@ -57,6 +57,7 @@ import {
 } from './lib/sessionRemovalNavigation';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { GitContextBadge } from './GitContextBadge';
+import { SessionProjectAppearance } from './ProjectAppearance';
 import { SessionRenameInput } from './SessionRenameInput';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import {
@@ -735,6 +736,7 @@ export function SessionContentHeader({
       )}
 
       {/* session-git-pr-context:当前分支 + 关联 PR 徽标(项目任务与对话一致;非 git 目录且无 PR 时自动隐藏) */}
+      {!remoteWritesBlocked && <SessionProjectAppearance session={session} />}
       <GitContextBadge
         session={session}
         onArchive={!isArchived && !remoteWritesBlocked && !session.deviceLinkDeviceId && session.source !== 'review'

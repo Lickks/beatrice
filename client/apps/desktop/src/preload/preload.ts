@@ -5258,7 +5258,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     projectAliases: {
       list: (): Promise<unknown> => ipcRenderer.invoke('local-db:project-aliases:list'),
-      set: (input: { projectKey: string; alias: string }): Promise<unknown> =>
+      set: (input: { projectKey: string; alias: string; icon?: import('../shared/projectAliases').ProjectIcon | null }): Promise<unknown> =>
         ipcRenderer.invoke('local-db:project-aliases:set', input),
       delete: (projectKey: string): Promise<void> =>
         ipcRenderer.invoke('local-db:project-aliases:delete', projectKey),

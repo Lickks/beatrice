@@ -264,6 +264,52 @@ test(acc.case('D-2281', 'PR／MR 顶栏关联保存与移除'), async () => {
   await waitSessionIdle(page, id, 20_000);
 });
 
+test(acc.case('D-2282', '项目资料保存后刷新侧栏，聊天链接打开电脑操作设置'), async () => {
+  const id = await startSession('Claude', fake({
+    text: '[打开电脑操作设置](beatrice://settings-link/computer-use)',
+  }));
+  const launcher = page.getByRole('button', { name: '项目资料', exact: true });
+  const dialog = page.getByRole('alertdialog');
+  const name = dialog.getByRole('textbox', { name: '项目名称', exact: true });
+  const icon = dialog.getByRole('combobox', { name: '项目图标', exact: true });
+  const open = async () => {
+    if (!(await dialog.isVisible())) await launcher.click();
+    await name.and(page.locator(':enabled')).waitFor();
+    await icon.waitFor();
+  };
+  const set = async (nextName, nextIcon) => {
+    await name.fill(nextName);
+    if ((await icon.textContent()).trim() !== nextIcon) {
+      await icon.click();
+      await press(page.getByRole('option', { name: nextIcon, exact: true }));
+    }
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+
+  await open();
+  const previousName = await name.inputValue();
+  const previousIcon = (await icon.textContent()).trim();
+  const nextName = accName('profile');
+  const nextIcon = previousIcon === '代码' ? '书本' : '代码';
+  try {
+    await set(nextName, nextIcon);
+    await page.getByText(nextName, { exact: true }).first().waitFor();
+    await open();
+    assert.equal(await name.inputValue(), nextName);
+    assert.equal((await icon.textContent()).trim(), nextIcon);
+  } finally {
+    await open();
+    await set(previousName, previousIcon);
+  }
+
+  await stream().getByRole('button', { name: '打开电脑操作设置', exact: true }).click();
+  await page.locator('#settings-panel-computer-use #automation-computer').waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('section'),
+    'settings.computerUse.directControl.title');
+  await waitSessionIdle(page, id, 20_000);
+});
+
 // ── D-120 设置「外观」栏目 ───────────────────────────────────────────────────
 
 test(acc.case('D-120', '设置里有独立「外观」栏：主题、壁纸、字体（含终端字体）；壁纸 Beatrice 三张场景在最前，没有 Cindy 立绘'), async () => {

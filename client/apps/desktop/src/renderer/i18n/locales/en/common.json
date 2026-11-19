@@ -8059,6 +8059,20 @@
           "system": "State"
         }
       },
+      "projectAppearance": {
+        "title": "Project details",
+        "name": "Project name",
+        "icon": "Project icon",
+        "defaultIcon": "Default icon",
+        "icons": {
+          "code": "Code",
+          "book": "Book",
+          "rocket": "Rocket",
+          "chart": "Chart",
+          "database": "Database",
+          "briefcase": "Briefcase"
+        }
+      },
       "projectAction": {
         "rename": "Rename project",
         "pin": "Pin project",

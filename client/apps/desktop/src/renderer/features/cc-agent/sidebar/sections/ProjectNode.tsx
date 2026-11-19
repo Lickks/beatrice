@@ -16,7 +16,8 @@
  *   - aria-expanded 反映 !isCollapsed
  */
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ProjectAppearanceContext, ProjectAppearanceDialog, SoloProjectIcon } from '../../ProjectAppearance';
 import {
   ChevronDown,
   ChevronRight,
@@ -187,6 +188,9 @@ export const ProjectNode = memo(function ProjectNode({
   const canDeleteAwbProject = isAwbWorkspaceDeletable(awbWorkspaceName);
   const sshConnection = resolveSshProjectConnectionTooltip(project);
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
+  const appearance = useContext(ProjectAppearanceContext);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const icon = appearance?.icons?.get(project.projectKey);
   const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
   // 项目图标两态(2026-07 用户定稿,参考 MivoCanvas):收起 Folder / 展开 FolderOpen,
   // 常驻在标题左侧;展开/收起指示箭头移到标题右侧、hover 才渐显(见下方 Chevron)。
@@ -339,7 +343,9 @@ export const ProjectNode = memo(function ProjectNode({
             {/* 行首这一个图标就说明项目类型:SSH 主机是云,配对设备是设备(断连时
                 自带 MonitorOff),AWB 与本机都是文件夹。名字右侧不再挂第二个图标,
                 机器身份只走 hover(SSH 连接卡)。 */}
-            {isDeviceLink ? (
+            {icon && !isDeviceLink ? (
+              <SoloProjectIcon icon={icon} className="shrink-0 text-[var(--sidebar-list-muted)]" />
+            ) : isDeviceLink ? (
               <RemoteProjectIcon
                 kind="device-link"
                 size={15}
@@ -509,6 +515,11 @@ export const ProjectNode = memo(function ProjectNode({
           >
             {t('ccAgent.sidebar.projectAction.rename')}
           </DropdownMenuItem>
+          {appearance && isServerBackedProject && !projectWritesBlocked && (
+            <DropdownMenuItem onClick={() => { setMenuPos(null); setAppearanceOpen(true); }} className={MENU_ITEM_CLASS}>
+              {t('ccAgent.sidebar.projectAppearance.title')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onClick={() => {
               setMenuPos(null);
@@ -619,6 +630,10 @@ export const ProjectNode = memo(function ProjectNode({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {appearanceOpen && appearance && (
+        <ProjectAppearanceDialog appearance={appearance} projectKey={project.projectKey}
+          suggestedName={project.displayName} workingDir={project.workingDir} onClose={() => setAppearanceOpen(false)} />
+      )}
 
       {/* Project Sessions（容器只负责 gap + 顶部 padding；左缩进由 SessionItem 自身承担）
           展开/收起走 SectionCollapse 高度动画；「显示全部」在收起动画结束后复位。

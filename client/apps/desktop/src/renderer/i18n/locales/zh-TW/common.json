@@ -4931,6 +4931,20 @@
         "title": "任務分支",
         "summaryFocus": "可選：摘要重點，例如保留錯誤處理結論"
       },
+      "projectAppearance": {
+        "title": "專案資料",
+        "name": "專案名稱",
+        "icon": "專案圖示",
+        "defaultIcon": "預設圖示",
+        "icons": {
+          "code": "程式碼",
+          "book": "書本",
+          "rocket": "火箭",
+          "chart": "圖表",
+          "database": "資料庫",
+          "briefcase": "公事包"
+        }
+      },
       "projectAction": {
         "removeFromSidebarFailed": "無法從側欄移除專案，請重試",
         "openInExplorer": "在檔案管理器中開啟",

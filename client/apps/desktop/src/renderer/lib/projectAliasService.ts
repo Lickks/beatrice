@@ -1,4 +1,4 @@
-import type { ProjectAlias } from '../../shared/projectAliases';
+import type { ProjectAlias, ProjectIcon } from '../../shared/projectAliases';
 import { ApiError } from '@/lib/httpClient';
 import { extractIpcError } from '@/utils/ipcError';
 
@@ -19,8 +19,8 @@ export async function listProjectAliases(): Promise<ProjectAlias[]> {
   return wrap(window.electronAPI.localDb.projectAliases.list());
 }
 
-export async function setProjectAlias(projectKey: string, alias: string): Promise<ProjectAlias | null> {
-  return wrap(window.electronAPI.localDb.projectAliases.set({ projectKey, alias }));
+export async function setProjectAlias(projectKey: string, alias: string, icon?: ProjectIcon | null): Promise<ProjectAlias | null> {
+  return wrap(window.electronAPI.localDb.projectAliases.set({ projectKey, alias, icon }));
 }
 
 export async function deleteProjectAlias(projectKey: string): Promise<void> {

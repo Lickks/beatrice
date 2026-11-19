@@ -8043,6 +8043,20 @@
           "system": "状态"
         }
       },
+      "projectAppearance": {
+        "title": "项目资料",
+        "name": "项目名称",
+        "icon": "项目图标",
+        "defaultIcon": "默认图标",
+        "icons": {
+          "code": "代码",
+          "book": "书本",
+          "rocket": "火箭",
+          "chart": "图表",
+          "database": "数据库",
+          "briefcase": "公文包"
+        }
+      },
       "projectAction": {
         "rename": "重命名项目",
         "pin": "置顶项目",

@@ -8034,6 +8034,20 @@
           "system": "状態"
         }
       },
+      "projectAppearance": {
+        "title": "プロジェクト情報",
+        "name": "プロジェクト名",
+        "icon": "プロジェクトのアイコン",
+        "defaultIcon": "既定のアイコン",
+        "icons": {
+          "code": "コード",
+          "book": "本",
+          "rocket": "ロケット",
+          "chart": "グラフ",
+          "database": "データベース",
+          "briefcase": "ブリーフケース"
+        }
+      },
       "projectAction": {
         "rename": "プロジェクト名を変更",
         "pin": "プロジェクトをピン留め",
