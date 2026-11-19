@@ -155,6 +155,13 @@ describe('timeline find', () => {
     expect(document.querySelector('[data-run-output="r2"]')).toBeNull();
     expect(timelineMatches([], [linked], [run, r2], [], [], 'found').map(({ id }) => id)).toEqual(['r1']);
   });
+
+  it('counts escaped punctuation and entities without spanning formatting boundaries', () => {
+    const input = { ...match('root'), content: 'a\\*b and tea &amp; milk. Plain **bold**.' };
+    expect(timelineMatches([input], [], [], [], [], 'a*b')[0]?.count).toBe(1);
+    expect(timelineMatches([input], [], [], [], [], 'tea & milk')[0]?.count).toBe(1);
+    expect(timelineMatches([input], [], [], [], [], 'plain bold')).toHaveLength(0);
+  });
 });
 
 describe('timelineNav', () => {
