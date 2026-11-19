@@ -207,12 +207,15 @@ def ledger_rows(session: Session, goal_id: str, kind: str, *, limit: int | None 
 
 
 def iteration_projects(session: Session, row: tm.TeamGoalIteration) -> set[str]:
-    return {
+    projects = {
         project_id
         for run_id in (row.run_id, row.evaluation_run_id)
         if run_id and (run := session.get(tm.TeamRun, run_id))
         for project_id in access.run_projects(session, run)
     }
+    projects.update(issue.project_id for issue_id in (row.next_json or {}).get("issues", [])
+                    if (issue := session.get(tm.TeamIssue, issue_id)) and issue.project_id)
+    return projects
 
 
 def _iteration_visible(session: Session, row: tm.TeamGoalIteration | None, principals: access.Principals) -> bool:

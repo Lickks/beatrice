@@ -161,12 +161,16 @@ def iteration_runs(session: Session, it: tm.TeamGoalIteration) -> set[str]:
     return out
 
 
-def _outstanding(session: Session, goal: tm.TeamGoal, exclude: str | None) -> int:
+def _outstanding(session: Session, goal: tm.TeamGoal, exclude: str | None,
+                 principals: access.Principals = None) -> int:
     from awb_cp.team.runs import ACTIVE, PENDING
 
-    return int(session.scalar(select(func.count()).select_from(tm.TeamRun).where(
-        tm.TeamRun.goal_id == goal.id, tm.TeamRun.status.in_((*PENDING, *ACTIVE)),
-        tm.TeamRun.id != (exclude or ""))) or 0)
+    R = tm.TeamRun
+    scope = (R.goal_id == goal.id, R.status.in_((*PENDING, *ACTIVE)), R.id != (exclude or ""))
+    hidden = access.hidden_projects(session, goal.space_id, principals) if principals is not None else set()
+    if hidden:
+        return sum(hidden.isdisjoint(access.run_projects(session, run)) for run in session.scalars(select(R).where(*scope)))
+    return int(session.scalar(select(func.count()).select_from(R).where(*scope)) or 0)
 
 
 def wait_state(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> dict[str, Any] | None:
@@ -181,8 +185,12 @@ def wait_state(session: Session, goal: tm.TeamGoal, principals: access.Principal
         if wait.get("stuck") and not wait.get("woke"):
             return {"kind": "stalled", "since": wait.get("since")}
         if wait and not wait.get("woke") and not _wait_over(wait):
-            return {"kind": "waiting", "issues": list(wait.get("issues") or []), "until": wait.get("until"),
-                    "reason": wait.get("reason") or "", "since": wait.get("since")}
+            watched = list(wait.get("issues") or [])
+            issues = [issue_id for issue_id in watched if principals is None or
+                      ((issue := session.get(tm.TeamIssue, issue_id)) is not None
+                       and access.allows(session, goal.space_id, issue.project_id, principals))]
+            return {"kind": "waiting", "issues": issues, "until": wait.get("until"),
+                    "reason": (wait.get("reason") or "") if issues == watched else "", "since": wait.get("since")}
         due = parse_iso(goal.next_iteration_at)
         if due is None or due <= now_dt():
             return {"kind": "starting"}
@@ -193,12 +201,16 @@ def wait_state(session: Session, goal: tm.TeamGoal, principals: access.Principal
     base = {"iteration": int(it.seq), "role": it.role}
     if it.phase == "running":
         run = _follow(session, it.run_id)
+        if run is not None and principals is not None and not access.allows_run(session, run, principals):
+            run = None
         if run is not None and run.status == "deferred" and run.failure_reason is None and run.fire_at:
             return {**base, "kind": "quota", "until": run.fire_at}
         return {**base, "kind": "iterating", "run_id": run.id if run else None, "run_status": run.status if run else None}
     if it.phase == "work":
-        return {**base, "kind": "work", "runs": _outstanding(session, goal, it.run_id)}
-    return {**base, "kind": "evaluating", "run_id": it.evaluation_run_id}
+        return {**base, "kind": "work", "runs": _outstanding(session, goal, it.run_id, principals)}
+    evaluation = session.get(tm.TeamRun, it.evaluation_run_id) if it.evaluation_run_id else None
+    run_id = it.evaluation_run_id if evaluation is None or access.allows_run(session, evaluation, principals) else None
+    return {**base, "kind": "evaluating", "run_id": run_id}
 
 
 def _wait_over(wait: dict[str, Any]) -> bool:
@@ -392,9 +404,13 @@ class GoalEngine:
         from awb_cp.team.core import publish
         from awb_cp.team.goals import iteration_projects, iteration_view
 
+        wait = wait_state(session, goal)
+        projects = iteration_projects(session, it)
+        if wait and wait["kind"] == "waiting":
+            projects.update(issue.project_id for issue_id in wait["issues"]
+                            if (issue := session.get(tm.TeamIssue, issue_id)) and issue.project_id)
         publish(session, "goal_iteration:updated", {"goal_id": goal.id, "iteration": iteration_view(it),
-                                                    "wait": wait_state(session, goal)}, space_id=goal.space_id,
-                project_ids=iteration_projects(session, it))
+                                                    "wait": wait}, space_id=goal.space_id, project_ids=projects)
 
     # ---------------- 一轮往下走 ----------------
 

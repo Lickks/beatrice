@@ -880,6 +880,22 @@ def test_a_waiting_owner_sleeps_until_what_it_waits_on_changes() -> None:
     assert "issue_changed" in latest(e, gid).reasons_json
 
 
+def test_goal_wait_hides_private_tasks_and_their_reason() -> None:
+    e = Env()
+    try:
+        gid = e.goal()["id"]
+        project = e.post(f"/spaces/{e.space}/projects", {"title": "Private", "visibility": "private"})
+        issue = e.post(f"/spaces/{e.space}/issues", {
+            "title": "Private wait", "project_id": project["id"], "goal_id": gid,
+        })
+        e.set_goal(gid, wait_json={"issues": [issue["id"]], "reason": "Private wait reason", "since": iso()})
+        assert e.detail(gid)["wait"]["issues"] == [issue["id"]]
+        wait = e.req("GET", f"/goals/{gid}", user=e.bob).json()["result"]["wait"]
+        assert (wait["kind"], wait["issues"], wait["reason"]) == ("waiting", [], "")
+    finally:
+        e.h.close()
+
+
 def test_waits_end_on_delivered_work_a_human_comment_or_until() -> None:
     e = Env()
     gid = e.goal()["id"]
