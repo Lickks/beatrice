@@ -569,23 +569,12 @@ def _workflow_issue(f: _Facts, has_custom_statuses: bool) -> str:
             "should show the issue being worked while you work, not only after. The kind of activity — research, design, "
             "planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete "
         )
-    if f.leader:
-        out += (
-            "4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule "
-            "in your Squad Operating Protocol): post it with `issue_comment_add` as ## Comment Formatting directs. "
-            "When the per-turn user message carries a triggering comment, reply in its thread with the `parent` value "
-            "it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one "
-            "reply per thread. With no triggering comment, post a new top-level comment. Your results are only "
-            "visible to the user if posted via this tool call; text in your terminal or run logs is NOT delivered.\n"
-        )
-    else:
-        out += (
-            "4. **Post your final results as a comment — this step is mandatory**: post it with `issue_comment_add` "
-            "as ## Comment Formatting directs. When the per-turn user message carries a triggering comment, reply in "
-            "its thread with the `parent` value it gives you for THIS turn (never one from an earlier turn); when it "
-            "lists several threads, post one reply per thread. With no triggering comment, post a new top-level "
-            "comment. `## Output` states why this call is the only delivery channel.\n"
-        )
+    out += (
+        "4. **Follow `## Output` for when to reply and how many comments to post.** When a comment is due, use "
+        "`issue_comment_add` as `## Comment Formatting` directs. Reply in the triggering thread with the `parent` "
+        "value given for THIS turn, never one from an earlier turn. Start a top-level comment when there is no "
+        "delivery thread.\n"
+    )
     if f.has_workflow():
         out += (
             "5. Before exiting, confirm the issue sits where things actually stand: you ran the matching command from "
@@ -723,8 +712,8 @@ def _output(f: _Facts) -> str:
         )
         if f.leader:
             out += (
-                "When your squad outcome is `no_action`, record it with `squad_activity` and end without posting a "
-                "comment, as directed by the Squad Operating Protocol.\n\n"
+                "When your squad outcome is `no_action`, record it with `squad_activity`. If the call succeeds, end "
+                "without a comment. If it fails, follow the fallback in the Squad Operating Protocol.\n\n"
             )
         out += (
             "For a scheduled wakeup check whose `[WAKEUP]` block offers `issue_wakeup_checkin`, check in without "
@@ -862,9 +851,8 @@ def _multi_thread_reply_instructions(f: _Facts, targets: list[tuple[str, str]]) 
     n = len(targets)
     if f.leader:
         lead = (
-            f"This run coalesced comments from {n} DISTINCT threads. **If your outcome is `no_action`, skip this ENTIRE "
-            "fan-out block — post no replies at all and exit via `squad_activity` as your leader rules direct; "
-            "everything below applies only otherwise.** Otherwise, post ONE reply per thread"
+            f"This run coalesced comments from {n} DISTINCT threads. **For a `no_action` outcome, follow the Squad "
+            "Operating Protocol and skip this fan-out.** Otherwise, post ONE reply per thread"
         )
     else:
         lead = f"This run coalesced comments from {n} DISTINCT threads. Post ONE reply per thread"
@@ -986,7 +974,7 @@ def _wakeup_prompt(f: _Facts) -> str:
         )
     if run.trigger_comment_id:
         out += (
-            f"Post your result using {call('issue_comment_add', issue_id=ident, parent=run.trigger_comment_id, content='<your result>')}. "
+            f"When a comment is due, post it using {call('issue_comment_add', issue_id=ident, parent=run.trigger_comment_id, content='<your result>')}. "
             "This is the original delivery thread, not a new comment trigger.\n"
         )
     return out

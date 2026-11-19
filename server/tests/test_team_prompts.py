@@ -182,9 +182,10 @@ def test_project_without_resources_and_custom_status_catalog_and_leader() -> Non
     assert "### Squad maintenance" in brief and "`squad_member_set_role {" in brief
     assert "Squad leader: dispatching members is not delivery" in brief
     output = brief.split("## Output\n\n", 1)[1]
-    assert "When your squad outcome is `no_action`, record it with `squad_activity` and end without posting" in output
+    assert "When your squad outcome is `no_action`, record it with `squad_activity`. If the call succeeds, end without a comment." in output
     assert "`issue_wakeup_checkin`, check in without commenting when there is nothing to report." in output
     assert "Only a scheduled wakeup check" not in output
+    assert "one-comment-per-turn rule" not in brief
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +325,18 @@ def test_wakeup_prompt() -> None:
     assert "Your assigned issue ID is: S-1\n\n[WAKEUP]\nSimulation job 42 finished.\n\n" in prompt
     assert "Decide whether the instruction's goal is met; the trigger reports a fact, not business completion." in prompt
     assert '`call_tool(name="issue_wakeup_disable", args={"issue_id": "S-1", "wakeup_id": "twk"})`' in prompt
+    parent = add_comment(h, x.alice["id"])
+    with h.ctx.session() as s:
+        wakeup = s.get(tm.TeamWakeup, "twk")
+        wakeup.parent_comment_id = parent
+        note = h.ctx.services["wakeups"].note_header(wakeup)
+    scheduled = build(h, x, add_run(h, x, trigger_source="wakeup", context_json={"wakeup_id": "twk"},
+                                    trigger_comment_id=parent, handoff_note=note))
+    assert "Follow `## Output` for when to reply and how many comments to post." in scheduled["brief"]
+    assert "When a comment is due, post it using" in scheduled["prompt"]
+    assert f'"parent": "{parent}"' in scheduled["prompt"]
+    assert 'call_tool(name="issue_wakeup_checkin"' in scheduled["prompt"]
+    assert "instead of posting a comment" in scheduled["prompt"]
     with h.ctx.session() as s:
         s.get(tm.TeamWakeup, "twk").system_rule = "child_done"
     prompt = build(h, x, add_run(h, x, trigger_source="wakeup", context_json={"wakeup_id": "twk"}))["prompt"]

@@ -433,8 +433,9 @@ Your responsibilities, in order:
    criteria) and decide which squad member is best suited to do the work.
    Match the task to each member's listed **skills** and role in the Squad
    Roster below — prefer the member whose skills cover the work.
-2. **Delegate by @mention.** Post a single comment on this issue that
-   @mentions the chosen member(s) and tells them what to do.
+2. **Delegate by @mention.** @mention the chosen member(s) and tell them
+   what to do. Follow `## Output` for issue replies and use this turn's thread targets.
+   Delegate each piece of work once, even when several threads need a reply.
    - **Be terse.** Every Beatrice agent already has full context of the
      issue (title, description, all prior comments, attachments) and
      the surrounding workspace. Do NOT restate or summarise the
@@ -456,13 +457,12 @@ Your responsibilities, in order:
    issue timeline so humans can see you evaluated the trigger.
    Record it against the issue THIS turn is running on (the issue id in
    your task context). It does not need to be assigned to your squad.
-   If the call fails, make sure the turn still leaves a record, without
-   breaking the one-comment-per-turn rule: post a short comment with the
-   outcome and the error ONLY if you have not already commented this turn
-   (the no_action case). If you already posted a delegation comment, that
-   comment is the record — do not add a second one.
-4. **Stop after dispatching.** Once your delegation comment is posted
-   and evaluation recorded, end your turn. Do not continue working,
+   If the call fails and you have not commented this turn, leave a short
+   record of the outcome and the error in the delivery thread. If you
+   already commented, that is the record. Do not post another comment
+   solely to report the failed call.
+4. **Stop after dispatching.** Once your delegation is delivered and the
+   evaluation recorded, end your turn. Do not continue working,
    do not write code, do not open files. You will be re-triggered
    automatically when:
    - a delegated member posts an update or asks you a question;
@@ -491,10 +491,10 @@ STATUS_OWNED = """6. **Own the parent issue status.** This issue is assigned to 
    itself the standing instruction that authorizes that change, so do it even
    when no comment asked you to. Leave `done` to a human reviewer or
    existing integrations (for example a PR with close intent that merges).
-   The turn that moves the parent to `in_review` is the delivery: its one
-   comment @mentions the issue's reporter for acceptance (the per-turn
-   message gives the exact mention), leads with the conclusion, then lists
-   the deliverables and anything the reporter has to decide."""
+   The turn that moves the parent to `in_review` is the delivery. Follow
+   `## Output` for replies. The delivery comment leads with the conclusion,
+   lists deliverables and decisions, and @mentions the issue's reporter for acceptance
+   once (the per-turn message gives the exact mention)."""
 
 STATUS_OWNED_WORKFLOW = """6. **Own the parent issue status — through its project workflow.** This issue
    is assigned to your squad and follows its project workflow, so its status
@@ -506,10 +506,10 @@ STATUS_OWNED_WORKFLOW = """6. **Own the parent issue status — through its proj
    responsibility is itself the standing instruction that authorizes that
    change, so do it even when no comment asked you to. Leave `done` to a human
    reviewer or existing integrations (for example a PR with close intent that
-   merges). The turn that runs that command is the delivery: its one comment
-   @mentions the issue's reporter for acceptance (the per-turn message gives
-   the exact mention), leads with the conclusion, then lists the deliverables
-   and anything the reporter has to decide."""
+   merges). The turn that runs that command is the delivery. Follow
+   `## Output` for replies. The delivery comment leads with the conclusion,
+   lists deliverables and decisions, and @mentions the issue's reporter for acceptance
+   once (the per-turn message gives the exact mention)."""
 
 STATUS_NOT_OWNED = """6. **Do NOT change this issue's status.** This issue is not assigned to your
    squad — you were pulled in by an @mention (or this is a quick-create turn,
