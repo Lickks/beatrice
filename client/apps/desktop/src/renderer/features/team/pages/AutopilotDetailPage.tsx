@@ -228,6 +228,8 @@ export function AutopilotDetailPage() {
   /** 编辑弹窗；focus 给了就打开后直接展开那一项（「去关联项目」） */
   const [editing, setEditing] = useState<{ focus?: 'project' } | null>(null);
   const [busy, setBusy] = useState(false);
+  const stoppingRef = useRef(new Set<string>());
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   /** 展开了失败详情的那一行 */
   const [expanded, setExpanded] = useState<string | null>(null);
   /** 打开了详情的 Webhook 投递 */
@@ -349,6 +351,23 @@ export function AutopilotDetailPage() {
       toast.error(autopilotErrorText(t, error));
     }
     load();
+  };
+  const stopStandaloneRun = async (run: AutopilotRun) => {
+    if (stoppingRef.current.has(run.id)) return;
+    stoppingRef.current.add(run.id);
+    setStopping(new Set(stoppingRef.current));
+    try {
+      const stopped = await teamApi.post<AutopilotRun>(`${base}/runs/${encodeURIComponent(run.id)}/stop`);
+      teamQueryClient.setQueryData(autopilotRunsOptions(spaceId, autopilotId).queryKey, (history) =>
+        history?.map((row) => row.id === stopped.id ? stopped : row));
+      toast.success(t('runs.stopped'));
+      load();
+    } catch (error) {
+      toast.error(autopilotErrorText(t, error));
+    } finally {
+      stoppingRef.current.delete(run.id);
+      setStopping(new Set(stoppingRef.current));
+    }
   };
   /** 页头「最近一次运行失败」：滚到运行历史并展开那一行 */
   const showLatestFailure = () => {
@@ -577,10 +596,10 @@ export function AutopilotDetailPage() {
                               {t('runs.viewLog')}
                             </Button>
                           )}
-                          {ap.can_write && r.active && r.run_id && !r.issue_id && (
-                            <Button size="xxs" variant="secondary" disabled={busy} onClick={(e) => {
+                          {ap.can_write && r.run_status === 'running' && r.run_id && !r.issue_id && (
+                            <Button size="xxs" variant="secondary" loading={stopping.has(r.id)} aria-busy={stopping.has(r.id)} onClick={(e) => {
                               e.stopPropagation();
-                              void act(() => teamApi.post(`${base}/runs/${encodeURIComponent(r.id)}/stop`), t('runs.stopped'));
+                              void stopStandaloneRun(r);
                             }}>
                               {t('runs.stop')}
                             </Button>
