@@ -96,7 +96,8 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
                   f"临时号的本档已用量没涨到员工这次的用量 {spent}", timeout=90)
             assert quota_row(cp, emp["id"])["token_quota_limit"] is None, "数字员工不该有自己的额度"
 
-            set_limit(cp, acct.user_id, 1)
+            # 用已经入账的用量把本档压满，让重置后留出足够额度给最后几轮延迟入账的用量。
+            set_limit(cp, acct.user_id, spent)
             issues.append(assign(member, sid, emp["id"], "acc-quota-exhausted"))
             run = first_ended(me, issues[1]["id"])
             assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"
