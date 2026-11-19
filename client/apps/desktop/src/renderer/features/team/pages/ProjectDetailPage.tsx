@@ -492,19 +492,19 @@ export function ProjectDetailPage() {
               fixed={fixed}
               storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
               defaultMode="board"
-              onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
-              toolbarExtra={
+              onCreate={project.archived_at ? undefined : (defaults) => setCreating(defaults as Partial<IssueDraft>)}
+              toolbarExtra={project.archived_at ? undefined : (
                 <Button variant="secondary" size="sm" compact onClick={() => setAdding(true)}>
                   {t('detail.addExistingIssue')}
                 </Button>
-              }
+              )}
               highlightId={created}
               empty={
                 <EmptyState
                   icon={ListTodo}
                   title={t('detail.issuesEmpty')}
                   hint={t('detail.issuesEmptyHint')}
-                  action={
+                  action={project.archived_at ? undefined : (
                     <>
                       <Button variant="cta" size="sm" compact onClick={() => setCreating({})}>
                         <Plus className="h-3.5 w-3.5" />
@@ -514,7 +514,7 @@ export function ProjectDetailPage() {
                         {t('detail.addExistingIssue')}
                       </Button>
                     </>
-                  }
+                  )}
                 />
               }
             />

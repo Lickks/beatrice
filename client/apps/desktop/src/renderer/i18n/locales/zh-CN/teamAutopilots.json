@@ -283,6 +283,7 @@
     "autopilotPaused": "自动化已暂停"
   },
   "detail": {
+    "projectArchivePaused": "关联项目归档时，这条自动化已暂停。",
     "triggers": "触发器",
     "notFound": "未找到该自动化",
     "triggered": "已触发自动化",

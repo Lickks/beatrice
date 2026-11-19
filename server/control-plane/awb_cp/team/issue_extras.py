@@ -102,7 +102,8 @@ def _snippet(text: str, phrase: str, terms: list[str]) -> str:
     return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
 
 
-def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -> dict[str, Any]:
+def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT, *,
+           project_id: str | None = None, include_closed: bool = True, issues_only: bool = False) -> dict[str, Any]:
     """任务按编号、标题、描述、评论匹配，项目按标题、描述匹配；含已关闭的，不含已归档的（按编号搜除外）。排序照 Multica：已取消的（编号或标题
     完全命中的除外）排最后，其次按命中位置（编号 > 标题全等 > 标题开头 > 标题包含 > 描述 > 评论），再按状态、更新时间。
 
@@ -111,12 +112,20 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
     phrase = " ".join(q.lower().split())
     terms = phrase.split()
     if not terms:
-        return {"issues": [], "projects": []}
+        return {"issues": [], "total": 0} if issues_only else {"issues": [], "projects": []}
     I, C = tm.TeamIssue, tm.TeamComment
+    statuses = status_map(session, space_id)
+    scope = [I.space_id == space_id]
+    if project_id is not None:
+        scope.append(I.project_id == project_id)
+    if not include_closed:
+        scope.append(I.status.in_([key for key, status in statuses.items()
+                                   if status.category in (CATEGORY_STARTED, CATEGORY_UNSTARTED)]))
     comments: dict[str, str] = {}  # 任务 → 最近一条命中的评论
     for issue_id, content in session.execute(
             select(C.issue_id, C.content)
-            .where(C.space_id == space_id, C.deleted_at.is_(None), _has_all(C.content, terms))
+            .where(C.space_id == space_id, C.deleted_at.is_(None), _has_all(C.content, terms),
+                   C.issue_id.in_(select(I.id).where(*scope)))
             .order_by(C.created_at.desc())):
         comments.setdefault(issue_id, content)
     m = _NUMBER.fullmatch(q.strip())
@@ -128,9 +137,8 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
         matches.append(I.number == number)
         visible = or_(visible, I.number == number)
     # 先按更新时间倒序，再按 rank 稳定排序，rank 相同的新改的在前
-    rows = list(session.scalars(select(I).where(I.space_id == space_id, or_(*matches), visible)
+    rows = list(session.scalars(select(I).where(*scope, or_(*matches), visible)
                                 .order_by(I.updated_at.desc())))
-    statuses = status_map(session, space_id)
 
     def rank(issue: tm.TeamIssue) -> tuple[Any, ...]:
         title, desc = issue.title.lower(), (issue.description or "").lower()
@@ -142,6 +150,7 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
         category = statuses[issue.status].category if issue.status in statuses else None
         return (category == CATEGORY_CLOSED and not direct, relevance, _STATUS_RANK.get(category, 4))
 
+    total = len(rows)
     rows = sorted(rows, key=rank)[:limit]
     issues = []
     for view, issue in zip(issue_views(session, rows), rows):
@@ -153,6 +162,8 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
             hit["matched_comment_snippet"] = _snippet(comments[issue.id], phrase, terms)
         issues.append(hit)
 
+    if issues_only:
+        return {"issues": issues, "total": total}
     P = tm.TeamProject
     projects = list(session.scalars(select(P).where(P.space_id == space_id, P.archived_at.is_(None), or_(
         _has_all(P.title, terms), _has_all(P.description, terms))).order_by(P.updated_at.desc())))

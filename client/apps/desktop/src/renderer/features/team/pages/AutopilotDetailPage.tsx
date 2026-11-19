@@ -419,6 +419,15 @@ export function AutopilotDetailPage() {
       ) : undefined}
     >
       <div className="mx-auto flex max-w-4xl flex-col gap-7 px-6 py-5">
+        {ap.pause_reason === 'project_archived' && ap.status === 'paused' && (
+          <p role="status" className="rounded-md bg-[var(--surface-hover)] px-3 py-2 text-13">
+            {t('detail.projectArchivePaused')}
+            {ap.project_id && <button type="button" className="ml-2 underline"
+              onClick={() => navigate(teamPath(spaceId, `projects/${ap.project_id}`))}>
+              {ap.project_title || t('detail.project')}
+            </button>}
+          </p>
+        )}
         {ap.pause_reason === 'auto_paused_high_failure_rate' && ap.status === 'paused' && (
           <p role="alert" className="rounded-md bg-[var(--error-bg)] px-3 py-2 text-13 text-[var(--error-fg)]">
             {t('detail.autoPaused')}

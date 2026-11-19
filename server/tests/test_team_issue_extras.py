@@ -223,6 +223,21 @@ def test_search_issues_and_projects_ranked_like_multica() -> None:
     assert e.req("GET", f"/spaces/{e.space}/search?q=login", e.carol).status_code == 404
 
 
+def test_project_scoped_search_includes_comment_matches() -> None:
+    from awb_cp.team.issue_extras import search
+
+    e = Env()
+    one = e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "One"})["id"]
+    two = e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "Two"})["id"]
+    first = e.issue(title="A", project_id=one)
+    e.issue(title="unique breadcrumb", project_id=two)
+    e.ok("POST", f"/issues/{first['id']}/comments", json={"content": "unique breadcrumb"})
+    with e.h.ctx.session() as session:
+        got = search(session, e.space, "unique breadcrumb", project_id=one, include_closed=False, issues_only=True)
+    assert got["total"] == 1 and got["issues"][0]["id"] == first["id"]
+    assert got["issues"][0]["matched_comment_snippet"] == "unique breadcrumb"
+
+
 def test_search_catalog_lists_every_issue_of_the_space() -> None:
     e = Env()
     first = e.issue(title="first")

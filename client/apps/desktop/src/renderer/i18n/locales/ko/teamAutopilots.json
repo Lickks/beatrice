@@ -283,6 +283,7 @@
     "autopilotPaused": "오토파일럿이 일시 중지되었습니다"
   },
   "detail": {
+    "projectArchivePaused": "프로젝트가 보관되면서 이 자동화가 일시 중지되었습니다.",
     "triggers": "트리거",
     "notFound": "오토파일럿을 찾을 수 없습니다",
     "triggered": "오토파일럿을 트리거했습니다",

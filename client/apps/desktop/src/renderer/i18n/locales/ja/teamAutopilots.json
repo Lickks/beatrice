@@ -283,6 +283,7 @@
     "autopilotPaused": "オートパイロットを一時停止しました"
   },
   "detail": {
+    "projectArchivePaused": "プロジェクトのアーカイブ時に、この自動化は一時停止されました。",
     "triggers": "トリガー",
     "notFound": "オートパイロットが見つかりません",
     "triggered": "オートパイロットをトリガーしました",

@@ -893,6 +893,10 @@ class AutopilotService:
             ap.project_id = self._validate_project(session, ap.space_id, body["project_id"])
         if "subscriber_ids" in body:
             ap.subscriber_ids_json = self._validate_people(session, ap.space_id, body["subscriber_ids"], "subscriber_ids")
+        if body.get("status", ap.status) == "active" and ap.execution_mode == "create_issue" and ap.project_id:
+            project = session.get(tm.TeamProject, ap.project_id, with_for_update=True, populate_existing=True)
+            if project is not None and project.archived_at:
+                raise _bad("this project is archived", "team_project_archived")
         if "status" in body:
             if body["status"] not in ("active", "paused"):
                 raise _bad("status must be active or paused")
@@ -1092,7 +1096,7 @@ class AutopilotService:
 
     def pause_for_archived_project(self, session: Session, ap: tm.TeamAutopilot) -> None:
         ap.status = "paused"
-        ap.pause_reason = "manual"
+        ap.pause_reason = "project_archived"
         ap.updated_at = iso()
         _touch(session, ap)
 

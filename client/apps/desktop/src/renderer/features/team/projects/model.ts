@@ -238,12 +238,16 @@ export function gitUrlProblem(raw: string): '' | 'invalid' | 'token' {
  * ref 里多段按分支名整段留（`feat/x`）；带 `?` / `#` 的部分丢掉；没匹配时原样返回（含输入中的空格，不吃用户正在敲的字符）。
  */
 export function splitGitUrlRef(input: string): { url: string; ref?: string } {
-  const m = input.trim().match(/^(https?:\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)+?)(?:\/-)?\/tree\/([^\s?#]+)(?:[?#]\S*)?$/i);
+  const url = input.trim();
+  const m = url.match(/^(https?:\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)+)\/-\/tree\/([^\s?#]+)(?:[?#]\S*)?$/i)
+    ?? url.match(/^(https?:\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)+?)(?:\/-)?\/tree\/([^\s?#]+)(?:[?#]\S*)?$/i);
   if (!m) return { url: input };
   try {
     const ref = decodeURIComponent(m[2].replace(/\/+$/, ''));
     const invalidChar = Array.from(ref).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-    if (ref && !invalidChar && !/[\s~^:?*\[\\]/.test(ref) && !ref.includes('..') && !ref.includes('@{')) {
+    const invalidComponent = ref.split('/').some((part) => !part || part.startsWith('.') || part.endsWith('.lock'));
+    if (ref && ref !== '@' && !ref.endsWith('.') && !invalidComponent && !invalidChar
+      && !/[\s~^:?*\[\\]/.test(ref) && !ref.includes('..') && !ref.includes('@{')) {
       return { url: m[1].replace(/\.git$/i, ''), ref };
     }
   } catch {

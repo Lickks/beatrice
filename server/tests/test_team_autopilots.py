@@ -669,6 +669,19 @@ def test_webhook_payload_conditions_gate_dispatch_and_validate() -> None:
     assert e.raw("PATCH", f"/autopilots/{ap['id']}/triggers/{trg['id']}", json=bad).status_code == 400
 
 
+def test_project_archive_pauses_autopilot_and_blocks_resume() -> None:
+    e = Env()
+    project = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Launch"})["id"]
+    ap = e.autopilot(project_id=project)
+    e.call("PUT", f"/projects/{project}/archive", json={"archived": True})
+    path = f"/autopilots/{ap['id']}"
+    assert e.call("GET", path)["pause_reason"] == "project_archived"
+    assert e.raw("PATCH", path, json={"status": "active"}).status_code == 400
+    e.call("PUT", f"/projects/{project}/archive", json={"archived": False})
+    assert e.call("GET", path)["status"] == "paused"
+    assert e.call("PATCH", path, json={"status": "active"})["status"] == "active"
+
+
 def test_webhook_signature_body_rules_and_size() -> None:
     e = Env()
     ap = e.autopilot(execution_mode="run_only")

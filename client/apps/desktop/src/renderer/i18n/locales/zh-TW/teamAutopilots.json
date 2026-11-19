@@ -283,6 +283,7 @@
     "autopilotPaused": "自動化已暫停"
   },
   "detail": {
+    "projectArchivePaused": "關聯專案封存時，這項自動化已暫停。",
     "triggers": "觸發器",
     "notFound": "未找到该自動化",
     "triggered": "已觸發自動化",

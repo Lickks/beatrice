@@ -587,20 +587,19 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     return _update(session, ctx, ident, issue, {"position": position})
 
 
-@_tool("issue_search", "issue", "Search issues by title words or number (multica issue search).", {
+@_tool("issue_search", "issue", "Search issues by number, title, description or comments (multica issue search).", {
     "query": _p("string", "Search text"),
     "project": _p("string", "Limit the search to one project by id or exact title"),
     "limit": _p("integer", "Max results (default 20)", minimum=1),
     "include_closed": _p("boolean", "Also return done / cancelled issues"),
 }, required=("query",))
 def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    params = {"q": args["query"], "limit": args.get("limit") or 20}
-    if not args.get("include_closed"):
-        params["status_category"] = "unstarted,started"
-    if args.get("project"):
-        params["project"] = _project(session, ident, args["project"]).id
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
-    return {"issues": [_compact_issue(i) for i in result["issues"]], "total": result["total"]}
+    from awb_cp.team.issue_extras import search
+
+    project_id = _project(session, ident, args["project"]).id if args.get("project") else None
+    return search(session, ident.space_id, args["query"], limit=min(int(args.get("limit", 20)), 500),
+                  project_id=project_id, include_closed=bool(args.get("include_closed")), issues_only=True)
+
 
 
 _BATCH_ISSUE_PROPS = {name: _ISSUE_WRITE_PROPS[name] for name in (

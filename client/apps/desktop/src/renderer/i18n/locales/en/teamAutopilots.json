@@ -283,6 +283,7 @@
     "autopilotPaused": "Autopilot paused"
   },
   "detail": {
+    "projectArchivePaused": "This automation was paused when its project was archived.",
     "triggers": "Triggers",
     "notFound": "Autopilot not found",
     "triggered": "Autopilot triggered",
