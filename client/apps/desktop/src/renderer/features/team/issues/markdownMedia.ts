@@ -220,7 +220,12 @@ export function collectIssuePreviewSequence(
     } else if (file.comment_created_at) {
       let block = blocks.get(file.comment_id);
       if (!block) {
-        block = { id: file.comment_id, created_at: file.comment_created_at, indexedAttachments: [] };
+        block = {
+          id: file.comment_id,
+          created_at: file.comment_created_at,
+          content: file.comment_content,
+          indexedAttachments: [],
+        };
         blocks.set(block.id, block);
       }
       block.indexedAttachments.push(file);

@@ -25,22 +25,25 @@ afterEach(() => {
 
 describe('TeamMarkdown (real MarkdownRenderer)', () => {
   it('keeps historical images in comment order before and after loading older comments', () => {
-    const image = (id: string, comment_id: string | null, comment_created_at: string | null): TimelineAttachment => ({
-      id, blob_id: id, comment_id, comment_created_at, issue_id: 'i1',
+    const image = (id: string, comment_id: string | null, comment_created_at: string | null,
+      comment_content: string | null = null): TimelineAttachment => ({
+      id, blob_id: id, comment_id, comment_created_at, comment_content, issue_id: 'i1',
       filename: `${id}.png`, content_type: 'image/png', size_bytes: 1,
       uploader_type: 'member', uploader_id: 'u1', created_at: '2026-11-19T16:00:00Z', embedded: true,
     });
     const descriptionImage = image('description', null, null);
-    const old = image('old', 'c1', '2026-11-19T11:00:00Z');
-    const recent = image('recent', 'c2', '2026-11-19T12:00:00Z');
-    const inventory = [descriptionImage, old, recent];
-    const entry = (a: TimelineAttachment) => ({
-      id: a.comment_id!, created_at: a.comment_created_at!, content: `![${a.filename}](attachment://${a.blob_id})`, attachments: [a],
+    const old = image('old', 'c1', '2026-11-19T11:00:00Z',
+      '<img alt="first" src="attachment://old-second">\n\n![second][image]\n\n[image]: attachment://old');
+    const oldSecond = image('old-second', 'c1', old.comment_created_at);
+    const recent = image('recent', 'c2', '2026-11-19T12:00:00Z', '![Recent](attachment://recent)');
+    const inventory = [descriptionImage, old, oldSecond, recent];
+    const entry = (first: TimelineAttachment, attachments: TimelineAttachment[]) => ({
+      id: first.comment_id!, created_at: first.comment_created_at!, content: first.comment_content!, attachments,
     }) as TeamComment;
     const description = { content: '![Cover](attachment://description)', attachments: [descriptionImage] };
     const ids = (comments: TeamComment[]) => collectIssuePreviewSequence(description, comments, inventory).map((file) => file.blob_id);
-    expect(ids([entry(recent)])).toEqual(['description', 'old', 'recent']);
-    expect(ids([entry(old), entry(recent)])).toEqual(['description', 'old', 'recent']);
+    expect(ids([entry(recent, [recent])])).toEqual(['description', 'old-second', 'old', 'recent']);
+    expect(ids([entry(old, [old, oldSecond]), entry(recent, [recent])])).toEqual(['description', 'old-second', 'old', 'recent']);
   });
 
   it('renders structured mentions as chips and leaves escaped annotation quotes as text', () => {

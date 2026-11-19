@@ -654,6 +654,16 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             A, C = tm.TeamAttachment, tm.TeamComment
             rows = session.execute(select(A, C.created_at).outerjoin(C, and_(C.id == A.comment_id, C.issue_id == issue.id)).where(
                 A.issue_id == issue.id, or_(A.comment_id.is_(None), and_(C.id.is_not(None), C.deleted_at.is_(None)))
-            ).order_by(A.comment_id.is_not(None), C.created_at, C.id, A.created_at, A.id))
-            return ok([{**attachment_view(row), "comment_created_at": comment_created_at}
+            ).order_by(A.comment_id.is_not(None), C.created_at, C.id, A.created_at, A.id)).all()
+            # 每条有附件的评论只传一次含预览引用的正文，未加载历史时也由桌面按同一套 Markdown 规则排序。
+            bodies = {
+                comment_id: content for comment_id, content in session.execute(
+                    select(C.id, C.content).where(
+                        C.issue_id == issue.id, C.deleted_at.is_(None),
+                        C.id.in_(select(A.comment_id).where(A.issue_id == issue.id)),
+                    )
+                ) if content and ("![" in content or "attachment://" in content or "<img" in content.lower())
+            }
+            return ok([{**attachment_view(row), "comment_created_at": comment_created_at,
+                        "comment_content": bodies.pop(row.comment_id, None)}
                        for row, comment_created_at in rows])

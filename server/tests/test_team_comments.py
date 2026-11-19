@@ -219,6 +219,7 @@ def test_embedded_attachments_are_marked_and_kept() -> None:
     album = e.req("GET", path).json()["result"]
     assert [a["comment_id"] for a in album] == [None, None, c["id"], c["id"]]
     assert [a["comment_created_at"] for a in album] == [None, None, c["created_at"], c["created_at"]]
+    assert [a["comment_content"] for a in album] == [None, None, c["content"], None]
     assert {(a["image_width"], a["image_height"]) for a in album} == {(160, 120)}
     assert e.req("GET", path, e.carol).status_code == 404
     # 任务描述改成不含图：附件记录还在，仍是 embedded

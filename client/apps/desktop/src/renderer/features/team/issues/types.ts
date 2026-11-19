@@ -78,6 +78,8 @@ export interface TeamAttachment {
 
 export interface TimelineAttachment extends TeamAttachment {
   comment_created_at: string | null;
+  /** 有预览引用时只随同一评论的第一条附件返回。 */
+  comment_content: string | null;
 }
 
 export interface TeamReaction {
