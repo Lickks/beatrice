@@ -862,6 +862,7 @@ def can_invoke_employee(
     actor_type: str,
     actor_id: str,
     originator_user_id: str | None = None,
+    allow_archived: bool = False,
 ) -> bool:
     """谁能让它干活（分配、@、对话、放进小队、插话、重跑）。照 Multica invokeAgentDecision：
 
@@ -871,7 +872,8 @@ def can_invoke_employee(
     - ``members``：所有者 + 名单
     - 所有者账号停用（未转交）的数字员工不接受唤醒（ADR-0006 不变量）
     """
-    if employee.archived_at:
+    # 重放历史接受回执只检查当前权限，不启动归档员工。
+    if employee.archived_at and not allow_archived:
         return False
     owner = session.get(cm.User, employee.owner_id)
     if owner is None or not owner.active:

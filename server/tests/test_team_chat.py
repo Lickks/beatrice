@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from types import SimpleNamespace
 
@@ -250,19 +252,59 @@ def test_submission_replays_one_accepted_message_without_enqueuing_again() -> No
     x = setup(h)
     chat = new_chat(h, x, title="Existing title")
     path = f"/v1/chats/{chat['id']}/messages"
-    request = {"content": "提交一次", "attachment_ids": [], "request_id": "submission-one"}
+    log, notes = (upload_blob(h, "tsp", x.alice, name) for name in ("log.txt", "notes.txt"))
+    request = {"content": "提交一次", "attachment_ids": [log["id"], notes["id"]], "request_id": "submission-one"}
     first = api(h, "POST", path, x.alice, request)
-    replay = api(h, "POST", path, x.alice, request)
+    assert {a["blob_id"] for a in first["message"]["attachments"]} == {log["id"], notes["id"]}
+    replay = api(h, "POST", path, x.alice, {**request, "attachment_ids": [notes["id"], log["id"], log["id"]]})
     assert first == replay and not replay["queued"]
     assert [m["id"] for m in api(h, "GET", path, x.alice)["messages"]] == [first["message"]["id"]]
-    api(h, "POST", path, x.alice, {**request, "content": "别的消息"}, status=409)
+    for changed in ({"content": "别的消息"}, {"content": " 提交一次"}, {"attachment_ids": [log["id"]]},
+                    {"content": "", "attachment_ids": []}):
+        assert api(h, "POST", path, x.alice, {**request, **changed}, status=409)["code"] == "team_chat_submission_conflict"
     api(h, "POST", path, x.bob, request, status=403)
-    with h.ctx.session() as s:
-        s.delete(s.get(tm.TeamChatMessage, first["message"]["id"]))
-    assert api(h, "POST", path, x.alice, request) == {**first, "message": None}
+    api(h, "POST", f"/v1/runs/{first['run_id']}/cancel", x.alice)
+    api(h, "PATCH", f"/v1/chats/{chat['id']}/archive", x.alice, {"archived": True})
+    api(h, "POST", f"/v1/employees/{x.emp}/archive", x.alice)
+    assert not api(h, "GET", path, x.alice)["messages"]
+    before = len(h.delivered)
+    assert api(h, "POST", path, x.alice, request) == first
+    assert len(h.delivered) == before and not api(h, "GET", path, x.alice)["messages"]
     api(h, "DELETE", f"/v1/chats/{chat['id']}", x.alice)
     with h.ctx.session() as s:
         assert s.get(tm.TeamChatSubmission, (chat["id"], request["request_id"])) is None
+    api(h, "POST", path, x.alice, request, status=404)
+
+
+def test_submission_requires_current_invocation_access_even_for_chat_owner() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x, x.carol, title="Visible as workspace admin")
+    path = f"/v1/chats/{chat['id']}/messages"
+    request = {"content": "Approved while access was open", "request_id": "access-changes"}
+    api(h, "POST", path, x.carol, request)
+    api(h, "PATCH", f"/v1/employees/{x.emp}", x.alice, {"access": "private"})
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.carol)["can_invoke"] is False
+    for content in (request["content"], "Different payload"):
+        response = api(h, "POST", path, x.carol, {**request, "content": content}, status=403)
+        assert response["code"] == "invocation_not_allowed"
+
+
+def test_legacy_submission_without_a_snapshot_remains_retryable() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x, title="Legacy receipt")
+    path = f"/v1/chats/{chat['id']}/messages"
+    request = {"content": "Original", "request_id": "legacy-receipt"}
+    first = api(h, "POST", path, x.alice, request)
+    with h.ctx.session() as s:
+        receipt = s.get(tm.TeamChatSubmission, (chat["id"], request["request_id"]))
+        receipt.message_json = None
+        receipt.request_hash = hashlib.sha256(json.dumps([request["content"], []]).encode("utf-8")).hexdigest()
+    retry_request = {**request, "content": " Original ", "attachment_ids": None}
+    assert api(h, "POST", path, x.alice, retry_request) == first
+    api(h, "POST", f"/v1/runs/{first['run_id']}/cancel", x.alice)
+    assert api(h, "POST", path, x.alice, retry_request) == {**first, "message": None}
 
 
 def test_read_all_marks_only_my_active_chats_and_delivers_a_private_receipt() -> None:
@@ -311,7 +353,7 @@ def test_send_gates() -> None:
 def test_completion_writes_reply_resume_and_unread() -> None:
     h = TeamHarness()
     x = setup(h)
-    chat = new_chat(h, x)
+    chat = new_chat(h, x, title="Actual conversation title")
     first = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "q1"})["run_id"]
     poll(h)
     node(h, f"runs/{first}/start", {"work_dir": "/w"})
@@ -324,7 +366,8 @@ def test_completion_writes_reply_resume_and_unread() -> None:
     with h.ctx.session() as s:
         c = s.get(tm.TeamChat, chat["id"])
         assert (c.session_id, c.work_dir) == ("sdk-1", "/w")
-    assert any(p["run_id"] == first and p["status"] == "completed" for _, _, p in events(h, type_="chat:done"))
+    done = next(p for _, _, p in events(h, type_="chat:done") if p["run_id"] == first)
+    assert done["status"] == "completed" and done["notification_title"] == "Actual conversation title"
     assert api(h, "POST", f"/v1/chats/{chat['id']}/read", x.alice)["unread_count"] == 0
     # 下一轮接回上次会话
     second = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "q2"})["run_id"]
@@ -633,6 +676,9 @@ def test_issue_reference_marks_chat_and_titles_it() -> None:
     assert fallback_title("看看 [S-1](mention://issue/x1) 吧") == "看看 S-1 吧"
     assert fallback_title(content) == "总结这个任务"
     assert fallback_title("[S-1](mention://issue/x1) [@Eve](mention://employee/e1)") == "S-1 Eve"
+    assert fallback_title(f"{content}\n第二行不进标题") == "总结这个任务"
+    assert fallback_title("# 看 [文档](https://example.com)  ```code```\n第二行") == "看 文档"
+    assert fallback_title("🧪" * 31) == "🧪" * 29 + "…"
     # 引用不在开头 / 不是任务：不算
     other = new_chat(h, x)
     api(h, "POST", f"/v1/chats/{other['id']}/messages", x.alice, {"content": "看看 [S-1](mention://issue/x1)"})
