@@ -80,6 +80,17 @@ def test_numbering_prefix_defaults_and_status_validation() -> None:
     assert c["position"] < a["position"]
 
 
+def test_repairs_space_number_counter_on_a_real_collision() -> None:
+    e = Env()
+    assert e.create(title="First")["identifier"] == "ACM-1"
+    last = e.create(title="Second")
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamIssue, last["id"]).number = 100
+        session.get(tm.TeamSpace, e.space).issue_counter = 0
+    assert e.create(title="Third")["identifier"] == "ACM-101"
+    assert e.create(title="Fourth")["identifier"] == "ACM-102"
+
+
 def test_filters_sort_pagination_and_my_issues() -> None:
     e = Env()
     with e.h.ctx.session() as s:

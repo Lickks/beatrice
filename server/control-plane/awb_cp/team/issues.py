@@ -46,6 +46,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import case, delete, event, func, literal, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -1018,14 +1019,22 @@ def create_issue(
     session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id)
                     .values(issue_counter=tm.TeamSpace.issue_counter + 1))
     issue.number = int(session.scalar(select(tm.TeamSpace.issue_counter).where(tm.TeamSpace.id == space_id)))
-    numbers = select(tm.TeamIssue.number).where(tm.TeamIssue.space_id == space_id)
-    if session.scalar(numbers.where(tm.TeamIssue.number == issue.number)) is not None:
-        highest = session.scalar(select(func.max(tm.TeamIssue.number)).where(tm.TeamIssue.space_id == space_id))
-        issue.number = int(highest) + 1
+    try:
+        with session.begin_nested():
+            session.add(issue)
+            session.flush()
+    except IntegrityError as error:
+        # 只修任务编号的冲突。普通创建不读任务表，且不能吞下其他完整性错误。
+        reason = str(error.orig)
+        if "uq_team_issues_number" not in reason and not reason.startswith(
+                "UNIQUE constraint failed: team_issues.space_id, team_issues.number"):
+            raise
+        last_number = session.scalar(select(tm.TeamIssue.number).where(tm.TeamIssue.space_id == space_id)
+                                     .order_by(tm.TeamIssue.number.desc()).limit(1).with_for_update())
+        issue.number = max(issue.number, last_number or 0) + 1
         session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id).values(issue_counter=issue.number))
-
-    session.add(issue)
-    session.flush()
+        session.add(issue)
+        session.flush()
     if labels:
         _set_labels(session, issue, labels)
     link_attachments(session, space_id=space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
