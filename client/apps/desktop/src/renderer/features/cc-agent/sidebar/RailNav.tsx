@@ -35,6 +35,9 @@ import { SessionStatusIcon } from './SessionStatusIcon';
 import { formatSidebarTime } from '../lib/formatSidebarTime';
 import { railPanelStore, type RailPanelSection } from './railPanelStore';
 import { remoteLampOf } from '../lib/sessionLampAggregation';
+import { sessionActivityMs } from '../lib/dateSessionGrouping';
+import { sortPinnedSidebarEntries } from '../lib/pinnedSidebarOrder';
+import type { PinnedSortBy } from '../hooks/helpers/sidebarFilterCore';
 
 /** 预览卡宽度(px)——旧 RailFlyout 同宽。 */
 const PREVIEW_WIDTH = 208;
@@ -46,6 +49,7 @@ export interface RailNavProps {
   activeSessionId: string | undefined;
   /** 与展开态共用的置顶顺序(平铺瓷砖同序)。 */
   manualPinnedOrder: readonly string[];
+  pinnedSortBy?: PinnedSortBy;
   /** 运行中集合(含后台意识活动)。 */
   runningSessionIds: ReadonlySet<string>;
   /** 未读集 = attention 快照 ∪ 定时任务未读运行。 */
@@ -165,6 +169,7 @@ export function RailNav({
   sessions,
   activeSessionId,
   manualPinnedOrder,
+  pinnedSortBy = 'manual',
   runningSessionIds,
   notifications,
   attentionKinds,
@@ -181,16 +186,13 @@ export function RailNav({
     const base = sessions.filter(
       (s) => s.pinnedAt != null && s.status !== 'archived' && !isOrcaWorkerSession(s),
     );
-    if (manualPinnedOrder.length === 0) return base;
     const rank = new Map<string, number>();
     manualPinnedOrder.forEach((id, idx) => rank.set(id, idx));
-    return base
-      .slice()
-      .sort(
-        (a, b) =>
-          (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-      );
-  }, [sessions, manualPinnedOrder]);
+    base.sort((a, b) =>
+      (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+    );
+    return sortPinnedSidebarEntries(base, pinnedSortBy, sessionActivityMs);
+  }, [sessions, manualPinnedOrder, pinnedSortBy]);
 
   // 对话灯取样不截断(面板展示上限只是渲染折叠,未读/运行的事实不该被截掉,
   // review P2);排序只服务 fallback 一致性,聚合本身与序无关。
@@ -300,6 +302,7 @@ export function RailNav({
         items={pinnedSessions}
         getId={(s) => s.id}
         onReorder={onReorderPinned}
+        disabled={pinnedSortBy !== 'manual'}
         reducedMotion={reducedMotion}
         className="flex w-full shrink-0 flex-col items-center gap-[3px]"
         filter="input, textarea, select, a, [data-no-drag]"

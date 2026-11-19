@@ -14,6 +14,7 @@ import {
   buildMainListEntries,
   getMainListEntrySessions,
   holdViewedPriorityRank,
+  partitionAutomationSessions,
   sessionPriorityRecencyMs,
   sessionPriorityRank,
   type MainListEntry,
@@ -64,6 +65,8 @@ function labels(entries: MainListEntry[]): string[] {
       ? `p:${entry.project.displayName}`
       : entry.kind === 'dialogue-group'
         ? 'dlg-group'
+        : entry.kind === 'automations-group'
+          ? 'automations'
         : entry.kind === 'automation-group'
           ? `auto:${entry.group.title}`
           : `s:${entry.session.title}`,
@@ -76,6 +79,27 @@ const NO_PRIORITY = {
 };
 
 describe('buildMainListEntries — 混排(recency)', () => {
+  it('collects automation runs across project, dialogue and unclassified rows once', () => {
+    const run = (id: string) => session({ id, source: 'scheduler', updatedAt: '2026-08-12T10:00:00Z' });
+    const projectRun = run('project-run');
+    const dialogueRun = run('dialogue-run');
+    const looseRun = run('loose-run');
+    const regular = session({ updatedAt: '2026-08-10T10:00:00Z' });
+    const projects = [project('alpha', [projectRun, regular]), project('beta', [dialogueRun])];
+    const partition = partitionAutomationSessions(projects, [dialogueRun], [looseRun], true);
+    expect(partition.projects.map((row) => row.sessions)).toEqual([[regular], []]);
+    expect(partition.dialogues).toEqual([]);
+    expect(partition.unclassified).toEqual([]);
+    expect(partition.automations).toEqual([projectRun, dialogueRun, looseRun]);
+    expect(partitionAutomationSessions(projects, [dialogueRun], [looseRun], false).projects).toBe(projects);
+    expect(buildMainListEntries({
+      ...partition,
+      groupBy: 'flat',
+      groupDialogue: true,
+      sortBy: 'recency',
+      manualProjectOrder: [],
+    }).map((entry) => entry.kind)).toEqual(['automations-group', 'session']);
+  });
   it('interleaves project rows and stray dialogues by latest activity', () => {
     const projNew = project('alpha', [session({ updatedAt: '2026-08-12T10:00:00Z' })]);
     const projOld = project('beta', [session({ updatedAt: '2026-08-10T10:00:00Z' })]);

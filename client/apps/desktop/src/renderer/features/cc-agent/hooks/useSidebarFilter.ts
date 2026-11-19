@@ -59,6 +59,9 @@ import {
   loadVendor,
   loadGroupBy,
   loadGroupDialogue,
+  loadGroupAutomation,
+  loadPinnedSortBy,
+  PINNED_SORT_BY_KEY,
   loadGroupDevice,
   loadLastActivity,
   loadSortBy,
@@ -72,6 +75,8 @@ import {
   persistVendor,
   persistGroupBy,
   persistGroupDialogue,
+  persistGroupAutomation,
+  persistPinnedSortBy,
   persistGroupDevice,
   persistLastActivity,
   persistSortBy,
@@ -91,6 +96,7 @@ import {
   type FilterLastActivity,
   type FilterSortBy,
   type FilterProjectOrder,
+  type PinnedSortBy,
 } from './helpers/sidebarFilterCore';
 
 export type {
@@ -135,6 +141,8 @@ export interface UseSidebarFilterReturn {
   groupBy: FilterGroupBy;
   /** 「对话归为一组」开关(D 期):true = 无项目任务收进「对话」组;默认 false 散排。 */
   groupDialogue: boolean;
+  groupAutomation: boolean;
+  pinnedSortBy: PinnedSortBy;
   /** 「按设备分组」开关(E 期):默认 true;仅有远程设备连接时可见/生效。 */
   groupDevice: boolean;
   /** Sidebar 主列表任务排序。默认 'recency'。 */
@@ -167,6 +175,8 @@ export interface UseSidebarFilterReturn {
   setGroupBy: (groupBy: FilterGroupBy) => void;
   /** 设置「对话归为一组」，持久化到 localStorage。 */
   setGroupDialogue: (groupDialogue: boolean) => void;
+  setGroupAutomation: (value: boolean) => void;
+  setPinnedSortBy: (value: PinnedSortBy) => void;
   /** 设置「按设备分组」，持久化到 localStorage。 */
   setGroupDevice: (groupDevice: boolean) => void;
   /** 设置主列表任务排序，持久化到 localStorage。 */
@@ -232,6 +242,15 @@ export function useSidebarFilter(
   );
   const [groupBy, setGroupByState] = useState<FilterGroupBy>(() => loadGroupBy());
   const [groupDialogue, setGroupDialogueState] = useState<boolean>(() => loadGroupDialogue());
+  const [groupAutomation, setGroupAutomationState] = useState(loadGroupAutomation);
+  const [pinnedSortBy, setPinnedSortByState] = useState(loadPinnedSortBy);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === PINNED_SORT_BY_KEY) setPinnedSortByState(loadPinnedSortBy());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const [groupDevice, setGroupDeviceState] = useState<boolean>(() => loadGroupDevice());
   const [sortBy, setSortByState] = useState<FilterSortBy>(() => {
     migrateLegacyManualSort();
@@ -485,6 +504,16 @@ export function useSidebarFilter(
     persistGroupDialogue(next);
   }, []);
 
+  const setGroupAutomation = useCallback((next: boolean) => {
+    setGroupAutomationState(next);
+    persistGroupAutomation(next);
+  }, []);
+
+  const setPinnedSortBy = useCallback((next: PinnedSortBy) => {
+    setPinnedSortByState(next);
+    persistPinnedSortBy(next);
+  }, []);
+
   const setGroupDevice = useCallback((next: boolean) => {
     setGroupDeviceState(next);
     persistGroupDevice(next);
@@ -574,6 +603,8 @@ export function useSidebarFilter(
     lastActivity,
     groupBy,
     groupDialogue,
+    groupAutomation,
+    pinnedSortBy,
     groupDevice,
     sortBy,
     projectOrder,
@@ -588,6 +619,8 @@ export function useSidebarFilter(
     setLastActivity,
     setGroupBy,
     setGroupDialogue,
+    setGroupAutomation,
+    setPinnedSortBy,
     setGroupDevice,
     setSortBy,
     setProjectOrder,

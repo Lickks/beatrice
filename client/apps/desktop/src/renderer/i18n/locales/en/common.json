@@ -7729,7 +7729,13 @@
         "cc": "Claude",
         "codex": "Codex"
       },
+      "pinnedOrder": {
+        "heading": "Pinned order",
+        "manual": "Manual",
+        "recency": "Recent activity"
+      },
       "filterGroupBy": {
+        "automation": "Group automations",
         "project": "Project",
         "flat": "Flat list",
         "device": "Device",
@@ -8079,6 +8085,7 @@
       },
       "railNavCount": "{{count}} sessions",
       "groupSummary": {
+        "automation": "Automations",
         "project": "Project",
         "dialogue": "Chat"
       },

@@ -7714,7 +7714,13 @@
         "cc": "Claude",
         "codex": "Codex"
       },
+      "pinnedOrder": {
+        "heading": "置顶排序",
+        "manual": "手动",
+        "recency": "最近活动"
+      },
       "filterGroupBy": {
+        "automation": "自动化归为一组",
         "project": "项目",
         "flat": "平铺",
         "device": "设备",
@@ -8064,6 +8070,7 @@
       },
       "railNavCount": "{{count}} 个任务",
       "groupSummary": {
+        "automation": "自动化",
         "project": "项目",
         "dialogue": "对话"
       },

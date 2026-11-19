@@ -376,6 +376,7 @@ export function SidebarFilterPopover({
     setLastActivity,
     setGroupBy,
     setGroupDialogue,
+    setGroupAutomation,
     setSortBy,
     setProjectOrder: setViewerProjectOrder,
   } = filter;
@@ -397,6 +398,7 @@ export function SidebarFilterPopover({
     [
       groupBy === 'project' ? t('ccAgent.sidebar.groupSummary.project') : null,
       groupDialogue ? t('ccAgent.sidebar.groupSummary.dialogue') : null,
+      filter.groupAutomation ? t('ccAgent.sidebar.groupSummary.automation') : null,
     ]
       .filter(Boolean)
       .join(t('ccAgent.sidebar.taskInfoSummarySeparator')) ||
@@ -526,6 +528,12 @@ export function SidebarFilterPopover({
               checked={groupDialogue}
               onToggle={() => setGroupDialogue(!groupDialogue)}
               Icon={MessageSquare}
+            />
+            <CheckMenuItem
+              label={t('ccAgent.sidebar.filterGroupBy.automation')}
+              checked={filter.groupAutomation}
+              onToggle={() => setGroupAutomation(!filter.groupAutomation)}
+              Icon={Clock}
             />
           </MenuSubRow>
 

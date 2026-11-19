@@ -30,6 +30,8 @@ import {
   LayoutList,
   Check,
   Pin,
+  Clock,
+  GripVertical,
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -41,9 +43,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import type { PinnedSortBy } from '../../hooks/helpers/sidebarFilterCore';
 import { useSidebarCardMode, type SidebarViewMode } from '@/hooks/useSidebarCardMode';
 import { MENU_ITEM_CLASS } from '../menuStyles';
 import { SectionCollapse } from '../SectionCollapse';
@@ -113,10 +118,14 @@ function viewStyleIcon(mode: SidebarViewMode): LucideIcon {
 function ViewStyleMenu({
   mode,
   setMode,
+  sortBy,
+  setSortBy,
   children,
 }: {
   mode: SidebarViewMode;
   setMode: (next: SidebarViewMode) => void;
+  sortBy: PinnedSortBy;
+  setSortBy: (next: PinnedSortBy) => void;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -125,6 +134,18 @@ function ViewStyleMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="end" sideOffset={4} className="min-w-[128px]">
+        <DropdownMenuLabel>{t('ccAgent.sidebar.pinnedOrder.heading')}</DropdownMenuLabel>
+        {(['manual', 'recency'] as const).map((value) => {
+          const Icon = value === 'manual' ? GripVertical : Clock;
+          return (
+            <DropdownMenuItem key={value} onSelect={() => setSortBy(value)} className={MENU_ITEM_CLASS}>
+              <Icon size={15} strokeWidth={1.75} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
+              <span className="truncate">{t(`ccAgent.sidebar.pinnedOrder.${value}`)}</span>
+              {sortBy === value && <Check size={15} className="ml-auto shrink-0" />}
+            </DropdownMenuItem>
+          );
+        })}
+        <DropdownMenuSeparator />
         {OPTIONS.map((opt) => (
           <DropdownMenuItem
             key={opt.value}
@@ -155,6 +176,8 @@ export type PinnedSidebarEntry =
     };
 
 export interface PinnedSectionProps {
+  sortBy: PinnedSortBy;
+  onSortByChange: (value: PinnedSortBy) => void;
   /** 已按筛选和持久化顺序排好的置顶对话与项目。 */
   entries: PinnedSidebarEntry[];
   /**
@@ -186,6 +209,8 @@ export interface PinnedSectionProps {
 }
 
 export function PinnedSection({
+  sortBy,
+  onSortByChange,
   entries,
   allKnownProjects,
   renderProject,
@@ -402,7 +427,7 @@ export function PinnedSection({
         {/* 显示样式切换:固定最右,hover 浮现(菜单打开时保持可见)。
             图标 = 当前选中的显示模式(2026-08-12 用户裁决),不再恒为网格。 */}
         <div className={cn(HEADER_HOVER_ACTION_CLASS, 'flex items-center gap-0.5')}>
-          <ViewStyleMenu mode={mode} setMode={setMode}>
+          <ViewStyleMenu mode={mode} setMode={setMode} sortBy={sortBy} setSortBy={onSortByChange}>
             <button
               type="button"
               aria-label={t('ccAgent.sidebar.viewStyle')}
@@ -441,6 +466,7 @@ export function PinnedSection({
               items={slicedEntries}
               getId={getEntryId}
               onReorder={onReorder}
+              disabled={sortBy !== 'manual'}
               reducedMotion={reducedMotion}
               forceFallback={false}
               renderItem={renderCard}
@@ -454,6 +480,7 @@ export function PinnedSection({
               items={slicedEntries}
               getId={getEntryId}
               onReorder={onReorder}
+              disabled={sortBy !== 'manual'}
               reducedMotion={reducedMotion}
               forceFallback={false}
               className="flex flex-col gap-0.5"
@@ -464,6 +491,7 @@ export function PinnedSection({
               items={slicedEntries}
               getId={getEntryId}
               onReorder={onReorder}
+              disabled={sortBy !== 'manual'}
               reducedMotion={reducedMotion}
               forceFallback={false}
               className="flex flex-col gap-0.5"

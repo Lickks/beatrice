@@ -1,3 +1,18 @@
+import type { PinnedSortBy } from '../hooks/helpers/sidebarFilterCore';
+
+/** A display sort only. Manual positions remain the tie-breaker. */
+export function sortPinnedSidebarEntries<T>(
+  entries: T[],
+  sortBy: PinnedSortBy,
+  activityFor: (entry: T) => number,
+): T[] {
+  if (sortBy === 'manual') return entries;
+  return entries
+    .map((entry) => ({ entry, activity: activityFor(entry) }))
+    .sort((a, b) => b.activity - a.activity)
+    .map(({ entry }) => entry);
+}
+
 /**
  * Pinned sidebar order stores conversations and projects in one persisted list.
  * Conversation ids remain unchanged for backward compatibility; project entries

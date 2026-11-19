@@ -33,6 +33,7 @@ import {
   MessagesSquare,
   Plus,
   SquarePen,
+  Timer,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -64,13 +65,16 @@ import {
   persistDialogueGroupCollapsed,
 } from '../../hooks/helpers/sidebarFilterCore';
 import {
+  AUTOMATIONS_GROUP_KEY,
   buildMainListEntries,
   getMainListEntrySessions,
   holdViewedPriorityRank,
+  partitionAutomationSessions,
   type MainListEntry,
   type MainListPriorityContext,
   type ViewedPriorityHoldState,
 } from '../../lib/mainListModel';
+import { getAutomationSidebarGroupInfo, groupAutomationSidebarEntries } from '../../lib/automationSidebarGrouping';
 import { sidebarPriorityContext } from '../../lib/sidebarPriorityContext';
 import { useViewedPriorityHold } from '../../hooks/useViewedPriorityHold';
 import { buildSessionSourceLabelMap } from '../../lib/sessionSourceLabel';
@@ -85,6 +89,7 @@ import {
 } from '@/features/device-link/remoteSessionActivityStore';
 import { useSessionAttentionUrgencySet } from '../../contexts/SessionAttentionUrgencyContext';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
+import { SidebarRightStatusIndicator } from '../SidebarRightStatusIndicator';
 import { SectionCollapse } from '../SectionCollapse';
 import { SessionEntryList, SessionEntryRows } from '../SessionEntryList';
 import { useCollapsibleShowAll } from '../hooks/useCollapsibleShowAll';
@@ -389,10 +394,18 @@ export function ProjectsSection({
 
   // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
   // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
+  const unclassifiedHidden = filter.projects !== 'all';
+  const partition = useMemo(
+    () => partitionAutomationSessions(
+      projects, dialogues, unclassifiedHidden ? [] : unclassified, filter.groupAutomation, scheduleSessionIndex,
+    ),
+    [projects, dialogues, unclassifiedHidden, unclassified, filter.groupAutomation, scheduleSessionIndex],
+  );
   const mixedEntries = useMemo(() => {
     return buildMainListEntries({
-      projects,
-      dialogues,
+      projects: partition.projects,
+      dialogues: partition.dialogues,
+      automations: partition.automations,
       groupBy: filter.groupBy,
       groupDialogue: filter.groupDialogue,
       sortBy: filter.sortBy,
@@ -403,8 +416,7 @@ export function ProjectsSection({
       scheduleSessionIndex,
     });
   }, [
-    projects,
-    dialogues,
+    partition,
     filter.groupBy,
     filter.groupDialogue,
     filter.sortBy,
@@ -485,26 +497,33 @@ export function ProjectsSection({
   // (collapsed / onCollapseAll / onExpandAll)。
   const hasGroupLayer = visibleMixedEntries.some((entry) => entry.kind !== 'session');
   const hasDialogueGroup = visibleMixedEntries.some((entry) => entry.kind === 'dialogue-group');
+  const nestedAutomationEntries = useMemo(
+    () => groupAutomationSidebarEntries(partition.automations, { notifications, scheduleSessionIndex }),
+    [partition.automations, notifications, scheduleSessionIndex],
+  );
+  const automationGroups = useMemo(
+    () => [...mixedEntries, ...nestedAutomationEntries].flatMap((entry) =>
+      entry.kind === 'automation-group' ? [entry.group] : [],
+    ),
+    [mixedEntries, nestedAutomationEntries],
+  );
   const visibleAutomationGroupKeys = useMemo(
-    () =>
-      mixedEntries
-        .filter(
-          (entry): entry is Extract<MainListEntry, { kind: 'automation-group' }> =>
-            entry.kind === 'automation-group',
-        )
-        .map((entry) => entry.group.id),
-    [mixedEntries],
+    () => [
+      ...(partition.automations.length ? [AUTOMATIONS_GROUP_KEY] : []),
+      ...automationGroups.map((group) => group.id),
+    ],
+    [automationGroups, partition.automations.length],
   );
   const legacyAutomationGroupKeys = useMemo(
     () =>
       new Map(
-        mixedEntries.flatMap((entry) =>
-          entry.kind === 'automation-group' && entry.group.legacyId
-            ? [[entry.group.id, entry.group.legacyId] as const]
+        automationGroups.flatMap((group) =>
+          group.legacyId
+            ? [[group.id, group.legacyId] as const]
             : [],
         ),
       ),
-    [mixedEntries],
+    [automationGroups],
   );
   const [
     allAutomationGroupsCollapsed,
@@ -568,9 +587,6 @@ export function ProjectsSection({
   ) {
     return null;
   }
-
-  // F-PJ-10：未分类区在 projects 为具体多选状态时不渲染（spec 验收第 14 条）
-  const unclassifiedHidden = filter.projects !== 'all';
 
   const renderProjectNode = (project: ProjectNodeData): ReactNode => (
     <ProjectNode
@@ -649,20 +665,31 @@ export function ProjectsSection({
         />
       );
     }
-    if (entry.kind === 'dialogue-group') {
+    if (entry.kind === 'dialogue-group' || entry.kind === 'automations-group') {
+      const automation = entry.kind === 'automations-group';
+      const collapsed = automation ? isAutomationGroupCollapsed(AUTOMATIONS_GROUP_KEY) : dialogueGroupCollapsed;
+      const actionSessions = filter.groupAutomation
+        ? dialogueActionSessions.filter((session) => !getAutomationSidebarGroupInfo(session, scheduleSessionIndex))
+        : dialogueActionSessions;
       return (
         <DialogueGroupNode
-          key="dialogue-group"
+          key={entry.kind}
+          automation={automation}
           sessions={entry.sessions}
-          collapsed={dialogueGroupCollapsed}
-          onToggle={() => setDialogueCollapsed(!dialogueGroupCollapsed)}
-          headerMenu={
+          collapsed={collapsed}
+          attentionTone={automation && collapsed ? collapsedAttentionToneFor(entry.sessions) : null}
+          onToggle={() => automation
+            ? setAutomationGroupCollapsed(AUTOMATIONS_GROUP_KEY, !isAutomationGroupCollapsed(AUTOMATIONS_GROUP_KEY))
+            : setDialogueCollapsed(!dialogueGroupCollapsed)}
+          automationGroupCollapsed={isAutomationGroupCollapsed}
+          onAutomationGroupCollapsedChange={setAutomationGroupCollapsed}
+          headerMenu={!automation && (
             <DialogueGroupMenu
               statusFilter={filter.status}
-              onSearch={() => onSearchDialogues(dialogueActionSessions)}
-              onArchiveAll={() => onArchiveAllDialogues(dialogueActionSessions)}
+              onSearch={() => onSearchDialogues(actionSessions)}
+              onArchiveAll={() => onArchiveAllDialogues(actionSessions)}
             />
-          }
+          )}
           onCreateDialogue={onCreateDialogue}
           isCreateDisabled={isCreateDialogueDisabled}
           dialogueStatus={filter.status}
@@ -831,7 +858,7 @@ export function ProjectsSection({
             与左 pl-3 视觉对称；全局滚动条已收窄到 12px 与 pl-3 等宽。 */}
         <div className="relative flex flex-col gap-1 pt-1 pr-0 pl-3">
           <UnclassifiedSection
-            sessions={unclassified}
+            sessions={partition.unclassified}
             hidden={unclassifiedHidden}
             activeSessionId={activeSessionId}
             runningSessionIds={runningSessionIds}
@@ -910,6 +937,10 @@ export function ProjectsSection({
  * 标题「对话」是归属分类名(task-and-conversation-naming §2.3)。
  */
 function DialogueGroupNode({
+  automation,
+  attentionTone,
+  automationGroupCollapsed,
+  onAutomationGroupCollapsedChange,
   sessions,
   collapsed,
   onToggle,
@@ -935,6 +966,10 @@ function DialogueGroupNode({
   onScheduleAction,
   sessionVariant,
 }: {
+  automation: boolean;
+  attentionTone: ReturnType<typeof resolveCollapsedProjectAttentionTone>;
+  automationGroupCollapsed: (id: string) => boolean;
+  onAutomationGroupCollapsedChange: (id: string, collapsed: boolean) => void;
   sessions: Session[];
   collapsed: boolean;
   onToggle: () => void;
@@ -969,6 +1004,7 @@ function DialogueGroupNode({
   const restoreHeaderFocusOnClose = useRef(false);
   // 与 ProjectNode 同款:标题右侧 hover 渐显的展开/收起指示箭头。
   const Chevron = collapsed ? ChevronRight : ChevronDown;
+  const GroupIcon = automation ? Timer : MessagesSquare;
   return (
     <div className="relative flex w-full select-none flex-col" data-no-drag>
       {/* 段头:与 ProjectNode Header 同款规格(h-8 药丸 hover / pl-3 pr-1 /
@@ -1004,13 +1040,16 @@ function DialogueGroupNode({
           'transition-colors hover:bg-sidebar-item-hover',
         )}
       >
-        <MessagesSquare
+        <GroupIcon
           size={15}
           strokeWidth={1.8}
           className="shrink-0 text-[var(--sidebar-list-muted)]"
         />
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate">{t('ccAgent.sidebar.dialogues')}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {t(automation ? 'ccAgent.layout.automations' : 'ccAgent.sidebar.dialogues')}
+          </span>
+          {attentionTone && <SidebarRightStatusIndicator kind={attentionTone} isActive={false} />}
           <Chevron
             size={13}
             strokeWidth={2}
@@ -1021,7 +1060,7 @@ function DialogueGroupNode({
         {/* 悬浮工具组:与 ProjectNode Header 同款——常态隐藏,hover 整行淡入。
             对话组没有项目那套 More 菜单,只保留新建(SquarePen,与项目行等位)。
             AWB 产品模式关闭无工作区对话时整个入口不渲染(与 rail 面板同口径)。 */}
-        <div
+        {!automation && <div
           className={cn(
             'flex shrink-0 items-center gap-0.5',
             'opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100',
@@ -1062,7 +1101,7 @@ function DialogueGroupNode({
             </button>
           </Tip>
           )}
-        </div>
+        </div>}
       </div>
       {/* 组内会话:与 ProjectNode 的会话区同款容器(gap / pt、list 缩进)
           与同一份折叠上限(getProjectSessionCollapseLimit)。 */}
@@ -1080,6 +1119,8 @@ function DialogueGroupNode({
             attachedSessionIds={attachedSessionIds}
             notifications={notifications}
             scheduleSessionIndex={scheduleSessionIndex}
+            automationGroupCollapsed={automationGroupCollapsed}
+            onAutomationGroupCollapsedChange={onAutomationGroupCollapsedChange}
             selectedSessionIds={selectedSessionIds}
             onSessionClick={onSessionClick}
             onAction={onAction}

@@ -205,7 +205,7 @@ describe('sidebar display settings menu', () => {
     expect(screen.getAllByRole('menu').length).toBeGreaterThan(1);
   });
 
-  it('分组子菜单只有项目 / 对话两项,没有设备(本仓不装载 device-link)', async () => {
+  it('分组子菜单显示项目、对话和自动化,没有设备', async () => {
     const filter = makeFilter({ groupBy: 'flat' });
     render(<Preview filter={filter} />);
     expect(screen.queryByRole('menuitem', { name: /^项目排序/ })).toBeNull();
@@ -215,6 +215,6 @@ describe('sidebar display settings menu', () => {
       within(group)
         .getAllByRole('menuitem')
         .map((row) => row.textContent),
-    ).toEqual(['项目', '对话']);
+    ).toEqual(['项目', '对话', '自动化归为一组']);
   });
 });
