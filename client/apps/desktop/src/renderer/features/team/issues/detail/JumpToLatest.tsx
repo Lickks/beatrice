@@ -35,7 +35,7 @@ export function JumpToLatest({ issueId, viewerId, scroller, entries }: {
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('wheel', stopFollowing, { passive: true });
     scroller.addEventListener('pointerdown', stopFollowing, { passive: true });
-    scroller.addEventListener('keydown', stopOnScrollKey);
+    scroller.ownerDocument.addEventListener('keydown', stopOnScrollKey);
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (followingEnd.current !== null) {
         scroller.scrollTop = scroller.scrollHeight;
@@ -50,7 +50,7 @@ export function JumpToLatest({ issueId, viewerId, scroller, entries }: {
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('wheel', stopFollowing);
       scroller.removeEventListener('pointerdown', stopFollowing);
-      scroller.removeEventListener('keydown', stopOnScrollKey);
+      scroller.ownerDocument.removeEventListener('keydown', stopOnScrollKey);
       stopFollowing();
     };
   }, [scroller]);
