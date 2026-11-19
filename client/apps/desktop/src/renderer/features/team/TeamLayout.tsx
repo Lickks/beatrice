@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
@@ -71,7 +71,7 @@ import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from './nav';
-import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, TeamNavLink, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
@@ -124,7 +124,7 @@ const SETTINGS_PAGE: NavItem = { page: 'settings', label: 'settings', icon: Sett
 function NavRow({ to, icon: Icon, label, count = 0, draggable, onContextMenu }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean; onContextMenu?: MouseEventHandler<HTMLAnchorElement> }) {
   return (
     <TruncatedTooltip content={label} side="right">
-      <NavLink to={to} draggable={draggable} onContextMenu={onContextMenu} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+      <TeamNavLink to={to} draggable={draggable} onContextMenu={onContextMenu}>
         {({ isActive }) => (
           <>
             <Icon size={15} strokeWidth={1.8} className="shrink-0" />
@@ -132,7 +132,7 @@ function NavRow({ to, icon: Icon, label, count = 0, draggable, onContextMenu }: 
             <UnreadBadge count={count} inverted={isActive} />
           </>
         )}
-      </NavLink>
+      </TeamNavLink>
     </TruncatedTooltip>
   );
 }
