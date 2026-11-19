@@ -107,7 +107,7 @@ git diff --name-only <sha>^1 <sha> -- apps/desktop packages
 # 兜底：first-parent 上不挂 PR 号、但改了桌面的直接提交也要列进来
 git log --first-parent --format='%h|%P|%s' <上轮基线>..upstream/main
 
-# 只要落点文件（不拉 blob，秒出）——分档的主要依据
+# 只列落点文件，用于预筛
 git log --format='@@%h|%cs|%s' --name-only --no-merges 764d0b942..upstream/main -- apps/desktop packages
 
 # merge commit 上 git show 默认不出 diff，会把干净度误判成「干净」
@@ -127,22 +127,26 @@ git log --format=%h 764d0b942..upstream/main -- apps/desktop packages \
 
 | 判定 | 含义 | 怎么处理 |
 |---|---|---|
-| `REJECT` | 落点在产品模式下不会被执行（已藏入口 / 本仓没有的子系统 / 已换 flavor 的 runtime） | 直接进 D 档，**不用读 diff** |
+| `REJECT` | 落点在产品模式下不会被执行（已藏入口 / 本仓没有的子系统 / 已换 flavor 的 runtime） | 整条仅涉及上游专属场景时进 D 档。Beatrice 另有对应入口时，沿实际入口核验 |
 | `WARN` | 能接，但照抄一定出事（drizzle 编号、`cindy-brain` 改名、preload 合空） | 读 diff，按手册对应的坑处理 |
 | `REVIEW` | 没命中任何规则 | 读 diff，按下面四档判 |
 
 清单误杀了就删掉对应行，不要绕过脚本跑。往清单里加行的判据只有一条：**这段代码在
 AWB 产品模式下不会被执行**；「看着用不上」不是判据，那是 C 档。
 
-只对 `REVIEW` 的提交跑：
+对 `WARN`、`REVIEW` 和 Beatrice 有对应入口的 `REJECT` 条目，读取完整 diff。
 
 ```bash
-git show <commit-sha> -- apps/desktop packages
+git show <commit-sha>
+# merge 提交以第一父提交为基点读 diff
+git diff <commit-sha>^1 <commit-sha>
 ```
+
+修复和改进在分档时按[现状核验规则](上游接入独立复核.md#分档时核验-beatrice-现状)逐条确认 Beatrice 是否有同样的问题或缺口。
 
 | 档 | 含义 | 例子 |
 |---|---|---|
-| **A 要** | 与 AWB 无关的纯稳定性 / 安全 / 小修复 | 内存 fail-closed、用量快照、续跑修复 |
+| **A 要** | Beatrice 已确认有同类问题或缺口，且能直接接入的通用修复或小改进 | 内存 fail-closed、用量快照、续跑修复 |
 | **B 改写后要** | 功能有用，但必须接到 AWB 目录 / 账号登录 / cc-mgr 协议 | 模型目录、审批确认卡、图片附件 |
 | **C 以后再说** | 有用但不急，或体积大 / 冲突面大 | 插件批准 receipt、auto-review、侧栏重设计 |
 | **D 不要** | 与产品路线冲突 | IM（飞书/微信）、Cindy 云订阅、SSH remote、移动端 |
@@ -154,9 +158,7 @@ Claude 跑在 Server 上，工作区、附件、`.claude/`、文件读写全在 
 对远程会话一律拒收本机文件附件（`REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED`，注释自陈「完整
 修法是上传到远端」），而 AWB 早就有上传进工作区的完整链路，接进来后拖拽图片直接发不出去。
 
-**默认落 C。** 要升 A/B，必须先写出「这段代码在产品模式下会被哪条路径执行」——
-不是「这个功能看着有用」。写不出执行路径的一律留 C，宁可少接。反过来的默认
-（找不到反对理由就接）是过去接进一堆用不上的功能、然后出问题的直接原因。
+**默认落 C。** 要升 A/B，写出产品模式下实际执行的入口和用户收益。修复或改进同时带上已确认的缺口及证据。证据不足的条目留在 C，标明待核验的条件。
 
 D 档不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个主题，改档并记录。
 
@@ -164,7 +166,11 @@ D 档不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个
 
 分档清单写进 `docs/plans/` 后停下，交用户拍板，**A 档也一样**。给用户：每档条数、A / B 档逐条一句话（改了什么、用户能感知到什么）、待拍板项和推荐。用户逐档明确说接哪些之后，才开第 4 步。只批了哪几档就只接哪几档。「开始接入」「走起」只授权到分档为止，不是接入令。
 
+修复和改进逐条附上 Beatrice 的实际入口、核验证据和结论。
+
 ### 4. 开任务 worktree，cherry-pick 选中项
+
+相关入口在分档后发生变化时，用最新 Beatrice 复查缺口再挑选提交。已覆盖的行为写回清单。
 
 ```bash
 git worktree add -b task/cindy-<版本> .task-worktrees/cindy-<版本> Beatrice
