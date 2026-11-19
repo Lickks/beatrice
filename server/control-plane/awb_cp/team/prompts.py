@@ -715,22 +715,20 @@ def _output(f: _Facts) -> str:
                 "your reply text is not.\n" + _INLINE_BLOCKS
             )
     else:
+        out += (
+            "**Deliver your final result via `issue_comment_add` before this turn exits, except as noted below.** "
+            "Post one comment, or one "
+            "reply per thread if this turn lists several threads. Do NOT post progress updates or plans along the way. "
+            "The user sees issue comments rather than terminal output or run logs.\n\n"
+        )
         if f.leader:
             out += (
-                "⚠️ **Final results MUST be delivered via `issue_comment_add`** — unless your outcome is `no_action`, "
-                "which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a "
-                "comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the "
-                "issue.\n\n"
-            )
-        else:
-            out += (
-                "⚠️ **Final results MUST be delivered via `issue_comment_add`.** The user does NOT see your terminal "
-                "output or run logs — only comments on the issue.\n\n"
+                "When your squad outcome is `no_action`, record it with `squad_activity` and end without posting a "
+                "comment, as directed by the Squad Operating Protocol.\n\n"
             )
         out += (
-            "**Post exactly ONE comment per run — your final result, before this turn exits.** Do NOT post progress "
-            "updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers "
-            "`issue_wakeup_checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n"
+            "For a scheduled wakeup check whose `[WAKEUP]` block offers `issue_wakeup_checkin`, check in without "
+            "commenting when there is nothing to report.\n\n"
             "Keep comments concise and natural — state the outcome, not the process.\n\n"
             "**Delivering files here:** `attachment_upload` the file, then pass the returned `blob_id` in `attachment_ids` of "
             "`issue_comment_add` — the only way a screenshot or artifact reaches the reader.\n" + _INLINE_BLOCKS
@@ -872,8 +870,7 @@ def _multi_thread_reply_instructions(f: _Facts, targets: list[tuple[str, str]]) 
         lead = f"This run coalesced comments from {n} DISTINCT threads. Post ONE reply per thread"
     lines = "".join(f"{i}. thread {tid} → reply with `parent: \"{pid}\"`\n" for i, (tid, pid) in enumerate(targets, 1))
     return (
-        f"{lead} — {n} in total. This OVERRIDES the \"post exactly one comment per run\" rule: for THIS run multiple "
-        "replies are required and correct. Do NOT merge separate threads into one comment or post twice in the same "
+        f"{lead} — {n} in total. Do NOT merge separate threads into one comment or post twice in the same "
         "thread.\n\n"
         "Reply targets, in posting order — OLDEST thread first, the newest (triggering) thread LAST. Use the exact "
         "`parent` for each; never reuse a `parent` from an earlier turn:\n"

@@ -115,7 +115,7 @@ def test_issue_brief_sections_in_multica_order_and_status_rules() -> None:
     assert "you dispatched sub-issues, or delivered one part with more underway → `in_progress`" in brief
     assert "Catch up on the comment history — this is mandatory, not optional" in brief
     assert "Never background-and-yield" in brief
-    assert "Post exactly ONE comment per run" in brief
+    assert "Post one comment, or one reply per thread if this turn lists several threads." in brief
     # 工具名替换
     assert "`issue_get {issue_id}`" in brief and "`issue_comment_add {issue_id, content, [parent], [attachment_ids]}`" in brief
     assert "`[@Name](mention://employee/<employee-id>)`" in brief and "mention://agent/" not in brief
@@ -181,6 +181,10 @@ def test_project_without_resources_and_custom_status_catalog_and_leader() -> Non
     assert "Custom statuses share lifecycle semantics only" in brief
     assert "### Squad maintenance" in brief and "`squad_member_set_role {" in brief
     assert "Squad leader: dispatching members is not delivery" in brief
+    output = brief.split("## Output\n\n", 1)[1]
+    assert "When your squad outcome is `no_action`, record it with `squad_activity` and end without posting" in output
+    assert "`issue_wakeup_checkin`, check in without commenting when there is nothing to report." in output
+    assert "Only a scheduled wakeup check" not in output
 
 
 # ---------------------------------------------------------------------------
