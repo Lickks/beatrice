@@ -7,7 +7,7 @@
  * 这里只负责"要不要分叉、从哪条转录分叉、截到哪";真正的分叉原语两个引擎不同:
  *   - Claude:maker-core 的 claude-code agent 消费 forkFromSdkSessionId + resumeSessionAt
  *     (按 message uuid 截断,SDK forkSession 完成);
- *   - Codex:maker-core 的 codex agent 消费 forkFromSdkSessionId + forkTailTurnsToDrop
+ *   - Codex:maker-core 的 codex agent 消费宿主 thread ID 与原生轮次边界
  *     (协议无 message uuid,agent 侧按原生 turn 边界 thread/fork 宿主线程)。
  *
  * 两边共享同一条不变量:**要么真分叉、要么不动**。一旦 resume 了宿主却没成功 fork,
@@ -20,6 +20,7 @@
  */
 
 import { normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
+import type { CodexForkBoundary } from '../maker-orchestration/fork.js';
 
 /**
  * 引擎比对口径:统一落到 DB 形态('cc' | 'codex' | 'pi')。
@@ -113,6 +114,12 @@ export function shouldForkFromHostSession(
   );
 }
 
+export class CodexMessageForkPreparationError extends Error {
+  constructor(cause: unknown) {
+    super('无法定位这条消息对应的 Codex 分叉位置，请从原会话中可用的回复重新分叉。', { cause });
+  }
+}
+
 /** 合并出带分叉来源的 vendorOptions,保留调用方原有条目。 */
 export function withSideChatForkOrigin(
   vendorOptions: Record<string, unknown> | undefined,
@@ -147,15 +154,12 @@ export async function applySideChatForkOrigin(
     resolveHostResumeId: (hostSessionId: string) => Promise<HostResumeTarget | undefined>;
     /** 读宿主会话的消息(时间正序),用于定位分叉锚点。没有分叉点时不会被调用。 */
     loadHostMessages?: (hostSessionId: string) => Promise<readonly HostTranscriptMessage[]>;
-    /**
-     * Codex 专用:把"在哪条消息分叉"换算成要 rollback 掉的尾部完整 turn 数。
-     * 只在宿主是 codex 且指定了分叉点时调用;抛错或返回 undefined 时该次分叉整段
-     * 放弃(不写 vendorOptions),宁可空白辅助对话也不 resume 宿主污染主任务。
-     */
-    resolveCodexForkTailTurns?: (
+    /** Codex：按指定消息解析该宿主线程的原生分叉边界。 */
+    resolveCodexForkBoundary?: (
       hostSessionId: string,
       forkAtMessageClientId: string,
-    ) => Promise<number | undefined>;
+      nativeThreadId: string,
+    ) => Promise<CodexForkBoundary>;
   },
 ): Promise<SideChatForkOutcome> {
   if (!shouldForkFromHostSession(row, co.resumeSessionId)) return { skipped: 'not-applicable' };
@@ -171,14 +175,21 @@ export async function applySideChatForkOrigin(
   const hostResumeId = host.resumeId;
 
   if (row.agentKind === 'codex') {
-    // Codex:分叉原语是 forkFrom(宿主 threadId) + 要裁掉的尾部 turn 数。桌面这边
-    // 只算 tail-turn;真正的原生 turn 边界 thread/fork 在 agent.startSession 里做。
-    co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
-    // 没指定分叉点(从最新处)时不传 turn 数 —— agent 侧默认裁 0 个,即 fork 到最新。
-    if (!row.forkedAtMessageId || !deps.resolveCodexForkTailTurns) return { forkFrom: hostResumeId };
-    const tailTurns = await deps.resolveCodexForkTailTurns(hostSessionId, row.forkedAtMessageId);
-    if (tailTurns === undefined) return { forkFrom: hostResumeId };
-    co.vendorOptions = { ...co.vendorOptions, forkTailTurnsToDrop: tailTurns };
+    if (!row.forkedAtMessageId) {
+      co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
+      return { forkFrom: hostResumeId };
+    }
+    if (!deps.resolveCodexForkBoundary) {
+      throw new CodexMessageForkPreparationError('Codex fork boundary resolver is required');
+    }
+    const boundary = await deps.resolveCodexForkBoundary(hostSessionId, row.forkedAtMessageId, hostResumeId)
+      .catch((cause: unknown) => { throw new CodexMessageForkPreparationError(cause); });
+    co.vendorOptions = {
+      ...withSideChatForkOrigin(co.vendorOptions, hostResumeId),
+      forkTailTurnsToDrop: boundary.tailTurnsToDrop,
+      ...(boundary.lastTurnId ? { forkLastTurnId: boundary.lastTurnId } : {}),
+      ...(boundary.forkAtTimestampMs !== undefined ? { forkAtTimestampMs: boundary.forkAtTimestampMs } : {}),
+    };
     return { forkFrom: hostResumeId };
   }
 

@@ -16,6 +16,7 @@ import {
   type MakerSendTransactionSession,
 } from '../makerSendTransaction';
 import type { MakerSessionCreateOpts } from '../sessionRequest';
+import { CodexMessageForkPreparationError } from '../sideChatForkOrigin';
 import { CredentialModeSwitchBusyError } from '../../maker-host/codex-credential-switch';
 import { getResolvedMainLocale } from '../../i18n';
 import { buildMobileClientPromptNote } from '../mobileClientPromptNote';
@@ -1147,6 +1148,26 @@ describe('maker SEND transaction', () => {
     expect(deps.broadcastSessionCreated).toHaveBeenCalledOnce();
     expect(lazySession.send).toHaveBeenCalledOnce();
     expect(lazySession.send).toHaveBeenCalledWith(withUiLanguageNote('first fork message'), expect.anything());
+  });
+
+  it('returns a first-send failure if Codex fork preparation cannot establish a boundary', async () => {
+    const error = new CodexMessageForkPreparationError(new Error('boundary missing'));
+    const { deps } = createDeps({
+      getSession: vi.fn(() => undefined),
+      reconcileCreateOptsWithDb: vi.fn(async () => { throw error; }),
+    });
+
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted('lazy-session', 'hello', {
+      id: 'lazy-session',
+      agentKind: 'codex',
+      workingDir: 'awb://default',
+      model: 'gpt-5.4',
+    })).resolves.toMatchObject({
+      accepted: false,
+      reason: 'LAZY_CREATE_FAILED',
+      outcome: { message: error.message },
+    });
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
   });
 
   it('returns lazy-create failure without dispatching when bootstrap fails', async () => {

@@ -5919,7 +5919,7 @@ export class CodexAgent extends BaseAgent {
     // ── 侧边对话首启:从宿主 thread 分叉出自己的新 thread ──────────────────────
     // 对等 Claude 的 resolveSideChatFork(见 claude-code/side-chat-fork.ts)。桌面在
     // AWB/SSH 的「从消息分叉」会开一条侧边对话,并给它的 createOpts 塞
-    // vendorOptions.forkFromSdkSessionId(宿主 thread id)+ forkTailTurnsToDrop。
+    // vendorOptions 中的宿主 thread ID 与原生轮次边界。
     // Codex 协议没有 message uuid,所以分叉原语是按原生 turn 边界 thread/fork 宿主线程;
     // 这儿把它跑成新 threadId,再把本会话的 resume 目标指向它。
     //
@@ -5933,6 +5933,8 @@ export class CodexAgent extends BaseAgent {
       ownSdkSessionId: sdkSessionId ?? opts.resumeSessionId,
       vendorForkFrom: vo.forkFromSdkSessionId,
       vendorForkTailTurnsToDrop: vo.forkTailTurnsToDrop,
+      vendorForkLastTurnId: vo.forkLastTurnId,
+      vendorForkAtTimestampMs: vo.forkAtTimestampMs,
     });
     let effectiveResumeSessionId = opts.resumeSessionId;
     if (codexSideChatFork.forkFrom) {
@@ -5944,6 +5946,8 @@ export class CodexAgent extends BaseAgent {
       const { newSdkSessionId: forkedThreadId } = await this.forkThreadFromSource({
         sourceSdkSessionId: codexSideChatFork.forkFrom,
         tailTurnsToDrop: codexSideChatFork.tailTurnsToDrop,
+        lastTurnId: codexSideChatFork.lastTurnId,
+        forkAtTimestampMs: codexSideChatFork.forkAtTimestampMs,
         remoteHostId: opts.remoteHostId,
         workingDir: opts.workingDir,
         model: mutableModel,
@@ -13723,6 +13727,8 @@ export class CodexAgent extends BaseAgent {
     const stripEncryptedReasoning = input.stripEncryptedReasoning === true;
     const tailTurnsToDrop = input.tailTurnsToDrop;
     let lastTurnId = input.lastTurnId;
+    const requiresNativeBoundary = tailTurnsToDrop > 0 ||
+      (!stripEncryptedReasoning && (Boolean(lastTurnId) || input.forkAtTimestampMs !== undefined));
     let stripCopyPath: string | undefined;
     // fork 跨 host-create / source-prepare / thread-fork 好几步,裸抛的原始错误
     // 到调用方只剩 "ECONNRESET" 这种没有阶段信息的噪声。用 stage 记下失败发生在
@@ -13809,7 +13815,7 @@ export class CodexAgent extends BaseAgent {
         }
       }
       if (
-        !lastTurnId && (tailTurnsToDrop > 0 || input.forkAtTimestampMs !== undefined) && !stripEncryptedReasoning
+        !lastTurnId && requiresNativeBoundary && !stripEncryptedReasoning
         && codexUserAgentAtLeast(initResp.userAgent, [0, 153, 4])
       ) {
         // 老消息 / 失败消息没有落地的原生锚点。先靠时间戳在 thread/turns/list 的
@@ -13828,9 +13834,9 @@ export class CodexAgent extends BaseAgent {
         lastTurnId && !stripEncryptedReasoning && supportsCodexNativeTurnFork(initResp.userAgent),
       );
       stage = 'thread-fork';
-      if (!usedNativeForkAnchor && tailTurnsToDrop > 0) {
+      if (!usedNativeForkAnchor && requiresNativeBoundary) {
         throw new Error(
-          `Codex app-server ${initResp.userAgent ?? 'unknown'}: cannot trim ${tailTurnsToDrop} tail turn(s) without a native turn anchor`,
+          `Codex app-server ${initResp.userAgent ?? 'unknown'}: cannot fork at the requested boundary without a native turn anchor`,
         );
       }
       const params: ThreadForkParams = {

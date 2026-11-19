@@ -81,7 +81,7 @@ vi.mock('../localDb/client/current', () => ({
 
 let forkSessionAtMessage: typeof import('../maker-orchestration/fork').forkSessionAtMessage;
 let forkSessionStripEncrypted: typeof import('../maker-orchestration/fork').forkSessionStripEncrypted;
-let resolveCodexForkTailTurnsForMessage: typeof import('../maker-orchestration/fork').resolveCodexForkTailTurnsForMessage;
+let resolveCodexForkBoundaryForMessage: typeof import('../maker-orchestration/fork').resolveCodexForkBoundaryForMessage;
 const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 const originalXdtUserDataDir = process.env.XDT_USER_DATA_DIR;
 const tempDirs: string[] = [];
@@ -110,7 +110,7 @@ beforeEach(async () => {
     const mod = await import('../maker-orchestration/fork');
     forkSessionAtMessage = mod.forkSessionAtMessage;
     forkSessionStripEncrypted = mod.forkSessionStripEncrypted;
-    resolveCodexForkTailTurnsForMessage = mod.resolveCodexForkTailTurnsForMessage;
+    resolveCodexForkBoundaryForMessage = mod.resolveCodexForkBoundaryForMessage;
   }
 });
 
@@ -1832,25 +1832,73 @@ describe('forkSessionAtMessage', () => {
   });
 });
 
-describe('resolveCodexForkTailTurnsForMessage', () => {
-  // 辅助对话（Codex 宿主）首启时用它算「在目标消息处分叉，要裁掉尾部几个 turn」。
-  // 与 forkSessionAtMessage 同一套前缀计算，只是不落库、不调 SDK。
-  it('在 user 提问上分叉：数出目标之后的 user turn 数', async () => {
+describe('resolveCodexForkBoundaryForMessage', () => {
+  it.each([
+    { workingDir: 'awb://demo', anchor: 'prior-turn' },
+    { workingDir: 'ssh://host/repo', anchor: undefined },
+  ])('从 $workingDir 的提问分叉时保留此前一轮', async ({ workingDir, anchor }) => {
+    const nativeThreadId = 'codex-thread-source';
     const target = makeMessageRow({ id: 'target-user', role: 'user', createdAt: 3000 });
-
-    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'codex-thread-source' })]);
+    const prior = makeMessageRow({
+      role: 'assistant',
+      createdAt: 2500,
+      agentMeta: anchor ? JSON.stringify({
+        turnCompleted: true,
+        nativeForkAnchor: { agentKind: 'codex', kind: 'turn', sdkSessionId: nativeThreadId, id: anchor },
+      }) : null,
+    });
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'awb:srv-1', workingDir })]);
     selectQueue.push([target]);
+    selectQueue.push([prior]);
     queryMock.mockResolvedValue([
       { role: 'user', content: '"later"' },
       { role: 'user', content: '"target"' },
     ]);
 
     await expect(
-      resolveCodexForkTailTurnsForMessage('src-session', 'target-user'),
-    ).resolves.toBe(2);
-    // 纯计算：绝不该触发 SDK fork 或落库事务。
+      resolveCodexForkBoundaryForMessage('src-session', 'target-user', nativeThreadId),
+    ).resolves.toEqual(anchor
+      ? { tailTurnsToDrop: 2, lastTurnId: anchor }
+      : { tailTurnsToDrop: 2, forkAtTimestampMs: prior.createdAt });
     expect(forkSdkSessionMock).not.toHaveBeenCalled();
     expect(txCalls).toHaveLength(0);
+  });
+
+  it('从助手回复分叉时，以同轮后续输出为时间边界', async () => {
+    const target = makeMessageRow({ role: 'assistant', createdAt: 2500, rowid: 2 });
+    const finalReply = makeMessageRow({ role: 'assistant', createdAt: 2750, rowid: 3 });
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'awb:srv-1' })]);
+    selectQueue.push([target]);
+    selectQueue.push([makeMessageRow({ role: 'user', createdAt: 3000, rowid: 4 })]);
+    selectQueue.push([target, finalReply]);
+    queryMock.mockResolvedValue([{ role: 'user', content: '"later"' }]);
+
+    await expect(
+      resolveCodexForkBoundaryForMessage('src-session', 'assistant', 'codex-thread-source'),
+    ).resolves.toEqual({ tailTurnsToDrop: 1, forkAtTimestampMs: finalReply.createdAt });
+  });
+
+  it('可见历史缺少边界时拒绝分叉，因为原生线程可能有继承的前缀', async () => {
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'awb:srv-1' })]);
+    selectQueue.push([makeMessageRow({ role: 'user' })]);
+    selectQueue.push([]);
+
+    await expect(
+      resolveCodexForkBoundaryForMessage('src-session', 'first-user', 'codex-thread-source'),
+    ).rejects.toMatchObject({ code: 'CODEX_FORK_STATE_UNAVAILABLE' });
+  });
+
+  it('不借用上下文重建前的旧事件时间', async () => {
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'awb:srv-1' })]);
+    selectQueue.push([makeMessageRow({ role: 'user', createdAt: 3000 })]);
+    selectQueue.push([
+      makeMessageRow({ role: 'assistant', createdAt: 2000 }),
+      makeMessageRow({ role: 'context_rebuild', createdAt: 2500 }),
+    ]);
+
+    await expect(
+      resolveCodexForkBoundaryForMessage('src-session', 'first-user-after-rebuild', 'codex-thread-source'),
+    ).rejects.toMatchObject({ code: 'CODEX_FORK_STATE_UNAVAILABLE' });
   });
 
   it('目标消息不属于当前 codex 片段：按不支持报错', async () => {
@@ -1868,7 +1916,7 @@ describe('resolveCodexForkTailTurnsForMessage', () => {
       });
 
     await expect(
-      resolveCodexForkTailTurnsForMessage('src-session', 'old-cc-msg'),
+      resolveCodexForkBoundaryForMessage('src-session', 'old-cc-msg', 'codex-thread-source'),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED_HISTORY' });
   });
 
@@ -1877,7 +1925,7 @@ describe('resolveCodexForkTailTurnsForMessage', () => {
     selectQueue.push([]);
 
     await expect(
-      resolveCodexForkTailTurnsForMessage('src-session', 'nope'),
+      resolveCodexForkBoundaryForMessage('src-session', 'nope', 'codex-thread-source'),
     ).rejects.toMatchObject({ code: 'MESSAGE_NOT_FOUND' });
   });
 });

@@ -1027,7 +1027,7 @@ export function UserMessage({
   // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条辅助对话,由 Server 上的
   // agent 从该消息处分叉(见 useForkAtMessage / sideChatForkOrigin)。两个引擎都接:
   // Claude 用 forkFromSdkSessionId + resumeSessionAt(uuid 锚点),Codex 用
-  // forkFromSdkSessionId + forkTailTurnsToDrop(tail-turn 锚点)。device-link(另一台
+  // 宿主 thread ID + 原生轮次边界。device-link(另一台
   // 机器)仍走原来的远程禁用。
   const forkSupported =
     (!isRemote || awbBacked) && (!agentKind || (capabilities?.fork?.supported ?? true));

@@ -38,6 +38,7 @@ import {
 import { getResolvedMainLocale } from '../i18n.js';
 import { buildUiLanguageErrorNote, turnUiLanguageFromSendOpts } from './uiLanguageErrorNote.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
+import { CodexMessageForkPreparationError } from './sideChatForkOrigin.js';
 import {
   restoreAutoReviewUserIntent,
   SCHEDULED_CONTINUATION_RECEIPT,
@@ -825,7 +826,12 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         // 会话 chip 显示 deepseek-v4-flash-vision-exp、实发 claude-opus-5 → 网关
         // `No available channel` 503)。
         const seeded = { ...(createOpts as CreateOpts), id: sessionId };
-        await deps.reconcileCreateOptsWithDb?.(sessionId, seeded);
+        try {
+          await deps.reconcileCreateOptsWithDb?.(sessionId, seeded);
+        } catch (error) {
+          if (!(error instanceof CodexMessageForkPreparationError)) throw error;
+          return toCompatibleMakerSendResult(createHostSendFailure('LAZY_CREATE_FAILED', error.message));
+        }
         const co = deps.buildCreateOptsWithStderr(seeded);
         phases.mark('liveChecks');
         const lazy = await lazyCreateSession(sessionId, co);

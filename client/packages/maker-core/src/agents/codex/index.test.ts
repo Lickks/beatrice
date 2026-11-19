@@ -22920,6 +22920,76 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
     await agent.dispose();
   });
 
+  it.each([
+    { workingDir: 'awb://default', remoteHostId: 'awb', boundary: { forkLastTurnId: 'requested-turn' }, queriesHistory: false },
+    { workingDir: 'ssh://host/repo', remoteHostId: 'host', boundary: { forkAtTimestampMs: 110_123 }, queriesHistory: true },
+  ])('forks at the requested boundary in $workingDir before resuming the new thread', async ({
+    workingDir, remoteHostId, boundary, queriesHistory,
+  }) => {
+    const agent = new CodexAgent(createDeps({}, {
+      prepareRemoteCodexSession: async () => ({ config: {} }),
+    }));
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadTurnsList) {
+        return { data: [
+          { id: 'hidden-retry', status: 'failed', startedAt: 200 },
+          { id: 'requested-turn', status: 'completed', startedAt: 100 },
+        ], nextCursor: null };
+      }
+      if (method === Method.ThreadFork) {
+        return { thread: { id: FORK_THREAD }, model: 'gpt-5.4', modelProvider: 'openai' };
+      }
+      if (method === Method.ThreadResume) {
+        return { thread: { id: FORK_THREAD }, model: 'gpt-5.4', modelProvider: 'openai', cwd: workingDir };
+      }
+      return undefined;
+    }, { userAgent: 'mock-codex/0.158.0' });
+
+    const handle = await agent.startSession({
+      sessionId: 'side-chat-anchored',
+      model: 'gpt-5.4',
+      workingDir,
+      remoteHostId,
+      vendorOptions: {
+        forkFromSdkSessionId: HOST_THREAD,
+        forkTailTurnsToDrop: queriesHistory ? 0 : 2,
+        ...boundary,
+      },
+    });
+
+    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadTurnsList))
+      .toHaveLength(queriesHistory ? 1 : 0);
+    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadFork || method === Method.ThreadResume))
+      .toEqual([
+        expect.arrayContaining([Method.ThreadFork, expect.objectContaining({
+          threadId: HOST_THREAD, lastTurnId: 'requested-turn',
+        })]),
+        expect.arrayContaining([Method.ThreadResume, expect.objectContaining({ threadId: FORK_THREAD })]),
+      ]);
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it('rejects a timestamp boundary on an older daemon even with no visible turns to trim', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+
+    await expect(agent.startSession({
+      sessionId: 'side-chat-old-daemon',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+      vendorOptions: {
+        forkFromSdkSessionId: HOST_THREAD,
+        forkTailTurnsToDrop: 0,
+        forkAtTimestampMs: 110_123,
+      },
+    })).rejects.toThrow(/without a native turn anchor/);
+
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadFork, expect.anything());
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadResume, expect.anything());
+    await agent.dispose();
+  });
+
   it('fails closed when a tail trim has no native turn anchor (never resumes the host)', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
