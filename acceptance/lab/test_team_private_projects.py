@@ -2,7 +2,7 @@
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, CP_URL, Cp, Node, acc_name, fake, http
 from test_team_tools import ENGINES, by_employee, must, new_issue, team, team_space, wait_run
 
 
@@ -22,10 +22,16 @@ def test_private_project_visibility_for_runs_and_tools(cp: Cp, me: Node, tmp_acc
         }), "添加私有共享文件夹")
         assert team("GET", project_path, member).status == 404
         assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
-        private = new_issue(me, sid, project_id=project["id"], status="backlog")
+        blob = must(http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", token=me.token, data=b"acc-private",
+                         headers={"X-Filename": "acc-private.txt", "Content-Type": "text/plain"}), "上传项目附件")
+        private = new_issue(me, sid, project_id=project["id"], status="backlog", attachment_ids=[blob["id"]])
+        blob_url = f"{CP_URL}/team/v1/blobs/{blob['id']}"
+        assert http("GET", blob_url, token=me.token).body == b"acc-private"
         assert team("GET", f"/issues/{private['id']}", member).status == 404
+        assert http("GET", blob_url, token=member.token).status == 404
 
         must(team("POST", project_path + "/members", me, {"user_ids": [account.user_id]}), "添加项目成员")
+        assert http("GET", blob_url, token=member.token).body == b"acc-private"
         marker = acc_name("private-tool")
         issue = new_issue(member, sid, project_id=project["id"], assignee_type="employee", assignee_id=employee["id"],
                           description=fake(
@@ -38,6 +44,7 @@ def test_private_project_visibility_for_runs_and_tools(cp: Cp, me: Node, tmp_acc
         must(team("DELETE", project_path + "/members/" + account.user_id, me), "移除项目成员")
         assert team("GET", f"/issues/{issue['id']}/runs", member).status == 404
         assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
+        assert http("GET", blob_url, token=member.token).status == 404
         rejected = team("POST", f"/spaces/{sid}/issues", member, {"title": acc_name("blocked"), "project_id": project["id"],
                          "assignee_type": "employee", "assignee_id": employee["id"]})
         assert rejected.status in (400, 404), rejected.body

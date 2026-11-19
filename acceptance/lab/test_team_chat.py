@@ -11,7 +11,7 @@ import pytest
 from lab import Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_spaces import listen
-from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, team_space
+from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, new_issue, team_space
 
 
 def new_chat(node: Node, sid: str, emp: dict[str, Any], **body: Any) -> dict[str, Any]:
@@ -438,7 +438,7 @@ def test_renaming_a_chat_does_not_move_it_in_the_list(cp: Cp, me: Node) -> None:
 @pytest.mark.case("W-1181")
 @pytest.mark.parametrize("engine", ENGINES)
 def test_running_chat_receives_guidance_and_ineligible_input_stays_queued(cp: Cp, me: Node, engine: str) -> None:
-    with team_space(cp, me, engine) as (sid, emp):
+    with team_space(cp, me, engine, fake=True) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
         first = send(me, cid, fake({"bash": "sleep 12"}, {"text": "first turn never received guidance"}))
         pending = wait_head_status(me, cid, "running", timeout=40)
@@ -471,26 +471,31 @@ def test_running_chat_receives_guidance_and_ineligible_input_stays_queued(cp: Cp
 
 
 @pytest.mark.case("W-1182")
-def test_chat_reminder_resumes_the_same_conversation_and_archive_stops_future_checks(cp: Cp, me: Node) -> None:
-    with team_space(cp, me, "claude") as (sid, emp):
+def test_chat_condition_resumes_the_same_conversation_and_archive_stops_future_checks(cp: Cp, me: Node) -> None:
+    with team_space(cp, me, "claude", fake=True) as (sid, emp):
+        watched = new_issue(me, sid, status="todo")
         cid = new_chat(me, sid, emp)["id"]
+        archived = new_chat(me, sid, emp)["id"]
         marker = acc_name("wakeup")
-        send(me, cid, fake(
-            {"tool": "chat_wakeup_create", "input": {
-                "title": "acc-汇报", "instruction": fake({"text": marker}), "after_seconds": 5,
-            }},
-            {"tool": "chat_wakeup_create", "input": {
-                "title": "acc-晚一点", "instruction": "Report back later", "after_seconds": 120,
-            }},
+
+        script = fake(
+            {"tool": "chat_wakeup_create", "input": {"title": "acc-汇报", "instruction": fake({"text": marker}),
+             "condition": {"type": "issue", "issue_id": watched["id"], "status": "in_review"}}},
             {"text": "acc-等待汇报"},
-        ))
+        )
+        send(me, cid, script)
+        send(me, archived, script)
         first = wait_reply(me, cid, 1, timeout=45)
+        wait_reply(me, archived, 1, timeout=45)
+        [pending] = must(team("GET", f"/chats/{cid}/wakeups", me), "读等待条件")
+        assert pending["status"] == "active" and pending["last_run_id"] is None
+        must(team("PATCH", f"/chats/{archived}/archive", me, {"archived": True}), "归档另一段等待中的对话")
+        must(team("PATCH", f"/issues/{watched['id']}", me, {"status": "in_review"}), "走到约定的任务状态")
+
         update = wait_reply(me, cid, 2, timeout=85)
         assert first["run_id"] != update["run_id"] and marker in update["content"], update
-        wakeups = must(team("GET", f"/chats/{cid}/wakeups", me), "读对话跟进")
-        rows = {row["title"]: row for row in wakeups}
-        assert rows["acc-汇报"]["id"] == update["wakeup_id"] and rows["acc-汇报"]["status"] == "fired"
-        assert rows["acc-晚一点"]["status"] == "active"
-        must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": True}), "归档原对话")
-        updated = must(team("GET", f"/chats/{cid}/wakeups", me), "读归档后的跟进")
-        assert {row["title"]: row["status"] for row in updated} == {"acc-汇报": "fired", "acc-晚一点": "cancelled"}
+        [fired] = must(team("GET", f"/chats/{cid}/wakeups", me), "读对话跟进结果")
+        assert fired["id"] == update["wakeup_id"] and fired["status"] == "fired"
+        [cancelled] = must(team("GET", f"/chats/{archived}/wakeups", me), "读归档后的跟进")
+        assert cancelled["status"] == "cancelled" and cancelled["last_run_id"] is None
+        assert len([message for message in messages(me, archived) if message["role"] == "assistant"]) == 1
