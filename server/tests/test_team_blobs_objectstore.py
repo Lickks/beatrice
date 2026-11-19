@@ -98,7 +98,7 @@ def test_disconnected_upload_returns_cancellation_and_keeps_existing_blob(object
 
 
 def test_download_cancellation_before_and_after_headers() -> None:
-    from awb_cp.team.blobs import _BlobDownload
+    from awb_cp.team.blobs import FileDownload
 
     async def check(before_headers: bool) -> list[int]:
         statuses = []
@@ -113,7 +113,7 @@ def test_download_cancellation_before_and_after_headers() -> None:
                 raise BrokenPipeError()
 
         scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}}
-        await _BlobDownload(iter([b"attachment bytes"]))(scope, receive, send)
+        await FileDownload(iter([b"attachment bytes"]))(scope, receive, send)
         return statuses
 
     assert asyncio.run(check(True)) == [499]

@@ -60,7 +60,7 @@ describe('AttachmentPreview', () => {
     api.readBlob.mockResolvedValue(encode('line 1\nline 2'));
     render(<AttachmentPreview file={file('main.py')} onClose={() => {}} />);
     await waitFor(() => expect(document.querySelector('[data-preview-text]')?.textContent).toBe('line 1\nline 2'));
-    expect(api.readBlob).toHaveBeenCalledWith('b-main.py');
+    expect(api.readBlob).toHaveBeenCalledWith('b-main.py', expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: 'attachment.openExternal' }));
     expect(api.openBlob).toHaveBeenCalledWith('b-main.py', 'main.py');
   });

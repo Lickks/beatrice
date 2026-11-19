@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -103,7 +103,17 @@ class _DownloadPeerClosed(Exception):
     pass
 
 
-class _BlobDownload(StreamingResponse):
+class FileDownload(StreamingResponse):
+    def __init__(self, content: Iterator[bytes], **options: Any) -> None:
+        def read():
+            try:
+                yield from content
+            except OSError as error:
+                # Keep source failures distinct from a closed response socket.
+                raise RuntimeError("team file could not be read") from error
+
+        super().__init__(read(), **options)
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def send_file(message: Message) -> None:
             try:
@@ -117,7 +127,7 @@ class _BlobDownload(StreamingResponse):
             else:
                 await super().__call__(scope, receive, send_file)
         except _DownloadPeerClosed:
-            log.debug("team blob download canceled by the client")
+            log.debug("team file download canceled by the client")
 
 
 def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: str, size: int) -> StreamingResponse:
@@ -129,16 +139,8 @@ def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: 
     quoted = quote(filename)
     disposition = (f"attachment; filename*=utf-8''{quoted}" if quoted != filename
                    else f'attachment; filename="{filename}"')
-    def content():
-        try:
-            yield from ctx.objects.iter_bytes(key)
-        except OSError as error:
-            # Starlette treats a socket OSError as a disconnect. A storage
-            # failure while reading the object must still be reported.
-            raise RuntimeError("team blob object could not be read") from error
-
-    return _BlobDownload(content(), media_type=content_type,
-                         headers={"Content-Length": str(int(size)), "Content-Disposition": disposition})
+    return FileDownload(ctx.objects.iter_bytes(key), media_type=content_type,
+                        headers={"Content-Length": str(int(size)), "Content-Disposition": disposition})
 
 
 def blob_view(row: tm.TeamBlob) -> dict[str, Any]:

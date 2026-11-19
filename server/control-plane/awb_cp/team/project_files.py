@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import io
 import posixpath
 import tempfile
 import zipfile
@@ -54,7 +53,7 @@ from sqlalchemy.orm import Session
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import models as tm, project_access as access
-from awb_cp.team.blobs import MAX_BLOB_BYTES, _RequestBodyStream
+from awb_cp.team.blobs import MAX_BLOB_BYTES, FileDownload, _RequestBodyStream
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -570,9 +569,9 @@ def _stream(ctx: TeamContext, key: str, name: str, size: int, sha: str) -> Strea
         ctx.objects.stat(key)
     except ObjectNotFound:
         raise TeamNotFound("file content is missing", "team_project_file_not_found") from None
-    return StreamingResponse(ctx.objects.iter_bytes(key), media_type="application/octet-stream",
-                             headers={"Content-Length": str(int(size)), "Content-Disposition": _disposition(name),
-                                      "X-Sha256": sha})
+    return FileDownload(ctx.objects.iter_bytes(key), media_type="application/octet-stream",
+                        headers={"Content-Length": str(int(size)), "Content-Disposition": _disposition(name),
+                                 "X-Sha256": sha})
 
 
 def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
@@ -662,7 +661,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             cut = len(where) + 1 if where else 0
             files = [(f.path[cut:], f.object_key) for f in _subtree(session, row.id, where) if f.kind == "file"]
             name = (posixpath.basename(where) or "shared-folder") + ".zip"
-        return StreamingResponse(_archive(ctx, files), media_type="application/zip",
+        return FileDownload(_archive(ctx, files), media_type="application/zip",
                                  headers={"Content-Disposition": _disposition(name)})
 
     @router.put("/v1/project-resources/{resource_id}/files/content")
@@ -765,9 +764,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             target = _git_target(session, row)
         where = norm_path(path)
         data = git_file(*target, where)
-        return StreamingResponse(io.BytesIO(data), media_type="application/octet-stream",
-                                 headers={"Content-Length": str(len(data)),
-                                          "Content-Disposition": _disposition(posixpath.basename(where))})
+        return FileDownload(iter((data,)), media_type="application/octet-stream",
+                            headers={"Content-Length": str(len(data)),
+                                     "Content-Disposition": _disposition(posixpath.basename(where))})
 
     # ----- 节点 -----
 
