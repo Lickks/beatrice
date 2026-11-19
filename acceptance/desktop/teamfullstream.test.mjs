@@ -65,7 +65,8 @@ async function fixture(engine, kind, run) {
     await go(page, `#/team/${space.id}/inbox`);
     await press(page.locator('[data-floating-chat="fab"]'));
     await input(floating()).waitFor();
-    await press(floating().getByRole('button', { name: '项目上下文', exact: true }));
+    await press(floating().getByRole('button', { name: '添加', exact: true }));
+    await press(page.getByRole('menuitem', { name: '项目上下文', exact: true }));
     await press(page.getByRole('listbox', { name: '项目上下文' }).getByRole('option', { name: project.title, exact: true }));
     const ready = accName('fullstream-ready');
     await input(floating()).fill(`[${issue.identifier} ${issue.title}](mention://issue/${issue.id})\n不要调用工具，只回复 ${ready}。`);
