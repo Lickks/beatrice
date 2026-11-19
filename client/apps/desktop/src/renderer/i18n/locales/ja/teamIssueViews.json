@@ -167,11 +167,15 @@
     "assignee": "担当者",
     "delete": "削除",
     "deleteTitle": "{{count}}件のイシューを削除しますか？",
-    "deleteDescription": "選択した{{count}}件のイシューとそのコメントが削除されます。元に戻せません。",
+    "deleteDescription": "選択した{{count}}件のイシューを、コメントや添付ファイルへのリンクとともに完全に削除します。実行中の処理は中止され、選択していないサブイシューは独立したイシューになります。",
     "deleteRestricted": "選択したイシューに削除できないものがあるため、すべて削除されません",
     "updated": "{{count}}件のイシューを更新しました",
     "deleted": "{{count}}件のイシューを削除しました",
-    "partial": "{{count}} 件中 {{updated}} 件を更新しました"
+    "outcomeSummary": "更新 {{updated}} 件・変更なし {{unchanged}} 件・スキップ {{skipped}} 件",
+    "deletePartial": "削除 {{deleted}} 件・スキップ {{skipped}} 件",
+    "clearLabels": "ラベルをすべて削除",
+    "selectSkipped": "スキップした課題だけを選択",
+    "writeFailed": "この課題の操作を完了できませんでした。"
   },
   "sort": {
     "properties": "プロパティ"

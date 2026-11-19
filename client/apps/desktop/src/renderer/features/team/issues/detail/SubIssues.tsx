@@ -286,6 +286,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
           clearSelectionOnApply
           className="mb-2"
           onClear={() => setSelected(new Set())}
+          onSelectSkipped={(ids) => setSelected(new Set(ids))}
           onDone={() => onChanged?.()}
           onLocal={(ids, p) => setLocal((m) => new Map([...m, ...ids.map((id) => [id, { ...m.get(id), ...p }] as const)]))}
         />

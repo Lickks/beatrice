@@ -163,11 +163,15 @@
     "assignee": "負責人",
     "delete": "刪除",
     "deleteTitle": "刪除 {{count}} 條任務？",
-    "deleteDescription": "選中的 {{count}} 條任務及其評論會被刪除，無法復原。",
+    "deleteDescription": "永久刪除選取的 {{count}} 條任務及其評論和附件連結。進行中的執行會停止，未選取的子任務會成為獨立任務。",
     "deleteRestricted": "選中的任務裡有你不能刪除的，整批都不會刪除",
     "updated": "已更新 {{count}} 條任務",
     "deleted": "已刪除 {{count}} 條任務",
-    "partial": "已更新 {{updated}}/{{count}} 條任務"
+    "outcomeSummary": "已更新 {{updated}} 條 · 無變化 {{unchanged}} 條 · 略過 {{skipped}} 條",
+    "deletePartial": "已刪除 {{deleted}} 條 · 略過 {{skipped}} 條",
+    "clearLabels": "清除所有標籤",
+    "selectSkipped": "僅選取略過的任務",
+    "writeFailed": "這項任務未能完成操作。"
   },
   "sort": {
     "properties": "屬性"

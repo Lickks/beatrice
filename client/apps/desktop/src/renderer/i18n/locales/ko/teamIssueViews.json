@@ -167,11 +167,15 @@
     "assignee": "담당자",
     "delete": "삭제",
     "deleteTitle": "이슈 {{count}}개를 삭제할까요?",
-    "deleteDescription": "선택한 이슈 {{count}}개와 해당 댓글이 삭제되며 되돌릴 수 없습니다.",
+    "deleteDescription": "선택한 이슈 {{count}}개와 해당 댓글 및 첨부파일 연결을 영구 삭제합니다. 실행 중인 작업은 중단되고 선택하지 않은 하위 이슈는 독립 이슈로 남습니다.",
     "deleteRestricted": "선택한 이슈 중 삭제할 수 없는 것이 있어 전부 삭제되지 않습니다",
     "updated": "이슈 {{count}}개를 업데이트했습니다",
     "deleted": "이슈 {{count}}개를 삭제했습니다",
-    "partial": "{{count}}개 중 {{updated}}개 업데이트됨"
+    "outcomeSummary": "업데이트 {{updated}}개 · 변경 없음 {{unchanged}}개 · 건너뜀 {{skipped}}개",
+    "deletePartial": "삭제 {{deleted}}개 · 건너뜀 {{skipped}}개",
+    "clearLabels": "라벨 모두 지우기",
+    "selectSkipped": "건너뛴 이슈만 선택",
+    "writeFailed": "이 이슈의 작업을 완료하지 못했습니다."
   },
   "sort": {
     "properties": "속성"
