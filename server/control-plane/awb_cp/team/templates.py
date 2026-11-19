@@ -23,11 +23,11 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from awb_cp import avatar_store, models as cm
-from awb_cp.team import employees, models as tm, projects, skills, squads, workflows
+from awb_cp.team import employees, models as tm, project_access as access, projects, skills, squads, workflows
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -98,12 +98,21 @@ def _ids(raw: Any, field: str) -> list[str]:
     return list(dict.fromkeys(raw))
 
 
+def _object_scope(kind: str, space_id: str, principals: access.Principals) -> Any:
+    if kind == "projects":
+        return access.predicate(principals)
+    if kind == "autopilots":
+        return access.project_reference(space_id, tm.TeamAutopilot.project_id, principals)
+    return true()
+
+
 # ---------------------------------------------------------------------------
 # 发布：快照
 # ---------------------------------------------------------------------------
 
 
-def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dict[str, Any]:
+def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
+                   principals: access.Principals) -> dict[str, Any]:
     """按选中的 id 抄白名单字段。引用了没选进来的对象：可有可无的（Skill 挂载、项目负责人、工作流处理人、
     自动化的项目、上级目标）直接不带；缺了就装不起来的（小队 leader / 成员、自动化执行方、目标负责人）报
     ``template_incomplete``，``data.missing`` 列出缺哪个、被谁引用。员工挂着的 Skill 也属于缺了装不起来（required）。"""
@@ -113,7 +122,8 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         ids = _ids(body.get(field), field)
         model, pk, _ = MODEL[kind]
         found = {getattr(r, pk): r for r in session.scalars(
-            select(model).where(getattr(model, pk).in_(ids), model.space_id == space_id))} if ids else {}
+            select(model).where(getattr(model, pk).in_(ids), model.space_id == space_id,
+                                _object_scope(kind, space_id, principals)))} if ids else {}
         if missing := [i for i in ids if i not in found]:
             raise TeamError(f"{field}: {missing[0]} is not in this team space", "template_invalid")
         rows[kind] = [found[i] for i in ids]
@@ -296,9 +306,9 @@ def _name_field(kind: str) -> str:
     return MODEL[kind][2]
 
 
-def _taken(session: Session, space_id: str, kind: str) -> set[str]:
+def _taken(session: Session, space_id: str, kind: str, principals: access.Principals) -> set[str]:
     model, _, attr = MODEL[kind]
-    q = select(getattr(model, attr)).where(model.space_id == space_id)
+    q = select(getattr(model, attr)).where(model.space_id == space_id, _object_scope(kind, space_id, principals))
     if kind == "employees":
         q = q.where(model.deleted_at.is_(None))  # 删掉的员工把名字让出来（已归档的照旧占着）
     elif kind == "squads":
@@ -308,10 +318,11 @@ def _taken(session: Session, space_id: str, kind: str) -> set[str]:
     return set(session.scalars(q))
 
 
-def _existing(session: Session, space_id: str, kind: str) -> list[dict[str, str]]:
+def _existing(session: Session, space_id: str, kind: str, principals: access.Principals) -> list[dict[str, str]]:
     """目标空间里能被「用已有的」接上的对象：没归档、没删的。"""
     model, pk, attr = MODEL[kind]
-    q = select(getattr(model, pk), getattr(model, attr)).where(model.space_id == space_id)
+    q = select(getattr(model, pk), getattr(model, attr)).where(model.space_id == space_id,
+                                                             _object_scope(kind, space_id, principals))
     if kind == "employees":
         q = q.where(model.deleted_at.is_(None), model.archived_at.is_(None))
     elif kind == "squads":
@@ -336,11 +347,11 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-def plan(session: Session, space_id: str, content: dict[str, Any]) -> list[dict[str, Any]]:
-    """每个对象在目标团队空间里的建议名：同空间同名（含本模板里先分到的名字）给「名称 (2)」。"""
+def plan(session: Session, space_id: str, content: dict[str, Any], principals: access.Principals) -> list[dict[str, Any]]:
+    """与目标团队空间里可见的对象或本模板中已分配的名字重复时，建议「名称 (2)」。"""
     items = []
     for kind in KINDS:
-        taken = _taken(session, space_id, kind)
+        taken = _taken(session, space_id, kind, principals)
         for obj in content.get(kind) or []:
             name = obj[_name_field(kind)]
             new, n = name, 2
@@ -352,16 +363,16 @@ def plan(session: Session, space_id: str, content: dict[str, Any]) -> list[dict[
     return items
 
 
-def preview(session: Session, space_id: str, row: tm.TeamTemplate) -> dict[str, Any]:
+def preview(session: Session, space_id: str, row: tm.TeamTemplate, principals: access.Principals) -> dict[str, Any]:
     """安装前看一眼：每项的建议名、撞名时同名的已有对象（``existing_id``，可以直接接上）、它离不开哪些项（``needs``），
     数字员工还带模板里的引擎和要填的环境变量名；``existing`` 是本空间里能接上的已有对象。"""
     content = row.content_json or {}
-    existing = {kind: _existing(session, space_id, kind) for kind in USABLE}
+    existing = {kind: _existing(session, space_id, kind, principals) for kind in USABLE}
     by_name = {kind: {o["name"]: o["id"] for o in objs} for kind, objs in existing.items()}
     needs = needs_of(content)
     employees_by_key = {e["key"]: e for e in content.get("employees") or []}
     items = []
-    for item in plan(session, space_id, content):
+    for item in plan(session, space_id, content, principals):
         kind = f"{item['kind']}s"
         item["needs"] = needs.get(item["key"], [])
         item["existing_id"] = by_name[kind].get(item["name"]) if kind in USABLE and item["conflict"] else None
@@ -379,7 +390,8 @@ _CHOICE_FIELDS = {
 }
 
 
-def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any) -> dict[str, dict[str, Any]]:
+def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any,
+             principals: access.Principals) -> dict[str, dict[str, Any]]:
     """校验安装请求的 ``items``：模板里每一项都要给，``create`` 带最后的名字（员工另带引擎、模型、思考强度、环境变量值），
     ``use`` 带本空间里已有对象的 id，``skip`` 不装。装的项离不开的项被 skip 了报 ``template_dependency_skipped``。"""
     if not isinstance(raw, dict):
@@ -389,8 +401,8 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any)
         raise TeamError(f"items.{unknown[0]} is not in this template", "template_invalid")
     if missing := [k for k in objs if k not in raw]:
         raise TeamError(f"items.{missing[0]} is required: create, use or skip it", "template_invalid")
-    usable = {kind: {o["id"] for o in _existing(session, space_id, kind)} for kind in USABLE}
-    taken = {kind: _taken(session, space_id, kind) for kind in KINDS}
+    usable = {kind: {o["id"] for o in _existing(session, space_id, kind, principals)} for kind in USABLE}
+    taken = {kind: _taken(session, space_id, kind, principals) for kind in KINDS}
     out: dict[str, dict[str, Any]] = {}
     for key, (kind, obj) in objs.items():
         field = f"items.{key}"
@@ -444,11 +456,11 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any)
 
 
 def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_id: str, user_id: str,
-            items: Any) -> dict[str, Any]:
+            items: Any, principals: access.Principals) -> dict[str, Any]:
     """一个事务里按 ``items`` 新建；任何一步失败整笔回滚。所有者 / 创建者 / 提出人都是安装人。
     「用已有的」直接接上本空间的对象，不改它；可有可无的引用指向不装的项时不带。"""
     content = tpl.content_json or {}
-    choices = _choices(session, space_id, content, items)
+    choices = _choices(session, space_id, content, items, principals)
     ids: dict[str, str] = {k: c["id"] for k, c in choices.items() if c["action"] == "use"}
     created: dict[str, list[dict[str, Any]]] = {kind: [] for kind in KINDS}
     made_workflows: dict[str, str] = {}
@@ -551,18 +563,25 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
 # ---------------------------------------------------------------------------
 
 
-def _live(session: Session, kind: str, obj_id: str) -> tuple[str, bool]:
+def _live(session: Session, kind: str, space_id: str, obj_id: str,
+          principals: access.Principals) -> tuple[str, bool] | None:
     """(现在的名字, 还在不在)：员工删了 / 归档了、小队归档了、自动化归档了都算不在。"""
     model, _, attr = MODEL[kind]
     row = session.get(model, obj_id)
     if row is None:
         return "", False
+    if row.space_id != space_id:
+        return None
+    if kind == "projects" and not access.project_visible(session, row, principals):
+        return None
+    if kind == "autopilots" and not access.allows(session, space_id, row.project_id, principals):
+        return None
     gone = ((kind == "employees" and (row.deleted_at or row.archived_at))
             or (kind == "squads" and row.archived_at) or (kind == "autopilots" and row.status == "archived"))
     return getattr(row, attr), not gone
 
 
-def install_view(session: Session, rec: tm.TeamTemplateInstall) -> dict[str, Any]:
+def install_view(session: Session, rec: tm.TeamTemplateInstall, principals: access.Principals) -> dict[str, Any]:
     tpl = session.get(tm.TeamTemplate, rec.template_id)
     content = (tpl.content_json if tpl else None) or {}
     names = {obj["key"]: obj[_name_field(kind)] for kind in KINDS for obj in content.get(kind) or []}
@@ -570,7 +589,10 @@ def install_view(session: Session, rec: tm.TeamTemplateInstall) -> dict[str, Any
     items = []
     for kind in KINDS:
         for key, obj_id in (made.get(kind) or {}).items():
-            name, present = _live(session, kind, obj_id)
+            live = _live(session, kind, rec.space_id, obj_id, principals)
+            if live is None:
+                continue
+            name, present = live
             items.append({"kind": _singular(kind), "key": key, "id": obj_id, "name": name or names.get(key, ""),
                           "present": present})
     return {
@@ -588,7 +610,7 @@ def _count(session: Session, model: Any, *conds: Any) -> int:
     return int(session.scalar(select(func.count()).select_from(model).where(*conds)) or 0)
 
 
-def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_id: str
+def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_id: str, principals: access.Principals
          ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     """撤销一次安装：这次新建、之后没被用起来的东西删掉（自动化归档），用起来了的留下并写明原因。
     返回 (删掉的, 留下的, 要在提交后删的数字员工)：删员工要先让节点清工位，不能在这个事务里做。"""
@@ -599,8 +621,14 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
     kept: list[dict[str, Any]] = []
 
     def rows(kind: str) -> list[tuple[str, Any]]:
-        model = MODEL[kind][0]
-        return [(k, r) for k, i in (made.get(kind) or {}).items() if (r := session.get(model, i)) is not None]
+        ids = made.get(kind) or {}
+        if not ids:
+            return []
+        model, pk, _ = MODEL[kind]
+        visible = {getattr(r, pk): r for r in session.scalars(
+            select(model).where(model.space_id == rec.space_id, getattr(model, pk).in_(ids.values()),
+                                _object_scope(kind, rec.space_id, principals)))}
+        return [(key, visible[obj_id]) for key, obj_id in ids.items() if obj_id in visible]
 
     def note(bucket: list, kind: str, row: Any, reason: str | None = None) -> None:
         item = {"kind": _singular(kind), "id": getattr(row, MODEL[kind][1]), "name": getattr(row, MODEL[kind][2])}
@@ -754,8 +782,9 @@ def _source_ids(body: dict[str, Any]) -> dict[str, list[str]]:
             for kind in KINDS}
 
 
-def _snapshot_or_empty(session: Session, space_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    content = build_snapshot(session, space_id, body)
+def _snapshot_or_empty(session: Session, space_id: str, body: dict[str, Any],
+                       principals: access.Principals) -> dict[str, Any]:
+    content = build_snapshot(session, space_id, body, principals)
     if not any(content[kind] for kind in KINDS):
         raise TeamError("pick at least one thing to put in the template", "template_empty")
     return content
@@ -768,14 +797,14 @@ def _install_record(session: Session, install_id: str) -> tm.TeamTemplateInstall
     return rec
 
 
-def undo_install(ctx: TeamContext, install_id: str, user_id: str) -> dict[str, Any]:
+def undo_install(ctx: TeamContext, install_id: str, user_id: str, principals: access.Principals) -> dict[str, Any]:
     """撤销一次安装（权限：目标团队空间 owner / admin）。数字员工在提交后逐个走删除流程，节点那步失败的留在已归档。"""
     with ctx.session() as session:
         rec = _install_record(session, install_id)
         require_admin(session, rec.space_id, user_id)
         if rec.status == "undone":
             raise TeamConflict("this install was already undone", "template_install_undone")
-        removed, kept, doomed = undo(ctx, session, rec, user_id)
+        removed, kept, doomed = undo(ctx, session, rec, user_id, principals)
         rec.status, rec.undone_at, rec.undone_by = "undone", iso(), user_id
         names = {e: session.get(tm.TeamEmployee, e).name for e in doomed}
         space_id = rec.space_id
@@ -789,7 +818,7 @@ def undo_install(ctx: TeamContext, install_id: str, user_id: str) -> dict[str, A
     with ctx.session() as session:
         publish(session, "template:install_undone", {"install_id": install_id}, space_id=space_id,
                 actor_type=ACTOR_MEMBER, actor_id=user_id)
-        return {**install_view(session, _install_record(session, install_id)), "removed": removed, "kept": kept}
+        return {**install_view(session, _install_record(session, install_id), principals), "removed": removed, "kept": kept}
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -802,7 +831,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
             name = _text(body.get("name"), "name", MAX_NAME, required=True)
-            content = _snapshot_or_empty(session, space_id, body)
+            content = _snapshot_or_empty(session, space_id, body, access.member(user["id"]))
             now = iso()
             row = tm.TeamTemplate(id=new_id("ttpl"), name=name, description=_text(body.get("description"), "description", MAX_DESCRIPTION),
                                   source_space_id=space_id, published_by=user["id"], status="published",
@@ -824,7 +853,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_admin(session, row.source_space_id, user["id"])
             row.name = _text(body.get("name"), "name", MAX_NAME, required=True)
             row.description = _text(body.get("description"), "description", MAX_DESCRIPTION)
-            row.content_json = _snapshot_or_empty(session, row.source_space_id, body)
+            row.content_json = _snapshot_or_empty(session, row.source_space_id, body, access.member(user["id"]))
             row.summary_json = _summary(row.content_json)
             row.source_ids_json = _source_ids(body)
             row.version, row.updated_at = int(row.version) + 1, iso()
@@ -872,7 +901,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = _published(session, template_id, user["id"])
             require_member(session, space_id, user["id"])
-            return ok(preview(session, space_id, row))
+            return ok(preview(session, space_id, row, access.member(user["id"])))
 
     @router.post("/v1/templates/{template_id}/install")
     def install_template(template_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -881,7 +910,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = _published(session, template_id, user["id"])
             require_admin(session, space_id, user["id"])
-            result = install(ctx, session, row, space_id=space_id, user_id=user["id"], items=body.get("items"))
+            result = install(ctx, session, row, space_id=space_id, user_id=user["id"], items=body.get("items"),
+                             principals=access.member(user["id"]))
         # 提交后再把新 AI 用户推给归属节点（节点据此建 Linux 用户、工位）
         result["warnings"] = sorted(set(employees._push_projections(
             ctx, [c["id"] for c in result["created"]["employees"]])))
@@ -893,11 +923,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             rows = session.scalars(select(tm.TeamTemplateInstall).where(tm.TeamTemplateInstall.space_id == space_id)
                                    .order_by(tm.TeamTemplateInstall.created_at.desc()))
-            return ok([install_view(session, r) for r in rows])
+            return ok([install_view(session, r, access.member(user["id"])) for r in rows])
 
     @router.post("/v1/template-installs/{install_id}/undo")
     def undo_install_route(install_id: str, user: dict = Depends(current_user)):
-        return ok(undo_install(ctx, install_id, user["id"]))
+        return ok(undo_install(ctx, install_id, user["id"], access.member(user["id"])))
 
 
 # ---------------------------------------------------------------------------
@@ -952,10 +982,11 @@ def _register_tools(ctx: TeamContext) -> None:
     @tool("template_preview", "What installing a template into this team space would create: each item's key, "
           "suggested name (\"Name (2)\" when taken), existing_id of the same-named object already here, needs, and "
           "for employees the template's engine and the environment variable names to fill. existing lists the "
-          "skills / employees / squads / projects here that template items can be mapped onto.",
+          "skills / employees / squads / projects you can access that template items can be mapped onto.",
           {"template_id": template_ref}, ("template_id",))
     def template_preview(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return preview(session, ident.space_id, _published(session, args["template_id"], reader(session, ident)))
+        return preview(session, ident.space_id, _published(session, args["template_id"], reader(session, ident)),
+                       access.for_identity(session, ident))
 
     @tool("template_install", "Install a template into this team space. Every item is created unless listed in "
           "skip (not installed) or use (mapped onto an existing skill / employee / squad / project here: its id). "
@@ -978,7 +1009,8 @@ def _register_tools(ctx: TeamContext) -> None:
         skip, use = set(args.get("skip") or []), dict(args.get("use") or {})
         names, env = dict(args.get("names") or {}), dict(args.get("env") or {})
         items: dict[str, Any] = {}
-        for item in plan(session, ident.space_id, row.content_json or {}):
+        principals = access.for_identity(session, ident)
+        for item in plan(session, ident.space_id, row.content_json or {}, principals):
             key = item["key"]
             if key in skip:
                 items[key] = {"action": "skip"}
@@ -989,19 +1021,20 @@ def _register_tools(ctx: TeamContext) -> None:
                 if item["kind"] == "employee":
                     items[key].update(engine=args.get("engine"), model=args.get("model"),
                                       effort=args.get("effort") or "", env=env.get(key) or {})
-        result = install(ctx, session, row, space_id=ident.space_id, user_id=user_id, items=items)
+        result = install(ctx, session, row, space_id=ident.space_id, user_id=user_id, items=items, principals=principals)
         employees.push_after_commit(ctx, session, [c["id"] for c in result["created"]["employees"]])
         return result
 
     @tool("template_installs_list", "Templates installed into this team space: when, by whom, which version (and "
-          "the template's latest version), and each object it created with whether it is still there.", {})
+          "the template's latest version), and the objects you can access with whether they are still there.", {})
     def template_installs_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         rows = session.scalars(select(tm.TeamTemplateInstall).where(tm.TeamTemplateInstall.space_id == ident.space_id)
                                .order_by(tm.TeamTemplateInstall.created_at.desc()))
-        return {"installs": [install_view(session, r) for r in rows]}
+        principals = access.for_identity(session, ident)
+        return {"installs": [install_view(session, r, principals) for r in rows]}
 
     @tool("template_install_undo", "Undo one template install in this team space: objects it created that nobody "
-          "has used yet are deleted (autopilots archived); ones already in use (tasks, runs) are kept and listed with "
+          "has used yet are deleted (autopilots archived) if you can access them; ones already in use are listed with "
           "the reason. Owner / admin only.",
           {"install_id": _p("string", "Install id (from template_installs_list)")}, ("install_id",),
           visible=_may_manage_employees)
@@ -1010,4 +1043,4 @@ def _register_tools(ctx: TeamContext) -> None:
         rec = _install_record(session, args["install_id"])
         if rec.space_id != ident.space_id:
             raise TeamNotFound("template install not found", "template_install_not_found")
-        return undo_install(ctx, rec.id, user_id)
+        return undo_install(ctx, rec.id, user_id, access.for_identity(session, ident))

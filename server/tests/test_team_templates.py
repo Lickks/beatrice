@@ -156,6 +156,28 @@ def test_snapshot_never_carries_credentials(env: Env) -> None:
     assert qa[0]["status"]["name"] == "QA" and qa[0]["handler"] == {"type": "none"}
 
 
+def test_publish_and_version_follow_current_project_access(env: Env) -> None:
+    ids = env.build()
+    env.req("POST", f"/spaces/{env.src}/members", json={"user_id": env.carol["id"], "role": "admin"})
+    tpl = env.publish(ids, env.carol).json()["result"]
+    env.req("PATCH", f"/projects/{ids['project']}", json={"visibility": "private", "title": "Internal project"})
+    env.req("PATCH", f"/autopilots/{ids['autopilot']}", json={"description": "Internal runbook"})
+
+    for change in ({"autopilot_ids": []}, {"project_ids": []}):
+        response = env.publish(ids, env.carol, **change)
+        assert (response.status_code, response.json()["code"]) == (400, "template_invalid")
+        assert "Internal project" not in response.text and "Internal runbook" not in response.text
+    body = {"name": "New version", "project_ids": [ids["project"]]}
+    denied = env.call("POST", f"/templates/{tpl['id']}/versions", env.carol, json=body)
+    assert (denied.status_code, denied.json()["code"]) == (400, "template_invalid")
+    original = env.req("GET", f"/templates/{tpl['id']}", env.dave)
+    assert (original["version"], original["name"]) == (1, "Starter team")
+    assert original["content"]["projects"][0]["title"] == "Site"
+    assert original["content"]["autopilots"][0]["description"] == "runbook"
+    updated = env.req("POST", f"/templates/{tpl['id']}/versions", json=body)
+    assert updated["content"]["projects"][0]["title"] == "Internal project"
+
+
 def test_incomplete_references(env: Env) -> None:
     ids = env.build()
     r = env.publish(ids, employee_ids=[ids["lead"]])  # 小队成员 Dev 没选
@@ -289,6 +311,37 @@ def test_preview_lists_existing_needs_and_employee_runtime(env: Env) -> None:
     assert detail["needs"]["q1"] == ["e1"] and detail["source_ids"]["employee_ids"] == [ids["lead"], ids["dev"]]
 
 
+def test_preview_and_install_only_offer_accessible_target_projects(env: Env) -> None:
+    tpl = env.publish(env.build()).json()["result"]
+    project = env.req("POST", f"/spaces/{env.dst}/projects",
+                      json={"title": "Site", "visibility": "private"})
+    helper = env.req("POST", f"/spaces/{env.dst}/employees",
+                     json={"name": "Helper", "engine": "claude", "model": "m1"})
+    env.req("POST", f"/spaces/{env.dst}/autopilots", json={
+        "title": "Nightly", "execution_mode": "create_issue", "project_id": project["id"],
+        "assignee_type": "employee", "assignee_id": helper["id"],
+    })
+    url = f"/templates/{tpl['id']}/preview"
+    owner = env.req("POST", url, json={"space_id": env.dst})
+    admin = env.req("POST", url, env.carol, json={"space_id": env.dst})
+    employee = env.tool(env.token(helper["id"], env.dst), "template_preview",
+                        {"template_id": tpl["id"]}).json()["result"]
+    assert owner["existing"]["project"] == [{"id": project["id"], "name": "Site"}]
+    assert {i["key"]: i["new_name"] for i in owner["items"] if i["key"] in ("p1", "a1")} == {
+        "p1": "Site (2)", "a1": "Nightly (2)",
+    }
+    for restricted in (admin, employee):
+        assert restricted["existing"]["project"] == []
+        assert {i["key"]: i["new_name"] for i in restricted["items"] if i["key"] in ("p1", "a1")} == {
+            "p1": "Site", "a1": "Nightly",
+        }
+    items = env.items(tpl["id"], env.carol, p1={"action": "use", "id": project["id"]})
+    response = env.call("POST", f"/templates/{tpl['id']}/install", env.carol,
+                        json={"space_id": env.dst, "items": items})
+    assert (response.status_code, response.json()["code"]) == (400, "template_invalid")
+    assert env.req("GET", f"/spaces/{env.dst}/template-installs", env.carol) == []
+
+
 def test_install_items_are_validated(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
@@ -395,6 +448,31 @@ def test_undo_keeps_employee_with_runs(env: Env) -> None:
     env.token(dev, env.dst)  # 跑过一次
     res = env.req("POST", f"/template-installs/{out['install_id']}/undo", env.carol)
     assert (res["removed"], [(k["id"], k["reason"]) for k in res["kept"]]) == ([], [(dev, "has_runs")])
+
+
+def test_install_history_and_undo_follow_current_project_access(env: Env) -> None:
+    tpl = env.publish(env.build()).json()["result"]
+    out = env.req("POST", f"/templates/{tpl['id']}/install",
+                  json={"space_id": env.dst, "items": env.items(tpl["id"])})
+    project_id = out["created"]["projects"][0]["id"]
+    autopilot_id = out["created"]["autopilots"][0]["id"]
+    lead_id = out["created"]["employees"][0]["id"]
+    env.req("PATCH", f"/projects/{project_id}", json={"visibility": "private", "title": "Internal project"})
+    env.req("PATCH", f"/autopilots/{autopilot_id}", json={"title": "Internal automation"})
+    history_url = f"/spaces/{env.dst}/template-installs"
+    [owner] = env.req("GET", history_url)
+    [admin] = env.req("GET", history_url, env.carol)
+    [employee] = env.tool(env.token(lead_id, env.dst), "template_installs_list", {}).json()["result"]["installs"]
+    assert {i["name"] for i in owner["items"]} >= {"Internal project", "Internal automation"}
+    for record in (admin, employee):
+        assert {i["key"] for i in record["items"]} == {"s1", "e1", "e2", "q1", "g1"}
+
+    undone = env.req("POST", f"/template-installs/{out['install_id']}/undo", env.carol)
+    assert undone["status"] == "undone"
+    assert all(i["kind"] not in ("project", "autopilot") for i in undone["items"] + undone["removed"] + undone["kept"])
+    assert env.req("GET", f"/projects/{project_id}")["visibility"] == "private"
+    autopilot = env.req("GET", f"/autopilots/{autopilot_id}")
+    assert autopilot["status"] == "paused" and autopilot["project_id"] == project_id
 
 
 def test_publish_new_version(env: Env) -> None:
