@@ -1,8 +1,8 @@
 // 用量默认按 token 显示：D-2121 回复底栏的用量格和右下角 chip 的本任务段写 token，不写金额 [双]。
 import assert from 'node:assert/strict';
 import {
-  acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
-  ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
+  acc, after, app, before, chooseEngine, chooseModel, closeMenus, currentEngine, deleteSession, detach,
+  ensureFixtureProject, node, openNewDraftForProject, press, sendChatMessage, sessionRow, test, waitSessionIdle,
 } from './desktop.mjs';
 
 /** 两个引擎的模型目录里都有、出字快的模型。 */
@@ -11,6 +11,21 @@ const TOKENS = /^\d+(\.\d)?[kMB]? tokens$/;
 let page;
 let WS;
 let originalEngine;
+let originalShowsTokens;
+
+async function showTaskTokens(enabled) {
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+  const submenu = page.getByRole('menuitem', { name: /^任务信息/ });
+  await submenu.hover();
+  const option = page.getByRole('menuitem', { name: 'Token', exact: true });
+  await option.waitFor();
+  const selected = await option.locator('svg.lucide-check').count() > 0;
+  if (selected !== enabled) await press(option);
+  await closeMenus(page);
+  return selected;
+}
+
 const created = [];
 
 before(async () => {
@@ -18,12 +33,14 @@ before(async () => {
   WS = await ensureFixtureProject(page);
   await openNewDraftForProject(page, WS);
   originalEngine = await currentEngine(page);
+  originalShowsTokens = await showTaskTokens(true);
 });
 
 after(async () => {
   const errors = [];
   for (const id of created) await deleteSession(page, id).catch((e) => errors.push(e));
   try {
+    if (originalShowsTokens !== undefined) await showTaskTokens(originalShowsTokens);
     await openNewDraftForProject(page, WS);
     if (originalEngine) await chooseEngine(page, originalEngine);
   } finally {
@@ -70,5 +87,8 @@ for (const engine of ['Claude', 'Codex']) {
       `底栏显示 ${number}${suffix} tokens，服务端记账 ${expected} tokens`);
     await chip.hover();
     await page.getByText('本任务 Token 统计最近 30 天已入账的用量。', { exact: true }).waitFor();
+    const sidebarTokens = sessionRow(page, id).getByTitle('本任务 Token 统计最近 30 天已入账的用量。');
+    await sidebarTokens.waitFor({ timeout: 30_000 });
+    assert.equal((await sidebarTokens.innerText()).trim(), number + suffix);
   });
 }

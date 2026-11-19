@@ -342,7 +342,7 @@ export function createXdtHelperMcpServer(
     const day = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
     registry.register({
       name: 'get_usage_task_ranking', category: 'beatrice',
-      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。会话底栏「本任务」与本工具使用同一账本，底栏统计最近 30 天已入账的 Token。',
+      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。会话底栏「本任务」和侧栏任务信息的「Token」使用同一账本，统计最近 30 天已入账的 Token。',
       inputShape: { start_date: day, end_date: day },
       handler: ({ start_date, end_date }) => usageResult(() => deps.usageTaskRanking!(start_date, end_date)),
     });

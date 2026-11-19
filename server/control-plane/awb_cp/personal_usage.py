@@ -83,10 +83,10 @@ def _task_totals(service: Any, user_id: str, start: date, end: date, fetch: Call
     return totals, data, errors
 
 
-def usage_task_total(service: Any, user: dict[str, Any], session_id: str, start: date, end: date,
-                     fetch_totals: Callable) -> dict[str, Any]:
+def usage_task_totals(service: Any, user: dict[str, Any], session_ids: list[str], start: date, end: date,
+                      fetch_totals: Callable) -> dict[str, Any]:
     totals, _, errors = _task_totals(service, user["id"], start, end, fetch_totals)
-    return {"total_tokens": totals.get(session_id, 0), "errors": list(errors.values())}
+    return {"totals": {sid: totals.get(sid, 0) for sid in session_ids}, "errors": list(errors.values())}
 
 
 def usage_task_ranking(service: Any, user: dict[str, Any], start: date, end: date,

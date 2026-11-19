@@ -125,6 +125,30 @@ export async function readAwbSessionIdBinding(
   return binding.awbSessionId;
 }
 
+/** Resolve a batch from the live bindings and one local database query. */
+export async function readAwbSessionIdBindings(sessionIds: string[]): Promise<Map<string, string>> {
+  const bindings = new Map<string, string>();
+  const missing: string[] = [];
+  for (const id of sessionIds) {
+    const cached = sessionMap.get(id);
+    if (cached) bindings.set(id, cached.awbSessionId);
+    else missing.push(id);
+  }
+  if (missing.length) {
+    const { getDbClient } = await import('../localDb/client/current.js');
+    const { sessions } = await import('../localDb/schema.js');
+    const { inArray } = await import('drizzle-orm');
+    const rows = await getDbClient().drizzle.select({
+      id: sessions.id, awbSessionId: sessions.awbSessionId, sdkSessionId: sessions.sdkSessionId,
+    }).from(sessions).where(inArray(sessions.id, missing));
+    for (const row of rows) {
+      const boundId = row.awbSessionId?.trim() || decodeAwbSdkSessionId(row.sdkSessionId);
+      if (boundId) bindings.set(row.id, boundId);
+    }
+  }
+  return bindings;
+}
+
 async function persistDesktopAwbBinding(
   desktopSessionId: string,
   awbSessionId: string,

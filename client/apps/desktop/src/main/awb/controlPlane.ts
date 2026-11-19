@@ -179,10 +179,10 @@ export async function getPersonalUsageTaskRanking(startDate: unknown, endDate: u
   return requestPersonalUsage('/me/usage-task-ranking', usageTaskRange(startDate, endDate));
 }
 
-export async function getPersonalUsageTaskTotal(sessionId: string, startDate: unknown, endDate: unknown): Promise<unknown> {
-  return requestPersonalUsage('/me/usage-task-total', {
-    ...usageTaskRange(startDate, endDate), session_id: sessionId,
-  }, 20_000);
+export async function getPersonalUsageTaskTotals(sessionIds: string[], startDate: unknown, endDate: unknown) {
+  return await requestPersonalUsage('/me/usage-task-totals', {
+    ...usageTaskRange(startDate, endDate), session_ids: sessionIds,
+  }, 20_000) as { totals: Record<string, number>; errors: unknown[] };
 }
 
 function usageTaskRange(startDate: unknown, endDate: unknown) {

@@ -68,7 +68,7 @@ vi.mock('../httpClient.js', () => ({
 vi.mock('../controlPlane.js', () => ({
   createAwbNodeClient: vi.fn(() => ({ rpc: H.nodeRpc })),
   getPersonalUsageHistory: (days: number) => H.personalUsage(days),
-  getPersonalUsageTaskTotal: (...args: unknown[]) => H.personalTaskTotal(...args),
+  getPersonalUsageTaskTotals: (...args: unknown[]) => H.personalTaskTotal(...args),
   getNodeUsage: (params: Record<string, unknown>) => H.nodeUsage(params),
   loginAwb: (...args: unknown[]) => H.loginAwb(...args),
   logoutAwbSession: (credentials: unknown) => H.logoutAwbSession(credentials),
@@ -144,7 +144,7 @@ vi.mock('../../maker-ipc/terminal-handlers.js', () => ({
 
 vi.mock('../chatTransport.js', () => ({
   clearAwbSessionMap: () => H.clearAwbSessionMap(),
-  readAwbSessionIdBinding: (id: string) => H.readUsageBinding(id),
+  readAwbSessionIdBindings: (ids: string[]) => H.readUsageBinding(ids),
 }));
 
 vi.mock('../../file-browser/awb-watch.js', () => ({
@@ -368,14 +368,14 @@ it('routes personal history through the control plane rather than the current no
 
 it('looks up a task total by the desktop session’s existing server binding', async () => {
   H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };
-  H.readUsageBinding.mockResolvedValueOnce('sess_bound');
-  H.personalTaskTotal.mockResolvedValueOnce({ total_tokens: 953_700_000, errors: [] });
-  const result = await getHandler('awb:rpc')({}, 'personal_usage_task_total', {
-    session_id: 'desktop-a', start_date: '2026-11-01', end_date: '2026-11-17',
+  H.readUsageBinding.mockResolvedValueOnce(new Map([['desktop-a', 'sess_bound']]));
+  H.personalTaskTotal.mockResolvedValueOnce({ totals: { sess_bound: 953_700_000 }, errors: [] });
+  const result = await getHandler('awb:rpc')({}, 'personal_usage_task_totals', {
+    session_ids: ['desktop-a', 'desktop-b'], start_date: '2026-11-01', end_date: '2026-11-17',
   });
-  expect(H.readUsageBinding).toHaveBeenCalledWith('desktop-a');
-  expect(H.personalTaskTotal).toHaveBeenCalledWith('sess_bound', '2026-11-01', '2026-11-17');
-  expect(result).toEqual({ result: { total_tokens: 953_700_000, errors: [] } });
+  expect(H.readUsageBinding).toHaveBeenCalledWith(['desktop-a', 'desktop-b']);
+  expect(H.personalTaskTotal).toHaveBeenCalledWith(['sess_bound'], '2026-11-01', '2026-11-17');
+  expect(result).toEqual({ result: { totals: { 'desktop-a': 953_700_000 }, errors: [] } });
 });
 
 it('reads the signed-in account’s personal quota from its current node', async () => {
