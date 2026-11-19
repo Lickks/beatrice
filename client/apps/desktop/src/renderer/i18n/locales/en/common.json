@@ -6208,6 +6208,7 @@
       "missingDir": "Folder not found"
     },
     "pendingQueue": {
+      "queued": "Queued",
       "regionAria": "Pending message queue",
       "listAria": "Queued messages",
       "pausedFooter": "Task stopped, queue paused",

@@ -29,6 +29,7 @@ import {
   ChevronUp,
   GripVertical,
   Pencil,
+  Paperclip,
   Trash2,
 } from 'lucide-react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react';
@@ -37,6 +38,7 @@ import { useTranslation } from 'react-i18next';
 
 import { SortableList } from '@/components/sidebar/SortableList';
 import { SentInlineAtomBody } from '@/components/chat/SentInlineAtomBody';
+import { ChatImageView } from '@/components/chat/ChatImageView';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -93,6 +95,7 @@ interface PendingQueuePanelProps {
   onEditLock?: (clientId: string, locked: boolean) => void;
   ariaLabel?: string;
   mergedWithBelow?: boolean;
+  inConversation?: boolean;
   steerShortcutLabel?: string;
 }
 
@@ -160,6 +163,7 @@ export function PendingQueuePanel({
   onEditLock,
   ariaLabel,
   mergedWithBelow = false,
+  inConversation = false,
   steerShortcutLabel,
   turnRunning = false,
 }: PendingQueuePanelProps): ReactElement | null {
@@ -301,8 +305,9 @@ export function PendingQueuePanel({
       role="region"
       aria-label={resolvedAriaLabel}
       className={cn(
-        'w-full overflow-hidden',
-        mergedWithBelow
+        'w-full',
+        inConversation ? null : 'overflow-hidden',
+        inConversation ? null : mergedWithBelow
           ? 'border-b border-[var(--chat-input-border)]'
           : 'rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)]',
       )}
@@ -322,14 +327,16 @@ export function PendingQueuePanel({
         role="list"
         ariaLabel={t('newChat.pendingQueue.listAria')}
         rowClassName="pending-queue-sortable-row"
-        className="pending-queue-scroll flex max-h-[196px] flex-col gap-0 overflow-y-auto overscroll-contain px-1 pb-0.5 pt-1.5 [scrollbar-gutter:stable_both-edges]"
+        className={inConversation
+          ? 'flex flex-col gap-2'
+          : 'pending-queue-scroll flex max-h-[196px] flex-col gap-0 overflow-y-auto overscroll-contain px-1 pb-0.5 pt-1.5 [scrollbar-gutter:stable_both-edges]'}
         renderItem={(entry, originalIdx) => {
           const rowPresentation = getPendingQueueRowPresentation(entry);
           const isPendingEnqueue = entry.isPendingEnqueue === true;
           const isRowActive = isPendingQueueRowActive(rowActivity, entry.clientId);
           const isRowEditing = entry.clientId === editingClientId;
           const isSteering = steeringClientIds.includes(entry.clientId);
-          const showActions = !isPendingEnqueue && (isRowActive || isSteering || isRowEditing);
+          const showActions = !isPendingEnqueue && (inConversation || isRowActive || isSteering || isRowEditing);
           const canSteerRow = Boolean(onSteer) && rowPresentation.canSteer;
           const canEditRow =
             Boolean(onEditBegin) &&
@@ -395,7 +402,9 @@ export function PendingQueuePanel({
             : hasStructuredAtoms ? (
                 <SentInlineAtomBody
                   agentReferences={agentReferences}
-                  className="relative top-px inline-flex min-w-0 max-w-full items-center gap-1 text-13 leading-[1.25]"
+                  className={inConversation
+                    ? 'min-w-0 whitespace-pre-wrap text-14 [overflow-wrap:anywhere]'
+                    : 'relative top-px inline-flex min-w-0 max-w-full items-center gap-1 text-13 leading-[1.25]'}
                   content={chatMessageContent}
                   pastedTextRanges={entry.chatMessage.pastedTextRanges}
                   quotesEncoded={entry.chatMessage.quotesEncoded}
@@ -493,12 +502,15 @@ export function PendingQueuePanel({
                 setBodyTipClientId((current) => (current === entry.clientId ? null : current));
               }}
               aria-selected={isRowActive}
+              data-queued-message={inConversation ? entry.clientId : undefined}
               className={cn(
                 'group flex gap-1.5 rounded-[8px] border border-transparent px-2 py-0.5',
                 // 单行展示态整行垂直居中, 让 drag handle / 文字 / actions 光学对齐;
                 // 编辑态仅保留行高亮与取消入口，正文统一在主输入框修改。
-                'items-center',
-                (isRowActive || isRowEditing) && 'bg-[var(--chat-input-chip-bg)]',
+                inConversation
+                  ? 'ml-auto w-fit max-w-full items-start rounded-xl bg-[var(--msg-user-bg)] py-2'
+                  : 'items-center',
+                !inConversation && (isRowActive || isRowEditing) && 'bg-[var(--chat-input-chip-bg)]',
               )}
             >
               <button
@@ -518,7 +530,42 @@ export function PendingQueuePanel({
               >
                 <GripVertical size={12} strokeWidth={2} aria-hidden />
               </button>
-              {rowPresentation.isOrca || rowPresentation.isScheduler ? (
+              {inConversation ? (
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 text-12 text-[var(--text-secondary)]">
+                    <span>{t('newChat.pendingQueue.queued')}</span>
+                    {rowPresentation.senderLabel && <span>{rowPresentation.senderLabel}</span>}
+                  </div>
+                  {!rowPresentation.isSyntheticTrigger && (
+                    <>
+                      {(entry.chatMessage.images?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {entry.chatMessage.images?.map((image, index) => (
+                            <ChatImageView
+                              key={index}
+                              src={'url' in image ? image.url : `data:${image.mimeType};base64,${image.base64}`}
+                              filename={image.originalName ?? `image-${index + 1}`}
+                              variant="user-attached"
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {entry.chatMessage.files?.map((file, index) => (
+                        <span
+                          key={`${file.path}:${index}`}
+                          className="mr-1 inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 text-12"
+                        >
+                          <Paperclip size={12} className="shrink-0" aria-hidden />
+                          <span className="truncate" title={file.name}>{file.name}</span>
+                        </span>
+                      ))}
+                    </>
+                  )}
+                  <div data-queue-row-body className="whitespace-pre-wrap text-14 [overflow-wrap:anywhere]">
+                    {pendingRowContent}
+                  </div>
+                </div>
+              ) : rowPresentation.isOrca || rowPresentation.isScheduler ? (
                 <div
                   aria-label={t(
                     rowPresentation.isScheduler

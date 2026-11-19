@@ -903,7 +903,7 @@ export type AskUserViewerState = 'expanded' | 'minimized';
  * It rides along inside `chatMessage`; main input projection decides whether
  * it remains queued or has been accepted into the visible message stream.
  * Until then, the message lives only in `pendingQueue` and is rendered by
- * `PendingQueuePanel` above the ChatInput.
+ * `PendingQueuePanel` as a pending row outside the persisted history.
  */
 export interface QueuedMessage extends Omit<
   AgentInputQueuedMessage,
@@ -915,7 +915,7 @@ export interface QueuedMessage extends Omit<
    * F-QUEUE-DEFER: 预构建的 user ChatMessage 形态。sendMessage 时一次性 build
    * 好(含 images/files/createdAt),交给 main input coordinator 做接受/排队判定。
    * 在 main projection 确认接受前 UI 只能在 `pendingQueue` 里看到这条(由
-   * PendingQueuePanel 渲染),消息流里不出现。
+   * PendingQueuePanel 渲染)，不会作为历史消息写入消息流。
    */
   chatMessage: ChatMessage & { role: 'user' };
   /** device-link 控制端本地态：enqueue 尚未确认受理；不进入 wire / DB。 */

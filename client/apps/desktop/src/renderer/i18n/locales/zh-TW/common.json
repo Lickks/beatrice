@@ -7546,6 +7546,7 @@
       }
     },
     "pendingQueue": {
+      "queued": "排隊中",
       "showLess": "收起",
       "steeringAria": "第 {{index}} 條待傳送訊息正在插話",
       "regionAria": "待傳送訊息佇列",

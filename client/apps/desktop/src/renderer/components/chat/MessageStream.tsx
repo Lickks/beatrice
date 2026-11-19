@@ -461,6 +461,7 @@ interface MessageStreamProps {
   historyWindowHasIsland?: boolean;
   /** Dynamic bottom padding (px) to reserve space for the input overlay */
   bottomPadding?: number;
+  pendingQueueTargetRef?: (target: HTMLDivElement | null) => void;
   /** Distance from the chat viewport bottom to the topmost occupied bottom-center layer. */
   bottomCenterClearanceOffset?: number;
   /** Content width — shared with the input overlay so chat stream + input
@@ -2940,6 +2941,7 @@ function CompleteMessageStream({
   hasMoreMessages,
   historyWindowHasIsland = false,
   bottomPadding,
+  pendingQueueTargetRef,
   bottomCenterClearanceOffset,
   contentWidth,
   focusMessageClientId,
@@ -6221,6 +6223,9 @@ function CompleteMessageStream({
                       onOpenForkOrigin, ghostCardSnapshot, activeErrorClientId, enterMessage,
                     }} />;
                   })}
+                  {pendingQueueTargetRef && windowCoversEnd && !shareSelectionActive && (
+                    <div ref={pendingQueueTargetRef} className="empty:hidden" />
+                  )}
                 </div>}</MessageViewport>
               </div>
             </div>

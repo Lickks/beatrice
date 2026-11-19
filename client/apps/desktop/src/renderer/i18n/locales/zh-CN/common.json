@@ -6206,6 +6206,7 @@
       "missingDir": "目录不存在"
     },
     "pendingQueue": {
+      "queued": "排队中",
       "regionAria": "待发送消息队列",
       "listAria": "队列消息",
       "pausedFooter": "任务已停止，队列暂停",

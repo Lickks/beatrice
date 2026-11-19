@@ -1308,6 +1308,7 @@ export function CCAgentSessionView({
   // `bottomPadding` → MessageStream pins to the wrong "bottom".
   // A setState-based callback ref re-runs the observer effect on every node swap.
   const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
+  const [queueStreamTarget, setQueueStreamTarget] = useState<HTMLDivElement | null>(null);
   const overlayRef = useCallback((node: HTMLDivElement | null) => {
     setOverlayEl(node);
   }, []);
@@ -4355,6 +4356,7 @@ export function CCAgentSessionView({
       hasMoreMessages={hasMoreMessages}
       historyWindowHasIsland={historyWindowHasIsland}
       bottomPadding={overlayHeight}
+      pendingQueueTargetRef={setQueueStreamTarget}
       bottomCenterClearanceOffset={bottomCenterClearanceOffset}
       contentWidth={messageWidth}
       focusMessageClientId={focusedMessageTarget?.clientId ?? null}
@@ -5071,6 +5073,7 @@ export function CCAgentSessionView({
                   isAgentBusy={isAgentBusy}
                   onStop={handleStopSession}
                   pendingQueue={pendingQueue}
+                  pendingQueueTarget={queueStreamTarget}
                   disabled={
                     remoteHandoffPreparing ||
                     session?.source === 'review' ||

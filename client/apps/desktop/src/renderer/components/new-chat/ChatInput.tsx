@@ -532,6 +532,7 @@ interface ChatInputProps {
    * `PendingQueuePanel`). Empty array hides the panel entirely.
    */
   pendingQueue?: QueuedMessage[];
+  pendingQueueTarget?: HTMLDivElement | null;
   /** F-QUEUE-DEFER: queue panel expanded state. */
   queueExpanded?: boolean;
   /** F-QUEUE-DEFER: toggle queue panel expanded/collapsed. */
@@ -1028,6 +1029,7 @@ export function ChatInput({
   isAgentBusy,
   onStop,
   pendingQueue,
+  pendingQueueTarget,
   queueExpanded = false,
   onQueueExpandedChange,
   onQueueRemove,
@@ -1256,12 +1258,12 @@ export function ChatInput({
     const handler = (e: MouseEvent) => {
       const root = paletteAnchorRef.current;
       if (!root) return;
-      if (root.contains(e.target as Node)) return;
+      if (root.contains(e.target as Node) || pendingQueueTarget?.contains(e.target as Node)) return;
       onQueueExpandedChange(false);
     };
     document.addEventListener('mousedown', handler, true);
     return () => document.removeEventListener('mousedown', handler, true);
-  }, [queueExpanded, onQueueExpandedChange]);
+  }, [queueExpanded, onQueueExpandedChange, pendingQueueTarget]);
 
   // ── 工具行宽度自适应 ────────────────────────────────────────────────
   // 测 input card（mergedCardRef）实际宽度，窄宽时自动收紧工具行。主会话被右栏
@@ -7428,7 +7430,7 @@ export function ChatInput({
     pendingQueue && pendingQueue.length > 0 && onQueueExpandedChange && onQueueRemove
       ? { queue: pendingQueue, onExpandedChange: onQueueExpandedChange, onRemove: onQueueRemove }
       : null;
-  const showQueuePanel = queuePanelState !== null;
+  const showQueuePanel = queuePanelState !== null && !pendingQueueTarget;
   // Orca / topSlot 也走 fused-wrapper 模式:外层 wrapper 拿 border + rounded,
   // 内部 topSlot 与 textarea 用 1px hairline 分隔但看起来是一张卡。
   const showTopSlot = !!topSlot;
@@ -7441,9 +7443,31 @@ export function ChatInput({
   const useCompactMiddleToolbar =
     isCreateAgentVariant && (toolbarWidth == null ? narrowToolbar : toolbarWidth < 600);
   const useUltraCompactToolbar = useNarrowToolbar && (toolbarWidth == null || toolbarWidth < 420);
+  const queuePanel = queuePanelState && (
+    <PendingQueuePanel
+      queue={queuePanelState.queue}
+      expanded={queueExpanded}
+      onToggle={() => queuePanelState.onExpandedChange(!queueExpanded)}
+      onRemove={queuePanelState.onRemove}
+      editingClientId={queueEditingClientId}
+      onEditBegin={onQueueEditBegin}
+      onSteer={onQueueSteer ? handleQueueSteer : undefined}
+      steeringClientIds={steeringQueueClientIds}
+      paused={queuePaused}
+      turnRunning={showStopButton}
+      onResume={onQueueResume}
+      onReorder={onQueueReorder}
+      onInteractionLock={onQueueInteractionLock}
+      onEditLock={onQueueEditLock}
+      mergedWithBelow={!pendingQueueTarget}
+      inConversation={Boolean(pendingQueueTarget)}
+      steerShortcutLabel={steerShortcutLabel}
+    />
+  );
 
   return (
     <div className="relative flex w-full flex-col items-center gap-4" data-chat-input-root>
+      {pendingQueueTarget && queuePanel && createPortal(queuePanel, pendingQueueTarget)}
       {/* 计划模式激活态 chip(输入框上方,与 GoalIndicator 同形)。-mb-2 抵一部分
           root gap-4,让 chip 与输入框间距接近 GoalIndicator 的节奏。 */}
       {planModeEntry && planModeEnabled && (
@@ -7501,26 +7525,7 @@ export function ChatInput({
             ],
           )}
         >
-          {queuePanelState && (
-            <PendingQueuePanel
-              queue={queuePanelState.queue}
-              expanded={queueExpanded}
-              onToggle={() => queuePanelState.onExpandedChange(!queueExpanded)}
-              onRemove={queuePanelState.onRemove}
-              editingClientId={queueEditingClientId}
-              onEditBegin={onQueueEditBegin}
-              onSteer={onQueueSteer ? handleQueueSteer : undefined}
-              steeringClientIds={steeringQueueClientIds}
-              paused={queuePaused}
-              turnRunning={showStopButton}
-              onResume={onQueueResume}
-              onReorder={onQueueReorder}
-              onInteractionLock={onQueueInteractionLock}
-              onEditLock={onQueueEditLock}
-              mergedWithBelow
-              steerShortcutLabel={steerShortcutLabel}
-            />
-          )}
+          {!pendingQueueTarget && queuePanel}
           {showTopSlot && (
             <div className="border-b border-[var(--chat-input-border)] px-[11px] py-2">
               {topSlot}
