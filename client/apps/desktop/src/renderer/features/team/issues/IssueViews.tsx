@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
-import { useScrollRestore } from '../components/scrollRestore';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { HoverCard } from '../components/HoverCard';
 import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
@@ -1221,7 +1221,8 @@ export function IssueBoardView({
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
-  useScrollRestore(scrollKey ?? '', boardRef, Boolean(scrollKey), false, 'scrollLeft');
+  const rememberBoard = useScrollRestore(scrollKey ?? '', boardRef, Boolean(scrollKey), false, 'scrollLeft');
+  const attachBoard = useScrollCaptureRef(boardRef, rememberBoard);
   const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > [data-board-columns] > *');
   const pan = useBoardDragPan(boardRef);
   const groups: DndGroup[] = useMemo(
@@ -1250,7 +1251,7 @@ export function IssueBoardView({
     <IssueDndContext dnd={dnd} overlay={(issue) => <IssueCard overlay issue={issue} display={display} showProject={effective !== 'project'} showAssignee={effective !== 'assignee'} dragging={false} onOpen={onOpen} />}>
     <div className="relative h-full">
       <div
-        ref={boardRef}
+        ref={attachBoard}
         data-board-scroller=""
         onPointerDown={pan.onPointerDown}
         onPointerMove={pan.onPointerMove}

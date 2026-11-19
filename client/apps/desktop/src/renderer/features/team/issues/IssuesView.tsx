@@ -33,7 +33,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
-import { useScrollRestore } from '../components/scrollRestore';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { BatchToolbar, useBatchContextMenu } from '../issue-views/BatchToolbar';
@@ -411,7 +411,9 @@ export function IssuesView({
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
   const scrollKey = `issues:${viewKey}:${activeId ?? ''}:${config.mode}`;
-  const rememberScroll = useScrollRestore(scrollKey, body, !loading);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const rememberScroll = useScrollRestore(scrollKey, bodyRef, !loading);
+  const attachBody = useScrollCaptureRef(bodyRef, rememberScroll, setBody);
   const workingRuns = useWorkingRuns(spaceId);
   // 筛选菜单打开时才去取每项的任务数
   const [filterOpen, setFilterOpen] = useState(false);
@@ -902,7 +904,7 @@ export function IssuesView({
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
       <IssuePeekHost peek={peek}>
       <IssueScrollParentContext.Provider value={body}>
-      <div ref={setBody} onContextMenuCapture={batchContext.onContextMenuCapture}
+      <div key={scrollKey} ref={attachBody} onContextMenuCapture={batchContext.onContextMenuCapture}
         className={cn('wallpaper-scroll-state min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {error ? (
           <LoadFailed message={t('list.loadFailed')} onRetry={refresh} />

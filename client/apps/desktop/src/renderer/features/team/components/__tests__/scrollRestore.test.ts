@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, renderHook } from '@testing-library/react';
+import { fireEvent, render, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { useScrollRestore } from '../scrollRestore';
+import { createElement, useRef } from 'react';
+import { useScrollCaptureRef, useScrollRestore } from '../scrollRestore';
 
 describe('useScrollRestore', () => {
   it('captures the last list position before the browser clamps it on a layout change', () => {
@@ -20,18 +21,22 @@ describe('useScrollRestore', () => {
     expect(element.scrollTop).toBe(520);
   });
 
-  it('restores each horizontal view independently after remounting', () => {
-    const first = document.createElement('div');
-    const last = document.createElement('div');
-    const original = renderHook(() => useScrollRestore('horizontal-first', first, true, false, 'scrollLeft'));
-    first.scrollLeft = 420;
-    fireEvent.scroll(first);
-    original.unmount();
-    const next = renderHook(() => useScrollRestore('horizontal-last', last, true, false, 'scrollLeft'));
-    expect(last.scrollLeft).toBe(0);
-    next.unmount();
-    renderHook(() => useScrollRestore('horizontal-first', last, true, false, 'scrollLeft'));
-    expect(last.scrollLeft).toBe(420);
-    expect(last.scrollTop).toBe(0);
+  it('captures positions on detach even when the browser has yet to issue a scroll event', () => {
+    function View({ id, axis }: { id: string; axis: 'scrollLeft' | 'scrollTop' }) {
+      const element = useRef<HTMLDivElement>(null);
+      const remember = useScrollRestore(id, element, true, false, axis);
+      const capture = useScrollCaptureRef(element, remember);
+      return createElement('div', { key: id, ref: capture });
+    }
+    const list = render(createElement(View, { id: 'latest-list', axis: 'scrollTop' }));
+    (list.container.firstElementChild as HTMLElement).scrollTop = 520;
+    list.rerender(createElement(View, { id: 'latest-board', axis: 'scrollLeft' }));
+    (list.container.firstElementChild as HTMLElement).scrollLeft = 420;
+    list.unmount();
+
+    const board = render(createElement(View, { id: 'latest-board', axis: 'scrollLeft' }));
+    expect((board.container.firstElementChild as HTMLElement).scrollLeft).toBe(420);
+    board.rerender(createElement(View, { id: 'latest-list', axis: 'scrollTop' }));
+    expect((board.container.firstElementChild as HTMLElement).scrollTop).toBe(520);
   });
 });

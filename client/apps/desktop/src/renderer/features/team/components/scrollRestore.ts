@@ -36,6 +36,7 @@ export function useScrollRestore(
   useLayoutEffect(() => {
     const el = elementOf(root);
     if (!el || !ready) return;
+    restoring.current = false;
     let frame = 0;
     let attempts = 0;
     let stable = 0;
@@ -69,7 +70,7 @@ export function useScrollRestore(
     el.addEventListener('wheel', onInput, { passive: true });
     el.addEventListener('pointerdown', onInput, { passive: true });
     return () => {
-      onInput();
+      cancelAnimationFrame(frame);
       el.removeEventListener('scroll', remember);
       el.removeEventListener('wheel', onInput);
       el.removeEventListener('pointerdown', onInput);
@@ -77,4 +78,19 @@ export function useScrollRestore(
   }, [key, offset, ready, remember, root, skipRestore]);
 
   return remember;
+}
+
+/** Ref detach happens before a view's contents are removed and can clamp its position. */
+export function useScrollCaptureRef<T extends HTMLElement>(
+  ref: RefObject<T | null>,
+  remember: () => void,
+  onAttach?: (element: T | null) => void,
+) {
+  return useCallback((element: T | null) => {
+    const previous = ref.current;
+    if (previous === element) return;
+    if (previous) remember();
+    ref.current = element;
+    onAttach?.(element);
+  }, [onAttach, ref, remember]);
 }
