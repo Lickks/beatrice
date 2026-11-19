@@ -87,6 +87,12 @@ def test_personal_saved_view_can_be_read_and_used_after_creation() -> None:
     assert view["id"] in {item["id"] for item in e.ok(token, "view_list")}
     assert issue["id"] in {item["id"] for item in e.ok(token, "view_issues", {"view": view["id"]})["issues"]}
 
+    shared = e.ok(token, "view_create", {"name": "Shared", "shared": True})
+    change_scope = {"view": shared["id"], "expected_revision": shared["revision"], "config": {"scope": "my"}}
+    e.fail(token, "view_update", change_scope, 400, "team_issue_view_invalid")
+    e.fail(token, "view_create", {"name": "Out of scope", "config": {"scope": "invalid"}}, 400, "team_issue_view_invalid")
+    assert e.ok(token, "view_get", {"view": shared["id"]})["shared"] is True
+
 
 def test_issue_delete_dry_run_checks_all_refs_without_deleting() -> None:
     e = Env()

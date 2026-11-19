@@ -336,7 +336,7 @@ export function IssuesView({
   const savedViewScope = scope ? 'my' : 'issues';
   const saved = useSavedViews(savedViews ? spaceId : '', savedViewScope);
   const activeView = saved.views.find((v) => v.id === activeId) ?? null;
-  const applied = useRef<string | null>(null);
+  const applied = useRef<{ id: string; revision: number; config: ViewConfig } | null>(null);
   /** 刚保存、列表还没刷新回来的视图：这段时间里找不到它不算被删 */
   const justSaved = useRef<string | null>(null);
   useEffect(() => {
@@ -347,13 +347,19 @@ export function IssuesView({
       return;
     }
     if (activeView && justSaved.current === activeView.id) justSaved.current = null;
-    const id = activeView?.id ?? null;
-    if (applied.current === id) return;
-    const wasView = applied.current !== null;
-    applied.current = id;
-    if (activeView) setConfig(normalizeConfig(activeView.config));
-    else if (wasView) setConfig(loadConfig(viewKey));
-  }, [savedViews, activeId, activeView, saved.loaded, setParams, viewKey]);
+    const previous = applied.current;
+    if (activeView) {
+      if (previous?.id === activeView.id && (
+        activeView.revision <= previous.revision || !sameConfig(config, previous.config)
+      )) return;
+      const normalized = normalizeConfig(activeView.config);
+      applied.current = { id: activeView.id, revision: activeView.revision, config: normalized };
+      setConfig(normalized);
+    } else if (previous) {
+      applied.current = null;
+      setConfig(loadConfig(viewKey));
+    }
+  }, [savedViews, activeId, activeView, saved.loaded, setParams, viewKey, config]);
   const selectView = (id: string | null) =>
     setParams((p) => {
       if (id) p.set('view', id);
@@ -361,7 +367,7 @@ export function IssuesView({
       return p;
     });
   const onSaved = (view: SavedView) => {
-    applied.current = view.id;
+    applied.current = { id: view.id, revision: view.revision, config: normalizeConfig(view.config) };
     justSaved.current = view.id;
     saved.refresh();
     selectView(view.id);
@@ -925,7 +931,7 @@ export function IssuesView({
         className={hiddenFooter ? 'bottom-11' : undefined}
       />
       {savedViews && (
-        <SaveViewDialog spaceId={spaceId} scope={savedViewScope} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
+        <SaveViewDialog spaceId={spaceId} scope={savedViewScope} myScope={scope} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
       )}
       {savedViews && (
         <ManageViewsDialog

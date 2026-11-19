@@ -503,7 +503,8 @@ def view_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: d
     return create_saved_view(session, ident.space_id, args, ident.employee_id)
 
 
-@_tool("view_update", "view", "Update a saved issue view using its current revision.",
+@_tool("view_update", "view", "Update a saved issue view using its current revision. The Issues / My Issues scope "
+       "is fixed at creation; use config.my_scope to change the tab of a personal view.",
        {"view": _VIEW_REF, "expected_revision": _p("integer", "Revision from view_get", minimum=1), **_VIEW_WRITABLE},
        required=("view", "expected_revision"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
 def view_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
