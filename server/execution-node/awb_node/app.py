@@ -96,6 +96,7 @@ SLOW_RPC_METHODS = frozenset({
     "savepoint_delete",
     "worktree_create",
     "worktree_remove",
+    "worktree_restore",
     "workspace_exec",
     "workspace_exec_syntax",
     "workspace_delete",

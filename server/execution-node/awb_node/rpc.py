@@ -49,7 +49,7 @@ OPERATOR_FS_RPC_METHODS = frozenset({
     "ssh_project_add", "ssh_project_remove", "ssh_target_get", "ssh_target_set",
     "team_solo_attach", "team_solo_detach",
     "workflow_progress_get", "task_output_get", "transcript_list", "transcript_read",
-    "worktree_detect", "worktree_branches", "worktree_suggest_name", "worktree_create", "worktree_remove",
+    "worktree_detect", "worktree_branches", "worktree_suggest_name", "worktree_create", "worktree_remove", "worktree_restore",
     "subagent_settings_get", "subagent_settings_set",
 })
 
@@ -239,6 +239,7 @@ class RpcRouter:
             "worktree_suggest_name": self.worktree_suggest_name,
             "worktree_create": self.worktree_create,
             "worktree_remove": self.worktree_remove,
+            "worktree_restore": self.worktree_restore,
             "operator_usage": self.operator_usage,
             "claude_subscription_usage": self.claude_subscription_usage,
             "codex_subscription_usage": self.codex_subscription_usage,
@@ -1482,6 +1483,22 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
         result["rel"] = Path(result["path"]).relative_to(workspace).as_posix()
         self._quota_invalidate(ctx)
+        return result
+
+    def worktree_restore(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._savepoint_repo_root(ctx, params)
+        name, directory, apply = params.get("name"), params.get("dir"), params.get("apply")
+        if not isinstance(name, str) or not isinstance(directory, str) or not isinstance(apply, bool):
+            raise RpcError("name, dir and apply required", "bad_params")
+        if apply:
+            self._quota_check(ctx, 0)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = worktree_mod.restore(root, name, dir_name=directory, apply=apply, uid=uid, gid=gid)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+        if apply and result["state"] == "present":
+            self._quota_invalidate(ctx)
         return result
 
     def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

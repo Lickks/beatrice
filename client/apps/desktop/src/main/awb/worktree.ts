@@ -329,6 +329,25 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
   }
 }
 
+export async function awbRestoreWorktree(
+  worktreePath: string,
+  apply: boolean,
+): Promise<{ state: 'present' | 'restorable' | 'gone'; branch?: string; baseRepo: string; name: string }> {
+  const { workspace, rel } = parseAwbWorkdirParts(worktreePath);
+  const parts = rel.split('/');
+  const dir = parts.at(-2);
+  const name = parts.at(-1);
+  if (!dir || !name || !isManagedWorktreeDirectoryName(dir)) {
+    return { state: 'gone', baseRepo: '', name: '' };
+  }
+  const cwd = parts.slice(0, -2).join('/');
+  const baseRepo = `awb://${workspace}${cwd ? `/${cwd}` : ''}`;
+  const result = await requireAwbClient().rpc<{ state: 'present' | 'restorable' | 'gone'; branch?: string }>(
+    'worktree_restore', { workspace, ...(cwd ? { cwd } : {}), name, dir, apply },
+  );
+  return { ...result, baseRepo, name };
+}
+
 /**
  * Remove a managed AWB worktree (`worktree_remove` RPC). Called from the local
  * recycle chain when the registered meta.path is an AWB logical path — the

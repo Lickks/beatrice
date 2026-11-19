@@ -12,6 +12,7 @@ from awb_node.workspace.worktree import (
     detect,
     list_branches,
     remove,
+    restore,
     suggest_name,
     validate_worktree_name,
 )
@@ -62,6 +63,25 @@ def test_detect_inside_worktree(git_repo: Path) -> None:
     assert info["is_git_repo"] is True
     assert info["is_inside_worktree"] is True
     assert info["current_branch"] == "beatrice/alpha"
+
+
+def test_restore_reuses_retained_branch_and_commits(git_repo: Path) -> None:
+    created = create(git_repo, "restored", "main")
+    checkout = Path(created["path"])
+    (checkout / "retained.txt").write_text("kept on the worktree branch", encoding="utf-8")
+    _git(checkout, "add", "retained.txt")
+    _git(checkout, "commit", "-m", "keep worktree change")
+    directory = checkout.parent.name
+    assert remove(git_repo, "restored", dir_name=directory)
+    assert restore(git_repo, "restored", dir_name=directory, apply=False) == {
+        "state": "restorable", "branch": "beatrice/restored",
+    }
+    assert not checkout.exists()
+    assert restore(git_repo, "restored", dir_name=directory, apply=True) == {
+        "state": "present", "branch": "beatrice/restored",
+    }
+    assert (checkout / "retained.txt").read_text(encoding="utf-8") == "kept on the worktree branch"
+    assert not (git_repo / "retained.txt").exists()
 
 
 def test_list_branches_after_create(git_repo: Path) -> None:
