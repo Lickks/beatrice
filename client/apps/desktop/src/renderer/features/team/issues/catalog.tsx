@@ -24,6 +24,7 @@ import {
   squadAllListOptions,
   squadListOptions,
   statusListOptions,
+  type ProjectRow,
   workspaceKeys,
 } from '../query/queries';
 import { useTeamSpaceId } from '../nav';
@@ -34,7 +35,6 @@ import type {
   TeamEmployeeLite,
   TeamLabel,
   TeamMember,
-  TeamProjectLite,
   TeamProperty,
   TeamSquadLite,
   TeamStatus,
@@ -48,7 +48,10 @@ export interface IssueCatalog {
   members: TeamMember[];
   employees: TeamEmployeeLite[];
   squads: TeamSquadLite[];
-  projects: TeamProjectLite[];
+  /** 任务的可分配项目。现有项目关系按 id 查整个字典。 */
+  projects: ProjectRow[];
+  archivedProjects?: ReadonlyMap<string, ProjectRow>;
+  archivedProjectsPending?: boolean;
   /** 我把任务派给谁的次数（`<类型>:<id>` → 次数，照 Multica assignee-frequency），负责人选择器按它排序 */
   frequency: Map<string, number>;
   loaded: boolean;
@@ -82,6 +85,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const squadsQ = useQuery(squadListOptions(spaceId), teamQueryClient);
   const allSquadsQ = useQuery(squadAllListOptions(spaceId), teamQueryClient);
   const projectsQ = useQuery(projectListOptions(spaceId), teamQueryClient);
+  const archivedProjectsQ = useQuery(projectListOptions(spaceId, true), teamQueryClient);
   const frequencyQ = useQuery(assigneeFrequencyOptions(spaceId), teamQueryClient);
 
   // 小队 / 项目 / 派活次数接口没上线（报错）时当空，不挡住整个字典
@@ -97,6 +101,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       workspaceKeys.employees(spaceId),
       workspaceKeys.squads(spaceId),
       projectKeys.list(spaceId),
+      projectListOptions(spaceId, true).queryKey,
       workspaceKeys.assigneeFrequency(spaceId),
     ]) {
       void teamQueryClient.invalidateQueries({ queryKey });
@@ -109,6 +114,10 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const dictionaryEmployees = employeeDictQ.data;
   const allSquads = squadsQ.data;
   const namedSquads = allSquadsQ.data;
+  const archivedProjects = useMemo(
+    () => archivedProjectsQ.data && new Map(archivedProjectsQ.data.map((project) => [project.id, project])),
+    [archivedProjectsQ.data],
+  );
   const frequencyRows = frequencyQ.data;
   const employees = useMemo(() => (allEmployees ?? NONE).filter((e) => !e.archived_at) as TeamEmployeeLite[], [allEmployees]);
   const squads = useMemo(() => (allSquads ?? NONE).filter((s) => !s.archived_at), [allSquads]);
@@ -145,7 +154,9 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       members,
       employees,
       squads,
-      projects: (projectsQ.data ?? NONE) as TeamProjectLite[],
+      projects: projectsQ.data ?? NONE,
+      archivedProjects,
+      archivedProjectsPending: archivedProjectsQ.isPending,
       frequency,
       loaded,
       me: members.find((m) => m.user_id === meId),
@@ -155,7 +166,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       actorAvatar: (type, id) => (type && id ? avatars.get(`${type}:${id}`) : undefined),
       squadMemberPreview: (id) => squadById.get(id)?.member_preview,
     };
-  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, frequency, loaded, refresh, meId]);
+  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, archivedProjects, archivedProjectsQ.isPending, frequency, loaded, refresh, meId]);
 }
 
 export function IssueCatalogProvider({ spaceId, children }: { spaceId: string; children: ReactNode }) {

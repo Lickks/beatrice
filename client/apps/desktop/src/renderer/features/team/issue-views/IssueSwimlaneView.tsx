@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 import { IssueBoardView } from '../issues/IssueViews';
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { catalogProject } from '../projects/model';
 import { DRAG_LIFTED } from '../components/motion';
 import type { TeamIssue, TeamStatus } from '../issues/types';
 import type { CardDisplay } from '../issues/IssueViews';
@@ -125,7 +126,7 @@ export function IssueSwimlaneView({
       const [type, ...rest] = key.split(':');
       return catalog.actorName(type, rest.join(':')) || key;
     }
-    if (by === 'project') return catalog.projects.find((p) => p.id === key)?.title ?? key;
+    if (by === 'project') return catalogProject(catalog, key)?.title ?? key;
     const parent = allIssues.find((i) => i.id === key);
     return parent ? `${parent.identifier} ${parent.title}` : t('swimlane.parentUnknown');
   };
@@ -147,7 +148,7 @@ export function IssueSwimlaneView({
       return (
         <>
           <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-          {catalog.projects.find((p) => p.id === key)?.title ?? key}
+          {catalogProject(catalog, key)?.title ?? key}
         </>
       );
     }

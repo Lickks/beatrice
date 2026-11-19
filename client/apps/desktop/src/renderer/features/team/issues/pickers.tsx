@@ -28,6 +28,7 @@ import { DeferredPopup } from '../components/DeferredPopup';
 import { TeamTip } from '../components/TeamTip';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
+import { catalogProject } from '../projects/model';
 import { type Workflow } from '../workflows/model';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
@@ -440,10 +441,11 @@ export function StatusPicker(props: StatusPickerProps) {
  * 没取到工作流时列全部状态，按分类排（和状态库一致）。
  */
 export function issueStatusChoices(
-  flow: { workflow: Workflow | null; statuses: TeamStatus[] },
+  flow: { workflow: Workflow | null; statuses: TeamStatus[]; loadingProject?: boolean },
   current: string,
   catalogStatuses: TeamStatus[],
 ): TeamStatus[] {
+  if (flow.loadingProject) return [];
   if (!flow.workflow) return groupStatuses(catalogStatuses).flatMap((g) => g.statuses);
   const extra =
     current && !flow.statuses.some((s) => s.key === current) ? catalogStatuses.find((s) => s.key === current) : undefined;
@@ -488,9 +490,11 @@ function StatusPickerImpl({
     trailing: hint(s.key),
   }));
   // 没项目的任务（projectId 明确为 null；批量条传 undefined，不算）只列 Default 的步骤，列表顶上写明（照上游）
-  const header = projectId === null && flow.workflow?.is_default
-    ? t('picker.headerNoProject', { workflow: tw('defaultName') })
-    : undefined;
+  const header = flow.loadingProject
+    ? t('state.loading', { ns: 'team' })
+    : projectId === null && flow.workflow?.is_default
+      ? t('picker.headerNoProject', { workflow: tw('defaultName') })
+      : undefined;
   return (
     <>
       <OptionsPicker
@@ -844,6 +848,8 @@ function LabelPickerImpl({ value, onChange, trigger, defaultOpen }: LabelPickerP
 interface ProjectPickerProps {
   value: string | null;
   onChange: (id: string | null) => void;
+  /** 已有任务的当前项目保留在列表里，即使后来归档。 */
+  showCurrentArchived?: boolean;
   trigger?: ReactNode;
   defaultOpen?: boolean;
 }
@@ -865,7 +871,9 @@ export const truncTitle = (full: string | undefined) => ({
 export function ProjectPicker(props: ProjectPickerProps) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const current = catalog.projects.find((p) => p.id === props.value);
+  const current = props.showCurrentArchived
+    ? catalogProject(catalog, props.value)
+    : catalog.projects.find((p) => p.id === props.value);
   const trigger = props.trigger ?? (
     <PropertyButton icon={projectIcon} label={current?.title} placeholder={t('project.none')} {...truncTitle(current?.title)} />
   );
@@ -876,24 +884,32 @@ export function ProjectPicker(props: ProjectPickerProps) {
   );
 }
 
-function ProjectPickerImpl({ value, onChange, trigger, defaultOpen }: ProjectPickerProps & { trigger: ReactNode }) {
+function ProjectPickerImpl({ value, onChange, trigger, defaultOpen, showCurrentArchived }: ProjectPickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
+  const tp = useTranslation('teamProjects').t;
   const catalog = useIssueCatalog();
   const icon = projectIcon;
+  const archived = showCurrentArchived && value && !catalog.projects.some((p) => p.id === value)
+    ? catalog.archivedProjects?.get(value)
+    : undefined;
+  const projects = archived ? [...catalog.projects, archived] : catalog.projects;
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
       ariaLabel={t('field.project')}
       options={[
         { value: 'none', label: t('project.none'), icon, empty: true },
-        ...catalog.projects.map((p) => ({
+        ...projects.map((p) => ({
           value: p.id,
           label: p.title,
           icon: p.icon ? <span>{p.icon}</span> : icon,
+          trailing: p === archived
+            ? <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs text-[var(--text-tertiary)]">{tp('page.archived')}</span>
+            : undefined,
         })),
       ]}
       selected={[value ?? 'none']}
-      onSelect={(v) => onChange(v === 'none' ? null : v)}
+      onSelect={(v) => { if (v !== archived?.id) onChange(v === 'none' ? null : v); }}
       // 项目名下拉里完整显示、换行不截断（照上游 #9591）
       wrapLabels
       trigger={trigger}

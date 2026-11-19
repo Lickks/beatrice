@@ -53,6 +53,7 @@ import { useMarkIssueReadWhileViewing } from '../issues/useMarkIssueReadWhileVie
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
 import { useIssueCatalog } from '../issues/catalog';
+import { catalogProject } from '../projects/model';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
@@ -465,7 +466,7 @@ export function IssueDetailBody({
 
   const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
 
-  const project = catalog.projects.find((p) => p.id === issue.project_id);
+  const project = catalogProject(catalog, issue.project_id);
   const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
   const tight = narrowHeader || Boolean(peek);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;

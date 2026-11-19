@@ -241,6 +241,7 @@ export function PropertyStrip({
         <>
           <ProjectPicker
             value={issue.project_id}
+            showCurrentArchived
             onChange={(project_id) => onChange({ project_id })}
           />
           {issue.start_date && (
@@ -362,6 +363,7 @@ export function IssueProperties({
           <Row label={t('field.project')}>
             <ProjectPicker
               value={issue.project_id}
+              showCurrentArchived
               onChange={(project_id) => onChange({ project_id })}
             />
           </Row>

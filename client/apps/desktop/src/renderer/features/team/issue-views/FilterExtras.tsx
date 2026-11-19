@@ -20,7 +20,7 @@ import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { matches, useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
-import { runErrorDetail } from '../projects/model';
+import { catalogProject, runErrorDetail } from '../projects/model';
 import { localDate } from '../wakeups/model';
 import { propertyText } from './display';
 import {
@@ -697,7 +697,7 @@ export function FilterChipsBar({
             .map((p) =>
               p === 'none'
                 ? ti('project.none')
-                : (catalog.projects.find((x) => x.id === p)?.title ?? p),
+                : (catalogProject(catalog, p)?.title ?? p),
             )
             .join(', '),
         ];

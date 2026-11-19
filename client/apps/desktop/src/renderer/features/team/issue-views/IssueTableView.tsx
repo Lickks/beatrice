@@ -25,6 +25,7 @@ import { ChildProgress } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { TeamTip } from '../components/TeamTip';
+import { catalogProject } from '../projects/model';
 
 export type IssueEdit = (
   issue: TeamIssue,
@@ -385,7 +386,7 @@ export function IssueTableView({
             statuses: groupStatuses(catalog.statuses).flatMap((g) => g.statuses),
             statusLabel: (k) => statusLabel(catalog.status(k), k),
             actorName: catalog.actorName,
-            projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+            projectTitle: (id) => catalogProject(catalog, id)?.title,
             property: groupProp,
             labels: {
               noAssignee: ti('assignee.none'),
@@ -539,10 +540,11 @@ export function IssueTableView({
           />
         );
       case 'project': {
-        const projectTitle = catalog.projects.find((p) => p.id === issue.project_id)?.title;
+        const projectTitle = catalogProject(catalog, issue.project_id)?.title;
         return (
           <ProjectPicker
             value={issue.project_id}
+            showCurrentArchived
             onChange={(project_id) => onEdit(issue, { project_id })}
             trigger={
               <PropertyButton
