@@ -1,8 +1,8 @@
 /**
  * E4D 毛玻璃 vibrancy 配置(R1 audit,用户裁决透壁纸 2026-07-17)。
  * 仅 BEATRICE family 启用 macOS vibrancy + 透明底(透出桌面壁纸);其他 family 恢复
- * 不透明。Windows 11 BEATRICE family 启用 Electron backgroundMaterial;Windows 10/Linux
- * 回退不透明。
+ * 不透明。Windows 11 22H2 起 BEATRICE family 启用 Electron backgroundMaterial，
+ * 更早的 Windows 和 Linux 使用不透明背景。
  */
 import type { BrowserWindow } from 'electron';
 import { createLogger } from './logger.js';
@@ -70,9 +70,11 @@ function parseWindowsBuild(systemVersion: string | null): number | null {
   return Number.isFinite(build) ? build : null;
 }
 
-function isWindows11(options?: ResolveVibrancyConfigOptions): boolean {
+const WINDOWS_SYSTEM_BACKDROP_MIN_BUILD = 22621;
+
+function supportsWindowsSystemBackdrop(options?: ResolveVibrancyConfigOptions): boolean {
   const build = parseWindowsBuild(readWindowsSystemVersion(options));
-  return build !== null && build >= 22000;
+  return build !== null && build >= WINDOWS_SYSTEM_BACKDROP_MIN_BUILD;
 }
 
 function resolveBackdropMaterial(): WindowsBackdropMaterial {
@@ -103,7 +105,7 @@ export function resolveVibrancyConfig(
     };
   }
   if (platform === 'win32') {
-    if (isCindy && isWindows11(options)) {
+    if (isCindy && supportsWindowsSystemBackdrop(options)) {
       return {
         vibrancy: null,
         backgroundColor: '#00000000',

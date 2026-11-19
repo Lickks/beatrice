@@ -117,7 +117,7 @@ describe('E4D resolveVibrancyConfig(familyId→vibrancy/backgroundColor 映射)'
   it('win32 × Win11 × BEATRICE:默认 acrylic + 透明底', () => {
     expect(
       resolveVibrancyConfig('cindy', false, 'win32', {
-        getSystemVersion: () => '10.0.22631',
+        getSystemVersion: () => '10.0.22621',
       }),
     ).toEqual({
       vibrancy: null,
@@ -143,7 +143,7 @@ describe('E4D resolveVibrancyConfig(familyId→vibrancy/backgroundColor 映射)'
     process.env.XDT_BACKDROP_MATERIAL = 'none';
     expect(
       resolveVibrancyConfig('cindy', false, 'win32', {
-        getSystemVersion: () => '10.0.22000',
+        getSystemVersion: () => '10.0.22621',
       }),
     ).toEqual({
       vibrancy: null,
@@ -181,6 +181,20 @@ describe('E4D resolveVibrancyConfig(familyId→vibrancy/backgroundColor 映射)'
       backgroundColor: '#f8f8f6',
       backgroundMaterial: 'none',
     });
+  });
+
+  it.each([false, true])('uses an opaque surface before Windows 11 22H2 (dark=%s)', (isDark) => {
+    process.env.XDT_BACKDROP_MATERIAL = 'mica';
+    const options = { getSystemVersion: () => '10.0.22000' };
+    const expected = {
+      vibrancy: null,
+      backgroundColor: isDark ? '#1f1f1e' : '#f8f8f6',
+      backgroundMaterial: 'none',
+    };
+    expect(resolveVibrancyConfig('cindy', isDark, 'win32', options)).toEqual(expected);
+    expect(
+      resolveWindowVibrancyConfig({} as BrowserWindow, 'cindy', isDark, 'win32', options),
+    ).toEqual(expected);
   });
 
   it('win32 × 非 BEATRICE:回退不透明 surface', () => {

@@ -3447,8 +3447,8 @@ const registerIpcHandlers = () => {
   });
 
   // E4D 毛玻璃(R1 audit,用户裁决透壁纸 2026-07-17):仅 BEATRICE family 启用毛玻璃透壁纸;
-  // 其他 family 恢复不透明。macOS 走 setVibrancy + 透明底;Windows 11 走 setBackgroundMaterial
-  // (acrylic/mica,见 resolveVibrancyConfig),Windows 10/Linux 回退不透明 surface。
+  // 其他 family 恢复不透明。macOS 用 setVibrancy，Windows 11 22H2 起使用系统背景材质。
+  // 更早的 Windows 与 Linux 使用不透明背景，见 resolveVibrancyConfig。
   // family 切换时经 IPC theme:apply-vibrancy 运行时动态调用,同步主窗口与全部副窗口。
   function applyWindowVibrancy(familyId: string, isDark: boolean): void {
     const win = mainWindowRef;

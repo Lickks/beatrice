@@ -346,7 +346,7 @@ describe('SessionCard visual cases', () => {
 
       const card = container.querySelector<HTMLElement>('[data-sidebar-session-row="true"]');
       const title = within(card!).getByText(visualCase.session.title, {
-        selector: variant === 'list' ? '.sidebar-title-marquee__ellipsis' : undefined,
+        selector: '.sidebar-title-marquee__ellipsis',
       });
       const actionButton = card?.querySelector<HTMLButtonElement>(
         'button[aria-label="ccAgent.sidebar.sessionMenu.moreActions"]',
@@ -522,9 +522,7 @@ describe('SessionCard visual cases', () => {
 
     // card 变体(评审定稿):标题纯文字,自动化标志下沉到底部 meta 行。
     const { container: cardContainer } = render(createElement(SessionCard, commonProps));
-    const cardTitle = Array.from(cardContainer.querySelectorAll('div')).find((node) =>
-      node.className.includes('[-webkit-line-clamp:2]'),
-    );
+    const cardTitle = cardContainer.querySelector('[data-session-card-title]');
     expect(cardTitle?.textContent).toContain('自动化日报巡检');
     // 标题里不再有自动化图标……
     expect(cardTitle?.querySelector('[aria-label="查看自动化任务"]')).toBeNull();
@@ -614,9 +612,7 @@ describe('SessionCard visual cases', () => {
     );
 
     const card = container.querySelector<HTMLElement>('[data-sidebar-session-row="true"]')!;
-    const title = Array.from(card.querySelectorAll<HTMLElement>('div')).find((node) =>
-      node.className.includes('[-webkit-line-clamp:2]'),
-    )!;
+    const title = card.querySelector<HTMLElement>('[data-session-card-title]')!;
     expect(title.classList.contains('invisible')).toBe(false);
 
     fireEvent.doubleClick(card);
@@ -639,7 +635,7 @@ describe('SessionCard visual cases', () => {
 
   it('keeps archived sessions on the archive visual branch', () => {
     renderCase('archived');
-    expect(screen.getByText('已归档的历史分析任务')).toBeTruthy();
+    expect(screen.getByTitle('已归档的历史分析任务')).toBeTruthy();
   });
 
   it('matches text-mode action chrome in list mode while preserving card buttons', () => {
@@ -816,9 +812,7 @@ describe('SessionCard visual cases', () => {
                   node.className.includes('truncate') &&
                   node.textContent?.includes(visualCase.session.title),
               )
-            : Array.from(container.querySelectorAll('div')).find((node) =>
-                node.className.includes('[-webkit-line-clamp:2]'),
-              );
+            : container.querySelector<HTMLElement>('[data-session-card-title]');
         const preview = Array.from(container.querySelectorAll('p')).find((node) =>
           node.textContent?.includes('正在分析本周项目数据与异常波动。'),
         );

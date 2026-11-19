@@ -122,8 +122,8 @@ describe('SessionCard review regressions', () => {
     );
   });
 
-  it('keeps card titles to two lines with shared inline prefix alignment', () => {
-    expect(sessionCardSource).toContain('[-webkit-line-clamp:2] overflow-hidden');
+  it('keeps one marquee title line with shared inline prefix alignment', () => {
+    expect(sessionCardSource).toContain('<SidebarTitleMarquee title={displayTitle} className={cardTitleClass}>');
     expect(sessionCardSource).toContain('style={{ textIndent: 0, paddingLeft: 0 }}');
     expect(sessionCardSource).toContain('const titlePrefixNode = (');
     expect(sessionCardSource).toContain('{titlePrefixNode}');
@@ -149,11 +149,10 @@ describe('SessionCard review regressions', () => {
     expect(sessionItemSource).not.toContain('isRemoteSessionActivityActive');
   });
 
-  it('keeps card preview line budgets stable across content sources', () => {
-    expect(sessionCardSource).toContain(
-      'const cardPreviewLineClamp = session.summary ? 3 : isRunning ? 2 : isAutomationGenerated ? 1 : 2',
-    );
-    expect(sessionCardSource).toContain('style={{ WebkitLineClamp: cardPreviewLineClamp }}');
+  it('reserves two preview lines independently of content', () => {
+    expect(sessionCardSource).toContain('data-session-card-preview=""');
+    expect(sessionCardSource).toContain('h-[2.8em] shrink-0 text-11 leading-[1.4]');
+    expect(sessionCardSource).toContain('[-webkit-line-clamp:2] overflow-hidden');
   });
 
   it('keeps one Timer glyph for scheduled and automation sessions', () => {

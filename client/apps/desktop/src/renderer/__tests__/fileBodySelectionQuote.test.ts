@@ -29,6 +29,7 @@ describe('FileBodyView — selection quote source text', () => {
     expect(editorSource).toContain('return view.state.doc.sliceString(from, to);');
     expect(fileBodySource).toContain('editorRef.current?.getSelectionText()');
     expect(fileBodySource).toContain('getQuoteText={getSelectedSourceText}');
-    expect(buttonSource).toContain('const raw = getQuoteText?.() ?? sel.toString();');
+    expect(buttonSource).toContain('const raw = getQuoteText?.() ?? readQuoteText(sel, range);');
+    expect(buttonSource).toContain('if (!getQuoteText && (isEditable(range.startContainer) || isEditable(range.endContainer)))');
   });
 });

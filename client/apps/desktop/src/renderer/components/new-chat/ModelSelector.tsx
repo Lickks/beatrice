@@ -111,6 +111,7 @@ import { getModelPriceQuote } from '../../../shared/modelPriceQuote';
 import { applyProviderOrder } from '../../../shared/providerOrder';
 import type { ModelPricingCatalog } from '../../../shared/regionalMoney';
 import { buildProviderSections } from './sourceSwitch';
+import { ModelIdLabel } from './ModelIdLabel';
 
 // 短刷新（尤其 auto-refresh cooldown 命中）不应让状态行参与 MorphPopover 的首帧量高：
 // 否则它在 220ms 开场内消失后，settle 补量会把面板再缩一次，形成“先变大再变小”。
@@ -1811,71 +1812,74 @@ function ModelSelectorContentView({
         data-state={isSelected ? 'checked' : undefined}
         className={cn(
           COMPOSER_MENU_ROW,
-          'group/row flex w-full cursor-pointer items-center justify-between px-3 py-2',
+          'group/row flex w-full cursor-pointer flex-col px-3 py-2',
           // Model menu exception (DESIGN §4): the chosen row keeps its whole-row fill.
           isSelected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
           constrainedListMaxHeight !== undefined && 'min-h-9',
           disabled && 'cursor-not-allowed opacity-50',
         )}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2.5">
-          {provider && (
-            <ModelIconMark
-              icon={model.icon}
-              providerId={provider.id}
-              name={provider.name}
-              routing={provider.routing}
-              logoKind={provider.logoKind}
-              colorClass="text-[var(--text-secondary)]"
-              withMargin={false}
-              dense
-            />
-          )}
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex w-full min-w-0 items-center justify-between">
+          <span className="flex min-w-0 flex-1 items-center gap-2.5">
+            {provider && (
+              <ModelIconMark
+                icon={model.icon}
+                providerId={provider.id}
+                name={provider.name}
+                routing={provider.routing}
+                logoKind={provider.logoKind}
+                colorClass="text-[var(--text-secondary)]"
+                withMargin={false}
+                dense
+              />
+            )}
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="truncate font-medium leading-5">
-                {model.displayName}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="truncate font-medium leading-5">
+                  {model.displayName}
+                </span>
+                {rowEffort && (
+                  <span className="shrink-0 text-13 font-normal text-[var(--text-tertiary)]">
+                    {effortLabelFor(model, rowEffort)}
+                  </span>
+                )}
+                {rowFastOn && (
+                  <Zap
+                    size={13}
+                    className="shrink-0 text-[var(--text-tertiary)]"
+                    aria-label={t('newChat.modelSelector.meta.fastBadge')}
+                  />
+                )}
               </span>
-              {rowEffort && (
-                <span className="shrink-0 text-13 font-normal text-[var(--text-tertiary)]">
-                  {effortLabelFor(model, rowEffort)}
+              {(isHiddenSelectedModel || showSubscriptionTag || showPromotionTag) && (
+                <span data-model-tags className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {isHiddenSelectedModel && (
+                    <span
+                      data-model-hidden-label
+                      className="shrink-0 select-none text-11 font-normal text-[var(--text-tertiary)]"
+                    >
+                      {t('newChat.modelSelector.hidden')}
+                    </span>
+                  )}
+                  {showSubscriptionTag && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--surface-chip)] px-2 py-[1px] text-11 font-medium text-[var(--text-secondary)]">
+                      {t('settings.providers.models.subscription')}
+                    </span>
+                  )}
+                  {showPromotionTag && rowPromotionLabel && (
+                    <ModelPromotionBadge>{rowPromotionLabel}</ModelPromotionBadge>
+                  )}
                 </span>
               )}
-              {rowFastOn && (
-                <Zap
-                  size={13}
-                  className="shrink-0 text-[var(--text-tertiary)]"
-                  aria-label={t('newChat.modelSelector.meta.fastBadge')}
-                />
-              )}
             </span>
-            {(isHiddenSelectedModel || showSubscriptionTag || showPromotionTag) && (
-              <span data-model-tags className="ml-auto flex shrink-0 items-center gap-1.5">
-                {isHiddenSelectedModel && (
-                  <span
-                    data-model-hidden-label
-                    className="shrink-0 select-none text-11 font-normal text-[var(--text-tertiary)]"
-                  >
-                    {t('newChat.modelSelector.hidden')}
-                  </span>
-                )}
-                {showSubscriptionTag && (
-                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--surface-chip)] px-2 py-[1px] text-11 font-medium text-[var(--text-secondary)]">
-                    {t('settings.providers.models.subscription')}
-                  </span>
-                )}
-                {showPromotionTag && rowPromotionLabel && (
-                  <ModelPromotionBadge>{rowPromotionLabel}</ModelPromotionBadge>
-                )}
-              </span>
-            )}
           </span>
-        </span>
-        {isSelected && (
-          <span className="ml-2 flex shrink-0 items-center">
-            <Check size={15} className="shrink-0 text-[var(--model-item-check)]" />
-          </span>
-        )}
+          {isSelected && (
+            <span className="ml-2 flex shrink-0 items-center">
+              <Check size={15} className="shrink-0 text-[var(--model-item-check)]" />
+            </span>
+          )}
+        </div>
+        <ModelIdLabel modelId={model.id} displayName={model.displayName} className={provider ? 'pl-[26px]' : undefined} />
       </div>
     );
   };
