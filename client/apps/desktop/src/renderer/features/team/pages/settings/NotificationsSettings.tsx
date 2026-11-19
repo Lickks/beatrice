@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
@@ -78,16 +79,18 @@ export function NotificationsSettings() {
               <div className="text-13 font-medium">{t('settings.others_issues.label')}</div>
               <div className="text-12 text-muted-foreground">{t('settings.others_issues.description')}</div>
             </div>
-            <select
-              className="max-w-[45%] min-w-0 rounded-md border border-border bg-background px-2 py-1 text-12"
-              aria-label={t('settings.others_issues.label')}
+            <SelectField
+              size="sm"
+              className="max-w-[45%]"
+              ariaLabel={t('settings.others_issues.label')}
               disabled={!prefs}
               value={prefs?.others_issues === 'all' ? 'all' : 'key_updates'}
-              onChange={(event) => void save('others_issues', event.target.value === 'all' ? 'all' : undefined)}
-            >
-              <option value="key_updates">{t('settings.others_issues.key_updates')}</option>
-              <option value="all">{t('settings.others_issues.all')}</option>
-            </select>
+              options={[
+                { value: 'key_updates', label: t('settings.others_issues.key_updates') },
+                { value: 'all', label: t('settings.others_issues.all') },
+              ]}
+              onValueChange={(value) => void save('others_issues', value === 'all' ? 'all' : undefined)}
+            />
           </div>
           {NOTIFICATION_GROUPS.map((key) => (
             <div key={key} className="flex items-center gap-4 px-4 py-3">

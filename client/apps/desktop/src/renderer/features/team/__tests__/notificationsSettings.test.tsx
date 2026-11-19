@@ -17,6 +17,7 @@ import { NotificationsSettings } from '../pages/settings/NotificationsSettings';
 import { teamQueryClient } from '../query/client';
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   teamQueryClient.clear();
   api.get.mockReset();
   api.put.mockReset();
@@ -30,6 +31,7 @@ describe('设置·通知', () => {
     render(<MemoryRouter><NotificationsSettings /></MemoryRouter>);
     await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 });
     expect(screen.getByRole('switch', { name: 'settings.groups.comments.label' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('combobox', { name: 'settings.others_issues.label' })).toHaveProperty('disabled', true);
     expect(api.put).not.toHaveBeenCalled();
   });
 
@@ -52,12 +54,19 @@ describe('设置·通知', () => {
     const tier = await screen.findByRole('combobox', { name: 'settings.others_issues.label' });
     const auto = screen.getByRole('switch', { name: 'settings.leaving.auto_archive' });
     await waitFor(() => expect(tier).toHaveProperty('disabled', false));
-    expect(tier).toHaveProperty('value', 'key_updates');
+    expect(tier.textContent).toBe('settings.others_issues.key_updates');
     expect(auto.getAttribute('aria-checked')).toBe('true');
-    fireEvent.change(tier, { target: { value: 'all' } });
+    fireEvent.keyDown(tier, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.others_issues.all' }));
+    await waitFor(() => expect(tier.textContent).toBe('settings.others_issues.all'));
     fireEvent.click(auto);
     await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/team/v1/spaces/s1/notification-preferences', {
       preferences: { others_issues: 'all', auto_archive_completed: 'muted' },
+    }));
+    fireEvent.keyDown(tier, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.others_issues.key_updates' }));
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/team/v1/spaces/s1/notification-preferences', {
+      preferences: { auto_archive_completed: 'muted' },
     }));
   });
 });
