@@ -404,6 +404,8 @@ export function SettingsTab({
 
   // 员工有了新版本（别的页签刚保存，或别处改了它）：只换掉没改过的字段，不冲掉还没保存的修改
   const prev = useRef(employee);
+  const awaitingSave = useRef(false);
+  const protectedFields = useRef(new Set<string>());
   useEffect(() => {
     const before = draftOf(prev.current) as unknown as Record<string, unknown>;
     const after = draftOf(employee) as unknown as Record<string, unknown>;
@@ -411,16 +413,21 @@ export function SettingsTab({
     setDraft((d) => {
       const cur = d as unknown as Record<string, unknown>;
       const next = { ...cur };
-      for (const k of Object.keys(after)) if (JSON.stringify(cur[k]) === JSON.stringify(before[k])) next[k] = after[k];
+      for (const k of Object.keys(after)) {
+        if (!protectedFields.current.has(k) && JSON.stringify(cur[k]) === JSON.stringify(before[k])) next[k] = after[k];
+      }
       return next as unknown as EmployeeDraft;
     });
   }, [employee]);
 
   const patch = (p: Partial<EmployeeDraft>) => {
+    if (awaitingSave.current) Object.keys(p).forEach((key) => protectedFields.current.add(key));
     setError(null);
     setDraft((d) => ({ ...d, ...p }));
   };
   const body = settingsBody(draft, part, accessEditable, manageEditable);
+  const latestBody = useRef(body);
+  latestBody.current = body;
   const savedBody = settingsBody(draftOf(employee), part, accessEditable, manageEditable);
   const dirty = editable && body !== savedBody;
   const overLimit = identityTooLong(draft) || !concurrencyValid(draft.max_concurrent);
@@ -433,7 +440,13 @@ export function SettingsTab({
     onSave: async (json) => {
       setError(null);
       try {
-        onSaved(await employeeApi.update(employee.id, JSON.parse(json)));
+        awaitingSave.current = true;
+        const saved = await employeeApi.update(employee.id, JSON.parse(json));
+        if (latestBody.current === json) {
+          awaitingSave.current = false;
+          protectedFields.current.clear();
+          onSaved(saved);
+        }
       } catch (e) {
         if (!isNameTaken(e)) {
           setError(employeeError(t, e));

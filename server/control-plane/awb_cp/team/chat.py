@@ -882,10 +882,16 @@ class ChatService:
                 _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _touch(chat)
         # 正常回复配下一句预测：占位先告诉桌面，提交后再在后台生成（生成要读到这条回复）
+        from awb_cp.team.prompts import chat_channel
+
         suggest = _is_plain_reply(reply) and run.status == "completed"
+        notification_title = (
+            chat.title if suggest and not chat.archived_at and chat_channel(session, chat.id) is None else None
+        )
         _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
                                                     "message": view, "restored": restored,
-                                                    "quick_actions_pending": suggest})
+                                                    "quick_actions_pending": suggest,
+                                                    "notification_title": notification_title})
         _publish_chat(session, chat, "chat:session_updated")
         if suggest:
             chat_id, message_id = chat.id, reply.id

@@ -57,11 +57,11 @@ export function useInboxBanner(): void {
 
   useTeamEvents((e) => {
     if (e.type === 'chat:done') {
-      const reply = e.payload as { chat_id?: string; space_id?: string; status?: string; message?: { id?: string; content?: string } } | undefined;
+      const reply = e.payload as { chat_id?: string; space_id?: string; status?: string; notification_title?: string | null; message?: { id?: string; content?: string } } | undefined;
       const spaceId = e.space_id ?? reply?.space_id;
       const chatId = reply?.chat_id;
       const messageId = reply?.message?.id;
-      if (!spaceId || !chatId || !messageId || reply?.status !== 'completed' || !window.electronAPI?.team?.notify) return;
+      if (!spaceId || !chatId || !messageId || reply?.notification_title == null || !window.electronAPI?.team?.notify) return;
       const page = teamPath(spaceId, 'chat');
       const isViewing = () => document.hasFocus() && here.current.pathname === page &&
         new URLSearchParams(here.current.search).get('session') === chatId;
@@ -78,7 +78,7 @@ export function useInboxBanner(): void {
           itemId: `chat:${messageId}`,
           spaceName: space.name,
           spaceAvatar: space.icon ?? '',
-          title: t('settings.groups.chat_replies.label'),
+          title: reply.notification_title || t('settings.groups.chat_replies.label'),
           body: reply.message?.content?.trim().replace(/\s+/g, ' ').slice(0, 160) || t('chat_reply'),
           kind: 'done',
           route: `${page}?session=${encodeURIComponent(chatId)}`,
@@ -90,6 +90,7 @@ export function useInboxBanner(): void {
     const item = (e.payload as { item?: InboxItem } | undefined)?.item;
     const spaceId = item?.space_id || e.space_id;
     if (!item?.id || !spaceId || !window.electronAPI?.team?.notify) return;
+    if (item.type === 'status_changed' && item.details?.to === 'in_progress') return;
     if (isViewingInboxTarget(here.current.pathname, here.current.search, spaceId, item.issue_id)) return;
     void Promise.all([
       teamApi

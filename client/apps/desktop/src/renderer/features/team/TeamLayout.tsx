@@ -386,7 +386,7 @@ function TeamShell() {
         icon={item.icon}
         label={t(`nav.${item.label}`)}
         count={item.page === 'inbox' ? spaces.unread[spaceId] : item.page === 'chat' ? chatUnread : undefined}
-        onContextMenu={item.page === 'chat' ? chatMenu.onContextMenu : undefined}
+        onContextMenu={item.page === 'chat' && chatUnread > 0 ? chatMenu.onContextMenu : undefined}
       />
     ));
   const currentIn = (items: NavItem[]) => {
