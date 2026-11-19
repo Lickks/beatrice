@@ -31,6 +31,8 @@ export interface DownloadOptions {
   retry?: Partial<RetryConfig>;
   /** Override timeout strategy. */
   timeout?: Partial<TimeoutConfig>;
+  /** Replace a persistently slow upgrade connection if the response can be resumed. */
+  reconnectOnSlow?: boolean;
 }
 
 export interface DownloadResult {
@@ -77,6 +79,7 @@ export interface ResumeEvent {
 
 export type DownloadErrorCode =
   | 'NETWORK'
+  | 'SLOW_CONNECTION'
   | 'HTTP_4XX'
   | 'HTTP_5XX'
   | 'CHECKSUM'
@@ -119,6 +122,9 @@ export interface TimeoutConfig {
   connectMs: number;
   /** Default 30000 — max gap between data chunks before treating as dead. */
   idleMs: number;
+  /** Sustained throughput window for downloads with reconnectOnSlow enabled. */
+  slowWindowMs?: number;
+  slowBytesPerSecond?: number;
 }
 
 export interface Logger {

@@ -857,6 +857,7 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
       targetPath: destPath,
       sha256: asset.sha256.toLowerCase(),
       expectedSize: typeof asset.size === 'number' ? asset.size : undefined,
+      reconnectOnSlow: true,
       onProgress: (e) => {
         lastReceived = e.loaded;
         if (e.total !== null) lastTotal = e.total;

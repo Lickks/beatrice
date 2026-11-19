@@ -18,7 +18,7 @@
  *   - DISK       → keep .part + .meta.json (caller decides; cleanup() exists).
  */
 
-import { net } from 'electron';
+import { net, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DownloadError, type DownloadOptions, type Logger, type TimeoutConfig } from './types';
@@ -36,6 +36,9 @@ import { ProgressTracker } from './progress';
 
 const DEFAULT_TIMEOUT: TimeoutConfig = { connectMs: 10_000, idleMs: 30_000 };
 const META_WRITE_INTERVAL_MS = 2000;
+const SLOW_WINDOW_MS = 30_000;
+const SLOW_BYTES_PER_SECOND = 4096;
+const MAX_SLOW_RECONNECTS = 3;
 
 export interface TransportContext {
   opts: DownloadOptions;
@@ -43,6 +46,7 @@ export interface TransportContext {
   signal?: AbortSignal;
   /** Bytes restored from `.part`. Set by executeOnce(); caller reads after success. */
   resumedFromBytes: number;
+  slowReconnects?: number;
 }
 
 export interface TransportResult {
@@ -136,13 +140,21 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
   }
 
   // ── Step 3: HTTP request via Electron net (auto-respects system proxy) ──
+  // The upgrade has its own connection pool. Closing it for a low-speed retry
+  // leaves the app's other requests alone and also replaces HTTP/2 connections.
+  const upgradeSession = opts.reconnectOnSlow
+    ? session.fromPartition('beatrice-upgrade-download', { cache: false })
+    : undefined;
+  if (upgradeSession && (ctx.slowReconnects ?? 0) > 0) await upgradeSession.closeAllConnections();
+
   return await new Promise<TransportResult>((resolve, reject) => {
-    const request = net.request({ url: opts.url, method: 'GET', redirect: 'follow' });
+    const request = net.request({ url: opts.url, method: 'GET', redirect: 'follow', session: upgradeSession });
     Object.entries(headers).forEach(([k, v]) => request.setHeader(k, v));
 
     let connectTimer: ReturnType<typeof setTimeout> | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
+    let closingForReconnect = false;
 
     const cleanupTimers = (): void => {
       if (connectTimer !== null) { clearTimeout(connectTimer); connectTimer = null; }
@@ -166,9 +178,11 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     };
 
     const onAbort = (): void => {
+      if (closingForReconnect) return;
+      // Settle first so a synchronous request abort event cannot replace the reason.
+      safeReject(new DownloadError('ABORTED', 'download aborted by caller'));
       try { request.abort(); } catch { /* ignore */ }
       // Keep .part + .meta — caller asked to pause.
-      safeReject(new DownloadError('ABORTED', 'download aborted by caller'));
     };
 
     if (opts.signal !== undefined) {
@@ -193,6 +207,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     };
 
     request.on('response', (response) => {
+      if (settled) return;
       if (connectTimer !== null) { clearTimeout(connectTimer); connectTimer = null; }
 
       const status = response.statusCode;
@@ -274,13 +289,46 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       }
 
       let lastMetaWriteAt = Date.now();
+      let speedWindowStart = lastMetaWriteAt;
+      let speedWindowBytes = tracker.getLoaded();
+      const acceptsRange = isResume || /\bbytes\b/i.test(pickHeader(responseHeaders, 'accept-ranges') ?? '');
+      const monitorSpeed = opts.reconnectOnSlow && acceptsRange &&
+        (ctx.slowReconnects ?? 0) < MAX_SLOW_RECONNECTS;
+      const slowWindow = timeout.slowWindowMs ?? SLOW_WINDOW_MS;
+      const slowRate = timeout.slowBytesPerSecond ?? SLOW_BYTES_PER_SECOND;
+
+      const saveOffset = () => writeMeta(opts.targetPath, {
+        ...meta,
+        downloadedBytes: tracker.getLoaded(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      const reconnect = () => {
+        closingForReconnect = true;
+        cleanupTimers();
+        writeStream.once('close', () => {
+          if (settled) return;
+          try {
+            saveOffset();
+          } catch (err) {
+            safeReject(new DownloadError('DISK', 'could not save the upgrade resume position', err as Error));
+            return;
+          }
+          safeReject(opts.signal?.aborted
+            ? new DownloadError('ABORTED', 'download aborted by caller')
+            : new DownloadError('SLOW_CONNECTION', 'upgrade connection remained slow'));
+        });
+        writeStream.end();
+        try { request.abort(); } catch { /* ignore */ }
+      };
 
       writeStream.on('error', (err) => {
-        try { request.abort(); } catch { /* ignore */ }
         safeReject(new DownloadError('DISK', `write stream failed: ${err.message}`, err));
+        try { request.abort(); } catch { /* ignore */ }
       });
 
       response.on('data', (chunk: Buffer) => {
+        if (settled || closingForReconnect) return;
         resetIdleTimer();
         // 1. Persist to disk. Electron's IncomingMessage isn't a Node Readable
         //    stream (no pause/resume/destroy on it directly), so we can't apply
@@ -300,14 +348,21 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         tracker.advance(chunk.length);
         // 4. Throttled meta update.
         const now = Date.now();
+        const received = tracker.getLoaded();
+        const elapsed = now - speedWindowStart;
+        if (monitorSpeed && elapsed >= slowWindow) {
+          const speed = (received - speedWindowBytes) * 1000 / elapsed;
+          if (speed < slowRate && received < (totalBytes ?? opts.expectedSize ?? Infinity)) {
+            reconnect();
+            return;
+          }
+          speedWindowStart = now;
+          speedWindowBytes = received;
+        }
         if (now - lastMetaWriteAt > META_WRITE_INTERVAL_MS) {
           lastMetaWriteAt = now;
           try {
-            writeMeta(opts.targetPath, {
-              ...meta,
-              downloadedBytes: tracker.getLoaded(),
-              updatedAt: new Date().toISOString(),
-            });
+            saveOffset();
           } catch (err) {
             logger.debug?.('[downloader] writeMeta tick failed', { err: (err as Error).message });
           }
@@ -315,6 +370,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       });
 
       response.on('end', () => {
+        if (settled || closingForReconnect) return;
         // close the stream and finalize
         writeStream.end(() => {
           (async () => {
@@ -367,6 +423,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       });
 
       response.on('error', (err: Error) => {
+        if (settled || closingForReconnect) return;
         try { writeStream.destroy(); } catch { /* ignore */ }
         safeReject(new DownloadError('NETWORK', `stream error: ${err.message}`, err));
       });
@@ -374,8 +431,8 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       // Net response sometimes emits 'aborted' on socket reset rather than 'error'.
       // Cast: Electron typings don't list 'aborted' but it's a real event.
       (response as unknown as { on(ev: string, cb: () => void): void }).on('aborted', () => {
+        if (settled || closingForReconnect) return;
         try { writeStream.destroy(); } catch { /* ignore */ }
-        if (settled) return;
         safeReject(new DownloadError('NETWORK', 'response aborted mid-stream'));
       });
 
@@ -384,12 +441,13 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     });
 
     request.on('error', (err: Error) => {
+      if (closingForReconnect) return;
       safeReject(new DownloadError('NETWORK', `request error: ${err.message}`, err));
     });
 
     // Guard: an abort that sneaks in before request.end() finished.
     request.on('abort' as 'error', () => {
-      if (settled) return;
+      if (settled || closingForReconnect) return;
       safeReject(new DownloadError('ABORTED', 'request aborted'));
     });
 

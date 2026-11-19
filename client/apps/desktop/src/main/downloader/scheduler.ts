@@ -173,7 +173,19 @@ export class Scheduler {
     });
 
     try {
-      const result = await withRetry(() => executeOnce(ctx), {
+      const result = await withRetry(async () => {
+        for (;;) {
+          try {
+            return await executeOnce(ctx);
+          } catch (error) {
+            if (!(error instanceof DownloadError) || error.code !== 'SLOW_CONNECTION') throw error;
+            ctx.slowReconnects = (ctx.slowReconnects ?? 0) + 1;
+            logger.info?.('[downloader] reconnecting a slow upgrade transfer', {
+              reconnects: ctx.slowReconnects,
+            });
+          }
+        }
+      }, {
         config: task.opts.retry,
         signal: task.opts.signal,
         logger,
