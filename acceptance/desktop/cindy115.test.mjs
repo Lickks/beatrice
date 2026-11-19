@@ -464,6 +464,7 @@ test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+En
     await go(page, '#/settings?tab=general');
     await preference.click();
     await press(page.getByRole('option', { name: mode, exact: true }));
+    await preference.getByText(mode, { exact: true }).waitFor();
   };
   await go(page, '#/settings?tab=general');
   const previousMode = (await preference.textContent()).trim();
@@ -471,15 +472,16 @@ test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+En
   try {
     if (changedMode) await setMode('等本轮结束');
     const steer = accName('steer');
-    const id = await startSession('Claude', fake({ bash: 'sleep 32' }, { text: steer }));
+    const id = await startSession('Claude', fake({ text: steer, sleep: 32 }));
     await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
     const queued = `补充：sleep 结束后只回复 ${steer}`;
-    const editor = page.locator('[contenteditable="true"]').first();
+    const composer = page.locator('[data-chat-input-root]').first();
+    const editor = composer.locator('[contenteditable="true"]').first();
     await editor.click();
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Delete');
     await editor.type(queued);
-    await page.getByRole('button', { name: '排队发送' }).click();
+    await composer.getByRole('button', { name: '排队发送', exact: true }).click();
     const queue = page.getByRole('region', { name: '待发送消息队列' });
     await queue.getByText(queued).first().waitFor({ timeout: 5_000 });
 
