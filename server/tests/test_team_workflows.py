@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
+
 from sqlalchemy import select
 
 from awb_cp.team import models as tm
@@ -247,7 +249,8 @@ def test_project_switch_mapping_and_edit_mapping() -> None:
     assert e.use(project, None)["updated_issues"] == 0
 
 
-def test_handoff_assigns_and_runs() -> None:
+@pytest.mark.parametrize("previous_status", ["queued", "deferred"])
+def test_handoff_assigns_and_runs(previous_status: str) -> None:
     e = Env()
     builder, reviewer = e.employee("Builder"), e.employee("Sentinel")
     wf = e.workflow([
@@ -267,6 +270,8 @@ def test_handoff_assigns_and_runs() -> None:
     # 给了负责人就照用户的
     manual = e.issue(project_id=project, assignee_type="member", assignee_id=e.carol["id"])
     assert manual["assignee_id"] == e.carol["id"]
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamRun, run.id).status = previous_status
     # 交接预览
     preview = e.req("GET", f"/issues/{created['id']}/workflow-handoff?status=in_review")
     assert preview["handoff"] and (preview["handler_type"], preview["handler_id"]) == ("employee", reviewer)

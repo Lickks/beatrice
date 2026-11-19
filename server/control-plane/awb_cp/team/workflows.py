@@ -833,7 +833,7 @@ def _assignee_runs(session: Session, issue_id: str, a_type: str | None, a_id: st
     col = tm.TeamRun.employee_id if a_type == ACTOR_EMPLOYEE else tm.TeamRun.squad_id
     return list(session.scalars(select(tm.TeamRun).where(
         tm.TeamRun.issue_id == issue_id, col == a_id,
-        tm.TeamRun.status.in_(("queued", "dispatched", "running", "waiting_local_directory")),
+        tm.TeamRun.status.in_(("queued", "deferred", "dispatched", "running", "waiting_local_directory")),
     ).order_by(tm.TeamRun.created_at)))
 
 

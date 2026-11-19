@@ -698,7 +698,11 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
     if run is not None and run.chat_id and run.kind == "chat" and run.originator_user_id:
         chat = session.get(tm.TeamChat, run.chat_id)
-        if chat is not None and chat.space_id == ident.space_id and chat.user_id == run.originator_user_id:
+        message_id = (run.context_json or {}).get("member_chat_message_id")
+        message = session.get(tm.TeamChatMessage, message_id) if message_id else None
+        if (chat is not None and chat.space_id == ident.space_id and chat.user_id == run.originator_user_id
+                and message is not None and message.chat_id == chat.id and message.run_id == run.id
+                and message.role == "user"):
             fields["origin_type"], fields["origin_id"] = "chat", run.id
     if run is not None and run.kind == "quick_create":
         # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
