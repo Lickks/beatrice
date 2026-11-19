@@ -1,4 +1,6 @@
 {
+  "viewActions": "{{name}} 보기 작업",
+  "editView": "보기 편집",
   "bar": "저장된 보기",
   "all": "모든 이슈",
   "personal": "개인",
@@ -116,6 +118,8 @@
     "last3Days": "최근 3일",
     "last7Days": "최근 7일",
     "clear": "지우기",
+    "agentStatus": "디지털 직원 실행 상태",
+    "idle": "유휴",
     "working": "작업 중인 에이전트",
     "subscribed": "내가 구독 중",
     "clearOne": "{{name}} 필터 지우기",

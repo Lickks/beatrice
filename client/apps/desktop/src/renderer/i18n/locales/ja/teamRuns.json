@@ -1,4 +1,15 @@
 {
+  "contextReceipt": {
+    "title": "エンジンに送ったコンテキスト",
+    "brief": "追加のシステム指示",
+    "input": "今回の入力",
+    "inlineSkills": "入力内のスキル本文",
+    "packages": "使用可能なスキルパッケージ容量",
+    "inline": "本文を送信",
+    "linked": "今回参照",
+    "mounted": "マウント済み",
+    "resumed": "再開したセッションの既存履歴は含みません。"
+  },
   "title": "実行ログ",
   "empty": "実行はまだありません",
   "stop": "停止",

@@ -55,6 +55,7 @@ import {
 } from '../../quick-actions/model';
 import { useSquadViewer } from '../../squads/squadData';
 import { SettingsTab } from './SettingsLayout';
+import './quick-actions.css';
 
 /** 执行者目录：数字员工（含 access、can_invoke）与小队，和别处共用同一份缓存。 */
 function useTargets(spaceId: string) {
@@ -174,65 +175,63 @@ export function QuickActionsSettings() {
           {t('page.new')}
         </Button>
       </div>
-      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
-        <table className="w-full table-fixed">
-          <thead>
-            <tr className="border-b border-[var(--border-default)] text-left text-12 text-muted-foreground">
-              <th className="px-3 py-2 font-normal">{t('table.name')}</th>
-              <th className="w-[26%] px-3 py-2 font-normal">{t('table.target')}</th>
-              <th className="w-24 px-3 py-2 font-normal">{t('table.visibility')}</th>
-              <th className="w-24 px-3 py-2 font-normal">{t('table.usage')}</th>
-              <th className="w-24 px-3 py-2 font-normal">{t('table.updated')}</th>
-              <th className="w-10" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.id} className={cn('border-b border-[var(--border-default)] last:border-0', a.status !== 'active' && 'opacity-60')} onContextMenu={canManage(a) ? (e) => { setMenuId(a.id); ctx.onContextMenu(e); } : undefined}>
-                <td className="px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2 text-13">
-                    <Zap size={14} className="shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{a.name}</span>
-                    {a.status !== 'active' && (
-                      <span className="shrink-0 rounded border border-[var(--border-default)] px-1 text-11 text-muted-foreground">
-                        {t('table.archived')}
-                      </span>
-                    )}
-                  </div>
-                  {a.description && <div className="truncate pl-[22px] text-12 text-muted-foreground">{a.description}</div>}
-                </td>
-                <td className="px-3 py-2 text-13 text-muted-foreground">
-                  <TargetLine action={a} />
-                </td>
-                <td className="px-3 py-2 text-12">
-                  <span className="inline-flex items-center gap-1">
-                    {a.visibility === 'public' ? <Globe size={12} /> : <Lock size={12} />}
-                    {t(`visibility.${a.visibility}`)}
-                  </span>
-                </td>
-                <td className="px-3 py-2 text-12 tabular-nums text-muted-foreground">
-                  {a.use_count === 0 ? t('table.neverUsed') : t('table.usedCount', { count: a.use_count })}
-                </td>
-                <td className="px-3 py-2 text-12 text-muted-foreground">
-                  {new Date(a.updated_at).toLocaleDateString(i18n.language)}
-                </td>
-                <td className="py-2 pr-2 text-right">
-                  {canManage(a) && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('table.actions', { name: a.name })}>
-                          <MoreHorizontal size={14} />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">{rowMenu(a)}</DropdownMenuContent>
-                    </DropdownMenu>
+      <div className={cn(SETTINGS_CARD_CLASS, 'team-quick-action-card overflow-hidden')}>
+        <div role="table">
+          <div role="row" className="team-quick-action-head border-b border-[var(--border-default)] px-3 py-2 text-12 text-muted-foreground">
+            <span role="columnheader">{t('table.name')}</span>
+            <span role="columnheader">{t('table.target')}</span>
+            <span role="columnheader">{t('table.visibility')}</span>
+            <span role="columnheader">{t('table.usage')}</span>
+            <span role="columnheader">{t('table.updated')}</span>
+            <span role="columnheader" />
+          </div>
+          {rows.map((a) => (
+            <div
+              key={a.id}
+              role="row"
+              className={cn('team-quick-action-row items-center border-b border-[var(--border-default)] px-3 py-2.5 last:border-0',
+                a.status !== 'active' && 'opacity-60')}
+              onContextMenu={canManage(a) ? (event) => { setMenuId(a.id); ctx.onContextMenu(event); } : undefined}
+            >
+              <div role="cell" className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2 text-13">
+                  <Zap size={14} className="shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate font-medium" title={a.name}>{a.name}</span>
+                  {a.status !== 'active' && (
+                    <span className="shrink-0 rounded border border-[var(--border-default)] px-1 text-11 text-muted-foreground">
+                      {t('table.archived')}
+                    </span>
                   )}
-                  {menuId === a.id && ctx.menu(rowMenu(a))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+                {a.description && <div className="truncate pl-[22px] text-12 text-muted-foreground">{a.description}</div>}
+              </div>
+              <div className="team-quick-action-details min-w-0 text-12 text-muted-foreground">
+                <div role="cell" className="min-w-0 max-w-full truncate"><TargetLine action={a} /></div>
+                <span role="cell" className="inline-flex items-center gap-1">
+                  {a.visibility === 'public' ? <Globe size={12} /> : <Lock size={12} />}
+                  {t(`visibility.${a.visibility}`)}
+                </span>
+                <span role="cell" className="tabular-nums">
+                  {a.use_count === 0 ? t('table.neverUsed') : t('table.usedCount', { count: a.use_count })}
+                </span>
+                <span role="cell">{new Date(a.updated_at).toLocaleDateString(i18n.language)}</span>
+              </div>
+              <div role="cell" className="team-quick-action-menu text-right">
+                {canManage(a) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('table.actions', { name: a.name })}>
+                        <MoreHorizontal size={14} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">{rowMenu(a)}</DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {menuId === a.id && ctx.menu(rowMenu(a))}
+              </div>
+            </div>
+          ))}
+        </div>
         {loaded && rows.length === 0 && (
           <div className="px-4 py-10 text-center">
             <Zap size={20} className="mx-auto text-muted-foreground" />

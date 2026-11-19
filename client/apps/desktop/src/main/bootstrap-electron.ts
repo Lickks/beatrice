@@ -5133,16 +5133,18 @@ const registerIpcHandlers = () => {
   // Show native directory picker dialog
   ipcMain.handle(
     'show-open-directory-dialog',
-    async (): Promise<{ canceled: boolean; path?: string }> => {
+    async (event, multipleRaw?: unknown): Promise<{ canceled: boolean; path?: string; paths?: string[] }> => {
+      assertTrustedAppRendererEvent(event);
       const targetWin = getWindow() ?? BrowserWindow.getFocusedWindow();
       if (!targetWin) return { canceled: true };
+      const multiple = multipleRaw === true;
       const result = await showOpenDialog(targetWin, {
-        properties: ['openDirectory', 'createDirectory'],
+        properties: multiple ? ['openDirectory', 'multiSelections'] : ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || result.filePaths.length === 0) {
         return { canceled: true };
       }
-      return { canceled: false, path: result.filePaths[0] };
+      return { canceled: false, path: result.filePaths[0], ...(multiple ? { paths: result.filePaths } : {}) };
     },
   );
 

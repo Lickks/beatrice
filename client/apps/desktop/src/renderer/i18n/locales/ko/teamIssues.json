@@ -1,4 +1,19 @@
 {
+  "sidebar": {
+    "customize": "사이드바 사용자 지정",
+    "reset": "기본값으로 복원",
+    "move": "{{name}} 이동",
+    "show": "{{name}} 표시",
+    "subIssues": "사이드바의 하위 작업",
+    "showMore": "{{count}}개 더 표시",
+    "showLess": "간단히 보기",
+    "quickActions": "빠른 작업",
+    "wakeups": "깨우기",
+    "pullRequests": "병합 요청",
+    "svn": "SVN 커밋",
+    "deliverables": "결과물",
+    "execution": "실행 로그"
+  },
   "picker": {
     "search": "검색…",
     "empty": "일치하는 항목 없음",
@@ -473,6 +488,7 @@
     "markDuplicate": "중복으로 표시",
     "duplicateOf": "다음의 중복",
     "unmark": "중복 아님",
+    "markDuplicateSaved": "{{identifier}}의 중복으로 표시했습니다",
     "changeOriginal": "원본 변경"
   },
   "deliverables": {

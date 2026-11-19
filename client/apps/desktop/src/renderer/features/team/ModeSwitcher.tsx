@@ -8,8 +8,9 @@
  * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
  * 「新建团队空间」进整页的新建流程（onboarding/TeamOnboarding：建空间 → 启用 Amadeus），取消时回到点之前的页面。
  */
-import { Check, ChevronDown, Plus } from 'lucide-react';
-import { useEffect } from 'react';
+import { Check, ChevronDown, Pin, PinOff, Plus } from 'lucide-react';
+import { arrayMove } from '@dnd-kit/sortable';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -25,18 +26,31 @@ import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/avatar/Avatar';
 
+import { toast } from '@/lib/toast';
+import { decodeTeamError, teamApi } from './api';
+import { teamQueryClient } from './query/client';
+import { workspaceKeys } from './query/queries';
 import { TeamTip } from './components/TeamTip';
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
 import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { teamPath } from './nav';
 import { UnreadBadge } from './NavBits';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
-import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
+import { useTeamSpaces, type TeamSpace, type TeamSpacesState } from './useTeamSpaces';
 
 /** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
 function samePageIn(pathname: string, spaceId: string): string {
   const page = pathname.match(/^\/team\/[^/]+\/([^/?]+)/)?.[1];
   return teamPath(spaceId, page ?? 'inbox');
+}
+
+function readSpaceOrder(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export function ModeSwitcher({
@@ -53,6 +67,50 @@ export function ModeSwitcher({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { dataOwnerId, user } = useAuth();
+  const orderKey = 'team.spaceOrder:' + (dataOwnerId ?? '');
+  const [order, setOrder] = useState(() => readSpaceOrder(orderKey));
+  const [over, setOver] = useState<string | null>(null);
+  const dragging = useRef<string | null>(null);
+  const pinning = useRef(new Set<string>());
+  const ignoreSelectionUntil = useRef(0);
+  useEffect(() => setOrder(readSpaceOrder(orderKey)), [orderKey]);
+  const saveOrder = (ids: string[]) => {
+    setOrder(ids);
+    try {
+      localStorage.setItem(orderKey, JSON.stringify(ids));
+    } catch {
+      // 存不了时顺序在当前窗口内生效。
+    }
+  };
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const spaces = [...state.spaces].sort((a, b) => {
+    const pinned = Number(Boolean(b.pinned_at)) - Number(Boolean(a.pinned_at));
+    if (pinned) return pinned;
+    return (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length);
+  });
+  const reorder = (fromId: string, toId: string) => {
+    const from = spaces.findIndex((space) => space.id === fromId);
+    const to = spaces.findIndex((space) => space.id === toId);
+    if (from < 0 || to < 0 || from === to || Boolean(spaces[from].pinned_at) !== Boolean(spaces[to].pinned_at)) return;
+    saveOrder(arrayMove(spaces.map((space) => space.id), from, to));
+  };
+  const togglePin = async (space: TeamSpace) => {
+    if (pinning.current.has(space.id)) return;
+    pinning.current.add(space.id);
+    try {
+      const result = await teamApi.put<Pick<TeamSpace, 'id' | 'pinned_at'>>(
+        '/team/v1/spaces/' + encodeURIComponent(space.id) + '/pin', { pinned: !space.pinned_at },
+      );
+      teamQueryClient.setQueryData<TeamSpace[]>(workspaceKeys.list(), (current) =>
+        current?.map((item) => item.id === result.id ? { ...item, pinned_at: result.pinned_at } : item));
+      if (result.pinned_at) saveOrder([space.id, ...order.filter((id) => id !== space.id)]);
+      else saveOrder(order.filter((id) => id !== space.id));
+    } catch (error) {
+      toast.error(decodeTeamError(error).message);
+    } finally {
+      pinning.current.delete(space.id);
+    }
+  };
 
   useEffect(() => saveMode(dataOwnerId, current), [dataOwnerId, current]);
 
@@ -108,7 +166,7 @@ export function ModeSwitcher({
               )
             ) : (
               <>
-                <span className="min-w-0 flex-1 truncate text-left font-medium">{currentName}</span>
+                <span className="min-w-0 flex-1 truncate text-left font-medium" title={currentName}>{currentName}</span>
                 <UnreadBadge count={otherUnread} />
                 <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
               </>
@@ -124,26 +182,80 @@ export function ModeSwitcher({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('switcher.spaces')}</DropdownMenuLabel>
-        {state.spaces.map((space) => (
-          <DropdownMenuItem
-            key={space.id}
-            onSelect={() =>
-              go(
-                teamMode(space.id),
-                currentSpaceId ? samePageIn(pathname, space.id) : undefined,
-                (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
-              )
-            }
-          >
-            <Avatar kind="space" name={space.name} avatar={space.icon} />
-            <span className="ml-2 flex-1 truncate">{space.name}</span>
-            {space.id === currentSpaceId ? (
-              <Check size={14} className="ml-2 shrink-0" />
-            ) : (
-              <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
-            )}
-          </DropdownMenuItem>
-        ))}
+        {spaces.map((space, index) => {
+          const Icon = space.pinned_at ? PinOff : Pin;
+          return (
+            <div key={space.id} className="group/space relative"
+              draggable
+              onDragStart={(event) => {
+                dragging.current = space.id;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', space.id);
+              }}
+              onDragOver={(event) => {
+                const from = spaces.find((item) => item.id === dragging.current);
+                if (!from || from.id === space.id || Boolean(from.pinned_at) !== Boolean(space.pinned_at)) return;
+                event.preventDefault();
+                setOver(space.id);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (dragging.current) reorder(dragging.current, space.id);
+                ignoreSelectionUntil.current = performance.now() + 160;
+                setOver(null);
+              }}
+              onDragEnd={() => {
+                dragging.current = null;
+                ignoreSelectionUntil.current = performance.now() + 160;
+                setOver(null);
+              }}>
+              <DropdownMenuItem
+                className={cn('pr-9', over === space.id && 'ring-1 ring-inset ring-[var(--accent-cta-bg)]')}
+                onKeyDown={(event) => {
+                  if (!event.altKey) return;
+                  if (event.key.toLowerCase() === 'p') {
+                    event.preventDefault();
+                    void togglePin(space);
+                  }
+                  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    const sibling = spaces[index + (event.key === 'ArrowUp' ? -1 : 1)];
+                    if (sibling) reorder(space.id, sibling.id);
+                  }
+                }}
+                aria-keyshortcuts="Alt+P Alt+ArrowUp Alt+ArrowDown"
+                onSelect={(event) => {
+                  if (dragging.current || performance.now() < ignoreSelectionUntil.current) {
+                    event.preventDefault();
+                    return;
+                  }
+                  go(
+                    teamMode(space.id),
+                    currentSpaceId ? samePageIn(pathname, space.id) : undefined,
+                    (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
+                  );
+                }}
+              >
+                <Avatar kind="space" name={space.name} avatar={space.icon} />
+                <span className="ml-2 min-w-0 flex-1 truncate" title={space.name}>{space.name}</span>
+                {space.id === currentSpaceId ? (
+                  <Check size={14} className="ml-2 shrink-0" />
+                ) : (
+                  <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
+                )}
+              </DropdownMenuItem>
+              <TeamTip text={t(space.pinned_at ? 'switcher.unpinSpace' : 'switcher.pinSpace', { name: space.name })}>
+                <button type="button" onClick={() => void togglePin(space)}
+                  aria-pressed={!!space.pinned_at}
+                  aria-label={t(space.pinned_at ? 'switcher.unpinSpace' : 'switcher.pinSpace', { name: space.name })}
+                  className={cn('absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground',
+                    !space.pinned_at && 'opacity-0 focus-visible:opacity-100 group-hover/space:opacity-100')}>
+                  <Icon size={13} />
+                </button>
+              </TeamTip>
+            </div>
+          );
+        })}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={() => {

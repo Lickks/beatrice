@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
+import { useScrollRestore } from '../components/scrollRestore';
 import { HoverCard } from '../components/HoverCard';
 import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
@@ -994,7 +995,7 @@ const FADE = 48;
  * 按钮落在空出来的边上、不压着卡片；按钮不透明、悬停只加深。
  * 「›」的提示写右边完全看不见的那几项（`items` 选出的元素和 `names` 一一对应，半露的不算）；点一次平滑滚一项（一列）：
  * 右边第一项没整个露出来的滚到正好露全，「‹」对称往左；`items` 一项都没有时滚到头。
- * 每次渲染、滚动、尺寸变化时都量一次；打开总是从最左边看起。`left: false` 时只管右边（表格的标题列固定在左边，左缘不渐隐）。
+ * 每次渲染、滚动、尺寸变化时都量一次。`left: false` 时只管右边（表格的标题列固定在左边，左缘不渐隐）。
  */
 export function useScrollEdges(
   ref: RefObject<HTMLElement | null>,
@@ -1025,7 +1026,6 @@ export function useScrollEdges(
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollLeft = 0;
     const onChange = () => check.current();
     el.addEventListener('scroll', onChange, { passive: true });
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onChange);
@@ -1156,6 +1156,7 @@ function createDefaults(col: BoardColumn): Record<string, unknown> | null {
 }
 
 export function IssueBoardView({
+  scrollKey,
   issues,
   onOpen,
   onMove,
@@ -1175,6 +1176,7 @@ export function IssueBoardView({
   blockedFor,
   handoffFor,
 }: {
+  scrollKey?: string;
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   display?: CardDisplay;
@@ -1219,6 +1221,7 @@ export function IssueBoardView({
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
+  useScrollRestore(scrollKey ?? '', boardRef, Boolean(scrollKey), false, 'scrollLeft');
   const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > [data-board-columns] > *');
   const pan = useBoardDragPan(boardRef);
   const groups: DndGroup[] = useMemo(

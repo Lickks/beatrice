@@ -328,6 +328,14 @@ function ParentFieldPicker({ parent, apply, disabled }: {
   );
 }
 
+function readCreateIssueExpanded(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function CreateIssueDialog({
   spaceId,
   open,
@@ -401,7 +409,21 @@ export function CreateIssueDialog({
   const drop = useFileDropZone(attach, open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const expandedKey = `team.createIssueExpanded:${catalog.me?.user_id ?? ''}`;
+  const readExpanded = () => readCreateIssueExpanded(expandedKey);
+  const [expanded, setExpanded] = useState(readExpanded);
+  useEffect(() => {
+    if (open) setExpanded(readCreateIssueExpanded(expandedKey));
+  }, [expandedKey, open]);
+  const toggleExpanded = () => {
+    const next = !expanded;
+    setExpanded(next);
+    try {
+      localStorage.setItem(expandedKey, next ? '1' : '0');
+    } catch {
+      // 存不了时仍允许调整当前弹窗。
+    }
+  };
   const [another, setAnother] = useState(false);
   /** 打开时恢复了草稿：草稿最后改动的时间（顶部提示 +「丢弃草稿」）；没恢复是 null */
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
@@ -819,7 +841,7 @@ export function CreateIssueDialog({
                     type="button"
                     aria-label={expanded ? t('create.collapse') : t('create.expand')}
                     className={DIALOG_ICON_BUTTON}
-                    onClick={() => setExpanded((v) => !v)}
+                    onClick={toggleExpanded}
                   >
                     {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                   </button>

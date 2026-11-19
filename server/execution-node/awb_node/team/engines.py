@@ -57,6 +57,15 @@ class SelectedSkill:
     content: str
 
 
+@dataclass(frozen=True)
+class SkillContextPackage:
+    id: str
+    name: str
+    alias: str
+    version: int
+    size_bytes: int
+
+
 @dataclass
 class TurnRequest:
     session_key: str
@@ -75,6 +84,7 @@ class TurnRequest:
     chat_id: str | None = None
     resume_anchor: dict[str, Any] = field(default_factory=dict)
     selected_skills: list[SelectedSkill] = field(default_factory=list)
+    skill_packages: list[SkillContextPackage] = field(default_factory=list)
 
 
 def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str:
@@ -87,6 +97,21 @@ def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str
     )
 
 
+def context_receipt(req: TurnRequest, delivered: str, *, inline: bool) -> dict[str, Any]:
+    selected = {skill.name for skill in req.selected_skills}
+    return {
+        "brief_bytes": len(req.brief.encode("utf-8")),
+        "input_bytes": len(delivered.encode("utf-8")),
+        "inline_skill_bytes": sum(len(skill.content.encode("utf-8")) for skill in req.selected_skills) if inline else 0,
+        "resumed": bool(req.resume_id),
+        "packages": [
+            {"id": package.id, "name": package.name, "version": package.version, "size_bytes": package.size_bytes,
+             "delivery": ("inline" if inline else "linked") if package.alias in selected else "mounted"}
+            for package in req.skill_packages
+        ],
+    }
+
+
 @dataclass
 class TurnResult:
     output: str = ""
@@ -94,6 +119,7 @@ class TurnResult:
     failure_reason: str | None = None
     error: str | None = None
     interrupted: bool = False
+    context_receipt: dict[str, Any] | None = None
 
 
 class EngineError(RuntimeError):
@@ -513,7 +539,9 @@ class ClaudeTurn(NativeConversation):
             self._call("protocol/hello", {"protocolVersion": CCMGR_PROTOCOL_VERSION, "clientId": "awb-team-runner"}, 15)
             self._start_query()
             self._turn_active = True
-            self._send_user(with_selected_skill_content(self.req.prompt, self.req.selected_skills))
+            delivered = with_selected_skill_content(self.req.prompt, self.req.selected_skills)
+            self._send_user(delivered)
+            self._result.context_receipt = context_receipt(self.req, delivered, inline=True)
             while not self._done.wait(1.0):
                 idle = time.monotonic() - self._last_event_at
                 # 插话后 result 已到、宽限期内没再收到事件 → 这一轮真结束了
@@ -785,6 +813,7 @@ class CodexTurn(NativeConversation):
         self._plan_followup: tuple[str, str] | None = None
         self._plan_wake = threading.Event()
         self._stopping = threading.Event()
+        self._connection_closed = threading.Event()
         #: initialize 回包里的 userAgent（带 Codex 版本），只用于失败诊断
         self._user_agent = ""
 
@@ -832,8 +861,14 @@ class CodexTurn(NativeConversation):
                         log.exception("codex frame handling failed")
         except Exception:  # noqa: BLE001 - 连接断了
             pass
-        if not self._done.is_set():
-            self._fail("codex connection closed", "runtime_recovery")
+        with self._send_lock:
+            self._connection_closed.set()
+            if self._stopping.is_set():
+                self._finish_stopped()
+            else:
+                self._fail("codex connection closed", "runtime_recovery")
+        with self._descendant_changed:
+            self._descendant_changed.notify_all()
 
     def _register_turn(self, turn_id: str) -> None:
         """这个引擎 turn 是本次运行发起的：同一线程被几次运行先后续接，节点入账按 turn 把用量记回发起它的运行。"""
@@ -1115,6 +1150,13 @@ class CodexTurn(NativeConversation):
         self.sink.message("error", content=error)
         self._finish()
 
+    def _finish_stopped(self) -> None:
+        if self._done.is_set():
+            return
+        self._result.interrupted = True
+        self._result.failure_reason = "cancelled"
+        self._finish()
+
     def _thread_params(self) -> dict[str, Any]:
         config: dict[str, Any] = {}
         for name, cfg in self.req.mcp_servers.items():
@@ -1272,6 +1314,8 @@ class CodexTurn(NativeConversation):
         # reader 在调用返回前就登记 turn ID，避免完成通知抢先抵达后被旧 ID 丢掉。
         self._prepare_native_turn()
         self._call("turn/start", params, 120)
+        if include_selected_skills:
+            self._result.context_receipt = context_receipt(self.req, text, inline=False)
 
     def _run_turn(self) -> None:
         init = self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
@@ -1404,6 +1448,8 @@ class CodexTurn(NativeConversation):
         interrupted: set[tuple[str, str]] = set()
         while time.monotonic() < deadline:
             with self._descendant_changed:
+                if self._connection_closed.is_set():
+                    return
                 active = set(self._descendant_turns.items())
                 if self._thread_id and self._turn_id and self._turn_id not in self._completed_turns:
                     active.add((self._thread_id, self._turn_id))
@@ -1432,8 +1478,8 @@ class CodexTurn(NativeConversation):
             self._stopping.set()
         self._cancel_interactions()
         self._interrupt_active_turns()
-        self._result.interrupted = True
-        self._fail("stopped", "cancelled")
+        with self._send_lock:
+            self._finish_stopped()
 
 
 EngineTurn = ClaudeTurn | CodexTurn

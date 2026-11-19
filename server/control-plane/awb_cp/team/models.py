@@ -86,6 +86,7 @@ class TeamMember(ControlBase):
     #: owner / admin / member
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    pinned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
 class TeamShareLink(ControlBase):

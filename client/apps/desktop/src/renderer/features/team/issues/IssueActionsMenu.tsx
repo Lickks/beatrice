@@ -118,9 +118,10 @@ export function IssueActionsMenu({
 
   const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice, target: TeamIssue = issue) => {
     try {
-      await write(target, patch, handoff);
+      return await write(target, patch, handoff);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
+      return null;
     }
   };
   /** 菜单关掉、焦点放下之后再打开下一步（不然弹窗刚出来就被菜单的收尾抢走焦点） */
@@ -189,7 +190,7 @@ export function IssueActionsMenu({
           issue={issue}
           open
           onOpenChange={(open) => !open && close()}
-          onPick={(original) => void change({ duplicate_of_issue_id: original.id })}
+          onPick={(original) => change({ duplicate_of_issue_id: original.id })}
         />
       )}
       {pending?.kind === 'create' && (

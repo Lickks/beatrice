@@ -248,6 +248,8 @@
       "exists": "존재"
     },
     "filtersHint": "각 행은 이벤트 이름과 선택적 action이며, 어느 행이든 일치하면 오토파일럿이 실행됩니다. 모두 비워 두면 모든 이벤트를 받습니다.",
+    "triggerLabel": "트리거 이름",
+    "invalidFilter": "각 규칙의 이벤트 이름과 모든 조건을 입력하세요.",
     "filterEvent": "이벤트 이름",
     "filterActions": "Actions(쉼표로 구분)",
     "removeFilter": "필터 삭제",
@@ -280,6 +282,7 @@
     "delete": "트리거 삭제",
     "next": "다음: {{date}}",
     "saved": "일정을 저장했습니다",
+    "editWebhook": "Webhook 편집",
     "editSchedule": "일정 편집",
     "autopilotPaused": "오토파일럿이 일시 중지되었습니다"
   },

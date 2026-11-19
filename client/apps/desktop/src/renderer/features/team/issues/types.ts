@@ -300,6 +300,20 @@ export type RunStatus =
   | 'failed'
   | 'cancelled';
 
+export interface TeamRunContextReceipt {
+  brief_bytes: number;
+  input_bytes: number;
+  inline_skill_bytes: number;
+  resumed: boolean;
+  packages: {
+    id: string;
+    name: string;
+    version: number;
+    size_bytes: number;
+    delivery: 'inline' | 'linked' | 'mounted';
+  }[];
+}
+
 export interface TeamRun {
   id: string;
   space_id: string;
@@ -336,6 +350,7 @@ export interface TeamRun {
   timeline_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
+  context_receipt?: TeamRunContextReceipt | null;
   /** Git 项目上的任务分支 */
   branch_name?: string | null;
   /** 运行结束推任务分支的结果；null = 没推（不是 Git 项目或没有新提交） */

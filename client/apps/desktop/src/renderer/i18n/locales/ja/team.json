@@ -1,5 +1,7 @@
 {
   "switcher": {
+    "pinSpace": "{{name}} を固定",
+    "unpinSpace": "{{name}} の固定を解除",
     "label": "モードを切り替え",
     "solo": "ソロ",
     "team": "チーム",

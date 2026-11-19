@@ -2759,7 +2759,7 @@ interface ElectronAPI {
       ) => void,
     ) => () => void;
   };
-  showOpenDirectoryDialog: () => Promise<{ canceled: boolean; path?: string }>;
+  showOpenDirectoryDialog: (multiple?: boolean) => Promise<{ canceled: boolean; path?: string; paths?: string[] }>;
   openExternal: (url: string) => Promise<{ success: boolean }>;
   openChatGPTApp: () => Promise<{ success: boolean }>;
 

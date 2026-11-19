@@ -1,4 +1,19 @@
 {
+  "sidebar": {
+    "customize": "自定义属性栏",
+    "reset": "恢复默认",
+    "move": "移动{{name}}",
+    "show": "显示{{name}}",
+    "subIssues": "属性栏子任务",
+    "showMore": "再显示 {{count}} 条",
+    "showLess": "显示更少",
+    "quickActions": "快捷操作",
+    "wakeups": "唤醒",
+    "pullRequests": "合并请求",
+    "svn": "SVN 提交",
+    "deliverables": "交付物",
+    "execution": "执行日志"
+  },
   "picker": {
     "search": "搜索…",
     "empty": "没有匹配项",
@@ -473,6 +488,7 @@
     "markDuplicate": "标为重复",
     "duplicateOf": "重复于",
     "unmark": "不是重复",
+    "markDuplicateSaved": "已标为 {{identifier}} 的重复任务",
     "changeOriginal": "更改原任务"
   },
   "deliverables": {

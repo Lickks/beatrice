@@ -1,4 +1,6 @@
 {
+  "viewActions": "{{name}}的视图操作",
+  "editView": "编辑视图",
   "bar": "保存的视图",
   "all": "全部任务",
   "personal": "个人",
@@ -116,6 +118,8 @@
     "last3Days": "最近 3 天",
     "last7Days": "最近 7 天",
     "clear": "清除",
+    "agentStatus": "数字员工运行状态",
+    "idle": "空闲",
     "working": "有数字员工在工作",
     "subscribed": "我订阅的",
     "clearOne": "清除「{{name}}」筛选",

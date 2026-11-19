@@ -313,6 +313,7 @@ export function IssuesView({
   const [q, setQ] = useState('');
   // 「在工作」存在视图配置的筛选里（随视图保存、切回来还在）
   const working = !!config.filters.working;
+  const idle = !fixed?.working && !working && !!config.filters.idle;
   /** 「运行失败 N」快捷筛选：只看最近一次运行失败的任务（在本地筛） */
   const [failedOnly, setFailedOnly] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
@@ -360,12 +361,14 @@ export function IssuesView({
       setConfig(loadConfig(viewKey));
     }
   }, [savedViews, activeId, activeView, saved.loaded, setParams, viewKey, config]);
-  const selectView = (id: string | null) =>
+  const selectView = (id: string | null) => {
+    rememberScroll();
     setParams((p) => {
       if (id) p.set('view', id);
       else p.delete('view');
       return p;
     });
+  };
   const onSaved = (view: SavedView) => {
     applied.current = { id: view.id, revision: view.revision, config: normalizeConfig(view.config) };
     justSaved.current = view.id;
@@ -407,10 +410,18 @@ export function IssuesView({
   const [body, setBody] = useScrollParent<HTMLDivElement>();
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
-  useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
+  const scrollKey = `issues:${viewKey}:${activeId ?? ''}:${config.mode}`;
+  const rememberScroll = useScrollRestore(scrollKey, body, !loading);
   const workingRuns = useWorkingRuns(spaceId);
   // 筛选菜单打开时才去取每项的任务数
   const [filterOpen, setFilterOpen] = useState(false);
+  const handledViewEdit = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeView && location.state?.editSavedView === activeView.id && handledViewEdit.current !== location.key) {
+      handledViewEdit.current = location.key;
+      setFilterOpen(true);
+    }
+  }, [activeView, location.key, location.state]);
   const facets = useIssueFacets(spaceId, effective, scope, filterOpen);
   const failedRuns = useFailedRuns(spaceId);
 
@@ -436,11 +447,19 @@ export function IssuesView({
   }, [issues]);
 
   // 分组和排序分开存：改分组不动排序，实际按什么排见 effectiveSort
-  const patch = useStable((p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p })));
+  const patch = useStable((p: Partial<ViewConfig>) => {
+    if (p.mode && p.mode !== config.mode) rememberScroll();
+    setConfig((c) => ({ ...c, ...p }));
+  });
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
-  const setWorking = (v: boolean) => setFilter('working', v || undefined);
+  const setWorking = (v: boolean) => setConfig((c) => ({
+    ...c, filters: { ...c.filters, working: v || undefined, ...(v ? { idle: undefined } : {}) },
+  }));
+  const setIdle = (v: boolean) => setConfig((c) => ({
+    ...c, filters: { ...c.filters, idle: v || undefined, ...(v ? { working: undefined } : {}) },
+  }));
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
   const open = useStable((issue: TeamIssue, e?: MouseEvent) =>
     peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } }));
@@ -525,7 +544,7 @@ export function IssuesView({
   const failedCount = failedRows.length;
   const failedOn = failedOnly && failedCount > 0;
   const hasBuiltinFilter = !!(fixed?.my_work || fixed?.working || fixed?.subscribed);
-  const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn || hasBuiltinFilter;
+  const hasFilters = activeDimensions(filters).length > 0 || !!q || working || idle || failedOn || hasBuiltinFilter;
   /** 页签 / 筛选 / 搜索收窄了列表：运行状态胶囊注明「当前筛选」 */
   const narrowed = activeDimensions(filters).length > 0 || !!q || config.tab !== 'all' || hasBuiltinFilter;
   const collapseEmpty = !!config.collapse_empty;
@@ -592,6 +611,7 @@ export function IssuesView({
       case 'board':
         return (
           <IssueBoardView
+            scrollKey={scrollKey + ':columns'}
             issues={shownIssues}
             onOpen={open}
             onMove={onMove}
@@ -666,7 +686,7 @@ export function IssuesView({
   };
 
   // 所有维度都在「筛选」浮层里一维一行（照 Multica），生效的条件在下面的筛选条里看、清
-  const filterCount = activeDimensions(filters).length;
+  const filterCount = activeDimensions(filters).length + Number(idle || working);
   const filterMenu = (
     <>
       <MultiFilter
@@ -720,6 +740,20 @@ export function IssuesView({
       />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
       <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
+      <MultiFilter
+        label={tv('filter.agentStatus')}
+        value={working || fixed?.working ? ['working'] : idle ? ['idle'] : []}
+        onChange={(next) => {
+          if (fixed?.working) return;
+          if (next.at(-1) === 'idle') setIdle(true);
+          else if (next.at(-1) === 'working') setWorking(true);
+          else setConfig((c) => ({ ...c, filters: { ...c.filters, working: undefined, idle: undefined } }));
+        }}
+        options={[
+          { value: 'working', label: tv('filter.working'), disabled: !!fixed?.working },
+          { value: 'idle', label: tv('filter.idle'), disabled: !!fixed?.working },
+        ]}
+      />
       {!fixed?.subscribed && <SubscribedFilterMenu value={!!filters.subscribed} onChange={(v) => setFilter('subscribed', v)} />}
       <ArchivedFilterMenu value={!!filters.archived} onChange={(v) => setFilter('archived', v)} />
       <MultiFilter
@@ -859,6 +893,8 @@ export function IssuesView({
         onChange={setFilters}
         working={working}
         onWorking={setWorking}
+        idle={idle}
+        onIdle={setIdle}
         failed={failedOn}
         onFailed={setFailedOnly}
         onClearAll={clearFilters}
@@ -874,7 +910,7 @@ export function IssuesView({
           hasFilters ? (
             <NoMatches
               title={t('list.noMatch')}
-              hasFilters={activeDimensions(filters).length > 0 || working || failedOn}
+              hasFilters={activeDimensions(filters).length > 0 || working || idle || failedOn}
               hasSearch={!!q}
               onReset={clearFilters}
             />

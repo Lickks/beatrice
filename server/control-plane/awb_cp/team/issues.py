@@ -1564,9 +1564,15 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
             conds.append(col >= _local_midnight(v, params, 0))
         if v := _date(params.get(f"{field}_to"), f"{field}_to"):
             conds.append(col < _local_midnight(v, params, 1))
-    if str(params.get("working") or "").lower() in ("1", "true"):
-        conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
-            tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
+    working = str(params.get("working") or "").lower() in ("1", "true")
+    idle = str(params.get("idle") or "").lower() in ("1", "true")
+    if working and idle:
+        raise _bad("working and idle cannot be used together")
+    if working or idle:
+        statuses = ("running",) if working else ("queued", "dispatched", "running", "waiting_local_directory")
+        active = select(tm.TeamRun.id).where(
+            tm.TeamRun.space_id == space_id, tm.TeamRun.issue_id == I.id, tm.TeamRun.status.in_(statuses)).exists()
+        conds.append(active if working else ~active)
     if str(params.get("subscribed") or "").lower() in ("1", "true"):
         from awb_cp.team.inbox import subscribed_issue_condition
         conds.append(subscribed_issue_condition(space_id, user_id))
@@ -1583,6 +1589,13 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         elif read_states == {"read"}:
             conds.append(~unread)
     return conds
+
+
+def count_issues(session: Session, space_id: str, params: Any, *, user_id: str,
+                 scope: str | None = None) -> int:
+    """同一套列表筛选，直接计数，不加载任务和附属数据。"""
+    filters = _filter_conds(session, space_id, params, user_id=user_id, scope=scope)
+    return int(session.scalar(select(func.count()).select_from(tm.TeamIssue).where(*filters)) or 0)
 
 
 def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,

@@ -2941,8 +2941,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // API Key test connection
 
   // Show native directory picker dialog
-  showOpenDirectoryDialog: (): Promise<{ canceled: boolean; path?: string }> =>
-    ipcRenderer.invoke('show-open-directory-dialog'),
+  showOpenDirectoryDialog: (multiple?: boolean): Promise<{ canceled: boolean; path?: string; paths?: string[] }> =>
+    ipcRenderer.invoke('show-open-directory-dialog', multiple),
 
   // ── Command Palette (F1/F2 @mention + / slash) workspace scans ──
 

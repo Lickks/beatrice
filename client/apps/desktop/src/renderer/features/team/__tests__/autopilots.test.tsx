@@ -713,6 +713,32 @@ describe('AutopilotDetailPage delivery detail', () => {
 });
 
 describe('AutopilotDetailPage webhook trigger', () => {
+  it('edits only the chosen webhook and validates condition rows before saving', async () => {
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ triggers: [
+        trigger({ id: 'weba', kind: 'webhook', label: 'First' }),
+        trigger({ id: 'webb', kind: 'webhook', label: 'Second', event_filters: [{ event: 'push' }] }),
+      ] }),
+      '/team/v1/autopilots/a1/runs': [],
+    });
+    renderDetail();
+    const buttons = await screen.findAllByRole('button', { name: 'triggers.editWebhook' });
+    fireEvent.click(buttons[1]);
+    const dialog = await screen.findByRole('dialog', { name: 'triggers.editWebhook' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /webhook\.addCondition/ }));
+    const save = within(dialog).getByRole('button', { name: 'common.save' });
+    fireEvent.click(save);
+    expect(within(dialog).getByRole('alert').textContent).toBe('webhook.invalidFilter');
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/webb', expect.anything());
+    fireEvent.change(within(dialog).getByLabelText('webhook.conditionPath'), { target: { value: 'ref' } });
+    fireEvent.change(within(dialog).getByLabelText('webhook.conditionValue'), { target: { value: 'main' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/webb', {
+      event_filters: [{ event: 'push', conditions: [{ path: 'ref', op: 'equals', value: 'main' }] }],
+    }));
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers/weba', expect.anything());
+  });
+
   it('configures filters and a signing secret before the URL is generated', async () => {
     serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
     renderDetail();

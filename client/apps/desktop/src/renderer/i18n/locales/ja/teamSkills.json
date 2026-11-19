@@ -41,6 +41,14 @@
     "cancel": "キャンセル"
   },
   "create": {
+    "methodHelp": {
+      "manual": "SKILL.md のテンプレートで始めます。",
+      "local": "フォルダーまたはスキルパッケージを選びます。",
+      "url": "対応するスキルリンクから取得します。",
+      "machine": "このコンピューターにインストール済みのスキルをコピーします。",
+      "solo": "個人スペースのスキルをコピーします。",
+      "employee": "所有する社員のスキルをコピーします。"
+    },
     "title": "新しい Skill",
     "back": "戻る",
     "manual": {
@@ -52,6 +60,7 @@
       "contentRequired": "SKILL.md は空にできません"
     },
     "local": {
+      "submitMany": "{{count}} 個インポート",
       "title": "このコンピューターからインポート",
       "chooseFolder": "フォルダーを選択…",
       "choose": ".zip / .skill を選択…",

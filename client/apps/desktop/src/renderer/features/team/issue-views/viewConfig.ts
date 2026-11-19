@@ -98,6 +98,7 @@ export interface ViewFilters {
   date?: DateFilter | null;
   /** 「在工作」：只看有数字员工正在跑的任务（照 Multica agentRunningFilter，存进视图） */
   working?: boolean;
+  idle?: boolean;
   /** 只看我订阅了的任务（照 Multica 关系筛选 subscribed） */
   subscribed?: boolean;
   /** 已读状态：unread / read（照 Multica 的「已读状态 → 未读」，这里加「已读」；存进视图） */
@@ -262,6 +263,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     assignee_types:
       c.tab === 'members' ? ['member'] : c.tab === 'employees' ? ['employee', 'squad'] : undefined,
     working: f.working || undefined,
+    idle: !f.working && f.idle || undefined,
     parent_id: c.show_sub_issues ? undefined : 'none',
     ...effectiveSort(c),
   };

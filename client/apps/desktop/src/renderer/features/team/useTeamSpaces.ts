@@ -16,6 +16,7 @@ export interface TeamSpace {
   icon?: string | null;
   role: 'owner' | 'admin' | 'member';
   issue_prefix: string;
+  pinned_at?: string | null;
 }
 
 export interface TeamSpacesState {

@@ -72,6 +72,8 @@ import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { JumpToLatest } from '../issues/detail/JumpToLatest';
 import { IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
+import { IssueSidebarLayout } from '../issues/detail/IssueSidebarLayout';
+import { SidebarSubIssues } from '../issues/detail/SidebarSubIssues';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SourceContextBadge } from '../issues/detail/SourceContext';
 import { expandSubIssues, SubIssues } from '../issues/detail/SubIssues';
@@ -161,6 +163,7 @@ const DETAIL_MIN_WIDTH = 480;
 const HEADER_TIGHT_WIDTH = 720;
 /** 标题框的字体、行高；查找时底下垫的镜像要一模一样 */
 const TITLE_CLASS = 'text-xl font-semibold';
+const ISSUE_ASIDE_COLLAPSE_KEY = 'team.issueAsideCollapsed';
 
 /** 确认后先显示新值、失败再退回的简单字段（label / goal / 自定义属性等需要服务端解析的不在内） */
 const OPTIMISTIC_KEYS = new Set(['status', 'priority', 'assignee_type', 'assignee_id', 'project_id', 'start_date', 'due_date', 'stage']);
@@ -191,7 +194,7 @@ function useWidths() {
           if (e.target === box) next.box = e.contentRect.width;
           else if (e.target === page) next.page = e.contentRect.width;
         }
-        return next;
+        return next.box === w.box && next.page === w.page ? w : next;
       });
     });
     ro.observe(box);
@@ -415,7 +418,12 @@ export function IssueDetailBody({
   }
   if (!issue) {
     return (
-      <TeamPage title={peek ? t('page.issues') : listCrumb} embedded={Boolean(peek)} aside={peek ? undefined : <IssueAsideSkeleton />}>
+      <TeamPage
+        title={peek ? t('page.issues') : listCrumb}
+        embedded={Boolean(peek)}
+        aside={peek ? undefined : <IssueAsideSkeleton />}
+        asideCollapseKey={ISSUE_ASIDE_COLLAPSE_KEY}
+      >
         {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton />}
       </TeamPage>
     );
@@ -461,7 +469,7 @@ export function IssueDetailBody({
   /** 属性栏 / 属性条的改动：改成受阻先弹「等谁 / 做什么」（可跳过） */
   const changeProps = (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
     if (promptsUnblock(issue.status, patch.status)) return setBlocking({ patch, handoff });
-    void change(patch, handoff);
+    return change(patch, handoff);
   };
 
   const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
@@ -483,29 +491,32 @@ export function IssueDetailBody({
   );
 
   const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));
+  const sidebarUser = catalog.me?.user_id ?? '';
   const aside = (
-    <div className="space-y-5 py-4 pl-3">
-      <IssueProperties
-        issue={issue}
-        runFailed={Boolean(latestFailedRun(detail.runs))}
-        onChange={changeProps}
-        onEditUnblock={() => setBlocking({ patch: {} })}
-      />
-      <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
-      <WakeupsSection
-        issueId={issue.id}
-        closed={category === 'done' || category === 'closed'}
-        defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined}
-      />
-      <ParentSection issue={issue} parent={parent} onChange={changeProps} />
-      <DuplicatesSection issue={issue} onChange={change} />
-      <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
-      <SvnCommitsSection issueId={issue.id} />
-      <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} />
-      <ExecutionLog key={issue.id} issueId={issue.id} hasChildren={detail.children.groups.some((g) => g.total > 0)}
-        runs={detail.runs} onChanged={detail.loadRuns} />
-      <DetailsSection issue={issue} locale={i18n.language} />
-    </div>
+    <IssueSidebarLayout key={sidebarUser} userId={sidebarUser} reveal={params.has('deliverable') ? 'deliverables' : undefined}
+      sections={[
+        { id: 'properties', label: t('detail.properties'), content: (
+          <IssueProperties issue={issue} runFailed={Boolean(latestFailedRun(detail.runs))}
+            onChange={changeProps} onEditUnblock={() => setBlocking({ patch: {} })} />
+        ) },
+        { id: 'quickActions', label: t('sidebar.quickActions'), content: <QuickActionsSection spaceId={spaceId} issueId={issue.id} /> },
+        { id: 'wakeups', label: t('sidebar.wakeups'), content: (
+          <WakeupsSection issueId={issue.id} closed={category === 'done' || category === 'closed'}
+            defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined} />
+        ) },
+        { id: 'parent', label: t('field.parent'), content: <ParentSection issue={issue} parent={parent} onChange={changeProps} /> },
+        { id: 'children', label: t('detail.subIssues'), content: <SidebarSubIssues key={issue.id} data={detail.children} /> },
+        { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
+        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
+        { id: 'svn', label: t('sidebar.svn'), content: <SvnCommitsSection issueId={issue.id} /> },
+        { id: 'deliverables', label: t('sidebar.deliverables'), content: <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} /> },
+        { id: 'execution', label: t('sidebar.execution'), content: (
+          <ExecutionLog key={issue.id} issueId={issue.id} hasChildren={detail.children.groups.some((g) => g.total > 0)}
+            runs={detail.runs} onChanged={detail.loadRuns} />
+        ) },
+        { id: 'details', label: t('detail.details'), content: <DetailsSection issue={issue} locale={i18n.language} /> },
+      ]}
+    />
   );
 
   // 快捷跳转里的「子任务」：先展开收起的子任务区，下一帧再滚过去（收起时下面可能不够长，滚不到）
@@ -532,6 +543,7 @@ export function IssueDetailBody({
       // 对话停靠在右边时窗口按钮在对话栏头上，任务头部不用让位，工具栏多出 144px
       windowInset={!(chatOpen && chatDocked)}
       asideResizeKey="team.issueAsideWidth"
+      asideCollapseKey={ISSUE_ASIDE_COLLAPSE_KEY}
       scrollRef={setScroller}
       overlay={
         <>

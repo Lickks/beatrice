@@ -128,13 +128,14 @@ export function TeamPage({
   const rootRef = useRef<HTMLDivElement>(null);
   const [pageWidth, setPageWidth] = useState(Number.POSITIVE_INFINITY);
   const [asideOpen, setAsideOpen] = useState(false);
+  const hasAside = Boolean(aside);
   useEffect(() => {
     const el = rootRef.current;
-    if (!aside || !el || typeof ResizeObserver === 'undefined') return;
+    if (!hasAside || !el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([entry]) => setPageWidth(entry.contentRect.width));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [aside]);
+  }, [hasAside]);
   const readHidden = (key: string | undefined) => {
     try {
       return Boolean(key) && localStorage.getItem(key!) === '1';

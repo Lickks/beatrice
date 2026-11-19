@@ -1,4 +1,15 @@
 {
+  "contextReceipt": {
+    "title": "本次送入引擎的上下文",
+    "brief": "系統補充指令",
+    "input": "本輪輸入",
+    "inlineSkills": "其中直接送入的技能正文",
+    "packages": "可用技能套件總大小",
+    "inline": "正文已送入",
+    "linked": "本輪已引用",
+    "mounted": "已掛載",
+    "resumed": "這裡不計入接續會話已有的歷史。"
+  },
   "title": "執行日志",
   "empty": "還沒有運行",
   "stop": "停止",

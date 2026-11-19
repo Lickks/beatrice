@@ -41,6 +41,14 @@
     "cancel": "Cancel"
   },
   "create": {
+    "methodHelp": {
+      "manual": "Start with a SKILL.md template.",
+      "local": "Select a folder or packaged skill.",
+      "url": "Import a supported skill link.",
+      "machine": "Copy an installed skill on this computer.",
+      "solo": "Copy a skill from your personal space.",
+      "employee": "Copy a skill from an employee you own."
+    },
     "title": "New skill",
     "back": "Back",
     "manual": {
@@ -52,6 +60,7 @@
       "contentRequired": "SKILL.md can't be empty"
     },
     "local": {
+      "submitMany": "Import {{count}} skills",
       "title": "Import from this computer",
       "chooseFolder": "Choose folder…",
       "choose": "Choose .zip / .skill…",

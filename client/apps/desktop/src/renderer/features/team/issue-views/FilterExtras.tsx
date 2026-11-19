@@ -629,6 +629,8 @@ export function FilterChipsBar({
   onChange,
   working,
   onWorking,
+  idle = false,
+  onIdle,
   failed = false,
   onFailed,
   onClearAll,
@@ -637,6 +639,8 @@ export function FilterChipsBar({
   onChange: (f: ViewFilters) => void;
   working: boolean;
   onWorking: (v: boolean) => void;
+  idle?: boolean;
+  onIdle?: (v: boolean) => void;
   failed?: boolean;
   onFailed?: (v: boolean) => void;
   /** 给了就在末尾放「清除筛选」 */
@@ -649,7 +653,7 @@ export function FilterChipsBar({
   const statusLabel = useStatusLabel();
   const operatorText = useOperatorText();
   const dims = activeDimensions(filters);
-  if (!dims.length && !working && !failed) return null;
+  if (!dims.length && !working && !idle && !failed) return null;
 
   const actor = (v: string) => {
     if (v === 'none') return ti('assignee.none');
@@ -754,6 +758,7 @@ export function FilterChipsBar({
         return chip(dim, label, text, () => onChange(clearDimension(filters, dim)));
       })}
       {working && chip('working', t('filter.working'), '', () => onWorking(false))}
+      {idle && chip('idle', t('filter.idle'), '', () => onIdle?.(false))}
       {failed && chip('failed', t('filter.failed'), '', () => onFailed?.(false))}
       {onClearAll && (
         <button

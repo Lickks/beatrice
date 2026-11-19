@@ -1,5 +1,7 @@
 {
   "switcher": {
+    "pinSpace": "Pin {{name}}",
+    "unpinSpace": "Unpin {{name}}",
     "label": "Switch mode",
     "solo": "Solo",
     "team": "Team",

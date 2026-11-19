@@ -1,5 +1,7 @@
 {
   "switcher": {
+    "pinSpace": "{{name}} 고정",
+    "unpinSpace": "{{name}} 고정 해제",
     "label": "모드 전환",
     "solo": "개인",
     "team": "팀",

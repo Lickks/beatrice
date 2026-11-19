@@ -88,6 +88,25 @@ export function withHeightBridge(html: string): string {
   return doctype ? doctype + HEIGHT_BRIDGE + html.slice(doctype.length) : HEIGHT_BRIDGE + html;
 }
 
+// 在隔离页内替换片段。响应作者已处理的点击，或非当前页链接时，交给浏览器。
+const FRAGMENT_NAVIGATION = `<script>
+window.addEventListener('click', (event) => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
+  if (!link || link.hasAttribute('download') || (link.target && link.target.toLowerCase() !== '_self')) return;
+  const fragment = link.getAttribute('href');
+  let id;
+  try { id = decodeURIComponent(fragment.slice(1)); } catch { return; }
+  if (!id) return;
+  const destination = document.getElementById(id) ||
+    Array.from(document.getElementsByName(id)).find((element) => element.tagName === 'A');
+  if (!destination) return;
+  event.preventDefault();
+  if (location.hash !== fragment) location.replace(location.href.split('#')[0] + fragment);
+  destination.scrollIntoView({ block: 'start' });
+});
+</script>`;
+
 /** 隔离页报回来的高度；不是我们的消息返回 null，数值夹在 0 ~ 10000 */
 export function readHeightMessage(data: unknown): number | null {
   if (typeof data !== 'object' || data === null) return null;
@@ -109,7 +128,8 @@ export function HtmlFrame({ html, title, autoHeight = false, className }: { html
     setSrc(null);
     setFailed(false);
     setHeight(null);
-    teamApi.mountHtml(autoHeight ? withHeightBridge(html) : html).then(
+    const source = autoHeight ? withHeightBridge(html) : html;
+    teamApi.mountHtml(source + FRAGMENT_NAVIGATION).then(
       (u) => {
         if (gone) void teamApi.unmountHtml(u);
         else setSrc((url = u));

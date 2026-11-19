@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
 import { Collapse } from '@/components/ui/collapse';
 
 import { teamPath } from '../../nav';
@@ -98,11 +99,24 @@ export function MarkDuplicateDialog(props: {
   issue: TeamIssue;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onPick: (original: TeamIssue) => void;
+  onPick: (original: TeamIssue) => void | Promise<TeamIssue | null>;
 }) {
   const { t } = useTranslation('teamIssues');
-  const { issue, ...rest } = props;
-  return <IssuePickDialog {...rest} spaceId={issue.space_id} excludeIds={[issue.id]} title={t('relations.markDuplicate')} />;
+  const { issue, onPick, ...rest } = props;
+  return (
+    <IssuePickDialog
+      {...rest}
+      spaceId={issue.space_id}
+      excludeIds={[issue.id]}
+      title={t('relations.markDuplicate')}
+      onPick={async (original) => {
+        const saved = await onPick(original);
+        if (saved && saved.duplicate_of?.id === original.id) {
+          toast.success(t('relations.markDuplicateSaved', { identifier: original.identifier }));
+        }
+      }}
+    />
+  );
 }
 
 /** 选一个任务的弹窗（标为重复、设置父任务、添加子任务、项目里添加已有任务共用）：按编号或标题搜本空间的任务，`excludeIds` 和 `hide` 命中的不列。 */

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, PASSWORD, presetOpenDialog, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -158,8 +158,8 @@ test(acc.case('D-349', 'Skills 列表的「数字员工」列写挂载员工的�
   await seen(row.getByText(emp.name, { exact: true }), '「数字员工」列没有写挂载员工的名字');
 
   await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  await press(page.getByRole('menuitem', { name: /^手动创建/ }));
   const dialog = page.getByRole('dialog');
-  await press(dialog.getByText('手动创建', { exact: true }));
   const content = dialog.getByLabel('SKILL.md', { exact: true });
   const template = await content.inputValue();
   for (const heading of ['适用场景', '开始前检查', '执行步骤', '交付形式', '何时停下确认']) {
@@ -293,8 +293,8 @@ test(acc.case('D-460', '新建 Skill「从本机复制」：全选勾上全部�
     });
     await go(page, `#/team/${space.id}/skills`);
     await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+    await press(page.getByRole('menuitem', { name: /^从本机复制/ }));
     const dialog = page.getByRole('dialog');
-    await press(dialog.getByText('从本机复制', { exact: true }));
     for (const name of names) await dialog.getByText(name, { exact: true }).waitFor({ timeout: 30_000 });
 
     const boxes = dialog.getByRole('list').getByRole('checkbox');
@@ -373,4 +373,38 @@ test(acc.case('D-2098', '员工详情挂 Skill 弹窗：写明来自团队空间
   await seen(picker.getByText('团队空间里的 Skill 都已经挂上了。要加新的，点左下角「新建 Skill」。', { exact: true }), '全挂完时没有提示');
   await seen(picker.getByRole('button', { name: '新建 Skill', exact: true }), '全挂完时没有「新建 Skill」');
   await press(picker.getByRole('button', { name: '取消', exact: true }));
+});
+
+test(acc.case('D-2292', '原生目录框一次导入多个团队技能，跳过同名时仍导入其它包'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const root = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'acc-skill-folders-'));
+  const names = [accName('d2292a'), accName('d2292b')];
+  const sources = names.map((name) => nodePath.join(root, name));
+  try {
+    names.forEach((name, index) => {
+      fs.mkdirSync(sources[index]);
+      fs.writeFileSync(nodePath.join(sources[index], 'SKILL.md'),
+        `---\nname: ${name}\ndescription: acc 多选技能\n---\n\n版本 ${index + 1}\n`);
+    });
+    await api('POST', `/team/v1/spaces/${space.id}/skills`, {
+      token: me.token, body: { name: names[0], content: '保留的旧版本' },
+    });
+    await go(page, `#/team/${space.id}/skills`);
+    await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+    await press(page.getByRole('menuitem', { name: /^从本机导入/ }));
+    const dialog = page.getByRole('dialog');
+    presetOpenDialog(sources);
+    await press(dialog.getByRole('button', { name: /选.*文件夹/ }));
+    for (const name of names) await dialog.getByText(name, { exact: true }).waitFor();
+    await press(dialog.getByRole('button', { name: /导入 2 个/ }));
+    await press(dialog.getByRole('button', { name: '全部跳过', exact: true }));
+    await dialog.waitFor({ state: 'hidden' });
+    const skills = await api('GET', `/team/v1/spaces/${space.id}/skills`, { token: me.token });
+    assert.deepEqual(skills.map((skill) => skill.name).sort(), [...names].sort());
+    const retained = skills.find((skill) => skill.name === names[0]);
+    assert.match((await api('GET', `/team/v1/skills/${retained.id}`, { token: me.token })).content, /保留的旧版本/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

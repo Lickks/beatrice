@@ -248,6 +248,8 @@
       "exists": "存在"
     },
     "filtersHint": "每行一个事件名和可选的 action；任意一行命中即运行，全部留空则接收所有事件。",
+    "triggerLabel": "触发器名称",
+    "invalidFilter": "请填写每条规则的事件名称和所有条件。",
     "filterEvent": "事件名",
     "filterActions": "Actions（逗号分隔）",
     "removeFilter": "删除这一行",
@@ -280,6 +282,7 @@
     "delete": "删除触发器",
     "next": "下次：{{date}}",
     "saved": "已保存时间表",
+    "editWebhook": "编辑 Webhook",
     "editSchedule": "编辑时间表",
     "autopilotPaused": "自动化已暂停"
   },

@@ -55,7 +55,7 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { skillKeys, skillListOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions, workspaceKeys } from '../query/queries';
-import { CreateSkillDialog } from '../skills/CreateSkillDialog';
+import { CreateSkillDialog, SKILL_CREATE_METHODS, type SkillCreateMethod } from '../skills/CreateSkillDialog';
 import { OriginLabel } from '../skills/OriginLabel';
 import { REFRESHABLE, skillErrorText, type TeamSkill } from '../skills/skills';
 
@@ -118,7 +118,7 @@ export function SkillsPage() {
   const tl = useTranslation('team').t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<SkillCreateMethod | null>(null);
   const [q, setQ] = useState('');
   const [updating, setUpdating] = useState(false);
   const { confirm } = useConfirmDialog();
@@ -316,10 +316,25 @@ export function SkillsPage() {
 
   const empty = !loading && !error && (data ?? []).length === 0;
   const createButton = (size: 'sm' | 'md') => (
-    <Button variant="cta" size={size} compact onClick={() => setCreating(true)}>
-      <Plus className="h-3.5 w-3.5" />
-      {t('new')}
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="cta" size={size} compact>
+          <Plus className="h-3.5 w-3.5" />
+          {t('new')}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        {SKILL_CREATE_METHODS.map(({ key, icon: Icon }) => (
+          <DropdownMenuItem key={key} onSelect={() => setCreating(key)}>
+            <Icon size={15} className="mr-2 mt-0.5 shrink-0 self-start" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block">{t('create.' + key + '.title')}</span>
+              <span className="block text-11 text-[var(--text-secondary)]">{t('create.methodHelp.' + key)}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
   const th = 'whitespace-nowrap px-2 py-2 font-normal';
   const td = 'whitespace-nowrap px-2 py-2';
@@ -526,8 +541,10 @@ export function SkillsPage() {
           </span>
         </TeamTip>
       </ListBatchBar>
-      <CreateSkillDialog open={creating} onOpenChange={setCreating} spaceId={spaceId}
-        onCreated={(skill) => open(skill.id)} />
+      {creating && (
+        <CreateSkillDialog open initialMethod={creating} onOpenChange={(isOpen) => !isOpen && setCreating(null)} spaceId={spaceId}
+          onCreated={(skill) => open(skill.id)} />
+      )}
     </TeamPage>
   );
 }

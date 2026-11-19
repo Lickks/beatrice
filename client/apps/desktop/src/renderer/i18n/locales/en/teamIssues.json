@@ -1,4 +1,19 @@
 {
+  "sidebar": {
+    "customize": "Customize sidebar",
+    "reset": "Reset",
+    "move": "Move {{name}}",
+    "show": "Show {{name}}",
+    "subIssues": "Sidebar sub-issues",
+    "showMore": "Show {{count}} more",
+    "showLess": "Show less",
+    "quickActions": "Quick actions",
+    "wakeups": "Wakeups",
+    "pullRequests": "Pull requests",
+    "svn": "SVN commits",
+    "deliverables": "Deliverables",
+    "execution": "Execution log"
+  },
   "picker": {
     "search": "Search…",
     "empty": "No matches",
@@ -479,6 +494,7 @@
     "markDuplicate": "Mark as duplicate",
     "duplicateOf": "Duplicate of",
     "unmark": "Not a duplicate",
+    "markDuplicateSaved": "Issue marked as a duplicate of {{identifier}}",
     "changeOriginal": "Change original"
   },
   "deliverables": {

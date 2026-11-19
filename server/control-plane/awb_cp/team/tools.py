@@ -23,6 +23,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarTooLarge, check_image_data_url
+from awb_common.git_url import same_git_repository
 from awb_common.objectstore import ObjectNotFound
 from awb_cp import models as cm
 from awb_cp.team import models as tm
@@ -433,6 +434,7 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
            "my_work": _p("boolean", "Only issues assigned to the viewer, their digital employees, or their related "
                                     "squads. The viewer is you, or the human behind an employee run."),
            "working": _p("boolean", "Only issues with a digital employee currently running on them"),
+           "idle": _p("boolean", "Only issues with no queued, dispatched, running, or waiting-for-directory run; cannot combine with working"),
            "archived": _p("string", "Archived issues: exclude (default), include, or only", enum=[
                "exclude", "include", "only"]),
            "sort": _p("string", "Sort field: position, priority, created_at, updated_at, due_date, start_date, title, "
@@ -444,7 +446,7 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
 def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset",
                                                    "archived", "created_by_user_id", "subscribed", "my_work",
-                                                   "working") if k in args}
+                                                   "working", "idle") if k in args}
     if args.get("assignee"):
         params["assignee"] = "none" if args["assignee"] == "none" else \
             "%s:%s" % _resolve_actor(session, ident.space_id, args["assignee"])
@@ -1871,10 +1873,19 @@ def project_workflow_set(session: Session, ctx: TeamContext, ident: RunIdentity,
        "tool takes `space` (id, slug or name); it may be left out when you are in a single space.",
        visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
 def space_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    from awb_cp.team.solo_tokens import user_spaces
+    from awb_cp.team.spaces import list_member_spaces
 
-    return {"spaces": [{"id": s.id, "slug": s.slug, "name": s.name, "issue_prefix": s.issue_prefix, "role": role}
-                       for s, role in user_spaces(session, ident.employee_id)]}
+    keys = ("id", "slug", "name", "issue_prefix", "role", "pinned_at")
+    return {"spaces": [{key: space[key] for key in keys} for space in list_member_spaces(session, ident.employee_id)]}
+
+
+@_tool("space_pin", "space", "Pin or unpin this team space in your own space switcher.",
+       {"pinned": _p("boolean", "Whether to pin this space")}, required=("pinned",),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_pin(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import set_space_pinned
+
+    return set_space_pinned(session, ident.space_id, ident.employee_id, args["pinned"])
 
 
 @_tool("space_get", "space", "This team space: name, issue prefix, context, and the status catalog "
@@ -2621,12 +2632,17 @@ def repo_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
        "directory on this task's own branch (re-running keeps the checkout and only fetches); other repositories you "
        "clone with git yourself, outside your working directory. In your own session the repository is cloned into "
        "the current directory for you.",
-       {"url": _p("string", "Git URL as shown by repo_list"), "ref": _p("string", "Branch, tag or commit"),
+       {"url": _p("string", "Registered Git URL or its equivalent HTTPS or SSH form"),
+        "ref": _p("string", "Branch, tag or commit"),
         "dir": _p("string", "Own session only: directory name to clone into (default: the repository name)")},
        required=("url",))
 def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     url, ref = args["url"], args.get("ref") or ""
-    match = next((r for r in _git_resources(session, ident) if r["url"].rstrip("/") == url.rstrip("/")), None)
+    repos = _git_resources(session, ident)
+    match = next((r for r in repos if r["url"].rstrip("/") == url.rstrip("/")), None)
+    if match is None:
+        match = min((r for r in repos if same_git_repository(r["url"], url)),
+                    key=lambda r: (r["url"], r["resource_id"]), default=None)
     if ident.actor_type == ACTOR_MEMBER:
         # 脚本拿到 checkout 后在会话工作目录里 git clone（awb:// 与 ssh:// 项目的 agent 都跑在节点工作区）
         if match is None:

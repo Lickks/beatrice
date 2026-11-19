@@ -937,7 +937,8 @@ CREATE TABLE IF NOT EXISTS team_members (
 	space_id VARCHAR(64) NOT NULL, 
 	user_id VARCHAR(64) NOT NULL, 
 	`role` VARCHAR(16) NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL,
+	pinned_at VARCHAR(40) NULL,
 	PRIMARY KEY (space_id, user_id), 
 	KEY idx_team_members_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

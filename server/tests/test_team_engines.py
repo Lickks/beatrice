@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, TurnRequest, classify_error
+from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
 
 
 class Sink:
@@ -216,8 +216,8 @@ def test_codex_turn_drives_app_server() -> None:
                             _refreshed_tokens=lambda op_id: {"accessToken": "x"})
     sink = Sink()
     skill = SelectedSkill("team-review", "/operator/.agents/skills/team-review/SKILL.md", "Review the tests first.")
-    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(selected_skills=[skill]), sink=sink,
-                       shell_env={"PATH": "/bin", "GITLAB_TOKEN": "g"}).run()
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(selected_skills=[skill], skill_packages=[SkillContextPackage("s", "Review", skill.name, 2, 42)]),
+                       sink=sink, shell_env={"PATH": "/bin", "GITLAB_TOKEN": "g"}).run()
     server.shutdown()
     assert result.failure_reason is None and result.output == "codex done" and result.session_id == "th-1"
     start = next(m for m in received if m.get("method") == "thread/start")["params"]
@@ -225,6 +225,8 @@ def test_codex_turn_drives_app_server() -> None:
     assert start["config"]["mcp_servers.beatrice_team.command"] == "python3"
     assert start["config"]["shell_environment_policy"]["set"]["GITLAB_TOKEN"] == "g"
     assert start["developerInstructions"] == "BRIEF"
+    assert result.context_receipt == {"brief_bytes": 5, "input_bytes": 5, "inline_skill_bytes": 0,
+        "resumed": False, "packages": [{"id": "s", "name": "Review", "version": 2, "size_bytes": 42, "delivery": "linked"}]}
     turn = next(m for m in received if m.get("method") == "turn/start")["params"]
     assert turn["input"] == [{"type": "text", "text": "do it"}, {"type": "skill", "name": skill.name, "path": skill.path}]
     refresh = next(m for m in received if m.get("id") == 77 and "result" in m)
@@ -261,6 +263,27 @@ def test_codex_empty_final_answer_is_not_commentary() -> None:
     turn._handle_item(progress)
     turn._finish()
     assert turn._result.output == ""
+
+
+def test_codex_stop_wins_over_transport_closing_during_interrupt(monkeypatch) -> None:
+    def closed() -> None:
+        raise ConnectionError("connection closed")
+
+    for user_stopped in (True, False):
+        sink = Sink()
+        turn = CodexTurn(codex=SimpleNamespace(), operator=SimpleNamespace(id="op"),
+                         req=req(), sink=sink, shell_env={})
+        monkeypatch.setattr(turn, "_ws", SimpleNamespace(recv=closed))
+        if user_stopped:
+            # Stop has reached the driver but its interrupt has not been acknowledged.
+            monkeypatch.setattr(turn, "_interrupt_active_turns", turn._reader)
+            turn.interrupt()
+        else:
+            turn._reader()
+        assert turn._result.interrupted is user_stopped
+        assert turn._result.failure_reason == ("cancelled" if user_stopped else "runtime_recovery")
+        assert [m["content"] for m in sink.messages if m["type"] == "error"] == (
+            [] if user_stopped else ["codex connection closed"])
 
 
 def test_claude_resume_miss_is_resume_invalid() -> None:

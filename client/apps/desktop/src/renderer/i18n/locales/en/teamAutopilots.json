@@ -248,6 +248,8 @@
       "exists": "Exists"
     },
     "filtersHint": "Each row is an event name with optional actions; any row matching runs the autopilot. Leave empty to accept all events.",
+    "triggerLabel": "Trigger label",
+    "invalidFilter": "Fill in the event name and all conditions for each rule.",
     "filterEvent": "Event name",
     "filterActions": "Actions (comma separated)",
     "removeFilter": "Remove filter",
@@ -280,6 +282,7 @@
     "delete": "Delete trigger",
     "next": "Next: {{date}}",
     "saved": "Schedule saved",
+    "editWebhook": "Edit webhook",
     "editSchedule": "Edit schedule",
     "autopilotPaused": "Autopilot paused"
   },

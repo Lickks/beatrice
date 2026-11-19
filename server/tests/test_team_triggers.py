@@ -111,7 +111,7 @@ def m(kind: str, ident: str, label: str = "x") -> str:
     return f"[@{label}](mention://{kind}/{ident})"
 
 
-def test_assignment_triggers_and_backlog_parks() -> None:
+def test_assignment_triggers_and_backlog_parks(caplog) -> None:
     e = Env()
     emp, emp2 = e.employee(), e.employee()
     a = e.issue(assignee_type="employee", assignee_id=emp)
@@ -120,7 +120,9 @@ def test_assignment_triggers_and_backlog_parks() -> None:
     (run,) = e.runs_of(a["id"])
     assert (run.employee_id, run.trigger_source, run.originator_user_id) == (emp, "assign", e.alice["id"])
     # backlog：分配不触发；移到非终态才触发；直接从 backlog 到 done 不触发
-    b = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
+    with caplog.at_level("DEBUG", logger="awb_cp.team.triggers"):
+        b = e.issue(assignee_type="employee", assignee_id=emp, status="backlog")
+    assert f"issue_id={b['id']} target_type=employee target_id={emp} reason=issue_in_backlog" in caplog.text
     assert b["trigger_outcomes"] == [{"target_type": "employee", "target_id": emp, "status": "deferred",
                                       "reason_code": "issue_in_backlog"}]
     assert e.runs_of(b["id"]) == []

@@ -68,6 +68,7 @@ import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
+import { SidebarViews } from './issue-views/SidebarViews';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
@@ -480,6 +481,12 @@ function TeamShell() {
                       count={pins.length}
                     >
                       <PinnedList spaceId={spaceId} pins={pins} onReorder={reorderPins} onUnpin={unpinPin} />
+                    </NavGroup>
+                  )}
+                  {group === 'work' && (
+                    <NavGroup label={t('search.groups.views')} closed={closedGroups.has('views')}
+                      onToggle={() => toggleGroup('views')}>
+                      <SidebarViews spaceId={spaceId} visible={!collapsed && !closedGroups.has('views')} />
                     </NavGroup>
                   )}
                 </div>

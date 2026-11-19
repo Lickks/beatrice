@@ -1,5 +1,7 @@
 {
   "switcher": {
+    "pinSpace": "固定{{name}}",
+    "unpinSpace": "取消固定{{name}}",
     "label": "切換模式",
     "solo": "個人",
     "team": "團隊",

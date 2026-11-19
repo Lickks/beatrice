@@ -7,7 +7,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Clock, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -121,8 +121,8 @@ function parseCondition(c: ConditionRow): PayloadCondition | null {
   return isScalar(value) ? { ...base, value } : null;
 }
 
-const invalidFilters = (rows: FilterRow[]) => rows.some((r) =>
-  r.conditions.length > 0 && (!r.event.trim() || r.conditions.some((c) => !parseCondition(c))));
+const invalidFilters = (rows: FilterRow[]) =>
+  rows.some((r) => !r.event.trim() || r.conditions.some((c) => !parseCondition(c)));
 
 const fromRows = (rows: FilterRow[]): EventFilter[] => rows.filter((r) => r.event.trim()).map((r) => {
   const actions = r.actions.split(',').map((a) => a.trim()).filter(Boolean);
@@ -196,85 +196,97 @@ function FilterRows({ rows, disabled, onChange }: { rows: FilterRow[]; disabled:
   );
 }
 
-function EventFilters({ value, disabled, onSave }: {
-  value: EventFilter[];
-  disabled: boolean;
-  onSave: (filters: EventFilter[]) => Promise<boolean>;
-}) {
-  const { t } = useTranslation('teamAutopilots');
-  const [rows, setRows] = useState(() => toRows(value));
-  // 按归一化后的内容比：空行、多余空格不算改动；服务端值变了（保存成功、别处改了）而本地没有未保存改动时，rows 跟着重算
-  const server = JSON.stringify(fromRows(toRows(value)));
-  const dirty = invalidFilters(rows) || JSON.stringify(fromRows(rows)) !== server;
-  const prevServer = useRef(server);
-  useEffect(() => {
-    const was = prevServer.current;
-    prevServer.current = server;
-    setRows((r) => {
-      const cur = JSON.stringify(fromRows(r));
-      return cur === was || cur === server ? toRows(value) : r;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- value 的内容已编码在 server 里
-  }, [server]);
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>
-      <p className="text-11 text-muted-foreground">{t('webhook.filtersHint')}</p>
-      <FilterRows rows={rows} disabled={disabled} onChange={setRows} />
-      {!disabled && (
-        <div className="flex gap-2">
-          <Button size="xs" variant="secondary" onClick={() => setRows([...rows, blankFilter()])}>
-            <Plus size={12} className="mr-1" />{t('webhook.addFilter')}
-          </Button>
-          {dirty && <Button size="xs" variant="primary" disabled={invalidFilters(rows)} onClick={() => void onSave(fromRows(rows))}>{t('common.save')}</Button>}
-        </div>
-      )}
-    </div>
-  );
+interface WebhookChanges {
+  event_filters?: EventFilter[];
+  signing_secret?: string;
+  label?: string;
+  enabled?: boolean;
 }
 
-/** 「添加 Webhook」先配置（事件过滤、签名密钥），点保存才生成 URL */
-function WebhookDialog({ open, onOpenChange, onSubmit }: {
-  open: boolean;
+function WebhookDialog({ onOpenChange, onSubmit, trigger }: {
   onOpenChange: (open: boolean) => void;
-  onSubmit: (body: { event_filters: EventFilter[]; signing_secret?: string }) => Promise<boolean>;
+  onSubmit: (body: WebhookChanges) => Promise<boolean>;
+  trigger?: AutopilotTrigger;
 }) {
   const { t } = useTranslation('teamAutopilots');
-  const [rows, setRows] = useState<FilterRow[]>([]);
+  const [rows, setRows] = useState(() => toRows(trigger?.event_filters ?? []));
+  const [label, setLabel] = useState(trigger?.label ?? '');
+  const [enabled, setEnabled] = useState(trigger?.enabled ?? true);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const secretBad = secret.length > 0 && secret.length < 16;
+  const invalid = invalidFilters(rows);
+
+  const submit = async () => {
+    if (busy) return;
+    setSubmitted(true);
+    if (secretBad || invalid) return;
+    const eventFilters = fromRows(rows);
+    const change: WebhookChanges = {};
+    if (!trigger || JSON.stringify(eventFilters) !== JSON.stringify(fromRows(toRows(trigger.event_filters)))) {
+      change.event_filters = eventFilters;
+    }
+    if (trigger && label.trim() !== trigger.label) change.label = label.trim();
+    if (trigger && enabled !== trigger.enabled) change.enabled = enabled;
+    if (!trigger && secret) change.signing_secret = secret;
+
+    if (trigger && !Object.keys(change).length) {
+      onOpenChange(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      if (await onSubmit(change)) onOpenChange(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content aria-describedby={undefined}
           className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[calc(100vh-48px)] w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
           style={WINDOW_NO_DRAG_STYLE}>
-          <DialogHeader title={t('triggers.addWebhook')} />
+          <DialogHeader title={t(trigger ? 'triggers.editWebhook' : 'triggers.addWebhook')} />
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
             <div className="flex flex-col gap-1.5">
               <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>
               <p className="text-11 text-muted-foreground">{t('webhook.filtersHint')}</p>
-              <FilterRows rows={rows} disabled={false} onChange={setRows} />
-              <Button size="xs" variant="secondary" className="self-start" onClick={() => setRows([...rows, blankFilter()])}>
+              <FilterRows rows={rows} disabled={busy} onChange={setRows} />
+              {submitted && invalid && (
+                <p role="alert" className="text-12 text-[var(--error-fg)]">{t('webhook.invalidFilter')}</p>
+              )}
+              <Button size="xs" variant="secondary" className="self-start" disabled={busy}
+                onClick={() => setRows((previous) => [...previous, blankFilter()])}>
                 <Plus size={12} className="mr-1" />{t('webhook.addFilter')}
               </Button>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="text-12 font-medium text-muted-foreground">{t('webhook.secret')}</div>
-              <p className="text-11 text-muted-foreground">{t('webhook.secretOptional')}</p>
-              <Input size="sm" secret value={secret} aria-label={t('webhook.secret')} error={secretBad}
-                placeholder={t('webhook.secretPlaceholder')} onChange={setSecret} secretTipContentClassName="z-[10001]" />
-            </div>
+            {trigger ? (
+              <div className="flex flex-col gap-3">
+                <Input size="sm" value={label} onChange={setLabel} maxLength={128} disabled={busy}
+                  aria-label={t('webhook.triggerLabel')} placeholder={t('webhook.triggerLabel')} />
+                <div className="flex items-center justify-between text-12">
+                  {t('triggers.enabled')}
+                  <Switch checked={enabled} onCheckedChange={setEnabled} disabled={busy} aria-label={t('triggers.enabled')} />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <div className="text-12 font-medium text-muted-foreground">{t('webhook.secret')}</div>
+                <p className="text-11 text-muted-foreground">{t('webhook.secretOptional')}</p>
+                <Input size="sm" secret value={secret} aria-label={t('webhook.secret')} error={secretBad} maxLength={256}
+                  placeholder={t('webhook.secretPlaceholder')} onChange={setSecret} secretTipContentClassName="z-[10001]" />
+              </div>
+            )}
           </div>
           <div className="flex justify-end gap-2 px-6 pb-5 pt-3">
             <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-            <Button variant="cta" size="md" loading={busy} disabled={secretBad || invalidFilters(rows)} onClick={() => {
-              setBusy(true);
-              void onSubmit({ event_filters: fromRows(rows), ...(secret ? { signing_secret: secret } : {}) })
-                .then((ok) => ok && onOpenChange(false)).finally(() => setBusy(false));
-            }}>{t('common.save')}</Button>
+            <Button variant="cta" size="md" loading={busy} disabled={secretBad} onClick={() => void submit()}>
+              {t('common.save')}
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
@@ -352,7 +364,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { confirm } = useConfirmDialog();
   const [scheduleFor, setScheduleFor] = useState<AutopilotTrigger | 'new' | null>(null);
-  const [addingWebhook, setAddingWebhook] = useState(false);
+  const [webhookFor, setWebhookFor] = useState<AutopilotTrigger | 'new' | null>(null);
   const canWrite = Boolean(autopilot.can_write) && autopilot.status !== 'archived';
   const paused = autopilot.status === 'paused';
   const base = `${autopilotPath(autopilot.id)}/triggers`;
@@ -395,7 +407,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             <Button size="xs" variant="secondary" onClick={() => setScheduleFor('new')}>
               <Plus size={12} className="mr-1" />{t('triggers.addSchedule')}
             </Button>
-            <Button size="xs" variant="secondary" onClick={() => setAddingWebhook(true)}>
+            <Button size="xs" variant="secondary" onClick={() => setWebhookFor('new')}>
               <Plus size={12} className="mr-1" />{t('triggers.addWebhook')}
             </Button>
           </>
@@ -412,12 +424,19 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             <Icon size={15} className="mt-0.5 shrink-0 text-[var(--text-secondary)]" />
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="flex items-center gap-2 text-13">
-                <span className="min-w-0 flex-1 truncate font-medium">{t(`triggerKind.${tr.kind}`)}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">{tr.label || t(`triggerKind.${tr.kind}`)}</span>
                 {paused
                   ? <span className="text-12 text-[var(--warning-fg)]">{t('triggers.autopilotPaused')}</span>
                   : !tr.enabled && <span className="text-12 text-muted-foreground">{t('triggers.disabled')}</span>}
                 <Switch checked={tr.enabled} disabled={!canWrite} aria-label={t('triggers.enabled')}
                   onCheckedChange={(enabled: boolean) => void act(() => teamApi.patch(`${base}/${tr.id}`, { enabled }))} />
+                {canWrite && tr.kind === 'webhook' && (
+                  <TeamTip text={t('triggers.editWebhook')}>
+                    <button type="button" className={iconBtn} aria-label={t('triggers.editWebhook')} onClick={() => setWebhookFor(tr)}>
+                      <Pencil size={14} />
+                    </button>
+                  </TeamTip>
+                )}
                 {canWrite && (
                   <button type="button" className={iconBtn} aria-label={t('triggers.delete')} onClick={() => void remove(tr)}>
                     <Trash2 size={14} />
@@ -442,8 +461,21 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
               {tr.kind === 'webhook' && (
                 <>
                   <WebhookUrlField trigger={tr} canWrite={canWrite} onRotate={() => void rotate(tr)} />
-                  <EventFilters value={tr.event_filters} disabled={!canWrite}
-                    onSave={(event_filters) => act(() => teamApi.patch(`${base}/${tr.id}`, { event_filters }), t('webhook.filtersSaved'))} />
+                  {(tr.event_filters?.length ?? 0) > 0 && (
+                    <ul className="space-y-1 text-11 text-muted-foreground">
+                      {tr.event_filters?.map((filter, index) => (
+                        <li key={index} className="break-words">
+                          <span className="font-medium">{filter.event}</span>
+                          {filter.actions?.length ? ` · ${filter.actions.join(', ')}` : ''}
+                          {filter.conditions?.map(({ path, op, value, values }, position) => (
+                            <code key={position} className="ml-1.5 break-all">
+                              {path} {t(`webhook.conditionOperators.${op}`)} {JSON.stringify(values ?? value)}
+                            </code>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <SigningSecret trigger={tr} disabled={!canWrite}
                     onSave={(signing_secret) => act(() => teamApi.put(`${base}/${tr.id}/signing-secret`, { signing_secret }),
                       t('webhook.secretSaved'))} />
@@ -461,9 +493,13 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             : teamApi.post(base, { kind: 'schedule', cron_expression: v.cron.trim(), timezone: v.timezone.trim() })),
           t('triggers.saved'))} />
       )}
-      {addingWebhook && (
-        <WebhookDialog open onOpenChange={(open) => !open && setAddingWebhook(false)}
-          onSubmit={(body) => act(() => teamApi.post(base, { kind: 'webhook', ...body }), t('triggers.webhookAdded'))} />
+      {webhookFor && (
+        <WebhookDialog onOpenChange={(open) => !open && setWebhookFor(null)}
+          trigger={webhookFor === 'new' ? undefined : webhookFor}
+          onSubmit={(body) => webhookFor === 'new'
+            ? act(() => teamApi.post(base, { kind: 'webhook', ...body }), t('triggers.webhookAdded'))
+            : act(() => teamApi.patch(`${base}/${webhookFor.id}`, body), t('triggers.saved'))}
+        />
       )}
     </section>
   );

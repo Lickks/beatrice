@@ -22,10 +22,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from awb_common.git_url import same_git_repository
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
 from awb_node.team.engines import (
-    QUOTA_WINDOW_EXHAUSTED, EngineError, SelectedSkill, TurnRequest, TurnResult, make_turn, window_exhausted_error,
+    QUOTA_WINDOW_EXHAUSTED, EngineError, SelectedSkill, SkillContextPackage, TurnRequest, TurnResult, make_turn, window_exhausted_error,
 )
 from awb_node.team.reply_images import encode_upload, inline_local_images
 
@@ -827,7 +828,9 @@ class RunExecution(threading.Thread):
         """员工 ``repo_checkout``：是这次运行所在 Git 项目的仓库就由节点检出；别的仓库、还没准备好工位返回 None。"""
         prepared = self.prepared
         spec = (prepared or {}).get("spec") or {}
-        if spec.get("type") != "git" or str(args.get("url") or "").rstrip("/") != str(spec.get("git_url") or "").rstrip("/"):
+        requested_url, registered_url = str(args.get("url") or ""), str(spec.get("git_url") or "")
+        if (spec.get("type") != "git" or not registered_url or not requested_url
+                or not same_git_repository(requested_url, registered_url)):
             return None
         with self._checkout_lock:
             return self.runner.checkout_repo(self.op, self.payload, prepared, args)
@@ -1102,6 +1105,8 @@ class RunExecution(threading.Thread):
         body = {"session_id": result.session_id, "work_dir": cwd,
                 "branch_name": "" if branch and not prepared.get("repo") else branch,
                 "push": push, "sync": sync, **({"svn": svn_result} if svn_result is not None else {})}
+        if result.context_receipt:
+            body["context_receipt"] = result.context_receipt
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
                         file_snapshot_end=self.file_snapshot_end)
@@ -1916,6 +1921,17 @@ class TeamRunner:
                 name=name, path=str(Path(op.home_dir) / ".agents" / "skills" / name / "SKILL.md"),
                 content=str(skill.get("content") or ""),
             ))
+        packages: list[SkillContextPackage] = []
+        for skill_id, skill in assigned_skills.items():
+            if not skill_id:
+                continue
+            content = str(skill.get("content") or "")
+            files = sum(len(str(file.get("content") or "").encode("utf-8")) for file in skill.get("files") or [])
+            packages.append(SkillContextPackage(
+                id=str(skill_id), name=str(skill.get("name") or ""), version=int(skill.get("version") or 1),
+                alias="team-" + skill_slug(str(skill.get("slug") or skill.get("name") or "")),
+                size_bytes=len(content.encode("utf-8")) + files,
+            ))
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             awb_session_id=node_session_id,
@@ -1931,6 +1947,7 @@ class TeamRunner:
             chat_id=payload.get("chat_id"),
             resume_anchor=anchor,
             selected_skills=selected_skills,
+            skill_packages=packages,
         )
 
     @staticmethod

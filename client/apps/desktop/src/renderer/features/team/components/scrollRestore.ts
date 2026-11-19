@@ -1,10 +1,8 @@
 /**
- * 回到页面时恢复滚动位置（照 Multica use-issue-detail-scroll-restore）：滚动时按 `key` 记下 scrollTop（本次运行内、最多 100 个），
- * 同一个 key 的页面再挂上、内容就绪（`ready`）后滚回去。内容是异步长出来的（时间线、图片、列表分组），
- * 连续几帧确认停在目标位置才收手，最多试 30 帧。任务详情（每个任务一个 key）和任务列表（每个视图 + 显示方式一个 key）用它。
- * `skipRestore`：这次挂上另有要滚去的地方（任务详情定位到某条评论），只记不滚回。
+ * 按视图记住横向或纵向位置，等内容就绪再恢复。切换版式之前可显式记一下旧位置，
+ * 免得卸载后浏览器把偏移夹回 0。定位到某条评论时只记录本次位置，不覆盖定位。
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 
 const positions = new Map<string, number>();
 const MAX_KEYS = 100;
@@ -15,40 +13,68 @@ function save(key: string, top: number) {
   positions.set(key, top);
 }
 
-export function useScrollRestore(key: string, el: HTMLElement | null, ready: boolean, skipRestore = false) {
-  const restored = useRef<string | null>(null);
+type ScrollRoot = HTMLElement | RefObject<HTMLElement | null> | null;
+
+function elementOf(root: ScrollRoot): HTMLElement | null {
+  return root && 'current' in root ? root.current : root;
+}
+
+export function useScrollRestore(
+  key: string,
+  root: ScrollRoot,
+  ready: boolean,
+  skipRestore = false,
+  offset: 'scrollTop' | 'scrollLeft' = 'scrollTop',
+) {
+  const restored = useRef<{ element: HTMLElement; key: string } | null>(null);
+  const restoring = useRef(false);
+  const remember = useCallback(() => {
+    const el = elementOf(root);
+    if (el && ready && !restoring.current) save(key, el[offset]);
+  }, [key, offset, ready, root]);
 
   useLayoutEffect(() => {
+    const el = elementOf(root);
     if (!el || !ready) return;
-    const onScroll = () => save(key, el.scrollTop);
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      onScroll();
-      el.removeEventListener('scroll', onScroll);
-    };
-  }, [el, key, ready]);
-
-  useLayoutEffect(() => {
-    if (!el || !ready || restored.current === key) return;
-    restored.current = key;
-    if (skipRestore) return;
-    const target = positions.get(key) ?? 0;
-    if (target <= 1) return;
-    el.scrollTop = target;
     let frame = 0;
     let attempts = 0;
     let stable = 0;
+    const target = positions.get(key) ?? 0;
     const tick = () => {
       if (!el.isConnected) return;
       attempts += 1;
-      if (Math.abs(el.scrollTop - target) <= 1) stable += 1;
+      if (Math.abs(el[offset] - target) <= 1) stable += 1;
       else {
         stable = 0;
-        el.scrollTop = target;
+        el[offset] = target;
       }
       if (stable < 2 && attempts < 30) frame = requestAnimationFrame(tick);
+      else restoring.current = false;
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [el, key, ready, skipRestore]);
+    if (restored.current?.element !== el || restored.current.key !== key) {
+      restored.current = { element: el, key };
+      if (!skipRestore) {
+        el[offset] = target;
+        if (Math.abs(el[offset] - target) > 1) {
+          restoring.current = true;
+          frame = requestAnimationFrame(tick);
+        }
+      }
+    }
+    const onInput = () => {
+      cancelAnimationFrame(frame);
+      restoring.current = false;
+    };
+    el.addEventListener('scroll', remember, { passive: true });
+    el.addEventListener('wheel', onInput, { passive: true });
+    el.addEventListener('pointerdown', onInput, { passive: true });
+    return () => {
+      onInput();
+      el.removeEventListener('scroll', remember);
+      el.removeEventListener('wheel', onInput);
+      el.removeEventListener('pointerdown', onInput);
+    };
+  }, [key, offset, ready, remember, root, skipRestore]);
+
+  return remember;
 }

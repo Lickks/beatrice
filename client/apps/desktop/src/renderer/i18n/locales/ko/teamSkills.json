@@ -41,6 +41,14 @@
     "cancel": "취소"
   },
   "create": {
+    "methodHelp": {
+      "manual": "SKILL.md 템플릿으로 시작합니다.",
+      "local": "폴더 또는 스킬 패키지를 선택합니다.",
+      "url": "지원되는 스킬 링크에서 가져옵니다.",
+      "machine": "이 컴퓨터에 설치한 스킬을 복사합니다.",
+      "solo": "개인 공간의 스킬을 복사합니다.",
+      "employee": "소유한 직원의 스킬을 복사합니다."
+    },
     "title": "새 Skill",
     "back": "뒤로",
     "manual": {
@@ -52,6 +60,7 @@
       "contentRequired": "SKILL.md는 비워 둘 수 없습니다"
     },
     "local": {
+      "submitMany": "{{count}}개 가져오기",
       "title": "이 컴퓨터에서 가져오기",
       "chooseFolder": "폴더 선택…",
       "choose": ".zip / .skill 선택…",

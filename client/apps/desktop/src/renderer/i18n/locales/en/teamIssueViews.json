@@ -1,4 +1,6 @@
 {
+  "viewActions": "View actions for {{name}}",
+  "editView": "Edit view",
   "bar": "Saved views",
   "all": "All issues",
   "personal": "Personal",
@@ -116,6 +118,8 @@
     "last3Days": "Last 3 days",
     "last7Days": "Last 7 days",
     "clear": "Clear",
+    "agentStatus": "Digital employee activity",
+    "idle": "Idle",
     "working": "Agents working",
     "subscribed": "Subscribed by me",
     "clearOne": "Clear {{name}} filter",

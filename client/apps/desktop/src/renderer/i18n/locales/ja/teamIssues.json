@@ -1,4 +1,19 @@
 {
+  "sidebar": {
+    "customize": "サイドバーをカスタマイズ",
+    "reset": "初期設定に戻す",
+    "move": "{{name}} を移動",
+    "show": "{{name}} を表示",
+    "subIssues": "サイドバーのサブイシュー",
+    "showMore": "さらに {{count}} 件表示",
+    "showLess": "表示を減らす",
+    "quickActions": "クイックアクション",
+    "wakeups": "ウェイクアップ",
+    "pullRequests": "マージリクエスト",
+    "svn": "SVN コミット",
+    "deliverables": "成果物",
+    "execution": "実行ログ"
+  },
   "picker": {
     "search": "検索…",
     "empty": "一致する項目がありません",
@@ -473,6 +488,7 @@
     "markDuplicate": "重複としてマーク",
     "duplicateOf": "重複元",
     "unmark": "重複ではない",
+    "markDuplicateSaved": "{{identifier}} の重複としてマークしました",
     "changeOriginal": "元のイシューを変更"
   },
   "deliverables": {

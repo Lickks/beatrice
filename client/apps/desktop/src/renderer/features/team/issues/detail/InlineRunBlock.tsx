@@ -11,7 +11,7 @@
  * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 行（合并行算一行），「显示更早」每次多 12 行。
  */
 import { AlertCircle, Brain, CheckCircle2, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
@@ -80,7 +80,7 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>)
 }
 
 /** `tag` 画在名字后面（目标「进展」里标这次运行是推进、哪个任务的还是评估） */
-export function InlineRunBlock({ run, onChanged, tag, showFinalOutput }: {
+export const InlineRunBlock = memo(function InlineRunBlock({ run, onChanged, tag, showFinalOutput }: {
   run: TeamRun; onChanged: () => void; tag?: ReactNode; showFinalOutput?: boolean;
 }) {
   const { t } = useTranslation('teamRuns');
@@ -223,7 +223,7 @@ export function InlineRunBlock({ run, onChanged, tag, showFinalOutput }: {
       {logOpen && <RunTranscriptDialog run={run} onClose={() => setLogOpen(false)} onChanged={onChanged} />}
     </section>
   );
-}
+});
 
 const STEP_ICON = { tool: Terminal, text: MessageSquare, thinking: Brain, error: AlertCircle } as const;
 const lineButton =

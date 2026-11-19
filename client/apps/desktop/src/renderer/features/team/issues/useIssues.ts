@@ -44,6 +44,8 @@ export interface IssueFilters {
   updated_to?: string;
   /** 只要有数字员工正在运行的（照 Multica：只算 running） */
   working?: boolean;
+  /** 没有排队、已派发、运行中或等目录的数字员工运行。 */
+  idle?: boolean;
   /** 只要我订阅了的（服务端按订阅表筛，退订的不算） */
   subscribed?: boolean;
   /** 「我的工作」内置视图：分给本人、本人名下员工或本人关联小队。 */
@@ -103,6 +105,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     // 日期是本地的那一天：带上时区，服务端换成 UTC 时刻再比，东八区早上 8 点前建的任务才不会被漏掉
     tz: filters.created_from || filters.created_to || filters.updated_from || filters.updated_to ? teamTimezone() : undefined,
     working: filters.working || undefined,
+    idle: !filters.working && filters.idle || undefined,
     subscribed: filters.subscribed || undefined,
     my_work: filters.my_work || undefined,
     read_state: join(filters.read_state),

@@ -572,6 +572,10 @@ WHERE requester_user_id IS NULL AND creator_type = 'employee' AND origin_type IN
 
 -- END TEAM ISSUE REQUESTERS
 
+-- 个人固定常用团队空间，原有成员的 pinned_at 保持 NULL。
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_members' AND COLUMN_NAME = 'pinned_at'), 'DO 0', 'ALTER TABLE team_members ADD COLUMN pinned_at VARCHAR(40) NULL');
+PREPARE schema_stmt FROM @stmt; EXECUTE schema_stmt; DEALLOCATE PREPARE schema_stmt;
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

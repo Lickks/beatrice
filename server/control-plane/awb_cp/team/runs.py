@@ -286,6 +286,27 @@ def sync_record(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _context_receipt(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+
+    def amount(value: Any) -> int:
+        return min(value, 2_147_483_647) if type(value) is int and value >= 0 else 0
+
+    packages = raw.get("packages")
+    return {
+        **{key: amount(raw.get(key)) for key in ("brief_bytes", "input_bytes", "inline_skill_bytes")},
+        "resumed": raw.get("resumed") is True,
+        "packages": [
+            {"id": str(item.get("id") or "")[:64], "name": str(item.get("name") or "")[:128],
+             "version": amount(item.get("version")), "size_bytes": amount(item.get("size_bytes")),
+             "delivery": item.get("delivery")}
+            for item in (packages[:500] if isinstance(packages, list) else [])
+            if isinstance(item, dict) and item.get("delivery") in ("inline", "linked", "mounted")
+        ],
+    }
+
+
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     timeline_output = None
@@ -1349,6 +1370,8 @@ class RunService:
         files = body.get("changed_files")
         if isinstance(files, list):
             run.changed_files_json = [str(f) for f in files[:500]]
+        if receipt := _context_receipt(body.get("context_receipt")):
+            run.context_json = {**(run.context_json or {}), "context_receipt": receipt}
         svn = body.get("svn")
         if isinstance(svn, dict):
             run.context_json = {**(run.context_json or {}), "svn": svn_report(svn)}
@@ -1921,6 +1944,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 for s in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id == run_id))
             ]
             view["result_output"] = run.result_output
+            view["context_receipt"] = (run.context_json or {}).get("context_receipt")
             return ok(view)
 
     @router.get("/v1/runs/{run_id}/messages")

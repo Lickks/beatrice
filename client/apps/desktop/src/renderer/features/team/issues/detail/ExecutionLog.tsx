@@ -11,6 +11,8 @@
  * 工具调用走 AgentActionRow（团队工具 call_tool 拆成「查看任务 UX-16」这样的人话），思考走 ThinkingCard（默认折叠），
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
+import { formatBytes } from '../../skills/skills';
+import type { TeamRunContextReceipt } from '../types';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertCircle, ArrowDownUp, Ban, Check, ChevronRight, Clock, Copy, FolderOpen, ListFilter, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -955,6 +957,37 @@ const TranscriptList = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>
 });
 const TRANSCRIPT_COMPONENTS: Components<{ item: TranscriptItem; index: number }, string> = { List: TranscriptList };
 
+function RunContextReceipt({ receipt }: { receipt: TeamRunContextReceipt }) {
+  const { t } = useTranslation('teamRuns');
+  const mounted = receipt.packages.reduce((sum, item) => sum + item.size_bytes, 0);
+  return (
+    <details className="rounded-md border border-[var(--border-default)] px-3 py-2 text-12">
+      <summary className="cursor-pointer select-none font-medium">
+        {t('contextReceipt.title')}
+      </summary>
+      <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+        <dt>{t('contextReceipt.brief')}</dt><dd>{formatBytes(receipt.brief_bytes)}</dd>
+        <dt>{t('contextReceipt.input')}</dt><dd>{formatBytes(receipt.input_bytes)}</dd>
+        <dt>{t('contextReceipt.inlineSkills')}</dt><dd>{formatBytes(receipt.inline_skill_bytes)}</dd>
+        <dt>{t('contextReceipt.packages')}</dt><dd>{formatBytes(mounted)}</dd>
+      </dl>
+      {receipt.packages.length > 0 && (
+        <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
+          {receipt.packages.map((skill) => (
+            <li key={skill.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span className="min-w-0 break-words">{skill.name} · v{skill.version}</span>
+              <span className="shrink-0 text-[var(--text-secondary)]">
+                {t('contextReceipt.' + skill.delivery)} · {formatBytes(skill.size_bytes)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {receipt.resumed && <p className="mt-2 text-[var(--text-tertiary)]">{t('contextReceipt.resumed')}</p>}
+    </details>
+  );
+}
+
 export function RunTranscriptDialog({
   run,
   onClose,
@@ -1077,6 +1110,7 @@ export function RunTranscriptDialog({
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>
+          {view?.context_receipt && <RunContextReceipt receipt={view.context_receipt} />}
           <div className="flex flex-wrap items-center gap-1 text-xs text-[var(--text-secondary)]">
             <span className="mr-auto">{meta.join(' · ')}</span>
             {items.length > 0 && (

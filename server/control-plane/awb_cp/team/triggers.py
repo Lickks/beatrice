@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -44,6 +45,8 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.mentions import is_note, parse_mentions
 from awb_cp.team.statuses import effective_status
+
+log = logging.getLogger(__name__)
 
 TERMINAL_RUN = ("completed", "failed", "cancelled")
 PENDING_RUN = ("queued", "dispatched")
@@ -118,6 +121,13 @@ class IssueChange:
 
 def _outcome(target_type: str, target_id: str, status: str, reason: str) -> dict[str, str]:
     return {"target_type": target_type, "target_id": target_id, "status": status, "reason_code": reason}
+
+
+def _log_issue_dispatch_outcome(issue_id: str, outcome: dict[str, str]) -> None:
+    if outcome["status"] in ("blocked", "coalesced", "deferred"):
+        level = logging.INFO if outcome["status"] == "blocked" else logging.DEBUG
+        log.log(level, "issue write did not start a run issue_id=%s target_type=%s target_id=%s reason=%s",
+                issue_id, outcome["target_type"], outcome["target_id"], outcome["reason_code"])
 
 
 def stage_progress(children: list[tuple[int | None, str]]) -> tuple[bool, str, dict[str, Any]]:
@@ -303,11 +313,14 @@ class TriggerService:
         if decision is None:
             return
         if isinstance(decision, dict):
+            _log_issue_dispatch_outcome(change.issue.id, decision)
             outcomes.append(decision)
             return
         if suppress_run:
-            outcomes.extend(_outcome(kind, target_id, "deferred", "run_suppressed")
-                            for kind, target_id in decision.names)
+            for kind, target_id in decision.names:
+                outcome = _outcome(kind, target_id, "deferred", "run_suppressed")
+                _log_issue_dispatch_outcome(change.issue.id, outcome)
+                outcomes.append(outcome)
             return
         runs = self.ctx.services.get("runs")
         if runs is None:
@@ -335,7 +348,9 @@ class TriggerService:
                             actor_type=ACTOR_SYSTEM, actor_id="", action="run_blocked",
                             details={"employee_id": decision.employee.user_id, "reason": "ssh_disabled"})
         for target_type, target_id in decision.names:
-            outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
+            outcome = _outcome(target_type, target_id, result["status"], result["reason"])
+            _log_issue_dispatch_outcome(change.issue.id, outcome)
+            outcomes.append(outcome)
 
     def on_issue_created(self, session: Session, issue: tm.TeamIssue, actor_type: str, actor_id: str,
                          suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,

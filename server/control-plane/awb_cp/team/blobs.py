@@ -17,6 +17,7 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
@@ -173,11 +174,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if error.code == "file_too_large":
                     raise TeamError("file too large", "team_blob_too_large", status=413) from error
                 raise TeamError("invalid upload", "team_blob_invalid", status=400) from error
-            except Exception:
+            except Exception as error:
                 try:
                     ctx.objects.delete(key)
                 except Exception:  # noqa: BLE001
                     pass
+                if isinstance(error, ClientDisconnect):
+                    raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
                 raise
             with ctx.session() as session:
                 row = tm.TeamBlob(

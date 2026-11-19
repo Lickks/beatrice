@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import quote
 
 from awb_cp.team import models as tm
@@ -58,6 +59,41 @@ def test_delete_space_removes_blob_objects(object_store) -> None:
     assert f"team-blobs/{blob['id']}" in object_store.objects
     assert h.client.delete(f"/team/v1/spaces/{space}", headers=alice["headers"]).status_code == 200
     assert f"team-blobs/{blob['id']}" not in object_store.objects
+
+
+def test_disconnected_upload_returns_cancellation_and_keeps_existing_blob(object_store) -> None:
+    h = TeamHarness()
+    owner = h.add_user("owner")
+    space = _space(h, owner)
+    path = f"/team/v1/spaces/{space}/blobs"
+    headers = {**owner["headers"], "X-Filename": "existing.txt"}
+    uploaded = h.client.post(path, content=b"existing", headers=headers).json()["result"]
+
+    async def request():
+        chunks = iter([
+            {"type": "http.request", "body": b"partial", "more_body": True},
+            {"type": "http.disconnect"},
+        ])
+        messages = []
+
+        async def receive():
+            return next(chunks, {"type": "http.disconnect"})
+
+        async def send(message):
+            messages.append(message)
+
+        await h.app({
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": path, "root_path": "", "query_string": b"",
+            "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+        }, receive, send)
+        return messages
+
+    responses = asyncio.run(request())
+    assert responses[0]["status"] == 499
+    assert b"team_upload_cancelled" in responses[1]["body"]
+    assert list(object_store.objects) == [f"team-blobs/{uploaded['id']}"]
+    assert h.client.get(f"/team/v1/blobs/{uploaded['id']}", headers=headers).content == b"existing"
 
 
 def test_upload_checks_membership_and_declared_size_before_reading_and_truncates_content_type(

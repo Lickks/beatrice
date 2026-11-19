@@ -328,7 +328,7 @@ describe('CreateSkillDialog', () => {
     const onCreated = vi.fn();
     const uploadFolder = vi.fn(async () => ({ blob: { id: 'tblob_1', filename: 'my-skill.zip' }, skippedDirs: [] }));
     vi.stubGlobal('electronAPI', {
-      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\my-skill' })),
+      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, paths: ['C:\\work\\my-skill'] })),
       team: { uploadFolder },
     });
     api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
@@ -336,9 +336,10 @@ describe('CreateSkillDialog', () => {
     fireEvent.click(screen.getByText('create.local.title'));
     fireEvent.click(screen.getByText('create.local.chooseFolder'));
     expect(await screen.findByText('my-skill')).toBeTruthy();
-    expect(uploadFolder).toHaveBeenCalledWith('s1', 'C:\\work\\my-skill');
+    expect(uploadFolder).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('create.local.submit'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(uploadFolder).toHaveBeenCalledWith('s1', 'C:\\work\\my-skill');
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'tblob_1', on_conflict: 'fail' });
   });
 

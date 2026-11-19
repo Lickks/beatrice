@@ -315,7 +315,7 @@ export const REFRESH_MAP: Rule[] = [
     prefix: 'run:',
     state: true,
     keys: (s, _e, qc) =>
-      listsFilteredBy(s, qc, 'working=true'),
+      [...listsFilteredBy(s, qc, 'working=true'), ...listsFilteredBy(s, qc, 'idle=true')],
   },
 ];
 

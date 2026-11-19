@@ -41,6 +41,14 @@
     "cancel": "取消"
   },
   "create": {
+    "methodHelp": {
+      "manual": "从 SKILL.md 模板开始。",
+      "local": "选文件夹或技能包。",
+      "url": "从支持的技能链接导入。",
+      "machine": "复制已安装在这台电脑的技能。",
+      "solo": "复制你个人空间的技能。",
+      "employee": "复制你所拥有员工工位上的技能。"
+    },
     "title": "新建 Skill",
     "back": "返回",
     "manual": {
@@ -52,6 +60,7 @@
       "contentRequired": "SKILL.md 不能为空"
     },
     "local": {
+      "submitMany": "导入 {{count}} 个",
       "title": "从本机导入",
       "chooseFolder": "选择文件夹…",
       "choose": "选择 .zip / .skill…",

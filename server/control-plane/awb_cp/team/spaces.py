@@ -66,6 +66,7 @@ from awb_cp.team.core import (
     iso,
     new_id,
     ok,
+    parse_bool,
     parse_position,
     publish,
     record_activity,
@@ -205,6 +206,26 @@ def space_view(row: tm.TeamSpace, role: str | None = None) -> dict[str, Any]:
     if role is not None:
         view["role"] = role
     return view
+
+
+def list_member_spaces(session: Session, user_id: str) -> list[dict[str, Any]]:
+    rows = session.execute(
+        select(tm.TeamSpace, tm.TeamMember.role, tm.TeamMember.pinned_at)
+        .join(tm.TeamMember, tm.TeamMember.space_id == tm.TeamSpace.id)
+        .where(tm.TeamMember.user_id == user_id)
+        .order_by(tm.TeamMember.pinned_at.desc(), tm.TeamSpace.created_at, tm.TeamSpace.id)
+    )
+    return [{**space_view(space, role), "pinned_at": pinned_at} for space, role, pinned_at in rows]
+
+
+def set_space_pinned(session: Session, space_id: str, user_id: str, pinned: bool) -> dict[str, Any]:
+    require_member(session, space_id, user_id)
+    member = session.get(tm.TeamMember, (space_id, user_id))
+    if bool(member.pinned_at) != pinned:
+        member.pinned_at = iso() if pinned else None
+        publish(session, "space:pin_changed", {"space_id": space_id}, space_id=space_id,
+                user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return {"id": space_id, "pinned_at": member.pinned_at}
 
 
 def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
@@ -563,13 +584,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/spaces")
     def list_spaces(user: dict = Depends(current_user)):
         with ctx.session() as session:
-            rows = session.execute(
-                select(tm.TeamSpace, tm.TeamMember.role)
-                .join(tm.TeamMember, tm.TeamMember.space_id == tm.TeamSpace.id)
-                .where(tm.TeamMember.user_id == user["id"])
-                .order_by(tm.TeamSpace.created_at, tm.TeamSpace.id)
-            ).all()
-            return ok([space_view(space, role) for space, role in rows])
+            return ok(list_member_spaces(session, user["id"]))
+
+    @router.put("/v1/spaces/{space_id}/pin")
+    def pin_space(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                  user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(set_space_pinned(session, space_id, user["id"], parse_bool(body.get("pinned"), "pinned")))
 
     @router.get("/v1/spaces/{space_id}")
     def get_space(space_id: str, user: dict = Depends(current_user)):

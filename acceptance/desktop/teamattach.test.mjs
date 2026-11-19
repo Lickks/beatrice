@@ -279,3 +279,32 @@ test(acc.case('D-1970', '对话：编辑排队消息把正文和附件一起放�
   await queue.waitFor({ state: 'detached' });
   assert.ok(!(await input.textContent()).includes('acc 再排一条'), '「全部清空」不该把消息放回输入框');
 });
+
+test(acc.case('D-2290', 'HTML 内嵌预览和附件的目录锚点不增加返回历史'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const filename = 'acc-anchors.html';
+  const html = '<a href="#section">Jump</a><div style="height:720px"></div><h2 id="section">Destination</h2>';
+  const blob = await uploadBlob(space, filename, 'text/html', Buffer.from(html));
+  const fence = '`'.repeat(3);
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+    body: { content: `${fence}html\n${html}\n${fence}`, attachment_ids: [blob] },
+  });
+  await openIssue(space, issue);
+
+  async function assertAnchor(frame) {
+    const link = frame.getByRole('link', { name: 'Jump' });
+    const before = await link.evaluate(() => window.history.length);
+    await link.click();
+    await until(async () => (await link.evaluate(() => location.hash)) === '#section', '锚点没有更新片段');
+    assert.equal(await link.evaluate(() => window.history.length), before, '点击锚点增加了返回历史');
+    await until(async () => await frame.locator('#section').evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < window.innerHeight;
+    }), '目标段落没有进入预览区');
+  }
+
+  await assertAnchor(page.locator('[data-html-block]').frameLocator('iframe'));
+  await page.locator('[data-attachment-id]').filter({ hasText: filename }).click();
+  await assertAnchor(preview().frameLocator('iframe'));
+});

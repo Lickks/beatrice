@@ -43,6 +43,7 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon';
  *     attachment chip.
  */
 
+import { redactSensitiveText, redactSensitiveTextDeep } from '@cindy/maker-shared/error-redaction';
 import {
   useEffect,
   useMemo,
@@ -536,7 +537,7 @@ function commandDisplayText(inp: Record<string, unknown>): string {
   return normalizeDisplayCommand(inp.command) ?? inp.command;
 }
 
-function formatInlineInput(toolName: string, inp: Record<string, unknown> | null): string {
+function formatInlineInput(toolName: string, inp: Record<string, unknown> | null, fullCommand = false): string {
   if (!inp) return '';
   switch (toolName) {
     case 'Bash':
@@ -546,7 +547,12 @@ function formatInlineInput(toolName: string, inp: Record<string, unknown> | null
       // 避免同一句话在折叠行和展开区重复出现。
       const cmd = commandDisplayText(inp);
       const cwd = typeof inp.cwd === 'string' && inp.cwd ? `cwd: ${inp.cwd}` : '';
-      return cwd ? `${cmd}\n${cwd}` : cmd;
+      if (!fullCommand) return cwd ? `${cmd}\n${cwd}` : cmd;
+      const safe = redactSensitiveTextDeep(inp) as Record<string, unknown>;
+      const fields = Object.entries(safe)
+        .filter(([key]) => !['command', 'displayCommand', 'description', 'cwd'].includes(key))
+        .map(([key, value]) => key + ': ' + (typeof value === 'string' ? value : JSON.stringify(value)));
+      return [redactSensitiveText(cmd), redactSensitiveText(cwd), ...fields].filter(Boolean).join('\n');
     }
     case 'Grep':
     case 'grep': {
@@ -991,8 +997,8 @@ export function AgentActionRow({
 
   // 就地展开时要展示的 input 文本(已按 tool 名做了人类可读的格式化)。
   const inlineInputText = useMemo(
-    () => (isInlineExpand ? formatInlineInput(toolName, inp) : ''),
-    [isInlineExpand, toolName, inp],
+    () => (isInlineExpand ? formatInlineInput(toolName, inp, showRawCommand) : ''),
+    [isInlineExpand, toolName, inp, showRawCommand],
   );
 
   // v12: 文件 chip 右键菜单 (复制 / 复制文件路径 / 打开文件所在目录)。

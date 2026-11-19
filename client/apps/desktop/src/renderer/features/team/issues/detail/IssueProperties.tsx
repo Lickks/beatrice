@@ -282,7 +282,7 @@ export function IssueProperties({
   /** 最近一次运行失败（状态旁加红色「运行失败」小标） */
   runFailed?: boolean;
   /** 改某几个字段（由页面负责确认窗、乐观更新和冲突处理）；改状态经过了工作流交接确认时带 handoff */
-  onChange: (patch: Record<string, unknown>, handoff?: HandoffChoice) => void;
+  onChange: (patch: Record<string, unknown>, handoff?: HandoffChoice) => void | Promise<TeamIssue | null>;
 }) {
   const { t } = useTranslation('teamIssues');
   const { t: tr } = useTranslation('teamRuns');

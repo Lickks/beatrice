@@ -180,6 +180,27 @@ def test_added_member_sees_space_and_gets_event() -> None:
     assert h.client.get(f"/team/v1/spaces/{sid}/candidates", headers=alice["headers"]).json()["result"] == []
 
 
+def test_pin_team_space_is_personal_and_idempotent() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    first = _new(h, alice, "first")["id"]
+    second = _new(h, alice, "second")["id"]
+    assert _add(h, alice, second, bob).status_code == 200
+
+    def pin(user, space_id, value):
+        return h.client.put(f"/team/v1/spaces/{space_id}/pin", json={"pinned": value}, headers=user["headers"])
+
+    assert pin(bob, first, True).status_code == 404
+    pinned = pin(alice, second, True).json()["result"]["pinned_at"]
+    assert pin(alice, second, True).json()["result"]["pinned_at"] == pinned
+    visible = h.client.get("/team/v1/spaces", headers=alice["headers"]).json()["result"]
+    assert [space["id"] for space in visible] == [second, first]
+    visible = h.client.get("/team/v1/spaces", headers=bob["headers"]).json()["result"]
+    assert visible[0]["pinned_at"] is None
+    assert not h.events_for(bob, type_="space:pin_changed")
+    assert pin(alice, second, False).json()["result"]["pinned_at"] is None
+
+
 def test_candidates_and_add_exclude_ai_and_inactive() -> None:
     h = TeamHarness()
     alice = h.add_user("alice")

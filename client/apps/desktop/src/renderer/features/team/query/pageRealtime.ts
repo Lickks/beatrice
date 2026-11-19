@@ -14,6 +14,9 @@ const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Rec
 const inSpace = (spaceId: string | null, ...keys: Array<(s: string) => QueryKey>): QueryKey[] =>
   spaceId ? keys.map((k) => k(spaceId)) : [];
 
+const cachedViewCounts: Rule['keys'] = (spaceId, _event, client) =>
+  spaceId ? client.getQueryCache().findAll({ queryKey: savedViewKeys.counts(spaceId) }).map((query) => query.queryKey) : [];
+
 export const PAGE_RULES: Rule[] = [
   { prefix: 'skill:', keys: (s) => inSpace(s, skillKeys.all) },
   // 员工挂载 / 归档会改 Skill 的「使用者」数；只带列表、详情、员工名下的，不碰版本历史
@@ -71,7 +74,12 @@ export const PAGE_RULES: Rule[] = [
   ),
   // 项目资源（仓库地址等）变了：项目详情及其资源 / 失败任务一并刷（项目、任务事件已由外壳按 projects 前缀刷新）
   { prefix: 'project_resource:', keys: (s) => inSpace(s, projectKeys.all) },
-  { prefix: 'issue_view:', keys: (s) => inSpace(s, savedViewKeys.all) },
+  { prefix: 'issue_view:', keys: (s, event, client) => [...inSpace(s, savedViewKeys.all), ...cachedViewCounts(s, event, client)] },
+  ...(['issue:', 'inbox:', 'project:', 'label:', 'squad:'] as const).map(
+    (prefix): Rule => ({ prefix, keys: cachedViewCounts }),
+  ),
+  { prefix: 'employee:', state: true, keys: cachedViewCounts },
+  { prefix: 'run:', state: true, keys: cachedViewCounts },
   // 唤醒：清单、卡片上的小标、任务上的规则 / 触发记录一起刷
   { prefix: 'wakeup:', keys: (s) => inSpace(s, wakeupKeys.all) },
   // 任务上的规则：这次运行属于该任务 / 任务自己或其父任务变了（子任务开关、挂摘、换负责人都会改系统规则在等什么）

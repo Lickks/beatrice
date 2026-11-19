@@ -58,6 +58,11 @@ def test_property_date_working_filters_property_sort_and_child_progress() -> Non
             s.add(tm.TeamRun(id=f"trun_{status}", space_id=e.space, employee_id=emp, kind="issue", issue_id=issue_id,
                              status=status, trigger_source="assign", engine="claude", created_at=iso()))
     assert _ids(e, "working=true") == ["ACM-1"]
+    assert _ids(e, "idle=true") == []
+    assert e.req("GET", f"/spaces/{e.space}/issues?working=true&idle=true").status_code == 400
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, "trun_running").status = "completed"
+    assert _ids(e, "idle=true") == ["ACM-1"]
     # 子任务进度
     e.create(title="kid1", parent_id=c["id"], status="done")
     e.create(title="kid2", parent_id=c["id"])
@@ -290,3 +295,16 @@ def test_subscribed_filter_follows_active_subscriptions_and_drops_unsubscribed()
     assert b["id"] not in get(f"/spaces/{e.space}/issues?subscribed=true")
     e.req("POST", f"/issues/{a['id']}/unsubscribe", e.bob, json={})
     assert get(f"/spaces/{e.space}/issues?subscribed=true") == []
+
+
+def test_sidebar_counts_use_saved_filters_and_personal_view_visibility() -> None:
+    e = Env()
+    e.create(title="urgent", priority="urgent")
+    e.create(title="not urgent", priority="low")
+    views = f"/spaces/{e.space}/issue-views"
+    saved = e.req("POST", views, json={
+        "name": "Urgent", "config": {"mode": "list", "show_sub_issues": True, "filters": {"priority": ["urgent"]}},
+    }).json()["result"]
+    counts = e.req("GET", views + "/counts?tz=UTC").json()["result"]
+    assert counts["builtin"]["all_issues"] == 2
+    assert counts["saved"] == {saved["id"]: 1}

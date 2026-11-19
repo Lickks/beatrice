@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
@@ -39,7 +39,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
-from awb_cp.team.issues import status_map
+from awb_cp.team.issues import count_issues, status_map
 
 NAME_MAX = 80
 CONFIG_MAX_BYTES = 128 * 1024
@@ -134,6 +134,8 @@ def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]
         params["archived"] = "include"
     if f.get("working"):
         params["working"] = "true"
+    elif f.get("idle"):
+        params["idle"] = "true"
     if f.get("read_state"):
         params["read_state"] = ",".join(f["read_state"])
     date = f.get("date") or {}
@@ -244,6 +246,28 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok([view_view(row) for row in issue_views_for(session, space_id, user["id"])])
+
+    @router.get("/v1/spaces/{space_id}/issue-views/counts")
+    def sidebar_counts(space_id: str, tz: str = Query(...), user: dict = Depends(current_user)):
+        from awb_cp.team.inbox import _snooze_view
+
+        uid = user["id"]
+        with ctx.session() as session:
+            require_member(session, space_id, uid)
+            filters = {"all_issues": {}, "my_work": {"my_work": "true"},
+                       "working": {"working": "true"}, "subscribed": {"subscribed": "true"}}
+            builtin = {view_id: count_issues(session, space_id, params, user_id=uid)
+                       for view_id, params in filters.items()}
+            builtin["snoozed"] = len(_snooze_view(session, uid, space_id))
+            saved: dict[str, int] = {}
+            for row in issue_views_for(session, space_id, uid):
+                try:
+                    params = {**view_query_params(session, row), "tz": tz}
+                    saved[row.id] = count_issues(session, space_id, params, user_id=uid, scope=params.get("scope"))
+                except (TeamError, ValueError, TypeError, KeyError):
+                    # 老视图的属性或状态已经删除时，这一行不给错误的计数，其它视图照常。
+                    continue
+            return ok({"builtin": builtin, "saved": saved})
 
     @router.post("/v1/spaces/{space_id}/issue-views")
     def create_view(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

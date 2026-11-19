@@ -45,7 +45,10 @@ vi.mock('@/components/UpdateNoticeDialog', () => ({
 }));
 vi.mock('@/hooks/useUpdateNotice', () => ({ useUpdateNotice: () => notice }));
 vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <div data-testid="sidebar-quota-entry" /> }));
-vi.mock('../issues/catalog', () => ({ SpaceCatalogProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('../issues/catalog', () => ({
+  SpaceCatalogProvider: ({ children }: { children: React.ReactNode }) => children,
+  useIssueCatalog: () => ({ me: null }),
+}));
 vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
 }));
@@ -345,6 +348,11 @@ describe('TeamLayout', () => {
       ['nav.issues', '/team/s1/issues'],
       ['nav.projects', '/team/s1/projects'],
       ['nav.autopilots', '/team/s1/autopilots'],
+      ['search.builtinViews.all_issues', '/team/s1/issues'],
+      ['search.builtinViews.my_work', '/team/s1/issues?view=my_work'],
+      ['search.builtinViews.working', '/team/s1/issues?view=working'],
+      ['search.builtinViews.subscribed', '/team/s1/issues?view=subscribed'],
+      ['search.builtinViews.snoozed', '/team/s1/inbox?view=snoozed'],
       ['nav.employees', '/team/s1/employees'],
       ['nav.squads', '/team/s1/squads'],
       ['nav.skills', '/team/s1/skills'],

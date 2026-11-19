@@ -41,6 +41,14 @@
     "cancel": "取消"
   },
   "create": {
+    "methodHelp": {
+      "manual": "從 SKILL.md 範本開始。",
+      "local": "選資料夾或技能套件。",
+      "url": "從支援的技能連結匯入。",
+      "machine": "複製已安裝在這台電腦的技能。",
+      "solo": "複製個人空間的技能。",
+      "employee": "複製你所擁有員工工位上的技能。"
+    },
     "title": "新建 Skill",
     "back": "返回",
     "manual": {
@@ -52,6 +60,7 @@
       "contentRequired": "SKILL.md 不能為空"
     },
     "local": {
+      "submitMany": "匯入 {{count}} 個",
       "title": "從本機導入",
       "chooseFolder": "選擇資料夾…",
       "choose": "選擇 .zip / .skill…",

@@ -7,7 +7,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Laptop, Plus, User, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -33,7 +33,17 @@ import {
   type TeamSkillDetail,
 } from './skills';
 
-type Method = 'chooser' | 'manual' | 'local' | 'url' | 'machine' | 'solo' | 'employee';
+export type SkillCreateMethod = 'manual' | 'local' | 'url' | 'machine' | 'solo' | 'employee';
+type Method = 'chooser' | SkillCreateMethod;
+
+export const SKILL_CREATE_METHODS = [
+  { key: 'manual', icon: Plus },
+  { key: 'local', icon: FolderOpen },
+  { key: 'url', icon: Download },
+  { key: 'machine', icon: Laptop },
+  { key: 'solo', icon: User },
+  { key: 'employee', icon: HardDrive },
+] as const;
 
 interface EmployeeLite {
   id: string;
@@ -55,16 +65,18 @@ export function CreateSkillDialog({
   onOpenChange,
   spaceId,
   onCreated,
+  initialMethod = 'chooser',
 }: {
   open: boolean;
+  initialMethod?: Method;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
   onCreated: (skill: TeamSkillDetail) => void;
 }) {
   const { t } = useTranslation('teamSkills');
-  const [method, setMethod] = useState<Method>('chooser');
+  const [method, setMethod] = useState<Method>(initialMethod);
   const close = (next: boolean) => {
-    if (!next) setMethod('chooser');
+    if (!next) setMethod(initialMethod);
     onOpenChange(next);
   };
   /** 多选复制成功不止一个时不带 skill：只关对话框，留在列表页 */
@@ -118,17 +130,9 @@ export function CreateSkillDialog({
 
 function Chooser({ onPick }: { onPick: (m: Method) => void }) {
   const { t } = useTranslation('teamSkills');
-  const items: { key: Method; icon: ReactNode }[] = [
-    { key: 'manual', icon: <Plus size={16} /> },
-    { key: 'local', icon: <FolderOpen size={16} /> },
-    { key: 'url', icon: <Download size={16} /> },
-    { key: 'machine', icon: <Laptop size={16} /> },
-    { key: 'solo', icon: <User size={16} /> },
-    { key: 'employee', icon: <HardDrive size={16} /> },
-  ];
   return (
     <div className="flex flex-col gap-3">
-      {items.map(({ key, icon }) => (
+      {SKILL_CREATE_METHODS.map(({ key, icon: Icon }) => (
         <button
           key={key}
           type="button"
@@ -136,7 +140,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
           className="flex items-center gap-4 rounded-xl border border-[var(--border-default)] px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--settings-btn-secondary-bg)] text-[var(--text-secondary)]">
-            {icon}
+            <Icon size={16} />
           </span>
           <span className="min-w-0 flex-1 text-15 font-medium leading-snug text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
           <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />
@@ -280,69 +284,85 @@ function useImport(spaceId: string, onDone: FormProps['onDone']) {
   return { run, busy, error, panel };
 }
 
+type LocalSelection = { key: string; name: string; file?: File; folder?: string };
+
 function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const input = useRef<HTMLInputElement>(null);
-  const [picked, setPicked] = useState('');
-  const [blobId, setBlobId] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState('');
-  const imp = useImport(spaceId, onDone);
+  const [selection, setSelection] = useState<LocalSelection[]>([]);
+  const [pickError, setPickError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [selectionId, setSelectionId] = useState(0);
+  const blobs = useRef(new Map<string, string>());
+  const items = useMemo(() => selection.map(({ key, name }) => ({ key, name, sub: '' })), [selection]);
 
-  const upload = async (label: string, send: () => Promise<{ id: string }>) => {
-    setPicked(label);
-    setBlobId('');
-    setUploadError('');
-    setUploading(true);
+  const pickFolders = async () => {
     try {
-      setBlobId((await send()).id);
-    } catch (e) {
-      setUploadError(skillErrorText(t, e));
-    } finally {
-      setUploading(false);
+      const { canceled, paths } = await window.electronAPI.showOpenDirectoryDialog(true);
+      if (canceled || !paths?.length) return;
+      setPickError('');
+      blobs.current.clear();
+      setSelectionId((id) => id + 1);
+      setSelection([...new Set(paths)].map((folder) => ({
+        key: folder,
+        folder,
+        name: folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder,
+      })));
+    } catch (error) {
+      setPickError(skillErrorText(t, error));
     }
   };
-  const pickArchive = (f: File | undefined) => f && void upload(f.name, async () =>
-    teamApi.upload<{ id: string }>(spaceId, { filename: f.name, contentType: 'application/zip', base64: await readFileBase64(f) }));
-  // 文件夹由 main 打成 zip 再传（同项目资源「本机文件夹」）
-  const pickFolder = async () => {
-    const { canceled, path: folder } = await window.electronAPI.showOpenDirectoryDialog();
-    if (canceled || !folder) return;
-    const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
-    await upload(name, async () => {
-      try {
-        const { blob, skippedDirs } = await window.electronAPI.team.uploadFolder(spaceId, folder);
-        notifySkippedDirs(skippedDirs, t);
-        return blob as { id: string };
-      } catch (e) {
-        throw decodeTeamError(e);
+
+  const importOne = async (key: string, onConflict: OnConflict) => {
+    const selected = selection.find((item) => item.key === key);
+    if (!selected) throw new Error(t('create.local.none'));
+    let blobId = blobs.current.get(key);
+    if (!blobId) {
+      if (selected.folder) {
+        try {
+          const { blob, skippedDirs } = await window.electronAPI.team.uploadFolder(spaceId, selected.folder);
+          notifySkippedDirs(skippedDirs, t);
+          blobId = (blob as { id: string }).id;
+        } catch (error) {
+          throw decodeTeamError(error);
+        }
+      } else if (selected.file) {
+        const uploaded = await teamApi.upload<{ id: string }>(spaceId, {
+          filename: selected.file.name, contentType: 'application/zip', base64: await readFileBase64(selected.file),
+        });
+        blobId = uploaded.id;
       }
-    });
+      if (!blobId) throw new Error(t('create.local.none'));
+      blobs.current.set(key, blobId);
+    }
+    return teamApi.post<ImportResult>('/team/v1/spaces/' + encodeURIComponent(spaceId) + '/skills/import',
+      { blob_id: blobId, on_conflict: onConflict });
   };
 
   return (
     <>
-      <input ref={input} type="file" accept=".zip,.skill" className="hidden" data-testid="skill-archive-input"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = ''; // 清掉，再选同一个文件也会触发
-          pickArchive(file);
+      <input ref={input} type="file" accept=".zip,.skill" multiple disabled={busy} className="hidden" data-testid="skill-archive-input"
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (files.length === 0) return;
+          setPickError('');
+          blobs.current.clear();
+          setSelectionId((id) => id + 1);
+          setSelection(files.map((file, index) => ({ key: String(index), name: file.name, file })));
         }} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" disabled={uploading} onClick={() => void pickFolder()}>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => void pickFolders()}>
           {t('create.local.chooseFolder')}
         </Button>
-        <Button variant="secondary" size="sm" disabled={uploading} onClick={() => input.current?.click()}>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => input.current?.click()}>
           {t('create.local.choose')}
         </Button>
-        <span className="min-w-0 flex-1 truncate text-13">
-          {uploading ? t('create.local.uploading') : picked || t('create.local.none')}
-        </span>
       </div>
-      <ErrorLine text={uploadError || imp.error} />
-      {imp.panel}
-      <Footer onCancel={onCancel} submit={() => void imp.run('import', { blob_id: blobId })} busy={imp.busy}
-        disabled={!blobId} label={t('create.local.submit')} />
+      <BatchCopy key={selectionId} items={items} onBusyChange={setBusy} listError={pickError}
+        empty={t('create.local.none')} submitLabel={t('create.local.submit')}
+        submitManyLabel={(count) => t('create.local.submitMany', { count })}
+        selectAllByDefault importOne={importOne} onDone={onDone} onCancel={onCancel} />
     </>
   );
 }
@@ -383,24 +403,27 @@ interface Imported {
  * 多选复制（照 Multica 运行时导入：勾选 / 全选、逐个导入）。同名的先攒起来，一批跑完一次选
  * 全部覆盖（都得是自己建的）/ 全部另存为新名称 / 全部跳过。全部成功就关；有失败留着给人看，列表靠 skill:* 事件自己刷新。
  */
-function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, onCancel }: {
+function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, onCancel, selectAllByDefault = false, onBusyChange, submitManyLabel }: {
   items: PickItem[] | null;
   listError: string;
   empty: string;
   submitLabel: string;
+  selectAllByDefault?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  submitManyLabel?: (count: number) => string;
   importOne: (key: string, onConflict: OnConflict) => Promise<ImportResult>;
   onDone: FormProps['onDone'];
   onCancel: () => void;
 }) {
   const { t } = useTranslation('teamSkills');
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(() => selectAllByDefault ? (items ?? []).map((item) => item.key) : []);
   const [busy, setBusy] = useState(false);
   const [conflicts, setConflicts] = useState<{ item: PickItem; existing: ExistingSkill }[]>([]);
   const [failed, setFailed] = useState<{ name: string; error: string }[]>([]);
   const [done, setDone] = useState<Imported[]>([]);
   const [skipped, setSkipped] = useState(0);
 
-  useEffect(() => setPicked([]), [items]);
+  useEffect(() => setPicked(selectAllByDefault ? (items ?? []).map((item) => item.key) : []), [items, selectAllByDefault]);
 
   const all = items ?? [];
   const allPicked = all.length > 0 && picked.length === all.length;
@@ -432,6 +455,7 @@ function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, on
   const run = async (list: PickItem[], onConflict: OnConflict, prevDone: Imported[] = [], prevFailed: typeof failed = [],
     prevSkipped = 0) => {
     setBusy(true);
+    onBusyChange?.(true);
     const nextDone = [...prevDone];
     const nextFailed = [...prevFailed];
     const nextConflicts: typeof conflicts = [];
@@ -451,6 +475,7 @@ function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, on
       settle(nextDone, nextConflicts, nextFailed, nextSkipped);
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
 
@@ -512,7 +537,7 @@ function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, on
         </div>
       )}
       <Footer onCancel={onCancel} busy={busy} disabled={!picked.length || conflicts.length > 0} submit={start}
-        label={picked.length > 1 ? t('copy.submitMany', { count: picked.length }) : submitLabel} />
+        label={picked.length > 1 ? (submitManyLabel?.(picked.length) ?? t('copy.submitMany', { count: picked.length })) : submitLabel} />
     </>
   );
 }

@@ -1,4 +1,15 @@
 {
+  "contextReceipt": {
+    "title": "Context delivered to the engine",
+    "brief": "System additions",
+    "input": "Input for this run",
+    "inlineSkills": "Including inline skill text",
+    "packages": "Available skill package size",
+    "inline": "Inlined",
+    "linked": "Linked for this turn",
+    "mounted": "Mounted",
+    "resumed": "This figure excludes history already in the resumed session."
+  },
   "title": "Execution log",
   "empty": "No runs yet",
   "stop": "Stop",
