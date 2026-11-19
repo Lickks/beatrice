@@ -19,6 +19,7 @@ export function isEditableKeyboardTarget(target: EventTarget | null): target is 
 /** 自带键盘语义的控件：焦点在这里时，回车 / 空格由它自己激活。 */
 const INTERACTIVE_SELECTOR = [
   'button',
+  'input[type="checkbox"]',
   'a[href]',
   'select',
   'summary',
@@ -63,7 +64,7 @@ export function shouldCardShortcutYield(
 ): boolean {
   if (event.defaultPrevented || event.isComposing) return true;
   const target = event.target;
-  if (isEditableKeyboardTarget(target)) return true;
+  if (isEditableKeyboardTarget(target) && !target.matches('input[type="checkbox"]')) return true;
   if (!(target instanceof Element)) return false;
   const insideOwner = owner?.contains(target) ?? false;
   if (!insideOwner && target.closest(LAYER_SELECTOR)) return true;

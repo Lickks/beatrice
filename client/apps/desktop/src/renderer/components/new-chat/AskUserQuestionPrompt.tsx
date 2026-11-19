@@ -27,6 +27,7 @@ import { answerKey, askAnswerError, askQuestionOptions } from '@cindy/maker-shar
 import { InteractionPromptCardShell } from '@/components/interaction-portal';
 import { ChatSessionFileProvider, useChatSessionFile, useChatSessionFileValue } from '@/components/chat/ChatSessionFileContext';
 import { QuestionReferenceText } from '@/components/chat/MarkdownRenderer';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Tip } from '@/components/ui/tooltip';
 import { ListComposerTextarea } from './ListComposerTextarea';
 import { useAutoResize } from '@/hooks/useAutoResize';
@@ -751,67 +752,54 @@ function AskUserQuestionForm({
         {/* Options Container */}
         {options.length > 0 && (
           <div className="overflow-hidden rounded-[12px] border border-[var(--ask-option-border)] bg-[var(--ask-option-list-bg)]">
-            {options.map((opt, idx) => (
-              <div key={opt.label}>
-                {idx > 0 && <div className="h-px bg-[var(--ask-option-divider)]" />}
-                <button
-                  type="button"
-                  className={cn(
-                    'flex w-full items-center justify-between px-[16px] py-[14px] text-left',
-                    'transition-colors hover:bg-[var(--ask-option-hover)]',
-                    // Highlight selected option when revisiting single-select via Back
-                    !isMultiSelect &&
-                      existingAnswer === opt.label &&
-                      'bg-[var(--ask-option-hover)]',
+            {options.map((opt, idx) => {
+              const rowClassName =
+                'flex w-full items-center justify-between px-[16px] py-[14px] text-left transition-colors hover:bg-[var(--ask-option-hover)]';
+              const optionText = (
+                <span className="min-w-0 flex-1">
+                  <span className="block text-14 font-medium text-[var(--ask-option-label)]">
+                    {opt.label}
+                  </span>
+                  {opt.description && (
+                    <span className="mt-1 block text-13 text-[var(--ask-option-desc)]">
+                      {opt.description}
+                    </span>
                   )}
-                  onClick={() =>
-                    isMultiSelect ? handleToggle(opt.label) : handleSingleSelect(opt.label)
-                  }
-                >
-                  <div className="flex items-center gap-3">
-                    {/* Checkbox for multi-select */}
-                    {isMultiSelect && (
-                      <div
-                        className={cn(
-                          'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px]',
-                          selectedLabels.has(opt.label)
-                            ? 'bg-[var(--ask-checkbox-checked-bg)]'
-                            : 'border-[1.5px] border-[var(--ask-checkbox-border)]',
-                        )}
-                      >
-                        {selectedLabels.has(opt.label) && (
-                          <svg
-                            width="12"
-                            height="12"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="var(--ask-checkbox-checked-icon)"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        )}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-14 font-medium text-[var(--ask-option-label)]">
-                        {opt.label}
-                      </div>
-                      {opt.description && (
-                        <div className="mt-1 text-13 text-[var(--ask-option-desc)]">
-                          {opt.description}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="ml-3 flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--ask-badge-bg)] text-13 font-medium text-[var(--ask-badge-text)]">
-                    {idx + 1}
-                  </div>
-                </button>
-              </div>
-            ))}
+                </span>
+              );
+              const numberBadge = (
+                <span className="ml-3 flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--ask-badge-bg)] text-13 font-medium text-[var(--ask-badge-text)]">
+                  {idx + 1}
+                </span>
+              );
+              return (
+                <div key={opt.label}>
+                  {idx > 0 && <div className="h-px bg-[var(--ask-option-divider)]" />}
+                  {isMultiSelect ? (
+                    <label className={cn(rowClassName, 'cursor-pointer')}>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Checkbox
+                          aria-label={opt.label}
+                          checked={selectedLabels.has(opt.label)}
+                          onChange={() => handleToggle(opt.label)}
+                        />
+                        {optionText}
+                      </span>
+                      {numberBadge}
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      className={cn(rowClassName, existingAnswer === opt.label && 'bg-[var(--ask-option-hover)]')}
+                      onClick={() => handleSingleSelect(opt.label)}
+                    >
+                      {optionText}
+                      {numberBadge}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

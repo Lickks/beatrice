@@ -6,7 +6,7 @@
  * —— 那个字段用 `ACTIVE_DAY_MIN_USD` 打在 `daily_spend` 上, 订阅用户恒为 0。
  *
  * 两个窗口不同, 调用方不要混用:
- *   - `days[]` 覆盖 140 天 (main 侧 usageRowsSince 已按热力图窗口取行) → 热力图、连续活跃天数
+ *   - `days[]` 使用调用方提供的历史窗口 → 热力图、连续活跃天数
  *   - `models[]` / `modelDaily` 是 30 天 → 按模型、按 agent、每日柱图
  */
 
@@ -214,8 +214,7 @@ export function toUsageDays(payload: UsageHistoryPayload | null): UsageDay[] {
  * token 口径的连续活跃天数。
  *
  * 今日还没有记录时从昨天起算 (当天刚开机不该把昨天的连续记录清零, 与 main 侧
- * `computeStreaks` 同一处理)。`longest` 只在传入窗口内计算 —— days 覆盖 140 天,
- * 因此首版最长连续以 140 天为上限。
+ * `computeStreaks` 同一处理)。`longest` 只在传入日期窗口内计算。
  */
 export function computeTokenStreak(
   days: UsageDay[],

@@ -28,6 +28,7 @@ import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { DateField } from '@/components/ui/date-picker';
 import type { useAwbUsageHistory } from '@/hooks/useAwbUsageHistory';
+import { AWB_USAGE_HISTORY_DAYS } from '@/lib/awbUsageHistoryWindow';
 import { UsageHeatmap } from '@/components/new-chat/UsageHeatmap';
 import { usageModelKey } from '@/components/new-chat/usagePalette';
 import { UsageStatRow } from './UsageStatRow';
@@ -44,9 +45,6 @@ import {
   usageRangeDay,
   type UsageHistoryRange,
 } from './usageHistoryStats';
-
-/** 与 useUsageHistory 的拉取窗口一致 (20 周)。 */
-const HEATMAP_WINDOW_DAYS = 140;
 
 export function UsageHistoryCard({
   title,
@@ -88,7 +86,7 @@ export function UsageHistoryView({
 }: UsageHistoryViewProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const [range, setRange] = useState<UsageHistoryRange>('30d');
-  const [heatmapWeeks, setHeatmapWeeks] = useState(20);
+  const [heatmapWeeks, setHeatmapWeeks] = useState(Math.ceil(AWB_USAGE_HISTORY_DAYS / 7));
 
   // The Today option is an exact-day range too: use the payload's main-side
   // date anchor so both dropdown and chart entry points show the same selection.
@@ -245,9 +243,11 @@ export function UsageHistoryView({
             subtitle={t('usageHistory.heatmap.subtitle', { count: heatmapWeeks })}
           >
             <UsageHeatmap
+              fillWidth
               days={chartHistory?.days ?? []}
               todayKey={chartHistory?.todayKey ?? ''}
-              windowDays={HEATMAP_WINDOW_DAYS}
+              windowDays="auto"
+              maxHistoryDays={AWB_USAGE_HISTORY_DAYS}
               metric="tokens"
               selectedDay={selectedDay}
               onDayClick={handleDayClick}

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
+import { AWB_USAGE_HISTORY_DAYS } from '@/lib/awbUsageHistoryWindow';
 import { zeroUsageMoney } from '../../shared/regionalMoney';
 import type {
   UsageHistoryModel,
@@ -11,8 +12,6 @@ import type {
 } from './useUsageHistory';
 import type { UsageTaskRow } from '@/components/settings/usage/UsageTaskTable';
 
-/** Server 用量保留的最长窗口（个人历史接口的 days 上限）。 */
-const HISTORY_DAYS = 280;
 /** 本机可打开的近期会话列表上限。 */
 const LOCAL_SESSION_SCAN = 1000;
 const LOCAL_TASK_DEVICE = 'local';
@@ -196,7 +195,7 @@ export function useAwbUsageHistory(): {
         const api = window.electronAPI?.awb;
         const snap = await api?.get();
         if (api?.rpc && snap?.configured) {
-          const res = await api.rpc('personal_usage_history', { days: HISTORY_DAYS });
+          const res = await api.rpc('personal_usage_history', { days: AWB_USAGE_HISTORY_DAYS });
           const raw = (res as { result?: unknown })?.result ?? res;
           history = toUsageHistoryPayload(raw, localDayKey(new Date()));
           if (!history) throw new Error('invalid usage history');

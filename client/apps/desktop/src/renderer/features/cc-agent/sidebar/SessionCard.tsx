@@ -2,8 +2,8 @@
  * SessionCard — sidebar-card-mode 下的单条会话卡片（SessionItem 的瀑布流形态）
  * ---------------------------------------------------------------------------
  * 设计来源：用户 Claude design 稿（XDT-sidebar-redesign，xdtsb-card 系）。
- * 视觉：白底 Card + 1px Board 圆角 12；标题最多 2 行且保持纯文字，摘要 / 最近消息
- *   随内容最多 1~3 行；SessionStatusIcon（agent 标识 + running 呼吸 + attention
+ * 视觉：白底 Card + 1px Board 圆角 12；标题单行且悬停时展示全名，摘要 / 最近消息
+ *   固定两行高度；SessionStatusIcon（agent 标识 + running 呼吸 + attention
  *   状态点 + 草稿铅笔）、自动化 / 远程 / worktree 标识与时间统一放在底部 metadata 槽。
  *
  * 交互 100% 对齐 SessionItem（props 签名完全一致，sections 内按 cardMode 二选一渲染）：
@@ -203,7 +203,10 @@ export const SessionCard = memo(function SessionCard({
       : null;
   const listPreview = awaitingText ?? runningDetail ?? summaryPreview;
   const cardPreview = awaitingText ?? summaryPreview;
-  const cardPreviewLineClamp = session.summary ? 3 : isRunning ? 2 : isAutomationGenerated ? 1 : 2;
+  const cardTitleClass = cn(
+    'text-12 font-semibold leading-[1.22] tracking-[-0.005em]',
+    isActive ? 'text-sidebar-item-active-foreground' : 'text-foreground',
+  );
   // 任务信息复选(C / C' 期):卡片右下角信息槽内容,与整理菜单同源共享状态。
   const { fields: taskInfoFields } = useTaskInfoFields();
   const infoTokens = useSessionInfoTokens(session, taskInfoFields.includes('tokens'));
@@ -591,7 +594,7 @@ export const SessionCard = memo(function SessionCard({
             )
           : cn(
               // 卡片:白底 + 描边 + 圆角。多列瀑布由 CardMasonry/DraggableCardColumns
-              // 负责分配列;卡片高度随标题/摘要自然变化。
+              // 负责分配列；标题单行，摘要区域保留两行高度。
               'rounded-xl bg-[var(--surface-elevated)] border',
               isActive
                 ? 'border-[var(--sidebar-item-active-border)] !bg-sidebar-item-active text-sidebar-item-active-foreground'
@@ -748,7 +751,7 @@ export const SessionCard = memo(function SessionCard({
           {!isEditing && !archivePending && (
             <div
               className={cn(
-                'absolute right-[6px] top-[6px] z-10 flex items-center gap-0.5',
+                'peer/card-actions absolute right-[6px] top-[6px] z-10 flex items-center gap-0.5',
                 menuPos !== null
                   ? 'opacity-100'
                   : 'opacity-0 group-hover/card:opacity-100 focus-within:opacity-100',
@@ -805,34 +808,45 @@ export const SessionCard = memo(function SessionCard({
             </button>
           )}
 
-          {/* 卡片标题始终保留原来的流式盒子；编辑时只把原标题隐藏，并以绝对定位的
-            24px 输入框覆盖。这样一行 / 两行标题都维持原高度，也不会凭空多出状态图标。 */}
+          {/* 编辑框覆盖标题槽，保留卡片高度。操作按钮出现时为标题让出空间。 */}
           <div
             data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
             data-no-drag={splitDragHandleActive ? 'true' : undefined}
             draggable={splitDragHandleActive}
-            className="relative"
+            className={cn(
+              'relative flex items-start',
+              !isEditing && !archivePending && (
+                menuPos !== null ? 'pr-14' : 'group-hover/card:pr-14 peer-focus-within/card-actions:pr-14'
+              ),
+            )}
           >
             <div
-              className={cn(
-                'min-w-0 text-12 font-semibold leading-[1.22] tracking-[-0.005em]',
-                '[display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden',
-                isActive ? 'text-sidebar-item-active-foreground' : 'text-foreground',
-                isEditing && 'invisible',
-              )}
+              data-session-card-title=""
+              className={cn('min-w-0 flex-1', cardTitleClass, isEditing && 'invisible')}
               style={{ textIndent: 0, paddingLeft: 0 }}
             >
-              {matchIndices && matchIndices.length > 0 && canHighlightDisplayTitle
-                ? highlightSegments(session.title, matchIndices, {
-                    highlightClassName: cn(
-                      'bg-transparent font-semibold',
-                      isActive
-                        ? 'text-[var(--sidebar-item-active-foreground)]'
-                        : 'text-[var(--msg-assistant-text)]',
-                    ),
-                  })
-                : displayTitle}
+              {isEditing ? (
+                <span className="block truncate">{displayTitle}</span>
+              ) : (
+                <SidebarTitleMarquee title={displayTitle} className={cardTitleClass}>
+                  {matchIndices && matchIndices.length > 0 && canHighlightDisplayTitle
+                    ? highlightSegments(session.title, matchIndices, {
+                        highlightClassName: cn(
+                          'bg-transparent font-semibold',
+                          isActive
+                            ? 'text-[var(--sidebar-item-active-foreground)]'
+                            : 'text-[var(--msg-assistant-text)]',
+                        ),
+                      })
+                    : displayTitle}
+                </SidebarTitleMarquee>
+              )}
             </div>
+            {canQuickArchive && archivePending && !isEditing && (
+              <span aria-hidden className="invisible h-0 min-w-14 shrink-0 overflow-hidden whitespace-nowrap px-[9px] text-11 font-semibold">
+                {t('ccAgent.sidebar.sessionMenu.archived')}
+              </span>
+            )}
             {isEditing && (
               <SessionRenameInput
                 sessionId={session.id}
@@ -852,25 +866,22 @@ export const SessionCard = memo(function SessionCard({
             )}
           </div>
 
-          {/* 预览:等待交互文案优先,否则显示稳定任务总结 / 最近消息。图标全部下沉到底部 meta 行,
-            此处只放正文文字。 */}
-          {cardPreview && (
-            <p
-              data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
-              data-no-drag={splitDragHandleActive ? 'true' : undefined}
-              draggable={splitDragHandleActive}
-              className={cn(
-                'mt-[4px] text-11 leading-[1.4]',
-                '[display:-webkit-box] [-webkit-box-orient:vertical] overflow-hidden',
-                isActive
-                  ? 'text-[color-mix(in_srgb,currentColor_80%,transparent)]'
-                  : 'text-[var(--text-secondary)]',
-              )}
-              style={{ WebkitLineClamp: cardPreviewLineClamp }}
-            >
-              {cardPreview}
-            </p>
-          )}
+          {/* 预览始终保留两行高度，空摘要和短摘要也与其他卡片对齐。 */}
+          <p
+            data-session-card-preview=""
+            data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
+            data-no-drag={splitDragHandleActive ? 'true' : undefined}
+            draggable={splitDragHandleActive}
+            className={cn(
+              'mt-[4px] h-[2.8em] shrink-0 text-11 leading-[1.4]',
+              '[display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden',
+              isActive
+                ? 'text-[color-mix(in_srgb,currentColor_80%,transparent)]'
+                : 'text-[var(--text-secondary)]',
+            )}
+          >
+            {cardPreview}
+          </p>
 
           {/* 底部 meta 行(评审定稿):标题 / 正文之后另起整整一行。
             左侧图标簇——状态/agent 图标(含运行呼吸 + 需关注红点 + 草稿)、定时任务标识、

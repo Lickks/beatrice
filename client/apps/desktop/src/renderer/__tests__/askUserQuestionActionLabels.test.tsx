@@ -196,12 +196,19 @@ describe('AskUserQuestionPrompt action labels', () => {
     const submit = view.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
 
+    const optionA = view.getByRole('checkbox', { name: 'A' }) as HTMLInputElement;
+    const optionB = view.getByRole('checkbox', { name: 'B' }) as HTMLInputElement;
+    expect(optionA.checked).toBe(false);
     fireEvent.click(view.getByText('A'));
+    optionA.focus();
+    fireEvent.keyDown(optionA, { key: '2' });
+    expect(optionA.checked).toBe(true);
+    expect(optionB.checked).toBe(true);
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
 
     expect(onAnswer).toHaveBeenCalledWith('req-final-multi-select', {
-      'Final multi-select question': '["A"]',
+      'Final multi-select question': '["A","B"]',
     });
   });
 

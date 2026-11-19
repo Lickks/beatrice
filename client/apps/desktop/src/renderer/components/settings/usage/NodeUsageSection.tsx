@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { toUsageHistoryPayload } from '@/hooks/useAwbUsageHistory';
+import { AWB_USAGE_HISTORY_DAYS } from '@/lib/awbUsageHistoryWindow';
 import { NodeUsageTable } from './NodeUsageTable';
 import { nodeUsageDay, nodeUsageRequest, type History, type Quotas } from './nodeUsageModel';
 import { UsageHistoryCard, UsageHistoryView } from './UsageHistoryView';
@@ -33,7 +34,7 @@ export function NodeUsageSection({
     let live = true;
     setHistoryLoading(true);
     const start = new Date(`${today}T00:00:00Z`);
-    start.setUTCDate(start.getUTCDate() - 279);
+    start.setUTCDate(start.getUTCDate() - AWB_USAGE_HISTORY_DAYS + 1);
     void nodeUsageRequest<History>({
       view: 'history',
       start_date: start.toISOString().slice(0, 10),
