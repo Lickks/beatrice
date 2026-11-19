@@ -2,7 +2,7 @@
 
 > 桌面代码 `client/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork（不含 Android / iOS）。本文说明：**每次要把 Cindy 新版本的功能挑进 Beatrice 时，怎么做**。
 
-## 当前基线（2026-11-18 记录）
+## 当前基线（2026-11-19 记录）
 
 | 项 | 值 |
 |---|---|
@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.140](https://github.com/makecindy/cindy/releases/tag/v0.1.140)**（2026-11-18） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 本轮上游终点 | `d42f6f8ce3`（2026-11-18，`v0.1.140` 之后） |
-| 已接入进度 | 按 `4f9027921d..d42f6f8ce3` 的 A、B 档对照 Beatrice 产品路径。逐条见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md) |
+| 已接入进度 | 按 `4f9027921d..d42f6f8ce3` 的 A、B 档及已批准的 13 项 C 档对照 Beatrice 产品路径。逐条见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md) |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -21,6 +21,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-11-19 | C 档获批 13 项。功能提交 `b0cae6aa1d` 通过独立复核，Windows D-115、D-118、D-2281 以及 lab R-02（双引擎）、S-03、W-1157 通过。接入口径、迁移与验证范围见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md)。 | `d42f6f8ce3`（`v0.1.140` 之后） | `Beatrice` |
 | 2026-11-18 | 单条接入 `c7c64e99e0`（#4062）的内网导航行为：内置和外置浏览器都支持直连内网网站，显式代理沿用 HTTPS 公网域名名单。 | `9e244c9ad3` | `Beatrice` |
 | 2026-11-18 | A、B 两档。包括双引擎续跑与生成速率、Codex 原生压缩、异步提问、Solo 自动化收尾、Orca 回报和队列、浏览器与 MCP App、长会话和文件预览。AWB/SSH 链接保存用例 F-16、S-09。 | `d42f6f8ce3`（`v0.1.140` 之后） | `Beatrice` |
 | 2026-11-06 | `9e244c9ad..4f9027921d` 一轮 A+B+C **梭哈**（用户拍板「一次性全接」）：908 个 PR 单元里 800 个碰桌面，分档 A 75 / B 70 / C 66 / 已包含 20 / D 569；实际落地 **152 条**，59 条因缺前置或结构分叉没接（清单 `docs/plans/Cindy上游接入清单-2026-11-06.md`）。4 条并行线各在一个 worktree 解冲突后整合。过程要点：① 分档后又补了一轮「上游修的缺陷本仓是否真有」核对，153 条 A/B 里 96 条确有、49 条需按本仓改写、5 条本仓无此路径转 D、3 条已包含；② 上游提交带进来的 24 个 CRLF 文件归一 LF（否则合并整文件报冲突）；③ 合并遗留的「只搬调用没搬定义」逐处补回：`hasCompleteUsageSnapshot`、`dCacheCreate1h`、`requestToleratingArchivedThread`、`isTerminalTurnEvent`、`AgentEvent.hostProjection`、`isToolResultFailureLike`、`ScheduleMutationGuard`/`assertScheduleMutationGuard`；④ 测试与源码版本差按新行为对齐（agent-input-coordinator 342、sessionsStore 26、maker-shared 1298、maker-scheduler 261、maker-core 仅剩基线 3 条环境相关失败）；⑤ `ScheduleFormDialog` 的上游页签式重写没接（合并后 JSX 结构不闭合，回退本仓版本）。验证口径当时只有落点闸门、单包 typecheck 和相关单测，漏掉了 desktop 全量 typecheck，合入后又补了一轮修复（见第 6 步与已知的坑 23、24）。 | `4f9027921d`（main，`v0.1.121` 之后） | `Beatrice` |
