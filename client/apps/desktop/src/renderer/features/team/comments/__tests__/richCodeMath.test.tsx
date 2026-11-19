@@ -5,7 +5,7 @@ import HardBreak from '@tiptap/extension-hard-break';
 import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import type { EditorView } from '@tiptap/pm/view';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mountHtml, unmountHtml } = vi.hoisted(() => ({ mountHtml: vi.fn(), unmountHtml: vi.fn() }));
@@ -30,6 +30,8 @@ const rt = (md: string) => richToMarkdown(schema.nodeFromJSON(markdownToDoc(md, 
 const types = (md: string) => markdownToDoc(md, true).content?.map((n) => n.type);
 
 beforeEach(() => {
+  Range.prototype.getClientRects ??= () => document.createElement('span').getClientRects();
+  Range.prototype.getBoundingClientRect ??= () => document.createElement('span').getBoundingClientRect();
   mountHtml.mockReset();
   unmountHtml.mockReset();
   mountHtml.mockResolvedValue('cindy-mcp-app://00000000-0000-0000-0000-000000000000-view/resource');
@@ -150,6 +152,19 @@ describe('编辑器里的公式', () => {
 });
 
 describe('编辑器里的代码块', () => {
+  it('filters language suggestions and applies a keyboard selection', async () => {
+    const { md } = await mount('```js\nconst a = 1;\n```');
+    const input = await screen.findByRole('combobox', { name: 'codeBlock.language' });
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: 'type' } });
+    expect(await screen.findByRole('option', { name: 'typescript' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'python' })).toBeNull();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: 'typescript', selected: true })).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(md()).toBe('```typescript\nconst a = 1;\n```'));
+  });
+
   it('keeps the fence caption when editing its language', async () => {
     const { dom, md } = await mount('```js title="Request flow"\nconst a = 1;\n```');
     const input = await waitFor(() => {
