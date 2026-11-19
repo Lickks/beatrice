@@ -60,6 +60,7 @@ function installResponses(acceptRanges: boolean, slowAttempts: number) {
           if (ranges.length <= slowAttempts) {
             vi.setSystemTime(Date.now() + 500);
             response.emit('data', content.subarray(offset, offset + 1));
+            vi.setSystemTime(Date.now() + 500);
             response.emit('data', content.subarray(offset + 1));
           } else {
             response.emit('data', content.subarray(offset));
@@ -125,6 +126,23 @@ describe('upgrade download recovery', () => {
     const ranges = installResponses(true, 0);
     await expect(enqueue(targetPath)).resolves.toMatchObject({ resumedFromBytes: 1 });
     expect(ranges).toEqual(['bytes=1-']);
+    expect(await readFile(targetPath)).toEqual(content);
+  });
+
+  it('verifies a complete part locally when the last progress update cancelled', async () => {
+    installResponses(false, 1);
+    const targetPath = path.join(dir, 'setup');
+    const controller = new AbortController();
+    await expect(enqueue(targetPath, {
+      signal: controller.signal,
+      onProgress: ({ loaded }) => { if (loaded === content.length) controller.abort(); },
+    })).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(await readFile(partPath(targetPath))).toEqual(content);
+    electron.request.mockClear();
+    await expect(enqueue(targetPath)).resolves.toMatchObject({
+      resumedFromBytes: content.length, sha256: hash,
+    });
+    expect(electron.request).not.toHaveBeenCalled();
     expect(await readFile(targetPath)).toEqual(content);
   });
 });

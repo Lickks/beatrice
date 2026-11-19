@@ -94,6 +94,12 @@ function parseContentLength(
   return Number(cl);
 }
 
+function publishPart(targetPath: string): void {
+  if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+  fs.renameSync(partPath(targetPath), targetPath);
+  deleteMeta(targetPath);
+}
+
 export async function executeOnce(ctx: TransportContext): Promise<TransportResult> {
   const { opts, logger } = ctx;
   const timeout: TimeoutConfig = { ...DEFAULT_TIMEOUT, ...(opts.timeout ?? {}) };
@@ -114,12 +120,33 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
   }
 
   // ── Step 1: decide resume vs fresh ──
-  const resumeOffset = decideResumeOffset(
+  let resumeOffset = decideResumeOffset(
     opts.targetPath,
     opts.url,
     opts.expectedSize,
     opts.sha256,
   );
+  const partTotal = resumeOffset !== null
+    ? opts.expectedSize ?? readMeta(opts.targetPath)?.expectedSize
+    : undefined;
+  if (resumeOffset !== null && partTotal != null && resumeOffset >= partTotal) {
+    // The last progress update may have cancelled before the response ended.
+    // An offset at EOF cannot be requested; verify that complete file locally.
+    const hash = resumeOffset === partTotal
+      ? await computeHash(partPath(opts.targetPath)).catch(() => null)
+      : null;
+    if (opts.signal?.aborted) throw new DownloadError('ABORTED', 'download aborted by caller');
+    if (hash === opts.sha256) {
+      try {
+        publishPart(opts.targetPath);
+      } catch (err) {
+        throw new DownloadError('DISK', 'could not publish the completed partial download', err as Error);
+      }
+      ctx.resumedFromBytes = resumeOffset;
+      return { size: resumeOffset, sha256: hash };
+    }
+    resumeOffset = null;
+  }
   if (resumeOffset === null) {
     deletePart(opts.targetPath);
     deleteMeta(opts.targetPath);
@@ -209,6 +236,14 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       const status = response.statusCode;
       const responseHeaders = response.headers as Record<string, string | string[]>;
 
+      if (status === 416 && resumeOffset !== null) {
+        // An origin that did not advertise its length can only reject the
+        // invalid offset on the next request. Clear that offset and retry fresh.
+        deletePart(opts.targetPath);
+        deleteMeta(opts.targetPath);
+        stopTransfer(new DownloadError('NETWORK', 'the server rejected the saved download range'));
+        return;
+      }
       // 4xx → permanent failure for this URL (not retried).
       if (status >= 400 && status < 500) {
         stopTransfer(new DownloadError('HTTP_4XX', `HTTP ${status}`, undefined, status));
@@ -290,20 +325,25 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       const slowWindow = timeout.slowWindowMs ?? SLOW_WINDOW_MS;
       const slowRate = timeout.slowBytesPerSecond ?? SLOW_BYTES_PER_SECOND;
 
-      const saveOffset = () => writeMeta(opts.targetPath, {
+      const saveOffset = (bytes = tracker.getLoaded()) => writeMeta(opts.targetPath, {
         ...meta,
-        downloadedBytes: tracker.getLoaded(),
+        downloadedBytes: bytes,
         updatedAt: new Date().toISOString(),
       });
 
+      let writeFailure: DownloadError | undefined;
       stopTransfer = (error) => {
         if (settled || stopping) return;
         stopping = true;
         cleanupTimers();
         const finish = () => {
+          if (writeFailure) {
+            safeReject(writeFailure);
+            return;
+          }
           if (error.code !== 'DISK') {
             try {
-              saveOffset();
+              saveOffset(fs.statSync(partPath(opts.targetPath)).size);
             } catch (err) {
               safeReject(new DownloadError('DISK', 'could not save the resume position', err as Error));
               return;
@@ -321,7 +361,8 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       };
 
       writeStream.on('error', (err) => {
-        stopTransfer(new DownloadError('DISK', `write stream failed: ${err.message}`, err));
+        writeFailure = new DownloadError('DISK', `write stream failed: ${err.message}`, err);
+        stopTransfer(writeFailure);
       });
 
       response.on('data', (chunk: Buffer) => {
@@ -393,8 +434,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
 
               // Good. Move .part into place and drop the sidecar.
               try {
-                if (fs.existsSync(opts.targetPath)) fs.unlinkSync(opts.targetPath);
-                fs.renameSync(partPath(opts.targetPath), opts.targetPath);
+                publishPart(opts.targetPath);
               } catch (err) {
                 safeReject(
                   new DownloadError(
@@ -405,7 +445,6 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
                 );
                 return;
               }
-              deleteMeta(opts.targetPath);
               safeResolve({ size: finalSize, sha256: finalHash });
               tracker.flush();
             } catch (err) {
