@@ -55,6 +55,7 @@
     "archiveProject": "프로젝트 보관",
     "restoreProject": "프로젝트 복원",
     "deletingProject": "삭제 중…",
+    "deleteOffline": "프로젝트를 삭제하려면 인터넷에 다시 연결하세요.",
     "cancel": "취소",
     "save": "저장",
     "create": "만들기",

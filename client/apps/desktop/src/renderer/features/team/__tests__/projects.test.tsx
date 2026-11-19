@@ -27,8 +27,6 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
-const confirmFn = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: confirmFn }) }));
 // 任务区就是任务页的 IssuesView（它自己的用例在 issue-views/__tests__），这里只看项目详情怎么接它
 const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
 vi.mock('../issues/IssuesView', () => ({
@@ -125,8 +123,6 @@ beforeEach(() => {
   localStorage.clear();
   teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();
-  confirmFn.mockReset();
-  confirmFn.mockResolvedValue(true);
   issuesViewProps.current = null;
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'linux',
@@ -315,12 +311,9 @@ describe('ProjectsPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
   });
 
-  it('batch: select rows, pin the unpinned, delete one by one (owner/admin only)', async () => {
+  it('batch: pin the unpinned, then keep unconfirmed project deletions available to retry', async () => {
     respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
-    api.del.mockImplementation(async (path: string) => {
-      if (path.endsWith('/p2')) throw new Error('boom');
-      return {};
-    });
+    api.del.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
     renderAt('/team/s1/projects');
     await screen.findByText('Alpha');
     fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
@@ -332,10 +325,21 @@ describe('ProjectsPage', () => {
 
     for (const box of screen.getAllByRole('checkbox', { name: 'list.select' })) fireEvent.click(box);
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: /action\.delete/ }));
-    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
-    expect(confirmFn).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'batch.deleteTitle' });
+    const remove = within(dialog).getByRole('button', { name: 'action.delete' });
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    expect(await within(dialog).findByText('boom')).toBeTruthy();
+    expect(within(dialog).getByText('batch.deletePartial')).toBeTruthy();
+    expect(api.del).toHaveBeenCalledTimes(2);
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1');
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p2');
+    const last = api.del.mock.lastCall;
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.del).toHaveBeenCalledTimes(3);
+    expect(api.del.mock.lastCall).toEqual(last);
+    expect(screen.queryByRole('toolbar')).toBeNull();
   });
 
   it('batch: members can select but get no delete', async () => {
@@ -346,6 +350,30 @@ describe('ProjectsPage', () => {
     const bar = screen.getByRole('toolbar', { name: 'list.selected' });
     expect(within(bar).queryByRole('button', { name: /action\.delete/ })).toBeNull();
     expect(within(bar).getByRole('button', { name: /batch\.pin/ })).toBeTruthy();
+  });
+
+  it('opens a confirmation from the project row and only sends deletion once online', async () => {
+    respond('owner');
+    api.del.mockResolvedValue({ deleted: true });
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      renderAt('/team/s1/projects');
+      const row = (await screen.findByText('Tapeout')).closest('tr')!;
+      fireEvent.keyDown(within(row).getByLabelText('page.rowMenu'), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'action.deleteProject' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
+      const remove = within(dialog).getByRole('button', { name: 'action.delete' });
+      fireEvent.click(remove);
+      expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'action.deleteOffline');
+      expect(api.del).not.toHaveBeenCalled();
+      connection.mockReturnValue(true);
+      fireEvent.click(remove);
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(api.del).toHaveBeenCalledOnce();
+      expect(screen.queryByText('Tapeout')).toBeNull();
+    } finally {
+      connection.mockRestore();
+    }
   });
 });
 
@@ -624,7 +652,7 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r1'));
-    expect(confirmFn).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('folds the properties sidebar (remembered), keeping progress and failed runs under the title', async () => {
@@ -761,9 +789,12 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where-search').textContent).toBe('?fix=repo');
   });
 
-  it('lets owners delete after confirming', async () => {
+  it('holds the detail confirmation open until deletion is acknowledged and keeps failures visible', async () => {
     respond('owner');
-    api.del.mockResolvedValue({ deleted: true });
+    let rejectDeletion: (reason: Error) => void = () => {};
+    api.del
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectDeletion = reject; }))
+      .mockResolvedValueOnce({ deleted: true });
     renderAt('/team/s1/projects/p1');
     await screen.findByRole('heading', { name: 'Tapeout' });
     // 页头是「置顶 + ⋮」，⋮ 和列表行同一份菜单
@@ -775,8 +806,25 @@ describe('ProjectDetailPage', () => {
       'action.deleteProject',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.deleteProject' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
+    const remove = within(dialog).getByRole('button', { name: 'action.delete' }) as HTMLButtonElement;
+    const cancel = within(dialog).getByRole('button', { name: 'action.cancel' }) as HTMLButtonElement;
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(remove);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1'));
+    expect(remove.getAttribute('aria-busy')).toBe('true');
+    expect(remove.disabled && cancel.disabled).toBe(true);
+    fireEvent.click(remove);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBe(dialog);
+    expect(api.del).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
+    await act(async () => rejectDeletion(new Error('Deletion failed')));
+    expect(within(dialog).getByRole('alert').textContent).toBe('Deletion failed');
+    expect(remove.disabled).toBe(false);
+    fireEvent.click(remove);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
 

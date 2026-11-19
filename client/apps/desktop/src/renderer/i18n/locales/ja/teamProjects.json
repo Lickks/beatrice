@@ -55,6 +55,7 @@
     "archiveProject": "プロジェクトをアーカイブ",
     "restoreProject": "プロジェクトを復元",
     "deletingProject": "削除中…",
+    "deleteOffline": "プロジェクトを削除するには、インターネットに接続してください。",
     "cancel": "キャンセル",
     "save": "保存",
     "create": "作成",
