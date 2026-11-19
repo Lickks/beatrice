@@ -390,10 +390,11 @@ class GoalEngine:
 
     def _publish(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
         from awb_cp.team.core import publish
-        from awb_cp.team.goals import iteration_view
+        from awb_cp.team.goals import iteration_projects, iteration_view
 
         publish(session, "goal_iteration:updated", {"goal_id": goal.id, "iteration": iteration_view(it),
-                                                    "wait": wait_state(session, goal)}, space_id=goal.space_id)
+                                                    "wait": wait_state(session, goal)}, space_id=goal.space_id,
+                project_ids=iteration_projects(session, it))
 
     # ---------------- 一轮往下走 ----------------
 
