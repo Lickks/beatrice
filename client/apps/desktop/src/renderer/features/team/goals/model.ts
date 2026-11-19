@@ -130,7 +130,6 @@ export interface TeamGoal {
   proposer_name: string;
   due_date: string | null;
   /** 换路阶梯每级几轮：连续这么多轮无进展就升一级 */
-  stall_threshold: number;
   ladder_level: number;
   no_progress: number;
   /** 连续几次评估没通过（到 3 暂停） */
@@ -400,12 +399,6 @@ export const validBudget = (s: string) => !s.trim() || (Number.isInteger(Number(
 
 /** 额度输入框的值 → 接口的 token_budget：留空是不限（null） */
 export const budgetValue = (s: string): number | null => (s.trim() ? Number(s) : null);
-
-/** 阶梯阈值：连续这么多轮没进展就换路。与服务端 goals.py 的 DEFAULT / MAX_STALL_THRESHOLD 一致 */
-export const STALL_DEFAULT = 3;
-export const STALL_MIN = 1;
-export const STALL_MAX = 50;
-export const validStall = (s: string) => s.trim() !== '' && Number.isInteger(Number(s)) && Number(s) >= STALL_MIN && Number(s) <= STALL_MAX;
 
 export interface IssueNode {
   issue: GoalIssue;

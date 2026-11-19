@@ -41,7 +41,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', title: 'Sign-off', description: '', status: 'running',
   scope: 'web/**', constraints: 'no bulk conversion scripts', done_when: 'npm run build exits 0', stop_if: '',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
-  due_date: null, stall_threshold: 3, ladder_level: 0, no_progress: 0, evaluation_streak: 0,
+  due_date: null, ladder_level: 0, no_progress: 0, evaluation_streak: 0,
   next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
   token_budget: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
   achieved_at: null, evaluated: null, situation: null,
@@ -244,33 +244,6 @@ describe('GoalsPage', () => {
     expect(screen.queryByText(/English/)).toBeNull();
   });
 
-  it('新建目标的阶梯阈值默认 3，只收 1 到 50 的整数，超范围建不了，带进请求体', async () => {
-    respond({ '/team/v1/spaces/s1/goals': [] });
-    api.post.mockResolvedValue(goal({ id: 'g9' }));
-    renderAt('/team/s1/goals');
-    await screen.findByText('page.empty');
-    fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
-    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship A' } });
-    fireEvent.click(screen.getByRole('button', { name: 'field.owner' }));
-    fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
-    fireEvent.change(within(screen.getByRole('region', { name: 'section.doneTitle' })).getByLabelText('section.done_when'), {
-      target: { value: 'npm run build exits 0' },
-    });
-    const create = screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;
-    const stall = screen.getByLabelText('field.stallThreshold') as HTMLInputElement;
-    expect(stall.value).toBe('3');
-    expect(create.disabled).toBe(false);
-    fireEvent.change(stall, { target: { value: '51' } });
-    expect(create.disabled).toBe(true);
-    fireEvent.change(stall, { target: { value: '0' } });
-    expect(create.disabled).toBe(true);
-    fireEvent.change(stall, { target: { value: '5' } });
-    expect(create.disabled).toBe(false);
-    fireEvent.click(create);
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(api.post.mock.calls[0][1]).toMatchObject({ stall_threshold: 5 });
-  });
-
   it('creates a goal from its five sections; objective, done conditions and owner are required, the budget defaults to no limit', async () => {
     respond({ '/team/v1/spaces/s1/goals': [] });
     api.post.mockResolvedValue(goal({ id: 'g9' }));
@@ -295,6 +268,7 @@ describe('GoalsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /section\.boundsTitle/ }));
     fireEvent.change(screen.getByLabelText('section.constraints'), { target: { value: ' no bulk scripts ' } });
     fireEvent.change(screen.getByLabelText('section.stop_if'), { target: { value: 'a schema change' } });
+    expect(screen.queryByLabelText('field.stallThreshold')).toBeNull();
     // 额度在底部属性行，默认留空 = 不限；填了就得是正整数
     const budget = screen.getByLabelText('field.tokenBudget') as HTMLInputElement;
     expect([budget.value, budget.placeholder]).toEqual(['', 'budget.unlimited']);
@@ -309,7 +283,7 @@ describe('GoalsPage', () => {
     expect(url).toBe('/team/v1/spaces/s1/goals');
     expect(body).toEqual({
       title: 'Ship A', description: '', scope: '', constraints: 'no bulk scripts', done_when: 'npm run build exits 0',
-      stop_if: 'a schema change', owner_type: 'employee', owner_id: 'e1', due_date: null, token_budget: 1000, stall_threshold: 3,
+      stop_if: 'a schema change', owner_type: 'employee', owner_id: 'e1', due_date: null, token_budget: 1000,
     });
     for (const retired of ['checks', 'key_results', 'review_interval_seconds']) expect(body).not.toHaveProperty(retired);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g9'));
@@ -432,6 +406,8 @@ describe('GoalDetailPage', () => {
     expect(status.textContent).toContain('wait.work:2');
     expect(screen.queryByText('field.status')).toBeNull();
     expect(screen.queryByText('field.ladder')).toBeNull();
+    expect(screen.queryByText('field.stallThreshold')).toBeNull();
+    expect(screen.queryByLabelText('field.stallThreshold')).toBeNull();
     expect(screen.getAllByText('detail.usageTokens').length).toBeGreaterThan(0);
 
     // 没有待定决策（ADR-0041）：只有暂停横幅会问人
@@ -525,21 +501,6 @@ describe('GoalDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: 50000 }));
     // 额度条和 Solo 额度同一根 QuotaBar：已用 3000 / 10000 是 30%
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
-  });
-
-  it('详情属性里能改阶梯阈值：超出 1 到 50 不发请求，合法值离开输入框时存', async () => {
-    api.patch.mockResolvedValue({});
-    respond({ '/team/v1/goals/g1': detail({ stall_threshold: 3 }) });
-    renderAt('/team/s1/goals/g1');
-    const stall = (await screen.findByLabelText('field.stallThreshold')) as HTMLInputElement;
-    expect(stall.value).toBe('3');
-    fireEvent.change(stall, { target: { value: '60' } });
-    fireEvent.blur(stall);
-    expect(screen.getByText('field.stallThresholdRange')).toBeTruthy();
-    expect(api.patch).not.toHaveBeenCalled();
-    fireEvent.change(stall, { target: { value: '8' } });
-    fireEvent.blur(stall);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { stall_threshold: 8 }));
   });
 
   it('shows no limit for a goal without a budget, and clearing the budget sends null', async () => {

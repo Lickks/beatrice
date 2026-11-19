@@ -40,8 +40,8 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
         assert detail["status"] == "running" and detail["owner_name"] == emp["name"]
         assert detail["proposer_id"] == me.login["user"]["id"]
         assert {k: detail[k] for k in sections} == sections and detail["description"] == HOLD
-        assert (detail["stall_threshold"], detail["ladder_level"], detail["token_budget"], detail["due_date"]) == (
-            3, 0, BUDGET, "2030-01-01")
+        assert "stall_threshold" not in detail
+        assert (detail["ladder_level"], detail["token_budget"], detail["due_date"]) == (0, BUDGET, "2030-01-01")
         assert detail["usage"]["budget"]["limit"] == BUDGET
         # 还没评估过：详情没有最近一次评估，列表没有满足条数
         assert detail["evaluation"] is None and detail["evaluated"] is None

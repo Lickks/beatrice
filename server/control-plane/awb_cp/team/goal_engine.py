@@ -12,7 +12,7 @@
 5. 结算：``met`` → 直接 achieved；``stop`` → 暂停；``not_met`` → 逐条理由记进账本、立即开下一轮，连续
    :data:`~awb_cp.team.goals.EVALUATION_CAP` 次不过就暂停。进展 = 本轮有里程碑完成或评估满足的条数超过历史最好。
    负责人用 ``goal_ledger_update.next`` 交代下一步（``next_json``），没交代算接着干：有进展或来过事件立即开下一轮；
-   没进展就是卡住了，不定时重开，停下等目标下任何动静（``wait_json.stuck``）。换路阶梯：连续 ``stall_threshold`` 轮
+   没进展就是卡住了，不定时重开，停下等目标下任何动静（``wait_json.stuck``）。换路阶梯：连续 3 轮
    无进展升一级（1 不接旧会话、只凭账本清空重来，2 收窄找人），有进展回 0。在等（等哪几个任务、等到哪天）记到目标上（``wait_json``），不定时开轮、
    不计无进展，等的任务变了或有人在上面回话、有交付 / 失败 / 评估结果、人在目标上留言或到了 ``until`` 才叫醒。
    等人走任务阻塞：任务标 blocked、写明找谁做什么，那个人收「解阻请求」。
@@ -52,6 +52,8 @@ log = logging.getLogger("awb.cp.team.goal_engine")
 RETRY_SECONDS = 300
 #: 连续这么多轮都没跑成就暂停找人
 ABANDON_CAP = 3
+#: 连续这么多轮没进展就升一级
+STALL_ROUNDS = 3
 #: ponytail: 每个目标每小时最多自动开这么多轮（事件风暴兜底）；人发起的不受限
 AUTO_STARTS_PER_HOUR = 6
 #: 「在等」最多等多久再看一次（until 不能比这更远）
@@ -537,7 +539,7 @@ class GoalEngine:
             goal.ladder_level, goal.no_progress = 0, 0
         else:
             goal.no_progress = int(goal.no_progress or 0) + 1
-            if goal.no_progress >= max(1, int(goal.stall_threshold or 3)) and int(goal.ladder_level or 0) < 2:
+            if goal.no_progress >= STALL_ROUNDS and int(goal.ladder_level or 0) < 2:
                 goal.ladder_level, goal.no_progress, climbed = int(goal.ladder_level or 0) + 1, 0, True
                 self._ladder_note(session, goal, goal.ladder_level, "")
         # 下一轮：有进展、来过事件、刚升一级（要换思路）立即开；没进展又没交代在等 = 卡住了，停下等任何动静
@@ -632,9 +634,9 @@ class GoalEngine:
     def _ladder_note(self, session: Session, goal: tm.TeamGoal, level: int, why: str) -> None:
         from awb_cp.team.goals import add_timeline
 
-        threshold = int(goal.stall_threshold or 3)
         add_timeline(session, goal, kind="system", author_type=ACTOR_SYSTEM, author_id="", event="ladder",
-                     content=ladder_text(threshold, level, why), details=ladder_details(threshold, level, why))
+                     content=ladder_text(STALL_ROUNDS, level, why),
+                     details=ladder_details(STALL_ROUNDS, level, why))
 
     # ---------------- 订阅 ----------------
 
@@ -1208,7 +1210,7 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
                 "2–3 ways forward, your recommendation and anything that can be delivered now, then end the run.\n")
     else:
         if role == "restart":
-            out += (f"**Starting over.** The last {int(goal.stall_threshold or 3)} iterations made no progress, so this "
+            out += (f"**Starting over.** The last {STALL_ROUNDS} iterations made no progress, so this "
                     "is a fresh session: you do not see the earlier conversations, only the ledger above. Do not "
                     "continue or vary the attempts recorded there. First write down why they did not work, then choose "
                     "a clearly different approach, record it as an attempt and restructure the milestones if needed. "

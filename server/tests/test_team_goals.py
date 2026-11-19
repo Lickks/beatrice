@@ -118,7 +118,8 @@ def test_goal_starts_running_with_its_five_sections() -> None:
     assert (g["owner_type"], g["owner_id"], g["owner_name"]) == ("employee", e.emp, "Eve")
     assert (g["scope"], g["constraints"], g["done_when"], g["stop_if"]) == (
         "src/a/**", "no new deps\nno migration scripts", "pytest tests/a exits 0", "the API has to change")
-    assert g["stall_threshold"] == 3 and g["token_budget"] == 100000 and g["evaluation"] is None
+    assert "stall_threshold" not in g
+    assert g["token_budget"] == 100000 and g["evaluation"] is None
     assert g["evaluated"] is None
     for key in ("iterations", "ledger", "wait", "usage", "issues", "updates", "merge_requests"):
         assert key in g, key
@@ -199,8 +200,6 @@ def test_changes_are_noted_on_the_timeline() -> None:
     updates = e.detail(g["id"])["updates"]
     assert (updates[-1]["event"], updates[-1]["content"]) == ("goal_changed", "constraints, stop_if, token_budget")
     assert "goal_changed" in e.get(g["id"]).pending_reasons_json
-    e.req("PATCH", f"/goals/{g['id']}", {"stall_threshold": 5})  # 设置，不记时间线
-    assert len(e.detail(g["id"])["updates"]) == len(updates)
 
 
 def test_human_events_reset_the_ladder() -> None:

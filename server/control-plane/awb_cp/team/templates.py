@@ -218,7 +218,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
             "key": keys[("goals", g.id)], "title": g.title, "description": g.description, "scope": g.scope,
             "constraints": g.constraints, "done_when": g.done_when, "stop_if": g.stop_if,
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
-            "stall_threshold": int(g.stall_threshold), "token_budget": g.token_budget,
+            "token_budget": g.token_budget,
         })
     if missing:
         names = "; ".join(f"{m['kind']} {m['name']!r} (needed by {m['required_by']['kind']} "
@@ -757,7 +757,7 @@ def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: st
         constraints=g.get("constraints") or "", done_when=g.get("done_when") or "", stop_if=g.get("stop_if") or "",
         status="running",
         owner_type=g["owner"]["type"], owner_id=ids[g["owner"]["key"]], proposer_id=user_id,
-        created_by_type=ACTOR_MEMBER, created_by_id=user_id, stall_threshold=int(g.get("stall_threshold") or 3),
+        created_by_type=ACTOR_MEMBER, created_by_id=user_id,
         created_at=now, updated_at=now, token_budget=g["token_budget"], ladder_level=0, no_progress=0, best_passed=0,
         evaluation_streak=0, pending_reasons_json=[], paused_at=now, pause_reason="installed",
         pause_detail_json={},

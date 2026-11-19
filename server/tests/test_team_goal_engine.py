@@ -310,16 +310,18 @@ def test_no_progress_stalls_until_anything_happens_and_hourly_cap() -> None:
 def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     e = Env()
     e.employee("Cody", engine="codex")  # 空间里有别的引擎也不找人：阶梯只靠负责人自己
-    g = e.goal(stall_threshold=2)
-    gid = g["id"]
+    gid = e.goal()["id"]
+    e.set_goal(gid, stall_threshold=2)  # 旧目标保存过的设置不影响固定轮数
     first = iterate(e, gid)
     assert e.get(gid).ladder_level == 0 and e.get(gid).wait_json["stuck"] is True
+    iterate(e, gid)
+    assert (e.get(gid).ladder_level, e.get(gid).no_progress) == (0, 2)
     iterate(e, gid)
     row = e.get(gid)
     assert row.ladder_level == 1 and row.wait_json is None  # 升一级就立刻重来，不停下
     assert parse_iso(row.next_iteration_at) <= now_dt()
     assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "ladder"
-    assert e.detail(gid)["updates"][-1]["details"] == {"text": "ladder", "threshold": 2, "level": 1, "why": ""}
+    assert e.detail(gid)["updates"][-1]["details"] == {"text": "ladder", "threshold": 3, "level": 1, "why": ""}
     # 第 1 级：负责人在新会话里只凭账本重来；这一轮作废（环境问题）就再重来一次
     step(e, gid)
     it = latest(e, gid)
@@ -327,7 +329,7 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
         run = s.get(tm.TeamRun, it.run_id)
         assert (it.role, run.employee_id, run.force_fresh_session) == ("restart", e.emp, True)
         assert run.employee_id == s.get(tm.TeamRun, first.run_id).employee_id
-        assert "Starting over" in goal_prompt(s, run)
+        assert "The last 3 iterations made no progress" in goal_prompt(s, run)
     finish(e, it.run_id, status="failed", failure="runtime_offline")
     step(e, gid)
     assert latest(e, gid).phase == "abandoned"
@@ -339,7 +341,15 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
         run = s.get(tm.TeamRun, it.run_id)
         assert (it.role, run.force_fresh_session) == ("work", False)
         assert "Starting over" not in goal_prompt(s, run)
+    assert (e.get(gid).ladder_level, e.get(gid).no_progress) == (1, 2)
+    # 最早两轮滑出一小时窗口后，才有名额再开两轮。
+    with e.h.ctx.session() as s:
+        s.query(tm.TeamGoalIteration).filter(tm.TeamGoalIteration.goal_id == gid,
+                                             tm.TeamGoalIteration.seq <= first.seq + 1).update(
+            {"started_at": iso_after(-3601)})
+    iterate(e, gid)
     assert e.get(gid).ladder_level == 2
+    assert e.detail(gid)["updates"][-1]["details"] == {"text": "ladder", "threshold": 3, "level": 2, "why": ""}
     # 第 2 级：最后一轮要员工交决策包；没交也照样暂停找人
     e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
