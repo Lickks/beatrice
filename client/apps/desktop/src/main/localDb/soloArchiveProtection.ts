@@ -34,6 +34,7 @@ export function hasSoloArchiveProtection(sessionId: string, owner: DataOwnerPush
 
 export function isSoloArchiveProtectionReady(sender: WebContents, owner: DataOwnerPushStamp): boolean {
   const url = sender.getURL();
+  if (!url) return false;
   const needsViewed = /#\/(?:cc-agent|settings|issues|skillhub|plugins)(?:[/#?]|$)/.test(url);
   const entry = byWindow.get(sender.id);
   if (!entry) {

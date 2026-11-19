@@ -72,12 +72,13 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
     UPDATE sessions SET user_send_at = NULL WHERE id = 'new-empty';
   `);
   raw.prepare('UPDATE sessions SET user_send_at = ? WHERE id = ?').run(now, 'fresh');
-  const secondary = Object.assign(new EventEmitter(), {
-    id: 10, getURL: () => 'http://localhost:5173/#/cc-agent/boot?bootSession=opening',
-  });
+  let url = '';
+  const secondary = Object.assign(new EventEmitter(), { id: 10, getURL: () => url });
   const contents = secondary as unknown as WebContents;
   windows.mockReturnValue([{ isDestroyed: () => false, webContents: contents }]);
   try {
+    expect(await archiveIdleSoloTasks(7, new Set(), () => false)).toBe(0);
+    url = 'http://localhost:5173/?secondaryWindow=1&bootSession=opening#/cc-agent/boot';
     reportSoloArchiveProtection(contents, { ...owner, ownerGeneration: 1 }, 'draft', ['other-window-draft']);
     expect(await archiveIdleSoloTasks(7, new Set(), () => false)).toBe(0);
     reportSoloArchiveProtection(contents, owner, 'draft', ['other-window-draft']);
