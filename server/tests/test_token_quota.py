@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -669,6 +671,27 @@ def test_reset_clears_usage_but_keeps_window() -> None:
     with token_quota._BUCKET_LOCK:
         token_quota._BUCKETS.clear()
     assert token_quota.status(op, store)["used"] == 50
+
+
+def test_team_quota_check_reads_live_usage_for_the_projected_user(tmp_path, monkeypatch) -> None:
+    from awb_common.node_ops import NodeOperations
+
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    op = _op(op_id="op_projected", name="usr_payer", token_quota_5h=1000)
+    store = _FakeStore(1200)
+    monkeypatch.setattr(store, "get_operator_by_name", lambda name: op if name == op.name else None, raising=False)
+    ops = NodeOperations(store, projections=None, resources=None, ccmgr=None, codex=None,
+                         settings=SimpleNamespace(data_dir=tmp_path))
+    params = {"user_ids": ["usr_payer", "usr_not_projected"]}
+    assert ops.dispatch("user_token_quota_status", params) == {
+        "usr_payer": {"limit": 1000, "used": 1200, "exceeded": True}
+    }
+    op = replace(op, token_quota_5h=1500)
+    assert ops.dispatch("user_token_quota_status", params)["usr_payer"] == {
+        "limit": 1500, "used": 1200, "exceeded": False
+    }
+    token_quota.reset(op)
+    assert ops.dispatch("user_token_quota_status", params)["usr_payer"]["used"] == 0
 
 
 def test_reset_without_window_changes_nothing() -> None:

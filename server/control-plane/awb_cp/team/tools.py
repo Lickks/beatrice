@@ -836,7 +836,9 @@ def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> l
     return [run_view(session, r) for r in rows]
 
 
-@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. Queued wait_reason distinguishes employee_busy (no employee slot) and node_busy (node memory pressure).", {
+@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. Queued wait_reason "
+       "distinguishes employee_busy (no employee slot) and node_busy (node memory pressure). A deferred Beatrice quota "
+       "retry can start before fire_at when the payer's quota recovers after an admin increase or usage reset.", {
     "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1),
     "include_descendants": _p("boolean", "Include sub-issue runs and identify their source issue."),
 }, required=("issue_id",))

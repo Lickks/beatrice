@@ -441,6 +441,7 @@ class NodeOperations:
             "user_workspace_create": self.user_workspace_create,
             "user_quota_set": self.user_quota_set,
             "user_quota_list": lambda p: self.admin.list_operator_quotas(),
+            "user_token_quota_status": self.user_token_quota_status,
             "user_token_quota_reset": self.user_token_quota_reset,
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
@@ -1127,6 +1128,24 @@ class NodeOperations:
         if result is None:
             raise NodeOpsError("user not found", "not_found")
         return result
+
+    def user_token_quota_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        """读取等额度恢复的账号，与桌面 quota_status 共用本档用量。"""
+        from awb_common.quota import token as token_quota
+
+        user_ids = params.get("user_ids")
+        if not isinstance(user_ids, list) or not user_ids or any(
+            not isinstance(user_id, str) or not user_id for user_id in user_ids
+        ):
+            raise NodeOpsError("user_ids must be a non-empty list of user ids", "bad_params")
+        statuses = {}
+        for user_id in dict.fromkeys(user_ids):
+            # 控制面的 user_id 存在节点 Operator.name，上述额度状态按节点 Operator.id 记账。
+            operator = self.store.get_operator_by_name(user_id)
+            if operator is not None:
+                status = token_quota.status(operator, self.store)
+                statuses[user_id] = {key: status[key] for key in ("limit", "used", "exceeded")}
+        return statuses
 
     def user_token_quota_reset(self, params: dict[str, Any]) -> dict[str, Any]:
         """清零本档 5 小时 token 用量；窗口和重置时间不动，用量明细不删。"""

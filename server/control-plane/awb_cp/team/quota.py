@@ -9,7 +9,7 @@
 再去这个人的归属节点
 ``team_quota_charge``。他用完了，
 节点只停这一次运行（同一个员工可能同时在给别人干活），报错尾巴带 ``payer=<user_id>``；
-``runs.fail`` 排到他的额度恢复时刻自动重跑，这里给他发一条「额度已用完」的通知。
+``runs.fail`` 排一条等额度的重跑，这里给他发一条「额度已用完」的通知。
 他的节点连不上时放行：额度检查坏了不该让正在跑的任务停下。
 """
 
@@ -23,7 +23,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
+from sqlalchemy import select
 
+from awb_cp.models import UserNodeAssignment
+from awb_cp.service import call_nodes
 from awb_cp.team import models as tm
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_cp.team.core import ACTOR_EMPLOYEE, TeamContext, TeamError, TeamNotFound
@@ -31,6 +34,8 @@ from awb_cp.team.core import ACTOR_EMPLOYEE, TeamContext, TeamError, TeamNotFoun
 log = logging.getLogger("awb.cp.team.quota")
 
 WINDOW_EXHAUSTED = "quota.window_exhausted"
+# 与桌面 Solo 的额度轮询一致：用量不超过上限的 90% 才提前续跑。
+QUOTA_RECOVERED_RATIO = 0.9
 #: 节点那边的时区（``awb_common.quota.token._TZ``），通知正文里的「几点恢复」按它写
 _TZ = ZoneInfo("Asia/Shanghai")
 _RESETS_AT_RE = re.compile(r"\[quota\.window_exhausted resets_at=([^\]\s]+)[^\]]*\]")
@@ -55,6 +60,34 @@ def payer_of(session: Any, run: tm.TeamRun) -> str:
         return run.originator_user_id
     employee = session.get(tm.TeamEmployee, run.employee_id)
     return employee.owner_id if employee is not None else ""
+
+
+def recovered_payers(ctx: TeamContext, payer_ids: set[str]) -> set[str]:
+    """按归属节点批量查正在等额度的发起人；节点不可用时等下次检查。"""
+    if not payer_ids:
+        return set()
+    by_node: dict[str, list[str]] = {}
+    with ctx.session() as session:
+        for payer_id, node_id in session.execute(
+            select(UserNodeAssignment.user_id, UserNodeAssignment.node_id)
+            .where(UserNodeAssignment.user_id.in_(payer_ids))
+        ):
+            by_node.setdefault(node_id, []).append(payer_id)
+    responses = call_nodes(list(by_node), lambda node_id: ctx.node_call(
+        node_id, "user_token_quota_status", {"user_ids": by_node[node_id]}, timeout=5
+    ))
+    recovered = set()
+    for payer_group, (statuses, error) in zip(by_node.values(), responses):
+        if error is not None or not isinstance(statuses, dict):
+            continue
+        for payer_id in payer_group:
+            status = statuses.get(payer_id)
+            if not isinstance(status, dict) or status.get("exceeded") is not False:
+                continue
+            limit, used = status["limit"], status["used"]
+            if limit is None or used <= QUOTA_RECOVERED_RATIO * limit:
+                recovered.add(payer_id)
+    return recovered
 
 
 def charge_payer(ctx: TeamContext, node_id: str, run_id: str, total: Any) -> dict[str, Any]:
@@ -133,7 +166,7 @@ class PayerAlerts:
         hhmm = _hhmm(resets_at)
         when = f"，{hhmm} 恢复" if hhmm else "，稍后恢复"
         auto = retry_planned(session, run, WINDOW_EXHAUSTED)
-        tail = "，到点自动接着跑" if auto else "，恢复后要手动重试"
+        tail = "，额度恢复后自动接着跑" if auto else "，恢复后要手动重试"
         inbox.notify(session, space_id=employee.space_id, recipient_id=payer, type="quota_exhausted",
                      title="你的 Beatrice 5 小时额度已用完",
                      body=f"你的 Beatrice 5 小时额度已用完{when}。{employee.name} 替你跑的运行已暂停{tail}。",

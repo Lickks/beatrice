@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from awb_cp import models as cm
@@ -112,13 +112,14 @@ RETRYABLE = {
     "agent_error.context_overflow",
 }
 #: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
-#: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
+#: 恢复后自动重跑，也不占重试次数（ADR-0024 第 24 条）。
 QUOTA_EXHAUSTED = "quota.window_exhausted"
 #: 环境类失败：不是任务本身干砸了（节点掉线、超时、网络、额度）。目标闭环里这类失败的一轮作废、退避重开，不算无进展
 ENV_FAILURES = frozenset({"runtime_offline", "runtime_recovery", "timeout", "agent_error.provider_network", RATE_LIMITED,
                           "skill_bundle_unavailable", "quota.window_exhausted"})
 #: 节点给不出重置时刻时，隔多久再试一次。
 QUOTA_RETRY_FALLBACK_SEC = 15 * 60
+QUOTA_RECOVERY_POLL_SEC = 60
 #: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
 RESUME_UNSAFE = {
     "resume_invalid",
@@ -1645,13 +1646,42 @@ class RunService:
         reference = seen if seen is not None else self._booted
         return time.monotonic() - reference > threshold
 
+    def wake_quota_retries(self) -> None:
+        """额度提前恢复时，唤醒原来那条重试。发起人的节点可能与员工的节点不同。"""
+        from awb_cp.team.quota import payer_of, recovered_payers
+
+        previous = aliased(tm.TeamRun)
+        with self.ctx.session() as session:
+            waiting = {
+                run.id: payer_of(session, run)
+                for run in session.scalars(
+                    select(tm.TeamRun)
+                    .join(previous, previous.id == tm.TeamRun.retry_of_run_id)
+                    .where(tm.TeamRun.status == "deferred", previous.failure_reason == QUOTA_EXHAUSTED)
+                    .order_by(tm.TeamRun.id)
+                )
+            }
+        recovered = recovered_payers(self.ctx, set(waiting.values()) - {""})
+        if not recovered:
+            return
+        with self.ctx.session() as session:
+            for run_id, payer_id in waiting.items():
+                if payer_id not in recovered:
+                    continue
+                run = session.get(tm.TeamRun, run_id, with_for_update=True, populate_existing=True)
+                # 查额度期间可能到点、被取消，或合并了别人的触发而换了额度归属。
+                if run is not None and run.status == "deferred" and payer_of(session, run) == payer_id:
+                    self._set_status(session, run, "queued", fire_at=None)
+
     def sweep(self) -> None:
         with self.ctx.session() as session:
             now = now_dt()
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "deferred")).all():
                 fire = parse_iso(run.fire_at)
                 if fire is None or fire <= now:
-                    self._set_status(session, run, "queued")
+                    run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
+                    if run is not None and run.status == "deferred":
+                        self._set_status(session, run, "queued")
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
                 if self._node_stale(run.node_id, NODE_STALE_SEC):
                     self._recover_lost_run(session, run, "runtime_offline", "execution node stopped responding")
@@ -1738,6 +1768,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["runs"] = service
     current_user = user_dependency(ctx)
     ctx.jobs.add("team-runs-sweep", 30.0, service.sweep)
+    ctx.jobs.add("team-quota-recovery", QUOTA_RECOVERY_POLL_SEC, service.wake_quota_retries, threaded=True)
 
     def on_issue_deleted(session: Session, issue: Any, actor_type: str, actor_id: str, **_: Any) -> None:
         service.cancel_for(session, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id)

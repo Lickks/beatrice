@@ -61,6 +61,16 @@ def assign(node: Node, sid: str, emp_id: str, title: str, description: str = "")
                                                             "assignee_id": emp_id, "description": description}), "建任务")
 
 
+def wait_recovered_retry(node: Node, issue_id: str, retry: dict[str, Any]) -> None:
+    fire = datetime.fromisoformat(retry["fire_at"])
+    resumed = until(lambda: next(
+        (r for r in runs(node, issue_id) if r["id"] == retry["id"] and r["started_at"]), None),
+        "额度恢复后，之前排好的重跑没有开始", timeout=120)
+    assert resumed["attempt"] == retry["attempt"]
+    if datetime.now(fire.tzinfo) < fire:
+        assert resumed["fire_at"] is None, "原定重试时间还没到，应由额度恢复提前唤醒"
+
+
 @pytest.mark.case("W-116")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
@@ -117,6 +127,10 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
             assert first_ended(me, issues[2]["id"])["failure_reason"] == "quota.window_exhausted"
             time.sleep(5)
             assert len(inbox_of(member, sid, "quota_exhausted")) == 1, "同一档额度用完只该通知一次"
+            stop_all(me, issues[2]["id"])
+            reset = cp.must("admin_token_quota_reset", {"user_ids": [acct.user_id]})
+            assert reset["results"][0]["ok"], reset
+            wait_recovered_retry(me, issues[1]["id"], retry)
         finally:
             for issue in issues:
                 stop_all(me, issue["id"])  # 收掉排着的重跑
@@ -146,6 +160,8 @@ def test_run_stopped_mid_way_when_callers_quota_runs_out(cp: Cp, me: Node, tmp_a
             retry = until(lambda: [r for r in runs(me, issue["id"]) if r.get("retry_of_run_id") == run["id"]],
                           "跑到一半被额度叫停后没有排上重跑")[0]
             assert retry["status"] == "deferred" and retry["attempt"] == run["attempt"], f"{retry!r:.400}"
+            set_limit(cp, acct.user_id, HUGE)
+            wait_recovered_retry(me, issue["id"], retry)
         finally:
             if issue:
                 stop_all(me, issue["id"])

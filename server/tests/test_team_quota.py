@@ -138,7 +138,7 @@ def test_payer_used_up_reruns_at_their_reset_and_notifies_only_them_once() -> No
     items = inbox(h, x.bob["id"])
     assert len(items) == 1 and items[0].severity == "attention"
     assert items[0].title == "你的 Beatrice 5 小时额度已用完"
-    assert "15:00 恢复" in items[0].body and "Eve 替你跑的运行已暂停，到点自动接着跑" in items[0].body
+    assert "15:00 恢复" in items[0].body and "Eve 替你跑的运行已暂停，额度恢复后自动接着跑" in items[0].body
     assert inbox(h, x.alice["id"]) == []  # 员工所有者不被打扰
 
 

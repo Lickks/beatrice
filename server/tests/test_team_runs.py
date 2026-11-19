@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
-from awb_cp.team.core import iso, new_id
+from awb_cp.team.core import iso, iso_after, new_id
 from awb_cp.team.runs import co_author_trailer
 from team_harness import TeamHarness
 
@@ -200,8 +200,9 @@ def test_quota_exhausted_defers_retry_to_reset_without_using_attempts() -> None:
         assert s.get(tm.TeamIssue, "tis").status == "in_progress"
         # 已经用过重试次数的运行，额度用完照样排上
         retry.attempt = retry.max_attempts
-        retry.status, retry.fire_at = "queued", None
+        retry.fire_at = iso_after(-1)
         retry_id = retry.id
+    x.runs.sweep()
     poll(h)
     node(h, f"runs/{retry_id}/start", {})
     node(h, f"runs/{retry_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "x [quota.window_exhausted]"})
@@ -227,6 +228,65 @@ def test_quota_exhausted_respects_account_auto_retry_setting() -> None:
         run = s.get(tm.TeamRun, run_id)
         assert run is not None and run.status == "failed"
         assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).count() == 0
+
+
+def test_quota_recovery_wakes_the_existing_retry_on_the_payers_node() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    payer_node = h.add_node("payer")
+    h.store.assign_user(x.bob["id"], payer_node["id"])
+    run_id = enqueue(h, x, originator_user_id=x.bob["id"])["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "quota"})
+    with h.ctx.session() as s:
+        retry_id = s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one().id
+
+    def payer_status(node_id, method, params):
+        assert (node_id, method, params) == (
+            payer_node["id"], "user_token_quota_status", {"user_ids": [x.bob["id"]]}
+        )
+        if status is None:
+            raise TimeoutError("payer node is unavailable")
+        return {x.bob["id"]: status}
+
+    h.node_handler = payer_status
+    for status in (None, {"exceeded": True, "limit": 100, "used": 120},
+                   {"exceeded": False, "limit": 100, "used": 91}):
+        x.runs.wake_quota_retries()
+        with h.ctx.session() as s:
+            assert s.get(tm.TeamRun, retry_id).status == "deferred"
+
+    status = {"exceeded": False, "limit": 100, "used": 90}
+    x.runs.wake_quota_retries()
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one()
+        assert (retry.id, retry.status, retry.attempt, retry.fire_at) == (retry_id, "queued", 1, None)
+    calls = len(h.node_calls)
+    x.runs.wake_quota_retries()
+    assert len(h.node_calls) == calls
+
+
+def test_quota_recovery_leaves_a_retry_cancelled_during_the_quota_check() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "quota"})
+    with h.ctx.session() as s:
+        retry_id = s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one().id
+
+    def cancel_while_checking(_node_id, _method, params):
+        assert params == {"user_ids": [x.alice["id"]]}  # 无发起人时查员工所有者的额度
+        with h.ctx.session() as s:
+            assert x.runs.cancel(s, retry_id, actor_type="member", actor_id=x.alice["id"])
+        return {x.alice["id"]: {"exceeded": False, "limit": None, "used": 0}}
+
+    h.node_handler = cancel_while_checking
+    x.runs.wake_quota_retries()
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, retry_id).status == "cancelled"
 
 
 def test_any_member_can_stop_and_node_gets_cancel() -> None:
