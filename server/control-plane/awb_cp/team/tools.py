@@ -51,6 +51,7 @@ from awb_cp.team.issue_views import (create_saved_view, delete_saved_view, issue
                                      update_saved_view, view_query_params)
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
+from awb_cp.team.statuses import CATEGORIES
 from awb_cp.team.workflows import ICONS
 
 #: 附件经工具上下行的上限（MCP → 节点回环 → 控制面都是一个 JSON 请求）
@@ -1650,13 +1651,20 @@ _WORKFLOW_REF = _p("string", "Workflow id, exact name, or default (the team spac
 _HANDLER = _p("string", "Who takes the issue when it enters this status: none (keep the assignee), project_lead, "
                         "or a member, digital employee or squad name or id. For a squad, its current leader runs the step.")
 _STATUS_ICON = _p("string", "Status display icon. An empty string uses the category default.", enum=list(ICONS))
+_STATUS_REF = _p("string", "Status catalog ID, key, or exact name. Name matches prefer active statuses.")
+_STATUS_FIELDS = {
+    "name": _p("string", "Status name (1–64 characters)", maxLength=64),
+    "description": _p("string", "Status description (up to 256 characters)", maxLength=256),
+    "color": _p("string", "Hex color #rrggbb"),
+    "icon": _STATUS_ICON,
+}
 _STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
     "status_key": _p("string", "An existing status key (see space_get statuses)"),
     "new_status": {"type": "object", "additionalProperties": False, "required": ["name"],
                    "description": "Instead of status_key: reuse the status with this name, or create it (creating "
                                   "needs a team-space owner / admin)",
                    "properties": {"name": {"type": "string"},
-                                  "category": {"type": "string", "enum": ["unstarted", "started", "done", "closed"]},
+                                  "category": {"type": "string", "enum": list(CATEGORIES)},
                                   "color": {"type": "string", "description": "#rrggbb"}, "icon": _STATUS_ICON}},
     "handler": _HANDLER,
     "instructions": _p("string", "What the handler should do in this step"),
@@ -1764,6 +1772,56 @@ def workflow_handoff_set(session: Session, ctx: TeamContext, ident: RunIdentity,
     return wf.set_handoff_for(session, ctx, row.id, args["status_key"], _owner(session, ident), body)
 
 
+@_tool("issue_status_list", "workflow", "List the team space's status catalog by lifecycle category and position. "
+       "Use issue_status to move an issue between statuses.",
+       {"include_archived": _p("boolean", "Include archived statuses alongside active statuses")})
+def issue_status_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    statuses = _workflows(ctx).list_statuses_for(session, ident.space_id, _owner(session, ident),
+                                                include_archived=args.get("include_archived", False))
+    return {"statuses": statuses}
+
+
+@_tool("issue_status_get", "workflow", "Read a status definition, including archived entries.",
+       {"status": _STATUS_REF}, required=("status",))
+def issue_status_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx).get_status_for(session, ident.space_id, _owner(session, ident), args["status"])
+
+
+@_tool("issue_status_create", "workflow", "Create a custom catalog status and add it to the Default workflow. "
+       "Requires a team space owner or admin.", {
+           **_STATUS_FIELDS,
+           "category": _p("string", "Lifecycle category", enum=list(CATEGORIES)),
+           "key": _p("string", "Stable key, derived from the name when left out", maxLength=32),
+       }, required=("name", "category", "color"))
+def issue_status_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    if not args["color"].strip():
+        raise _bad("color is required; use #rrggbb")
+    return _workflows(ctx).create_status_for(session, ident.space_id, _owner(session, ident), args)
+
+
+@_tool("issue_status_update", "workflow", "Update the name, description, color, icon, or position of an active custom "
+       "status. Requires a team space owner or admin.", {
+           "status": _STATUS_REF,
+           **_STATUS_FIELDS,
+           "position": _p("number", "Sort position within the lifecycle category"),
+       }, required=("status",))
+def issue_status_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    body = {key: value for key, value in args.items() if key != "status"}
+    if not body:
+        raise _bad("give a name, description, color, icon, or position to update")
+    wf = _workflows(ctx)
+    status = wf.resolve_status(session, ident.space_id, args["status"])
+    return wf.update_status_for(session, status.id, _owner(session, ident), body)
+
+
+@_tool("issue_status_archive", "workflow", "Archive a custom status once no issues or named workflows use it. "
+       "Requires a team space owner or admin.", {"status": _STATUS_REF}, required=("status",))
+def issue_status_archive(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    wf = _workflows(ctx)
+    status = wf.resolve_status(session, ident.space_id, args["status"])
+    return wf.archive_status_for(session, status.id, _owner(session, ident))
+
+
 @_tool("workflow_status_set_icon", "workflow", "Change a custom status's display icon. Needs a team-space "
        "owner / admin. To move an issue to another status, use issue_status.", {
            "status_key": _p("string", "Custom status key from space_get statuses"),
@@ -1822,9 +1880,7 @@ def space_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
     space = session.get(tm.TeamSpace, ident.space_id)
     if space is None:
         raise TeamNotFound("team space not found", "team_space_not_found")
-    statuses = session.scalars(select(tm.TeamStatus).where(tm.TeamStatus.space_id == ident.space_id,
-                                                           tm.TeamStatus.archived_at.is_(None))
-                               .order_by(tm.TeamStatus.position))
+    statuses = _workflows(ctx).ordered_statuses(session, ident.space_id)
     return {**space_view(space), "statuses": [{"key": s.key, "name": s.name, "category": s.category,
                                                "description": s.description} for s in statuses]}
 

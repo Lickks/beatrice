@@ -152,9 +152,10 @@ def label_view(row: tm.TeamLabel) -> dict[str, Any]:
 
 
 def status_view(row: tm.TeamStatus) -> dict[str, Any]:
-    return {"id": row.id, "key": row.key, "name": row.name, "description": row.description,
+    return {"id": row.id, "space_id": row.space_id, "key": row.key, "name": row.name, "description": row.description,
             "category": row.category, "color": row.color, "icon": row.icon, "is_system": bool(row.is_system),
-            "position": row.position, "archived_at": row.archived_at}
+            "position": row.position, "archived_at": row.archived_at,
+            "created_at": row.created_at, "updated_at": row.updated_at}
 
 
 def property_view(row: tm.TeamProperty) -> dict[str, Any]:
@@ -2447,11 +2448,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/spaces/{space_id}/statuses")
     def list_statuses(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            rows = sorted(status_map(session, space_id).values(), key=lambda s: (s.position, s.created_at))
-            if request.query_params.get("include_archived") != "true":
-                rows = [s for s in rows if not s.archived_at]
-            return ok([status_view(s) for s in rows])
+            include_archived = request.query_params.get("include_archived") == "true"
+            return ok(list_statuses_for(session, space_id, user["id"], include_archived=include_archived))
+        from awb_cp.team.workflows import list_statuses_for
+
 
     # ---- 标签 ----
 

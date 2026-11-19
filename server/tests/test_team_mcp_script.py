@@ -46,6 +46,8 @@ class FakeNode:
         if body.get("token") != TOKEN:
             return 403, {"error": "run token is not valid", "code": "team_run_token_invalid"}
         if path.endswith("/tools/list"):
+            if body.get("category") == "workflow":
+                return 200, {"result": {"category": "workflow", "tools": [{"name": "issue_status_list"}]}}
             if body.get("category"):
                 return 200, {"result": {"category": body["category"], "tools": [{"name": "issue_get"}]}}
             return 200, {"result": {"categories": [{"name": "issue", "tool_count": 3}]}}
@@ -130,6 +132,17 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert TOKEN not in stdout and TOKEN not in stderr
     sent = [b for _, b in node.requests]
     assert all(b["token"] == TOKEN for b in sent)
+
+
+def test_workflow_tool_list_includes_status_catalog_rules(tmp_path: Path) -> None:
+    node = FakeNode()
+    messages = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "list_tools", "arguments": {"category": "workflow"}}}]
+    out, _, _ = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+    result = payload(out[1])
+    assert result["tools"] == [{"name": "issue_status_list"}]
+    rules = result["rules"]["issue-status-catalog"]
+    assert all(part in rules for part in ("owner or admin", "empty icon", "named workflows"))
 
 
 def test_bad_token_and_missing_config(tmp_path: Path) -> None:
