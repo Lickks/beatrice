@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Maximize2 } from 'lucide-react';
 import {
   McpAppController,
   mcpAppFailureKey,
@@ -9,7 +10,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
-function hostContext(locale: string, element: HTMLElement): Record<string, unknown> {
+const OFFSCREEN_KEEP_MS = 5_000;
+const OFFSCREEN_KEEP_LIMIT = 2;
+const offscreenViews = new Map<object, () => void>();
+
+function hostContext(locale: string, element: HTMLElement, fullscreen: boolean): Record<string, unknown> {
   const style = getComputedStyle(document.documentElement);
   const variable = (name: string) => style.getPropertyValue(name).trim();
   return {
@@ -22,7 +27,10 @@ function hostContext(locale: string, element: HTMLElement): Record<string, unkno
       touch: navigator.maxTouchPoints > 0,
       hover: matchMedia('(hover: hover)').matches,
     },
-    containerDimensions: { width: Math.round(element.clientWidth), maxHeight: 1_200 },
+    containerDimensions: {
+      width: Math.round(element.clientWidth),
+      ...(fullscreen ? { height: Math.round(element.clientHeight) } : { maxHeight: 1_200 }),
+    },
     styles: {
       variables: {
         '--color-background-primary': variable('--surface'),
@@ -47,21 +55,28 @@ interface McpAppCardProps {
   sessionId: string;
   clientId: string;
   title: string;
+  customMcpName?: string;
   fallbackText?: string;
 }
 
 /** Untrusted HTML always sits across an origin boundary, without Beatrice's preload. */
-export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppCardProps) {
+export function McpAppCard({ sessionId, clientId, title, customMcpName, fallbackText }: McpAppCardProps) {
   const { t, i18n } = useTranslation();
-  const appTitle = title || t('mcpApps.appName');
+  const appTitle = customMcpName || title || t('mcpApps.appName');
   const card = useRef<HTMLDialogElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<McpAppController | undefined>(undefined);
+  const updateContextRef = useRef<() => void>(undefined);
+  const retentionKey = useRef({}).current;
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<ReturnType<typeof mcpAppFailureKey>>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [canFullscreen, setCanFullscreen] = useState(false);
   const [height, setHeight] = useState(320);
-  const [mode, setMode] = useState('inline');
+  const [mode, setMode] = useState<'inline' | 'fullscreen'>('inline');
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [border, setBorder] = useState(true);
   const [visible, setVisible] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -74,11 +89,17 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
     const element = card.current;
     if (!element) return;
     let intersecting = false;
-    const update = () => setVisible(intersecting && document.visibilityState !== 'hidden');
+    const update = () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (hidden) {
+        for (const release of offscreenViews.values()) release();
+      }
+      setVisible(intersecting && !hidden);
+    };
     const observer = new IntersectionObserver(([entry]) => {
       intersecting = entry.isIntersecting;
       update();
-    });
+    }, { rootMargin: '80px 0px' });
     observer.observe(element);
     document.addEventListener('visibilitychange', update);
     return () => {
@@ -92,9 +113,23 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       setMounted(true);
       return;
     }
-    const unload = window.setTimeout(() => setMounted(false), 2_000);
-    return () => window.clearTimeout(unload);
-  }, [visible, mode]);
+    if (!mounted) return;
+    const release = () => {
+      offscreenViews.delete(retentionKey);
+      setMounted(false);
+    };
+    if (document.visibilityState === 'hidden') {
+      release();
+      return;
+    }
+    offscreenViews.set(retentionKey, release);
+    if (offscreenViews.size > OFFSCREEN_KEEP_LIMIT) offscreenViews.values().next().value?.();
+    const timer = window.setTimeout(release, OFFSCREEN_KEEP_MS);
+    return () => {
+      offscreenViews.delete(retentionKey);
+      window.clearTimeout(timer);
+    };
+  }, [visible, mode, mounted, retentionKey]);
 
   useEffect(() => {
     const element = root.current;
@@ -102,11 +137,36 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
     let disposed = false;
     let frame: HTMLIFrameElement | undefined;
     let localViewId: string | undefined;
+    let initialized = false;
+    let handshakeStarted = false;
+    let resultDelivered = false;
+    let latestHeight: number | undefined;
+    let revealedFrame = false;
+    let readyTimer: number | undefined;
+    let fallbackTimer: number | undefined;
+    let staticTimer: number | undefined;
+    const loadingTimer = window.setTimeout(() => setLoading(true), 400);
+    const clearTimers = () => {
+      window.clearTimeout(loadingTimer);
+      window.clearTimeout(readyTimer);
+      window.clearTimeout(fallbackTimer);
+      window.clearTimeout(staticTimer);
+    };
+    const reveal = () => {
+      if (disposed || revealedFrame) return;
+      revealedFrame = true;
+      clearTimers();
+      if (latestHeight !== undefined) setHeight(latestHeight);
+      setRevealed(true);
+      setLoading(false);
+    };
     const invoke: AppInvoker = (id, input) => window.electronAPI.maker.mcpApps(id, input);
     const post = (message: AppRpc) => frame?.contentWindow?.postMessage(message, '*');
     const fail = (error: unknown) => {
       if (!disposed) {
+        clearTimers();
         setLoading(false);
+        setRevealed(false);
         setError(mcpAppFailureKey(error));
         frame?.remove();
         setMode('inline');
@@ -119,14 +179,24 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       post,
       (message) => {
         if (disposed) return;
-        if (message.method === 'ui/notifications/initialized') setLoading(false);
+        if (message.method === 'ui/notifications/sandbox-handshake-started') handshakeStarted = true;
+        if (message.method === 'ui/notifications/sandbox-result-delivered') resultDelivered = true;
+        if (message.method === 'ui/notifications/initialized') initialized = true;
         if (message.method === 'ui/notifications/sandbox-escape') setMode('inline');
-        if (message.method === 'ui/notifications/size-changed') {
+        if (message.method === 'ui/notifications/size-changed' && modeRef.current === 'inline') {
           const value = message.params?.height;
-          if (typeof value === 'number' && Number.isFinite(value))
-            setHeight(Math.max(80, Math.min(1_200, Math.ceil(value))));
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            latestHeight = Math.max(80, Math.min(1_200, Math.ceil(value)));
+            if (revealedFrame) setHeight(latestHeight);
+            if (initialized && resultDelivered) reveal();
+          }
         }
+        if (initialized && resultDelivered && !revealedFrame && readyTimer === undefined)
+          readyTimer = window.setTimeout(reveal, 150);
         if (message.method === 'ui/notifications/host-context-changed') {
+          const controls = message.params?.['cindy/host-controls'];
+          if (controls && typeof controls === 'object')
+            setCanFullscreen((controls as { fullscreenButton?: boolean }).fullscreenButton === true);
           const mode = message.params?.displayMode;
           if (mode === 'inline' || mode === 'fullscreen') setMode(mode);
         }
@@ -134,7 +204,9 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       fail,
     );
     controllerRef.current = controller;
-    setLoading(true);
+    setLoading(false);
+    setRevealed(false);
+    setCanFullscreen(false);
     setError(undefined);
     setMode('inline');
     const receive = (event: MessageEvent) => {
@@ -145,14 +217,30 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       } else controller.receive(message);
     };
     window.addEventListener('message', receive);
+    const readContext = () => hostContext(localeRef.current, element, modeRef.current === 'fullscreen');
+    let lastContext = JSON.stringify(readContext());
+    const update = () => {
+      if (disposed || !localViewId || !element.clientWidth) return;
+      const context = readContext();
+      const key = JSON.stringify(context);
+      if (key === lastContext) return;
+      lastContext = key;
+      void controller.context(context).catch(() => {});
+    };
+    updateContextRef.current = update;
     void controller
-      .open(hostContext(localeRef.current, element))
-      .then(async (document) => {
+      .open(readContext())
+      .then((document) => {
         if (!document || disposed) return;
         localViewId = document.viewId;
         setBorder(document.prefersBorder);
         frame = window.document.createElement('iframe');
         frame.title = appTitle;
+        frame.addEventListener('load', () => {
+          if (!disposed && !revealedFrame) {
+            staticTimer = window.setTimeout(() => { if (!handshakeStarted) reveal(); }, 150);
+          }
+        }, { once: true });
         frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
         frame.setAttribute(
           'allow',
@@ -161,24 +249,25 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
         frame.style.cssText = 'width:100%;height:100%;display:block;border:0';
         frame.src = `cindy-mcp-app://${localViewId}/sandbox`;
         element.appendChild(frame);
+        fallbackTimer = window.setTimeout(reveal, 1_500);
+        update();
       })
       .catch((error) => {
         fail(error);
         void controller.close().catch(() => {});
       });
-    const update = () => {
-      void controller.context(hostContext(localeRef.current, element)).catch(() => {});
-    };
     const themeObserver = new MutationObserver(update);
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'style'],
+      attributeFilter: ['class', 'style', 'data-theme'],
     });
     const sizeObserver = new ResizeObserver(update);
     sizeObserver.observe(element);
     return () => {
       disposed = true;
+      clearTimers();
       controllerRef.current = undefined;
+      updateContextRef.current = undefined;
       // Notify before hiding the frame; close() retains the View until the
       // teardown response arrives or the bounded wait expires.
       controller.prepareNativeClose();
@@ -204,16 +293,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
     };
   }, [sessionId, clientId, attempt, appTitle, mounted]);
 
-  useEffect(() => {
-    const syncContext = () => {
-      if (root.current)
-        void controllerRef.current?.context(hostContext(locale, root.current)).catch(() => {});
-    };
-    syncContext();
-    const theme = new MutationObserver(syncContext);
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
-    return () => theme.disconnect();
-  }, [locale]);
+  useLayoutEffect(() => { updateContextRef.current?.(); }, [locale, mode]);
 
   const switchMode = (next: 'inline' | 'fullscreen') => {
     if (next === 'inline') setMode('inline');
@@ -242,7 +322,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
       open
       className={
         mode === 'fullscreen'
-          ? 'fixed inset-4 z-50 m-0 flex h-auto max-h-none w-auto max-w-none flex-col rounded-xl border border-border bg-[var(--surface-elevated)] p-3 text-inherit backdrop:bg-transparent'
+          ? 'fixed inset-4 z-50 m-0 flex h-auto max-h-none w-auto max-w-none flex-col rounded-xl border border-border bg-[var(--surface-elevated)] p-0 text-inherit backdrop:bg-transparent'
           : `static mx-0 my-3 w-full max-w-none overflow-hidden rounded-xl bg-transparent p-0 text-inherit ${border ? 'border border-border' : 'border-0'}`
       }
       role={mode === 'fullscreen' ? 'dialog' : 'region'}
@@ -253,12 +333,22 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
         switchMode('inline');
       }}
     >
-      <div className="flex min-h-8 items-center justify-between gap-2 px-3 text-12 text-[var(--text-secondary)]">
-        <span>{title ? t('mcpApps.cardTitle', { title }) : appTitle}</span>
-        {loading && visible && <Spinner size={16} />}
-        {mode === 'inline' && !loading && !error && (
-          <Button variant="secondary" size="sm" onClick={() => switchMode('fullscreen')}>
-            {t('mcpApps.openFullscreen')}
+      <div className="flex h-7 shrink-0 items-center gap-2 px-2 text-12 text-[var(--text-secondary)]">
+        <span className="min-w-0 truncate">{appTitle}</span>
+        {customMcpName && <span className="shrink-0">{t('mcpApps.customMcp')}</span>}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+        {loading && visible && <Spinner size={14} />}
+        {mode === 'inline' && revealed && canFullscreen && !error && (
+          <Button
+            variant="secondary"
+            tone="quiet"
+            size="sm"
+            className="h-7 w-7 p-0"
+            aria-label={t('mcpApps.openFullscreen')}
+            title={t('mcpApps.openFullscreen')}
+            onClick={() => switchMode('fullscreen')}
+          >
+            <Maximize2 size={14} aria-hidden />
           </Button>
         )}
         {mode === 'fullscreen' && (
@@ -278,6 +368,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
             {t('mcpApps.retry')}
           </Button>
         )}
+        </div>
       </div>
       {error && (
         <p role="alert" className="px-3 pb-3 text-13 text-[var(--text-secondary)]">
@@ -294,7 +385,7 @@ export function McpAppCard({ sessionId, clientId, title, fallbackText }: McpAppC
         style={{
           height: error ? 0 : mode === 'fullscreen' ? undefined : height,
           flex: mode === 'fullscreen' ? 1 : undefined,
-          visibility: loading ? 'hidden' : undefined,
+          visibility: revealed ? undefined : 'hidden',
         }}
       />
     </dialog>

@@ -23,7 +23,7 @@ import { MCP_APPS_EXTENSION } from './protocol.js';
 export type AppServerConfig =
   | { id: string; transport: 'http' | 'sse'; url: string; headers?: Record<string, string> }
   /** Local command MCP; Main spawns it on the user's computer. */
-  | { id: string; transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
+  | { id: string; transport: 'stdio'; command: string; displayName?: string; args?: string[]; env?: Record<string, string> };
 
 function createTransport(config: AppServerConfig) {
   if (config.transport === 'stdio') {

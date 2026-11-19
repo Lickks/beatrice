@@ -147,11 +147,11 @@ export function registerMcpAppsIpc(
     const caller = `renderer:${event.sender.id}`;
     try {
       return await handleMcpAppOperation(host, caller, sessionId, raw, {
-        supply: (document, boundCaller) => supplyMcpAppDocument(document, boundCaller, (input) =>
+        supply: (document, boundCaller, context) => supplyMcpAppDocument(document, boundCaller, (input) =>
           handleMcpAppFrameOperation(host, boundCaller, sessionId, document.viewId, input, async (url) => {
             assertMcpAppDocumentCaller(document.viewId, boundCaller);
             await shell.openExternal(url);
-          })),
+          }), undefined, context),
       });
     } catch (error) {
       const code =

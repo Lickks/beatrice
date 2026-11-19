@@ -82,7 +82,7 @@ it('releases offscreen history and opens visible cards', async () => {
         if (i) callbacks[i - 1]([{ isIntersecting: false }]);
         callbacks[i]([{ isIntersecting: true }]);
       });
-      if (i) await act(async () => { vi.advanceTimersByTime(2_000); });
+      if (i) await act(async () => { vi.advanceTimersByTime(5_000); });
       expect(state.controllers).toHaveLength(i + 1);
       expect(state.controllers.filter((controller) => controller.close.mock.calls.length === 0)).toHaveLength(1);
       expect(container.querySelectorAll('iframe')).toHaveLength(1);
@@ -163,6 +163,27 @@ it.each(['light', 'dark'])('keeps the live App mounted while entering and leavin
     const dialog = container.querySelector('dialog')!;
     const frame = dialog.querySelector('iframe')!;
     const appWindow = frame.contentWindow;
+    const message = state.controllers[0].message;
+    await act(async () => {
+      message({ method: 'ui/notifications/initialized' });
+      message({ method: 'ui/notifications/host-context-changed', params: {
+        'cindy/host-controls': { fullscreenButton: false },
+      } });
+      message({ method: 'ui/notifications/size-changed', params: { height: 160 } });
+    });
+    expect(frame.parentElement?.style.visibility).toBe('hidden');
+    await act(async () => {
+      message({ method: 'ui/notifications/sandbox-result-delivered' });
+      message({ method: 'ui/notifications/size-changed', params: { height: 200 } });
+    });
+    expect(frame.parentElement?.style.visibility).toBe('');
+    expect(dialog.querySelector('[aria-label="mcpApps.openFullscreen"]')).toBeNull();
+    await act(async () => {
+      message({ method: 'ui/notifications/host-context-changed', params: {
+        'cindy/host-controls': { fullscreenButton: true },
+      } });
+    });
+    expect(dialog.querySelector('[aria-label="mcpApps.openFullscreen"]')).not.toBeNull();
     // JSDOM has no native modal/top-layer implementation; this suite covers
     // the retained document and controller lifecycle, not browser Tab traversal.
     const close = vi.fn(() => dialog.removeAttribute('open'));

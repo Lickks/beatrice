@@ -24,6 +24,7 @@ export interface McpAppRecord {
   serverRevision: string;
   resourceUri: string;
   connectionId?: string;
+  customMcpName?: string;
   tool: {
     name: string;
     title?: string;
@@ -95,6 +96,7 @@ export function mcpAppHistoryText(record: McpAppRecord): string {
 export interface McpAppHistory {
   title: string;
   text: string;
+  customMcpName?: string;
 }
 
 /** Display persisted records and public summaries without minting a View grant. */
@@ -103,13 +105,17 @@ export function parseMcpAppHistory(content: unknown): McpAppHistory | undefined 
   if (record) return {
     title: typeof record.tool.title === 'string' ? record.tool.title : record.tool.name,
     text: mcpAppHistoryText(record),
+    ...(typeof record.customMcpName === 'string' && record.customMcpName
+      ? { customMcpName: record.customMcpName } : {}),
   };
   if (!content || typeof content !== 'object' || Array.isArray(content)) return;
   const value = (content as { mcpAppHistory?: unknown }).mcpAppHistory;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const summary = value as Record<string, unknown>;
   if (summary.version === 1 && typeof summary.title === 'string' && typeof summary.text === 'string')
-    return { title: summary.title, text: summary.text };
+    return { title: summary.title, text: summary.text,
+      ...(typeof summary.customMcpName === 'string' && summary.customMcpName
+        ? { customMcpName: summary.customMcpName } : {}) };
 }
 
 /** Only public history may leave Main outside an authorized sandboxed View. */
@@ -123,7 +129,7 @@ export function projectMcpAppContent(content: unknown, marked = false): unknown 
   }
   // Unknown/malformed cards must not fall back to sending the private original.
   const history = parseMcpAppHistory(value);
-  return { mcpAppHistory: { version: 1, title: history?.title ?? '', text: history?.text ?? '' } };
+  return { mcpAppHistory: { version: 1, ...(history ?? { title: '', text: '' }) } };
 }
 
 /** Trusted proxy. No privileged host API; relay only the actual inner window. */
