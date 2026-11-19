@@ -1922,6 +1922,7 @@ export function SkillhubDetailView() {
               <Tip text={t('skillhub.detail.rejectedTooltip')}>
                 <button
                   type="button"
+                  aria-label={t('skillhub.detail.rejectedTooltip')}
                   className="inline-flex h-5 shrink-0 items-center text-[var(--error-fg-strong)] hover:opacity-70 transition-opacity"
                   onClick={async () => {
                     if (!entry?.name) return;

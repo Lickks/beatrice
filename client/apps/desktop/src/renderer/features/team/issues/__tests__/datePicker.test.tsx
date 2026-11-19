@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
@@ -65,6 +66,23 @@ describe('DatePicker', () => {
     expect(q('[data-date-month]')?.textContent).toContain('April');
     fireEvent.click(q('[data-date="2030-04-15"]')!);
     expect(onChange).toHaveBeenCalledWith('2030-04-15');
+  });
+
+  it('focuses the selected day, moves between months by arrow, and restores the trigger after Enter', async () => {
+    const user = userEvent.setup();
+    const onChange = open('2030-03-31');
+    const trigger = document.querySelector<HTMLButtonElement>('button')!;
+    const march = q('[data-date="2030-03-31"]');
+    expect(document.activeElement).toBe(march);
+    expect(q('[data-date-picker]')?.querySelectorAll('[data-date][tabindex="0"]')).toHaveLength(1);
+
+    await user.keyboard('{ArrowRight}');
+    expect(q('[data-date-month]')?.textContent).toContain('April');
+    expect(document.activeElement).toBe(q('[data-date="2030-04-01"]'));
+
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('2030-04-01');
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it('min / max 区间外的日子置灰，点了也不回传', () => {

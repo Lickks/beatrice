@@ -32,6 +32,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Avatar } from '@/components/avatar/Avatar';
 import { NAV_ITEM_ACTIVE_CLASS, NAV_ITEM_CLASS, NAV_ITEM_IDLE_CLASS } from '@/components/settings/SettingsSidebarNav';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 
 import { TeamApiError } from '../../api';
@@ -186,7 +187,11 @@ export function TeamSettingsNav({
       className="mt-3 flex flex-col gap-0.5 border-t border-[var(--border-default)] pt-3">
       <div className="flex items-center gap-2 px-3 pb-1 text-12 font-medium text-[var(--text-tertiary)]">
         {space && <Avatar kind="space" name={space.name} avatar={space.icon} />}
-        {space && <span className="min-w-0 truncate text-[var(--text-secondary)]">{space.name}</span>}
+        {space && (
+          <TruncatedTooltip content={space.name} side="right" focusable>
+            <span className="min-w-0 truncate text-[var(--text-secondary)]">{space.name}</span>
+          </TruncatedTooltip>
+        )}
         <span className={cn('shrink-0', space && 'ml-auto')}>{t('settings.groups.workspace')}</span>
       </div>
       {TEAM_SETTINGS_GROUPS.map((group) => (

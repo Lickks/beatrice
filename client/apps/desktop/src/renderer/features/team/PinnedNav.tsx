@@ -11,6 +11,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 
 import { SortableList } from '@/components/sidebar/SortableList';
 import { toast } from '@/lib/toast';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from './api';
@@ -152,24 +153,26 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
       }
     >
       {isIssue && <PinStatus pin={pin} />}
-      {viewActive === null ? (
-        <NavLink
-          to={teamPath(spaceId, pinPath(pin))}
-          draggable={false}
-          className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
-        >
-          {rowContent}
-        </NavLink>
-      ) : (
-        <Link
-          to={teamPath(spaceId, pinPath(pin))}
-          draggable={false}
-          aria-current={viewActive ? 'page' : undefined}
-          className={cn(NAV_ROW_CLASS, viewActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
-        >
-          {rowContent}
-        </Link>
-      )}
+      <TruncatedTooltip content={pin.title || pin.item_id} side="right">
+        {viewActive === null ? (
+          <NavLink
+            to={teamPath(spaceId, pinPath(pin))}
+            draggable={false}
+            className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
+          >
+            {rowContent}
+          </NavLink>
+        ) : (
+          <Link
+            to={teamPath(spaceId, pinPath(pin))}
+            draggable={false}
+            aria-current={viewActive ? 'page' : undefined}
+            className={cn(NAV_ROW_CLASS, viewActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
+          >
+            {rowContent}
+          </Link>
+        )}
+      </TruncatedTooltip>
       {armed && isIssue && (
         <Suspense fallback={null}>
           <PinIssueMenu issueId={pin.item_id} ctx={ctx} />

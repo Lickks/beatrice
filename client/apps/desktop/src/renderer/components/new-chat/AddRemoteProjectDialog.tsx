@@ -559,6 +559,7 @@ export function AddRemoteProjectDialog({
                           type="button"
                           onClick={handleParent}
                           disabled={busy || loadingList || parent == null}
+                          aria-label={t('newChat.addRemoteProject.parent')}
                           title={t('newChat.addRemoteProject.parent')}
                           className={cn(
                             'flex h-9 w-9 items-center justify-center rounded-lg border',

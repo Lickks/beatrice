@@ -279,6 +279,7 @@ export function UpgradeBanner({ hostId, sessionId, className, style }: UpgradeBa
           type="button"
           onClick={() => void handleDismiss()}
           className="shrink-0 text-[var(--upgrade-banner-fg)] opacity-60 hover:opacity-100 transition-opacity"
+          aria-label={t('chat.upgradeBanner.dismissTitle')}
           title={t('chat.upgradeBanner.dismissTitle')}
         >
           <X size={14} />

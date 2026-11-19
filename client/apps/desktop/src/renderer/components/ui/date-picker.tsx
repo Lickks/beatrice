@@ -5,7 +5,7 @@
  * - DateTimeField：日期 + 时分，值是 YYYY-MM-DDTHH:mm（本机时区）。
  */
 import { CalendarDays, Check, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -56,34 +56,106 @@ export function DatePicker({
   const [open, setOpen] = useState(!!defaultOpen);
   const selected = parse(value);
   const [shown, setShown] = useState(() => selected ?? new Date());
+  const [focused, setFocused] = useState(() => toDateOnly(selected ?? new Date()));
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const emptyRef = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  const restoreFocus = useRef(false);
   const year = shown.getFullYear();
   const month = shown.getMonth();
   const days = useMemo(() => monthGrid(year, month), [year, month]);
   const lang = i18n?.language;
   const title = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long' }).format(shown);
+  const dayLabel = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'full' }), [lang]);
   const weekdays = useMemo(() => {
     const fmt = new Intl.DateTimeFormat(lang, { weekday: 'short' });
     return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2023, 0, 1 + i)));
   }, [lang]);
   const today = toDateOnly(new Date());
+  const inRange = (day: string) => (!min || day >= min) && (!max || day <= max);
+  const tabDay = inRange(focused) && days.some((date) => toDateOnly(date) === focused)
+    ? focused
+    : days.filter((date) => date.getMonth() === month).map(toDateOnly).find(inRange);
+  const firstDay = tabDay ?? days.map(toDateOnly).find(inRange);
+  const focusDate = (iso: string | undefined) => {
+    const day = iso ? buttons.current.get(iso) : null;
+    (day ?? emptyRef.current)?.focus();
+  };
+  useLayoutEffect(() => {
+    if (!open || !moveFocus.current) return;
+    moveFocus.current = false;
+    focusDate(firstDay);
+  }, [open, firstDay]);
   const pick = (v: string | null) => {
+    restoreFocus.current = true;
     onChange(v);
     setOpen(false);
   };
-  const nav = (delta: number) => setShown(new Date(year, month + delta, 1));
+  const nav = (delta: number) => {
+    const next = new Date(year, month + delta, 1);
+    setShown(next);
+    setFocused(toDateOnly(next));
+  };
+  const onDayKey = (event: KeyboardEvent<HTMLButtonElement>, day: Date) => {
+    const dayOffsets: Record<string, number> = {
+      ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7,
+      Home: -day.getDay(), End: 6 - day.getDay(),
+    };
+    let next: Date;
+    if (Object.hasOwn(dayOffsets, event.key)) {
+      next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + dayOffsets[event.key]);
+    } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const shift = (event.key === 'PageUp' ? -1 : 1) * (event.shiftKey ? 12 : 1);
+      const nextMonth = day.getMonth() + shift;
+      const last = new Date(day.getFullYear(), nextMonth + 1, 0).getDate();
+      next = new Date(day.getFullYear(), nextMonth, Math.min(day.getDate(), last));
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const iso = toDateOnly(next);
+    if (!inRange(iso) || iso === focused) return;
+    moveFocus.current = true;
+    setFocused(iso);
+    if (next.getMonth() !== month || next.getFullYear() !== year) setShown(next);
+  };
   return (
     <Popover
       open={open}
       onOpenChange={(v) => {
-        if (v) setShown(selected ?? new Date());
+        if (v) {
+          const initial = selected ?? new Date();
+          const clamped = toDateOnly(initial) < (min ?? '') ? parse(min) :
+            max && toDateOnly(initial) > max ? parse(max) : initial;
+          setShown(clamped ?? initial);
+          setFocused(toDateOnly(clamped ?? initial));
+        }
         setOpen(v);
       }}
     >
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={8} className="z-[10001] w-[17rem] p-0" onClick={(e) => e.stopPropagation()} data-date-picker>
+      <PopoverTrigger asChild ref={triggerRef}>{trigger}</PopoverTrigger>
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        className="z-[10001] w-[17rem] p-0"
+        onClick={(e) => e.stopPropagation()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          focusDate(firstDay);
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!restoreFocus.current) return;
+          restoreFocus.current = false;
+          event.preventDefault();
+          triggerRef.current?.focus();
+        }}
+        data-date-picker
+      >
         <button
           type="button"
           data-date-empty
+          ref={emptyRef}
           onClick={() => pick(null)}
           className="flex w-full items-center gap-3 border-b border-[var(--border-default)] px-3 py-2 text-left text-sm hover:bg-[var(--surface-hover)]"
         >
@@ -95,7 +167,7 @@ export function DatePicker({
             <button type="button" aria-label={t('datePicker.prevMonth')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={() => nav(-1)}>
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="text-sm font-medium" data-date-month>
+            <span className="text-sm font-medium" data-date-month aria-live="polite">
               {title}
             </span>
             <button type="button" aria-label={t('datePicker.nextMonth')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={() => nav(1)}>
@@ -113,14 +185,23 @@ export function DatePicker({
             {days.map((d) => {
               const iso = toDateOnly(d);
               const isSel = iso === value?.slice(0, 10);
-              const blocked = (min !== undefined && iso < min) || (max !== undefined && iso > max);
+              const blocked = !inRange(iso);
               return (
                 <button
                   key={iso}
                   type="button"
                   data-date={iso}
+                  ref={(element) => {
+                    if (element) buttons.current.set(iso, element);
+                    else buttons.current.delete(iso);
+                  }}
+                  aria-label={dayLabel.format(d)}
+                  aria-current={iso === today ? 'date' : undefined}
                   aria-pressed={isSel}
+                  tabIndex={iso === firstDay ? 0 : -1}
                   disabled={blocked}
+                  onFocus={() => setFocused(iso)}
+                  onKeyDown={(event) => onDayKey(event, d)}
                   onClick={() => pick(iso)}
                   className={cn(
                     'h-8 rounded-md tabular-nums hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',

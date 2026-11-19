@@ -1,6 +1,6 @@
 /**
  * 右侧属性栏的「标签列 + 值列」两列行（照 Multica PropRow，和任务详情 IssueProperties 的行同一套）：
- * `PropertyGrid` 定两列，标签列按最长标签自动撑开；一栏里有好几块分区时给 `aligned`，各块标签列同宽、值上下对齐。
+ * `PropertyGrid` 定两列，标签列按内容调整宽度，上限为 8rem；一栏里有好几块分区时给 `aligned`，各块标签列同宽、值上下对齐。
  * `PropertyRow` 用 subgrid 接这两列，整行悬停高亮；`PropertyLinkRow` 的值是按钮、行尾 ›，点了去别处。
  *
  *   <PropertyGrid>
@@ -11,11 +11,12 @@ import type { ReactNode } from 'react';
 
 import { ChevronRight } from 'lucide-react';
 
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 
 export function PropertyGrid({ children, aligned, className }: { children: ReactNode; aligned?: boolean; className?: string }) {
   return (
-    <div className={cn('grid gap-x-2 gap-y-0.5 pl-2', aligned ? 'grid-cols-[5.5rem_1fr]' : 'grid-cols-[auto_1fr]', className)}>{children}</div>
+    <div className={cn('grid gap-x-2 gap-y-0.5 pl-2', aligned ? 'grid-cols-[5.5rem_minmax(0,1fr)]' : 'grid-cols-[fit-content(8rem)_minmax(0,1fr)]', className)}>{children}</div>
   );
 }
 
@@ -28,7 +29,9 @@ export function PropertyRow({ label, children, top }: { label: ReactNode; childr
         top ? 'items-start' : 'items-center',
       )}
     >
-      <span className={cn('min-w-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
+      <TruncatedTooltip content={label} focusable>
+        <span className={cn('min-w-0 truncate text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
+      </TruncatedTooltip>
       <div className="flex min-w-0 items-center text-xs [&_button]:text-xs [&_input]:text-xs">{children}</div>
     </div>
   );

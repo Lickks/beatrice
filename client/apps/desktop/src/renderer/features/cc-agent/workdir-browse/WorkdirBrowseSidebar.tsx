@@ -871,6 +871,7 @@ export function WorkdirBrowseSidebar({
             <Tip text={t('ccAgent.workdirBrowse.searchPanel.exit')}>
               <button
                 type="button"
+                aria-label={t('ccAgent.workdirBrowse.searchPanel.exit')}
                 onClick={handleToggleSearchMode}
                 className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground"
               >
@@ -882,6 +883,7 @@ export function WorkdirBrowseSidebar({
               <Tip text={t('ccAgent.workdirBrowse.searchPanel.searchFiles')}>
                 <button
                   type="button"
+                  aria-label={t('ccAgent.workdirBrowse.searchPanel.searchFiles')}
                   onClick={handleToggleSearchMode}
                   className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground"
                 >
@@ -891,6 +893,7 @@ export function WorkdirBrowseSidebar({
               <Tip text={t('ccAgent.workdirBrowse.treeAction.collapseAll')}>
                 <button
                   type="button"
+                  aria-label={t('ccAgent.workdirBrowse.treeAction.collapseAll')}
                   onClick={handleCollapseAll}
                   className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground"
                 >
@@ -907,6 +910,7 @@ export function WorkdirBrowseSidebar({
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
+                      aria-label={t('ccAgent.workdirBrowse.treeAction.upload', { defaultValue: 'Upload files or folder' })}
                       disabled={isUploading}
                       className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground disabled:cursor-not-allowed disabled:opacity-40"
                     >
@@ -955,6 +959,7 @@ export function WorkdirBrowseSidebar({
                 >
                   <button
                     type="button"
+                    aria-label={t('ccAgent.workdirBrowse.treeAction.showChangesOnly')}
                     aria-pressed={git.changesOnly}
                     onClick={handleToggleGitChangesOnly}
                     className={cn(
@@ -971,6 +976,7 @@ export function WorkdirBrowseSidebar({
               <Tip text={t('ccAgent.workdirBrowse.treeAction.refresh')}>
                 <button
                   type="button"
+                  aria-label={t('ccAgent.workdirBrowse.treeAction.refresh')}
                   onClick={handleRefresh}
                   disabled={isRefreshing}
                   aria-busy={isRefreshing}

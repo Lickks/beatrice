@@ -41,6 +41,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -942,7 +943,9 @@ export function CreateIssueDialog({
               </Suspense>
               {catalog.properties.filter((property) => !property.archived_at && Object.hasOwn(draft.properties ?? {}, property.id)).map((property) => (
                 <div key={property.id} className="flex min-h-7 items-center gap-2 text-xs">
-                  <span className="w-28 shrink-0 truncate text-[var(--text-secondary)]" title={property.name}>{property.name}</span>
+                  <TruncatedTooltip content={property.name} focusable>
+                    <span className="w-28 shrink-0 truncate text-[var(--text-secondary)]">{property.name}</span>
+                  </TruncatedTooltip>
                   <div className="min-w-0 flex-1">
                     <PropertyEditor property={property} value={draft.properties?.[property.id]} onChange={(value) =>
                       updateDraft((current) => ({ ...current, properties: { ...current.properties, [property.id]: value } }))} />

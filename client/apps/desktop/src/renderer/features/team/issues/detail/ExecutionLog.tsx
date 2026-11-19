@@ -38,6 +38,7 @@ import type { ChatMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
 
@@ -271,20 +272,23 @@ function RunRow({
         </span>
       </div>
       {run.source_issue && (
-        <Link
-          to={teamPath(run.space_id, `issues/${encodeURIComponent(run.source_issue.id)}`)}
-          className="ml-6 block truncate text-[10px] text-[var(--text-secondary)] hover:underline"
-          title={run.source_issue.title}
-        >
-          {run.source_issue.identifier} {run.source_issue.title}
-        </Link>
+        <TruncatedTooltip content={`${run.source_issue.identifier} ${run.source_issue.title}`}>
+          <Link
+            to={teamPath(run.space_id, `issues/${encodeURIComponent(run.source_issue.id)}`)}
+            className="ml-6 block truncate text-[10px] text-[var(--text-secondary)] hover:underline"
+          >
+            {run.source_issue.identifier} {run.source_issue.title}
+          </Link>
+        </TruncatedTooltip>
       )}
       {/* 第二行微字，一行放不下就截断，不在词中间折行 */}
       {!compact && (
-        <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]" title={detail.join(' · ')}>
-          {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
-          {detail.join(' · ')}
-        </div>
+        <TruncatedTooltip content={[failed?.label, ...detail].filter(Boolean).join(' · ')} focusable>
+          <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]">
+            {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
+            {detail.join(' · ')}
+          </div>
+        </TruncatedTooltip>
       )}
     </div>
   );

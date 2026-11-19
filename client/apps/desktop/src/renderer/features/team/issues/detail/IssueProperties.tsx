@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
+import { PropertyGrid, PropertyRow as Row } from '../../components/PropertyRow';
 import { TeamTip } from '../../components/TeamTip';
 import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
@@ -65,25 +66,6 @@ function isSet(issue: TeamIssue, key: string): boolean {
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
-
-/**
- * 属性一行（照 Multica PropRow）：用 subgrid 接父级 `grid-cols-[auto_1fr]` 的两列，标签列按最长标签撑开；整行悬停高亮。
- * 值区里的按钮 / 输入统一 text-xs（选择器各自带 text-sm，这里压一档）。
- */
-function Row({ label, children, top }: { label: string; children: ReactNode; top?: boolean }) {
-  return (
-    // 值会换成多行时（标签）字段名和第一行对齐，不悬在中间
-    <div
-      className={cn(
-        '-mx-2 col-span-2 grid min-h-8 grid-cols-subgrid rounded-md px-2 transition-colors hover:bg-[var(--surface-hover)]',
-        top ? 'items-start' : 'items-center',
-      )}
-    >
-      <span className={cn('min-w-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
-      <div className="flex min-w-0 items-center text-xs [&_button]:text-xs [&_input]:text-xs">{children}</div>
-    </div>
-  );
-}
 
 /** 负责人：头像 + 名字 */
 function AssigneeField({
@@ -327,7 +309,7 @@ export function IssueProperties({
     <section aria-label={t('detail.properties')}>
       <SidebarSectionHeader title={t('detail.properties')} open={!folded} onToggle={() => setFolded((v) => !v)} />
       {!folded && (
-        <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
+        <PropertyGrid>
           <Row label={t('field.status')}>
             <StatusPicker
               value={issue.status}
@@ -465,7 +447,7 @@ export function IssueProperties({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
+        </PropertyGrid>
       )}
     </section>
   );

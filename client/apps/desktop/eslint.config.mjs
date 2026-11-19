@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import prettierConfig from 'eslint-config-prettier';
+import accessibility from './eslint-rules/icon-button-name.mjs';
 
 export default tseslint.config(
   js.configs.recommended,
@@ -8,6 +9,11 @@ export default tseslint.config(
   prettierConfig,
   {
     ignores: ['out/', '.vite/', 'dist/', 'src/main/third_party/', 'src/renderer/vendor/'],
+  },
+  {
+    files: ['src/renderer/**/*.{jsx,tsx}'],
+    plugins: { accessibility },
+    rules: { 'accessibility/icon-button-name': 'error' },
   },
   {
     files: ['src/main/**/*.{ts,tsx}'],

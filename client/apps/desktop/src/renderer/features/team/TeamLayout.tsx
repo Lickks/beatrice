@@ -50,6 +50,7 @@ import { useAppShortcut, useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
@@ -123,15 +124,17 @@ const SETTINGS_PAGE: NavItem = { page: 'settings', label: 'settings', icon: Sett
 
 function NavRow({ to, icon: Icon, label, count = 0, draggable, onContextMenu }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean; onContextMenu?: MouseEventHandler<HTMLAnchorElement> }) {
   return (
-    <NavLink to={to} draggable={draggable} onContextMenu={onContextMenu} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
-      {({ isActive }) => (
-        <>
-          <Icon size={15} strokeWidth={1.8} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          <UnreadBadge count={count} inverted={isActive} />
-        </>
-      )}
-    </NavLink>
+    <TruncatedTooltip content={label} side="right">
+      <NavLink to={to} draggable={draggable} onContextMenu={onContextMenu} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+        {({ isActive }) => (
+          <>
+            <Icon size={15} strokeWidth={1.8} className="shrink-0" />
+            <span data-truncated-text className="min-w-0 flex-1 truncate">{label}</span>
+            <UnreadBadge count={count} inverted={isActive} />
+          </>
+        )}
+      </NavLink>
+    </TruncatedTooltip>
   );
 }
 
