@@ -4379,7 +4379,9 @@ interface ElectronAPI {
       ) => () => void;
     };
     sessions: {
-      archiveIdleSolo: (days: number, protectedIds: string[]) => Promise<number>;
+      archiveIdleSolo: (owner: import('../shared/dataOwnerPush').DataOwnerPushStamp, days: number, protectedIds: string[]) => Promise<number>;
+      reportSoloArchiveProtection: (owner: import('../shared/dataOwnerPush').DataOwnerPushStamp,
+        reason: 'draft' | 'viewed', ids: string[]) => void;
       list: (
         limit?: number,
         status?: 'active' | 'archived' | 'all',

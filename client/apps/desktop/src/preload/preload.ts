@@ -5113,8 +5113,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         }),
     },
     sessions: {
-      archiveIdleSolo: (days: number, protectedIds: string[]): Promise<number> =>
-        ipcRenderer.invoke('local-db:sessions:archive-idle-solo', days, protectedIds),
+      archiveIdleSolo: (owner: import('../shared/dataOwnerPush').DataOwnerPushStamp, days: number, protectedIds: string[]): Promise<number> =>
+        ipcRenderer.invoke('local-db:sessions:archive-idle-solo', owner, days, protectedIds),
+      reportSoloArchiveProtection: (owner: import('../shared/dataOwnerPush').DataOwnerPushStamp,
+        reason: 'draft' | 'viewed', ids: string[]): void =>
+        ipcRenderer.send('local-db:sessions:report-solo-archive-protection', owner, reason, ids),
       list: (
         limit?: number,
         status?: string,

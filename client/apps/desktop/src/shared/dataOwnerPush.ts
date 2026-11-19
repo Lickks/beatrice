@@ -11,6 +11,10 @@ export interface DataOwnerPushStamp {
   readonly ownerGeneration: number;
 }
 
+export function sameDataOwnerPushStamp(a: DataOwnerPushStamp, b: DataOwnerPushStamp): boolean {
+  return a.dataOwnerId === b.dataOwnerId && a.ownerGeneration === b.ownerGeneration;
+}
+
 export function isDataOwnerPushStamp(value: unknown): value is DataOwnerPushStamp {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const candidate = value as { dataOwnerId?: unknown; ownerGeneration?: unknown };

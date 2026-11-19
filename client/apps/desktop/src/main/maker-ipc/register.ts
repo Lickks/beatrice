@@ -1000,7 +1000,9 @@ import {
 } from './interruptedTurnAutoResume.js';
 import { readInterruptedTurnAutoResumeSettings } from '../maker-host/interrupted-turn-auto-resume-store.js';
 import { archiveIdleSoloTasks } from '../localDb/soloIdleArchive.js';
+import { reportSoloArchiveProtection } from '../localDb/soloArchiveProtection.js';
 import { IDLE_ARCHIVE_DAYS } from '../../shared/soloTaskPreferences.js';
+import { isDataOwnerPushStamp, sameDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import {
   broadcastGhostMessageBlocked,
   broadcastGhostMessageRewritten,
@@ -11442,12 +11444,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     );
   };
 
-  ipcMain.handle('local-db:sessions:archive-idle-solo', async (event, days: unknown, protectedIds: unknown) => {
+  const validProtectionIds = (ids: unknown): ids is string[] =>
+    Array.isArray(ids) && ids.length <= 10_000 &&
+    ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128);
+  const isCurrentSoloArchiveOwner = (stamp: unknown) =>
+    isDataOwnerPushStamp(stamp) && stamp.dataOwnerId !== null && !isAppSessionBoundaryPending() &&
+    sameDataOwnerPushStamp(stamp, getActiveDataOwnerPushStamp());
+  ipcMain.on('local-db:sessions:report-solo-archive-protection', (event, stamp: unknown, reason: unknown, ids: unknown) => {
+    try {
+      assertTrustedAppRendererEvent(event);
+      if (isDeviceLinkInvoke() || !isCurrentSoloArchiveOwner(stamp) ||
+        (reason !== 'draft' && reason !== 'viewed') || !validProtectionIds(ids)) return;
+      reportSoloArchiveProtection(event.sender, getActiveDataOwnerPushStamp(), reason, ids);
+    } catch (error) {
+      log.warn('ignored Solo archive protection from an invalid renderer', error);
+    }
+  });
+  ipcMain.handle('local-db:sessions:archive-idle-solo', async (event, stamp: unknown, days: unknown, protectedIds: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (isDeviceLinkInvoke()) throwIpcError('INVALID_PARAMS', 'Solo maintenance is local to the account');
+    if (!isCurrentSoloArchiveOwner(stamp)) return 0;
     const preference = IDLE_ARCHIVE_DAYS.find((allowed) => allowed === days);
-    if (!preference || !Array.isArray(protectedIds) || protectedIds.length > 10_000 ||
-      !protectedIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) {
+    if (!preference || !validProtectionIds(protectedIds)) {
       throwIpcError('INVALID_PARAMS', 'Invalid Solo archive preference or protected sessions');
     }
     return archiveIdleSoloTasks(preference, new Set<string>(protectedIds), (id) =>

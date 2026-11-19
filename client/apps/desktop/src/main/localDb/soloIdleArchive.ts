@@ -1,7 +1,7 @@
 import { and, eq, exists, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { BrowserWindow } from 'electron';
 import { hasSessionAttention } from '../appBadgeService';
-import { isAppSessionBoundaryPending } from '../appSessionState';
+import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState';
 import { getCurrentDbClientSnapshot } from './client/current';
 import type { DbClient } from './client/DbClient';
 import {
@@ -10,6 +10,8 @@ import {
 import { broadcastSessionPatched } from './ipc/sessions';
 import { withSessionRouteLock } from './sessionRouteLock';
 import type { IdleArchiveDays } from '../../shared/soloTaskPreferences';
+import { hasSoloArchiveProtection, isSoloArchiveProtectionReady } from './soloArchiveProtection';
+import { sameDataOwnerPushStamp } from '../../shared/dataOwnerPush';
 
 /** Keep the predicate identical when selecting candidates and writing status. */
 export function soloIdleArchiveCondition(db: DbClient['drizzle'], cutoff: number) {
@@ -49,7 +51,8 @@ function isOpenInWindow(sessionId: string): boolean {
     try {
       const url = new URL(window.webContents.getURL());
       const path = url.hash.slice(1).split('?')[0];
-      return path === `/cc-agent/${sessionId}` || path.startsWith(`/cc-agent/${sessionId}/`);
+      return path === `/cc-agent/${sessionId}` || path === `/cc-agent/files/${sessionId}` ||
+        path === `/cc-agent/orca/${sessionId}`;
     } catch {
       return false;
     }
@@ -62,18 +65,24 @@ export async function archiveIdleSoloTasks(
   isBusy: (sessionId: string) => boolean,
 ): Promise<number> {
   const owner = getCurrentDbClientSnapshot();
-  if (!owner || isAppSessionBoundaryPending()) return 0;
+  const stamp = getActiveDataOwnerPushStamp();
+  if (!owner || !stamp.dataOwnerId || isAppSessionBoundaryPending()) return 0;
+  const protectionReady = () => BrowserWindow.getAllWindows().every((window) =>
+    window.isDestroyed() || isSoloArchiveProtectionReady(window.webContents, stamp));
+  if (!protectionReady()) return 0;
   const db = owner.client.drizzle;
   const cutoff = Date.now() - days * 86_400_000;
   const eligibility = soloIdleArchiveCondition(db, cutoff);
   const candidates = await db.select({ id: sessions.id }).from(sessions).where(eligibility);
-  const ownerIsCurrent = () => getCurrentDbClientSnapshot() === owner && !isAppSessionBoundaryPending();
+  const ownerIsCurrent = () => getCurrentDbClientSnapshot() === owner && !isAppSessionBoundaryPending() &&
+    sameDataOwnerPushStamp(getActiveDataOwnerPushStamp(), stamp);
   let archived = 0;
   for (const { id } of candidates) {
     if (!ownerIsCurrent()) break;
     if (protectedIds.has(id)) continue;
     const changed = await withSessionRouteLock(id, async () => {
-      if (!ownerIsCurrent() || isBusy(id) || isOpenInWindow(id) || hasSessionAttention(id)) return false;
+      if (!ownerIsCurrent() || !protectionReady() || isBusy(id) || isOpenInWindow(id) ||
+        hasSoloArchiveProtection(id, stamp) || hasSessionAttention(id)) return false;
       const result = await db.update(sessions).set({ status: 'archived' })
         .where(and(eq(sessions.id, id), eligibility)).run();
       return result.changes > 0;

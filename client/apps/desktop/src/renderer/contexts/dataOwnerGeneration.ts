@@ -30,6 +30,10 @@ export function getDataOwnerGeneration(): DataOwnerGeneration {
   return current;
 }
 
+export function rendererDataOwnerStamp(owner: DataOwnerGeneration = current): DataOwnerPushStamp {
+  return { dataOwnerId: owner.dataOwnerId, ownerGeneration: owner.generation };
+}
+
 export function isDataOwnerGenerationCurrent(
   owner: DataOwnerGeneration,
 ): boolean {

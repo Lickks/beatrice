@@ -1,14 +1,25 @@
 import Database from 'better-sqlite3';
+import { EventEmitter } from 'node:events';
+import type { WebContents } from 'electron';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DbClient } from '../client/DbClient';
 import { clearCurrentDbClient, setCurrentDbClient } from '../client/current';
 import { archiveIdleSoloTasks } from '../soloIdleArchive';
+import { reportSoloArchiveProtection } from '../soloArchiveProtection';
 
-vi.mock('electron', () => ({
-  BrowserWindow: { getAllWindows: () => [] },
+const { windows, owner } = vi.hoisted(() => ({
+  windows: vi.fn(),
+  owner: { dataOwnerId: 'solo-test', ownerGeneration: 2 },
 }));
-vi.mock('../../appSessionState', () => ({ isAppSessionBoundaryPending: () => false }));
+windows.mockReturnValue([]);
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: windows },
+}));
+vi.mock('../../appSessionState', () => ({
+  getActiveDataOwnerPushStamp: () => owner,
+  isAppSessionBoundaryPending: () => false,
+}));
 vi.mock('../../appBadgeService', () => ({ hasSessionAttention: (id: string) => id === 'unread' }));
 vi.mock('../ipc/sessions', () => ({ broadcastSessionPatched: vi.fn() }));
 
@@ -18,6 +29,7 @@ let client: DbClient | undefined;
 afterEach(() => {
   if (client) clearCurrentDbClient(client);
   raw?.close();
+  windows.mockReturnValue([]);
 });
 
 it('archives eligible AWB and SSH tasks without touching activity, queue, or protected tasks', async () => {
@@ -43,6 +55,7 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
   const cases = [
     'awb', 'ssh', 'draft', 'viewed', 'unread', 'queued', 'automation', 'goal', 'pinned',
     'worktree', 'attached', 'running', 'fresh', 'race', 'orca', 'hidden', 'auto', 'new-empty',
+    'other-window-draft', 'other-window-split',
   ];
   for (const id of cases) insert.run(id, id === 'ssh' ? 'ssh://host/repo' : 'awb://test', old, old);
   raw.exec(`
@@ -59,14 +72,27 @@ it('archives eligible AWB and SSH tasks without touching activity, queue, or pro
     UPDATE sessions SET user_send_at = NULL WHERE id = 'new-empty';
   `);
   raw.prepare('UPDATE sessions SET user_send_at = ? WHERE id = ?').run(now, 'fresh');
-  const count = await archiveIdleSoloTasks(7, new Set(['draft', 'viewed']), (id) => {
-    if (id === 'race') raw!.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, id);
-    return false;
+  const secondary = Object.assign(new EventEmitter(), {
+    id: 10, getURL: () => 'http://localhost:5173/#/cc-agent/new',
   });
-  expect(count).toBe(2);
-  expect(raw.prepare("SELECT id, updated_at, user_send_at FROM sessions WHERE status='archived' ORDER BY id").all())
-    .toEqual([
-      { id: 'awb', updated_at: old, user_send_at: old },
-      { id: 'ssh', updated_at: old, user_send_at: old },
-    ]);
+  const contents = secondary as unknown as WebContents;
+  windows.mockReturnValue([{ isDestroyed: () => false, webContents: contents }]);
+  try {
+    reportSoloArchiveProtection(contents, { ...owner, ownerGeneration: 1 }, 'draft', ['other-window-draft']);
+    expect(await archiveIdleSoloTasks(7, new Set(), () => false)).toBe(0);
+    reportSoloArchiveProtection(contents, owner, 'draft', ['other-window-draft']);
+    reportSoloArchiveProtection(contents, owner, 'viewed', ['other-window-split']);
+    const count = await archiveIdleSoloTasks(7, new Set(['draft', 'viewed']), (id) => {
+      if (id === 'race') raw!.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, id);
+      return false;
+    });
+    expect(count).toBe(2);
+    expect(raw.prepare("SELECT id, updated_at, user_send_at FROM sessions WHERE status='archived' ORDER BY id").all())
+      .toEqual([
+        { id: 'awb', updated_at: old, user_send_at: old },
+        { id: 'ssh', updated_at: old, user_send_at: old },
+      ]);
+  } finally {
+    secondary.emit('destroyed');
+  }
 });

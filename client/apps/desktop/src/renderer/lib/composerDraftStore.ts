@@ -31,6 +31,7 @@
  */
 
 import type { AttachedFile } from '@/lib/fileTypes';
+import { rendererDataOwnerStamp } from '@/contexts/dataOwnerGeneration';
 import type { BrowserCommentDraftItem } from '@/lib/browserComments';
 import type { ChatQuote } from '@/lib/chatQuotes';
 import {
@@ -232,6 +233,7 @@ function draftKey(sessionId: string): string {
 
 export function setComposerDraftOwner(ownerId: string | null): void {
   activeDataOwnerId = ownerId;
+  reportDraftSessionProtection();
 }
 
 /**
@@ -319,6 +321,7 @@ function recomputeDraftPresence(sessionId: string): void {
   if (next === prev) return;
   if (next) presenceCache.set(key, true);
   else presenceCache.delete(key);
+  reportDraftSessionProtection();
   const set = presenceListeners.get(key);
   if (set)
     for (const fn of set) {
@@ -368,6 +371,13 @@ export function getDraftSessionIds(): string[] {
   const prefix = ownerPrefix();
   return [...drafts].flatMap(([key, draft]) =>
     key.startsWith(prefix) && draftHasContent(draft) ? [key.slice(prefix.length)] : []);
+}
+
+function reportDraftSessionProtection(): void {
+  if (typeof window === 'undefined') return;
+  window.electronAPI?.localDb?.sessions?.reportSoloArchiveProtection?.(
+    rendererDataOwnerStamp(), 'draft', getDraftSessionIds(),
+  );
 }
 
 /**
