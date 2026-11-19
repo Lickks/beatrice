@@ -471,10 +471,13 @@ test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+En
   const changedMode = previousMode !== '等本轮结束';
   try {
     if (changedMode) await setMode('等本轮结束');
-    const steer = accName('steer');
-    const id = await startSession('Claude', fake({ text: steer, sleep: 32 }));
+    const queued = accName('steer-input');
+    const steer = accName('steer-reply');
+    const id = await startSession('Claude', fake(
+      { when: queued, text: steer },
+      { text: steer, sleep: 32 },
+    ));
     await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
-    const queued = `补充：sleep 结束后只回复 ${steer}`;
     const composer = page.locator('[data-chat-input-root]').first();
     const editor = composer.locator('[contenteditable="true"]').first();
     await editor.click();
@@ -486,8 +489,7 @@ test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+En
     await queue.getByText(queued).first().waitFor({ timeout: 5_000 });
 
     await editor.click();
-    await page.keyboard.press('Control+A');
-    await page.keyboard.press('Delete');
+    assert.equal((await editor.innerText()).trim(), '', '已排队的消息应清空输入框');
     await page.keyboard.press('Control+Enter');
     await queue.getByText(queued).first().waitFor({ state: 'detached', timeout: 5_000 });
     await stream().getByText(queued).first().waitFor({ timeout: 10_000 });
