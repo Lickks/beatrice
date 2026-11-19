@@ -882,23 +882,35 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
 
 
 def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str, *,
-                                linked_number: bool = False) -> tm.TeamPullRequest:
+                                linked_only: bool = False) -> tm.TeamPullRequest:
     ref = ref.strip()
-    if linked_number and re.fullmatch(r"[!#]?[0-9]{1,10}", ref):
+    if not ref:
+        raise TeamError("merge request is required", "team_vcs_url_required")
+    url = normalize_pr_url(ref)
+    if not linked_only:
+        return find_pull_request(session, issue.space_id, {"url": ref} if url else {"pull_request_id": ref})
+
+    links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
+    query = select(pr).join(links, links.pull_request_id == pr.id).where(
+        links.issue_id == issue.id, links.excluded.is_(False), pr.space_id == issue.space_id)
+    if re.fullmatch(r"[!#]?[0-9]{1,10}", ref):
         number = int(ref.lstrip("!#"))
-        links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
-        rows = list(session.scalars(select(pr).join(links, links.pull_request_id == pr.id).where(
-            links.issue_id == issue.id, links.excluded.is_(False), pr.space_id == issue.space_id,
-            pr.number == number,
-        ).limit(2)))
-        if len(rows) == 1:
-            return rows[0]
-        if rows:
-            raise TeamError("several linked merge requests have this number; use the full URL or ID",
-                            "team_vcs_pr_ambiguous")
+        matches = list(session.scalars(query.where(pr.number == number).order_by(pr.repo, pr.id).limit(5)))
+        if len(matches) > 1:
+            raise TeamError(f"number {number} matches several linked merge requests; use the full URL or ID",
+                            "team_vcs_pr_ambiguous", data={"candidates": [
+                                {"id": match.id, "url": match.html_url} for match in matches
+                            ]})
+        match = matches[0] if matches else None
+    elif url:
+        wanted = url[0].split("://", 1)[-1]
+        match = next((row for row in session.scalars(query.where(pr.number == url[1]))
+                      if (stored := normalize_pr_url(row.html_url)) and stored[0].split("://", 1)[-1] == wanted), None)
+    else:
+        match = session.scalar(query.where(pr.id == ref))
+    if match is None:
         raise TeamNotFound("merge request not linked to this issue", "team_vcs_pr_not_found")
-    lookup = {"url": ref} if normalize_pr_url(ref) is not None else {"pull_request_id": ref}
-    return find_pull_request(session, issue.space_id, lookup)
+    return match
 
 
 def link_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, pr: tm.TeamPullRequest,
@@ -1179,10 +1191,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def tool_unlink(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        pr = resolve_synced_pull_request(session, issue, args["pull_request"], linked_number=True)
-        link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
-        if link is None or link.excluded:
-            raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        pr = resolve_synced_pull_request(session, issue, args["pull_request"], linked_only=True)
         unlink_pull_request(session, tctx, issue, pr, ident.actor_type, ident.employee_id)
         return issue_pull_requests(session, issue)
 

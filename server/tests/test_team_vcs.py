@@ -280,6 +280,27 @@ def test_excluded_pr_is_not_relinked_and_manual_link_restores(env: Env) -> None:
     assert missing.status_code == 404
 
 
+def test_unlink_reference_uses_only_linked_requests_and_lists_ambiguous_urls(env: Env) -> None:
+    issue = env.issue()
+    for repo in ("group/alpha", "group/beta"):
+        env.mr(iid=42, title=f"{issue['identifier']} acc-change", project=repo)
+    env.mr(iid=42, title="another change", project="group/unrelated")
+    with env.h.ctx.session() as session:
+        row = session.get(tm.TeamIssue, issue["id"])
+        with pytest.raises(vcs.TeamError) as error:
+            vcs.resolve_synced_pull_request(session, row, "!42", linked_only=True)
+        assert error.value.code == "team_vcs_pr_ambiguous"
+        assert [candidate["url"] for candidate in error.value.data["candidates"]] == [
+            "http://example.com/group/alpha/-/merge_requests/42",
+            "http://example.com/group/beta/-/merge_requests/42",
+        ]
+        selected = vcs.resolve_synced_pull_request(session, row,
+            "https://example.com/group/beta/-/merge_requests/42/diffs#changes", linked_only=True)
+        assert selected.repo == "group/beta"
+        with pytest.raises(vcs.TeamNotFound):
+            vcs.resolve_synced_pull_request(session, row, "example.com/group/unrelated/-/merge_requests/42", linked_only=True)
+
+
 def test_all_prs_must_merge_and_settings(env: Env) -> None:
     issue = env.issue(status="in_progress")
     env.mr(iid=1, title=f"ACM-{issue['number']} part 1")
