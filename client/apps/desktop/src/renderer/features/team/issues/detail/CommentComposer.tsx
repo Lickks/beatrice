@@ -33,6 +33,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { refreshCreatedIssue } from '../../query/issueUpdaters';
 import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
@@ -118,6 +119,7 @@ export async function resolveIssueRef(spaceId: string, ref: string): Promise<{ i
 export async function createSubIssue(spaceId: string, parentId: string, title: string): Promise<{ id: string; identifier: string }> {
   try {
     const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, { title, parent_id: parentId });
+    refreshCreatedIssue(spaceId, issue);
     return { id: issue.id, identifier: issue.identifier };
   } catch (e) {
     throw new Error(decodeTeamError(e).message);

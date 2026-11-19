@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { inboxKeys, issueListKeys } from '../query/queries';
+import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
 import { TeamQueryProvider, TeamRealtimeSync } from '../query/TeamQueryProvider';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 type TeamEvent = { type: string; space_id?: string; payload?: unknown };
@@ -250,6 +252,25 @@ describe('InboxPage', () => {
         </MemoryRouter>
       </TeamQueryProvider>,
     );
+
+  it('延后通知后无需实时事件即可刷新列表和侧栏未读数', async () => {
+    const unread = inboxKeys.unreadSummary();
+    teamQueryClient.setQueryData(unread, { total: 1 });
+    api.get.mockResolvedValue([item({ read: true })]);
+    api.put.mockImplementation(async () => {
+      api.get.mockResolvedValue([]);
+      return { previous_until: null };
+    });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('inbox-row'));
+    await screen.findByTestId('issue-detail');
+    const snoozeButtons = screen.getAllByRole('button', { name: 'snooze.action' });
+    openMenu(snoozeButtons.at(-1)!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'snooze.one_hour' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/inbox/snooze', { until: expect.any(String) }));
+    await screen.findByText('list.empty');
+    expect(teamQueryClient.getQueryState(unread)?.isInvalidated).toBe(true);
+  });
 
   it('opens the snoozed view directly without needing an issue in the URL', async () => {
     api.get.mockImplementation(async (path: string) => path.endsWith('/inbox/snoozed')
@@ -883,5 +904,23 @@ describe('SubscribeButton', () => {
     openMenu(trigger);
     fireEvent.click(await screen.findByText('subscribe.unsubscribe_subtree'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/unsubscribe/subtree', {}));
+  });
+});
+
+describe('SubscribeProjectButton', () => {
+  it.each([false, true])('更新项目订阅后刷新订阅任务筛选（原状态 %s）', async (subscribed) => {
+    const filtered = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?subscribed=true&group_by=status');
+    const unfiltered = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?group_by=status');
+    teamQueryClient.setQueryData(filtered, []);
+    teamQueryClient.setQueryData(unfiltered, []);
+    api.get.mockResolvedValue({ subscribed });
+    api.put.mockResolvedValue({ subscribed: !subscribed });
+    render(<SubscribeProjectButton projectId="p1" spaceId="s1" />);
+    const label = subscribed ? 'project_subscription.unsubscribe' : 'project_subscription.subscribe';
+    const button = await screen.findByRole('button', { name: label });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(teamQueryClient.getQueryState(filtered)?.isInvalidated).toBe(true));
+    expect(teamQueryClient.getQueryState(unfiltered)?.isInvalidated).toBe(false);
   });
 });

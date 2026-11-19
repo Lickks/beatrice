@@ -15,7 +15,16 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type { TeamEvent } from '../events';
 import type { IssueFilters, MyIssuesScope } from '../issues/useIssues';
 import type { TeamIssue } from '../issues/types';
-import { issueListKeys } from './queries';
+import { refreshTeamQueries } from './client';
+import { issueDetailKeys } from './issueDetail';
+import { issueKeys, issueListKeys, projectKeys } from './queries';
+
+/** 本机手动建任务，从服务端回包取实际项目和父任务（可能继承了预填以外的值）。 */
+export function refreshCreatedIssue(spaceId: string, issue: Pick<TeamIssue, 'project_id' | 'parent_id'>): void {
+  void refreshTeamQueries({ queryKey: issueKeys.all(spaceId) });
+  if (issue.project_id) void refreshTeamQueries({ queryKey: projectKeys.all(spaceId) });
+  if (issue.parent_id) void refreshTeamQueries({ queryKey: issueDetailKeys.children(issue.parent_id) });
+}
 
 /** 一份列表缓存的内容（含按组分页的状态和「哪些字段变了要重取」的判据） */
 export interface IssueListData {

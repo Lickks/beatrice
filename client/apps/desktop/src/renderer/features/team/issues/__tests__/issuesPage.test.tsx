@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { issueDetailKeys } from '../../query/issueDetail';
+import { issueListKeys } from '../../query/queries';
 const { post, get, patchIssue, confirmThree, toastSuccess, toastWarning } = vi.hoisted(() => ({
   post: vi.fn(), get: vi.fn(), patchIssue: vi.fn(), confirmThree: vi.fn(), toastSuccess: vi.fn(), toastWarning: vi.fn(),
 }));
@@ -295,13 +297,21 @@ describe('CreateIssueDialog drafts', () => {
 
   it('continue-create keeps project, status and parent for the next issue, and clears title, priority and dates (Multica #8783)', async () => {
     post.mockReset();
-    post.mockResolvedValue(issue('n', 'in_progress', 0));
+    post.mockResolvedValue({ ...issue('n', 'in_progress', 0), space_id: 's-batch', project_id: 'p-keep', parent_id: 'par-keep' });
+    const listKey = issueListKeys.list('s-batch', '/issues?project=p-keep');
+    const childrenKey = issueDetailKeys.children('par-keep');
+    teamQueryClient.setQueryData(listKey, []);
+    teamQueryClient.setQueryData(childrenKey, { issues: [], groups: [] });
     const { rerender } = renderIssueDialog(<CreateIssueDialog spaceId="s-batch" open onOpenChange={() => {}} defaults={{ status: 'in_progress', project_id: 'p-keep', parent_id: 'par-keep' }} />);
     fireEvent.click(screen.getByRole('switch', { name: 'create.another' }));
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'First' } });
     fireEvent.click(screen.getByText('create.submit'));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe(''));
+    await waitFor(() => {
+      expect(teamQueryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+      expect(teamQueryClient.getQueryState(childrenKey)?.isInvalidated).toBe(true);
+      expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
+    });
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Second' } });
     fireEvent.click(screen.getByText('create.submit'));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));

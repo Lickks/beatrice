@@ -28,8 +28,16 @@ export const recentIssues = (spaceId: string): RecentIssue[] =>
 
 export function rememberRecent(spaceId: string, item: RecentItem): void {
   const next = [item, ...recentItems(spaceId).filter((i) => !(i.type === item.type && i.id === item.id))];
+  writeRecent(spaceId, next.slice(0, MAX));
+}
+
+export function forgetRecent(spaceId: string, type: RecentItem['type'], ids: ReadonlySet<string>): void {
+  writeRecent(spaceId, recentItems(spaceId).filter((item) => !(item.type === type && ids.has(item.id))));
+}
+
+function writeRecent(spaceId: string, items: RecentItem[]): void {
   try {
-    localStorage.setItem(key(spaceId), JSON.stringify(next.slice(0, MAX)));
+    localStorage.setItem(key(spaceId), JSON.stringify(items));
   } catch {
     // 存不下就不记
   }

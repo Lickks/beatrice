@@ -35,7 +35,7 @@ import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
 import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { teamQueryClient } from '../query/client';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
 import { issueListKeys } from '../query/queries';
 import { projectDetailKeys, projectDetailOptions, projectIssuesOptions, projectResourcesOptions, type ProjectIssue } from '../query/pageQueries';
 import { ProgressBar, PropRow } from '../projects/controls';
@@ -260,10 +260,7 @@ export function ProjectDetailPage() {
       await teamApi.patch(`/team/v1/issues/${encodeURIComponent(issue.id)}`, { project_id: projectId });
       toast.success(t('detail.issueAdded'));
       setCreated(issue.id);
-      // 作废保存前发出的请求，避免看板首次取数还在路上时复用旧结果。
-      const queryKey = issueListKeys.all(spaceId);
-      await teamQueryClient.cancelQueries({ queryKey });
-      void teamQueryClient.invalidateQueries({ queryKey });
+      void refreshTeamQueries({ queryKey: issueListKeys.all(spaceId) });
       reload();
     } catch (e) {
       toast.error(decodeTeamError(e).message);

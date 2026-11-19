@@ -48,6 +48,7 @@ import { propertyText } from '../issue-views/display';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
+import { refreshCreatedIssue } from '../query/issueUpdaters';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, useTrayUploads, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
@@ -684,6 +685,7 @@ export function CreateIssueDialog({
         : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
       if (!saved) return;
       const issue = showDispatchNotice(saved);
+      refreshCreatedIssue(spaceId, issue);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useIssues, type IssueFilters } from '../issues/useIssues';
 import { teamQueryClient } from '../query/client';
 import { projectKeys } from '../query/queries';
+import { projectDetailKeys } from '../query/pageQueries';
+import { recentItems, rememberRecent } from '../search/recent';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -326,6 +328,10 @@ describe('ProjectsPage', () => {
   it('batch: pin the unpinned, then keep unconfirmed project deletions available to retry', async () => {
     respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
     api.del.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
+    for (const project of [PROJECT, SECOND]) {
+      teamQueryClient.setQueryData(projectDetailKeys.detail('s1', project.id), project);
+      rememberRecent('s1', { type: 'project', id: project.id, title: project.title, icon: project.icon });
+    }
     renderAt('/team/s1/projects');
     await screen.findByText('Alpha');
     fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
@@ -347,6 +353,11 @@ describe('ProjectsPage', () => {
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1');
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p2');
     const last = api.del.mock.lastCall;
+    const failedId = String(last?.[0]).split('/').at(-1)!;
+    const deletedId = [PROJECT.id, SECOND.id].find((id) => id !== failedId)!;
+    expect(teamQueryClient.getQueryData(projectDetailKeys.detail('s1', deletedId))).toBeUndefined();
+    expect(teamQueryClient.getQueryData(projectDetailKeys.detail('s1', failedId))).toBeDefined();
+    expect(recentItems('s1').map(({ id }) => id)).toEqual([failedId]);
     fireEvent.click(remove);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(api.del).toHaveBeenCalledTimes(3);

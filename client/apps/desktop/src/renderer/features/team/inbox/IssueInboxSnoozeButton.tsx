@@ -9,7 +9,8 @@ import { teamApi } from '../api';
 import { TOAST_ACTION_MS } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { teamQueryClient } from '../query/client';
-import { inboxKeys, inboxListKeys } from '../query/queries';
+import { inboxListKeys } from '../query/queries';
+import { refreshSnoozedInbox } from './useInboxList';
 import { useTeamShortcut } from '../useTeamShortcut';
 import { InboxSnoozeDialog, InboxSnoozeMenu } from './InboxSnooze';
 
@@ -38,8 +39,7 @@ export function IssueInboxSnoozeButton({ issueId, spaceId }: { issueId: string; 
     } catch {
       toast.error(t('snooze.failed'));
     } finally {
-      void teamQueryClient.invalidateQueries({ queryKey: inboxListKeys.all(spaceId) });
-      void teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+      refreshSnoozedInbox(spaceId);
     }
   };
   return (

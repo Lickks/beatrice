@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STATE } from '../../stateColors';
 import { teamQueryClient } from '../../query/client';
-const { post, get, patch, confirm, confirmRun } = vi.hoisted(() => ({
+import { issueListKeys } from '../../query/queries';
+const { post, get, patch, del, confirm, confirmRun } = vi.hoisted(() => ({
   post: vi.fn(),
   get: vi.fn(),
   patch: vi.fn(),
+  del: vi.fn(),
   confirm: vi.fn(),
   confirmRun: vi.fn(),
 }));
@@ -41,7 +43,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../api', async (orig) => ({
   ...((await orig()) as object),
-  teamApi: { post, get, patch, del: vi.fn() },
+  teamApi: { post, get, patch, del },
 }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
@@ -216,7 +218,7 @@ function serveGrouped(list: TeamIssue[]) {
 
 beforeEach(() => {
   teamQueryClient.clear();
-  for (const m of [post, get, patch, confirm, confirmRun]) m.mockReset();
+  for (const m of [post, get, patch, del, confirm, confirmRun]) m.mockReset();
   vi.mocked(removeDeletedIssuesFromInbox).mockClear();
   for (const m of [toast.success, toast.warning, toast.error]) vi.mocked(m).mockClear();
   catalogState.role = 'owner';
@@ -655,6 +657,22 @@ describe('RunsChip', () => {
 });
 
 describe('IssueBoardView cards', () => {
+  it('右键删除后无需实时事件即可从看板移除任务', async () => {
+    let issues = [issue('a')];
+    get.mockImplementation(async () => ({ issues, total: issues.length }));
+    confirm.mockResolvedValue(true);
+    del.mockImplementation(async () => {
+      issues = [];
+      return { deleted: true };
+    });
+    render(<MemoryRouter><IssuesView spaceId="s1" defaultMode="board" /></MemoryRouter>);
+    const title = await screen.findByText('title a');
+    fireEvent.contextMenu(title, { clientX: 70, clientY: 70 });
+    fireEvent.click(await screen.findByText('detail.delete'));
+    await waitFor(() => expect(screen.queryByText('title a')).toBeNull());
+    expect(del).toHaveBeenCalledWith('/team/v1/issues/a');
+  });
+
   it('shows who works on it with their avatar, the assignee name at the bottom, and the project only when asked', () => {
     const busy = issue('a', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr1' });
     const props = { onOpen: () => {}, onMove: () => {}, reorderable: false };
@@ -1228,6 +1246,22 @@ describe('FilterChipsBar', () => {
 });
 
 describe('BatchToolbar', () => {
+  it('部分任务成功移入项目时，目标项目看板也会刷新', async () => {
+    const target = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?project=pr1&group_by=status');
+    teamQueryClient.setQueryData(target, []);
+    post.mockResolvedValue({ updated: 1, unchanged: 0, results: [
+      { issue_id: 'a', outcome: 'updated' },
+      { issue_id: 'b', outcome: 'skipped', message: 'Unable to move this issue' },
+    ] });
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('field.project'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Apollo' }));
+    await waitFor(() => expect(teamQueryClient.getQueryState(target)?.isInvalidated).toBe(true));
+    expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { project_id: 'pr1' },
+    });
+  });
+
   async function deleteItem() {
     openMenu(screen.getByRole('button', { name: 'detail.more' }));
     return screen.findByRole('menuitem', { name: 'batch.delete' });

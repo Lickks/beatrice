@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 import { decodeTeamError, teamApi } from '../api';
-import { teamQueryClient } from '../query/client';
-import { projectListOptions } from '../query/queries';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
+import { projectDetailKeys } from '../query/pageQueries';
+import { issueKeys, projectListOptions } from '../query/queries';
+import { forgetRecent } from '../search/recent';
 import type { TeamProject } from './model';
 
 export function ProjectDeleteDialog({
@@ -52,6 +54,13 @@ export function ProjectDeleteDialog({
       setError(navigator.onLine ? message : t('action.deleteOffline'));
     } finally {
       if (deleted.size) {
+        forgetRecent(spaceId, 'project', deleted);
+        for (const id of deleted) {
+          for (const queryKey of projectDetailKeys.allOf(spaceId, id)) {
+            teamQueryClient.removeQueries({ queryKey, exact: true });
+          }
+        }
+        void refreshTeamQueries({ queryKey: issueKeys.all(spaceId) });
         for (const archived of [false, true]) {
           const { queryKey } = projectListOptions(spaceId, archived);
           await teamQueryClient.cancelQueries({ queryKey, exact: true });

@@ -3,7 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { teamApi } from '../api';
-import { teamQueryClient } from '../query/client';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
 import { inboxKeys, inboxListKeys } from '../query/queries';
 import type { InboxItem, InboxView } from './inboxModel';
 
@@ -50,6 +50,11 @@ export async function removeDeletedIssuesFromInbox(spaceId: string, issueIds: re
     teamQueryClient.invalidateQueries(inbox),
     teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() }),
   ]);
+}
+
+export function refreshSnoozedInbox(spaceId: string): void {
+  void refreshTeamQueries({ queryKey: inboxListKeys.all(spaceId) });
+  void refreshTeamQueries({ queryKey: inboxKeys.unreadSummary() });
 }
 
 const groupItems = (rs: Array<{ data?: ArchivedPage }>) => rs.flatMap((r) => r.data?.items ?? []);

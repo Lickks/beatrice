@@ -19,6 +19,8 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { leaveToNative, PointAnchor, type MenuPoint } from '../components/contextMenu';
 import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
+import { refreshTeamQueries } from '../query/client';
+import { issueKeys, projectKeys } from '../query/queries';
 import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { canDeleteIssue } from '../issues/deletePermission';
@@ -233,6 +235,10 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch`,
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
+      if (updated > 0 && 'project_id' in fields) {
+        void refreshTeamQueries({ queryKey: issueKeys.all(spaceId) });
+        void refreshTeamQueries({ queryKey: projectKeys.all(spaceId) });
+      }
       const details = results.flatMap((row) => {
         const runNotes = row.trigger_outcomes?.filter((outcome) => outcome.status !== 'queued'
           && outcome.status !== 'steered' && outcome.reason_code !== 'run_suppressed') ?? [];

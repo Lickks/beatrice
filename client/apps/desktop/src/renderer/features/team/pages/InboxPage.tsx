@@ -76,7 +76,7 @@ import {
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { InboxSnoozeDialog, InboxSnoozeMenu } from '../inbox/InboxSnooze';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
-import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
+import { refreshSnoozedInbox, useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
@@ -866,7 +866,7 @@ function InboxBody() {
     } catch {
       toast.error(t('snooze.failed'));
     } finally {
-      refresh();
+      refreshSnoozedInbox(spaceId);
     }
   };
 

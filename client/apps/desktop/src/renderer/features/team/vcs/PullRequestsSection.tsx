@@ -24,7 +24,8 @@ import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../api';
 import { teamSettingsPath, useTeamSpaceId } from '../nav';
-import { teamQueryClient } from '../query/client';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
+import { issueListKeys } from '../query/queries';
 import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useSpace } from '../spaces/useSpace';
@@ -70,7 +71,11 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
   const { data = null } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
   const [open, setOpen] = useState(true);
   const base = `/team/v1/issues/${encodeURIComponent(issueId)}`;
-  const setData = (next: IssuePullRequests) => teamQueryClient.setQueryData<IssuePullRequests>(issueDetailKeys.pullRequests(issueId), next);
+  const spaceId = useTeamSpaceId();
+  const setData = (next: IssuePullRequests) => {
+    teamQueryClient.setQueryData<IssuePullRequests>(issueDetailKeys.pullRequests(issueId), next);
+    if (spaceId) void refreshTeamQueries({ queryKey: issueListKeys.all(spaceId) });
+  };
 
   const act = async (run: () => Promise<IssuePullRequests>, failed: string) => {
     try {
@@ -109,7 +114,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     act(() => teamApi.put<IssuePullRequests>(`${base}/pr-auto-complete`, { disabled }), t('pr.updateFailed'));
 
   // 空间设置·代码里关了「MR 侧栏」就整块不显示（关联和合并后改状态不受影响）；设置还没取到时先显示
-  const { space } = useSpace(useTeamSpaceId());
+  const { space } = useSpace(spaceId);
   if (space?.settings?.vcs_pr_sidebar === false) return null;
 
   const prs = data?.pull_requests ?? [];

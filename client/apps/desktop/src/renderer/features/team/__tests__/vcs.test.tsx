@@ -24,6 +24,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 
 import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
+import { issueListKeys } from '../query/queries';
 import { CodeSettings, connectErrorText, mergeStatusValue } from '../pages/settings/CodeSettings';
 import { toast } from '@/lib/toast';
 import type { IssuePullRequests } from '../vcs/types';
@@ -110,7 +111,9 @@ describe('PullRequestsSection', () => {
     expect(screen.queryByText('Fix login')).toBeNull();
   });
 
-  it('⋯ 移除关联走 DELETE 并用返回结果刷新', async () => {
+  it('⋯ 移除关联后刷新看板摘要，不依赖实时事件', async () => {
+    const board = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?group_by=status');
+    teamQueryClient.setQueryData(board, [{ id: 'i1', merge_requests: { open: 1 } }]);
     api.get.mockResolvedValue(PRS);
     api.del.mockResolvedValue({ ...PRS, pull_requests: [PRS.pull_requests[1]] });
     renderSection();
@@ -119,6 +122,7 @@ describe('PullRequestsSection', () => {
     fireEvent.click(await screen.findByText('pr.unlink'));
     await waitFor(() => expect(screen.queryByText('Fix login')).toBeNull());
     expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests/pr1');
+    await waitFor(() => expect(teamQueryClient.getQueryState(board)?.isInvalidated).toBe(true));
   });
 
   it('同一条 MR 取消关联在途时再点不再发第二次 DELETE', async () => {

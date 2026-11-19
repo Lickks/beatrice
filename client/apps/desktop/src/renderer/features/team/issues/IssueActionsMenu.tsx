@@ -33,8 +33,9 @@ import { toast } from '@/lib/toast';
 import { decodeTeamError, teamApi } from '../api';
 import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { outcomeMessage, quickActionErrorText, runPath, useQuickActions, type QuickAction, type QuickActionComment } from '../quick-actions/model';
-import { teamQueryClient } from '../query/client';
-import { issueRunsOptions } from '../query/issueDetail';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
+import { issueDetailKeys, issueRunsOptions } from '../query/issueDetail';
+import { issueKeys, projectKeys } from '../query/queries';
 import { type ContextMenuState } from '../components/contextMenu';
 import { patchPins, refreshPins, usePinList } from '../query/pins';
 import type { TeamPinItem } from '../PinnedNav';
@@ -264,6 +265,9 @@ function IssueMenuItems({
     try {
       await teamApi.del(`/team/v1/issues/${issue.id}`);
       void removeDeletedIssuesFromInbox(issue.space_id, [issue.id]);
+      void refreshTeamQueries({ queryKey: issueKeys.all(issue.space_id) });
+      if (issue.project_id) void refreshTeamQueries({ queryKey: projectKeys.all(issue.space_id) });
+      if (issue.parent_id) void refreshTeamQueries({ queryKey: issueDetailKeys.children(issue.parent_id) });
       toast.success(t('detail.deleted', { id: issue.identifier }));
       onDeleted?.();
     } catch (e) {
