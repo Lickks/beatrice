@@ -60,11 +60,11 @@ export function refreshSnoozedInbox(spaceId: string): void {
 const groupItems = (rs: Array<{ data?: ArchivedPage }>) => rs.flatMap((r) => r.data?.items ?? []);
 const EMPTY: InboxItem[] = [];
 
-export function getInboxPage(base: string, query: string, cursor?: string | null, group?: string) {
+export function getInboxPage(base: string, query: string, cursor?: string | null, group?: string, signal?: AbortSignal) {
   const params = new URLSearchParams(query);
   if (cursor) params.set('cursor', cursor);
   if (group) params.set('group_id', group);
-  return teamApi.get<ArchivedPage>(params.size ? `${base}?${params}` : base);
+  return teamApi.get<ArchivedPage>(params.size ? `${base}?${params}` : base, signal);
 }
 
 export function useInboxList(
@@ -77,13 +77,13 @@ export function useInboxList(
   const pageUrl = archived ? `${base}/archived/page` : base;
   const snoozedList = useQuery({
     queryKey: inboxListKeys.snoozed(spaceId),
-    queryFn: () => teamApi.get<InboxItem[]>(`${base}/snoozed`),
+    queryFn: ({ signal }) => teamApi.get<InboxItem[]>(`${base}/snoozed`, signal),
     enabled: !!spaceId && snoozed,
   }, teamQueryClient);
 
   const paged = useInfiniteQuery({
     queryKey: archived ? inboxListKeys.archived(spaceId, query) : inboxListKeys.main(spaceId, query),
-    queryFn: ({ pageParam }) => getInboxPage(pageUrl, query, pageParam),
+    queryFn: ({ pageParam, signal }) => getInboxPage(pageUrl, query, pageParam, undefined, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: (data, previous) => previous?.queryKey[2] === (archived ? 'archived' : 'main') ? data : undefined,
@@ -92,7 +92,7 @@ export function useInboxList(
 
   const facets = useQuery({
     queryKey: archived ? inboxListKeys.facets(spaceId, query) : inboxListKeys.activeFacets(spaceId, query),
-    queryFn: () => teamApi.get<ArchivedFacets>(`${base}${archived ? '/archived' : ''}/facets?${query}`),
+    queryFn: ({ signal }) => teamApi.get<ArchivedFacets>(`${base}${archived ? '/archived' : ''}/facets?${query}`, signal),
     select: (f) => (f?.statuses ? f : null),
     placeholderData: keepPreviousData,
     enabled: !!spaceId && !snoozed && (archived || filtersOpen),
@@ -109,7 +109,7 @@ export function useInboxList(
   const extra = useQueries({
     queries: extraKeys.map((key) => ({
       queryKey: archived ? inboxListKeys.group(spaceId, key) : inboxListKeys.activeGroup(spaceId, key),
-      queryFn: () => getInboxPage(pageUrl, '', null, key),
+      queryFn: ({ signal }) => getInboxPage(pageUrl, '', null, key, signal),
       enabled: !snoozed,
     })),
     combine: groupItems,

@@ -67,11 +67,16 @@ vi.mock('../api', async (orig) => ({
   },
 }));
 vi.mock('../pages/IssueDetailPage', () => ({
-  IssueDetailPage: ({ back, extraActions, onDone, onDeleted }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void; onDeleted?: () => void }) => {
+  IssueDetailPage: ({ back, extraActions, onDone, onDeleted, highlightCommentId, highlightRunId }: {
+    back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void;
+    onDeleted?: () => void; highlightCommentId?: string; highlightRunId?: string;
+  }) => {
     const { issueId, spaceId } = useParams();
     return (
       <div>
-        <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>
+        <div data-testid="issue-detail" data-comment-target={highlightCommentId} data-run-target={highlightRunId}>
+          {`${spaceId}/${issueId}`}
+        </div>
         {onDone && <button onClick={onDone}>detail-done</button>}
         {onDeleted && <button onClick={onDeleted}>detail-deleted</button>}
         {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
@@ -307,6 +312,41 @@ describe('InboxPage', () => {
     fireEvent.click(rows[1]);
     expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first unread landing after the read receipt updates the group', async () => {
+    let read = false;
+    api.get.mockImplementation(async () => [item({
+      read, landing: read ? { kind: 'comment', id: 'newest' } : { kind: 'run', id: 'first-unread-failure' },
+    })]);
+    api.post.mockImplementation(async () => { read = true; return {}; });
+    renderPage();
+    fireEvent.click((await liveRows())[0]);
+    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === '/team/v1/spaces/s1/inbox')).toHaveLength(2));
+    expect(screen.getByTestId('issue-detail').dataset.runTarget).toBe('first-unread-failure');
+    expect(screen.getByTestId('issue-detail').dataset.commentTarget).toBeUndefined();
+  });
+
+  it('unsubscribe and archive removes the row, and undo uses the original subscription stamp', async () => {
+    let archived = false;
+    api.get.mockImplementation(async (path: string) => path.endsWith('/children') ? { issues: [], groups: [] } :
+      archived ? [] : [item({ id: 'notice', can_unsubscribe_archive: true, read: true })]);
+    api.post.mockImplementation(async (path: string) => {
+      archived = !path.endsWith('/undo');
+      return { unsubscribed_at: '2026-11-19T09:00:00Z' };
+    });
+    renderPage();
+    const [row] = await liveRows();
+    openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
+    const unsubscribe = () => screen.getByRole('menuitem', { name: 'context_menu.unsubscribe_archive' });
+    await waitFor(() => expect(unsubscribe().hasAttribute('aria-haspopup')).toBe(false));
+    fireEvent.click(unsubscribe());
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/notice/unsubscribe-archive', { scope: 'issue' }));
+    await waitFor(() => expect(screen.queryByTestId('inbox-row')).toBeNull());
+    toasts.info.mock.calls.find(([msg]) => msg === 'toast.unsubscribed_archived')?.[1].action.onClick();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/notice/unsubscribe-archive/undo', {
+      unsubscribed_at: '2026-11-19T09:00:00Z',
+    }));
   });
 
   it('a failed first load says so with a retry, not 「inbox is empty」; retrying shows the items', async () => {
@@ -843,7 +883,7 @@ describe('InboxPage 列表栏宽度与滚动位置', () => {
 describe('NotificationsSettings', () => {
   it('toggles a group to muted and back', async () => {
     api.get.mockResolvedValue({ space_id: 's1', preferences: { comments: 'muted' } });
-    render(<NotificationsSettings />);
+    render(<MemoryRouter><NotificationsSettings /></MemoryRouter>);
     const comments = await screen.findByRole('switch', { name: 'settings.groups.comments.label' });
     await waitFor(() => expect(comments.getAttribute('aria-checked')).toBe('false'));
     fireEvent.click(screen.getByRole('switch', { name: 'settings.groups.assignments.label' }));
@@ -876,7 +916,7 @@ describe('SubscribeButton', () => {
 
   it('subscribes me, and adds another member from the popover', async () => {
     serve([]);
-    render(<SubscribeButton issueId="i1" />);
+    render(<MemoryRouter><SubscribeButton issueId="i1" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'subscribe.subscribe' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', {}));
     fireEvent.click(screen.getByRole('button', { name: 'subscribe.subscribers' }));
@@ -888,7 +928,7 @@ describe('SubscribeButton', () => {
     serve([]);
     let fail: (e: Error) => void = () => {};
     api.post.mockReturnValue(new Promise((_, reject) => (fail = reject)));
-    render(<SubscribeButton issueId="i1" />);
+    render(<MemoryRouter><SubscribeButton issueId="i1" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'subscribe.subscribe' }));
     expect(await screen.findByRole('button', { name: 'subscribe.unsubscribe' })).toBeTruthy();
     fail(new Error('boom'));
@@ -898,12 +938,23 @@ describe('SubscribeButton', () => {
 
   it('offers unsubscribing the subtree when the issue has children', async () => {
     serve([{ issue_id: 'i1', user_id: 'u-alice', user_type: 'member', name: 'Alice', reason: 'creator', created_at: '' }], [{}]);
-    render(<SubscribeButton issueId="i1" />);
+    render(<MemoryRouter><SubscribeButton issueId="i1" /></MemoryRouter>);
     const trigger = await screen.findByRole('button', { name: 'subscribe.unsubscribe' });
     await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false));
     openMenu(trigger);
     fireEvent.click(await screen.findByText('subscribe.unsubscribe_subtree'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/unsubscribe/subtree', {}));
+  });
+
+  it('offers a permanent upgrade from key updates to all activity', async () => {
+    serve([{
+      issue_id: 'i1', user_id: 'u-alice', user_type: 'member', name: 'Alice',
+      reason: 'creator', delivery: 'key_updates', created_at: '',
+    }]);
+    render(<MemoryRouter><SubscribeButton issueId="i1" /></MemoryRouter>);
+    openMenu(await screen.findByRole('button', { name: 'subscribe.key_updates' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'subscribe.follow_all' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', {}));
   });
 });
 

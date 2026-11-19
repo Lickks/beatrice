@@ -16,11 +16,18 @@ import { requestRaw, teamRequest } from '../teamHttp.js';
 
 const rows = Array.from({ length: 300 }, (_, i) => ({ id: i, description: '任务描述 '.repeat(30) }));
 let server: http.Server;
+let slowRead: (() => void) | undefined;
+let slowSocketClosed: (() => void) | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     seen.acceptEncoding = req.headers['accept-encoding'];
     const body = Buffer.from(JSON.stringify({ result: rows }));
+    if (req.url === '/team/v1/slow-read') {
+      res.once('close', () => slowSocketClosed?.());
+      slowRead?.();
+      return;
+    }
     if (req.url === '/team/v1/broken') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
       res.end(Buffer.from('not gzip'));
@@ -48,5 +55,18 @@ describe('teamRequest gzip', () => {
 
   it('reports a corrupt compressed body as a network error', async () => {
     await expect(teamRequest('GET', '/team/v1/broken')).rejects.toMatchObject({ code: 'network' });
+  });
+
+  it('aborts an in-flight HTTP read and classifies it separately from network failure', async () => {
+    const started = new Promise<void>((resolve) => { slowRead = resolve; });
+    const closed = new Promise<void>((resolve) => { slowSocketClosed = resolve; });
+    const controller = new AbortController();
+    const pending = teamRequest('GET', '/team/v1/slow-read', undefined, controller.signal);
+    const observed = expect(pending).rejects.toMatchObject({ code: 'request_canceled', status: 499 });
+    await started;
+    controller.abort();
+    await observed;
+    await closed;
+    await expect(teamRequest('GET', '/team/v1/spaces/s/issues')).resolves.toEqual(rows);
   });
 });

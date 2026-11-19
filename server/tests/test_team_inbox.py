@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from awb_cp.team import inbox as inbox_mod
 from awb_cp.team import models as tm
-from awb_cp.team.core import RunIdentity, iso, iso_after, now_dt
+from awb_cp.team.core import RunIdentity, iso, iso_after, new_token, now_dt, sha256_hex
 from team_harness import TeamHarness
 
 
@@ -191,6 +191,80 @@ def test_default_status_mute_and_mentions_fall_back_to_comment() -> None:
     e.comment(issue["id"], m("member", e.bob["id"]))
     e.req("POST", f"/issues/{issue['id']}/reactions", json={"emoji": "🎉"})
     assert e.types(e.bob) == ["new_comment", "status_changed"]
+
+
+def test_passive_delivery_uses_assignment_threads_and_preferences() -> None:
+    e = Env()
+    issue = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"])
+    iid = issue["id"]
+
+    def delivery(user: dict) -> str:
+        return next(s["delivery"] for s in e.req("GET", f"/issues/{iid}/subscribers")
+                    if s["user_id"] == user["id"])
+
+    assert delivery(e.bob) == "key_updates" and delivery(e.alice) == "all"
+    e.comment(iid, "top-level", e.carol)
+    e.patch(iid, priority="high")
+    assert e.types(e.bob) == []
+    root = e.comment(iid, "a thread I started", e.bob)
+    reply = e.req("POST", f"/issues/{iid}/comments", e.carol, json={"content": "reply", "parent_id": root["id"]})
+    assert e.inbox(e.bob)[0]["details"]["comment_id"] == reply["id"]
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"status_changes": "all"}})
+    e.patch(iid, status="in_progress")
+    e.patch(iid, status="in_review")
+    assert e.types(e.bob) == ["new_comment", "status_changed"]
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob, json={"preferences": {"others_issues": "all"}})
+    assert delivery(e.bob) == "all"
+    e.comment(iid, "full delivery again", e.carol)
+    assert e.types(e.bob).count("new_comment") == 2
+    e.req("POST", f"/issues/{iid}/subscribe", e.bob)
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"others_issues": "key_updates"}})
+    assert delivery(e.bob) == "all" and e.subs(iid)[e.bob["id"]] == "manual"
+
+
+def test_completion_archives_only_actor_and_ends_snooze() -> None:
+    e = Env()
+    issue = e.issue(e.bob)
+    iid = issue["id"]
+    e.req("POST", f"/issues/{iid}/subscribe", e.carol)
+    e.comment(iid, "opened before", e.alice)
+    (row,) = e.inbox(e.bob)
+    e.req("POST", f"/inbox/{row['id']}/read", e.bob)
+    e.req("PUT", f"/issues/{iid}/inbox/snooze", e.bob, json={"until": iso_after(100)})
+    e.patch(iid, e.bob, status="done")
+    (archived,) = e.req("GET", f"/spaces/{e.space}/inbox/archived/page", e.bob)["items"]
+    assert archived["id"] == row["id"] and archived["read"] is True
+    assert e.req("GET", f"/issues/{iid}/inbox/snooze", e.bob)["until"] is None
+    assert [i["issue_id"] for i in e.inbox(e.carol)] == [iid]
+
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"auto_archive_completed": "muted"}})
+    e.comment(iid, "arrived after completion", e.alice)
+    e.patch(iid, e.bob, status="cancelled")
+    assert [i["issue_id"] for i in e.inbox(e.bob)] == [iid]
+
+
+def test_unsubscribe_and_archive_is_personal_and_undo_restores_reason() -> None:
+    e = Env()
+    issue = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"])
+    iid = issue["id"]
+    e.comment(iid, m("member", e.bob["id"]), e.carol)
+    (item,) = e.inbox(e.bob)
+    path = f"/inbox/{item['id']}/unsubscribe-archive"
+    e.req("POST", path, e.carol, status=404, json={"scope": "issue"})
+    result = e.req("POST", path, e.bob, json={"scope": "issue"})
+    assert e.bob["id"] not in e.subs(iid) and e.inbox(e.bob) == []
+    e.req("POST", f"{path}/undo", e.bob, json=result)
+    assert e.subs(iid)[e.bob["id"]] == "creator"
+    assert [(i["id"], i["read"]) for i in e.inbox(e.bob)] == [(item["id"], False)]
+
+    child = e.issue(e.bob, parent_id=iid)
+    e.comment(child["id"], "child", e.carol)
+    e.req("POST", path, e.bob, json={"scope": "subtree"})
+    assert e.bob["id"] not in e.subs(child["id"])
+    assert [i["issue_id"] for i in e.inbox(e.bob)] == [child["id"]]
 
 
 def test_project_subscription_covers_existing_and_new_issues_and_respects_opt_out() -> None:
@@ -375,6 +449,7 @@ def test_read_archive_bulk_and_unread_summary() -> None:
     rows = e.inbox(e.bob)
     newest_a = next(i for i in rows if i["issue_id"] == a["id"])
     assert e.req("POST", f"/inbox/{newest_a['id']}/read", e.bob)["read"] is True
+    assert all(i["read"] for i in e.inbox(e.bob) if i["issue_id"] == a["id"])
     assert e.req("GET", "/inbox/unread-summary", e.bob) == {e.space: 2}  # 只看每组最新一条
     e.req("POST", f"/inbox/{newest_a['id']}/unread", e.bob)
     e.req("POST", f"/inbox/{newest_a['id']}/read", e.bob)
@@ -394,7 +469,8 @@ def test_read_archive_bulk_and_unread_summary() -> None:
     e.patch(c["id"], status="done")
     assert e.req("POST", f"/spaces/{e.space}/inbox/archive-completed", e.bob)["count"] >= 2
     assert not any(i["issue_id"] == c["id"] for i in e.inbox(e.bob))
-    assert e.req("POST", f"/spaces/{e.space}/inbox/mark-all-read", e.bob)["count"] >= 1
+    e.req("POST", f"/inbox/{newest_a['id']}/unread", e.bob)
+    assert e.req("POST", f"/spaces/{e.space}/inbox/mark-all-read", e.bob)["count"] == 1
     assert e.req("GET", "/inbox/unread-summary", e.bob) == {}
     e.req("POST", f"/spaces/{e.space}/inbox/archive-all", e.bob)
     assert e.inbox(e.bob) == []
@@ -429,6 +505,41 @@ def test_subscriber_tools() -> None:
         e.h.ctx.tools.get("issue_subscriber_remove").handler(s, e.h.ctx, ident, {"issue_id": issue["id"]})
     assert {x["user_id"] for x in listed} == {e.alice["id"], emp, e.carol["id"]}
     assert emp not in e.subs(issue["id"])
+
+
+def test_inbox_mcp_reads_stored_recipient_for_verified_live_and_delegated_runs() -> None:
+    e = Env()
+    emp = e.employee()
+    own = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], title="my notice")
+    archived = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], title="my archived notice")
+    e.issue(e.alice, assignee_type="member", assignee_id=e.bob["id"], title="someone else's notice")
+    item = next(i for i in e.inbox(e.alice) if i["issue_id"] == archived["id"])
+    e.req("POST", f"/inbox/{item['id']}/archive", e.alice)
+    headers = e.h.default_node["headers"]
+    tokens = {}
+    with e.h.ctx.session() as session:
+        for label, originator in (("self", e.alice["id"]), ("derived", e.alice["id"]),
+                                  ("other", e.bob["id"]), ("none", None)):
+            run_id, token = f"trun_{label}", new_token("trt")
+            session.add(tm.TeamRun(id=run_id, space_id=e.space, employee_id=emp, kind="issue", status="running",
+                                   trigger_source="assign", originator_user_id=originator, engine="claude",
+                                   delegated_from_run_id="trun_self" if label == "derived" else None, created_at=iso()))
+            session.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=emp,
+                                        space_id=e.space, expires_at=iso_after(3600), created_at=iso()))
+            tokens[label] = token
+    for label, token in tokens.items():
+        is_allowed = label in ("self", "derived")
+        listed = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "issue"}, headers=headers)
+        assert listed.status_code == 200
+        names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+        assert ("inbox_list" in names) is is_allowed
+        for is_archived, title in ((False, own["title"]), (True, archived["title"])):
+            call = e.h.client.post("/team/node/v1/tool", headers=headers, json={
+                "token": token, "name": "inbox_list", "args": {"archived": is_archived, "type": "issue_assigned"},
+            })
+            assert call.status_code == (200 if is_allowed else 404), call.text
+            if is_allowed:
+                assert [(r["title"], r["read"]) for r in call.json()["result"]["items"]] == [(title, False)]
 
 
 def test_archived_page_cursor_filters_and_facets() -> None:
@@ -502,7 +613,7 @@ def test_issue_read_marks_every_unread_row_in_its_group_and_skips_archived() -> 
 
 
 def test_list_shows_one_row_per_group() -> None:
-    """列表接口一组一行：同一任务只给最新那条，没带评论的借组里最近的评论 id；最近一次运行失败的标 failed，
+    """列表接口一组一行：显示最新通知，定位最早有落点的未读内容；最近一次运行失败的标 failed，
     失败原因取失败后数字员工发的报错评论；目标通知各占一行。整份通知不再逐条下发。"""
     e = Env()
     e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.alice,
@@ -510,8 +621,8 @@ def test_list_shows_one_row_per_group() -> None:
     emp = e.employee()
     issue = e.issue(user=e.bob, assignee_type="member", assignee_id=e.alice["id"])
     other = e.issue(user=e.bob)
-    e.comment(issue["id"], "first", e.bob)
-    e.comment(issue["id"], "second", e.bob)
+    first = e.comment(issue["id"], "first", e.bob)
+    second = e.comment(issue["id"], "second", e.bob)
     e.patch(issue["id"], e.bob, status="in_progress")
     rows = e.inbox(e.alice)
     mine = [r for r in rows if r["issue_id"] == issue["id"]]
@@ -520,14 +631,20 @@ def test_list_shows_one_row_per_group() -> None:
     assert [r["issue_id"] for r in listed].count(issue["id"]) == 1
     row = next(r for r in listed if r["issue_id"] == issue["id"])
     assert row["id"] == mine[0]["id"] and row["type"] == "status_changed"
-    assert row["details"]["comment_id"] == next(r for r in mine if r["details"].get("comment_id"))["details"]["comment_id"]
+    assert row["landing"] == {"kind": "comment", "id": first["id"]}
+    e.req("POST", f"/inbox/{row['id']}/read", e.alice)
+    (old,) = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)["items"]
+    assert old["landing"] == {"kind": "comment", "id": second["id"]}
+    e.patch(issue["id"], e.bob, status="in_review")
+    (latest,) = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)["items"]
+    assert latest["landing"] is None
     with e.h.ctx.session() as s:
         for n, (type_, actor_type, actor_id, body) in enumerate((
                 ("task_failed", "employee", emp, "run failed"),
                 ("new_comment", "employee", emp, "fatal: unable to access " + "x" * 300))):
             s.add(tm.TeamInboxItem(id=f"tinb_f{n}", space_id=e.space, recipient_id=e.alice["id"], type=type_,
                                    severity="info", issue_id=other["id"], title="t", body=body, actor_type=actor_type,
-                                   actor_id=actor_id, details_json={}, read=False, archived=False,
+                                   actor_id=actor_id, details_json={"run_id": "run-f"} if n == 0 else {}, read=False, archived=False,
                                    created_at=f"2099-01-01T00:00:0{n}Z"))
         for n in range(2):
             s.add(tm.TeamInboxItem(id=f"tinb_g{n}", space_id=e.space, recipient_id=e.alice["id"], type="goal_paused",
@@ -537,6 +654,7 @@ def test_list_shows_one_row_per_group() -> None:
     listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)["items"]
     failed = next(r for r in listed if r["issue_id"] == other["id"])
     assert failed["id"] == "tinb_f1" and failed["failed"] is True
+    assert failed["landing"] == {"kind": "run", "id": "run-f"}
     assert failed["failure_text"].startswith("fatal: unable to access") and failed["failure_text"].endswith("…")
     assert "failed" not in row
     assert {r["id"] for r in listed if r["type"] == "goal_paused"} == {"tinb_g0", "tinb_g1"}

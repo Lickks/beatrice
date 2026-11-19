@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 
 import { teamQueryClient } from './query/client';
-import { inboxKeys, spaceListOptions, unreadSummaryOptions, workspaceKeys } from './query/queries';
+import { chatKeys, chatUnreadSummaryOptions, inboxKeys, spaceListOptions, unreadSummaryOptions, workspaceKeys } from './query/queries';
 
 export interface TeamSpace {
   id: string;
@@ -34,19 +34,24 @@ const NO_UNREAD: Record<string, number> = {};
 export function useTeamSpaces(): TeamSpacesState {
   const spacesQuery = useQuery(spaceListOptions(), teamQueryClient);
   const unreadQuery = useQuery(unreadSummaryOptions(), teamQueryClient);
+  const mac = window.electronAPI?.platform === 'darwin';
+  const chatUnreadQuery = useQuery({ ...chatUnreadSummaryOptions(), enabled: mac }, teamQueryClient);
   const unread = unreadQuery.data ?? NO_UNREAD;
 
   const refresh = useCallback(() => {
     void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.list() });
     void teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+    void teamQueryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
   }, []);
 
   // 只在取到时同步（挂载时的空初值、请求失败都不动角标，免得切模式时角标先清零再闪一次）
   useEffect(() => {
     if (!unreadQuery.data) return;
-    const total = Object.values(unreadQuery.data).reduce((sum, n) => sum + n, 0);
+    const counts = mac ? [...Object.values(unreadQuery.data), ...Object.values(chatUnreadQuery.data ?? {})] :
+      Object.values(unreadQuery.data);
+    const total = counts.reduce((sum, n) => sum + n, 0);
     void window.electronAPI?.notificationSetTeamUnread?.(total)?.catch(() => undefined);
-  }, [unreadQuery.data]);
+  }, [unreadQuery.data, chatUnreadQuery.data, mac]);
 
   return { spaces: spacesQuery.data ?? NO_SPACES, unread, loaded: spacesQuery.data !== undefined, refresh };
 }

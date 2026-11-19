@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 const { handlers, request, soloWrite, makerConstructor, sessionConstructor, sent, account } = vi.hoisted(() => ({
   sent: [[], []] as unknown[][], account: { user: 'fake-user' },
   handlers: new Map<string, (...args: unknown[]) => unknown>(), request: vi.fn(),
@@ -214,5 +215,33 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     const count = request.mock.calls.length;
     await expect(handlers.get('team:request')!({ sender: {} }, 'GET', '/team/v1/chats/chat/events?after_seq=0')).rejects.toThrow('Use Team conversation replay');
     expect(request.mock.calls.length).toBe(count);
+  });
+
+  it('只有发起读请求的窗口能取消它，位置内跳转继续读，刷新和崩溃时清理', async () => {
+    const sender = new EventEmitter();
+    const other = new EventEmitter();
+    const id = '1d9039d2-0edf-4379-86be-ad076c09482e';
+    const start = () => handlers.get('team:request')!({ sender }, 'GET', '/team/v1/inbox/unread-summary', null, id);
+    const cancel = (owner: EventEmitter) => handlers.get('team:request-cancel')!({ sender: owner }, id);
+    request.mockImplementation((_method, _path, _body, signal: AbortSignal) =>
+      new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })));
+
+    let pending = start();
+    const first = request.mock.lastCall?.[3] as AbortSignal;
+    cancel(other);
+    sender.emit('did-start-navigation', {}, '', true, true);
+    expect(first.aborted).toBe(false);
+    cancel(sender);
+    await expect(pending).rejects.toThrow('aborted');
+
+    pending = start();
+    sender.emit('did-start-navigation', {}, '', false, true);
+    await expect(pending).rejects.toThrow('aborted');
+    pending = start();
+    sender.emit('render-process-gone');
+    await expect(pending).rejects.toThrow('aborted');
+    pending = start();
+    sender.emit('destroyed');
+    await expect(pending).rejects.toThrow('aborted');
   });
 });

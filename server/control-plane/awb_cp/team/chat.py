@@ -483,6 +483,26 @@ def own_chat(session: Session, chat_id: str, user_id: str, *, for_update: bool =
     return chat
 
 
+def _unread_by_chat(session: Session, user_id: str, space_id: str | None = None) -> dict[str, dict[str, int]]:
+    C, M, S = tm.TeamChat, tm.TeamChatMessage, tm.TeamMember
+    unread = and_(M.role == "assistant", or_(C.last_read_at.is_(None), M.created_at > C.last_read_at))
+    q = (select(C.space_id, C.id, C.employee_id, func.count()).join(M, M.chat_id == C.id)
+         .where(C.user_id == user_id, C.status == "active", unread,
+                C.space_id.in_(select(S.space_id).where(S.user_id == user_id)))
+         .group_by(C.space_id, C.id, C.employee_id))
+    if space_id is not None:
+        q = q.where(C.space_id == space_id)
+    out: dict[str, dict[str, int]] = {}
+    visibility: dict[str, bool] = {}
+    for sid, chat_id, employee_id, count in session.execute(q):
+        if employee_id not in visibility:
+            employee = session.get(tm.TeamEmployee, employee_id)
+            visibility[employee_id] = employee is not None and can_view_employee(session, employee, user_id)
+        if visibility[employee_id]:
+            out.setdefault(sid, {})[chat_id] = int(count)
+    return out
+
+
 def chat_runs(session: Session, chat_id: str, statuses: tuple[str, ...]) -> list[tm.TeamRun]:
     """与领取同序：已领出去的在前，其余按优先级（「引导」提上来的）再按创建时间。"""
     rows = session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat_id, tm.TeamRun.status.in_(statuses)))
@@ -1219,20 +1239,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         ``by_chat`` 让客户端扣掉正在看的那个对话。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            unread = and_(tm.TeamChatMessage.role == "assistant",
-                          or_(tm.TeamChat.last_read_at.is_(None), tm.TeamChatMessage.created_at > tm.TeamChat.last_read_at))
-            rows = session.execute(
-                select(tm.TeamChat.id, tm.TeamChat.employee_id, func.count())
-                .join(tm.TeamChatMessage, tm.TeamChatMessage.chat_id == tm.TeamChat.id)
-                .where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"],
-                       tm.TeamChat.status == "active", unread)
-                .group_by(tm.TeamChat.id, tm.TeamChat.employee_id)).all()
-            by_chat: dict[str, int] = {}
-            for chat_id, employee_id, n in rows:
-                employee = session.get(tm.TeamEmployee, employee_id)
-                if employee is not None and can_view_employee(session, employee, user["id"]):  # 同 list_chats
-                    by_chat[chat_id] = int(n)
+            by_chat = _unread_by_chat(session, user["id"], space_id).get(space_id, {})
             return ok({"count": sum(by_chat.values()), "by_chat": by_chat})
+
+    @router.get("/v1/chats/unread-summary")
+    def unread_chat_summary(user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok({sid: sum(counts.values()) for sid, counts in _unread_by_chat(session, user["id"]).items()})
 
     @router.get("/v1/chats/{chat_id}")
     def get_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:

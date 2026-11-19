@@ -80,7 +80,7 @@ import { expandSubIssues, SubIssues } from '../issues/detail/SubIssues';
 import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
 import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
-import { jumpToTimelineComment } from '../issues/detail/timelineNav';
+import { jumpToRun, jumpToTimelineComment } from '../issues/detail/timelineNav';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { type HandoffChoice } from '../issues/pickers';
 import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
@@ -304,6 +304,8 @@ export function IssueDetailBody({
   onDeleted,
   back,
   highlightCommentId,
+  highlightRunId,
+  landingAttempt,
   peek,
   readsInbox = true,
 }: {
@@ -314,6 +316,8 @@ export function IssueDetailBody({
   onDeleted?: () => void;
   back?: BackLink;
   highlightCommentId?: string;
+  highlightRunId?: string;
+  landingAttempt?: number;
   peek?: IssuePeekChrome;
   /** 打开时把这条任务的收件箱通知标已读；收件箱里嵌的那份传 false（它自己读选中的那条） */
   readsInbox?: boolean;
@@ -356,7 +360,7 @@ export function IssueDetailBody({
   const find = useIssueFind(findRoot, scroller, issueId, selectSearchComment, detail.entries, detail.runs);
   const focusTarget = commentLandingTarget(requestedComment, detail.entries);
   const hasLandingComment = detail.entries.some((e) => e.id === focusTarget);
-  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open);
+  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open, landingAttempt);
   const navigationTarget = searchTarget ?? (!find.open ? focusTarget : null);
   const hasNavigationTarget = detail.entries.some((e) => e.id === navigationTarget);
   useEffect(() => {
@@ -372,9 +376,20 @@ export function IssueDetailBody({
       frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, navigationTarget));
     });
     return () => cancelAnimationFrame(frame);
-  }, [issueId, navigationTarget, hasNavigationTarget, scroller]);
+  }, [issueId, navigationTarget, hasNavigationTarget, scroller, landingAttempt]);
+  const hasLandingRun = detail.runs.some((run) => run.id === highlightRunId);
+  useEffect(() => {
+    if (!highlightRunId || !hasLandingRun || !detail.timelineLoaded || !scroller) return;
+    let frame = requestAnimationFrame(() => {
+      const timeline = scroller.querySelector('[data-timeline-find]')?.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      if (timeline && timeline.top >= view.bottom) scroller.scrollTop += timeline.top - view.top;
+      frame = requestAnimationFrame(() => jumpToRun(issueId, highlightRunId));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [issueId, highlightRunId, hasLandingRun, detail.timelineLoaded, scroller, landingAttempt]);
   // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
-  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
+  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget || hasLandingRun));
   /** 正在从这条评论创建子任务 */
   const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
   const createdToast = useIssueCreatedToast(spaceId);
@@ -780,6 +795,8 @@ export function IssueDetailPage({
   onDeleted,
   back,
   highlightCommentId,
+  highlightRunId,
+  landingAttempt,
   readsInbox,
 }: {
   extraActions?: ReactNode;
@@ -787,10 +804,14 @@ export function IssueDetailPage({
   onDeleted?: () => void;
   back?: BackLink;
   highlightCommentId?: string;
+  highlightRunId?: string;
+  landingAttempt?: number;
   readsInbox?: boolean;
 } = {}) {
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
-    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={highlightCommentId} readsInbox={readsInbox} />
+    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} onDeleted={onDeleted}
+      back={back} highlightCommentId={highlightCommentId} highlightRunId={highlightRunId} landingAttempt={landingAttempt}
+      readsInbox={readsInbox} />
   );
 }

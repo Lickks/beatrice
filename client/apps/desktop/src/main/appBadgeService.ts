@@ -5,7 +5,7 @@ import { createLogger } from './logger';
 
 const log = createLogger('appBadgeService');
 const attentionSessionIds = new Set<string>();
-/** Team 收件箱未读（按任务算，所有团队空间合计；照 Multica 把收件箱未读挂到任务栏 / Dock 角标）。没有团队空间时恒为 0 */
+/** Team 未读按团队空间合计。收件箱以任务为单位，macOS Dock 另计团队对话的未读回复。 */
 let teamUnreadCount = 0;
 
 // channel 常量与 intent 类型的正本在 shared/sessionAttention.ts(preload fan-out /

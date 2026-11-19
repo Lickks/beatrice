@@ -17,13 +17,14 @@ import { detailLabel, failureLabel } from '../pages/InboxPage';
 import { teamQueryClient } from '../query/client';
 import { spaceListOptions } from '../query/queries';
 import type { TeamSpace } from '../useTeamSpaces';
+import { isTeamWindowForeground } from '../useTeamWindowForeground';
 import { inboxToastKind, type InboxItem } from './inboxModel';
 
 type T = Parameters<typeof detailLabel>[0];
 
 /** 窗口在前台且正停在这条任务上（任务页，或收件箱里选中它） */
 export function isViewingInboxTarget(pathname: string, search: string, spaceId: string, issueId: string | null | undefined): boolean {
-  if (!issueId || !document.hasFocus()) return false;
+  if (!issueId || !isTeamWindowForeground()) return false;
   const base = `/team/${spaceId}`;
   if (pathname === `${base}/issues/${issueId}`) return true;
   return pathname.startsWith(`${base}/inbox`) && new URLSearchParams(search).get('issue') === issueId;
@@ -63,7 +64,7 @@ export function useInboxBanner(): void {
       const messageId = reply?.message?.id;
       if (!spaceId || !chatId || !messageId || reply?.notification_title == null || !window.electronAPI?.team?.notify) return;
       const page = teamPath(spaceId, 'chat');
-      const isViewing = () => document.hasFocus() && here.current.pathname === page &&
+      const isViewing = () => isTeamWindowForeground() && here.current.pathname === page &&
         new URLSearchParams(here.current.search).get('session') === chatId;
       if (isViewing()) return;
       void Promise.all([
@@ -98,7 +99,8 @@ export function useInboxBanner(): void {
         .catch(() => null), // 取不到偏好按默认（开）
       findSpace(spaceId),
     ]).then(([res, space]) => {
-      if (!active.current || res?.preferences?.system_notifications === 'muted') return;
+      if (!active.current || res?.preferences?.system_notifications === 'muted' ||
+          isViewingInboxTarget(here.current.pathname, here.current.search, spaceId, item.issue_id)) return;
       const route = teamPath(spaceId, `inbox?issue=${encodeURIComponent(item.issue_id || item.id)}`);
       const statusName = (key: string) => tIssues(`statusName.${key}`, { defaultValue: key });
       const body = item.type === 'task_failed' ? failureLabel(t, item.body, i18n.language) : detailLabel(t, item, statusName, i18n.language);

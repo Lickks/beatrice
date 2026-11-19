@@ -49,6 +49,7 @@
     }
   },
   "context_menu": {
+    "unsubscribe_archive": "購読を解除してアーカイブ",
     "open": "開く",
     "mark_read": "既読にする",
     "mark_unread": "未読にする",
@@ -178,6 +179,10 @@
     "load_failed": "通知を読み込めませんでした"
   },
   "subscribe": {
+    "key_updates": "重要な更新のみ",
+    "key_updates_hint": "メンション、参加したスレッドへの返信、有効にしている引き継ぎ時のステータス通知を受け取ります。",
+    "follow_all": "すべてのアクティビティを受け取る",
+    "change_default": "デフォルト設定を変更",
     "viaProject": "プロジェクト経由で購読中",
     "projectUnsubscribeHint": "解除は現在のタスクにのみ適用されます。",
     "subscribe": "購読",
@@ -193,6 +198,17 @@
     "employees_group": "デジタル社員"
   },
   "settings": {
+    "others_issues": {
+      "label": "他の人のタスク",
+      "description": "他の人に割り当てられたタスクを自動で購読した場合に受け取る更新を選びます。",
+      "key_updates": "重要な更新のみ",
+      "all": "すべてのアクティビティ"
+    },
+    "leaving": {
+      "title": "受信トレイから移動",
+      "auto_archive": "自分が完了したタスクを自動でアーカイブ",
+      "description": "タスクを完了またはキャンセルすると、そのタスクの自分宛て通知をアーカイブします。"
+    },
     "title": "受信トレイの通知",
     "failed": "通知設定を更新できませんでした",
     "groups": {
@@ -239,6 +255,7 @@
     }
   },
   "toast": {
+    "unsubscribed_archived": "購読を解除してアーカイブしました",
     "archived": "アーカイブしました。「アーカイブ済み」から戻せます",
     "undo": "元に戻す",
     "source_context_retry_started": "元のコンテキストで再試行を開始しました"

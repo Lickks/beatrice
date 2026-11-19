@@ -247,6 +247,7 @@ export const REFRESH_MAP: Rule[] = [
       ...inSpace(s, workspaceKeys.members, workspaceKeys.detail, chatKeys.sessions),
       workspaceKeys.list(),
       inboxKeys.unreadSummary(),
+      chatKeys.unreadSummary(),
     ],
   },
   // 别人经分享链接加入会发 member:added：分享链接的「已用次数」跟着变（它的缓存 staleTime 为无限，只靠事件失效）
@@ -261,7 +262,8 @@ export const REFRESH_MAP: Rule[] = [
   ] },
   {
     prefix: 'space:',
-    keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],
+    keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), chatKeys.unreadSummary(),
+      ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],
   },
   { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
@@ -277,7 +279,7 @@ export const REFRESH_MAP: Rule[] = [
     ],
   },
   // 对话行由 applyChatEvent 原位更新（整行 chat 或消息字段）；这里只刷新在跑队列与未读汇总
-  { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.pending, chatKeys.unread) },
+  { prefix: 'chat:', keys: (s) => [...inSpace(s, chatKeys.pending, chatKeys.unread), chatKeys.unreadSummary()] },
   // 订阅变了：只有开着「我订阅的」筛选的列表结果会变（筛选在服务端算），重取这几份；行上不显示订阅
   { prefix: 'subscriber:', keys: (s, _e, qc) => listsFilteredBy(s, qc, 'subscribed=') },
   // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、开着「已读状态」筛选的列表跟着变；行上不显示未读
@@ -293,6 +295,7 @@ export const REFRESH_MAP: Rule[] = [
   // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
   { prefix: 'employee:', state: true, keys: (s, _e, qc) => [
     ...inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions),
+    chatKeys.unreadSummary(),
     ...listsFilteredBy(s, qc, 'my_work=true'),
   ] },
   {

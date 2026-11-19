@@ -91,8 +91,8 @@ export interface WindowPlacement {
 
 export function isBeatriceInForeground(getWindow?: () => BrowserWindow | null): boolean {
   const host = getWindow?.();
-  if (host && !host.isDestroyed() && host.isFocused()) return true;
-  return BrowserWindow.getAllWindows().some((win) => isFocusedAppContentWindow(win));
+  if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized() && host.isFocused()) return true;
+  return BrowserWindow.getAllWindows().some((win) => isFocusedAppContentWindow(win) && win.isVisible() && !win.isMinimized());
 }
 
 export function snapshotWindowPlacement(win: BrowserWindow): WindowPlacement {

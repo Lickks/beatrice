@@ -3501,6 +3501,10 @@
           "label": "搜索任务",
           "description": "任务列表里打开搜索框"
         },
+        "team-unsubscribe-archive-inbox": {
+          "label": "取消订阅并归档",
+          "description": "取消订阅并归档选中的通知"
+        },
         "team-snooze-inbox": {
           "label": "延后通知",
           "description": "在任务详情中打开通知延后菜单"

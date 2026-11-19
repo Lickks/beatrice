@@ -4,6 +4,8 @@
 
 import type { GoalStatus } from '../goals/model';
 
+export type InboxLanding = { kind: 'comment' | 'run'; id: string };
+
 export interface InboxItem {
   id: string;
   space_id: string;
@@ -30,6 +32,8 @@ export interface InboxItem {
   issue_label_ids?: string[] | null;
   issue_due_date?: string | null;
   snoozed_until?: string | null;
+  landing?: InboxLanding | null;
+  can_unsubscribe_archive?: boolean;
   /** 目标通知（没有任务）：通知指向的目标；目标已删时为 null */
   goal_id?: string | null;
   goal_title?: string | null;

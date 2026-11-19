@@ -58,6 +58,7 @@ import { CHAT_LAUNCHER_CLEARANCE, FloatingChat } from './chat/FloatingChat';
 import { useFloatingChatVisible } from './chat/floatingChatStore';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
+import { useTeamWindowForeground } from './useTeamWindowForeground';
 import { chatApi } from './chat/model';
 import { useContextMenu } from './components/contextMenu';
 import { teamQueryClient } from './query/client';
@@ -359,7 +360,8 @@ function TeamShell() {
   }, [navigate, spaceId, spaces.loaded, spaces.spaces, user?.id]);
 
   // 正在看的对话（对话页 ?session=）不计入侧栏未读
-  const viewingChat = pathname.startsWith(teamPath(spaceId, 'chat')) ? new URLSearchParams(search).get('session') : null;
+  const foreground = useTeamWindowForeground();
+  const viewingChat = foreground && pathname === teamPath(spaceId, 'chat') ? new URLSearchParams(search).get('session') : null;
   const chatUnread = useChatUnread(spaceId, viewingChat);
   const { t: tChat } = useTranslation('teamChat');
   const chatMenu = useContextMenu();

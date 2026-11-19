@@ -64,7 +64,8 @@ import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { chatListOptions, chatUnreadOptions } from '../query/queries';
+import { chatKeys, chatListOptions, chatUnreadOptions } from '../query/queries';
+import { useTeamWindowForeground } from '../useTeamWindowForeground';
 import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer, type ComposerInsert } from './ChatComposer';
@@ -220,6 +221,7 @@ export function ChatWindow({
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
   const chatId = chat?.id ?? null;
+  const foreground = useTeamWindowForeground();
   const messagesQuery = useQuery(chatMessagesOptions(chatId ?? ''), teamQueryClient);
   const pendingQuery = useQuery(chatPendingOptions(chatId ?? ''), teamQueryClient);
   const restoresQuery = useQuery(chatRestoresOptions(chatId ?? ''), teamQueryClient);
@@ -312,7 +314,7 @@ export function ChatWindow({
   }, [chatId, restores, restore]);
 
   useEffect(() => {
-    if (!chatId) return;
+    if (!chatId || !foreground) return;
     // 看到了就清掉列表里的未读点（照 Solo 查看即清 attention），不等 read 回执和实时刷新；主列表、浮动窗口看的都走这里
     if (chat?.has_unread) {
       teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) =>
@@ -326,8 +328,9 @@ export function ChatWindow({
       .catch(() => {})
       .finally(() => {
         void teamQueryClient.invalidateQueries({ queryKey: chatUnreadOptions(spaceId).queryKey });
+        void teamQueryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
       });
-  }, [chatId, chat?.has_unread, spaceId]);
+  }, [chatId, chat?.has_unread, foreground, spaceId]);
 
 
   // 翻附件的顺序：对话里每条消息的附件，按消息先后

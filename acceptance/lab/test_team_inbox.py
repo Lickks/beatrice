@@ -6,9 +6,10 @@ from typing import Any
 
 import pytest
 
-from lab import Node, acc_name
+from lab import ASSIGNED_ISSUE, HAND_IN, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, team
 from test_team_spaces import listen, new_space
+from test_team_tools import by_employee, team_space, wait_run
 
 
 def m(kind: str, ident: str) -> str:
@@ -33,6 +34,48 @@ def comment(node: Node, issue_id: str, content: str) -> dict[str, Any]:
 
 def my_id(node: Node, sid: str) -> str:
     return next(x["user_id"] for x in must(team("GET", f"/spaces/{sid}/members", node), "列成员") if x["role"] == "owner")
+
+
+@pytest.mark.case("W-1180")
+def test_employee_reads_owner_inbox_only_in_owner_triggered_run(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with team_space(cp, me, "claude", fake=True) as (sid, employee):
+        add_member(me, sid, acct.user_id)
+        owner_id = my_id(me, sid)
+        active = new_issue(other, sid, title=acc_name("inbox-owner-live"), assignee_type="member", assignee_id=owner_id)
+        archived = new_issue(other, sid, title=acc_name("inbox-owner-archive"), assignee_type="member", assignee_id=owner_id)
+        archive_row = next(row for row in inbox(me, sid) if row["issue_id"] == archived["id"])
+        must(team("POST", f"/inbox/{archive_row['id']}/archive", me), "准备归档通知")
+        new_issue(me, sid, title=acc_name("inbox-other-live"), assignee_type="member", assignee_id=acct.user_id)
+
+        script = fake(
+            {"tool": "inbox_list", "input": {"type": "issue_assigned"}},
+            {"tool": "inbox_list", "input": {"type": "issue_assigned", "archived": True}},
+            {"tool": "issue_comment_add", "input": {
+                "issue_id": ASSIGNED_ISSUE,
+                "content": (
+                    'active={{recall:"title"\\s*:\\s*"(acc-inbox-owner-live-[^"]+)"}}\n'
+                    'archived={{recall:"title"\\s*:\\s*"(acc-inbox-owner-archive-[^"]+)"}}\n'
+                    'other={{recall:"title"\\s*:\\s*"(acc-inbox-other-live-[^"]+)"}}\n'
+                    'denial={{recall:(unknown tool: inbox_list)}}'
+                ),
+            }},
+            HAND_IN,
+            {"text": "done"},
+        )
+        for actor, allowed in ((me, True), (other, False)):
+            issue = new_issue(actor, sid, assignee_type="employee", assignee_id=employee["id"], description=script)
+            run = wait_run(me, issue["id"])
+            assert run["status"] == "completed", run
+            output = "\n".join(c["content"] for c in by_employee(me, issue["id"], employee))
+            if allowed:
+                assert f'active={active["title"]}' in output and f'archived={archived["title"]}' in output, output
+            else:
+                assert "active=RECALL-NONE" in output and "archived=RECALL-NONE" in output, output
+                assert "denial=unknown tool: inbox_list" in output, output
+            assert "other=RECALL-NONE" in output, output
+        assert any(row["issue_id"] == active["id"] and not row["read"] for row in inbox(me, sid))
 
 
 @pytest.mark.case("W-68")

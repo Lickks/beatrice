@@ -1131,8 +1131,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke(TEAM_CONVERSATION_READ_FILE_CHANNEL, input),
     replayConversation: (input: TeamConversationReplayInput): Promise<TeamConversationReplayResult> =>
       ipcRenderer.invoke(TEAM_CONVERSATION_REPLAY_CHANNEL, input),
-    request: (method: string, path: string, body?: unknown): Promise<unknown> =>
-      ipcRenderer.invoke('team:request', method, path, body ?? null),
+    request: (method: string, path: string, body?: unknown, readId?: string): Promise<unknown> =>
+      ipcRenderer.invoke('team:request', method, path, body ?? null, readId ?? null),
+    cancelRequest: (readId: string): Promise<void> => ipcRenderer.invoke('team:request-cancel', readId),
     upload: (
       spaceId: string,
       file: { filePath: string; filename?: string; contentType?: string } | { filename: string; contentType?: string; base64: string },

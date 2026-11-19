@@ -144,6 +144,7 @@ function renderAt(url: string) {
 /** 对话缓存靠实时同步更新：emit 的事件也送给它 */
 let sync: RealtimeSync;
 beforeEach(() => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   vi.stubGlobal('CSS', { ...CSS, escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (character) => `\\${character}`) });
   window.electronAPI = { ...window.electronAPI, onSelectionContextMenuAddToChat: vi.fn(() => () => {}), team: { ...window.electronAPI?.team, readConversationFile: vi.fn().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 }) } } as never;
   Element.prototype.scrollTo ??= function (x?: ScrollToOptions | number) { this.scrollTop = typeof x === 'number' ? x : x?.top ?? this.scrollTop; };
@@ -165,6 +166,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   sync.dispose();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -856,6 +858,17 @@ describe('ChatPage', () => {
     const { container } = renderAt('/team/s1/chat');
     await waitFor(() => expect(container.querySelector('[data-chat-id="c1"] [data-chat-unread]')).toBeTruthy());
     fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/read'));
+  });
+
+  it('waits to send the read receipt until the chat window is visible and focused', async () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1', { has_unread: true, unread_count: 1 })] });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await waitFor(() => expect(container.querySelector('[data-chat-id="c1"]')).toBeTruthy());
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/chats/c1/read');
+    visible.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/read'));
   });
 

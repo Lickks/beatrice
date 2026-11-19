@@ -46,11 +46,12 @@ const MAX_FRAMES = 30;
  * 只改它自己的滚动容器的 scrollTop、不用 scrollIntoView（照 Multica：后者会把外层 overflow:hidden 的壳一起推走）；
  * 线程展开、长评论展开、Markdown 渲染会让位置变，逐帧重新居中直到稳定。评论已被真删、找不到就什么都不做。
  */
-export function useCommentLanding(commentId: string | null | undefined, ready: boolean): string | null {
+export function useCommentLanding(commentId: string | null | undefined, ready: boolean, attempt?: number): string | null {
   const [highlighted, setHighlighted] = useState<string | null>(null);
-  const landed = useRef<string | null>(null);
+  const landed = useRef<{ commentId: string; attempt?: number } | null>(null);
   useEffect(() => {
-    if (!commentId || !ready || landed.current === commentId) return;
+    const alreadyLanded = () => landed.current?.commentId === commentId && landed.current?.attempt === attempt;
+    if (!commentId || !ready || alreadyLanded()) return;
     let raf = 0;
     let fade = 0;
     let frames = 0;
@@ -62,8 +63,8 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
         if (++frames < MAX_FRAMES) raf = requestAnimationFrame(tick);
         return;
       }
-      if (landed.current !== commentId) {
-        landed.current = commentId;
+      if (!alreadyLanded()) {
+        landed.current = { commentId, attempt };
         frames = 0;
         setHighlighted(commentId);
         fade = window.setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);
@@ -84,6 +85,6 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
       cancelAnimationFrame(raf);
       clearTimeout(fade);
     };
-  }, [commentId, ready]);
+  }, [commentId, ready, attempt]);
   return highlighted;
 }

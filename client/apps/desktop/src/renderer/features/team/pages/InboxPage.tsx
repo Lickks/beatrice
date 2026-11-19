@@ -13,6 +13,7 @@ import {
   ArchiveRestore,
   ArrowUpRight,
   ArrowLeft,
+  BellOff,
   Check,
   CheckCheck,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
   MoreHorizontal,
   Settings,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -71,6 +73,7 @@ import {
   toggle,
   type InboxFilters,
   type InboxItem,
+  type InboxLanding,
   type InboxView,
 } from '../inbox/inboxModel';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
@@ -85,6 +88,8 @@ import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '..
 import { matches, useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamSettingsPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { issueChildrenOptions, issueSubscribersOptions } from '../query/issueDetail';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
 import {
@@ -244,11 +249,62 @@ interface RowActions {
   onMarkRead: (item: InboxItem) => void;
   onMarkUnread: (item: InboxItem) => void;
   onToggleArchive: (item: InboxItem) => void;
+  onUnsubscribeArchive: (item: InboxItem, scope: 'issue' | 'subtree') => void;
   onSnooze: (item: InboxItem, until: string | null) => void;
   onSnoozeCustom: (item: InboxItem) => void;
 }
 
-function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: InboxView; actions: RowActions; t: T }) {
+function UnsubscribeScopeItems({ item, actions, t }: Pick<RowMenuProps, 'item' | 'actions' | 't'>) {
+  return (
+    <>
+      <DropdownMenuItem onSelect={() => actions.onUnsubscribeArchive(item, 'issue')}>{t('subscribe.unsubscribe_this')}</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => actions.onUnsubscribeArchive(item, 'subtree')}>{t('subscribe.unsubscribe_subtree')}</DropdownMenuItem>
+    </>
+  );
+}
+
+type RowMenuProps = { item: InboxItem; view: InboxView; actions: RowActions; t: T };
+
+function RowUnsubscribeArchive({ item, actions, t }: Pick<RowMenuProps, 'item' | 'actions' | 't'>) {
+  const children = useQuery(issueChildrenOptions(item.issue_id ?? ''), teamQueryClient).data;
+  if (children?.issues.length === 0) {
+    return <DropdownMenuItem onSelect={() => actions.onUnsubscribeArchive(item, 'issue')}>
+      <BellOff size={14} className="mr-2" />{t('context_menu.unsubscribe_archive')}
+    </DropdownMenuItem>;
+  }
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger><BellOff size={14} className="mr-2" />{t('context_menu.unsubscribe_archive')}</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent><UnsubscribeScopeItems item={item} actions={actions} t={t} /></DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+function UnsubscribeArchiveHeader({ item, actions, t }: Pick<RowMenuProps, 'item' | 'actions' | 't'>) {
+  const [open, setOpen] = useState(false);
+  const children = useQuery(issueChildrenOptions(item.issue_id ?? ''), teamQueryClient).data;
+  const subscribers = useQuery(issueSubscribersOptions(item.issue_id ?? ''), teamQueryClient).data;
+  const offered = subscribers?.some((s) => s.user_id === item.recipient_id && s.user_type === 'member');
+  const action = () => children?.issues.length === 0 ? actions.onUnsubscribeArchive(item, 'issue') : setOpen(true);
+  useTeamShortcut('team-unsubscribe-archive-inbox', offered ? action : null);
+  if (!offered) return null;
+  const label = t('context_menu.unsubscribe_archive');
+  const button = (
+    <button type="button" aria-label={label} title={label}
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
+      onClick={children?.issues.length === 0 ? action : undefined}>
+      <BellOff size={14} />
+    </button>
+  );
+  return children?.issues.length === 0 ? button : (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end"><UnsubscribeScopeItems item={item} actions={actions} t={t} /></DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function RowMenuItems({ item, view, actions, t }: RowMenuProps) {
   return (
     <>
       <DropdownMenuItem onSelect={() => actions.onOpen(item)}>
@@ -275,6 +331,7 @@ function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: Inbox
         {view === 'archived' ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
         {t(view === 'archived' ? 'context_menu.unarchive' : 'context_menu.archive')}
       </DropdownMenuItem>
+      {item.can_unsubscribe_archive && view !== 'archived' && <RowUnsubscribeArchive item={item} actions={actions} t={t} />}
     </>
   );
 }
@@ -309,6 +366,10 @@ const InboxRow = memo(function InboxRow({
   const title = item.issue_title ?? item.goal_title ?? item.title;
   const canSnooze = Boolean(item.issue_id) && view !== 'archived';
   const snoozeLabel = t(view === 'snoozed' ? 'snooze.change' : 'snooze.action');
+  const updatedValue = item.failed ? null : item.details?.to;
+  const updatedStatus = item.type === 'status_changed' && typeof updatedValue === 'string' ? updatedValue : null;
+  const updatedPriority = item.type === 'priority_changed' && typeof updatedValue === 'string' ? updatedValue : null;
+  const updateName = updatedStatus ? statusName(updatedStatus) : updatedPriority ? priorityLabel(t, updatedPriority) : null;
   return (
     <div
       role="button"
@@ -382,9 +443,16 @@ const InboxRow = memo(function InboxRow({
               </span>
             )}
             {item.issue_identifier && <span className="mr-1.5 shrink-0">{item.issue_identifier}</span>}
-            <span className="truncate">
-              {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang, catalog.actorName)}
-            </span>
+            {updateName ? (
+              <span className="flex min-w-0 items-baseline gap-1" title={detailLabel(t, item, statusName, lang, catalog.actorName)}>
+                <span className="min-w-0 truncate">{t(updatedStatus ? 'labels.set_status_to' : 'labels.set_priority_to')}{' '}</span>
+                <span className="max-w-[75%] shrink-0 truncate">{updateName}</span>
+              </span>
+            ) : (
+              <span className="truncate">
+                {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang, catalog.actorName)}
+              </span>
+            )}
           </p>
           <span className={cn('flex items-center gap-2', LIST_ROW_TIME)}>
             {activity && (
@@ -721,6 +789,7 @@ function InboxBody() {
   const viewParam = params.get('view');
   const view: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
   const [selectedKey, setSelectedKey] = useState(urlIssue);
+  const [chosenLanding, setChosenLanding] = useState<{ key: string; landing: InboxLanding | null; attempt: number } | null>(null);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
@@ -731,7 +800,7 @@ function InboxBody() {
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
-  useEffect(() => setSelectedKey(urlIssue), [urlIssue, navKey]);
+  useEffect(() => { setSelectedKey(urlIssue); setChosenLanding(null); }, [urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -792,6 +861,7 @@ function InboxBody() {
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
   // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
   const shown = useDeferredValue(selected);
+  const landing = shown && chosenLanding?.key === groupKey(shown) ? chosenLanding.landing : shown?.landing;
   // 详情还没切过去的这段，顶部进度条亮着（按 key 比：列表重取换了对象不算在切）
   useReportNavigating((shown && groupKey(shown)) !== (selected && groupKey(selected)));
   const blank = loaded && grouped.length === 0 && filterCount(effectiveFilters) === 0;
@@ -836,7 +906,9 @@ function InboxBody() {
   };
 
   const select = (item: InboxItem) => {
-    setSelectedKey(groupKey(item));
+    const key = groupKey(item);
+    setSelectedKey(key);
+    setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
     if (view === 'inbox' && !item.read) {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');
@@ -848,7 +920,7 @@ function InboxBody() {
     if (key !== selectedKey) return;
     const index = visible.findIndex((i) => groupKey(i) === key);
     const next = visible[index + 1] ?? visible[index - 1];
-    setSelectedKey(next ? groupKey(next) : '');
+    setSelectedKey((current) => current === key ? (next ? groupKey(next) : '') : current);
   };
 
   const changeSnooze = async (item: InboxItem, until: string | null, undo = false) => {
@@ -874,6 +946,29 @@ function InboxBody() {
     onOpen: select,
     onSnooze: (item, until) => void changeSnooze(item, until),
     onSnoozeCustom: setCustomSnooze,
+    onUnsubscribeArchive: (item, scope) => {
+      const path = `/team/v1/inbox/${encodeURIComponent(item.id)}/unsubscribe-archive`;
+      void (async () => {
+        try {
+          const result = await teamApi.post<{ unsubscribed_at: string | null }>(path, { scope });
+          selectAdjacent(item);
+          patch((items) => items.filter((row) => groupKey(row) !== groupKey(item)));
+          toast.info(t('toast.unsubscribed_archived'), {
+            duration: TOAST_ACTION_MS,
+            ...(scope === 'issue' && { action: {
+              label: t('toast.undo'),
+              onClick: async () => {
+                await undoUnsubscribeArchive(path, result.unsubscribed_at);
+              },
+            } }),
+          });
+        } catch (error) {
+          toast.error(decodeTeamError(error).message);
+        } finally {
+          refresh();
+        }
+      })();
+    },
     onMarkRead: (item) => {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');
@@ -901,6 +996,16 @@ function InboxBody() {
         },
       });
     },
+  };
+
+  const undoUnsubscribeArchive = async (path: string, unsubscribedAt: string | null) => {
+    try {
+      await teamApi.post(`${path}/undo`, { unsubscribed_at: unsubscribedAt });
+    } catch (error) {
+      toast.error(decodeTeamError(error).message);
+    } finally {
+      refresh();
+    }
   };
 
   // 选中的这条按 E 归档（已归档里是恢复，照 Multica archiveInboxItem）；焦点在输入框、有弹层时不抢
@@ -1172,12 +1277,15 @@ function InboxBody() {
           <IssueDetailEmbed
             key={shown.issue_id}
             issueId={shown.issue_id}
-            commentId={shown.details?.comment_id ? String(shown.details.comment_id) : undefined}
+            commentId={landing?.kind === 'comment' ? landing.id : undefined}
+            runId={landing?.kind === 'run' ? landing.id : undefined}
+            landingAttempt={chosenLanding?.key === groupKey(shown) ? chosenLanding.attempt : undefined}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
-            extraActions={view !== 'archived' && (
+            extraActions={view !== 'archived' && (<>
+              {shown.can_unsubscribe_archive && <UnsubscribeArchiveHeader item={shown} actions={actions} t={t} />}
               <DropdownMenu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
                 <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
@@ -1190,7 +1298,7 @@ function InboxBody() {
                   <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(shown, until)} onCustom={() => actions.onSnoozeCustom(shown)} />
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
+            </>)}
           />
         ) : shown?.goal_id ? (
           <GoalDetailEmbed

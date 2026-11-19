@@ -125,6 +125,9 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       const ids = [id, issue?.duplicate_of_issue_id, prev?.duplicate_of_issue_id, p.issue_id];
       soonWhere('duplicates', (own, data) => ids.includes(own) || ((data as IssueDuplicates | undefined)?.duplicates ?? []).some((d) => ids.includes(d.id)));
       if (id) soon(issueDetailKeys.pullRequests(id));
+      if (id && p.changes?.some?.((field: string) => ['assignee_type', 'assignee_id', 'project_id'].includes(field))) {
+        soon(issueDetailKeys.subscribers(id));
+      }
       if (type === 'issue:deleted' || issue?.parent_id !== prev?.parent_id || p.changes?.includes?.('title')) {
         soonWhere('subtree-runs', () => true);
       }

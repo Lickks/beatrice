@@ -621,13 +621,16 @@ def test_unread_count_sums_assistant_replies_across_own_active_chats() -> None:
     _answer(h, x, {"id": c1}, "q2", "a2")
     _answer(h, x, {"id": c2}, "q3", "a3")
     assert api(h, "GET", url, x.alice) == {"count": 3, "by_chat": {c1: 2, c2: 1}}
+    assert api(h, "GET", "/v1/chats/unread-summary", x.alice) == {"tsp": 3}
     # 别人看不到我的对话未读
     assert api(h, "GET", url, x.bob) == {"count": 0, "by_chat": {}}
+    assert api(h, "GET", "/v1/chats/unread-summary", x.bob) == {}
     api(h, "POST", f"/v1/chats/{c1}/read", x.alice)
     assert api(h, "GET", url, x.alice) == {"count": 1, "by_chat": {c2: 1}}
     # 归档的对话不计入
     api(h, "PATCH", f"/v1/chats/{c2}/archive", x.alice, {"archived": True})
     assert api(h, "GET", url, x.alice) == {"count": 0, "by_chat": {}}
+    assert api(h, "GET", "/v1/chats/unread-summary", x.alice) == {}
 
 
 def test_messages_pagination() -> None:

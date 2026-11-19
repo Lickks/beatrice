@@ -3,7 +3,7 @@
  * 详情页头部右侧多一个「在任务页打开」/「在目标页打开」。
  * - `returnTo`：能恢复当前选中的收件箱地址。打开详情页前先把它换进历史，详情页面包屑前的「收件箱」和后退都回到这里。
  * - `onBack`：窄窗口只显示详情时给，面包屑前出「收件箱」返回列表。
- * - `commentId`：评论类通知的那条评论，任务详情打开后滚过去高亮（照 Multica highlightCommentId）。
+ * - `commentId` / `runId`：通知所指的时间线条目，任务详情打开后滚过去高亮。
  */
 import { ExternalLink } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -21,13 +21,15 @@ interface EmbedProps {
 
 interface IssueEmbedActions {
   commentId?: string;
+  runId?: string;
+  landingAttempt?: number;
   /** 任务详情头部「标记为已完成 / 归档」处理完后调：归档这条通知 */
   onDone?: () => void;
   onDeleted?: () => void;
   extraActions?: ReactNode;
 }
 
-function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId, extraActions }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
+function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId, runId, landingAttempt, extraActions }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
   const { t } = useTranslation('teamInbox');
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -51,7 +53,9 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId,
     <div className="flex min-h-0 min-w-0 flex-1">
       <Routes location={`${base}/${encodeURIComponent(id)}`}>
         {kind === 'issue' ? (
-          <Route path=":issueId" element={<IssueDetailPage extraActions={<>{extraActions}{open}</>} onDone={onDone} onDeleted={onDeleted} back={back} highlightCommentId={commentId} readsInbox={false} />} />
+          <Route path=":issueId" element={<IssueDetailPage extraActions={<>{extraActions}{open}</>} onDone={onDone}
+            onDeleted={onDeleted} back={back} highlightCommentId={commentId} highlightRunId={runId}
+            landingAttempt={landingAttempt} readsInbox={false} />} />
         ) : (
           <Route path=":goalId" element={<GoalDetailPage extraActions={open} back={back} />} />
         )}

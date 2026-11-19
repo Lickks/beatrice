@@ -560,8 +560,8 @@ class RunService:
                     pending.coalesced_comment_ids_json = coalesced
                     pending.trigger_comment_id = trigger_comment_id
                     pending.trigger_summary = summary
-                    if originator_user_id:
-                        pending.originator_user_id = originator_user_id
+                    # 合并后这轮回答最新评论，归属也随它更新。无可验证上游时清除旧授权。
+                    pending.originator_user_id = originator_user_id
                 if handoff_note and handoff_note not in (pending.handoff_note or ""):
                     pending.handoff_note = "\n\n".join(x for x in (pending.handoff_note, handoff_note) if x)
                 _publish_run(session, "run:queued", run_view(session, pending), pending)

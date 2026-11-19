@@ -93,12 +93,13 @@ def test_comment_triggers_coalesce_into_one_queued_run() -> None:
     x = setup(h)
     c1 = add_comment(h, x.alice["id"])
     c2 = add_comment(h, x.alice["id"], root=c1)  # 同一线程里的连续评论合并（Multica 按线程根去重）
-    a = enqueue(h, x, trigger_source="mention", trigger_comment_id=c1)
+    a = enqueue(h, x, trigger_source="mention", trigger_comment_id=c1, originator_user_id=x.alice["id"])
     b = enqueue(h, x, trigger_source="mention", trigger_comment_id=c2)
     assert a["status"] == "queued" and b == {"status": "coalesced", "run_id": a["run_id"], "reason": "coalesced"}
     with h.ctx.session() as s:
         run = s.get(tm.TeamRun, a["run_id"])
         assert run.trigger_comment_id == c2 and run.coalesced_comment_ids_json == [c1]
+        assert run.originator_user_id is None
 
 
 def test_claim_dispatch_payload_and_same_issue_serialized() -> None:

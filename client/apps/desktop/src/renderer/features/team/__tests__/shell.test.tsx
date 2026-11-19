@@ -68,6 +68,7 @@ vi.mock('@/components/sidebar/SortableList', () => ({
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { ModeSwitcher } from '../ModeSwitcher';
+import { TeamApiError } from '../api';
 import { loadMode, loadRoute, saveRoute, teamMode } from '../modeStore';
 import { issueDrafts } from '../issues/draftStore';
 import { UnreadBadge } from '../NavBits';
@@ -244,7 +245,7 @@ describe('ModeSwitcher', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'switcher.solo' }));
     await waitFor(() => expect(where()).toBe('/cc-agent/sess-1'));
 
-    respond({ '/team/v1/issues/i7': new Error('404') });
+    respond({ '/team/v1/issues/i7': new TeamApiError('not found', 'team_issue_not_found', 404) });
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
     await waitFor(() => expect(where()).toBe('/team/s2/inbox'));
@@ -494,6 +495,14 @@ describe('TeamLayout', () => {
     expect(setTeamUnread).not.toHaveBeenCalledWith(0); // 挂载时的空初值不清角标
   });
 
+  it('includes unread replies in the macOS badge while keeping the inbox count in the sidebar', async () => {
+    const setTeamUnread = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('electronAPI', { platform: 'darwin', notificationSetTeamUnread: setTeamUnread });
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': { s1: 2, s2: 5 },
+      '/team/v1/chats/unread-summary': { s1: 3, s2: 1 }, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(setTeamUnread).toHaveBeenLastCalledWith(11));
+  });
   it('collapses with Ctrl+B, opens new issue with C, and folds groups', async () => {
     respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
     renderAt('/team/s1/issues');

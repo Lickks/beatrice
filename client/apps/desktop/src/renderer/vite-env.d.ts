@@ -1177,7 +1177,8 @@ interface ElectronAPI {
     replayConversation: (
       input: import('../shared/teamConversation').TeamConversationReplayInput,
     ) => Promise<import('../shared/teamConversation').TeamConversationReplayResult>;
-    request: (method: string, path: string, body?: unknown) => Promise<unknown>;
+    request: (method: string, path: string, body?: unknown, readId?: string) => Promise<unknown>;
+    cancelRequest: (readId: string) => Promise<void>;
     upload: (
       spaceId: string,
       file:

@@ -49,6 +49,7 @@
     }
   },
   "context_menu": {
+    "unsubscribe_archive": "取消訂閱並封存",
     "open": "開啟",
     "mark_read": "標為已讀",
     "mark_unread": "標為未讀",
@@ -178,6 +179,10 @@
     "load_failed": "通知載入失敗"
   },
   "subscribe": {
+    "key_updates": "僅關鍵更新",
+    "key_updates_hint": "你會收到點名提及、參與過的討論中的回覆，以及已開啟的任務交接狀態提醒。",
+    "follow_all": "接收全部動態",
+    "change_default": "變更預設設定",
     "viaProject": "透過專案訂閱",
     "projectUnsubscribeHint": "取消只影響目前的任務，仍會訂閱整個專案。",
     "subscribe": "訂閱",
@@ -193,6 +198,17 @@
     "employees_group": "數位員工"
   },
   "settings": {
+    "others_issues": {
+      "label": "別人的任務",
+      "description": "選擇自動訂閱別人負責的任務後接收哪些動態。",
+      "key_updates": "僅關鍵更新",
+      "all": "全部動態"
+    },
+    "leaving": {
+      "title": "移出收件匣",
+      "auto_archive": "自動封存我完成的任務",
+      "description": "你完成或取消任務時，封存你在該任務上的通知。"
+    },
     "title": "收件箱通知",
     "failed": "更新通知設置失敗",
     "groups": {
@@ -239,6 +255,7 @@
     }
   },
   "toast": {
+    "unsubscribed_archived": "已取消訂閱並封存",
     "archived": "已歸檔，可在「已歸檔」中恢復",
     "undo": "復原",
     "source_context_retry_started": "已用原本的上下文開始重試"

@@ -49,6 +49,7 @@
     }
   },
   "context_menu": {
+    "unsubscribe_archive": "Unsubscribe and archive",
     "open": "Open",
     "mark_read": "Mark as read",
     "mark_unread": "Mark as unread",
@@ -178,6 +179,10 @@
     "load_failed": "Couldn't load notifications"
   },
   "subscribe": {
+    "key_updates": "Key updates only",
+    "key_updates_hint": "You receive mentions, replies in threads you joined, and enabled status notifications when work needs a handoff.",
+    "follow_all": "Get all activity",
+    "change_default": "Change the default",
     "viaProject": "Subscribed through project",
     "projectUnsubscribeHint": "Unsubscribing here applies to this issue. The project subscription stays active.",
     "subscribe": "Subscribe",
@@ -193,6 +198,17 @@
     "employees_group": "Digital employees"
   },
   "settings": {
+    "others_issues": {
+      "label": "Other people’s issues",
+      "description": "Choose which updates to receive when you automatically follow an issue assigned to someone else.",
+      "key_updates": "Key updates only",
+      "all": "All activity"
+    },
+    "leaving": {
+      "title": "Leaving the inbox",
+      "auto_archive": "Automatically archive issues I complete",
+      "description": "Archive your notifications on an issue when you complete or cancel it."
+    },
     "title": "Inbox notifications",
     "failed": "Failed to update notification settings",
     "groups": {
@@ -239,6 +255,7 @@
     }
   },
   "toast": {
+    "unsubscribed_archived": "Unsubscribed and archived",
     "archived": "Archived — restore it from Archived",
     "undo": "Undo",
     "source_context_retry_started": "Retrying with the original context"

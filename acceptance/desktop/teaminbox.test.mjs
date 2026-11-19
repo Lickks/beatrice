@@ -66,6 +66,29 @@ after(async () => {
 
 const rows = () => page.getByTestId('inbox-row');
 
+test(acc.case('D-2291', '通过实际 Team IPC 取消收件箱读取，下一次读取正常'), async () => {
+  const { space, issue } = await setup();
+  await go(page, `#/team/${space.id}/inbox`);
+  const result = await page.evaluate(async ({ spaceId, issueId }) => {
+    const team = window.electronAPI.team;
+    const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
+    const readId = crypto.randomUUID();
+    const first = team.request('GET', path, undefined, readId).then(
+      () => ({ code: 'completed', status: 200 }),
+      (error) => {
+        const message = String(error.message ?? error);
+        const from = message.indexOf('{"team":true');
+        return from >= 0 ? JSON.parse(message.slice(from)) : { code: message, status: 0 };
+      },
+    );
+    await team.cancelRequest(readId);
+    const failure = await first;
+    const next = await team.request('GET', path, undefined, crypto.randomUUID());
+    return { code: failure.code, status: failure.status, found: next.items.some((item) => item.issue_id === issueId) };
+  }, { spaceId: space.id, issueId: issue.id });
+  assert.deepEqual(result, { code: 'request_canceled', status: 499, found: true });
+});
+
 async function until(pred, label, timeout = 15_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {

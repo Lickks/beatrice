@@ -41,7 +41,7 @@ const retryUnlessNotFound = (count: number, error: unknown) => decodeTeamError(e
 export const issueDetailOptions = (issueId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.detail(issueId),
-    queryFn: () => teamApi.get<TeamIssue>(issuePath(issueId)),
+    queryFn: ({ signal }) => teamApi.get<TeamIssue>(issuePath(issueId), signal),
     retry: retryUnlessNotFound,
     enabled: !!issueId,
   });
@@ -57,9 +57,9 @@ export type TimelineData = InfiniteData<TimelinePage, string | null>;
 export const issueTimelineOptions = (issueId: string) =>
   infiniteQueryOptions({
     queryKey: issueDetailKeys.timeline(issueId),
-    queryFn: async ({ pageParam }): Promise<TimelinePage> => {
+    queryFn: async ({ pageParam, signal }): Promise<TimelinePage> => {
       const page = await teamApi.get<TimelinePage>(
-        `${issuePath(issueId)}/timeline${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`);
+        `${issuePath(issueId)}/timeline${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`, signal);
       return { entries: page?.entries ?? [], next_cursor: page?.next_cursor ?? null };
     },
     initialPageParam: null as string | null,
@@ -70,7 +70,7 @@ export const issueTimelineOptions = (issueId: string) =>
 export const issueTimelineThreadOptions = (issueId: string, commentId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.timelineThread(issueId, commentId),
-    queryFn: () => teamApi.get<TimelineEntry[]>(`${issuePath(issueId)}/timeline/thread/${encodeURIComponent(commentId)}`),
+    queryFn: ({ signal }) => teamApi.get<TimelineEntry[]>(`${issuePath(issueId)}/timeline/thread/${encodeURIComponent(commentId)}`, signal),
     retry: retryUnlessNotFound,
   });
 
@@ -87,14 +87,14 @@ export interface TimelineCommentMatch {
 export const issueTimelineSearchOptions = (issueId: string, query: string) =>
   queryOptions({
     queryKey: issueDetailKeys.timelineSearch(issueId, query),
-    queryFn: () => teamApi.get<TimelineCommentMatch[]>(`${issuePath(issueId)}/timeline/search?q=${encodeURIComponent(query)}`),
+    queryFn: ({ signal }) => teamApi.get<TimelineCommentMatch[]>(`${issuePath(issueId)}/timeline/search?q=${encodeURIComponent(query)}`, signal),
     enabled: !!issueId && !!query && query.length <= 256,
   });
 
 export const issueTimelineAttachmentsOptions = (issueId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.timelineAttachments(issueId),
-    queryFn: () => teamApi.get<TeamAttachment[]>(`${issuePath(issueId)}/timeline/attachments`),
+    queryFn: ({ signal }) => teamApi.get<TeamAttachment[]>(`${issuePath(issueId)}/timeline/attachments`, signal),
     enabled: !!issueId,
   });
 
@@ -102,8 +102,8 @@ export const issueTimelineAttachmentsOptions = (issueId: string) =>
 export const issueRunsOptions = (issueId: string, includeDescendants = false) =>
   queryOptions({
     queryKey: includeDescendants ? issueDetailKeys.subtreeRuns(issueId) : issueDetailKeys.runs(issueId),
-    queryFn: async () => {
-      const v = await teamApi.get<TeamRun[]>(`${issuePath(issueId)}/runs${includeDescendants ? '?include_descendants=true' : ''}`);
+    queryFn: async ({ signal }) => {
+      const v = await teamApi.get<TeamRun[]>(`${issuePath(issueId)}/runs${includeDescendants ? '?include_descendants=true' : ''}`, signal);
       return Array.isArray(v) ? v : [];
     },
     enabled: !!issueId,
@@ -112,7 +112,7 @@ export const issueRunsOptions = (issueId: string, includeDescendants = false) =>
 export const issueChildrenOptions = (issueId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.children(issueId),
-    queryFn: async () => (await teamApi.get<ChildrenResult>(`${issuePath(issueId)}/children`)) ?? { issues: [], groups: [] },
+    queryFn: async ({ signal }) => (await teamApi.get<ChildrenResult>(`${issuePath(issueId)}/children`, signal)) ?? { issues: [], groups: [] },
     enabled: !!issueId,
   });
 
@@ -150,8 +150,8 @@ export const issuePullRequestsOptions = (issueId: string) =>
 export const issueSubscribersOptions = (issueId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.subscribers(issueId),
-    queryFn: async () => {
-      const v = await teamApi.get<IssueSubscriber[]>(`${issuePath(issueId)}/subscribers`);
+    queryFn: async ({ signal }) => {
+      const v = await teamApi.get<IssueSubscriber[]>(`${issuePath(issueId)}/subscribers`, signal);
       return Array.isArray(v) ? v : [];
     },
     enabled: !!issueId,

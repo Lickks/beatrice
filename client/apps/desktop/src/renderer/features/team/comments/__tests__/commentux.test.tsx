@@ -446,11 +446,11 @@ describe('timeline', () => {
     });
     const { result } = renderHook(() => useIssueDetail('i1'));
     await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'c1']));
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline');
-    expect(get).not.toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline', expect.any(AbortSignal));
+    expect(get).not.toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary', expect.any(AbortSignal));
     act(() => result.current.loadOlder());
     await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['root', 'old', 'c1']));
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary');
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?cursor=boundary', expect.any(AbortSignal));
   });
 });
 
@@ -516,6 +516,21 @@ describe('inbox corner character', () => {
     );
     act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item: { ...item, id: 'n2', type: 'task_failed', body: 'boom' } } }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'n2', kind: 'error', body: 'failure.generic' })));
+  });
+
+  it('notifies for the same chat while the window is in the background', async () => {
+    answer({});
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    render(<MemoryRouter initialEntries={['/team/s2/chat?session=c7']}><Host /></MemoryRouter>);
+    const payload = { chat_id: 'c7', notification_title: 'My chat', message: { id: 'm1', content: 'Reply' } };
+    act(() => events.handler?.({ type: 'chat:done', space_id: 's2', payload }));
+    expect(notify).not.toHaveBeenCalled();
+    visibility.mockReturnValue('hidden');
+    act(() => events.handler?.({ type: 'chat:done', space_id: 's2', payload }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: 'chat:m1', route: '/team/s2/chat?session=c7',
+    })));
+    visibility.mockRestore();
   });
 
   it('stays quiet when the space is muted or while I am looking at that issue', async () => {

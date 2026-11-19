@@ -409,6 +409,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务, 一次最多 100 条, 返回的 next_offset 不为空就带它当 offset 接着取。',
       '「我的任务 → 我创建的」含本人创建和在私聊或快速创建中直接请数字员工代建的任务。任务详情显示实际创建者及请求人，issue_list 的 created_by_user_id 可按这套口径筛选。',
       '收件箱按通知组分页，按项目等条件筛选时覆盖全部通知，也可在任务详情按 H 延后通知，到期显示期间新增动态数；项目详情可订阅整个项目。Solo 可用 project_subscription 和 issue_inbox_snooze 处理本人的订阅与延后。团队对话的后台回复提醒可在通知设置开关。',
+      'beatrice_team 的 inbox_list 可按项目、类型只读查询本人的当前或归档通知。数字员工只有在本轮运行的可信上游发起人是员工所有者时，才能读取该所有者的通知。issue_subscriber_list 返回真人订阅者的通知强度。',
       'Team 对话可以对数字员工已完成的回复加批注，随下一条发送；对话导航支持一键全部已读。任务评论或回复里敲斜杠，能选快捷操作或不唤醒员工的 /note；继续输入技能名会即时列出当前接收员工已启用的技能，选中后随评论送给该员工。对话输入框也可用斜杠选技能。',
       'Team 对话发送遇到连接中断，可以重试原输入。服务器返回首次接收的回执，同一提交只派发一次；对话历史显示当前仍保留的消息。',
       '工作流步骤可交给小队，由队长接手。新建工作流状态时可指定图标。issue_status_list / issue_status_get 可读团队状态库，所有者和管理员可用 issue_status_create / issue_status_update / issue_status_archive 管理状态。图标填空字符串可恢复分类默认图标。任务或命名工作流仍在使用的状态暂不能归档。',

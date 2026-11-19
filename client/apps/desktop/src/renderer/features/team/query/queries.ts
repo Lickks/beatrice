@@ -81,6 +81,7 @@ export const chatKeys = {
   /** 有一轮没结束的对话 */
   pending: (spaceId: string) => ['chat', spaceId, 'pending'] as const,
   unread: (spaceId: string) => ['chat', spaceId, 'unread'] as const,
+  unreadSummary: () => ['chat', 'unread-summary'] as const,
 };
 export const runKeys = {
   all: (spaceId: string) => ['runs', spaceId] as const,
@@ -159,7 +160,7 @@ export const squadAllListOptions = (spaceId: string) =>
 export const projectListOptions = (spaceId: string, archived = false) =>
   queryOptions({
     queryKey: archived ? [...projectKeys.all(spaceId), "archived"] as const : projectKeys.list(spaceId),
-    queryFn: async () => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects${archived ? "?archived=true" : ""}`)),
+    queryFn: async ({ signal }) => array(await teamApi.get<ProjectRow[]>(`${base(spaceId)}/projects${archived ? "?archived=true" : ""}`, signal)),
     enabled: !!spaceId,
   });
 export const assigneeFrequencyOptions = (spaceId: string) =>
@@ -179,15 +180,21 @@ export const spaceDetailOptions = (spaceId: string) =>
 export const spaceListOptions = () =>
   queryOptions({
     queryKey: workspaceKeys.list(),
-    queryFn: async () => array(await teamApi.get<TeamSpace[]>('/team/v1/spaces')),
+    queryFn: async ({ signal }) => array(await teamApi.get<TeamSpace[]>('/team/v1/spaces', signal)),
   });
 export const unreadSummaryOptions = () =>
   queryOptions({
     queryKey: inboxKeys.unreadSummary(),
-    queryFn: async () => {
-      const summary = await teamApi.get<Record<string, number>>('/team/v1/inbox/unread-summary');
+    queryFn: async ({ signal }) => {
+      const summary = await teamApi.get<Record<string, number>>('/team/v1/inbox/unread-summary', signal);
       return summary && typeof summary === 'object' ? summary : {};
     },
+  });
+
+export const chatUnreadSummaryOptions = () =>
+  queryOptions({
+    queryKey: chatKeys.unreadSummary(),
+    queryFn: ({ signal }) => teamApi.get<Record<string, number>>('/team/v1/chats/unread-summary', signal),
   });
 
 export const pinListOptions = (spaceId: string, userId: string) =>
@@ -268,7 +275,7 @@ export interface SearchCatalogIssue {
 export const searchCatalogOptions = (spaceId: string) =>
   queryOptions({
     queryKey: issueKeys.searchCatalog(spaceId),
-    queryFn: async () => array((await teamApi.get<{ issues: SearchCatalogIssue[] }>(`${base(spaceId)}/search/catalog`))?.issues),
+    queryFn: async ({ signal }) => array((await teamApi.get<{ issues: SearchCatalogIssue[] }>(`${base(spaceId)}/search/catalog`, signal))?.issues),
     // 任务一有实时事件就失效；这里只防没事件时反复重取
     staleTime: CATALOG_STALE_MS,
     enabled: !!spaceId,

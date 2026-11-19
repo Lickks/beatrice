@@ -10,6 +10,7 @@ import { Bell, BellOff, Check, Users } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -20,7 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { matchesPinyin } from '../employees/activity';
-import { useTeamSpaceId } from '../nav';
+import { teamSettingsPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueChildrenOptions, issueDetailKeys, issueSubscribersOptions } from '../query/issueDetail';
 import { employeeListOptions } from '../query/queries';
@@ -33,6 +34,7 @@ export interface IssueSubscriber {
   user_type: 'member' | 'employee';
   name: string;
   reason: string;
+  delivery?: 'all' | 'key_updates' | 'delegated';
   created_at: string;
 }
 
@@ -59,6 +61,7 @@ function ActionLabel({ text, subscribed }: { text: string; subscribed: boolean }
 export function SubscribeButton({ issueId }: { issueId: string }) {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
+  const navigate = useNavigate();
   const { members, myId } = useSpace(spaceId);
   const subsQ = useQuery(issueSubscribersOptions(issueId), teamQueryClient);
   const childrenQ = useQuery(issueChildrenOptions(issueId), teamQueryClient);
@@ -88,7 +91,7 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
         action !== 'subscribe'
           ? before.filter((s) => s.user_id !== who)
           : before.some((s) => s.user_id === who)
-            ? before
+            ? before.map((s) => s.user_id === who ? { ...s, reason: 'manual', ...(s.user_type === 'member' && { delivery: 'all' }) } : s)
             : [
                 ...before,
                 {
@@ -97,6 +100,7 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
                   user_type: bot ? 'employee' : 'member',
                   name: bot?.name ?? (human?.display_name || human?.username) ?? '',
                   reason: 'manual',
+                  ...(bot ? {} : { delivery: 'all' }),
                   created_at: new Date().toISOString(),
                 },
               ],
@@ -183,6 +187,22 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
             </DropdownMenuContent>
           </DropdownMenu>
         ))}
+      {mySubscription?.delivery === 'key_updates' && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-11 text-muted-foreground">
+              {t('subscribe.key_updates')}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-[min(17rem,90vw)]">
+            <p className="px-2 py-1.5 text-12 text-muted-foreground">{t('subscribe.key_updates_hint')}</p>
+            <DropdownMenuItem onSelect={() => void call('subscribe')}>{t('subscribe.follow_all')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
+              {t('subscribe.change_default')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <Popover onOpenChange={(open) => !open && setSearch('')}>
         <PopoverTrigger asChild>
           <button

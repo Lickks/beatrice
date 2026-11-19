@@ -1,7 +1,7 @@
 /**
  * Team 模式 IPC：渲染进程只经这里访问控制面 `/team/v1/...`。
  *
- * - `team:request`(method, path, body)  → 服务端 `result`
+ * - `team:request`(method, path, body, readId?) → 服务端 `result`，读请求可由同一窗口取消
  * - `team:upload`(spaceId, {filePath} | {filename, contentType, base64}) → blob 视图
  * - `team:uploadFolder`(spaceId, folderPath) → 本机文件夹打成 zip（同「导入本机文件夹」的跳过规则）传成 blob
  * - `team:openBlob`(blobId, filename)   → 下载到临时目录并用系统程序打开
@@ -18,7 +18,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'electron';
 
 import {
   cleanupPackedFolderArchive,
@@ -57,6 +57,24 @@ import {
 } from './teamHttp.js';
 
 let registered = false;
+const pendingReads = new WeakMap<WebContents, Map<string, AbortController>>();
+
+function readsFor(sender: WebContents): Map<string, AbortController> {
+  const existing = pendingReads.get(sender);
+  if (existing) return existing;
+  const reads = new Map<string, AbortController>();
+  pendingReads.set(sender, reads);
+  const clear = () => {
+    for (const request of reads.values()) request.abort();
+    reads.clear();
+  };
+  sender.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (!inPlace && mainFrame) clear();
+  });
+  sender.once('destroyed', clear);
+  sender.on('render-process-gone', clear);
+  return reads;
+}
 
 /** 应用内预览读文件的上限（PDF / 图片 / 文本）；更大的只能用系统程序打开 */
 export const TEAM_PREVIEW_MAX_BYTES = 30 * 1024 * 1024;
@@ -260,7 +278,7 @@ export function registerTeamIpc(): void {
     }
   });
 
-  ipcMain.handle('team:request', async (event, methodRaw: unknown, pathRaw: unknown, body: unknown) => {
+  ipcMain.handle('team:request', async (event, methodRaw: unknown, pathRaw: unknown, body: unknown, readId: unknown) => {
     assertTrustedAppRendererEvent(event);
     const method = String(methodRaw).toUpperCase() as TeamMethod;
     try {
@@ -273,10 +291,27 @@ export function registerTeamIpc(): void {
       if (/^\/team\/v1\/chats\/[^/]+\/file-access$/.test(endpoint)) {
         return throwIpcError('INVALID_PARAMS', 'Use Team conversation image reader for file access');
       }
-      return await teamRequest(method, target, body ?? undefined);
+      if (readId == null) return await teamRequest(method, target, body ?? undefined);
+      if (method !== 'GET' || typeof readId !== 'string' || !/^[0-9a-f-]{36}$/.test(readId)) {
+        throw new TeamHttpError('invalid read request id', 'invalid_params', 400);
+      }
+      const reads = readsFor(event.sender);
+      if (reads.has(readId)) throw new TeamHttpError('duplicate read request id', 'invalid_params', 400);
+      const controller = new AbortController();
+      reads.set(readId, controller);
+      try {
+        return await teamRequest(method, target, body ?? undefined, controller.signal);
+      } finally {
+        if (reads.get(readId) === controller) reads.delete(readId);
+      }
     } catch (error) {
       rethrow(error);
     }
+  });
+
+  ipcMain.handle('team:request-cancel', (event, readId: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof readId === 'string') pendingReads.get(event.sender)?.get(readId)?.abort();
   });
 
   ipcMain.handle('team:openEmployeeWorkspace', async (event, employeeIdRaw: unknown, runIdRaw: unknown) => {

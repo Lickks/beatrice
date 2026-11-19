@@ -4,6 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
@@ -13,8 +14,8 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../../api';
 import { LoadFailed } from '../../components/LoadStates';
 import { teamQueryClient } from '../../query/client';
-import { notificationPrefsOptions } from '../../query/pageQueries';
-import { useTeamSpaceId } from '../../nav';
+import { notificationPrefsOptions, type NotificationPrefs } from '../../query/pageQueries';
+import { teamPath, useTeamSpaceId } from '../../nav';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 
 export const NOTIFICATION_GROUPS = [
@@ -28,44 +29,66 @@ export const NOTIFICATION_GROUPS = [
   'new_issues',
 ] as const;
 
-type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies';
-type Prefs = Partial<Record<PrefKey, 'all' | 'muted'>>;
-const isEnabled = (prefs: Prefs, key: PrefKey) => (prefs[key] ?? (key === 'status_changes' ? 'muted' : 'all')) === 'all';
+type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies' | 'auto_archive_completed';
+const isEnabled = (prefs: NotificationPrefs, key: PrefKey) =>
+  (prefs[key] ?? (key === 'status_changes' ? 'muted' : 'all')) === 'all';
 
 export function NotificationsSettings() {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
+  const navigate = useNavigate();
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`;
   const options = notificationPrefsOptions(spaceId);
   const query = useQuery(options, teamQueryClient);
   // 没取到就是没有：不能当作「全开」再拿空对象去覆盖服务端已有的设置，开关禁用、给重试
-  const prefs: Prefs | null = query.data ?? null;
+  const prefs = query.data ?? null;
   const loadFailed = query.isError && !query.data;
-  const setPrefs = (next: Prefs) => teamQueryClient.setQueryData(options.queryKey, next);
+  const setPrefs = (next: NotificationPrefs) => teamQueryClient.setQueryData(options.queryKey, next);
   const load = () => void teamQueryClient.invalidateQueries({ queryKey: options.queryKey });
 
-  const toggle = async (key: PrefKey, enabled: boolean) => {
+  const save = async (key: string, value: NotificationPrefs[string]) => {
     // 在缓存里最新的设置上改这一项（PUT 是整份覆盖，连点几项时不能拿渲染时的旧值）
-    const current = teamQueryClient.getQueryData<Prefs>(options.queryKey);
+    const current = teamQueryClient.getQueryData<NotificationPrefs>(options.queryKey);
     if (!current) return;
-    const next: Prefs = { ...current };
-    if (enabled && key === 'status_changes') next[key] = 'all';
-    else if (enabled) delete next[key];
-    else next[key] = 'muted';
+    const next = { ...current };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
     setPrefs(next);
     try {
       await teamApi.put(path, { preferences: next });
+      if (key === 'others_issues') {
+        void teamQueryClient.invalidateQueries({ predicate: (q) =>
+          q.queryKey[0] === 'issue-detail' && q.queryKey.at(-1) === 'subscribers' });
+      }
     } catch {
       toast.error(t('settings.failed'));
       load();
     }
   };
+  const toggle = (key: PrefKey, enabled: boolean) =>
+    save(key, enabled ? (key === 'status_changes' ? 'all' : undefined) : 'muted');
 
   return (
     <SettingsTab>
       <SettingsSection title={t('settings.title')}>
         {loadFailed && <LoadFailed className="p-4" message={query.error?.message} onRetry={load} />}
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('settings.others_issues.label')}</div>
+              <div className="text-12 text-muted-foreground">{t('settings.others_issues.description')}</div>
+            </div>
+            <select
+              className="max-w-[45%] min-w-0 rounded-md border border-border bg-background px-2 py-1 text-12"
+              aria-label={t('settings.others_issues.label')}
+              disabled={!prefs}
+              value={prefs?.others_issues === 'all' ? 'all' : 'key_updates'}
+              onChange={(event) => void save('others_issues', event.target.value === 'all' ? 'all' : undefined)}
+            >
+              <option value="key_updates">{t('settings.others_issues.key_updates')}</option>
+              <option value="all">{t('settings.others_issues.all')}</option>
+            </select>
+          </div>
           {NOTIFICATION_GROUPS.map((key) => (
             <div key={key} className="flex items-center gap-4 px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -80,6 +103,23 @@ export function NotificationsSettings() {
               />
             </div>
           ))}
+        </div>
+      </SettingsSection>
+      <SettingsSection title={t('settings.leaving.title')}>
+        <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('settings.leaving.auto_archive')}</div>
+              <div className="text-12 text-muted-foreground">{t('settings.leaving.description')}</div>
+            </div>
+            <Switch checked={isEnabled(prefs ?? {}, 'auto_archive_completed')} disabled={!prefs}
+              aria-label={t('settings.leaving.auto_archive')}
+              onCheckedChange={(checked) => void toggle('auto_archive_completed', checked)} />
+          </div>
+          <button type="button" className="w-full px-4 py-3 text-left text-13 hover:bg-[var(--surface-hover)]"
+            onClick={() => navigate(teamPath(spaceId, 'inbox?view=archived'))}>
+            {t('list.archived_title')}
+          </button>
         </div>
       </SettingsSection>
       <SettingsSection title={t('settings.system.title')}>

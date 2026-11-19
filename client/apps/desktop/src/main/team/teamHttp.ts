@@ -63,14 +63,16 @@ export function currentTeamEndpoint(): TeamEndpoint {
 
 export function requestRaw(
   url: string,
-  options: { method: string; headers?: Record<string, string>; body?: Buffer | null; timeoutMs?: number; maxResponseBytes?: number },
+  options: { method: string; headers?: Record<string, string>; body?: Buffer | null; timeoutMs?: number; maxResponseBytes?: number; signal?: AbortSignal },
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const lib = u.protocol === 'https:' ? https : http;
+    const fail = (error: Error) => reject(error instanceof TeamHttpError ? error :
+      options.signal?.aborted ? canceledRead() : new TeamHttpError(error.message, 'network'));
     const req = lib.request(
       u,
-      { method: options.method, headers: options.headers, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS },
+      { method: options.method, headers: options.headers, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS, signal: options.signal },
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
@@ -94,15 +96,17 @@ export function requestRaw(
             else resolve({ status: res.statusCode ?? 0, headers: res.headers, body: plain });
           });
         });
-        res.on('error', reject);
+        res.on('error', fail);
       },
     );
     req.on('timeout', () => req.destroy(new TeamHttpError('request timed out', 'timeout')));
-    req.on('error', (err) => reject(err instanceof TeamHttpError ? err : new TeamHttpError(err.message, 'network')));
+    req.on('error', fail);
     if (options.body) req.write(options.body);
     req.end();
   });
 }
+
+const canceledRead = () => new TeamHttpError('request canceled', 'request_canceled', 499);
 
 function parseEnvelope<T>(res: RawResponse): T {
   let json: Record<string, unknown> | null = null;
@@ -119,7 +123,8 @@ function parseEnvelope<T>(res: RawResponse): T {
   return (json && 'result' in json ? json.result : json) as T;
 }
 
-async function withRefresh<T>(send: (endpoint: TeamEndpoint) => Promise<T>): Promise<T> {
+async function withRefresh<T>(send: (endpoint: TeamEndpoint) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw canceledRead();
   const endpoint = currentTeamEndpoint();
   const readCurrent = captureAwbAccount();
   let result: T;
@@ -127,11 +132,14 @@ async function withRefresh<T>(send: (endpoint: TeamEndpoint) => Promise<T>): Pro
     result = await send(endpoint);
   } catch (error) {
     if (!(error instanceof TeamHttpError) || error.status !== 401 || error.code === 'not_configured') throw error;
+    if (signal?.aborted) throw canceledRead();
     readCurrent();
     await refreshAwbSession();
+    if (signal?.aborted) throw canceledRead();
     readCurrent();
     result = await send(currentTeamEndpoint());
   }
+  if (signal?.aborted) throw canceledRead();
   readCurrent();
   return result;
 }
@@ -144,7 +152,7 @@ export function assertTeamPath(path: unknown): string {
 }
 
 /** JSON 请求，返回服务端 `{result}` 里的值。 */
-export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?: unknown): Promise<T> {
+export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   assertTeamPath(path);
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
   return withRefresh(async ({ baseUrl, token }) => {
@@ -153,8 +161,10 @@ export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = String(payload.length);
     }
-    return parseEnvelope<T>(await requestRaw(baseUrl + path, { method, headers, body: payload }));
-  });
+    const response = await requestRaw(baseUrl + path, { method, headers, body: payload, signal });
+    if (method === 'GET' && response.status === 499) throw canceledRead();
+    return parseEnvelope<T>(response);
+  }, signal);
 }
 
 /** 上传原始字节到 `/team/v1/spaces/{id}/blobs`，返回 blob 视图。 */

@@ -49,6 +49,7 @@
     }
   },
   "context_menu": {
+    "unsubscribe_archive": "取消订阅并归档",
     "open": "打开",
     "mark_read": "标为已读",
     "mark_unread": "标为未读",
@@ -178,6 +179,10 @@
     "load_failed": "通知加载失败"
   },
   "subscribe": {
+    "key_updates": "仅关键更新",
+    "key_updates_hint": "你会收到点名提及、参与过的讨论中的回复，以及已开启的任务交接状态提醒。",
+    "follow_all": "接收全部动态",
+    "change_default": "修改默认设置",
     "viaProject": "通过项目订阅",
     "projectUnsubscribeHint": "取消只影响当前任务，仍会订阅整个项目。",
     "subscribe": "订阅",
@@ -193,6 +198,17 @@
     "employees_group": "数字员工"
   },
   "settings": {
+    "others_issues": {
+      "label": "别人的任务",
+      "description": "选择自动订阅别人负责的任务后接收哪些动态。",
+      "key_updates": "仅关键更新",
+      "all": "全部动态"
+    },
+    "leaving": {
+      "title": "移出收件箱",
+      "auto_archive": "自动归档我完成的任务",
+      "description": "你完成或取消任务时，归档你在该任务上的通知。"
+    },
     "title": "收件箱通知",
     "failed": "更新通知设置失败",
     "groups": {
@@ -239,6 +255,7 @@
     }
   },
   "toast": {
+    "unsubscribed_archived": "已取消订阅并归档",
     "archived": "已归档，可在「已归档」中恢复",
     "undo": "撤销",
     "source_context_retry_started": "已用原来的上下文开始重试"

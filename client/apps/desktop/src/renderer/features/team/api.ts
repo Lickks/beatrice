@@ -35,16 +35,31 @@ export function decodeTeamError(error: unknown): TeamApiError {
   return new TeamApiError(raw, 'unknown', 0);
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+const canceledRead = () => new DOMException('Request canceled', 'AbortError');
+
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw canceledRead();
+  const readId = signal ? crypto.randomUUID() : null;
+  const cancel = () => {
+    if (readId) void window.electronAPI.team.cancelRequest(readId).catch(() => undefined);
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
-    return (await window.electronAPI.team.request(method, path, body)) as T;
+    const result = readId ? await window.electronAPI.team.request(method, path, body, readId) :
+      await window.electronAPI.team.request(method, path, body);
+    if (signal?.aborted) throw canceledRead();
+    return result as T;
   } catch (error) {
-    throw decodeTeamError(error);
+    const decoded = decodeTeamError(error);
+    if (signal?.aborted || decoded.code === 'request_canceled') throw canceledRead();
+    throw decoded;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
 export const teamApi = {
-  get: <T>(path: string) => call<T>('GET', path),
+  get: <T>(path: string, signal?: AbortSignal) => call<T>('GET', path, undefined, signal),
   post: <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {}),
   put: <T>(path: string, body?: unknown) => call<T>('PUT', path, body ?? {}),
   patch: <T>(path: string, body?: unknown) => call<T>('PATCH', path, body ?? {}),

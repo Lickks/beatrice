@@ -211,7 +211,7 @@ describe('notificationService — channels 分发', () => {
 
   it('仅失焦模式下前台不出角落角色', async () => {
     const { initNotificationService } = await freshService();
-    const focusedHost = { isDestroyed: () => false, isFocused: () => true };
+    const focusedHost = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true, isMinimized: () => false };
     initNotificationService({
       ...baseDeps(makeFeishuIm('ou_owner')),
       getWindow: () => focusedHost as never,
@@ -714,5 +714,13 @@ describe('notificationService — 角落卡片的来源、主题色与 Team 收�
     const away = { ...host, isFocused: () => false };
     expect(showTeamInboxToast(() => away as never, team('tinb_c'), vi.fn())).toBe(true);
     expect(showSessionChibiToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('最小化或隐藏的窗口即使还报告焦点，也按后台提示', async () => {
+    const { isBeatriceInForeground } = await freshService();
+    const host = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true, isMinimized: () => false };
+    expect(isBeatriceInForeground(() => host as never)).toBe(true);
+    expect(isBeatriceInForeground(() => ({ ...host, isMinimized: () => true }) as never)).toBe(false);
+    expect(isBeatriceInForeground(() => ({ ...host, isVisible: () => false }) as never)).toBe(false);
   });
 });

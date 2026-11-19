@@ -181,11 +181,11 @@ export const propertyAllOptions = (spaceId: string) =>
     enabled: !!spaceId,
   });
 
-export type NotificationPrefs = Partial<Record<string, 'all' | 'muted'>>;
+export type NotificationPrefs = Partial<Record<string, 'all' | 'muted' | 'key_updates'>>;
 export const notificationPrefsOptions = (spaceId: string) =>
   queryOptions({
     queryKey: ['workspaces', spaceId, 'notification-preferences'] as const,
-    queryFn: async () => (await teamApi.get<{ preferences?: NotificationPrefs }>(`${base(spaceId)}/notification-preferences`))?.preferences ?? {},
+    queryFn: async ({ signal }) => (await teamApi.get<{ preferences?: NotificationPrefs }>(`${base(spaceId)}/notification-preferences`, signal))?.preferences ?? {},
     enabled: !!spaceId,
   });
 
@@ -555,14 +555,14 @@ export const projectDetailKeys = {
 export const projectDetailOptions = (spaceId: string, id: string) =>
   queryOptions({
     queryKey: projectDetailKeys.detail(spaceId, id),
-    queryFn: () => teamApi.get<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`),
+    queryFn: ({ signal }) => teamApi.get<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`, signal),
     enabled: !!spaceId && !!id,
     retry: retryUnlessGone,
   });
 export const projectResourcesOptions = (spaceId: string, id: string) =>
   queryOptions({
     queryKey: projectDetailKeys.resources(spaceId, id),
-    queryFn: async () => array(await teamApi.get<TeamProjectResource[]>(`/team/v1/projects/${encodeURIComponent(id)}/resources`)),
+    queryFn: async ({ signal }) => array(await teamApi.get<TeamProjectResource[]>(`/team/v1/projects/${encodeURIComponent(id)}/resources`, signal)),
     enabled: !!spaceId && !!id,
   });
 /** 只给「N 条任务运行失败」用（编号、标题）；任务区自己取数 */

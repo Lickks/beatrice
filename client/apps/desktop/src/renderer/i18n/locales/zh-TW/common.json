@@ -3428,6 +3428,10 @@
           "label": "聚焦位址列",
           "description": "在內建瀏覽器中聚焦位址列"
         },
+        "team-unsubscribe-archive-inbox": {
+          "label": "取消訂閱並封存",
+          "description": "取消訂閱並封存選取的通知"
+        },
         "team-snooze-inbox": {
           "label": "延後通知",
           "description": "在任務詳情開啟延後通知選單"

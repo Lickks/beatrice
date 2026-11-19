@@ -47,6 +47,7 @@ from awb_cp.team.core import (
     ACTOR_SYSTEM,
     RunIdentity,
     TeamContext,
+    TeamConflict,
     TeamError,
     TeamForbidden,
     TeamNotFound,
@@ -58,6 +59,7 @@ from awb_cp.team.core import (
     new_id,
     now_dt,
     ok,
+    parse_int,
     parse_iso,
     publish,
     require_member,
@@ -84,7 +86,8 @@ NOTIF_GROUP = {
 PREF_GROUPS = tuple(dict.fromkeys(NOTIF_GROUP.values()))
 PREF_DEFAULTS = {"status_changes": "muted"}
 #: chat_replies 和 system_notifications 由桌面读取，只控制角落提醒
-PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies")
+PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies", "auto_archive_completed", "others_issues")
+PASSIVE_SUBSCRIPTIONS = frozenset({"creator", "assignee", "commenter", "mentioned"})
 #: 只有状态变化会冒泡到父任务的订阅者
 PARENT_BUBBLE = {"status_changed"}
 #: 「代理人」订阅（数字员工替某人建的任务）只收这几类 + 进入交接状态的状态变化
@@ -149,6 +152,9 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
     issue_ids = {r.issue_id for r in rows if r.issue_id}
     issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))} \
         if issue_ids else {}
+    assignees = {i.assignee_id for i in issues.values() if i.assignee_type == ACTOR_EMPLOYEE and i.assignee_id}
+    employee_owners = dict(session.execute(select(tm.TeamEmployee.user_id, tm.TeamEmployee.owner_id)
+                                           .where(tm.TeamEmployee.user_id.in_(assignees))).all()) if assignees else {}
     labels = _issue_labels(session, issue_ids)
     goal_ids = {str(r.details_json.get("goal_id")) for r in rows if (r.details_json or {}).get("goal_id")}
     goals = {g.id: g for g in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.id.in_(goal_ids)))} \
@@ -165,6 +171,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             prefixes[issue.space_id] = space.issue_prefix if space else ""
         if issue is not None and (issue.space_id, issue.status) not in categories:
             categories[(issue.space_id, issue.status)] = status_category(session, issue.space_id, issue.status)
+        owner = _assignee_owner(session, issue, employee_owners) if issue is not None else None
         key = (r.actor_type, r.actor_id)
         if key not in names:
             names[key] = _actor_name(session, r.actor_type, r.actor_id)
@@ -184,6 +191,8 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             "issue_assignee": _assignee_key(issue),
             "issue_label_ids": labels.get(issue.id, []) if issue else None,
             "issue_due_date": issue.due_date if issue else None,
+            "can_unsubscribe_archive": (issue is not None and r.type not in GOAL_CONTRACT_TYPES
+                                        and not r.archived and owner != r.recipient_id),
             "goal_id": goal.id if goal else None,
             "goal_title": goal.title if goal else None,
             "goal_status": goal.status if goal else None,
@@ -200,23 +209,31 @@ def _row_group(row: tm.TeamInboxItem) -> str:
     return row.id if row.type in GOAL_CONTRACT_TYPES else (row.issue_id or row.id)
 
 
-def grouped_views(session: Session, rows: list[tm.TeamInboxItem]) -> list[dict[str, Any]]:
-    """列表一组一行（照 Multica：每个任务只看最新一条），新在前，只序列化每组最新那条：
+def _timeline_target(row: tm.TeamInboxItem) -> dict[str, str] | None:
+    details = row.details_json or {}
+    if details.get("comment_id"):
+        return {"kind": "comment", "id": details["comment_id"]}
+    if row.type == "task_failed" and details.get("run_id"):
+        return {"kind": "run", "id": details["run_id"]}
+    return None
 
-    - 最新一条没有 ``comment_id`` 时借组里最近的（打开时能定位到评论）；
-    - 组里最近一条运行结果是 ``task_failed`` 时标 ``failed``，``failure_text`` 取失败后数字员工发的那条报错评论
-      （它比失败通知新，只看最新一条认不出失败），没有就用失败通知本身。
-    """
+
+def _group_landing(group: list[tm.TeamInboxItem]) -> dict[str, str] | None:
+    unread = [r for r in reversed(group) if not r.read]
+    if not unread:
+        return next((target for r in group if (target := _timeline_target(r))), None)
+    return next((target for r in unread if r.type != "reaction_added" and (target := _timeline_target(r))),
+                None) or next((target for r in unread if (target := _timeline_target(r))), None)
+
+
+def grouped_views(session: Session, rows: list[tm.TeamInboxItem]) -> list[dict[str, Any]]:
+    """每组展示最新通知，从最早有落点的未读动态开始看。"""
     groups: dict[str, list[tm.TeamInboxItem]] = {}
     for r in sorted(rows, key=lambda r: (r.created_at, r.id), reverse=True):
         groups.setdefault(_row_group(r), []).append(r)
     views = item_views(session, [g[0] for g in groups.values()], preview=True)
     for view, group in zip(views, groups.values()):
-        if not view["details"].get("comment_id"):
-            borrowed = next(((r.details_json or {})["comment_id"] for r in group
-                             if (r.details_json or {}).get("comment_id")), None)
-            if borrowed:
-                view["details"] = {**view["details"], "comment_id": borrowed}
+        view["landing"] = _group_landing(group)
         last_run = next((r for r in group if r.type in _RUN_RESULT), None)
         if last_run is not None and last_run.type == "task_failed":
             report = next((r for r in group if r.type == "new_comment" and r.actor_type == "employee"
@@ -310,12 +327,45 @@ def _project_subscribers(session: Session, issue: tm.TeamIssue) -> list[tm.TeamP
             if not _opted_out_of_tree(session, issue, r.user_id)]
 
 
+def _assignee_owner(session: Session, issue: tm.TeamIssue,
+                    employee_owners: dict[str, str] | None = None) -> str | None:
+    if issue.assignee_type == ACTOR_MEMBER:
+        return issue.assignee_id
+    if issue.assignee_type == ACTOR_EMPLOYEE and issue.assignee_id:
+        if employee_owners is not None:
+            return employee_owners.get(issue.assignee_id)
+        employee = session.get(tm.TeamEmployee, issue.assignee_id)
+        return employee.owner_id if employee is not None else None
+    return None
+
+
+def _subscription_delivery(session: Session, issue: tm.TeamIssue, subscriber: tm.TeamSubscriber,
+                           owner_id: str | None) -> str:
+    if subscriber.reason == "delegated":
+        return "delegated"
+    if issue.assignee_type == ACTOR_EMPLOYEE and not owner_id:
+        return "all"
+    if (subscriber.reason in PASSIVE_SUBSCRIPTIONS and issue.assignee_id and subscriber.user_id != owner_id
+            and _prefs(session, issue.space_id, subscriber.user_id).get("others_issues") != "all"):
+        return "key_updates"
+    return "all"
+
+
 def _effective_subscriber_views(session: Session, issue: tm.TeamIssue) -> list[dict[str, Any]]:
-    direct = {r.user_id: subscriber_view(session, r) for r in _active_subscribers(session, issue.id)}
-    for row in _project_subscribers(session, issue):
+    project = {r.user_id: r for r in _project_subscribers(session, issue)}
+    owner_id = _assignee_owner(session, issue)
+    direct = {}
+    for row in _active_subscribers(session, issue.id):
+        view = subscriber_view(session, row)
+        if view["user_type"] == ACTOR_MEMBER:
+            view["delivery"] = ("all" if row.user_id in project else
+                                _subscription_delivery(session, issue, row, owner_id))
+        direct[row.user_id] = view
+    for row in project.values():
         direct.setdefault(row.user_id, {
             "issue_id": issue.id, "user_id": row.user_id, "user_type": ACTOR_MEMBER,
             "name": _actor_name(session, ACTOR_MEMBER, row.user_id), "reason": "project", "created_at": row.created_at,
+            "delivery": "all",
         })
     return list(direct.values())
 
@@ -343,14 +393,14 @@ def status_is_handoff(session: Session, space_id: str, status: str) -> bool:
     return category == CATEGORY_STARTED and status != "in_progress"
 
 
-def _deliver_to(reason: str, notif_type: str, handoff: bool, in_goal: bool) -> bool:
-    """代理订阅只收 :data:`DELEGATED_ALWAYS` 和进入交接状态的状态变化；目标下的任务归负责人验收，代理人只收 @，
-    其余收口到目标（暂停、达成、每日进展；要他动手的走解阻请求，ADR-0047）。"""
-    if reason != "delegated":
-        return True
-    if in_goal:
-        return notif_type == "mentioned"
-    return notif_type in DELEGATED_ALWAYS or (notif_type == "status_changed" and handoff)
+def _thread_participants(session: Session, issue: tm.TeamIssue, comment_id: str | None) -> set[str]:
+    comment = session.get(tm.TeamComment, comment_id) if comment_id else None
+    if comment is None or comment.issue_id != issue.id or not comment.parent_id:
+        return set()
+    C = tm.TeamComment
+    return set(session.scalars(select(C.author_id).where(
+        C.issue_id == issue.id, C.thread_root_id == comment.thread_root_id, C.id != comment.id,
+        C.author_type == ACTOR_MEMBER, C.deleted_at.is_(None)).distinct()))
 
 
 def _notify_issue_subscribers(
@@ -360,13 +410,29 @@ def _notify_issue_subscribers(
     notified: set[str] = set()
     suppressed: set[str] = set()
     handoff = status_is_handoff(session, issue.space_id, issue.status)
+    subscription_issue = issue if subscriber_issue_id == issue.id else session.get(tm.TeamIssue, subscriber_issue_id)
+    if subscription_issue is None:
+        return notified, suppressed
+    owner_id = _assignee_owner(session, subscription_issue)
+    thread: set[str] | None = None
     for sub in _active_subscribers(session, subscriber_issue_id):
         uid = sub.user_id
         if uid == actor_id or uid in exclude:
             continue
-        if not _deliver_to(sub.reason, notif_type, handoff, bool(issue.goal_id)):
-            suppressed.add(uid)
-            continue
+        delivery = _subscription_delivery(session, subscription_issue, sub, owner_id)
+        if delivery == "delegated":
+            # 目标下的任务归负责人验收，代理人只收提及（ADR-0047）。
+            deliver = (notif_type == "mentioned" if issue.goal_id else
+                       notif_type in DELEGATED_ALWAYS or (notif_type == "status_changed" and handoff))
+            if not deliver:
+                suppressed.add(uid)
+                continue
+        elif delivery == "key_updates":
+            if notif_type == "new_comment" and thread is None:
+                thread = _thread_participants(session, issue, details.get("comment_id"))
+            if not (notif_type == "mentioned" or (notif_type == "status_changed" and handoff)
+                    or (notif_type == "new_comment" and uid in (thread or ()))):
+                continue
         if notify(session, space_id=issue.space_id, recipient_id=uid, type=notif_type, issue_id=issue.id,
                   title=issue.title, body=body, severity=severity, actor_type=actor_type, actor_id=actor_id,
                   details=details):
@@ -430,6 +496,18 @@ def _archive_task_failed(session: Session, issue: tm.TeamIssue) -> None:
         counts[row.recipient_id] = counts.get(row.recipient_id, 0) + 1
     _publish_batch(session, issue.space_id, counts, action="archive", issue_id=issue.id,
                    reason="issue_status_terminal")
+
+
+def _archive_issue_notifications(session: Session, issue_id: str, space_id: str, user_id: str) -> int:
+    T = tm.TeamInboxItem
+    rows = list(session.scalars(select(T).where(
+        T.issue_id == issue_id, T.space_id == space_id, T.recipient_id == user_id, T.archived.is_(False))))
+    for row in rows:
+        row.archived = True
+    snooze = session.get(tm.TeamInboxSnooze, (issue_id, user_id))
+    if snooze is not None:
+        session.delete(snooze)
+    return len(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -639,6 +717,13 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
         # 交回给人的状态：之前的「运行失败」自动归档；blocked 例外（工作还卡着，失败记录仍值得看）
         if issue.status != "blocked" and status_is_handoff(session, issue.space_id, issue.status):
             _archive_task_failed(session, issue)
+        if (actor_type == ACTOR_MEMBER and actor_id
+                and status_category(session, issue.space_id, issue.status) in (CATEGORY_DONE, CATEGORY_CLOSED)
+                and _prefs(session, issue.space_id, actor_id).get("auto_archive_completed") != "muted"):
+            count = _archive_issue_notifications(session, issue.id, issue.space_id, actor_id)
+            if count:
+                _publish_batch(session, issue.space_id, {actor_id: count}, action="archive", issue_id=issue.id,
+                               reason="issue_status_terminal")
     for field, notif_type in (("priority", "priority_changed"), ("start_date", "start_date_changed"),
                               ("due_date", "due_date_changed")):
         if field in changes:
@@ -730,7 +815,7 @@ def on_run_status_changed(session: Session, run: tm.TeamRun, prev_status: str | 
     if issue is None:
         return
     notify_subscribers(session, issue, "task_failed", severity="action_required", actor_type=ACTOR_EMPLOYEE,
-                       actor_id=run.employee_id, exclude={run.employee_id})
+                       actor_id=run.employee_id, exclude={run.employee_id}, details={"run_id": run.id})
 
 
 def on_issue_deleted(session: Session, issue: tm.TeamIssue, **_: Any) -> None:
@@ -1049,6 +1134,25 @@ def _archive_scope(user_id: str, space_id: str, f: dict[str, Any], group_id: str
     return hashlib.sha256(json.dumps([user_id, space_id, filters, group_id], sort_keys=True).encode()).hexdigest()
 
 
+def _cursor_position(cursor: str | None, scope: str) -> tuple[str, str] | None:
+    if not cursor:
+        return None
+    try:
+        if len(cursor) > 512:
+            raise ValueError
+        cur = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        if cur["scope"] != scope:
+            raise ValueError
+        return str(cur["time"]), str(cur["id"])
+    except (ValueError, TypeError, KeyError, UnicodeError) as exc:
+        raise TeamError("invalid inbox cursor", "team_inbox_cursor_invalid") from exc
+
+
+def _inbox_cursor(created_at: str, item_id: str, scope: str) -> str:
+    raw = json.dumps({"time": created_at, "id": item_id, "scope": scope}).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
 def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, str], *, active: bool) -> dict[str, Any]:
     """按组取一页。默认收件箱在 SQL 里取本页组键，再组装这些组的详情。"""
     f = _active_filters(query) if active else _archive_filters(query)
@@ -1060,14 +1164,7 @@ def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, s
         raise TeamError("limit must be between 1 and 100", "team_inbox_filter_invalid")
     group_id = query.get("group_id") or ""
     scope = _archive_scope(user_id, space_id, f, group_id)
-    before: tuple[str, str] | None = None
-    if query.get("cursor"):
-        try:
-            cur = json.loads(base64.urlsafe_b64decode(query["cursor"] + "=" * (-len(query["cursor"]) % 4)))
-            assert cur["scope"] == scope
-            before = (str(cur["time"]), str(cur["id"]))
-        except Exception as exc:  # noqa: BLE001
-            raise TeamError("invalid inbox cursor", "team_inbox_cursor_invalid") from exc
+    before = _cursor_position(query.get("cursor"), scope)
     filtered = any(f[k] for k in (*INBOX_DIMENSIONS, "unread_only")) or f.get("idle_only") or f.get("running_only")
     if active and not filtered:
         heads = _active_heads(user_id, space_id, group_id)
@@ -1094,9 +1191,48 @@ def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, s
     next_cursor = None
     if has_more:
         last = groups[-1]
-        raw = json.dumps({"time": last["created_at"], "id": last["id"], "scope": scope}).encode()
-        next_cursor = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        next_cursor = _inbox_cursor(last["created_at"], last["id"], scope)
     return {"items": grouped_views(session, rows), "next_cursor": next_cursor, "has_more": has_more}
+
+
+def _inbox_recipient(session: Session, ident: RunIdentity) -> str | None:
+    if ident.actor_type == ACTOR_MEMBER:
+        return ident.employee_id
+    if not ident.run_id or not ident.originator_user_id:
+        return None
+    employee = session.get(tm.TeamEmployee, ident.employee_id)
+    if employee is None or employee.space_id != ident.space_id or employee.owner_id != ident.originator_user_id:
+        return None
+    return employee.owner_id if _eligible(session, ident.space_id, employee.owner_id) else None
+
+
+def _list_notifications(session: Session, user_id: str, space_id: str, *, archived: bool,
+                        project_id: str | None, notif_type: str, limit: int, cursor: str | None) -> dict[str, Any]:
+    T = tm.TeamInboxItem
+    I = tm.TeamIssue
+    q = select(T, I.project_id).outerjoin(I, and_(I.id == T.issue_id, I.space_id == T.space_id))
+    if archived:
+        active = aliased(T)
+        has_active_sibling = exists().where(active.recipient_id == user_id, active.space_id == space_id,
+                                            active.issue_id == T.issue_id, active.archived.is_(False))
+        q = q.where(T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True), ~has_active_sibling)
+    else:
+        q = q.where(*_active_scope(user_id, space_id))
+    if project_id:
+        q = q.where(I.project_id == project_id)
+    if notif_type:
+        q = q.where(T.type == notif_type)
+    scope = hashlib.sha256(json.dumps([user_id, space_id, archived, project_id, notif_type]).encode()).hexdigest()
+    if before := _cursor_position(cursor, scope):
+        q = q.where(or_(T.created_at < before[0], and_(T.created_at == before[0], T.id < before[1])))
+    rows = session.execute(q.order_by(T.created_at.desc(), T.id.desc()).limit(limit + 1)).all()
+    items = [{
+        "id": row.id, "type": row.type, "title": row.title, "issue_id": row.issue_id, "project_id": project,
+        "comment_id": (row.details_json or {}).get("comment_id"), "read": bool(row.read), "created_at": row.created_at,
+    } for row, project in rows[:limit]]
+    has_more = len(rows) > limit
+    next_cursor = _inbox_cursor(items[-1]["created_at"], items[-1]["id"], scope) if has_more else None
+    return {"items": items, "has_more": has_more, "next_cursor": next_cursor}
 
 
 def inbox_facets(session: Session, user_id: str, space_id: str, query: dict[str, str], *, active: bool) -> dict[str, Any]:
@@ -1178,7 +1314,8 @@ def _validate_prefs(value: Any) -> dict[str, str]:
     for k, v in value.items():
         if k not in PREF_KEYS:
             raise TeamError(f"invalid preference group: {k}", "team_notification_prefs_invalid")
-        if v not in ("all", "muted"):
+        allowed = ("all", "key_updates") if k == "others_issues" else ("all", "muted")
+        if v not in allowed:
             raise TeamError(f"invalid preference value: {v}", "team_notification_prefs_invalid")
     return {str(k): str(v) for k, v in value.items()}
 
@@ -1207,6 +1344,33 @@ def _set_project_subscription(session: Session, project: tm.TeamProject, user_id
 
 def _register_tools(ctx: TeamContext) -> None:
     from awb_cp.team import tools as tl
+
+    def inbox_list(session: Session, _c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        recipient = _inbox_recipient(session, ident)
+        if recipient is None or not _eligible(session, ident.space_id, recipient):
+            raise TeamForbidden("inbox access requires the employee owner's verified trigger", "team_inbox_forbidden")
+        limit = parse_int(args.get("limit", 50), "limit", lo=1, hi=100, code="INVALID_ARGS")
+        project_ref = args.get("project")
+        notif_type = args.get("type", "")
+        if (project_ref is not None and (not project_ref.strip() or len(project_ref) > 256)) or len(notif_type) > 32:
+            raise TeamError("invalid inbox filter", "INVALID_ARGS")
+        project = tl._project(session, ident, project_ref).id if project_ref else None
+        return _list_notifications(session, recipient, ident.space_id, archived=args.get("archived", False),
+                                   project_id=project, notif_type=notif_type, limit=limit, cursor=args.get("cursor"))
+
+    schema = {"type": "object", "properties": {
+        "project": tl._p("string", "Filter by project id or title."),
+        "type": tl._p("string", "Match an exact notification type, such as mentioned or task_failed."),
+        "archived": tl._p("boolean", "List archived notifications. Defaults to the active inbox."),
+        "limit": tl._p("integer", "Page size from 1 to 100. Defaults to 50."),
+        "cursor": tl._p("string", "The next_cursor from the previous page with the same filters."),
+    }, "additionalProperties": False}
+    ctx.tools.register(
+        "inbox_list", category="issue", input_schema=schema,
+        description="Read personal notifications in this team space without changing read or archive state. "
+                    "An employee can read its owner's inbox only when that owner is the run's verified upstream human.",
+        visible=lambda session, ident: _inbox_recipient(session, ident) is not None,
+    )(tl._checked(schema, inbox_list))
 
     def reg(name: str, description: str, props: dict[str, Any], fn: Any) -> None:
         schema = {"type": "object", "properties": props, "required": ["issue_id"], "additionalProperties": False}
@@ -1335,6 +1499,63 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             return ok({"count": unread_summary(session, user["id"]).get(space_id, 0)})
 
+    @router.post("/v1/inbox/{item_id}/unsubscribe-archive")
+    def unsubscribe_archive(item_id: str, body: dict[str, Any], user: dict = Depends(current_user)):
+        scope = body.get("scope")
+        if scope not in ("issue", "subtree"):
+            raise TeamError("scope must be issue or subtree", "team_inbox_unsubscribe_scope_invalid")
+        with ctx.session() as session:
+            row = _load_item(session, item_id, user["id"])
+            issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
+            if (issue is None or issue.space_id != row.space_id or row.type in GOAL_CONTRACT_TYPES
+                    or _assignee_owner(session, issue) == user["id"]):
+                raise TeamForbidden("cannot unsubscribe and archive your own work", "team_inbox_unsubscribe_forbidden")
+            key = (issue.id, user["id"])
+            before = session.get(tm.TeamSubscriber, key, with_for_update=True)
+            previous = before.unsubscribed_at if before is not None else None
+            if row.archived:
+                return ok({"unsubscribed_at": None})
+            unsubscribe(session, issue, user["id"], subtree=scope == "subtree", actor_type=ACTOR_MEMBER,
+                        actor_id=user["id"])
+            after = session.get(tm.TeamSubscriber, key)
+            stamp = after.unsubscribed_at if scope == "issue" and after is not None and previous is None else None
+            _archive_issue_notifications(session, issue.id, issue.space_id, user["id"])
+            publish(session, "inbox:archived", {"item_id": row.id, "issue_id": issue.id},
+                    space_id=issue.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"unsubscribed_at": stamp})
+
+    @router.post("/v1/inbox/{item_id}/unsubscribe-archive/undo")
+    def undo_unsubscribe_archive(item_id: str, body: dict[str, Any], user: dict = Depends(current_user)):
+        if "unsubscribed_at" not in body:
+            raise TeamError("unsubscribed_at is required", "team_inbox_unsubscribe_stamp_required")
+        stamp = body["unsubscribed_at"]
+        if stamp is not None and (not isinstance(stamp, str) or len(stamp) > 40):
+            raise TeamError("invalid unsubscribed_at", "team_inbox_unsubscribe_stamp_invalid")
+        with ctx.session() as session:
+            row = _load_item(session, item_id, user["id"])
+            issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
+            if issue is None or issue.space_id != row.space_id:
+                raise TeamNotFound("issue not found", "team_issue_not_found")
+            if stamp is not None:
+                sub = session.get(tm.TeamSubscriber, (issue.id, user["id"]), with_for_update=True)
+                if sub is None or sub.opt_out_scope != "issue" or sub.unsubscribed_at != stamp:
+                    raise TeamConflict("subscription has changed", "team_inbox_subscription_changed")
+                if sub.reason == "project":
+                    session.delete(sub)
+                    session.flush()
+                    restored = any(r.user_id == user["id"] for r in _project_subscribers(session, issue))
+                else:
+                    sub.unsubscribed_at, sub.opt_out_scope = None, None
+                    restored = True
+                if restored:
+                    _publish_subscriber(session, "subscriber:added", issue, user["id"], reason=sub.reason,
+                                        actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            for sibling in _group_rows(session, row):
+                sibling.archived = False
+            publish(session, "inbox:batch", {"action": "unarchive", "item_id": row.id, "issue_id": issue.id},
+                    space_id=issue.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(item_view(session, row))
+
     @router.post("/v1/inbox/{item_id}/{action}")
     def item_action(item_id: str, action: str, user: dict = Depends(current_user)):
         if action not in ("read", "unread", "archive", "unarchive"):
@@ -1342,17 +1563,22 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = _load_item(session, item_id, user["id"])
             if action in ("read", "unread"):
+                if (action == "read" and not row.archived and row.issue_id and row.type not in GOAL_CONTRACT_TYPES):
+                    issue = session.get(tm.TeamIssue, row.issue_id)
+                    if issue is not None:
+                        mark_issue_read(session, issue, user["id"])
                 row.read = action == "read"
                 event, payload = f"inbox:{action}", {"item_id": row.id, "issue_id": row.issue_id}
             else:
-                for r in _group_rows(session, row):
-                    r.archived = action == "archive"
                 if action == "archive":
-                    snooze = session.get(tm.TeamInboxSnooze, (row.issue_id, row.recipient_id)) if row.issue_id else None
-                    if snooze is not None:
-                        session.delete(snooze)
+                    if row.issue_id:
+                        _archive_issue_notifications(session, row.issue_id, row.space_id, row.recipient_id)
+                    else:
+                        row.archived = True
                     event, payload = "inbox:archived", {"item_id": row.id, "issue_id": row.issue_id}
                 else:
+                    for r in _group_rows(session, row):
+                        r.archived = False
                     event, payload = "inbox:batch", {"action": "unarchive", "item_id": row.id,
                                                      "issue_id": row.issue_id}
             publish(session, event, payload, space_id=row.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER,

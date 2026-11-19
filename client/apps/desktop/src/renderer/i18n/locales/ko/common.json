@@ -3501,6 +3501,10 @@
           "label": "이슈 검색",
           "description": "이슈 목록의 검색창을 엽니다"
         },
+        "team-unsubscribe-archive-inbox": {
+          "label": "구독 취소 및 보관",
+          "description": "작업 구독을 취소하고 선택한 알림 보관"
+        },
         "team-snooze-inbox": {
           "label": "알림 미루기",
           "description": "작업 상세에서 알림 미루기 메뉴를 엽니다"

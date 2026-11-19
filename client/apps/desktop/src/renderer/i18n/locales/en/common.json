@@ -3502,6 +3502,10 @@
           "label": "Search issues",
           "description": "Open the search box on the issue list"
         },
+        "team-unsubscribe-archive-inbox": {
+          "label": "Unsubscribe and archive",
+          "description": "Unsubscribe from the issue and archive the selected notification"
+        },
         "team-snooze-inbox": {
           "label": "Snooze notification",
           "description": "Open the notification snooze menu from issue details"
