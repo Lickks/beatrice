@@ -1,8 +1,13 @@
 """W-1184：私有项目的成员权限和数字员工两重身份。"""
 
+import json
+import time
+
 import pytest
+from websockets.exceptions import ConnectionClosed
 
 from lab import ASSIGNED_ISSUE, CP_URL, Cp, Node, acc_name, fake, http
+from test_isolation import _open_term
 from test_team_employee_workspace import open_workspace, refused, ticket
 from test_team_tools import ENGINES, by_employee, must, new_issue, team, team_space, wait_run
 
@@ -44,15 +49,26 @@ def test_private_project_visibility_for_runs_and_tools(cp: Cp, me: Node, tmp_acc
         assert any(marker in comment["content"] for comment in by_employee(me, issue["id"], employee))
         workroom = open_workspace(member, employee, run_id=run["id"])
         room_node = ticket(workroom)
-        list_files = {"workspace": workroom["focus"]["workspace"], "path": ""}
+        workspace = workroom["focus"]["workspace"]
+        list_files = {"workspace": workspace, "path": ""}
         room_node.must("fs_list", list_files)
-
-        must(team("DELETE", project_path + "/members/" + account.user_id, me), "移除项目成员")
-        assert team("GET", f"/issues/{issue['id']}/runs", member).status == 404
-        assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
-        assert http("GET", blob_url, token=member.token).status == 404
-        assert team("POST", f"/employees/{employee['id']}/workspace-access", member, {"run_id": run["id"]}).status == 403
-        assert refused(room_node.rpc("fs_list", list_files)), "撤权后工位旧票仍可读目录"
+        sock, ready = _open_term(room_node, workspace)
+        try:
+            assert json.loads(ready)["type"] == "ready"
+            must(team("DELETE", project_path + "/members/" + account.user_id, me), "移除项目成员")
+            assert team("GET", f"/issues/{issue['id']}/runs", member).status == 404
+            assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
+            assert http("GET", blob_url, token=member.token).status == 404
+            assert team("POST", f"/employees/{employee['id']}/workspace-access", member,
+                        {"run_id": run["id"]}).status == 403
+            assert refused(room_node.rpc("fs_list", list_files)), "撤权后工位旧票仍可读目录"
+            deadline = time.monotonic() + 8
+            with pytest.raises(ConnectionClosed) as closed:
+                while time.monotonic() < deadline:
+                    sock.recv(timeout=deadline - time.monotonic())
+            assert closed.value.rcvd and closed.value.rcvd.code == 4403
+        finally:
+            sock.close()
         rejected = team("POST", f"/spaces/{sid}/issues", member, {"title": acc_name("blocked"), "project_id": project["id"],
                          "assignee_type": "employee", "assignee_id": employee["id"]})
         assert rejected.status in (400, 404), rejected.body

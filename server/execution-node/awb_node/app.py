@@ -624,7 +624,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             runner = getattr(app.state, "team_runner", None)
             cp = runner.cp if runner is not None else CPClient(settings, resolve_node_credential(settings, create=False))
-            result = cp.post(f"/node/v1/employees/{auth.operator.id}/workspace-permission",
+            # 投影的 name 保存控制面账号 ID，id 是节点为本地 operator 生成的主键。
+            result = cp.post(f"/node/v1/employees/{auth.operator.name}/workspace-permission",
                              {"actor_id": auth.actor_id}, timeout=3)
         except Exception as error:
             raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"}) from error
