@@ -16,19 +16,13 @@ export function NodeUsageSection({
 }) {
   const { t } = useTranslation();
   const today = nodeUsageDay();
-  const [report, setReport] = useState<History | null>(null);
-  const [quotas, setQuotas] = useState<Quotas | null>(null);
+  const [report, setReport] = useState<History | null>();
+  const [quotas, setQuotas] = useState<Quotas | null>();
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [quotaFailed, setQuotaFailed] = useState(false);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [quotaAttempt, setQuotaAttempt] = useState(0);
   const denied = useRef(onDenied);
   denied.current = onDenied;
-
-  useEffect(() => {
-    const interval = setInterval(() => setQuotaAttempt(attempt => attempt + 1), 60_000);
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -56,33 +50,38 @@ export function NodeUsageSection({
 
   useEffect(() => {
     let live = true;
+    let nextRefresh: ReturnType<typeof setTimeout> | undefined;
     void nodeUsageRequest<Quotas>({ view: 'quota' }).then(
       result => {
-        if (!live) return;
-        setQuotas(result);
-        setQuotaFailed(false);
+        if (live) setQuotas(result);
       },
       error => {
         if (!live) return;
         setQuotas(null);
-        setQuotaFailed(true);
         if (String(error).includes('node_usage_forbidden')) denied.current();
       },
-    );
-    return () => { live = false; };
+    ).finally(() => {
+      if (live) nextRefresh = setTimeout(() => setQuotaAttempt(attempt => attempt + 1), 60_000);
+    });
+    return () => {
+      live = false;
+      clearTimeout(nextRefresh);
+    };
   }, [quotaAttempt]);
 
+  // Undefined means the first request is pending; null means it settled with an error.
+  const initialLoading = report === undefined || quotas === undefined;
   const history = useMemo(() => report ? toUsageHistoryPayload(report, report.end_date) : null, [report]);
   return (
     <UsageHistoryView
       scopeControl={scopeControl}
-      history={history}
-      refreshing={historyLoading}
+      history={initialLoading ? null : history}
+      refreshing={initialLoading || historyLoading}
       partial={false}
       retry={() => setHistoryAttempt(attempt => attempt + 1)}
-      nodeMembers={range => report || quotas || quotaFailed ? (
+      nodeMembers={range => !initialLoading ? (
         <UsageHistoryCard title={t('nodeUsage.byMember')}>
-          {quotaFailed && (
+          {quotas === null && (
             <ErrorNotice
               role="status"
               message={t('nodeUsage.quotaFailed')}

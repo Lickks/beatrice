@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NodeUsageSection } from '../NodeUsageSection';
 const state = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -79,6 +79,87 @@ afterEach(() => {
   cleanup();
   state.rpc.mockReset();
 });
+it.each(['history', 'quota'])('waits for %s before showing the node report and members together', async (last) => {
+  let finish!: () => void;
+  const pending = new Promise(resolve => {
+    finish = () => resolve(last === 'quota' ? quotas : report);
+  });
+  state.rpc.mockImplementation(async ({ view }) => {
+    if (view === last) return pending;
+    return view === 'quota' ? quotas : report;
+  });
+
+  await act(async () => {
+    render(<NodeUsageSection onDenied={vi.fn()} />);
+  });
+  expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota']);
+  expect(screen.getByRole('status', { name: 'usageDashboard.updating' })).toBeTruthy();
+  expect(screen.queryByText('usageHistory.daily.title')).toBeNull();
+  expect(screen.queryByText('nodeUsage.byMember')).toBeNull();
+
+  await act(async () => finish());
+  expect(screen.getByText('usageHistory.summary.title')).toBeTruthy();
+  expect(screen.getByText('usageHistory.heatmap.title')).toBeTruthy();
+  expect(screen.getByText('usageHistory.daily.title')).toBeTruthy();
+  expect(screen.getByText('usageHistory.byModel.title')).toBeTruthy();
+  expect(screen.getByText('nodeUsage.byMember')).toBeTruthy();
+  expect(screen.getByText('15 / 100')).toBeTruthy();
+});
+
+it.each(['history', 'quota'])('shows available data and can retry when %s fails on entry', async (failed) => {
+  state.rpc.mockImplementation(async ({ view }) => {
+    if (view === failed) throw new Error('request failed');
+    return view === 'quota' ? quotas : report;
+  });
+  render(<NodeUsageSection onDenied={vi.fn()} />);
+
+  const retryLabel = failed === 'quota' ? 'nodeUsage.retry' : 'usageHistory.retry';
+  await screen.findByRole('button', { name: retryLabel });
+  expect(screen.getByText(failed === 'quota' ? 'usageHistory.daily.title' : '15 / 100')).toBeTruthy();
+  expect(screen.getByText('nodeUsage.byMember')).toBeTruthy();
+  expect(screen.queryByRole('status', { name: 'usageDashboard.updating' })).toBeNull();
+
+  state.rpc.mockImplementation(async ({ view }) => view === 'quota' ? quotas : report);
+  fireEvent.click(screen.getByRole('button', { name: retryLabel }));
+  await screen.findByText(failed === 'quota' ? '15 / 100' : 'usageHistory.daily.title');
+  expect(screen.queryByRole('button', { name: retryLabel })).toBeNull();
+  expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota', failed]);
+});
+
+it('lets a slow first quota request finish and keeps the report visible during background refresh', async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: () => void;
+    const pending = new Promise(resolve => {
+      finish = () => resolve(quotas);
+    });
+    state.rpc.mockImplementation(({ view }) => view === 'quota' ? pending : Promise.resolve(report));
+
+    await act(async () => {
+      render(<NodeUsageSection onDenied={vi.fn()} />);
+    });
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota']);
+    await act(async () => finish());
+    expect(screen.getByText('15 / 100')).toBeTruthy();
+
+    const updatedQuotas = { ...quotas, members: [{ ...quotas.members[0], token_quota_used: 80 }] };
+    let finishRefresh!: () => void;
+    state.rpc.mockImplementationOnce(() => new Promise(resolve => {
+      finishRefresh = () => resolve(updatedQuotas);
+    }));
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota', 'quota']);
+    expect(screen.getByText('usageHistory.daily.title')).toBeTruthy();
+    expect(screen.getByText('15 / 100')).toBeTruthy();
+    await act(async () => finishRefresh());
+    expect(screen.getByText('20 / 100')).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 it('shows the shared charts, the MinIO-backed portrait and independent quota per member', async () => {
   render(<NodeUsageSection onDenied={vi.fn()} />);
   await screen.findByText('usageHistory.daily.title');
