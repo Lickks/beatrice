@@ -9,7 +9,7 @@ import { infiniteQueryOptions, queryOptions, type InfiniteData } from '@tanstack
 
 import { decodeTeamError, teamApi } from '../api';
 import type { Deliverables } from '../issues/detail/DeliverablesSection';
-import type { ChildrenResult, TeamAttachment, TeamIssue, TeamRun, TimelineEntry } from '../issues/types';
+import type { ChildrenResult, TeamIssue, TeamRun, TimelineAttachment, TimelineEntry } from '../issues/types';
 import type { IssueSubscriber } from '../inbox/SubscribeButton';
 import type { IssuePullRequests } from '../vcs/types';
 
@@ -94,7 +94,7 @@ export const issueTimelineSearchOptions = (issueId: string, query: string) =>
 export const issueTimelineAttachmentsOptions = (issueId: string) =>
   queryOptions({
     queryKey: issueDetailKeys.timelineAttachments(issueId),
-    queryFn: ({ signal }) => teamApi.get<TeamAttachment[]>(`${issuePath(issueId)}/timeline/attachments`, signal),
+    queryFn: ({ signal }) => teamApi.get<TimelineAttachment[]>(`${issuePath(issueId)}/timeline/attachments`, signal),
     enabled: !!issueId,
   });
 

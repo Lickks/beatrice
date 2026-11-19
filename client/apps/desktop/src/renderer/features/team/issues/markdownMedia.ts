@@ -5,7 +5,7 @@ import { unified } from 'unified';
 
 import type { SequenceFile } from './attachments';
 import { previewKind } from './previewKind';
-import type { TeamAttachment } from './types';
+import type { TeamAttachment, TeamComment, TimelineAttachment } from './types';
 
 export interface ImageDimensions {
   width: number;
@@ -170,11 +170,16 @@ export function bodyImageFile(src: string, alt: string, attachment?: TeamAttachm
   return null;
 }
 
-interface PreviewBlock { content?: string | null; attachments?: readonly TeamAttachment[] | null }
+interface PreviewBlock {
+  content?: string | null;
+  attachments?: readonly TeamAttachment[] | null;
+  indexedAttachments?: readonly TeamAttachment[];
+}
 
 /** 由内容决定顺序。虚拟列表里尚未挂载的正文和卡片也能参加翻页。 */
-export function collectTeamPreviewSequence(blocks: readonly PreviewBlock[], remaining: readonly TeamAttachment[] = []): SequenceFile[] {
-  const byBlob = new Map([...remaining, ...blocks.flatMap((block) => block.attachments ?? [])]
+export function collectTeamPreviewSequence(blocks: readonly PreviewBlock[]): SequenceFile[] {
+  const byBlob = new Map([...blocks.flatMap((block) => block.indexedAttachments ?? []),
+    ...blocks.flatMap((block) => block.attachments ?? [])]
     .map((file) => [file.blob_id, file]));
   const result: SequenceFile[] = [];
   const seen = new Set<string>();
@@ -194,7 +199,33 @@ export function collectTeamPreviewSequence(blocks: readonly PreviewBlock[], rema
     for (const file of block.attachments ?? []) {
       if (!file.embedded) push(file);
     }
+    for (const file of block.indexedAttachments ?? []) push(file);
   }
-  for (const file of remaining) push(file);
   return result;
+}
+
+export function collectIssuePreviewSequence(
+  description: PreviewBlock,
+  comments: readonly TeamComment[],
+  inventory: readonly TimelineAttachment[],
+): SequenceFile[] {
+  type CommentBlock = PreviewBlock & { id: string; created_at: string; indexedAttachments: TeamAttachment[] };
+  const descriptionFiles: TeamAttachment[] = [];
+  const blocks = new Map<string, CommentBlock>(comments.map(({ id, created_at, content, attachments }) =>
+    [id, { id, created_at, content, attachments, indexedAttachments: [] }]));
+
+  for (const file of inventory) {
+    if (!file.comment_id) {
+      descriptionFiles.push(file);
+    } else if (file.comment_created_at) {
+      let block = blocks.get(file.comment_id);
+      if (!block) {
+        block = { id: file.comment_id, created_at: file.comment_created_at, indexedAttachments: [] };
+        blocks.set(block.id, block);
+      }
+      block.indexedAttachments.push(file);
+    }
+  }
+  const ordered = [...blocks.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  return collectTeamPreviewSequence([{ ...description, indexedAttachments: descriptionFiles }, ...ordered]);
 }

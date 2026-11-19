@@ -14,7 +14,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
 vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
 
 import { IssueCatalogProvider } from '../../issues/catalog';
+import { collectIssuePreviewSequence } from '../../issues/markdownMedia';
 import { TeamMarkdown } from '../../issues/mentions';
+import type { TeamComment, TimelineAttachment } from '../../issues/types';
 
 afterEach(() => {
   cleanup();
@@ -22,6 +24,25 @@ afterEach(() => {
 });
 
 describe('TeamMarkdown (real MarkdownRenderer)', () => {
+  it('keeps historical images in comment order before and after loading older comments', () => {
+    const image = (id: string, comment_id: string | null, comment_created_at: string | null): TimelineAttachment => ({
+      id, blob_id: id, comment_id, comment_created_at, issue_id: 'i1',
+      filename: `${id}.png`, content_type: 'image/png', size_bytes: 1,
+      uploader_type: 'member', uploader_id: 'u1', created_at: '2026-11-19T16:00:00Z', embedded: true,
+    });
+    const descriptionImage = image('description', null, null);
+    const old = image('old', 'c1', '2026-11-19T11:00:00Z');
+    const recent = image('recent', 'c2', '2026-11-19T12:00:00Z');
+    const inventory = [descriptionImage, old, recent];
+    const entry = (a: TimelineAttachment) => ({
+      id: a.comment_id!, created_at: a.comment_created_at!, content: `![${a.filename}](attachment://${a.blob_id})`, attachments: [a],
+    }) as TeamComment;
+    const description = { content: '![Cover](attachment://description)', attachments: [descriptionImage] };
+    const ids = (comments: TeamComment[]) => collectIssuePreviewSequence(description, comments, inventory).map((file) => file.blob_id);
+    expect(ids([entry(recent)])).toEqual(['description', 'old', 'recent']);
+    expect(ids([entry(old), entry(recent)])).toEqual(['description', 'old', 'recent']);
+  });
+
   it('renders structured mentions as chips and leaves escaped annotation quotes as text', () => {
     render(
       <IssueCatalogProvider spaceId="s1"><TeamMarkdown content={'> &#91;@Eve&#93;&#40;mention&#58;//employee/e1&#41;\n\nnote\n\n---\n\nping [@Eve](mention://employee/e1) and [ACM-2](mention://issue/i2)'} /></IssueCatalogProvider>,

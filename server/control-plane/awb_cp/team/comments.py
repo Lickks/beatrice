@@ -652,7 +652,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
             A, C = tm.TeamAttachment, tm.TeamComment
-            rows = session.scalars(select(A).outerjoin(C, and_(C.id == A.comment_id, C.issue_id == issue.id)).where(
+            rows = session.execute(select(A, C.created_at).outerjoin(C, and_(C.id == A.comment_id, C.issue_id == issue.id)).where(
                 A.issue_id == issue.id, or_(A.comment_id.is_(None), and_(C.id.is_not(None), C.deleted_at.is_(None)))
             ).order_by(A.comment_id.is_not(None), C.created_at, C.id, A.created_at, A.id))
-            return ok([attachment_view(row) for row in rows])
+            return ok([{**attachment_view(row), "comment_created_at": comment_created_at}
+                       for row, comment_created_at in rows])

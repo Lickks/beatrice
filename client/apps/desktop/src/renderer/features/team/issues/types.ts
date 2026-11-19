@@ -76,6 +76,10 @@ export interface TeamAttachment {
   created_at: string;
 }
 
+export interface TimelineAttachment extends TeamAttachment {
+  comment_created_at: string | null;
+}
+
 export interface TeamReaction {
   id: string;
   target_type: 'comment' | 'issue';
