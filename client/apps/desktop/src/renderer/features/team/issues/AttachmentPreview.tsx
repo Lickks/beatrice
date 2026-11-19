@@ -12,13 +12,14 @@
  * - 右上角「下载」弹另存为（图片用看图层自带的另存为）；有 `sequence` 时（任务页 / 对话里的一串附件）左右翻上一个 / 下一个
  */
 import { useAttachmentDownload } from './useAttachmentDownload';
-import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, FileText, RotateCw } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
 import { toast } from '@/lib/toast';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +38,8 @@ const PdfPreview = lazy(() => import('@/features/cc-agent/workdir-browse/PdfPrev
 
 const TEXT_KINDS = new Set<PreviewKind>(['html', 'markdown', 'text']);
 const BUTTON = 'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+const TOOL_LABEL = 'hidden min-[760px]:inline';
+const WIDE_TOOL = 'hidden min-[760px]:flex';
 
 /** 一串附件里的位置；到头 / 到尾的方向给 undefined（禁用，不绕回，照 Multica） */
 export interface PreviewSequence {
@@ -65,7 +68,7 @@ function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floati
     </TeamTip>
   );
   const position = (
-    <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)]'} data-preview-position>
+    <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'hidden shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)] min-[460px]:inline'} data-preview-position>
       {t('attachment.position', { index: sequence.index + 1, total: sequence.total })}
     </span>
   );
@@ -154,6 +157,14 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
 
   const openExternal = () =>
     void (file.url ? teamApi.openProjectFile(file.url, file.filename) : teamApi.openBlob(file.blob_id, file.filename)).catch((e) => toast.error(decodeTeamError(e).message));
+  const reload = () => setReloads((n) => n + 1);
+  const copyContents = () => {
+    if (text === null) return;
+    void navigator.clipboard.writeText(text).then(
+      () => toast.success(t('attachment.contentsCopied')),
+      (error) => toast.error(decodeTeamError(error).message),
+    );
+  };
   const external = (
     <button type="button" className={BUTTON} onClick={openExternal}>
       <ExternalLink className="h-3.5 w-3.5" />
@@ -166,10 +177,12 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       type="button"
       className={BUTTON}
       disabled={downloading}
+      aria-label={t(downloading ? 'attachment.downloading' : 'attachment.download')}
+      title={t(downloading ? 'attachment.downloading' : 'attachment.download')}
       onClick={() => void save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename))}
     >
       <Download className="h-3.5 w-3.5" />
-      {t(downloading ? 'attachment.downloading' : 'attachment.download')}
+      <span className={TOOL_LABEL}>{t(downloading ? 'attachment.downloading' : 'attachment.download')}</span>
     </button>
   );
 
@@ -235,6 +248,9 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       </pre>
     );
 
+  const canShowSource = kind === 'html' && bytes !== null;
+  const canShowRaw = structured !== null && bytes !== null;
+  const copyVisible = text !== null && (kind !== 'html' || source);
   return (
     <PreviewDialog
       title={file.filename}
@@ -242,29 +258,60 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       actions={
         <>
           {sequence && <SequenceNav sequence={sequence} />}
-          {kind === 'html' && bytes && !source && <ReloadButton className={BUTTON} onReload={() => setReloads((n) => n + 1)} />}
-          {kind === 'html' && bytes && (
-            <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
-              {t('htmlBlock.source')}
+          {canShowSource && (
+            <ReloadButton className={cn(BUTTON, WIDE_TOOL)} disabled={source} onReload={reload} />
+          )}
+          {canShowSource && (
+            <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')}
+              aria-label={t('htmlBlock.source')} title={t('htmlBlock.source')}
+              aria-pressed={source} onClick={() => setSource((v) => !v)}>
+              <Code2 className="h-3.5 w-3.5" />
+              <span className={TOOL_LABEL}>{t('htmlBlock.source')}</span>
             </button>
           )}
-          {structured && bytes && (
-            <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
+          {canShowRaw && (
+            <button type="button" className={cn(BUTTON, WIDE_TOOL, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
               {t('attachment.viewRaw')}
             </button>
           )}
-          {text !== null && (kind !== 'html' || source) && (
-            <button type="button" className={BUTTON} onClick={() =>
-              void navigator.clipboard.writeText(text).then(
-                () => toast.success(t('attachment.contentsCopied')),
-                (error) => toast.error(decodeTeamError(error).message),
-              )}>
+          {(copyVisible || canShowSource) && (
+            <button type="button" className={cn(BUTTON, !copyVisible && 'invisible')} disabled={!copyVisible}
+              aria-label={t('attachment.copyContents')} title={t('attachment.copyContents')} onClick={copyContents}>
               <Copy className="h-3.5 w-3.5" />
-              {t('attachment.copyContents')}
+              <span className={TOOL_LABEL}>{t('attachment.copyContents')}</span>
             </button>
           )}
           {download}
-          {external}
+          <button type="button" className={cn(BUTTON, WIDE_TOOL)} onClick={openExternal}>
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t('attachment.openExternal')}
+          </button>
+          <div className="min-[760px]:hidden">
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={BUTTON} aria-label={t('detail.more')} title={t('detail.more')}>
+                  <Ellipsis className="h-3.5 w-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="z-[10010]">
+                {canShowSource && (
+                  <DropdownMenuItem disabled={source} onSelect={reload}>
+                    <RotateCw className="h-3.5 w-3.5" />
+                    {t('htmlBlock.reload')}
+                  </DropdownMenuItem>
+                )}
+                {canShowRaw && (
+                  <DropdownMenuCheckboxItem checked={source} onCheckedChange={setSource}>
+                    {t('attachment.viewRaw')}
+                  </DropdownMenuCheckboxItem>
+                )}
+                <DropdownMenuItem onSelect={openExternal}>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {t('attachment.openExternal')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </>
       }
     >
