@@ -2,6 +2,7 @@
 import type { IssueUnblock } from './unblock';
 import type { GoalStatus } from '../goals/model';
 import type { PlatformDetails } from '../platformText';
+import type { PullRequestState } from '../vcs/types';
 
 export type ActorType = 'member' | 'employee' | 'squad' | 'system';
 export type IssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
@@ -99,7 +100,9 @@ export interface TeamIssue {
   creator_type: ActorType;
   creator_id: string;
   requester_id?: string | null;
-  merge_requests?: { id: string; number: number; state: string; title: string; html_url: string }[];
+  merge_requests?: { id: string; number: number; state: PullRequestState; title: string; html_url: string; repo: string }[];
+  merge_request_count?: number;
+  merge_requests_span_repos?: boolean;
   parent_id: string | null;
   stage: number | null;
   project_id: string | null;

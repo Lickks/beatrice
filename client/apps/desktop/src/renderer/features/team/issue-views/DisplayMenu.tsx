@@ -113,6 +113,7 @@ export function DisplayMenu({
 }) {
   const { t } = useTranslation('teamIssueViews');
   const ti = useTranslation('teamIssues').t;
+  const tvcs = useTranslation('teamVcs').t;
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const sortLabel = (s: string) =>
@@ -292,7 +293,7 @@ export function DisplayMenu({
                 checked={config.card[k]}
                 onChange={() => onConfig({ card: { ...config.card, [k]: !config.card[k] } })}
               >
-                {t(`card.${k}`)}
+                {k === 'pullRequests' ? tvcs('pr.title') : t(`card.${k}`)}
               </Check>
             ))}
             {catalog.properties.map((p) => (
