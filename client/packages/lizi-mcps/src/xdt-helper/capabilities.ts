@@ -80,6 +80,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
       '选中聊天里自己已发送的文字，可用浮条按钮把它引用到当前任务或对话的输入框。',
       'Solo 的设置 → 通用 → 消息输入可选择运行中的默认发送方式：「等本轮结束」或「现在插话」。',
+      'Solo 排队消息在聊天末尾以气泡显示正文与附件。按已有队列规则可以编辑、取消、排序或转为插话。',
       '会话元数据与消息持久化在桌面本地 SQLite,可全文搜索历史消息;代码与工作区文件在 Server 上,不在本地。',
     ].join(' '),
   },
@@ -143,6 +144,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '会话列表带搜索、按时间和工程目录组织。',
       'Solo 侧栏置顶区的「切换显示样式」菜单可选手动或最近活动排序。卡片标题过长时可悬停读全文。',
       '右键 Solo 聊天里的 HTTPS GitHub PR 或 GitLab MR 链接，选择「添加到任务顶栏」。点徽标可查看、复制链接或移除关联。GitLab 的状态详情需要已在本机 glab 登录对应主机。',
+      '当前任务所有关联的 PR 或 MR 都确认合并后，顶栏详情可以手动归档任务。',
+      'Solo 项目菜单和会话顶栏的「项目资料」可以保存本账号下的项目显示名和图标。设置 → 通用 → Solo 任务可设默认项目和闲置任务自动归档。默认项目用于空白的新建任务。闲置归档保留原活动时间，任务可从已归档列表恢复。',
       '桌面端可在 Claude Code 和 Codex 会话输入 /compact 手动压缩上下文。Codex 等当前回复结束后单独发送 /compact 即可执行。',
       '桌面设置的「任务导入」可导入本机 Claude Code / Codex 会话。有本机改名记录时，候选列表和新导入的任务都会显示最后一次手动设置的标题。',
       'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
@@ -250,6 +253,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '桌面能力透传(浏览器 / 桌面控制 / 本机命令)',
     oneLiner: 'beatrice_browser / beatrice_computer / beatrice_host 的调用落回用户本机执行, 与 beatrice_ssh 的方向相反。',
     detail: [
+      '电脑被使用时，前台鼠标键盘操作会返回 USER_INPUT_ACTIVE。先选择驱动明确支持的后台操作，或待空闲后重新观察。工具返回 settings_link 时，把链接显示给用户，方便打开本机电脑操作设置。',
       '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径(通常是 Windows), 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。唯一的例外是 beatrice_host 的 host_upload / host_download: 它们专门在用户本机和 Server 之间搬文件(二进制安全), hostPath 写本机路径, serverPath 写 Server 路径(绝对路径不限工作区, 你账号能读写的位置都行; 相对路径按当前工作区解析)。',
       '【读网页】用 beatrice_browser 的 browser 工具 action=read 获取网页可见正文，支持现有标签、单个 URL 或最多四个临时地址。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
@@ -349,6 +353,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '应用设置(通用、外观、个性化、模型供应商、工具、关于等)跟本机和账号走; 团队空间设置(空间信息、成员、团队模板、状态与工作流、唤醒、标签、属性、快捷操作、偏好设置、通知、评论、代码、MCP 服务器)在同一页下面的"团队空间"一块, 只有从团队空间进设置时才有, 是当前那个空间的。顶部搜索框两部分一起搜。',
       '名字、头像、"关于你"(带给你名下数字员工的介绍)和时区跟人走、所有团队空间共用, 在应用设置 → 通用。',
       'Windows 11 21H2 等不支持系统背景的版本会显示不透明的窗口底色。',
+      '客户端升级包在持续低速且支持断点续传时会自动换连接，从已下载的位置继续。',
     ].join(' '),
   },
   {
