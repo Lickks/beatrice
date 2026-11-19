@@ -881,6 +881,26 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
                        "merge request has been synced", "team_vcs_pr_not_found")
 
 
+def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str, *,
+                                linked_number: bool = False) -> tm.TeamPullRequest:
+    ref = ref.strip()
+    if linked_number and re.fullmatch(r"[!#]?[0-9]{1,10}", ref):
+        number = int(ref.lstrip("!#"))
+        links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
+        rows = list(session.scalars(select(pr).join(links, links.pull_request_id == pr.id).where(
+            links.issue_id == issue.id, links.excluded.is_(False), pr.space_id == issue.space_id,
+            pr.number == number,
+        ).limit(2)))
+        if len(rows) == 1:
+            return rows[0]
+        if rows:
+            raise TeamError("several linked merge requests have this number; use the full URL or ID",
+                            "team_vcs_pr_ambiguous")
+        raise TeamNotFound("merge request not linked to this issue", "team_vcs_pr_not_found")
+    lookup = {"url": ref} if normalize_pr_url(ref) is not None else {"pull_request_id": ref}
+    return find_pull_request(session, issue.space_id, lookup)
+
+
 def link_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, pr: tm.TeamPullRequest,
                       actor_id: str, *, actor_type: str = ACTOR_MEMBER) -> None:
     link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
@@ -1153,13 +1173,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def tool_link(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        pr = find_pull_request(session, issue.space_id, {"url": args["url"]})
+        pr = resolve_synced_pull_request(session, issue, args["pull_request"])
         link_pull_request(session, tctx, issue, pr, ident.employee_id, actor_type=ident.actor_type)
         return issue_pull_requests(session, issue)
 
     def tool_unlink(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        pr = find_pull_request(session, issue.space_id, {"pull_request_id": args["pull_request_id"]})
+        pr = resolve_synced_pull_request(session, issue, args["pull_request"], linked_number=True)
         link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
         if link is None or link.excluded:
             raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
@@ -1171,8 +1191,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return set_issue_pr_auto_complete(session, issue, args["disabled"], **_actor(ident))
 
     register_pr_write("issue_pull_request_link", "Link a GitLab merge request already synced to this team space.",
-                      {"url": _p("string", "GitLab merge request URL")}, tool_link)
+                      {"pull_request": _p("string", "GitLab merge request URL or synced ID")}, tool_link)
     register_pr_write("issue_pull_request_unlink", "Unlink a merge request from an issue and prevent automatic relinking.",
-                      {"pull_request_id": _p("string", "ID from issue_pull_requests")}, tool_unlink)
+                      {"pull_request": _p("string", "Linked merge request URL, ID, or unambiguous number like !42")}, tool_unlink)
     register_pr_write("issue_set_pr_auto_complete", "Enable or disable automatic issue completion after merge.",
                       {"disabled": _p("boolean", "True disables auto-completion for this issue")}, tool_set_auto_complete)

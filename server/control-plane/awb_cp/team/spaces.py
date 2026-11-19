@@ -292,9 +292,12 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
             titles[project_id] = title
             extra[project_id] = {"icon": icon}
     if view_ids:
-        titles.update(session.execute(
-            select(tm.TeamIssueView.id, tm.TeamIssueView.name).where(tm.TeamIssueView.id.in_(view_ids))
-        ).tuples().all())
+        for view_id, name, config in session.execute(
+            select(tm.TeamIssueView.id, tm.TeamIssueView.name, tm.TeamIssueView.config_json)
+            .where(tm.TeamIssueView.id.in_(view_ids))
+        ):
+            titles[view_id] = name
+            extra[view_id] = {"view_scope": "my" if (config or {}).get("scope") == "my" else "issues"}
     unread = set(session.execute(
         select(tm.TeamIssueUnread.user_id, tm.TeamIssueUnread.issue_id)
         .where(tm.TeamIssueUnread.user_id.in_({r.user_id for r in rows}), tm.TeamIssueUnread.issue_id.in_(issue_ids))

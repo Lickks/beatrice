@@ -77,6 +77,29 @@ def test_plain_member_cannot_update_space_or_invite() -> None:
     assert e.ok(token, "space_create", {"name": "Bob", "slug": "bobs"})["role"] == "owner"
 
 
+def test_personal_saved_view_can_be_read_and_used_after_creation() -> None:
+    e = Env()
+    token = e.solo_token()
+    issue = e.issue(title="My issue")
+    view = e.ok(token, "view_create", {"name": "My created issues",
+        "config": {"scope": "my", "my_scope": "created"}})
+    assert e.ok(token, "view_get", {"view": view["id"]})["config"]["scope"] == "my"
+    assert view["id"] in {item["id"] for item in e.ok(token, "view_list")}
+    assert issue["id"] in {item["id"] for item in e.ok(token, "view_issues", {"view": view["id"]})["issues"]}
+
+
+def test_issue_delete_dry_run_checks_all_refs_without_deleting() -> None:
+    e = Env()
+    token = e.solo_token()
+    issue = e.issue(title="Keep this issue")
+    payload = {"issue_ids": [issue["identifier"], "not-an-issue"], "dry_run": True}
+    result = e.ok(token, "issue_delete", payload)
+    assert result["dry_run"] is True
+    assert [row["can_delete"] for row in result["results"]] == [True, False]
+    assert e.ok(token, "issue_get", {"issue_id": issue["id"]})["id"] == issue["id"]
+    e.fail(token, "issue_delete", {"issue_ids": [issue["id"]]}, 403, "team_issue_delete_forbidden")
+
+
 def test_share_link_tools_for_people_only() -> None:
     e = Env()
     token = e.solo_token()

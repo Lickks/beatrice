@@ -41,6 +41,7 @@ export interface TeamPinItem {
   status_color?: string;
   /** 项目：图标 */
   icon?: string;
+  view_scope?: 'issues' | 'my';
 }
 
 export const PINNED_PREVIEW_LIMIT = 5;
@@ -48,7 +49,7 @@ export const PINNED_PREVIEW_LIMIT = 5;
 /** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
 export function pinPath(pin: TeamPinItem): string {
   const id = encodeURIComponent(pin.item_id);
-  if (pin.item_type === 'view') return `issues?view=${id}`;
+  if (pin.item_type === 'view') return `${pin.view_scope === 'my' ? 'my-issues' : 'issues'}?view=${id}`;
   return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
 }
 
@@ -121,7 +122,7 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
   const location = useLocation();
   const viewActive =
     pin.item_type === 'view'
-      ? location.pathname === teamPath(spaceId, 'issues') && new URLSearchParams(location.search).get('view') === pin.item_id
+      ? location.pathname === teamPath(spaceId, pin.view_scope === 'my' ? 'my-issues' : 'issues') && new URLSearchParams(location.search).get('view') === pin.item_id
       : null;
   const rowContent = (
     <>
