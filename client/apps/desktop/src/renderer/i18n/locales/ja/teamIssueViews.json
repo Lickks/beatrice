@@ -157,6 +157,7 @@
     "archived": "アーカイブ済みを含む"
   },
   "batch": {
+    "results": "一括操作の結果",
     "customProperties": "カスタムプロパティ",
     "label": "一括操作",
     "selected": "{{count}}件選択中",

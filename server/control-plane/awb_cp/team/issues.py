@@ -1971,7 +1971,7 @@ def batch_update(
         raise _bad("fields must be an object")
     plain = {k: fields[k] for k in BATCH_FIELDS if k in fields}
     if not plain:
-        return {"updated": 0, "results": []}
+        return {"updated": 0, "unchanged": 0, "results": []}
     if "status" in plain:
         plain["status"] = _status_key(session, space_id, plain["status"])
     if "priority" in plain:
@@ -1996,20 +1996,29 @@ def batch_update(
                     removed = set(remove)
                     patch["label_ids"] = list(dict.fromkeys(label for label in [*current, *add] if label not in removed))
                 outcomes: list[Any] = []
+                revision = issue.revision
                 if validate_only:
                     with session.begin_nested() as check:
+                        _workflow_hook(session, ctx, issue, patch, is_create=False, actor_type=actor_type,
+                                       actor_id=actor_id, run_id=run_id, preview=True)
                         labels = patch.pop("label_ids", None)
-                        _apply_fields(session, issue, patch, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
-                        if labels is not None:
-                            _set_labels(session, issue, labels)
+                        goal_changed = _goal_hook(session, ctx, issue, patch, is_create=False, actor_type=actor_type,
+                                                  actor_id=actor_id, run_id=run_id)
+                        changes = _apply_fields(session, issue, patch, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+                        labels_changed = labels is not None and _set_labels(session, issue, labels)
+                        changed = bool(changes or goal_changed or labels_changed)
                         check.rollback()
                 else:
-                    update_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=patch,
-                                 suppress_run=suppress_run, run_id=run_id, outcomes=outcomes)
-            results.append({"issue_id": issue_id, "updated": True, "trigger_outcomes": outcomes})
+                    saved = update_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=patch,
+                                         suppress_run=suppress_run, run_id=run_id, outcomes=outcomes)
+                    changed = saved.revision != revision
+            results.append({"issue_id": issue_id, "updated": changed, "outcome": "updated" if changed else "unchanged",
+                            "trigger_outcomes": outcomes})
         except TeamError as error:
-            results.append({"issue_id": issue_id, "updated": False, "code": error.code, "message": error.message})
-    return {"updated": sum(row["updated"] for row in results), "results": results,
+            results.append({"issue_id": issue_id, "updated": False, "outcome": "skipped", "code": error.code,
+                            "message": error.message})
+    return {"updated": sum(row["updated"] for row in results),
+            "unchanged": sum(row["outcome"] == "unchanged" for row in results), "results": results,
             **({"validated_only": True} if validate_only else {})}
 
 

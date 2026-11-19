@@ -157,6 +157,7 @@
     "archived": "보관된 항목 포함"
   },
   "batch": {
+    "results": "일괄 작업 결과",
     "customProperties": "사용자 지정 속성",
     "label": "일괄 작업",
     "selected": "{{count}}개 선택됨",

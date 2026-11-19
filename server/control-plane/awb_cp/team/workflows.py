@@ -746,7 +746,7 @@ STASH = "team_workflow_handoffs"
 
 def prepare_issue_write(
     session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, is_create: bool, actor_type: str, actor_id: str,
-    run_id: str | None = None, stop_previous_assignee_runs: bool = False,
+    run_id: str | None = None, stop_previous_assignee_runs: bool = False, preview: bool = False,
 ) -> None:
     """Multica applyIssueWorkflow：写入前校验状态、可能改写 ``f`` 里的状态（移进项目）和负责人（交接）。
 
@@ -788,6 +788,8 @@ def prepare_issue_write(
     if resolved is None:
         return
     f["assignee_type"], f["assignee_id"] = resolved
+    if preview:
+        return
     session.info.setdefault(STASH, {})[issue.id] = {
         "workflow": flow.name, "status": new_status, "stop_previous": bool(stop_previous_assignee_runs),
     }

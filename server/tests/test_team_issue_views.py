@@ -111,6 +111,9 @@ def test_batch_update_reports_each_issue_and_applies_extended_fields() -> None:
     result = r.json()["result"]
     assert result["updated"] == 2
     assert [row["updated"] for row in result["results"]] == [True, True, False]
+    same = e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"priority": "high"}}).json()["result"]
+    assert same["updated"] == 0 and same["unchanged"] == 1
+    assert same["results"][0]["outcome"] == "unchanged"
     for issue_id in (a["id"], b["id"]):
         got = e.req("GET", f"/issues/{issue_id}").json()["result"]
         assert got["status"] == "in_progress" and got["priority"] == "high" and got["due_date"] == "2026-12-01"

@@ -25,7 +25,7 @@ import { AssigneePicker, DateChip, PriorityPicker, ProjectPicker, PropertyEditor
 import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { useRunConfirm } from '../issues/runConfirm';
 import { localDate } from '../wakeups/model';
-import type { ActorType, IssuePriority, TeamIssue } from '../issues/types';
+import type { ActorType, IssuePriority, TeamIssue, TriggerOutcome } from '../issues/types';
 
 const BTN =
   'flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50';
@@ -96,7 +96,7 @@ export function BatchToolbar({
   const [labelEdits, setLabelEdits] = useState<Record<string, boolean>>({});
   const [labelQuery, setLabelQuery] = useState('');
   const [labelsOpen, setLabelsOpen] = useState(false);
-  const [failures, setFailures] = useState<{ issue_id: string; message?: string }[]>([]);
+  const [failures, setFailures] = useState<{ issue_id: string; message?: string; runNotes?: TriggerOutcome[] }[]>([]);
   // 取消选择后条先播完退场动画再卸，退场期间「已选 N 条」停在最后一次的数（照 Multica AnimatePresence）
   const presence = usePresence(selected.length || null);
   if (!presence.value) return null;
@@ -140,17 +140,23 @@ export function BatchToolbar({
     }
     if (!('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
     try {
-      const { updated, results = [] } = await teamApi.post<{
-        updated: number; results: { issue_id: string; updated: boolean; message?: string }[];
+      const { updated, unchanged, results = [] } = await teamApi.post<{
+        updated: number; unchanged: number;
+        results: { issue_id: string; outcome: 'updated' | 'unchanged' | 'skipped'; message?: string; trigger_outcomes?: TriggerOutcome[] }[];
       }>(
         `/team/v1/spaces/${spaceId}/issues/batch`,
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
-      setFailures(results.filter((result) => !result.updated));
-      if (updated < count) toast.warning(t('batch.partial', { updated, count }));
+      const details = results.flatMap((row) => {
+        const runNotes = row.trigger_outcomes?.filter((outcome) => outcome.status !== 'queued'
+          && outcome.status !== 'steered' && outcome.reason_code !== 'run_suppressed') ?? [];
+        return row.outcome === 'skipped' || runNotes.length ? [{ ...row, runNotes }] : [];
+      });
+      setFailures(details);
+      if (updated + unchanged < count) toast.warning(t('batch.partial', { updated, count }));
       else {
-        if (clearSelectionOnApply) onClear();
-        toast.success(t('batch.updated', { count }), { duration: TOAST_READ_MS });
+        if (clearSelectionOnApply && details.length === 0) onClear();
+        toast.success(t('batch.updated', { count: updated }), { duration: TOAST_READ_MS });
       }
       onDone();
     } catch (e) {
@@ -356,8 +362,8 @@ export function BatchToolbar({
       {failures.length > 0 && (
         <Popover>
           <PopoverTrigger asChild>
-            <button type="button" className={BTN} aria-label={t('batch.partial', { updated: count - failures.length, count })}>
-              {t('batch.partial', { updated: count - failures.length, count })}
+            <button type="button" className={BTN} aria-label={t('batch.results')}>
+              {t('batch.results')}
             </button>
           </PopoverTrigger>
           <PopoverContent className="max-h-[50vh] w-80 overflow-y-auto whitespace-normal">
@@ -366,6 +372,11 @@ export function BatchToolbar({
                 <li key={row.issue_id}>
                   <strong>{issues?.find((issue) => issue.id === row.issue_id)?.identifier ?? row.issue_id}</strong>
                   {row.message && <p className="break-words">{row.message}</p>}
+                  {row.runNotes?.map((outcome, index) => (
+                    <p key={index} className="break-words">{ti(`outcome.reason.${outcome.reason_code}`, {
+                      defaultValue: ti(`outcome.status.${outcome.status}`),
+                    })}</p>
+                  ))}
                 </li>
               ))}
             </ul>

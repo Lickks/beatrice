@@ -158,6 +158,7 @@
     "archived": "Include archived"
   },
   "batch": {
+    "results": "View batch result",
     "customProperties": "Custom properties",
     "label": "Bulk actions",
     "selected": "{{count}} selected",

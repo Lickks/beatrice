@@ -153,6 +153,7 @@
     "archived": "含已歸檔"
   },
   "batch": {
+    "results": "查看批次結果",
     "customProperties": "自訂屬性",
     "label": "批次操作",
     "selected": "已選 {{count}} 條",
