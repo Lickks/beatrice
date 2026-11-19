@@ -2,7 +2,7 @@
  * 项目看板列头的交接（照 Multica column-handoff / handoff-form）：这一列交给谁的小标（头像 + 名字），没设交接时
  * 能改这个工作流（owner/admin）的悬停列头才出「+ 交给…」。点开是这一列的交接表单；交接属于工作流，表单顶上写它属于哪个工作流、
  * 还有哪些项目在用。改了共用的命名工作流时先问「这次修改用在哪？」：用于全部项目，或只用于本项目（服务端复制
- * 一份「工作流 (项目)」给本项目用）。成员只能看。完整流程面板（ProjectWorkflowMenu）里每一列也是这张表单。
+ * 一份「工作流 (项目)」给本项目用）。成员只能看。完整流程面板（WorkflowFlowPanel）里每一列也是这张表单。
  *
  *   <ColumnHandoff data={data} workflow={workflow} project={project} status="in_review" canEdit canManageProject />
  */

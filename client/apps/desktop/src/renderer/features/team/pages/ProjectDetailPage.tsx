@@ -367,6 +367,7 @@ export function ProjectDetailPage() {
           <DateField value={project.due_date} onChange={(v) => void update({ due_date: v })} ariaLabel={t('field.dueDate')} />
         </PropRow>
         <ProjectWorkflowRow
+          key={project.id}
           spaceId={spaceId}
           project={{
             id: project.id,

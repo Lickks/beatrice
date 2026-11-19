@@ -1,121 +1,16 @@
-/**
- * 项目看板工具栏的「工作流」菜单（照 Multica project-workflow-menu）：「查看完整流程」打开右侧面板，列出每一列交给谁，
- * 点开一列就是和看板列头同一张交接表单（能改这个工作流的人才能改：owner/admin 和它的 owner）；owner/admin 和身为项目负责人的成员还有「切换工作流」，
- * owner/admin 再有「管理工作流…」。工作流本身在设置里建。
- *
-*   <ProjectWorkflowMenu spaceId={spaceId} data={data} workflow={workflow} project={project} isAdmin canEditFlow canManageProject canManage />
- */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ChevronDown, ChevronRight, ListTree, Settings, Workflow as WorkflowIcon, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
-import { TeamTip } from '../components/TeamTip';
 import { ActorAvatar } from '../avatar/ActorAvatar';
-import { teamSettingsPath } from '../nav';
 import { HandoffForm, useHandlerName } from './ColumnHandoff';
 import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow } from './model';
 import { StatusLabel } from './parts';
-import { useProjectWorkflowSwitch, WorkflowChoiceItems } from './ProjectWorkflowRow';
 import type { WorkflowData } from './useWorkflowData';
-
-export function ProjectWorkflowMenu({
-  spaceId,
-  data,
-  workflow,
-  project,
-  isAdmin,
-  canEditFlow,
-  canManageProject,
-  canManage,
-  compact,
-}: {
-  spaceId: string;
-  data: WorkflowData;
-  workflow: Workflow;
-  project: TeamProjectLite;
-  /** 空间 owner / admin：能进「管理工作流」 */
-  isAdmin: boolean;
-  /** 能改这个工作流（owner/admin 或它的 owner）：流程面板里的交接表单可改 */
-  canEditFlow: boolean;
-  /** 能为这个项目单独复制一份（owner/admin 或项目负责人） */
-  canManageProject: boolean;
-  /** owner/admin 或身为项目负责人的成员：能切换工作流 */
-  canManage: boolean;
-  /** 工具栏放不下时只留图标 */
-  compact?: boolean;
-}) {
-  const { t } = useTranslation('teamWorkflows');
-  const navigate = useNavigate();
-  const { choose, busy, dialog } = useProjectWorkflowSwitch(project, data);
-  const [flowOpen, setFlowOpen] = useState(false);
-  const name = workflow.is_default ? t('defaultName') : workflow.name;
-
-  return (
-    <>
-      <DropdownMenu>
-        <TeamTip text={compact ? name : null}>
-          <DropdownMenuTrigger asChild disabled={busy}>
-            <button
-              type="button"
-              aria-label={`${t('project.label')}：${name}`}
-              className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            >
-              <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0" />
-              {!compact && <span className="max-w-40 truncate">{name}</span>}
-              <ChevronDown aria-hidden className="h-3 w-3 text-[var(--text-tertiary)]" />
-            </button>
-          </DropdownMenuTrigger>
-        </TeamTip>
-        <DropdownMenuContent align="end" className="z-[10001] w-64">
-          <DropdownMenuItem onSelect={() => setFlowOpen(true)}>
-            <ListTree aria-hidden size={14} className="mr-2" />
-            {t('menu.viewFlow')}
-          </DropdownMenuItem>
-          {canManage && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <WorkflowIcon aria-hidden size={14} className="mr-2" />
-                {t('menu.switch')}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="z-[10001] w-80">
-                <DropdownMenuLabel>{t('project.pickerTitle')}</DropdownMenuLabel>
-                <WorkflowChoiceItems data={data} currentId={workflow.id} onChoose={(w) => void choose(w)} />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          {isAdmin && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => navigate(teamSettingsPath(spaceId, 'workflows'))}>
-                <Settings aria-hidden size={14} className="mr-2" />
-                {t('project.manage')}
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {dialog}
-      <WorkflowFlowPanel open={flowOpen} onOpenChange={setFlowOpen} data={data} workflow={workflow} project={project}
-        canEdit={canEditFlow} canManageProject={canManageProject} />
-    </>
-  );
-}
 
 /** 整条流程（照 Multica WorkflowFlowSheet）：右侧面板，每一列一行，交给谁；能交接的列点开就是交接表单。 */
 export function WorkflowFlowPanel({

@@ -10,7 +10,7 @@
  * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
  * - `handoffFor(projectId, key)`：同上，另带「会不会开始运行」（处理人是数字员工或小队）；拖着卡片经过交接列时的提示用，不交接为 null
  * - `blockedFor(projectId, key)`：任意项目里的任务进不了 key 时是那个工作流的名字（拖放遮罩 / 提示用），能进为 null
- * - `data`：底下的工作流数据（看板列头的交接、工作流菜单直接用，不再各取一份）
+ * - `data`：底下的工作流数据（看板列头的交接直接用，不再各取一份）
  */
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';

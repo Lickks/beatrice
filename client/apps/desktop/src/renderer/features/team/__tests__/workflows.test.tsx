@@ -54,7 +54,6 @@ import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 import { ColumnHandoff } from '../workflows/ColumnHandoff';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { IssueFlowCard } from '../workflows/IssueFlowCard';
-import { ProjectWorkflowMenu } from '../workflows/ProjectWorkflowMenu';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { draftFrom, stepsBody } from '../workflows/WorkflowEditor';
@@ -381,8 +380,11 @@ describe('ProjectWorkflowRow', () => {
     api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) =>
       (body.dry_run ? { plan } : { updated_issues: 1 }));
     render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
-    await screen.findByText('Delivery');
-    openMenu('project.pickerTitle');
+    await screen.findByRole('button', { name: 'project.label：Delivery' });
+    openMenu('project.label：Delivery');
+    const switchItem = await screen.findByRole('menuitem', { name: 'menu.switch' });
+    expect(screen.queryByRole('menuitem', { name: 'project.manage' })).toBeNull();
+    fireEvent.keyDown(switchItem, { key: 'ArrowRight' });
     fireEvent.click(await screen.findByText('defaultName'));
     fireEvent.click(await screen.findByRole('button', { name: 'mapping.confirmCount' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
@@ -393,20 +395,54 @@ describe('ProjectWorkflowRow', () => {
   it('keeps only the workflow name on the trigger; the handoff count is in its tooltip and the menu item (Multica #9387)', async () => {
     space.role = 'owner';
     render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
-    const trigger = await screen.findByRole('button', { name: 'project.pickerTitle' });
+    const trigger = await screen.findByRole('button', { name: 'project.label：Delivery' });
     expect(trigger.getAttribute('title')).toBe('Delivery · settings.handoffs');
     expect(trigger.textContent).not.toContain('settings.handoffs');
-    openMenu('project.pickerTitle');
+    openMenu('project.label：Delivery');
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'menu.switch' }), { key: 'ArrowRight' });
     const item = await screen.findByRole('menuitem', { name: /Delivery/ });
     expect(item.textContent).toContain('settings.handoffs');
   });
 
-  it('is read-only for other members', async () => {
+  it('lets other members view the flow with read-only handoffs', async () => {
     space.role = 'member';
     space.myId = 'u-carol';
     render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
-    await screen.findByText('Delivery');
-    expect(screen.queryByRole('button', { name: 'project.pickerTitle' })).toBeNull();
+    await screen.findByRole('button', { name: 'project.label：Delivery' });
+    openMenu('project.label：Delivery');
+    const viewItem = await screen.findByRole('menuitem', { name: 'menu.viewFlow' });
+    expect(screen.queryByRole('menuitem', { name: 'menu.switch' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'project.manage' })).toBeNull();
+    fireEvent.click(viewItem);
+    const panel = await screen.findByRole('dialog');
+    expect(panel.querySelector('[data-flow-step="in_review"]')?.textContent).toContain('Sentinel');
+    fireEvent.click(panel.querySelector('[data-flow-step="in_review"] button')!);
+    expect(await screen.findByText('handoff.readOnly')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+  });
+
+  it('opens workflow settings from the project as a space administrator', async () => {
+    space.role = 'admin';
+    const Where = () => <span data-testid="where">{useLocation().pathname + useLocation().search}</span>;
+    render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /><Where /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'project.label：Delivery' });
+    openMenu('project.label：Delivery');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'project.manage' }));
+    expect(screen.getByTestId('where').textContent).toBe('/settings?space=s1&team=workflows');
+  });
+
+  it('opens the full flow with who each column hands to', async () => {
+    render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'project.label：Delivery' });
+    openMenu('project.label：Delivery');
+    fireEvent.click(await screen.findByText('menu.viewFlow'));
+    const panel = await screen.findByRole('dialog');
+    expect(panel.querySelectorAll('[data-flow-step]').length).toBe(5);
+    expect(panel.querySelector('[data-flow-step="in_review"]')?.textContent).toContain('Sentinel');
+    expect(panel.querySelector('[data-flow-step="done"]')?.textContent).toContain('flow.noHandoffHere');
+    // 点开一列就是交接表单
+    fireEvent.click(panel.querySelector('[data-flow-step="in_review"] button')!);
+    expect(await screen.findByRole('radiogroup', { name: 'handoff.to' })).toBeTruthy();
   });
 });
 
@@ -549,16 +585,16 @@ it('keeps an existing task linked to its archived project and workflow while off
   expect(screen.queryByText(/Chip|Other archived project/)).toBeNull();
 });
 
-/** 项目看板的列头 / 工作流菜单：和 IssuesView 一样从 useIssueStatuses 拿数据 */
+/** 项目看板的列头：和 IssuesView 一样从 useIssueStatuses 拿数据 */
 function Board({ projectId, status, admin = true, manage = admin }: { projectId: string; status: string; admin?: boolean; manage?: boolean }) {
   const flow = useIssueStatuses('s1', projectId);
   if (!flow.workflow || !flow.project) return null;
   return (
     <MemoryRouter>
-      <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} canEdit={admin}
-        canManageProject={manage} />
-      <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
-        canEditFlow={admin} canManageProject={manage} canManage={manage} />
+      <div data-testid="board-column">
+        <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} canEdit={admin}
+          canManageProject={manage} />
+      </div>
     </MemoryRouter>
   );
 }
@@ -598,11 +634,11 @@ describe('ColumnHandoff', () => {
     expect(await screen.findByText('handoff.add')).toBeTruthy();
     unmount();
     render(<Board projectId="p1" status="in_progress" admin={false} />);
-    await screen.findByRole('button', { name: /project.label/ });
+    await screen.findByTestId('board-column');
     expect(screen.queryByText('handoff.add')).toBeNull();
     cleanup();
     render(<Board projectId="p1" status="done" />);
-    await screen.findByRole('button', { name: /project.label/ });
+    await screen.findByTestId('board-column');
     expect(screen.queryByText('handoff.add')).toBeNull();
   });
 
@@ -644,22 +680,6 @@ describe('ColumnHandoff copy scope (D-2042)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.put.mock.calls[0]![1]).not.toHaveProperty('copy_for_project_id');
-  });
-});
-
-describe('ProjectWorkflowMenu', () => {
-  it('opens the full flow with who each column hands to', async () => {
-    render(<Board projectId="p1" status="todo" />);
-    await screen.findByRole('button', { name: 'project.label：Delivery' });
-    openMenu('project.label：Delivery');
-    fireEvent.click(await screen.findByText('menu.viewFlow'));
-    const panel = await screen.findByRole('dialog');
-    expect(panel.querySelectorAll('[data-flow-step]').length).toBe(5);
-    expect(panel.querySelector('[data-flow-step="in_review"]')?.textContent).toContain('Sentinel');
-    expect(panel.querySelector('[data-flow-step="done"]')?.textContent).toContain('flow.noHandoffHere');
-    // 点开一列就是交接表单
-    fireEvent.click(panel.querySelector('[data-flow-step="in_review"] button')!);
-    expect(await screen.findByRole('radiogroup', { name: 'handoff.to' })).toBeTruthy();
   });
 });
 

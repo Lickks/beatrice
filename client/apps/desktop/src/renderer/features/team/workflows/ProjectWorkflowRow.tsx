@@ -1,11 +1,4 @@
-/**
- * 项目属性「工作流」（照 Multica project-workflow-row）：owner/admin 和身为项目负责人的成员可以切换，
- * 其他人只读。选了别的工作流先预演，弹映射对话框（只给新工作流里没有的状态选目标）再提交；切换不交接、不起运行。
- * 切换逻辑（`useProjectWorkflowSwitch`）和工作流选项（`WorkflowChoiceItems`）项目看板的「工作流」菜单也用。
- *
- *   <ProjectWorkflowRow spaceId={spaceId} project={project} />
- */
-import { Check, ChevronDown, Settings, Workflow as WorkflowIcon } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ListTree, Settings, Workflow as WorkflowIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -16,6 +9,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { toast } from '@/lib/toast';
@@ -24,9 +20,10 @@ import { teamApi } from '../api';
 import { teamSettingsPath } from '../nav';
 import { PropRow } from '../projects/controls';
 import { useSpace } from '../spaces/useSpace';
-import { handsOff, projectWorkflow, type MappingPlan, type TeamProjectLite, type Workflow } from './model';
+import { canEditWorkflow, handsOff, projectWorkflow, type MappingPlan, type TeamProjectLite, type Workflow } from './model';
 import { errorText } from './parts';
 import { useWorkflowData, type WorkflowData } from './useWorkflowData';
+import { WorkflowFlowPanel } from './WorkflowFlowPanel';
 import { WorkflowMappingDialog } from './WorkflowMappingDialog';
 
 interface PendingSwitch {
@@ -37,7 +34,7 @@ interface PendingSwitch {
 }
 
 /** 切换项目的工作流：`choose(w)` 先预演，要映射时 `dialog` 里弹映射对话框，确认后提交。 */
-export function useProjectWorkflowSwitch(project: TeamProjectLite, data: WorkflowData) {
+function useProjectWorkflowSwitch(project: TeamProjectLite, data: WorkflowData) {
   const { t } = useTranslation('teamWorkflows');
   const [pending, setPending] = useState<PendingSwitch | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,7 +91,7 @@ export function useProjectWorkflowSwitch(project: TeamProjectLite, data: Workflo
 /** 工作流里交接的步数（照上游 handoffStepCount）；交接数不在触发器里抢宽，写在选项的第二行和悬停提示里（#9387） */
 const handoffCount = (w: Workflow) => w.steps.filter(handsOff).length;
 
-export function WorkflowChoiceItems({
+function WorkflowChoiceItems({
   data,
   currentId,
   onChoose,
@@ -141,6 +138,7 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
   const data = useWorkflowData(spaceId);
   const { space, myId } = useSpace(spaceId);
   const { choose, busy, dialog } = useProjectWorkflowSwitch(project, data);
+  const [flowOpen, setFlowOpen] = useState(false);
 
   const isAdmin = space?.role === 'owner' || space?.role === 'admin';
   const canManage = isAdmin || (project.lead_type === 'member' && !!myId && project.lead_id === myId);
@@ -159,20 +157,37 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
 
   return (
     <PropRow label={t('project.label')}>
-      {!canManage ? (
+      {!current && !canManage ? (
         <span title={fullName} className="inline-flex min-w-0 items-center gap-1.5">{label}</span>
       ) : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild disabled={busy}>
-            <button type="button" aria-label={t('project.pickerTitle')} title={fullName}
+            <button type="button" aria-label={`${t('project.label')}：${name}`} title={fullName}
               className="-ml-1 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-hover)]">
               {label}
               <ChevronDown aria-hidden size={12} className="shrink-0 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-80">
-            <DropdownMenuLabel>{t('project.pickerTitle')}</DropdownMenuLabel>
-            <WorkflowChoiceItems data={data} currentId={current?.id} onChoose={(w) => void choose(w)} />
+          <DropdownMenuContent align="end" className="z-[10001] w-64">
+            {current && (
+              <DropdownMenuItem onSelect={() => setFlowOpen(true)}>
+                <ListTree aria-hidden size={14} className="mr-2" />
+                {t('menu.viewFlow')}
+              </DropdownMenuItem>
+            )}
+            {canManage && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <WorkflowIcon aria-hidden size={14} className="mr-2" />
+                  {t('menu.switch')}
+                  <ChevronRight aria-hidden size={14} className="ml-auto" />
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="z-[10001] w-80">
+                  <DropdownMenuLabel>{t('project.pickerTitle')}</DropdownMenuLabel>
+                  <WorkflowChoiceItems data={data} currentId={current?.id} onChoose={(w) => void choose(w)} />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
             {isAdmin && (
               <>
                 <DropdownMenuSeparator />
@@ -186,6 +201,10 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
         </DropdownMenu>
       )}
       {dialog}
+      {current && (
+        <WorkflowFlowPanel open={flowOpen} onOpenChange={setFlowOpen} data={data} workflow={current} project={project}
+          canEdit={canEditWorkflow(current, space?.role, myId)} canManageProject={canManage} />
+      )}
     </PropRow>
   );
 }

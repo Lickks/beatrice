@@ -210,22 +210,32 @@ test(acc.case('D-2055', '没项目的任务右键「状态」：子菜单顶上�
   assert.equal(await kept.locator('.lucide-check').count(), 1, '任务已在命名工作流的状态上，但下拉里没有勾着它');
 });
 
-test(acc.case('D-2060', '项目属性栏的工作流按钮只写名字，悬停提示是「名字 · N 步自动交接」；点开后工作流选项第二行写「N 个状态 · M 步自动交接」'), async () => {
+test(acc.case('D-2060', '项目页只有右侧工作流入口；按钮只写名字，悬停和「切换工作流」中的选项显示交接数'), async () => {
   const token = await login();
   const space = await createSpace(token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
   const flow = await sharedFlow(token, space, [project], { in_review: { type: 'project_lead' } });
   await openProject(space, project);
 
-  const trigger = page.getByRole('button', { name: '选择工作流', exact: true });
-  await trigger.waitFor();
-  assert.equal(await trigger.getAttribute('title'), `${flow.name} · 1 步自动交接`, '悬停提示没写交接数');
-  assert.ok(!(await trigger.innerText()).includes('自动交接'), '触发器里还写着交接数，会抢名字的宽度');
-  await press(trigger);
-  const item = page.getByRole('menuitem').filter({ hasText: flow.name }).first();
-  await item.waitFor();
-  assert.match(await item.innerText(), /2 个状态 · 1 步自动交接/, '工作流选项第二行没写交接数');
-  await page.keyboard.press('Escape');
+  const properties = page.getByRole('button', { name: '属性', exact: true });
+  const wasClosed = await properties.getAttribute('aria-pressed') === 'false';
+  if (wasClosed) await properties.click();
+  try {
+    const options = { name: `工作流：${flow.name}`, exact: true };
+    const trigger = page.getByRole('complementary').getByRole('button', options);
+    await trigger.waitFor();
+    assert.equal(await trigger.getAttribute('title'), `${flow.name} · 1 步自动交接`, '悬停提示没写交接数');
+    assert.ok(!(await trigger.innerText()).includes('自动交接'), '触发器里还写着交接数，会抢名字的宽度');
+    assert.equal(await page.getByRole('button', options).count(), 1, '项目页重复显示工作流入口');
+    await press(trigger);
+    await page.getByRole('menuitem', { name: '切换工作流', exact: true }).press('ArrowRight');
+    const item = page.getByRole('menuitem').filter({ hasText: flow.name }).first();
+    await item.waitFor();
+    assert.match(await item.innerText(), /2 个状态 · 1 步自动交接/, '工作流选项第二行没写交接数');
+  } finally {
+    await page.keyboard.press('Escape');
+    if (wasClosed) await properties.click();
+  }
 });
 
 test(acc.case('D-2263', '项目看板列压到最窄 220px、列头露出「交给…」时，「进行中」仍是一行，列头不超出列宽'), async () => {
