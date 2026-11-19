@@ -54,7 +54,7 @@ import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, Proj
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { PrivateProjectLock } from '../projects/ProjectAccess';
 import { PROJECT_DRAG_TYPE, useProjectFolders } from '../projects/folders';
-import { useScrollRestore } from '../components/scrollRestore';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import {
   type ProjectRunSignal,
   type TeamProject,
@@ -255,9 +255,9 @@ export function ProjectsPage() {
   const { data: folders = [] } = useProjectFolders(spaceId);
   const { view } = list;
   const cards = view.mode === 'board';
-  const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
   const grouping = cards && view.group === 'none' ? 'status' : view.group;
-  useScrollRestore(`projects-board:${spaceId}:${showArchived}:${grouping}`, boardEl, loaded && cards, false, 'scrollLeft');
+  const boardScrollKey = `projects-board:${spaceId}:${showArchived}:${grouping}`;
   const canDelete = canDeleteProject(role);
   /** 列开关打开、而且表格放得下 */
   const show = (c: Column) =>
@@ -288,6 +288,8 @@ export function ProjectsPage() {
     () => sortRows(filterRows(projects, view.filters, dims), view.dir, sortValue(view.sort), (p) => p.title),
     [projects, view.filters, view.sort, view.dir, dims],
   );
+  const rememberBoard = useScrollRestore(boardScrollKey, boardRef, loaded && cards && rows.length > 0, false, 'scrollLeft');
+  const attachBoard = useScrollCaptureRef(boardRef, rememberBoard);
   const filterDims = useMemo(() => {
     const leads = countBy(projects, dims.lead);
     const statuses = countBy(projects, dims.status);
@@ -575,7 +577,7 @@ export function ProjectsPage() {
                 }}
               />
             ) : cards ? (
-              <div ref={setBoardEl} className="flex min-h-0 items-start gap-3 overflow-x-auto pb-4" data-testid="project-board">
+              <div key={boardScrollKey} ref={attachBoard} className="flex min-h-0 items-start gap-3 overflow-x-auto pb-4" data-testid="project-board">
                 {groups.map(({ key, label, rows: columnRows }) => (
                   <section key={key} aria-label={label} className="flex min-h-0 w-[290px] shrink-0 flex-col gap-2"
                     onDragOver={(event) => { if (event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) event.preventDefault(); }}
