@@ -7,16 +7,17 @@
  * 不一致、或有选中的任务不在 `issues` 里（别处加载的）就不打勾。
  */
 import { MoreHorizontal, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { leaveToNative, PointAnchor, type MenuPoint } from '../components/contextMenu';
 import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
@@ -73,10 +74,35 @@ interface BatchResult {
   rows: BatchRowDetail[];
 }
 
+interface BatchContextMenu {
+  point: MenuPoint;
+  close: () => void;
+}
+
+export function useBatchContextMenu(selected: readonly string[]) {
+  const selectionKey = JSON.stringify(selected);
+  const [point, setPoint] = useState<(MenuPoint & { selectionKey: string }) | null>(null);
+  useEffect(() => setPoint(null), [selectionKey]);
+
+  const onContextMenuCapture = (event: MouseEvent) => {
+    if (selected.length < 2 || leaveToNative(event)) return;
+    const row = (event.target as Element | null)?.closest?.<HTMLElement>('[data-issue-id]');
+    if (!row || !event.currentTarget.contains(row) || !selected.includes(row.dataset.issueId ?? '')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setPoint({ x: event.clientX, y: event.clientY, selectionKey });
+  };
+  const contextMenu: BatchContextMenu | null = point?.selectionKey === selectionKey
+    ? { point, close: () => setPoint(null) }
+    : null;
+  return { onContextMenuCapture, contextMenu };
+}
+
 export function BatchToolbar({
   spaceId,
   selected,
   issues,
+  contextMenu,
   placement = 'floating',
   clearSelectionOnApply = false,
   onClear,
@@ -89,6 +115,7 @@ export function BatchToolbar({
   selected: string[];
   /** 选中项所在的任务列表，用来算「共同的」状态 / 优先级 / 负责人；不给就都不预选 */
   issues?: TeamIssue[];
+  contextMenu?: BatchContextMenu | null;
   /** floating：浮在页面底部（列表 / 看板）；inline：嵌在所属区块里（子任务头部） */
   placement?: 'floating' | 'inline';
   /** 状态 / 优先级 / 负责人整批都改成了就清掉选中（子任务区用：批量是一次性的，留着选中像没做完）；部分失败或失败则保留，方便重试（照上游 #9449） */
@@ -169,6 +196,7 @@ export function BatchToolbar({
   const sharedDate = (field: 'start_date' | 'due_date') =>
     rows.length === selected.length && rows.every((issue) => issue[field] === rows[0]?.[field]) ? rows[0]?.[field] ?? null : null;
   const copyLinks = () => {
+    contextMenu?.close();
     const links = selected.map((id) => `beatrice://team/${encodeURIComponent(spaceId)}/issues/${encodeURIComponent(id)}`);
     void navigator.clipboard.writeText(links.join('\n')).then(
       () => toast.success(ti('image.linkCopied')), () => toast.error(ti('image.copyLinkFailed')),
@@ -177,6 +205,7 @@ export function BatchToolbar({
 
   const update = async (fields: Record<string, unknown>, quiet = false) => {
     if (busy || !selected.length) return false;
+    if (!quiet && !('properties' in fields)) contextMenu?.close();
     let suppress = false;
     const onlyBacklog = rows.length === selected.length && rows.every((issue) => issue.status === 'backlog');
     if (!onlyBacklog && isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
@@ -273,6 +302,7 @@ export function BatchToolbar({
   const remove = async () => {
     if (!canDeleteSelection || deleting.current || !selected.length || !dialog) return;
     deleting.current = true;
+    contextMenu?.close();
     try {
       const ok = await dialog.confirm({
         title: t('batch.deleteTitle', { count }),
@@ -318,23 +348,25 @@ export function BatchToolbar({
     <div
       role="toolbar"
       aria-label={t('batch.label')}
-      ref={presence.ref}
-      data-state={presence.state}
-      onAnimationEnd={presence.onAnimationEnd}
+      ref={contextMenu ? undefined : presence.ref}
+      data-state={contextMenu ? undefined : presence.state}
+      onAnimationEnd={contextMenu ? undefined : presence.onAnimationEnd}
       className={cn(
-        'team-rise flex items-center gap-1 whitespace-nowrap',
-        placement === 'floating'
-          ? 'rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg'
-          : cn('flex-wrap', className),
+        'flex gap-1 whitespace-nowrap',
+        contextMenu
+          ? 'flex-col items-stretch'
+          : cn('team-rise items-center', placement === 'floating'
+            ? 'rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg'
+            : cn('flex-wrap', className)),
       )}
     >
-      <span className="px-1 text-xs font-medium">
-        {t('batch.selected', { count })}
-      </span>
-      <button type="button" aria-label={t('batch.clear')} className={BTN} onClick={onClear}>
-        <X className="h-3.5 w-3.5" />
-      </button>
-      <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
+      <div className="flex items-center justify-between gap-1">
+        <span className="px-1 text-xs font-medium">{t('batch.selected', { count })}</span>
+        <button type="button" aria-label={t('batch.clear')} className={BTN} onClick={onClear}>
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <span className={cn('bg-[var(--border-default)]', contextMenu ? 'h-px' : 'mx-1 h-4 w-px')} />
       <StatusPicker
         value={common.status ?? ''}
         projectId={common.projectId || undefined}
@@ -407,7 +439,9 @@ export function BatchToolbar({
       <DateChip value={sharedDate('due_date')} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={BTN} disabled={busy} aria-label={ti('detail.more')}><MoreHorizontal size={15} /></button>
+          <button type="button" className={BTN} disabled={busy} aria-label={ti('detail.more')}>
+            <MoreHorizontal size={15} />{contextMenu && ti('detail.more')}
+          </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" className="min-w-44">
           <DropdownMenuSub>
@@ -426,7 +460,10 @@ export function BatchToolbar({
               <DateChip value={sharedDate('start_date')} label={ti('field.startDate')} start onChange={(start_date) => void update({ start_date })} />
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          <DropdownMenuItem onSelect={() => setPickingParent(true)}>{ti('menu.setParent')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => {
+            contextMenu?.close();
+            setPickingParent(true);
+          }}>{ti('menu.setParent')}</DropdownMenuItem>
           {rows.some((issue) => issue.parent_id) && (
             <DropdownMenuItem onSelect={() => void update({ parent_id: null })}>{ti('menu.removeParent')}</DropdownMenuItem>
           )}
@@ -469,8 +506,6 @@ export function BatchToolbar({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <IssuePickDialog spaceId={spaceId} open={pickingParent} onOpenChange={setPickingParent}
-        excludeIds={selected} title={ti('field.parent')} onPick={(issue) => void update({ parent_id: issue.id })} />
       {result && (
         <Popover>
           <PopoverTrigger asChild>
@@ -505,5 +540,22 @@ export function BatchToolbar({
     </div>
   );
   // 浮动条的居中位移放在外层：动画的 transform 会盖掉元素自己的 translate
-  return placement === 'floating' ? <div className={cn('absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 max-[899px]:bottom-[calc(1rem+var(--chat-launcher-clearance,0px))]', className)}>{bar}</div> : bar;
+  return (
+    <>
+      {contextMenu ? (
+        <Popover open onOpenChange={(open) => !open && contextMenu.close()}>
+          <PopoverAnchor asChild><PointAnchor at={contextMenu.point} /></PopoverAnchor>
+          <PopoverContent align="start" aria-label={t('batch.label')} className="z-[10001] w-48 p-1"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onContextMenu={(event) => event.preventDefault()}>
+            {bar}
+          </PopoverContent>
+        </Popover>
+      ) : placement === 'floating' ? (
+        <div className={cn('absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 max-[899px]:bottom-[calc(1rem+var(--chat-launcher-clearance,0px))]', className)}>{bar}</div>
+      ) : bar}
+      <IssuePickDialog spaceId={spaceId} open={pickingParent} onOpenChange={setPickingParent}
+        excludeIds={selected} title={ti('field.parent')} onPick={(issue) => void update({ parent_id: issue.id })} />
+    </>
+  );
 }

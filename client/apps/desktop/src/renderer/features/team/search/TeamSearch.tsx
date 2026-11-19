@@ -1,6 +1,6 @@
 /**
  * Team 布局的命令面板（照 Multica search-trigger / search-command）：侧栏顶部的入口按钮 + Cmd/Ctrl-K 弹层。
- * 组的顺序：页面、命令、成员、数字员工、小队、自动化、团队空间（切换）、项目、任务、已取消；
+ * 组的顺序：页面、命令、视图、成员、数字员工、小队、自动化、团队空间（切换）、项目、任务、已取消；
  * 空查询时是「新建」组（新建任务、和数字员工对话，行尾带快捷键）和混排的「最近」（任务、项目、数字员工、自动化，行尾写类型）。
  * 照 Multica 的范围前缀：`>` 只列命令和页面，`#` 只搜任务，`@` 只搜成员、数字员工和小队；底栏常驻按键提示。
  * 页面、命令、成员、数字员工、小队、自动化、团队空间在本地匹配（显示名包含，或别名前缀命中；成员照 Multica matchesMember，选中进成员详情）；
@@ -11,7 +11,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, Link2, MessageCircle, MessageSquare, Monitor, Moon, Plus, Search, SquarePen, Sun, Users, Zap, type LucideIcon } from 'lucide-react';
+import { Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, Layers, Link2, MessageCircle, MessageSquare, Monitor, Moon, Plus, Search, SquarePen, Sun, Users, Zap, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -30,6 +30,7 @@ import { canToggleFloatingChat, isAskDockOpen, setFloatingChatOpen } from '../ch
 import { movePicker, pickerStep } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { employeeApi, type SpaceMember } from '../employees/types';
+import { BUILTIN_VIEWS } from '../issue-views/builtinViews';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
@@ -153,6 +154,14 @@ export function filterMembers(members: SpaceMember[], query: string): SpaceMembe
 /** 照 Multica matchesRow：显示名任意位置包含，别名只认前缀。 */
 export function matchesRow(label: string, keywords: string[], q: string): boolean {
   return label.toLowerCase().includes(q) || keywords.some((k) => k.startsWith(q)) || matchesPinyin(label, q);
+}
+
+function viewScore(label: string, query: string, listViews: boolean): number {
+  const name = label.toLowerCase();
+  if (name === query) return 4;
+  if (name.startsWith(query)) return 3;
+  if (matchesRow(label, [], query)) return 2;
+  return listViews ? 1 : 0;
 }
 
 /** 照 Multica HighlightText：整串查询命中标黄，多个词时每个词也各自标黄；大小写不敏感。 */
@@ -530,14 +539,28 @@ export function TeamSearch({
       ...parts.cancelledIssues.map((i) => issueItem(i, 'cancelled', stale)),
     ];
     if (scope === 'issues') return issueRows;
+    const groupLabel = t('search.groups.views').toLowerCase();
+    const listViews = q.length >= 2 && ['views', '视图', groupLabel].some((word) => word.startsWith(q));
+    const viewRows: Item[] = [
+      ...BUILTIN_VIEWS.map(({ key, page, icon: Icon }): Item => ({
+        key: `view:builtin:${key}`, group: 'views', label: t(`search.builtinViews.${key}`),
+        icon: <Icon className={ICON} />, run: go(page),
+      })),
+      ...(savedViews ?? []).map((view): Item => ({
+        key: `view:${view.id}`, group: 'views', label: view.name, icon: <Layers className={ICON} />,
+        trailing: <TypeHint>{t(view.config.scope === 'my' ? 'nav.myIssues' : 'search.builtinViews.all_issues')}</TypeHint>,
+        run: go(`${view.config.scope === 'my' ? 'my-issues' : 'issues'}?view=${encodeURIComponent(view.id)}`),
+      })),
+    ];
+    const rankedViews = viewRows
+      .map((item) => ({ item, score: viewScore(item.label, q, listViews) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, OBJECT_LIMIT);
     return [
       ...pageRows,
       ...commandRows,
-      ...(savedViews ?? []).filter((view) => matchesRow(view.name, ['view', 'views', '视图'], q)).slice(0, OBJECT_LIMIT)
-        .map((view): Item => ({
-          key: `view:${view.id}`, group: 'views', label: view.name, icon: <FileText className={ICON} />,
-          run: go(`${view.config.scope === 'my' ? 'my-issues' : 'issues'}?view=${encodeURIComponent(view.id)}`),
-        })),
+      ...rankedViews.map(({ item }) => item),
       ...memberRows,
       ...employeeRows,
       ...squadRows,

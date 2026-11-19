@@ -156,6 +156,38 @@ describe('TeamSearch', () => {
     expect(theme.setTheme).toHaveBeenCalledWith('dark');
   });
 
+  it.each([
+    ['all_issues', 'issues'],
+    ['my_work', 'issues?view=my_work'],
+    ['working', 'issues?view=working'],
+    ['subscribed', 'issues?view=subscribed'],
+    ['snoozed', 'inbox?view=snoozed'],
+  ])('lists the %s built-in for "views" and opens its actual destination', async (key, destination) => {
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'views' } });
+    expect(await screen.findByText('search.groups.views')).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: `search.builtinViews.${key}` }));
+    expect(nav).toHaveBeenCalledWith(`/team/s1/${destination}`);
+  });
+
+  it.each([
+    ['my', 'my-issues', 'nav.myIssues'],
+    ['issues', 'issues', 'search.builtinViews.all_issues'],
+  ])('finds a saved %s view by keyword and by name, showing where it will open', async (scope, page, location) => {
+    api.get.mockImplementation(async (url: string) => (url.endsWith('/issue-views')
+      ? [{ id: 'saved', name: 'Release checks', config: { scope } }]
+      : []));
+    const input = await open();
+    fireEvent.change(input, { target: { value: '视图' } });
+    await screen.findByRole('option', { name: /Release checks/ });
+    fireEvent.change(input, { target: { value: 'release' } });
+    const row = screen.getByRole('option', { name: /Release checks/ });
+    expect(row.textContent).toContain(location);
+    expect(screen.queryByRole('option', { name: 'search.builtinViews.working' })).toBeNull();
+    fireEvent.click(row);
+    expect(nav).toHaveBeenCalledWith(`/team/s1/${page}?view=saved`);
+  });
+
   it('空查询：「新建」组是新建任务和和数字员工对话（行尾带快捷键），「最近」混排任务、项目、数字员工、自动化并写类型', async () => {
     rememberRecent('s1', { type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
     rememberRecent('s1', { type: 'employee', id: 'e1', name: 'Old name', avatar: '' });

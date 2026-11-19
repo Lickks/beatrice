@@ -84,7 +84,7 @@
     "empty": "没有找到结果",
     "failed": "搜索失败，请稍后再试",
     "groups": {
-      "views": "保存的视图",
+      "views": "视图",
       "new": "新建",
       "pages": "页面",
       "commands": "命令",
@@ -97,6 +97,13 @@
       "employees": "数字员工",
       "squads": "小队",
       "autopilots": "自动化"
+    },
+    "builtinViews": {
+      "all_issues": "全部任务",
+      "my_work": "我的工作",
+      "working": "执行中",
+      "subscribed": "已订阅",
+      "snoozed": "已延后"
     },
     "commands": {
       "newIssue": "新建任务",

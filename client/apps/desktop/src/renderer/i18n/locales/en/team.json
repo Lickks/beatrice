@@ -84,7 +84,7 @@
     "empty": "No results",
     "failed": "Search failed. Please try again later",
     "groups": {
-      "views": "Saved views",
+      "views": "Views",
       "new": "New",
       "pages": "Pages",
       "commands": "Commands",
@@ -97,6 +97,13 @@
       "employees": "Digital employees",
       "squads": "Squads",
       "autopilots": "Autopilots"
+    },
+    "builtinViews": {
+      "all_issues": "All issues",
+      "my_work": "My work",
+      "working": "Working",
+      "subscribed": "Subscribed",
+      "snoozed": "Snoozed"
     },
     "commands": {
       "newIssue": "New issue",

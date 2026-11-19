@@ -716,8 +716,11 @@ function InboxBody() {
   const t = rawT as unknown as T;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const [view, setView] = useState<InboxView>('inbox');
-  const [selectedKey, setSelectedKey] = useState('');
+  const [params, setParams] = useSearchParams();
+  const urlIssue = params.get('issue') ?? '';
+  const viewParam = params.get('view');
+  const view: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
+  const [selectedKey, setSelectedKey] = useState(urlIssue);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
@@ -726,17 +729,9 @@ function InboxBody() {
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
-  const [params, setParams] = useSearchParams();
-  const urlIssue = params.get('issue') ?? '';
-  const viewParam = params.get('view');
-  const urlView: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
   const { key: navKey, pathname } = useLocation();
-  // 每次带 ?issue= 进来都选中（同一项再点一次横幅也算；从任务页返回也走这里）
-  useEffect(() => {
-    if (!urlIssue) return;
-    setView(urlView);
-    setSelectedKey(urlIssue);
-  }, [urlIssue, urlView, navKey]);
+  // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
+  useEffect(() => setSelectedKey(urlIssue), [urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -926,9 +921,15 @@ function InboxBody() {
 
   const switchView = (next: InboxView) => {
     setSnoozeMenuOpen(false);
-    setView(next);
     setSelectedKey('');
     resetExtra();
+    setParams((current) => {
+      const query = new URLSearchParams(current);
+      query.delete('issue');
+      if (next === 'inbox') query.delete('view');
+      else query.set('view', next);
+      return query;
+    });
   };
 
   /** 能恢复当前选中的收件箱地址（「在任务页打开」后返回用） */

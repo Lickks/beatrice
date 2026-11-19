@@ -36,7 +36,7 @@ import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
-import { BatchToolbar } from '../issue-views/BatchToolbar';
+import { BatchToolbar, useBatchContextMenu } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
 import { ArchivedFilterMenu, DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsChip, SubscribedFilterMenu } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
@@ -318,6 +318,8 @@ export function IssuesView({
   const [failedOnly, setFailedOnly] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectedIds = [...selected];
+  const batchContext = useBatchContextMenu(selectedIds);
   const [managing, setManaging] = useState(false);
   const [savingView, setSavingView] = useState(false);
   const [pendingMove, setPendingMove] = useState<{ issue: TeamIssue; status: string; position: number | undefined } | null>(null);
@@ -524,9 +526,10 @@ export function IssuesView({
   });
   const failedCount = failedRows.length;
   const failedOn = failedOnly && failedCount > 0;
-  const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn;
+  const hasBuiltinFilter = !!(fixed?.my_work || fixed?.working || fixed?.subscribed);
+  const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn || hasBuiltinFilter;
   /** 页签 / 筛选 / 搜索收窄了列表：运行状态胶囊注明「当前筛选」 */
-  const narrowed = activeDimensions(filters).length > 0 || !!q || config.tab !== 'all';
+  const narrowed = activeDimensions(filters).length > 0 || !!q || config.tab !== 'all' || hasBuiltinFilter;
   const collapseEmpty = !!config.collapse_empty;
   // 「运行失败」只看最近一次运行失败的（本地筛，没有失败的了就自动不筛）
   const base = useMemo(() => (failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues), [failedOn, issues, failedRuns]);
@@ -719,7 +722,7 @@ export function IssuesView({
       />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
       <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
-      <SubscribedFilterMenu value={!!filters.subscribed} onChange={(v) => setFilter('subscribed', v)} />
+      {!fixed?.subscribed && <SubscribedFilterMenu value={!!filters.subscribed} onChange={(v) => setFilter('subscribed', v)} />}
       <ArchivedFilterMenu value={!!filters.archived} onChange={(v) => setFilter('archived', v)} />
       <MultiFilter
         label={t('field.readState')}
@@ -803,8 +806,8 @@ export function IssuesView({
               workingRows={workingRows}
               failedRows={failedRows}
               filtered={narrowed}
-              working={working}
-              onWorking={setWorking}
+              working={working || !!fixed?.working}
+              onWorking={fixed?.working ? undefined : setWorking}
               failed={failedOn}
               onFailed={setFailedOnly}
               onOpenIssue={open}
@@ -870,7 +873,8 @@ export function IssuesView({
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
       <IssuePeekHost peek={peek}>
       <IssueScrollParentContext.Provider value={body}>
-      <div ref={setBody} className={cn('wallpaper-scroll-state min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
+      <div ref={setBody} onContextMenuCapture={batchContext.onContextMenuCapture}
+        className={cn('wallpaper-scroll-state min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {error ? (
           <LoadFailed message={t('list.loadFailed')} onRetry={refresh} />
         ) : showEmpty ? (
@@ -923,11 +927,12 @@ export function IssuesView({
       )}
       <BatchToolbar
         spaceId={spaceId}
-        selected={[...selected]}
+        selected={selectedIds}
+        contextMenu={batchContext.contextMenu}
         issues={issues}
         onClear={() => setSelected(new Set())}
-        onDone={refresh}
         onSelectSkipped={(ids) => setSelected(new Set(ids))}
+        onDone={refresh}
         onLocal={(ids, p) => ids.forEach((id) => patchLocal(id, p))}
         className={hiddenFooter ? 'bottom-11' : undefined}
       />

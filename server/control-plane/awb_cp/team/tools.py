@@ -430,6 +430,9 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
                                    "different properties must ALL match", items={"type": "string"}),
            "subscribed": _p("boolean", "Only issues the viewer is subscribed to (the viewer is you; inside an "
                                        "employee run, its owner)"),
+           "my_work": _p("boolean", "Only issues assigned to the viewer, their digital employees, or their related "
+                                    "squads. The viewer is you, or the human behind an employee run."),
+           "working": _p("boolean", "Only issues with a digital employee currently running on them"),
            "archived": _p("string", "Archived issues: exclude (default), include, or only", enum=[
                "exclude", "include", "only"]),
            "sort": _p("string", "Sort field: position, priority, created_at, updated_at, due_date, start_date, title, "
@@ -440,9 +443,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
        })
 def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset",
-                                                   "archived", "created_by_user_id") if k in args}
-    if args.get("subscribed"):
-        params["subscribed"] = "true"
+                                                   "archived", "created_by_user_id", "subscribed", "my_work",
+                                                   "working") if k in args}
     if args.get("assignee"):
         params["assignee"] = "none" if args["assignee"] == "none" else \
             "%s:%s" % _resolve_actor(session, ident.space_id, args["assignee"])
@@ -458,8 +460,8 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
         params["property"] = [_property_filter(session, ident, item) for item in args["property"]]
     if str(args.get("sort") or "").startswith("property:"):
         params["sort"] = "property:" + _property(session, ident, args["sort"].removeprefix("property:")).id
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params,
-                                                user_id=_owner(session, ident) if args.get("subscribed") else None)
+    viewer = _owner(session, ident) if args.get("my_work") or args.get("subscribed") else None
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer)
     return {"issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
             "total": result["total"]}
 

@@ -7,13 +7,14 @@
 import { ListTodo, MessageSquare, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 
 import { prefillNewChat } from '../chat/newChatDraft';
 import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
+import { BUILTIN_VIEWS } from '../issue-views/builtinViews';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
@@ -22,9 +23,12 @@ import { teamPath, useTeamSpaceId } from '../nav';
 
 export function IssuesPage() {
   const { t } = useTranslation('teamIssues');
+  const { t: tTeam } = useTranslation('team');
   const spaceId = useTeamSpaceId();
   const toastCreated = useIssueCreatedToast(spaceId);
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const builtin = BUILTIN_VIEWS.find((view) => view.fixed && view.key === params.get('view'));
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const [total, setTotal] = useState<number | null>(null);
   const [created, setCreated] = useState<string | null>(null);
@@ -41,9 +45,11 @@ export function IssuesPage() {
   };
   const view = (
     <IssuesView
-      key={spaceId}
+      key={`${spaceId}:${builtin?.key ?? ''}`}
       spaceId={spaceId}
-      savedViews
+      fixed={builtin?.fixed}
+      storageKey={builtin ? `team.issues.view.${spaceId}.builtin.${builtin.key}` : undefined}
+      savedViews={!builtin}
       defaultMode="board"
       onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
       onTotal={onTotal}
@@ -70,8 +76,8 @@ export function IssuesPage() {
   return (
     <>
       <TeamPage headerVariant="list"
-        title={t('page.issues')}
-        icon={ListTodo}
+        title={builtin ? tTeam(`search.builtinViews.${builtin.key}`) : t('page.issues')}
+        icon={builtin?.icon ?? ListTodo}
         count={total !== null ? t('list.count', { count: total }) : undefined}
         refreshing={refreshing}
         actions={

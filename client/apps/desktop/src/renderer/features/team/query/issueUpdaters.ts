@@ -50,7 +50,7 @@ export function listCriteria(filters: IssueFilters, scope: MyIssuesScope | undef
   const on = new Set<string>();
   if (filters.status?.length || filters.status_category?.length) on.add('status');
   if (filters.priority?.length) on.add('priority');
-  if (filters.assignee?.length || filters.assignee_types?.length) ASSIGNEE_FIELDS.forEach((f) => on.add(f));
+  if (filters.assignee?.length || filters.assignee_types?.length || filters.my_work) ASSIGNEE_FIELDS.forEach((f) => on.add(f));
   if (filters.project?.length || filters.project_status?.length) on.add('project_id');
   if (filters.label?.length) on.add('labels');
   if (filters.parent_id) on.add('parent_id');

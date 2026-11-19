@@ -176,6 +176,17 @@ def test_workflow_tools_follow_the_persons_role() -> None:
     assert e.ok(token, "workflow_get", {"workflow": mine["id"]})["owner_id"] == e.bob["id"]
 
 
+def test_issue_list_matches_the_my_work_and_working_builtin_views() -> None:
+    e = Env()
+    token = e.solo_token()
+    own = e.issue(title="Assigned to my employee", assignee_type="employee", assignee_id=e.emp)
+    e.issue(title="I only created it")
+    employee_token, _ = e.token(issue_id=own["id"])
+    for viewer in (token, employee_token):
+        assert [row["id"] for row in e.ok(viewer, "issue_list", {"my_work": True})["issues"]] == [own["id"]]
+        assert [row["id"] for row in e.ok(viewer, "issue_list", {"working": True})["issues"]] == [own["id"]]
+
+
 def test_solo_wakeup_defaults_to_the_assigned_employee() -> None:
     e = Env()
     token = e.solo_token()
