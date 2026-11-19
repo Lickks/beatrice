@@ -158,7 +158,9 @@
     "board": "看板"
   },
   "create": {
-    "applyParentFields": "套用選取的欄位",
+    "applyParentFields": "複製選取的 {{count}} 項",
+    "copyParentDescription": "從 {{identifier}} 複製選取的欄位，以父任務此刻的值覆蓋目前的值。",
+    "copyParentManualOnly": "標籤、開始日期和自訂屬性用於手動建立。",
     "copyParentFields": "從父任務複製欄位",
     "button": "新建任務",
     "title": "新建任務",

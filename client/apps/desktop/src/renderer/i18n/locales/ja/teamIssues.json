@@ -158,7 +158,9 @@
     "board": "ボード"
   },
   "create": {
-    "applyParentFields": "選択したフィールドを適用",
+    "applyParentFields": "選択した {{count}} 項目をコピー",
+    "copyParentDescription": "{{identifier}} から選択した項目の現在の値をコピーし、入力値を置き換えます。",
+    "copyParentManualOnly": "ラベル、開始日、カスタム項目は手動作成に適用されます。",
     "copyParentFields": "親タスクからフィールドをコピー",
     "button": "新規イシュー",
     "title": "新規イシュー",

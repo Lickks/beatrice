@@ -158,7 +158,9 @@
     "board": "看板"
   },
   "create": {
-    "applyParentFields": "应用选中的字段",
+    "applyParentFields": "复制所选 {{count}} 项",
+    "copyParentDescription": "从 {{identifier}} 复制所选字段，将当前值替换为父任务此刻的值。",
+    "copyParentManualOnly": "标签、开始日期和自定义属性用于手动创建。",
     "copyParentFields": "从父任务复制字段",
     "button": "新建任务",
     "title": "新建任务",

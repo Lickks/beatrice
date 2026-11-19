@@ -274,8 +274,11 @@ describe('CreateIssueDialog from a comment', () => {
     expect(screen.getByText('quick.title')).toBeTruthy();
     await screen.findByText('sourceContext.previewSummary|ACM-1|2');
     expect(get).toHaveBeenCalledWith('/team/v1/comments/c2/sub-issue-preview');
+    const editor = (await screen.findByLabelText('quick.placeholder')) as HTMLElement & {
+      editor: { commands: { insertContent: (t: string) => void } };
+    };
     act(() => {
-      (screen.getByLabelText('quick.placeholder') as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } }).editor.commands.insertContent('split it');
+      editor.editor.commands.insertContent('split it');
     });
     fireEvent.click(screen.getByRole('button', { name: 'quick.submit' }));
     await waitFor(() => expect(post).toHaveBeenCalled());
