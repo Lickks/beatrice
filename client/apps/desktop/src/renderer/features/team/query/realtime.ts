@@ -35,6 +35,7 @@ import {
   labelKeys,
   pinKeys,
   projectKeys,
+  projectListOptions,
   propertyKeys,
   runKeys,
   workspaceKeys,
@@ -68,8 +69,19 @@ const touches = (event: TeamEvent, fields: string[]): boolean => {
 
 /** 项目列表上每个项目的任务数 / 完成数只随任务的归属项目、状态变（以及新建、删除） */
 const PROJECT_STAT_FIELDS = ['project_id', 'status'];
+const COMMENT_ACTIVITY_EVENTS = new Set(['comment:created', 'comment:updated', 'comment:deleted']);
 /** 派活次数：负责人变了、新建（建时就派了）、删除才变 */
 const ASSIGNEE_FIELDS = ['assignee_type', 'assignee_id'];
+
+function changesProjectActivity(event: TeamEvent): boolean {
+  const payload = payloadOf(event);
+  if (event.type === 'issue:updated') {
+    const issue = payload.issue as { project_id?: string | null } | undefined;
+    // 改项目或状态的事件已经会刷项目统计。
+    return Boolean(issue?.project_id) && !touches(event, PROJECT_STAT_FIELDS);
+  }
+  return COMMENT_ACTIVITY_EVENTS.has(event.type) && typeof payload.issue_id === 'string';
+}
 
 /** 筛选串里带着这一项的任务列表缓存（列表 key 的第 4 段是请求的查询串） */
 const listsFilteredBy = (spaceId: string | null, qc: QueryClient, needle: string): QueryKey[] =>
@@ -270,7 +282,7 @@ export const REFRESH_MAP: Rule[] = [
   },
   { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
-  // 只失效真受影响的：改标题、描述、优先级这类最常见的编辑，不再重拉整个项目列表和派活次数
+  // 项目统计和派活次数按相应字段失效。项目最近活动单独合并刷新。
   {
     prefix: 'issue:',
     keys: (s, e, qc) => [
@@ -355,7 +367,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   const issueDetail = createIssueDetailSync(qc);
   const chatDetail = createChatSync(qc);
 
-  // 每个空间一份「状态类」刷新：脏 key 累积，第一条事件起 1s 后刷一次，在途时来的事件刷完再补一次
+  // 每个请求范围从首条事件起 1s 合并刷新。在途时来的事件刷完再补一次。
   const state = new Map<string, { timer?: ReturnType<typeof setTimeout>; inFlight: boolean; dirty: Map<string, QueryKey> }>();
   const scheduleState = (scope: string, keys: QueryKey[]) => {
     const entry = state.get(scope) ?? { inFlight: false, dirty: new Map<string, QueryKey>() };
@@ -420,6 +432,12 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       issueDetail.handle(event);
       chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
+      if (spaceId && changesProjectActivity(event)) {
+        scheduleState(`project-activity|${spaceId}`, [
+          projectKeys.list(spaceId),
+          projectListOptions(spaceId, true).queryKey,
+        ]);
+      }
       // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
       const item = newInboxItem(event);
       if (spaceId && item) updateActiveInbox(qc, spaceId, item);

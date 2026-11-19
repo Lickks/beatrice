@@ -8,7 +8,7 @@ import type { TeamChat } from '../../chat/model';
 import type { TeamEvent } from '../../events';
 import { createTeamQueryClient } from '../client';
 import { createRealtimeSync, applyChatEvent, type RealtimeSync } from '../realtime';
-import { chatKeys, issueListKeys } from '../queries';
+import { chatKeys, issueListKeys, projectKeys, projectListOptions } from '../queries';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
@@ -56,7 +56,7 @@ describe('前缀映射', () => {
     expect(invalidated()).toEqual(keys.map((k) => JSON.stringify(k)));
   });
 
-  it('任务事件按改动字段失效：改标题不重拉项目列表、派活次数、项目归属；改状态只重拉项目列表；改负责人才重拉派活次数', () => {
+  it('项目进度、派活次数和项目归属按相应字段立即安排刷新', () => {
     const projects = JSON.stringify(['projects', 'S']);
     const frequency = JSON.stringify(['workspaces', 'S', 'assignee-frequency']);
     const projectMap = JSON.stringify(['issues', 'S', 'project-map']);
@@ -162,6 +162,51 @@ describe('前缀映射', () => {
     sync.handle(ev('issue:updated', 'S', { issue: { id: 'i1' } }));
     vi.advanceTimersByTime(100);
     expect(invalidated()).toContain(JSON.stringify(['pins', 'S']));
+  });
+});
+
+describe('项目最近活动', () => {
+  const issue = { id: 'i1', project_id: 'p1', last_activity_at: '2026-11-19T10:00:00Z' };
+  const listKeys = (spaceId: string) => [projectKeys.list(spaceId), projectListOptions(spaceId, true).queryKey];
+  const projectRefreshes = () => invalidated().filter((key) => key?.startsWith('["projects"'));
+
+  it.each([
+    ['issue:updated', { issue, changes: ['description'] }],
+    ['comment:created', { issue_id: 'i1', comment: { id: 'c1', issue_id: 'i1' } }],
+    ['comment:updated', { issue_id: 'i1', comment: { id: 'c1', issue_id: 'i1' } }],
+    ['comment:deleted', { issue_id: 'i1', comment_id: 'c1', issue_revision: 2 }],
+  ] as const)('%s 刷新事件所在空间的项目列表和归档列表', async (type, payload) => {
+    const lists = listKeys('OTHER');
+    const untouched = [...listKeys('S'), projectKeys.folders('OTHER'), projectKeys.members('OTHER', 'p1'), projectKeys.preferences('OTHER')];
+    for (const key of [...lists, ...untouched]) qc.setQueryData(key, []);
+
+    sync.handle(ev(type, 'OTHER', payload));
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(projectRefreshes()).toEqual(lists.map((key) => JSON.stringify(key)));
+    for (const key of lists) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    for (const key of untouched) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+
+  it('连续编辑和评论以首条事件起算，合并刷新一次', async () => {
+    sync.handle(ev('issue:updated', 'S', { issue, changes: ['metadata_json'] }));
+    await vi.advanceTimersByTimeAsync(600);
+    sync.handle(ev('comment:updated', 'S', { issue_id: 'i1', comment: { id: 'c1' } }));
+    sync.handle(ev('comment:deleted', 'S', { issue_id: 'i1', comment_id: 'c1' }));
+    await vi.advanceTimersByTimeAsync(399);
+    expect(projectRefreshes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(projectRefreshes()).toEqual(listKeys('S').map((key) => JSON.stringify(key)));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(projectRefreshes()).toEqual(listKeys('S').map((key) => JSON.stringify(key)));
+  });
+
+  it('无所属项目的任务编辑、解决评论和无空间事件不影响项目活动', async () => {
+    sync.handle(ev('issue:updated', 'S', { issue: { ...issue, project_id: null }, changes: ['priority'] }));
+    sync.handle(ev('comment:resolved', 'S', { issue_id: 'i1' }));
+    sync.handle(ev('comment:created', null, { issue_id: 'i1' }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(projectRefreshes()).toEqual([]);
   });
 });
 
