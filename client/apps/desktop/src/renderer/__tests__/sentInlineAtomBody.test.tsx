@@ -64,15 +64,15 @@ describe('SentInlineAtomBody', () => {
     expect(document.querySelector('[tabindex]')).toBeNull();
   });
 
-  it('leaves the pending queue single-line truncation contract to the row container', () => {
+  it('leaves compact truncation to the row and wraps the body in the conversation', () => {
     const bodyStart = pendingQueueSource.indexOf('<SentInlineAtomBody');
     const bodyEnd = pendingQueueSource.indexOf('/>', bodyStart);
 
     expect(bodyStart).toBeGreaterThanOrEqual(0);
     expect(bodyEnd).toBeGreaterThan(bodyStart);
     const bodyBlock = pendingQueueSource.slice(bodyStart, bodyEnd);
-    expect(bodyBlock).not.toContain('whitespace-pre-wrap');
     expect(bodyBlock).not.toContain('truncate');
+    expect(bodyBlock).toMatch(/className=\{inConversation\s+\? '[^']*whitespace-pre-wrap[^']*'\s+: 'relative top-px inline-flex/);
     expect(pendingQueueSource).toContain(
       "'relative top-px min-w-0 flex-1 truncate text-13 leading-[1.25]'",
     );

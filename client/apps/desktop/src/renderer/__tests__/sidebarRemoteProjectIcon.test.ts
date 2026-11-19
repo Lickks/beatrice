@@ -44,7 +44,7 @@ describe('project kind icons', () => {
 
   it('gives a project row exactly one leading icon and no trailing badge', () => {
     expect(projectNodeSource).toMatch(
-      /\{isDeviceLink \? \([\s\S]{0,200}?kind="device-link"[\s\S]{0,400}?isSshHostProject \? \([\s\S]{0,200}?kind="ssh-host"[\s\S]{0,300}?<FolderIcon/,
+      /\{icon && !isDeviceLink \? \(\s*<SoloProjectIcon[\s\S]{0,200}?\) : isDeviceLink \? \([\s\S]{0,200}?kind="device-link"[\s\S]{0,400}?isSshHostProject \? \([\s\S]{0,200}?kind="ssh-host"[\s\S]{0,300}?<FolderIcon/,
     );
   });
 
