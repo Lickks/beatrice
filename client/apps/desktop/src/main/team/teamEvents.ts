@@ -97,6 +97,7 @@ class TeamEventStream {
   }
 
   private onCredentialsChanged(): void {
+    if (this.connected) broadcast({ type: 'connection', state: 'closed' });
     this.reconnect(0);
   }
 

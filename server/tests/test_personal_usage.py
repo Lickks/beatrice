@@ -331,5 +331,5 @@ def test_logout_only_notifies_current_user(personal_app, monkeypatch):
     monkeypatch.setattr(service, "push_projection", None)
     frames = []
     monkeypatch.setattr(client.app.state.team.hub, "deliver", frames.extend)
-    assert client.post("/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 200
     assert frames == [{"type": "session:revoked", "user_id": user["id"]}]

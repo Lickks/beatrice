@@ -56,6 +56,8 @@ import { throwIpcError } from './utils/ipcValidate';
 import { noteExpectedExit } from './startup-diagnostics';
 import { getGhostNodeRuntimeBroker } from './beatrice-brain/index';
 import { cleanOldUpdateFiles } from './updateArtifacts';
+import { isAwbProductModeEnabled } from '../shared/awbProductMode';
+import { subscribeMainTeamEvents } from './team/teamEvents';
 import { isVersionStrictlyGreater } from '../shared/versionCompare';
 import { onAwbSessionCredentialsChanged } from './awb/store';
 import {
@@ -147,6 +149,8 @@ let currentStatus: UpdateStatus = 'idle';
 let readyVersion: string | undefined;
 let readyFilePath: string | undefined;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let firstCheckTimer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribeReleaseEvents: (() => void) | undefined;
 let autoRelaunchTimer: ReturnType<typeof setTimeout> | undefined;
 let autoRelaunchMonitoring = false;
 let autoRelaunchEvaluation = 0;
@@ -1384,26 +1388,39 @@ export function initUpdateService(): void {
   powerMonitor.on('unlock-screen', handlePowerMonitorActivity);
   powerMonitor.on('user-did-become-active', handlePowerMonitorActivity);
 
-  setTimeout(() => {
-    log.info('First background check fires');
-    checkForUpdate().catch((err) => {
-      log.error('Background check threw:', err);
+  const checkInBackground = () => {
+    void checkForUpdate().catch((err) => log.error('Background update check threw:', err));
+  };
+  const startReleaseFallback = () => {
+    pollTimer ??= setInterval(checkInBackground, POLL_INTERVAL_MS);
+  };
+  startReleaseFallback();
+  if (isAwbProductModeEnabled()) {
+    unsubscribeReleaseEvents = subscribeMainTeamEvents(event => {
+      if (event.type === 'connection' && event.state === 'closed') startReleaseFallback();
+      if (event.type === 'connection' && event.state === 'open') {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (event.type === 'client_release:changed' || (event.type === 'connection' && event.state === 'open')) {
+        clearDesktopReleaseCache();
+        const inProgress = inFlightCheck;
+        if (inProgress) void inProgress.then(checkInBackground, checkInBackground);
+        else checkInBackground();
+      }
     });
+  }
+  firstCheckTimer = setTimeout(checkInBackground, FIRST_CHECK_DELAY_MS);
 
-    pollTimer = setInterval(() => {
-      log.info('Poll timer fires');
-      checkForUpdate().catch((err) => {
-        log.error('Poll check threw:', err);
-      });
-    }, POLL_INTERVAL_MS);
-  }, FIRST_CHECK_DELAY_MS);
-
-  log.info('Initialized — first check in 10s, polling every 30min');
 }
 
 export function stopUpdateService(): void {
   unsubscribeAwbCredentialsChanged?.();
   unsubscribeAwbCredentialsChanged = null;
+  unsubscribeReleaseEvents?.();
+  unsubscribeReleaseEvents = undefined;
+  clearTimeout(firstCheckTimer);
+  firstCheckTimer = undefined;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;

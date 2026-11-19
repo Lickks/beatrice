@@ -333,6 +333,12 @@ class EventHub:
             except RuntimeError:  # 连接所在的 loop 已关
                 self.unsubscribe(sub)
 
+    def notify_client_release(self) -> None:
+        """发版通知只作废快照，安装包和资格仍由发布接口裁决。"""
+        with self._lock:
+            user_ids = [key for kind, key in self._rooms if kind == "user"]
+        self.deliver([{"type": "client_release:changed", "user_id": user_id} for user_id in user_ids])
+
     # -- 节点长轮询 --
 
     def notify(self) -> None:

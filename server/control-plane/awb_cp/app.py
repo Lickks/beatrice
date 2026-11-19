@@ -1872,6 +1872,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError("user_id is required (null to remove)")
         return leader_config(service, str(params.get("node_id") or ""), user_id=params.get("user_id"), save=save)
 
+    def _change_client_release(params: dict[str, Any], *, publish: bool) -> dict[str, Any]:
+        action = client_releases.publish if publish else client_releases.withdraw
+        result = action(params.get("version"))
+        team_ctx.hub.notify_client_release()
+        return result
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_engine_update_check": _engine_update_check,
@@ -2013,8 +2019,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_client_release_list": lambda p: client_releases.list(),
         "admin_client_release_get": lambda p: client_releases.get(p.get("version")),
         "admin_client_release_save": lambda p: client_releases.save(p),
-        "admin_client_release_publish": lambda p: client_releases.publish(p.get("version")),
-        "admin_client_release_withdraw": lambda p: client_releases.withdraw(p.get("version")),
+        "admin_client_release_publish": lambda p: _change_client_release(p, publish=True),
+        "admin_client_release_withdraw": lambda p: _change_client_release(p, publish=False),
         "admin_node_upgrade_overview": lambda p: node_upgrades.overview(),
         "admin_node_image_delete": lambda p: node_upgrades.delete_image(p.get("version")),
         "admin_node_upgrade_start": lambda p: node_upgrades.start(p.get("version"), p.get("node_ids")),

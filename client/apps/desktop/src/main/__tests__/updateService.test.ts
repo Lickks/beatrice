@@ -96,6 +96,7 @@ vi.mock('../manifestService', () => ({
 }));
 
 vi.mock('../awb/store', () => ({ onAwbSessionCredentialsChanged }));
+vi.mock('../team/teamEvents', () => ({ subscribeMainTeamEvents: vi.fn(() => () => {}) }));
 
 vi.mock('../downloader/index', () => ({
   download,
