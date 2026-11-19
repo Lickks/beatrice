@@ -26,6 +26,7 @@ export function mockAppHtml() {
     write: false,
     format: 'iife',
     minify: true,
+    external: ['@cindy/ext-apps'],
     stdin: {
       resolveDir: path.dirname(fileURLToPath(import.meta.url)),
       contents: `
@@ -35,13 +36,21 @@ export function mockAppHtml() {
       const title = document.querySelector('#title');
       const body = document.querySelector('#body');
       const status = document.querySelector('#status');
+      let draft, restored = false, edited = false;
+      const fields = () => ({title:title.value,body:body.value});
       const theme = context => { if(context.theme) applyDocumentTheme(context.theme); if(context.styles?.variables) applyHostStyleVariables(context.styles.variables); };
       app.onhostcontextchanged = theme;
-      app.ontoolinput = ({arguments:args}) => { title.value=args?.title??''; body.value=args?.body??''; };
+      app.ontoolinput = ({arguments:args}) => {
+        if(!restored && !edited) { title.value=args?.title??''; body.value=args?.body??''; }
+      };
       app.ontoolresult = () => { status.textContent='核对并修改后可创建模拟申请'; };
       app.ontoolcancelled = () => { status.textContent='已取消'; };
       app.onteardown = async () => ({});
-      const update = () => app.updateModelContext({structuredContent:{title:title.value,body:body.value}}).catch(() => {});
+      const update = () => {
+        edited = true;
+        draft?.set({version:1,...fields()});
+        void app.updateModelContext({structuredContent:fields()}).catch(() => {});
+      };
       title.addEventListener('input',update);body.addEventListener('input',update);
       document.querySelector('#submit').onclick=async()=>{
         const button=document.querySelector('#submit');button.disabled=true;
@@ -51,7 +60,16 @@ export function mockAppHtml() {
       };
       document.querySelector('#ask').onclick=()=>app.sendMessage({role:'user',content:[{type:'text',text:'请根据表单当前内容继续修改。'}]}).catch(()=>{status.textContent='消息未发送，请检查连接。';});
       document.querySelector('#mode').onclick=async()=>{const result=await app.requestDisplayMode({mode:app.getHostContext()?.displayMode==='fullscreen'?'inline':'fullscreen'});status.textContent='显示模式：'+result.mode;};
-      await app.connect();theme(app.getHostContext()??{});
+      const helper = await import('@cindy/ext-apps').catch(() => null);
+      await app.connect();
+      theme(app.getHostContext()??{});
+      draft = helper?.createViewState(app,{version:1});
+      const saved = draft?.get();
+      if(!edited && typeof saved?.title==='string' && typeof saved.body==='string') {
+        restored = true;
+        title.value = saved.title;
+        body.value = saved.body;
+      } else if(edited) draft?.set({version:1,...fields()});
       })();
     `,
     },

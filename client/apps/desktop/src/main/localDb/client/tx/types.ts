@@ -1,7 +1,9 @@
 import type { TaskTagRequest, TaskTagResult } from '@cindy/maker-shared/task-tags';
+import type { SaveMcpAppViewStateArgs } from '../../worker/opHandlers/mcpAppViewState.js';
 
 export type DbTxName =
   | 'taskTags.execute'
+  | 'mcpApps.viewState.save'
   | 'codex.importMessages'
   | 'claude.importMessages'
   | 'rewind.commit'
@@ -854,6 +856,7 @@ export interface WechatUnbindCleanupResult {
 
 export type DbTxArgsByName = {
   'taskTags.execute': TaskTagRequest & { newId?: string };
+  'mcpApps.viewState.save': SaveMcpAppViewStateArgs;
   'codex.importMessages': CodexImportMessagesArgs;
   'claude.importMessages': ClaudeImportMessagesArgs;
   'rewind.commit': RewindCommitArgs;
@@ -908,6 +911,7 @@ export type DbTxArgsByName = {
 
 export type DbTxResultByName = {
   'taskTags.execute': TaskTagResult;
+  'mcpApps.viewState.save': void;
   'codex.importMessages': { changed: number };
   'claude.importMessages': { changed: number };
   'rewind.commit': undefined;

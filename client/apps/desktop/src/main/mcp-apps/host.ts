@@ -1,5 +1,6 @@
 import { randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { z } from 'zod';
 import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps/app-bridge';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
@@ -16,6 +17,14 @@ import type { McpAppRecord, McpAppDocument } from '../../shared/mcpApps.js';
 import { MCP_APP_LINK_GRANT_MS, type McpAppLinkAuthorization } from '../../shared/mcpApps.js';
 import type { McpAppMessageGuard } from './message.js';
 import { AppConnection, type AppServerConfig } from './connection.js';
+import {
+  VIEW_STATE_CAPABILITY,
+  VIEW_STATE_KEY,
+  VIEW_STATE_METHOD,
+  ViewStateWriter,
+  viewStateError,
+  type ViewStateStorage,
+} from './viewState.js';
 import {
   appCsp,
   boundedAppRecord,
@@ -38,6 +47,7 @@ export interface McpAppsHostDeps {
   revisionKey?(): string;
   readCard(sessionId: string, clientId: string): Promise<McpAppRecord>;
   writeCard(sessionId: string, clientId: string, record: McpAppRecord): Promise<void>;
+  viewState?(owner: object, sessionId: string, clientId: string, record: McpAppRecord): ViewStateStorage;
   authorizeTool(
     sessionId: string,
     tool: Tool,
@@ -72,10 +82,13 @@ class ViewTransport implements Transport {
   private wake?: () => void;
   private failed = false;
   private closed = false;
-  constructor(private readonly maxBytes: number) {}
+  constructor(
+    private readonly maxBytes: number,
+    private readonly prepareResponse: (message: JSONRPCMessage) => JSONRPCMessage = (message) => message,
+  ) {}
   async start(): Promise<void> {}
   async send(message: JSONRPCMessage): Promise<void> {
-    this.enqueue({ seq: ++this.seq, message });
+    this.enqueue({ seq: ++this.seq, message: this.prepareResponse(message) });
   }
   openLink(id: string, url: string): void {
     this.enqueue({ seq: ++this.seq, openLink: { id, url } });
@@ -125,6 +138,13 @@ class ViewTransport implements Transport {
   }
 }
 
+interface ViewStateAccess {
+  storage: ViewStateStorage;
+  writer: ViewStateWriter;
+  allowed: boolean;
+  initialization?: { id: string | number; restored?: { value: unknown } };
+}
+
 interface View {
   openId?: string;
   owner: object;
@@ -135,6 +155,7 @@ interface View {
   connection: AppConnection;
   bridge: AppBridge;
   transport: ViewTransport;
+  viewState?: ViewStateAccess;
   initialized: boolean;
   inputSent: boolean;
   resultSent: boolean;
@@ -161,6 +182,9 @@ export function appServerRevision(config: AppServerConfig, key = transientRevisi
 /** One official AppBridge per View; all requests are bound to a host-verified card. */
 export class McpAppsHost {
   private readonly views = new Map<string, View>();
+  private readonly stateWriters = new Set<{
+    owner: object; sessionId: string; clientId: string; writer: ViewStateWriter;
+  }>();
   private readonly opening = new Map<
     string,
     { owner: object; caller: string; abort: AbortController }
@@ -348,17 +372,45 @@ export class McpAppsHost {
       )
         throw new Error('MCP_APP_VIEW_LIMIT');
       const viewId = randomUUID();
+      const stateStorage = caller.startsWith('renderer:') && config.transport === 'stdio'
+        ? this.deps.viewState?.(owner, sessionId, clientId, record)
+        : undefined;
+      const viewState: ViewStateAccess | undefined = stateStorage
+        ? { storage: stateStorage, writer: new ViewStateWriter(stateStorage.save), allowed: false }
+        : undefined;
       const document: McpAppDocument = {
         viewId,
         html: resource.html,
         csp: policy.header,
         policy: policy.csp,
         prefersBorder: resource.meta.prefersBorder !== false,
+        ...(viewState ? { viewStateSdk: true } : {}),
       };
       const remote = caller.startsWith('device:');
       if (remote && Buffer.byteLength(JSON.stringify(document)) > MCP_APPS_MAX_REMOTE_BYTES)
         throw new Error('MCP_APP_RESOURCE_TOO_LARGE');
-      const transport = new ViewTransport(remote ? MCP_APPS_MAX_REMOTE_BYTES : MCP_APPS_MAX_BYTES);
+      const transport = new ViewTransport(remote ? MCP_APPS_MAX_REMOTE_BYTES : MCP_APPS_MAX_BYTES, (message) => {
+        if (!viewState || !viewState.initialization || 'method' in message ||
+            !('id' in message) || viewState.initialization.id !== message.id)
+          return message;
+        const { restored } = viewState.initialization;
+        viewState.initialization = undefined;
+        if (!('result' in message) || !restored) return message;
+        const result = message.result as Record<string, unknown>;
+        const capabilities = result.hostCapabilities as Record<string, unknown>;
+        viewState.allowed = true;
+        return { ...message, result: {
+          ...result,
+          hostCapabilities: {
+            ...capabilities,
+            experimental: {
+              ...(capabilities.experimental as Record<string, unknown> | undefined),
+              [VIEW_STATE_KEY]: VIEW_STATE_CAPABILITY,
+            },
+          },
+          hostContext: { ...(result.hostContext as Record<string, unknown>), [VIEW_STATE_KEY]: restored.value },
+        } };
+      });
       const context: McpUiHostContext = {
         ...hostContext,
         toolInfo: { tool, id: clientId },
@@ -366,6 +418,9 @@ export class McpAppsHost {
         availableDisplayModes:
           hostContext.platform === 'mobile' ? ['inline'] : ['inline', 'fullscreen'],
       };
+      // Restoration data is Host-owned and sent only in the initialize response.
+      delete context[VIEW_STATE_KEY];
+      delete context.viewState;
       const capabilities = client.getServerCapabilities();
       const bridge = new AppBridge(
         null,
@@ -395,6 +450,7 @@ export class McpAppsHost {
         connection,
         bridge,
         transport,
+        viewState,
         context,
         initialized: false,
         inputSent: false,
@@ -411,6 +467,27 @@ export class McpAppsHost {
         this.sweepTimer.unref();
       }
       const assertCurrent = () => this.assertCurrentView(viewId, view);
+      if (viewState) {
+        const pending = { owner, sessionId, clientId, writer: viewState.writer };
+        bridge.setRequestHandler(
+          z.object({ method: z.literal(VIEW_STATE_METHOD), params: z.unknown().optional() }),
+          async (request) => {
+            if (!viewState.allowed) throw viewStateError('CINDY_VIEW_STATE_STORAGE_UNAVAILABLE');
+            this.view(caller, sessionId, viewId);
+            const params = request.params;
+            if (!params || typeof params !== 'object' || Array.isArray(params) ||
+                !Object.hasOwn(params, 'state') || Object.keys(params).length !== 1)
+              throw viewStateError('CINDY_VIEW_STATE_INVALID');
+            this.stateWriters.add(pending);
+            try {
+              await viewState.writer.set((params as { state: unknown }).state);
+              return {};
+            } finally {
+              if (!viewState.writer.hasRequests) this.stateWriters.delete(pending);
+            }
+          },
+        );
+      }
       const currentClient = async (signal: AbortSignal) => {
         await assertCurrent();
         signal.throwIfAborted();
@@ -799,6 +876,19 @@ export class McpAppsHost {
     }
     // Sandbox messages are reserved for the trusted outer proxy, never for an App.
     if ('method' in message && message.method.startsWith('ui/notifications/sandbox-')) return;
+    if ('method' in message && message.method === 'ui/initialize' && 'id' in message && view.viewState) {
+      if (view.viewState.initialization) {
+        if (view.viewState.initialization.id === message.id) return;
+        await view.transport.send({
+          jsonrpc: '2.0',
+          id: message.id,
+          error: { code: -32600, message: 'MCP_APP_INITIALIZE_PENDING' },
+        });
+        return;
+      }
+      await this.restoreViewState(view, message.id);
+      this.view(caller, sessionId, id);
+    }
     if ('method' in message && 'id' in message) {
       const known =
         /^(ui\/(initialize|message|update-model-context|open-link|request-display-mode)|tools\/(list|call)|resources\/(read|list|templates\/list)|prompts\/list|ping)$/.test(
@@ -807,6 +897,26 @@ export class McpAppsHost {
       this.deps.audit?.(known ? message.method : 'unknown');
     }
     view.transport.onmessage?.(message);
+  }
+
+  private async restoreViewState(view: View, requestId: string | number): Promise<void> {
+    const state = view.viewState!;
+    const initialization: NonNullable<ViewStateAccess['initialization']> = { id: requestId };
+    state.initialization = initialization;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Reopen can run while the last iframe's accepted saves are still committing.
+      const barriers = [...this.stateWriters].filter(item => item.owner === view.owner &&
+        item.sessionId === view.sessionId && item.clientId === view.clientId).map(item => item.writer.barrier());
+      const value = await Promise.race([
+        Promise.all(barriers).then(() => state.storage.read()),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(viewStateError('CINDY_VIEW_STATE_STORAGE_UNAVAILABLE')), 2_000);
+        }),
+      ]);
+      initialization.restored = { value };
+    } catch { /* A read failure withholds the capability so a draft cannot be blindly replaced. */ }
+    finally { clearTimeout(timer); }
   }
 
   async poll(caller: string, sessionId: string, id: string, after: number) {

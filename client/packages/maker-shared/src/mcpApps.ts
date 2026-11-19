@@ -47,6 +47,8 @@ export interface McpAppDocument {
   html: string;
   csp: string;
   prefersBorder: boolean;
+  /** Serve local View State modules from the same isolated resource origin. */
+  viewStateSdk?: true;
   policy?: {
     connectDomains?: string[];
     resourceDomains?: string[];

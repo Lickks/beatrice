@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 
 import type { DbTxName } from '../../client/tx/types.js';
 import { runTaskTagsTransaction } from './taskTagsTx.js';
+import { saveMcpAppViewState } from './mcpAppViewState.js';
 import { normalizeWorkingDirForStorage } from '../../../../shared/workingDir.js';
 import { capImportedToolResultContent } from '../../../../shared/toolResultPersistCap.js';
 import {
@@ -39,6 +40,8 @@ export function tx(db: Database.Database, args: unknown): unknown {
   switch (name) {
     case 'taskTags.execute':
       return runTaskTagsTransaction(db, txArgs);
+    case 'mcpApps.viewState.save':
+      return saveMcpAppViewState(db, txArgs);
     case 'codex.importMessages':
       return codexImportMessages(db, txArgs);
     case 'claude.importMessages':

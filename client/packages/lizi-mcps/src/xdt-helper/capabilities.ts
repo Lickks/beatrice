@@ -43,6 +43,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '设置 → 工具 → 外部工具中添加；也可通过 beatrice_mcp 的 list_custom_mcp / add_custom_mcp / update_custom_mcp / remove_custom_mcp 管理。',
       '配置跟随本机账号，个人 AWB 与 SSH 项目均可用；数字员工使用各自配置或团队空间分配的 MCP，不继承个人外部工具。',
+      '本机命令型 MCP 可以在个人会话中显示交互卡片。应用主动保存的草稿和筛选状态在重新打开同一张卡片时恢复。',
       'HTTP 从 Server 直连，stdio 在用户本机执行；SSE 仅 Claude 可用，Codex 需使用服务提供的 Streamable HTTP 端点。',
       '保存后新建或重启会话使用新配置；codexMcpRefreshed=false 表示刷新已排队，当前任务结束后自动生效。',
     ].join('\n'),
