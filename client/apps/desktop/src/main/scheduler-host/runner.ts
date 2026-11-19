@@ -3251,7 +3251,8 @@ export function buildSilentRunInstruction(): string {
 }
 
 function formatAutoResumeFailure(detail?: string): string {
-  return detail ? `${SCHEDULE_AUTO_RESUME_FAILURE}: ${detail}` : SCHEDULE_AUTO_RESUME_FAILURE;
+  const safeDetail = detail ? redactSensitiveText(detail).slice(0, 1_000) : '';
+  return safeDetail ? `${SCHEDULE_AUTO_RESUME_FAILURE}: ${safeDetail}` : SCHEDULE_AUTO_RESUME_FAILURE;
 }
 
 function extractErr(data: unknown): string {

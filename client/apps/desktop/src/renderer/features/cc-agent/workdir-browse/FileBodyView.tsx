@@ -164,6 +164,7 @@ export interface FileBodyViewProps {
    */
   onSaved?: (data: {
     content: string;
+    targetId?: string;
     size: number;
     mtimeMs: number;
     truncated: boolean;
@@ -477,11 +478,17 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         baseline: initialContentRef.current,
         external: latestDiskContentRef.current,
       }),
-      write: (next) => fileBrowserApiFor(deviceId).writeFile({ workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: editorTargetRef.current }),
+      write: async (next) => {
+        const targetId = editorTargetRef.current;
+        const result = await fileBrowserApiFor(deviceId).writeFile({
+          workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: targetId,
+        });
+        return result.ok ? { ...result, data: { ...result.data, targetId } } : result;
+      },
       committed: (next, changed, result, options) => {
         // Always advance this file's baseline, even after unmount: a queued
         // markdown unload flush must compare against the preceding write.
-        setBaseline(next);
+        setBaseline(next, result);
         latestDiskContentRef.current = next;
         dirtyRef.current = changed;
         if (!mountedRef.current || discardedRef.current) return;
@@ -490,7 +497,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         // old baseline. The completed write changed that baseline, so re-arm
         // trailing autosave if the current markdown now differs from disk.
         if (changed && isMarkdownRef.current) autosave.schedule();
-        saveCallbacksRef.current.onSaved?.({ content: next, size: result.size, mtimeMs: result.mtimeMs, truncated: false });
+        saveCallbacksRef.current.onSaved?.({ content: next, size: result.size, mtimeMs: result.mtimeMs, truncated: false, targetId: result.targetId });
         if (!options.silent) toast.success(saveCallbacksRef.current.t('ccAgent.workdirBrowse.fileBody.saved'));
       },
       failed: (message) => {

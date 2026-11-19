@@ -136,6 +136,8 @@ interface View {
   bridge: AppBridge;
   transport: ViewTransport;
   initialized: boolean;
+  suspended?: boolean;
+  visibilityRevision?: number;
   inputSent: boolean;
   resultSent: boolean;
   context: McpUiHostContext;
@@ -766,6 +768,16 @@ export class McpAppsHost {
       throw new Error('MCP_APP_MESSAGE_TOO_LARGE');
     const view = this.view(caller, sessionId, id);
     let message = JSONRPCMessageSchema.parse(input);
+    if (view.suspended && 'method' in message &&
+      !['ui/initialize', 'ui/notifications/initialized'].includes(message.method)) {
+      if ('id' in message) {
+        await view.transport.send({
+          jsonrpc: '2.0', id: message.id,
+          error: { code: -32000, message: 'MCP_APP_VIEW_SUSPENDED' },
+        });
+      }
+      return;
+    }
     // The stable spec used one content block; newer official SDKs use an array.
     if (
       'method' in message &&
@@ -814,9 +826,22 @@ export class McpAppsHost {
     const view = this.view(caller, sessionId, id);
     if (after > view.transport.seq) throw new Error('MCP_APP_INVALID_CURSOR');
     await this.assertCurrentView(id, view);
+    if (view.suspended) return [];
     const events = await view.transport.poll(after);
     await this.assertCurrentView(id, view);
-    return events;
+    return view.suspended ? [] : events;
+  }
+
+  async setVisible(caller: string, sessionId: string, id: string, visible: boolean): Promise<void> {
+    const view = this.view(caller, sessionId, id);
+    const revision = (view.visibilityRevision ?? 0) + 1;
+    view.visibilityRevision = revision;
+    if (!visible) {
+      view.suspended = true;
+      return;
+    }
+    await this.assertCurrentView(id, view);
+    if (view.visibilityRevision === revision) view.suspended = false;
   }
 
   context(caller: string, sessionId: string, id: string, patch: McpUiHostContext): void {
@@ -849,7 +874,7 @@ export class McpAppsHost {
     const view = this.view(caller, sessionId, id);
     await this.assertCurrentView(id, view);
     const link = view.links.get(linkId);
-    if (!link) throw new Error('MCP_APP_LINK_UNAVAILABLE');
+    if (view.suspended || !link) throw new Error('MCP_APP_LINK_UNAVAILABLE');
     if (url !== undefined && link.url !== url) throw new Error('MCP_APP_INVALID_LINK');
     link.claim();
     return { authorized: true, validForMs: MCP_APP_LINK_GRANT_MS };

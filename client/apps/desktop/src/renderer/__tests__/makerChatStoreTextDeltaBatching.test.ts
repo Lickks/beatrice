@@ -622,11 +622,12 @@ describe('makerChatStore text delta batching', () => {
     expect(makerChatStore.getSnapshot(SESSION_ID).messages[0]?.clientId).toBe('background-5');
 
     append(15, 'x'.repeat(150_000));
-    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(0);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(10);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages.at(-1)?.clientId).toBe('background-14');
     append(16);
     const leaveView = makerChatStore.enterView(SESSION_ID);
     for (let index = 17; index < 32; index++) append(index);
-    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(16);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages).toHaveLength(25);
     leaveView();
   });
 

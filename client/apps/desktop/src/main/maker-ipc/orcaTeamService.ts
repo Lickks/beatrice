@@ -770,54 +770,59 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     const fail = (error: string): OrcaWorkerReportQueueResult => ({ ok: false, error });
     const { leadSessionId, workerId, workerSessionId } = identity;
     const assertCurrent = await controlAuthority(leadSessionId);
-    const worker = (await deps.listWorkersByLead(leadSessionId))
-      .find(row => row.id === workerId && row.sessionId === workerSessionId);
-    if (!worker) return fail('Worker no longer belongs to this Lead.');
-    const snapshot = await deps.getSessionQueueSnapshot(leadSessionId);
-    const active = (await deps.listWorkersByLead(leadSessionId))
-      .some(row => row.id === workerId && row.sessionId === workerSessionId);
-    await assertCurrent();
-    if (!active) return fail('Worker no longer belongs to this Lead.');
-    const busy = new Set([...snapshot.consumingClientIds, ...snapshot.steeringClientIds]);
-    const ownsReport = (item: AgentInputQueuedMessage): boolean =>
-      isOrcaCollaborationInput(item) && item.origin.senderWorkerId === workerId
-        && item.origin.autoBridgeFailureWorkerId === undefined;
-    if (operation.action === 'list') {
-      return { ok: true, messages: snapshot.pendingQueue.flatMap((item, index) =>
-        ownsReport(item) ? [{
-          queued_message_id: item.clientId,
-          position: index + 1,
-          content: (item.origin?.kind === 'orca' ? item.origin.displayText : undefined) ?? item.text,
-          consuming: busy.has(item.clientId),
-        }] : [],
-      ) };
-    }
-    const ids = operation.action === 'merge' ? operation.ids : [operation.id];
-    const selected = snapshot.pendingQueue.filter(item => ids.includes(item.clientId));
-    if (!selected.length || selected.length !== ids.length || selected.some((item, index) =>
-      item.clientId !== ids[index] || busy.has(item.clientId) || !ownsReport(item))) {
-      return fail('These reports are no longer pending or do not belong to this Worker.');
-    }
-    const first = selected[0]!;
-    const dispatchId = first.origin?.kind === 'orca' ? first.origin.reportDispatchId : undefined;
-    const isSameDispatch = (item: AgentInputQueuedMessage): boolean =>
-      ownsReport(item) && item.origin?.kind === 'orca' && item.origin.reportDispatchId === dispatchId;
-    if (operation.action === 'cancel') {
-      if (!snapshot.pendingQueue.some(item => item.clientId !== first.clientId && isSameDispatch(item))) {
-        return fail('The final queued report for this dispatch must stay in the Lead queue. Update it instead.');
+    return withWorkerTransition(workerId, async (): Promise<OrcaWorkerReportQueueResult> => {
+      await assertCurrent();
+      const worker = (await deps.listWorkersByLead(leadSessionId))
+        .find(row => row.id === workerId && row.sessionId === workerSessionId);
+      if (!worker) return fail('Worker no longer belongs to this Lead.');
+      const snapshot = await deps.getSessionQueueSnapshot(leadSessionId);
+      const active = (await deps.listWorkersByLead(leadSessionId))
+        .some(row => row.id === workerId && row.sessionId === workerSessionId);
+      await assertCurrent();
+      if (!active) return fail('Worker no longer belongs to this Lead.');
+      const busy = new Set([...snapshot.consumingClientIds, ...snapshot.steeringClientIds]);
+      const ownsReport = (item: AgentInputQueuedMessage): boolean =>
+        isOrcaCollaborationInput(item) && item.origin.senderWorkerId === workerId
+          && item.origin.autoBridgeFailureWorkerId === undefined;
+      if (operation.action === 'list') {
+        return { ok: true, messages: snapshot.pendingQueue.flatMap((item, index) =>
+          ownsReport(item) ? [{
+            queued_message_id: item.clientId,
+            position: index + 1,
+            content: (item.origin?.kind === 'orca' ? item.origin.displayText : undefined) ?? item.text,
+            consuming: busy.has(item.clientId),
+          }] : [],
+        ) };
       }
-      return deps.removeQueuedMessage(leadSessionId, first.clientId, first)
-        ? { ok: true, queued_message_id: first.clientId } : fail('The report has changed.');
-    }
-    if (operation.action === 'merge' && selected.some(item => !isSameDispatch(item))) {
-      return fail('Only reports for the same dispatch can be merged.');
-    }
-    const next = rebuildQueuedOrcaWorkerMessage(first, operation.message, workerId, worker.role);
-    const accepted = operation.action === 'merge'
-      ? deps.mergeQueuedMessages?.(leadSessionId, ids, next, selected)
-      : deps.replaceQueuedMessage(leadSessionId, first.clientId, next, first);
-    return accepted ? { ok: true, queued_message_id: first.clientId }
-      : fail('The reports changed or are not consecutive.');
+      const ids = operation.action === 'merge' ? operation.ids : [operation.id];
+      const selected = snapshot.pendingQueue.filter(item => ids.includes(item.clientId));
+      if (!selected.length || selected.length !== ids.length || selected.some((item, index) =>
+        item.clientId !== ids[index] || busy.has(item.clientId) || !ownsReport(item))) {
+        return fail('These reports are no longer pending or do not belong to this Worker.');
+      }
+      const first = selected[0]!;
+      const dispatchId = first.origin?.kind === 'orca' ? first.origin.reportDispatchId : undefined;
+      const isSameDispatch = (item: AgentInputQueuedMessage): boolean =>
+        ownsReport(item) && item.origin?.kind === 'orca' && item.origin.reportDispatchId === dispatchId;
+      if (operation.action === 'cancel') {
+        if (!snapshot.pendingQueue.some(item => item.clientId !== first.clientId && isSameDispatch(item))) {
+          return fail('The final queued report for this dispatch must stay in the Lead queue. Update it instead.');
+        }
+        return deps.removeQueuedMessage(leadSessionId, first.clientId, first)
+          ? { ok: true, queued_message_id: first.clientId } : fail('The report has changed.');
+      }
+      const next = rebuildQueuedOrcaWorkerMessage(first, operation.message, workerId, worker.role);
+      const currentDispatch = autoBridge.get(workerSessionId)?.reportDispatchId;
+      if (operation.action === 'merge' && next.origin?.kind === 'orca' && currentDispatch &&
+        selected.some(item => item.origin?.kind === 'orca' && item.origin.reportDispatchId === currentDispatch)) {
+        next.origin = { ...next.origin, reportDispatchId: currentDispatch };
+      }
+      const accepted = operation.action === 'merge'
+        ? deps.mergeQueuedMessages?.(leadSessionId, ids, next, selected)
+        : deps.replaceQueuedMessage(leadSessionId, first.clientId, next, first);
+      return accepted ? { ok: true, queued_message_id: first.clientId }
+        : fail('The reports changed or are not consecutive.');
+    });
   }
 
   function uniqueWorkers(workers: OrcaWorkerRecordSnapshot[]): OrcaWorkerRecordSnapshot[] {

@@ -124,8 +124,10 @@ export type OrcaCapturedWorkerReport = ((accepted: boolean) => Promise<void>) & 
   dispatchId?: string;
 };
 
+type WorkerQueuedReport = { queued_message_id: string; position: number; content: string; consuming: boolean };
+
 export type OrcaWorkerReportQueueResult =
-  | { ok: true; messages?: Array<{ queued_message_id: string; position: number; content: string; consuming: boolean }>; queued_message_id?: string }
+  | { ok: true; messages?: WorkerQueuedReport[]; queued_message_id?: string }
   | { ok: false; error: string };
 
 export interface OrcaBridgeMcpDeps {
@@ -217,6 +219,7 @@ type HostOrcaDispatch = {
   hostDispatched: true;
   queued: boolean;
   steered: boolean;
+  queuedMessageId?: string;
   steerFallbackReason?: OrcaSteerFallbackReason;
 };
 
@@ -406,6 +409,7 @@ async function dispatchOrcaToolMessage(input: {
         hostDispatched: true,
         queued: result.mode === 'queued',
         steered: result.mode === 'steered',
+        ...(result.mode === 'queued' ? { queuedMessageId: result.clientId } : {}),
         ...(result.steerFallbackReason ? { steerFallbackReason: result.steerFallbackReason } : {}),
       };
     }
@@ -845,10 +849,23 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
             if (isHostOrcaDispatch(dispatchError)) {
               // Direct, queued and steered receipts all settle this captured report.
               reportAccepted = true;
+              let earlierReports: WorkerQueuedReport[] = [];
+              const queuedId = dispatchError.queuedMessageId;
+              if (queuedId && deps.workerReportQueue) {
+                const snapshot = await deps.workerReportQueue({
+                  workerId: link.workerId, workerSessionId: link.workerSessionId, leadSessionId: link.leadSessionId,
+                }, { action: 'list' }).catch(() => undefined);
+                if (snapshot?.ok && snapshot.messages) {
+                  const current = snapshot.messages.find(report => report.queued_message_id === queuedId);
+                  if (current) earlierReports = snapshot.messages.filter(report => report.position < current.position);
+                }
+              }
               return text({
                 ok: true,
                 ...(dispatchError.steered ? { steered: true } : {}),
                 ...(dispatchError.queued ? { queued: true } : {}),
+                ...(queuedId ? { queued_message_id: queuedId } : {}),
+                ...(earlierReports.length ? { earlier_queued_reports: earlierReports } : {}),
                 ...(dispatchError.queued && dispatchError.steerFallbackReason
                   ? { steer_fallback_reason: dispatchError.steerFallbackReason }
                   : {}),

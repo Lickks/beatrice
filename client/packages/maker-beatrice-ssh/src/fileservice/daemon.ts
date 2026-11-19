@@ -198,7 +198,12 @@ async function listDir(params: Params<'listDir'>): Promise<Result<'listDir'>> {
       const full = path.join(dir, name);
       try {
         const st = await fsPromises.lstat(full);
-        return { name, type: await resolvedType(full, st), size: Number(st.size ?? 0), mtime: mtimeSec(st) };
+        const type = await resolvedType(full, st);
+        const symlinkTarget = st.isSymbolicLink() && type === 'dir'
+          ? await fsPromises.realpath(full).catch(() => undefined)
+          : undefined;
+        return { name, type, size: Number(st.size ?? 0), mtime: mtimeSec(st),
+          ...(symlinkTarget !== undefined ? { symlinkTarget } : {}) };
       } catch {
         return { name, type: 'file' as const, size: 0, mtime: 0 };
       }

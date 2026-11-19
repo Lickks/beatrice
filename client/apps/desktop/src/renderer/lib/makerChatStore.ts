@@ -4097,23 +4097,28 @@ function capUnopenedSessionMessages(
   sessionId: string,
   state: SessionChatState,
 ): SessionChatState {
-  let start = state.messages.length;
+  const retained: ChatMessage[] = [];
+  let count = 0;
   let characters = 0;
-  while (start > 0 && state.messages.length - start < UNOPENED_MESSAGE_CAP) {
-    characters += _messageCharacters(state.messages[start - 1]);
-    if (characters > UNOPENED_CHARACTER_BUDGET) break;
-    start--;
+  for (let index = state.messages.length - 1; index >= 0; index--) {
+    const message = state.messages[index]!;
+    if (!isReloadableMessage(message)) {
+      retained.push(message);
+      continue;
+    }
+    if (count >= UNOPENED_MESSAGE_CAP) continue;
+    const size = _messageCharacters(message);
+    if (characters + size > UNOPENED_CHARACTER_BUDGET) continue;
+    characters += size;
+    count++;
+    retained.push(message);
   }
-  // Keep a contiguous suffix, and preserve any renderer-only or in-flight rows.
-  for (let index = 0; index < start; index++) {
-    if (!isReloadableMessage(state.messages[index])) start = index;
-  }
-  if (start === 0) return state;
+  if (retained.length === state.messages.length) return state;
 
   bumpMessagesEpoch(sessionId);
   return {
     ...state,
-    messages: state.messages.slice(start),
+    messages: retained.reverse(),
     hasMoreMessages: true,
     oldestMessageId: null,
     isLoadingMore: false,

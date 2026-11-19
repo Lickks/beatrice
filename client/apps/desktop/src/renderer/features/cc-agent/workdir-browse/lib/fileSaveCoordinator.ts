@@ -1,7 +1,7 @@
 import { normalizeBaseline } from './markdownAutosave';
 
 export interface FileSaveOptions { silent?: boolean; guardExternalChange?: boolean }
-export interface FileWriteResult { size: number; mtimeMs: number }
+export interface FileWriteResult { size: number; mtimeMs: number; targetId?: string }
 interface FileSaveDependencies {
   read(): { value: string | null; baseline: string; external: string };
   write(content: string): Promise<({ ok: true } & FileWriteResult) | { ok: false; message: string }>;

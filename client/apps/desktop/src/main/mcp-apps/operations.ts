@@ -12,6 +12,7 @@ export const mcpAppOperationSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('message'), viewId: id, message: z.unknown() }),
   z.object({ op: z.literal('poll'), viewId: id, after: z.number().int().nonnegative().default(0) }),
   z.object({ op: z.literal('context'), viewId: id, context: McpUiHostContextSchema }),
+  z.object({ op: z.literal('visibility'), viewId: id, visible: z.boolean() }),
   z.object({ op: z.literal('teardown'), viewId: id, alreadyNotified: z.boolean().default(false) }),
   z.object({
     op: z.literal('display-mode'),
@@ -89,6 +90,10 @@ export async function handleMcpAppOperation(
       return await host.poll(caller, sessionId, input.viewId, input.after);
     case 'context':
       host.context(caller, sessionId, input.viewId, input.context);
+      return {};
+    case 'visibility':
+      if (!local) throw new Error('MCP_APP_FRAME_REQUIRED');
+      await host.setVisible(caller, sessionId, input.viewId, input.visible);
       return {};
     case 'teardown':
       await host.teardown(caller, sessionId, input.viewId, input.alreadyNotified);

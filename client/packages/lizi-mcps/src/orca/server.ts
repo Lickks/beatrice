@@ -462,6 +462,7 @@ export function createOrcaMcpServer(
   registerSendToWorkerTool(sink, {
     getSessionContext,
     sendToWorker: deps.sendToWorker,
+    listWorkerQueuedMessages: deps.listWorkerQueuedMessages,
     interruptWorker: deps.interruptWorker,
   });
   registerGetWorkerQueueStatusTool(sink, {
