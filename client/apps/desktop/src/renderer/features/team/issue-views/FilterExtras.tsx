@@ -8,16 +8,18 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
+import { DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu';
 import { DateField } from '@/components/ui/date-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { STATE } from '../stateColors';
+import { InteractiveSubmenu } from '../components/InteractiveSubmenu';
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
-import { matches, useStatusLabel, useSubmenu } from '../issues/pickers';
+import { matches, useStatusLabel } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { catalogProject, runErrorDetail } from '../projects/model';
@@ -194,8 +196,6 @@ export function PropertyFilterMenu({
   const catalog = useIssueCatalog();
   const current = value ?? {};
   const count = Object.values(current).filter((v) => v.length).length;
-  const [open, setOpen] = useState(false);
-  const sub = useSubmenu(open, setOpen, () => setOpen(false));
   // 人员类属性的值是一串人：多于 8 个就像其它选人列表一样能搜（含拼音）
   const [peopleQuery, setPeopleQuery] = useState<Record<string, string>>({});
   const tPicker = useTranslation('teamIssues').t;
@@ -203,58 +203,48 @@ export function PropertyFilterMenu({
   const toggle = (pid: string, v: string) =>
     onChange({ ...current, [pid]: toggleIn(current[pid], v) });
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild {...sub.trigger}>
-        <button type="button" aria-label={t('filter.property')} className="w-full">
-          <FilterButton label={t('filter.property')} count={count} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="right"
-        align="start"
-        className="z-[10001] max-h-96 w-72 overflow-auto p-1"
-        role="menu"
-        aria-label={t('filter.property')}
-        {...sub.content}
-      >
-        {catalog.properties.map((p) => {
-          const sel = current[p.id] ?? [];
-          const all = propertyChoices(p, catalog.members);
-          const searchable = (p.type === 'actor' || p.type === 'multi_actor') && all.length > 8;
-          const q = (peopleQuery[p.id] ?? '').trim().toLowerCase();
-          const choices = searchable && q ? all.filter((c) => matches(c.label, q)) : all;
-          return (
-            <div key={p.id} className="pb-1">
-              <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{p.name}</div>
-              {searchable && (
-                <input
-                  aria-label={`${p.name} · ${tPicker('picker.search')}`}
-                  placeholder={tPicker('picker.search')}
-                  value={peopleQuery[p.id] ?? ''}
-                  className="mx-1 mb-1 w-[calc(100%-0.5rem)] rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
-                  onChange={(e) => setPeopleQuery({ ...peopleQuery, [p.id]: e.target.value })}
-                />
-              )}
-              {choices.map((c) => (
-                <Row key={c.value} on={sel.includes(c.value)} icon={c.icon} onClick={() => toggle(p.id, c.value)}>
-                  {c.label}
-                </Row>
-              ))}
-              {all.length === 0 && (
-                <ScalarFilter
-                  property={p}
-                  selected={sel}
-                  onSet={(v) => onChange({ ...current, [p.id]: v })}
-                />
-              )}
-              <Row on={sel.includes(NO_VALUE)} onClick={() => toggle(p.id, NO_VALUE)}>
-                <span className="text-[var(--text-tertiary)]">{t('filter.noValue')}</span>
+    <InteractiveSubmenu
+      label={t('filter.property')}
+      trigger={<button type="button" className="w-full"><FilterButton label={t('filter.property')} count={count} /></button>}
+      className="max-h-96 w-72 overflow-auto p-1"
+    >
+      {catalog.properties.map((p) => {
+        const sel = current[p.id] ?? [];
+        const all = propertyChoices(p, catalog.members);
+        const searchable = (p.type === 'actor' || p.type === 'multi_actor') && all.length > 8;
+        const q = (peopleQuery[p.id] ?? '').trim().toLowerCase();
+        const choices = searchable && q ? all.filter((c) => matches(c.label, q)) : all;
+        return (
+          <div key={p.id} className="pb-1">
+            <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{p.name}</div>
+            {searchable && (
+              <input
+                aria-label={`${p.name} · ${tPicker('picker.search')}`}
+                placeholder={tPicker('picker.search')}
+                value={peopleQuery[p.id] ?? ''}
+                className="mx-1 mb-1 w-[calc(100%-0.5rem)] rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+                onChange={(e) => setPeopleQuery({ ...peopleQuery, [p.id]: e.target.value })}
+              />
+            )}
+            {choices.map((c) => (
+              <Row key={c.value} on={sel.includes(c.value)} icon={c.icon} onClick={() => toggle(p.id, c.value)}>
+                {c.label}
               </Row>
-            </div>
-          );
-        })}
-      </PopoverContent>
-    </Popover>
+            ))}
+            {all.length === 0 && (
+              <ScalarFilter
+                property={p}
+                selected={sel}
+                onSet={(v) => onChange({ ...current, [p.id]: v })}
+              />
+            )}
+            <Row on={sel.includes(NO_VALUE)} onClick={() => toggle(p.id, NO_VALUE)}>
+              <span className="text-[var(--text-tertiary)]">{t('filter.noValue')}</span>
+            </Row>
+          </div>
+        );
+      })}
+    </InteractiveSubmenu>
   );
 }
 
@@ -268,8 +258,6 @@ export function DateFilterMenu({
   const { t } = useTranslation('teamIssueViews');
   const on = !!(value?.from || value?.to);
   const cur: DateFilter = value ?? { field: 'created' };
-  const [open, setOpen] = useState(false);
-  const sub = useSubmenu(open, setOpen, () => setOpen(false));
   // 预设：今天 / 最近 N 天（含今天），按本地日期，点一下就生效，菜单不关（照 Multica applyPreset）
   const preset = (days: number) => {
     const from = new Date();
@@ -277,72 +265,63 @@ export function DateFilterMenu({
     onChange({ ...cur, from: localDate(from), to: localDate(new Date()) });
   };
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild {...sub.trigger}>
-        <button type="button" aria-label={t('filter.date')} className="w-full">
-          <FilterButton label={t('filter.date')} count={on ? 1 : 0} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="right"
-        align="start"
-        className="z-[10001] flex w-64 flex-col gap-2 p-3"
-        aria-label={t('filter.date')}
-        {...sub.content}
-      >
-        <div role="radiogroup" className="flex gap-1">
-          {(['created', 'updated'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              role="radio"
-              aria-checked={cur.field === f}
-              className={cn(
-                'h-7 flex-1 rounded-md text-xs',
-                cur.field === f
-                  ? 'bg-[var(--surface-chip)] font-medium'
-                  : 'hover:bg-[var(--surface-hover)]',
-              )}
-              onClick={() => onChange({ ...cur, field: f })}
-            >
-              {t(`filter.dateField.${f}`)}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-col">
-          {([['today', 1], ['last3Days', 3], ['last7Days', 7]] as const).map(([key, days]) => (
-            <button
-              key={key}
-              type="button"
-              className="rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
-              onClick={() => preset(days)}
-            >
-              {t(`filter.${key}`)}
-            </button>
-          ))}
-        </div>
-        {(['from', 'to'] as const).map((k) => (
-          <div key={k} className="flex items-center gap-2 text-xs">
-            <span className="w-8 text-[var(--text-tertiary)]">{t(`filter.${k}`)}</span>
-            <DateField
-              ariaLabel={t(`filter.${k}`)}
-              className="h-7 flex-1 text-xs"
-              value={cur[k] ?? null}
-              onChange={(v) => onChange({ ...cur, [k]: v ?? undefined })}
-            />
-          </div>
-        ))}
-        {on && (
+    <InteractiveSubmenu
+      label={t('filter.date')}
+      trigger={<button type="button" className="w-full"><FilterButton label={t('filter.date')} count={on ? 1 : 0} /></button>}
+      className="flex w-64 flex-col gap-2 p-3"
+    >
+      <div role="radiogroup" className="flex gap-1">
+        {(['created', 'updated'] as const).map((f) => (
           <button
+            key={f}
             type="button"
-            className="self-end text-xs text-[var(--text-secondary)] hover:underline"
-            onClick={() => onChange(null)}
+            role="radio"
+            aria-checked={cur.field === f}
+            className={cn(
+              'h-7 flex-1 rounded-md text-xs',
+              cur.field === f
+                ? 'bg-[var(--surface-chip)] font-medium'
+                : 'hover:bg-[var(--surface-hover)]',
+            )}
+            onClick={() => onChange({ ...cur, field: f })}
           >
-            {t('filter.clear')}
+            {t(`filter.dateField.${f}`)}
           </button>
-        )}
-      </PopoverContent>
-    </Popover>
+        ))}
+      </div>
+      <div className="flex flex-col">
+        {([['today', 1], ['last3Days', 3], ['last7Days', 7]] as const).map(([key, days]) => (
+          <button
+            key={key}
+            type="button"
+            className="rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
+            onClick={() => preset(days)}
+          >
+            {t(`filter.${key}`)}
+          </button>
+        ))}
+      </div>
+      {(['from', 'to'] as const).map((k) => (
+        <div key={k} className="flex items-center gap-2 text-xs">
+          <span className="w-8 text-[var(--text-tertiary)]">{t(`filter.${k}`)}</span>
+          <DateField
+            ariaLabel={t(`filter.${k}`)}
+            className="h-7 flex-1 text-xs"
+            value={cur[k] ?? null}
+            onChange={(v) => onChange({ ...cur, [k]: v ?? undefined })}
+          />
+        </div>
+      ))}
+      {on && (
+        <button
+          type="button"
+          className="self-end text-xs text-[var(--text-secondary)] hover:underline"
+          onClick={() => onChange(null)}
+        >
+          {t('filter.clear')}
+        </button>
+      )}
+    </InteractiveSubmenu>
   );
 }
 
@@ -355,9 +334,13 @@ export function DateFilterMenu({
 export function SubscribedFilterMenu({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const { t } = useTranslation('teamIssueViews');
   return (
-    <button type="button" aria-pressed={value} aria-label={t('filter.subscribed')} className="w-full" onClick={() => onChange(!value)}>
-      <FilterButton label={t('filter.subscribed')} count={value ? 1 : 0} />
-    </button>
+    <DropdownMenuCheckboxItem
+      checked={value}
+      onCheckedChange={onChange}
+      onSelect={(event) => event.preventDefault()}
+    >
+      {t('filter.subscribed')}
+    </DropdownMenuCheckboxItem>
   );
 }
 
@@ -365,9 +348,13 @@ export function SubscribedFilterMenu({ value, onChange }: { value: boolean; onCh
 export function ArchivedFilterMenu({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const { t } = useTranslation('teamIssueViews');
   return (
-    <button type="button" aria-pressed={value} aria-label={t('filter.archived')} className="w-full" onClick={() => onChange(!value)}>
-      <FilterButton label={t('filter.archived')} count={value ? 1 : 0} />
-    </button>
+    <DropdownMenuCheckboxItem
+      checked={value}
+      onCheckedChange={onChange}
+      onSelect={(event) => event.preventDefault()}
+    >
+      {t('filter.archived')}
+    </DropdownMenuCheckboxItem>
   );
 }
 

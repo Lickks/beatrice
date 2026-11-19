@@ -336,9 +336,9 @@ describe('筛选菜单每项的任务数', () => {
     );
     await screen.findByText('title a');
     expect(get.mock.calls.some(([p]) => String(p).includes('/issues/facets'))).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
     await vi.waitFor(() => expect(get.mock.calls.some(([p]) => String(p).includes('/issues/facets'))).toBe(true));
-    fireEvent.click(await screen.findByRole('button', { name: /field\.priority/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /field\.priority/ }));
     const counts = await screen.findAllByTestId('facet-count');
     expect(counts.map((n) => n.textContent)).toContain('3');
     expect(counts.every((n) => n.getAttribute('aria-hidden') === 'true')).toBe(true);

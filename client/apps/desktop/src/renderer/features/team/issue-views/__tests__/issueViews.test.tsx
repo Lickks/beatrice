@@ -1921,9 +1921,9 @@ describe('IssuesView list groups and empty state', () => {
       await screen.findByText('title a');
       expect(screen.queryByRole('tablist', { name: 'bar' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'field.priority' })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
-      expect(await screen.findByRole('button', { name: 'field.priority' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'filter.property' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
+      expect(await screen.findByRole('menuitem', { name: 'field.priority' })).toBeTruthy();
+      expect(screen.getByRole('menuitem', { name: 'filter.property' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
       expect(screen.getByRole('textbox', { name: 'filter.search' })).toBeTruthy();
       // 窄了视图下拉只留图标，名字还在
@@ -1950,9 +1950,10 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByText('title b');
     // 工具栏上不再平铺状态 / 优先级这些入口，都在「筛选」里一维一行
     expect(screen.queryByRole('button', { name: 'field.status' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
     for (const name of ['field.status', 'field.priority', 'field.assignee', 'field.creator', 'field.project', 'field.labels', 'filter.date', 'filter.property'])
-      expect(screen.getByRole('button', { name })).toBeTruthy();
+      expect(screen.getByRole('menuitem', { name })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'filter.label' }), { key: 'Escape' });
     // 行上负责人前面是红色「运行失败」
     expect(document.querySelector('[data-issue-id="a"] [data-failed-run-tag="r1"]')).not.toBeNull();
     // 只有失败一类：点胶囊直接切换「只看运行失败」，不弹只有一项的下拉
@@ -2431,8 +2432,8 @@ describe('筛选菜单每项的任务数随服务端返回', () => {
       </MemoryRouter>,
     );
     await screen.findByText('title a');
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
-    fireEvent.click(await screen.findByRole('button', { name: /field\.priority/ }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /field\.priority/ }));
     await waitFor(() => expect(screen.getAllByTestId('facet-count').map((n) => n.textContent)).toEqual(expect.arrayContaining(['2', '1'])));
     // 选项在 OptionsPicker 的 listbox 里；options 的名字带着 aria-hidden 的数字，这里按文字找
     const list = await waitFor(() => {

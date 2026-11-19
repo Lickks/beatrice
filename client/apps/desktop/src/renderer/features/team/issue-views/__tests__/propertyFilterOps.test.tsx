@@ -17,15 +17,25 @@ vi.mock('../../issues/catalog', async (orig) => ({
   }),
 }));
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PropertyFilterMenu } from '../FilterExtras';
 
 afterEach(cleanup);
 
+function renderFilters(children: React.ReactNode) {
+  render(
+    <DropdownMenu defaultOpen modal={false}>
+      <DropdownMenuTrigger>Filters</DropdownMenuTrigger>
+      <DropdownMenuContent>{children}</DropdownMenuContent>
+    </DropdownMenu>,
+  );
+}
+
 describe('属性筛选的数字运算符', () => {
   it('选「>」填 3 回车，写回 gt 3 的筛选；匹配方式单选组里有「>」', () => {
     const onChange = vi.fn();
-    render(<PropertyFilterMenu value={{}} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: 'filter.property' }));
+    renderFilters(<PropertyFilterMenu value={{}} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'filter.property' }));
     const ops = screen.getByRole('radiogroup', { name: 'filter.operator' });
     const gtRadio = Array.from(ops.querySelectorAll('[role="radio"]')).find((b) => b.textContent === '>') as HTMLElement;
     expect(gtRadio).toBeTruthy();
