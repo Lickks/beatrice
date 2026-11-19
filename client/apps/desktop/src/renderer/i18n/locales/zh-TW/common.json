@@ -5635,6 +5635,7 @@
         "detailsAria": "查看 {{number}} 詳情",
         "loadingDetails": "正在讀取合併請求…",
         "addToHeader": "加入任務頂端欄",
+        "moveToHeader": "移到任務頂端欄最前面",
         "addedToHeader": "已加入任務頂端欄",
         "removeFromHeader": "從任務頂端欄移除",
         "updateFailed": "無法更新合併請求關聯",

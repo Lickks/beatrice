@@ -8134,6 +8134,7 @@
         "detailsAria": "查看 {{number}} 详情",
         "loadingDetails": "正在读取合并请求…",
         "addToHeader": "添加到任务顶栏",
+        "moveToHeader": "移到任务顶栏最前面",
         "addedToHeader": "已添加到任务顶栏",
         "removeFromHeader": "从任务顶栏移除",
         "updateFailed": "无法更新合并请求关联",

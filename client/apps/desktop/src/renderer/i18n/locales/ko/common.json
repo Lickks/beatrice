@@ -8132,6 +8132,7 @@
         "detailsAria": "{{number}} 상세 보기",
         "loadingDetails": "병합 요청을 불러오는 중…",
         "addToHeader": "작업 머리글에 추가",
+        "moveToHeader": "작업 머리글 맨 앞으로 이동",
         "addedToHeader": "작업 머리글에 추가됨",
         "removeFromHeader": "작업 머리글에서 제거",
         "updateFailed": "요청 연결을 업데이트할 수 없습니다",

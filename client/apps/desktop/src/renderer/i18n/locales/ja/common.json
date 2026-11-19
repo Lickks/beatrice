@@ -8132,6 +8132,7 @@
         "detailsAria": "{{number}} の詳細を表示",
         "loadingDetails": "マージリクエストを読み込み中…",
         "addToHeader": "タスクのヘッダーに追加",
+        "moveToHeader": "タスクのヘッダーの先頭へ移動",
         "addedToHeader": "タスクのヘッダーに追加しました",
         "removeFromHeader": "タスクのヘッダーから削除",
         "updateFailed": "プルリクエストの関連付けを更新できませんでした",

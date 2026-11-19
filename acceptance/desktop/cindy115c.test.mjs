@@ -225,9 +225,10 @@ test(acc.case('D-118', '本机 MCP 表单进出全屏和重开沙箱时保留草
   }
 });
 
-test(acc.case('D-2281', 'GitLab MR 从消息添加到任务顶栏并持久化'), async () => {
+test(acc.case('D-2281', 'PR／MR 顶栏关联保存与移除'), async () => {
   const mr = 'https://gitlab.example.invalid/acc/repository/-/merge_requests/42';
-  const id = await startSession('Claude', fake({ text: '[验收合并请求](' + mr + ')' }));
+  const pr = 'https://github.com/makecindy/cindy/pull/10915';
+  const id = await startSession('Claude', fake({ text: '[验收合并请求](' + mr + ')\n\n[验收 PR](' + pr + ')' }));
   const link = stream().getByRole('link', { name: '验收合并请求', exact: true });
   await link.waitFor({ timeout: 55_000 });
   await link.click({ button: 'right' });
@@ -243,6 +244,23 @@ test(acc.case('D-2281', 'GitLab MR 从消息添加到任务顶栏并持久化'),
   await panel.getByRole('button', { name: '复制链接', exact: true }).waitFor();
   await panel.getByRole('button', { name: '从任务顶栏移除', exact: true }).click();
   await badge.waitFor({ state: 'hidden' });
+
+  const prBadge = page.getByRole('button', { name: '查看 #10915 详情', exact: true });
+  await prBadge.waitFor();
+  await stream().getByRole('link', { name: '验收 PR', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '添加到任务顶栏', exact: true }).click();
+  await prBadge.and(page.locator('[data-manual-pr-ref]')).waitFor();
+  await prBadge.click();
+  await panel.getByRole('button', { name: '从任务顶栏移除', exact: true }).click();
+  await prBadge.waitFor({ state: 'hidden' });
+  await link.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '添加到任务顶栏', exact: true }).click();
+  await badge.waitFor();
+  await go(page, '#/cc-agent/new');
+  await badge.waitFor({ state: 'hidden' });
+  await go(page, '#/cc-agent/' + id);
+  await badge.waitFor();
+  assert.equal(await prBadge.count(), 0, '从顶栏移除的自动关联 PR 应保持隐藏');
   await waitSessionIdle(page, id, 20_000);
 });
 

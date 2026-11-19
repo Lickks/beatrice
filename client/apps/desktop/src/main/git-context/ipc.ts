@@ -337,7 +337,7 @@ export function registerGitContextIpc(): void {
       getCurrentDbClientSnapshot() !== owner) {
       throwIpcError('NOT_FOUND', 'Merge request unavailable');
     }
-    const result = await getGitLabMrDetails(link);
+    const result = await getGitLabMrDetails(link, outboundFetch);
     if (getCurrentDbClientSnapshot() !== owner) throwIpcError('NOT_FOUND', 'Task unavailable');
     return result;
   });

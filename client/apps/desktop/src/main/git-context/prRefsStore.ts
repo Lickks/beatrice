@@ -341,7 +341,7 @@ export async function listPrRefs(sessionId: string): Promise<SessionPrRef[]> {
   return mergeManualRefs(await listManualPrRefs(db, sessionId), rows.map(rowToSessionPrRef));
 }
 
-async function listManualPrRefs(db: ReturnType<typeof getDbClient>['drizzle'], sessionId?: string): Promise<SessionPrRef[]> {
+async function listManualPrRefs(db: ReturnType<typeof getDbClient>['drizzle'], sessionId?: string) {
   const rows = await db.select().from(sessionManualPrRefs)
     .where(sessionId ? eq(sessionManualPrRefs.sessionId, sessionId) : undefined)
     .orderBy(desc(sessionManualPrRefs.addedAt))
@@ -349,35 +349,47 @@ async function listManualPrRefs(db: ReturnType<typeof getDbClient>['drizzle'], s
   return rows.flatMap((row) => {
     const ref = parsePullRequestLink(row.url);
     if (!ref) return [];
-    return [{ ...ref, id: row.identity, sessionId: row.sessionId, firstSeenAt: row.addedAt,
-      lastSeenAt: row.addedAt, manual: true }];
+    return [{
+      removed: row.removedAt !== null,
+      ref: {
+        ...ref, id: row.identity, sessionId: row.sessionId, firstSeenAt: row.addedAt,
+        lastSeenAt: row.addedAt, manual: true,
+      },
+    }];
   });
 }
 
-function mergeManualRefs(manual: SessionPrRef[], extracted: SessionPrRef[]): SessionPrRef[] {
-  const existing = new Set(manual.map((row) => JSON.stringify([row.sessionId, row.url])));
-  return [...manual, ...extracted.filter((row) => !existing.has(JSON.stringify([row.sessionId, row.url])))];
+function mergeManualRefs(manual: { ref: SessionPrRef; removed: boolean }[], extracted: SessionPrRef[]): SessionPrRef[] {
+  // An explicit removal suppresses the same URL even if chat history yields it again.
+  const existing = new Set(manual.map(({ ref }) => JSON.stringify([ref.sessionId, ref.url])));
+  return [
+    ...manual.filter((row) => !row.removed).map((row) => row.ref),
+    ...extracted.filter((row) => !existing.has(JSON.stringify([row.sessionId, row.url]))),
+  ];
 }
 
 export async function setManualPrRef(sessionId: string, link: PullRequestLink, added: boolean): Promise<void> {
   const owner = getCurrentDbClientSnapshot();
   const db = getDbClient().drizzle;
   const identity = pullRequestLinkKey(link);
-  if (added) {
-    await db.insert(sessionManualPrRefs).values({ sessionId, identity, url: link.url, addedAt: Date.now() })
-      .onConflictDoNothing();
-  } else {
-    await db.delete(sessionManualPrRefs).where(and(
-      eq(sessionManualPrRefs.sessionId, sessionId), eq(sessionManualPrRefs.identity, identity),
-    ));
-  }
+  const now = Date.now();
+  const association = { url: link.url, addedAt: now, removedAt: added ? null : now };
+  await db.insert(sessionManualPrRefs).values({ sessionId, identity, ...association })
+    .onConflictDoUpdate({
+      target: [sessionManualPrRefs.sessionId, sessionManualPrRefs.identity],
+      set: association,
+    });
   if (getCurrentDbClientSnapshot() === owner) onRefsChanged?.(sessionId);
 }
 
 export async function hasManualPrRef(sessionId: string, link: PullRequestLink): Promise<boolean> {
   const rows = await getDbClient().drizzle.select({ url: sessionManualPrRefs.url })
     .from(sessionManualPrRefs)
-    .where(and(eq(sessionManualPrRefs.sessionId, sessionId), eq(sessionManualPrRefs.identity, pullRequestLinkKey(link))))
+    .where(and(
+      eq(sessionManualPrRefs.sessionId, sessionId),
+      eq(sessionManualPrRefs.identity, pullRequestLinkKey(link)),
+      isNull(sessionManualPrRefs.removedAt),
+    ))
     .limit(1);
   return rows.length > 0;
 }

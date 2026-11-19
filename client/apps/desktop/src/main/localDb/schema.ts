@@ -617,6 +617,7 @@ export const sessionManualPrRefs = sqliteTable(
     identity: text('identity').notNull(),
     url: text('url').notNull(),
     addedAt: integer('added_at').notNull(),
+    removedAt: integer('removed_at'),
   },
   (t) => ({
     primary: primaryKey({ columns: [t.sessionId, t.identity] }),

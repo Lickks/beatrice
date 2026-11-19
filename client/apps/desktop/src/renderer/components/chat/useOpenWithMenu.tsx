@@ -43,6 +43,7 @@ import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNa
 import { isSeparateLinkActivation, linkMenuPosition } from './linkInteraction';
 import { parsePullRequestLink, pullRequestLinkKey } from '../../../shared/pullRequestLink';
 import { usePrRefsForSession } from '@/contexts/PrRefsContext';
+import { MAX_STATUS_QUERIES } from '@/lib/prStatus';
 import { sessionsStore } from '@/lib/sessionsStore';
 import {
   getDataOwnerGeneration,
@@ -146,7 +147,9 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
   const refs = usePrRefsForSession(sessionId ?? '');
   const pr = state && task && !task.deviceLinkDeviceId && task.source !== 'review'
     ? parsePullRequestLink(state.url) : null;
-  const isPinned = Boolean(pr && refs.some((ref) => ref.manual && ref.id === pullRequestLinkKey(pr)));
+  const prKey = pr ? pullRequestLinkKey(pr) : null;
+  const pinnedIndex = refs.findIndex((ref) => ref.manual && ref.id === prKey);
+  const isPinnedInHeader = pinnedIndex >= 0 && pinnedIndex < MAX_STATUS_QUERIES;
 
   const openAt = (x: number, y: number, url: string): void => {
     setState({ x, y, url, sessionId, owner: getDataOwnerGeneration() });
@@ -191,7 +194,7 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
   }
 
   async function handlePinPr(): Promise<void> {
-    if (!state || !sessionId || !pr || isPinned || state.sessionId !== sessionId ||
+    if (!state || !sessionId || !pr || isPinnedInHeader || state.sessionId !== sessionId ||
       !isDataOwnerGenerationCurrent(state.owner)) return;
     const owner = state.owner;
     setState(null);
@@ -254,9 +257,11 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
           {t('chat.markdownRenderer.copyLink')}
         </DropdownMenuItem>
         {pr && (
-          <DropdownMenuItem onClick={handlePinPr} disabled={isPinned}>
+          <DropdownMenuItem onClick={handlePinPr} disabled={isPinnedInHeader}>
             <GitPullRequest className="mr-2 h-4 w-4" />
-            {t(isPinned ? 'ccAgent.gitContext.pr.addedToHeader' : 'ccAgent.gitContext.pr.addToHeader')}
+            {t(isPinnedInHeader
+              ? 'ccAgent.gitContext.pr.addedToHeader'
+              : pinnedIndex >= 0 ? 'ccAgent.gitContext.pr.moveToHeader' : 'ccAgent.gitContext.pr.addToHeader')}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

@@ -96,7 +96,7 @@ export function GitContextBadge({ session }: { session: Session }) {
       )}
 
       {prRefs.slice(0, MAX_STATUS_QUERIES).map((ref) => (
-        <PrChip key={ref.id} prRef={ref} status={prStatuses.get(prStatusKey(ref))} />
+        <PrChip key={`${session.id}:${ref.id}`} prRef={ref} status={prStatuses.get(prStatusKey(ref))} />
       ))}
     </div>
   );
@@ -164,8 +164,10 @@ function PrChip({ prRef, status: githubStatus }: { prRef: SessionPrRef; status: 
           onClick={(event) => {
             if (!open) return;
             event.preventDefault();
+            setOpen(false);
             openLink();
           }}
+          data-manual-pr-ref={prRef.manual ? '' : undefined}
           aria-label={t('ccAgent.gitContext.pr.detailsAria', { number: numberLabel })}
           style={WINDOW_NO_DRAG_STYLE}
           className={cn(

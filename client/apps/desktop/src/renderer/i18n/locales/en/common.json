@@ -8149,6 +8149,7 @@
         "detailsAria": "View {{number}} details",
         "loadingDetails": "Loading the merge request…",
         "addToHeader": "Add to task header",
+        "moveToHeader": "Move to front of task header",
         "addedToHeader": "Added to task header",
         "removeFromHeader": "Remove from task header",
         "updateFailed": "Could not update the pull request link",

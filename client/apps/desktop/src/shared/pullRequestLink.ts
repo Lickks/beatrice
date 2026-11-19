@@ -23,7 +23,7 @@ export function parsePullRequestLink(input: string): PullRequestLink | null {
   } catch {
     return null;
   }
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
   const github = url.hostname === 'github.com' || url.hostname === 'www.github.com';
   if (github && url.port) return null;
   const path = url.pathname.match(github
