@@ -165,7 +165,7 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).pinned, '置顶没有保存到服务端');
 
   await press(page.getByRole('button', { name: '添加', exact: true }));
-  await press(page.getByRole('button', { name: '项目上下文', exact: true }));
+  await press(page.getByRole('menuitem', { name: '项目上下文', exact: true }));
   await press(page.getByRole('listbox', { name: '项目上下文' }).getByRole('option', { name: project.title }));
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).project_id === project.id, '项目上下文没有挂上');
 
@@ -230,8 +230,8 @@ test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip�
   assert.equal((await identity.textContent()).trim(), emp.name, '底栏员工 pill 应只写员工名、不带引擎');
 
   await press(page.getByRole('button', { name: '添加', exact: true }));
-  await page.getByRole('button', { name: '附件', exact: true }).waitFor();
-  await press(page.getByRole('button', { name: '项目上下文', exact: true }));
+  await page.getByRole('menuitem', { name: '附件', exact: true }).waitFor();
+  await press(page.getByRole('menuitem', { name: '项目上下文', exact: true }));
   await press(page.getByRole('listbox', { name: '项目上下文' }).getByRole('option', { name: project.title }));
   const chip = page.locator(`[data-chat-project="${project.id}"]`);
   await chip.getByText(project.title).waitFor();

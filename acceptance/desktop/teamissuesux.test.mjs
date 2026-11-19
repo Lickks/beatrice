@@ -435,7 +435,7 @@ test(acc.case('D-355', '运行状态胶囊点开：工作中列出谁在做哪�
   await go(page, `#/team/${space.id}/issues`);
   await page.locator(`[data-issue-id="${busy.id}"]`).waitFor();
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '优先级', exact: true }));
+  await press(page.getByRole('menuitem', { name: '优先级', exact: true }));
   await press(page.getByRole('option', { name: '高', exact: true }));
   await page.keyboard.press('Escape');
   await page.locator(`[data-issue-id="${busy.id}"]`).waitFor({ state: 'detached' });

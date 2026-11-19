@@ -56,8 +56,12 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const daysAgo = (n) => localDate(new Date(Date.now() - n * 86_400_000));
+const dateLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+function daysAgo(n) {
+  const day = new Date();
+  day.setDate(day.getDate() - n);
+  return dateLabel.format(day);
+}
 const listbox = (name) => page.getByRole('listbox', { name, exact: true });
 const issueRow = (issue) => page.locator(`[data-issue-id="${issue.id}"]`);
 
@@ -94,13 +98,13 @@ test(acc.case('D-1650', '任务页「筛选」：鼠标放到某一维上不点�
   const low = await createIssue(space, { priority: 'low' });
   await openIssueFilter(space, high, low);
 
-  await page.getByRole('button', { name: '优先级', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '优先级', exact: true }).hover();
   await listbox('优先级').waitFor();
-  await page.getByRole('button', { name: '状态', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '状态', exact: true }).hover();
   await listbox('状态').waitFor();
   await listbox('优先级').waitFor({ state: 'detached' });
 
-  await page.getByRole('button', { name: '优先级', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '优先级', exact: true }).hover();
   await press(listbox('优先级').getByRole('option', { name: '高', exact: true }));
   await listbox('优先级').waitFor(); // 选完一个值，列表不关
   await press(listbox('优先级').getByRole('option', { name: '低', exact: true }));
@@ -115,8 +119,8 @@ test(acc.case('D-1651', '任务页「筛选」：焦点在某一维上按 → �
   const issue = await createIssue(space, {});
   await openIssueFilter(space, issue);
 
-  const status = page.getByRole('button', { name: '状态', exact: true });
-  const priority = page.getByRole('button', { name: '优先级', exact: true });
+  const status = page.getByRole('menuitem', { name: '状态', exact: true });
+  const priority = page.getByRole('menuitem', { name: '优先级', exact: true });
   await status.focus();
   await page.keyboard.press('ArrowRight');
   await listbox('状态').waitFor();
@@ -145,15 +149,15 @@ test(acc.case('D-1653', '对话输入框「+」：鼠标放到「项目上下文
   await press(page.getByRole('listbox', { name: '新建对话' }).getByRole('option', { name: emp.name }));
 
   await press(page.getByRole('button', { name: '添加', exact: true }));
-  await page.getByRole('button', { name: '项目上下文', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '项目上下文', exact: true }).hover();
   await listbox('项目上下文').waitFor();
-  await page.getByRole('button', { name: '附件', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '附件', exact: true }).hover();
   await listbox('项目上下文').waitFor({ state: 'detached' });
 
-  await page.getByRole('button', { name: '项目上下文', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '项目上下文', exact: true }).hover();
   await press(listbox('项目上下文').getByRole('option', { name: project.title }));
   await page.locator(`[data-chat-project="${project.id}"]`).getByText(project.title).waitFor();
-  await page.getByRole('button', { name: '附件', exact: true }).waitFor({ state: 'detached' });
+  await page.getByRole('menuitem', { name: '附件', exact: true }).waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-1654', '任务页「筛选」→「日期」：悬停展开，有「今天」「最近 3 天」「最近 7 天」；点一下起止日期就填好、菜单不关、任务仍在；切到「更新时间」再点预设也生效'), async () => {
@@ -161,23 +165,23 @@ test(acc.case('D-1654', '任务页「筛选」→「日期」：悬停展开，�
   const issue = await createIssue(space, {});
   await openIssueFilter(space, issue);
 
-  await page.getByRole('button', { name: '日期', exact: true }).hover();
-  const panel = page.getByRole('dialog', { name: '日期', exact: true });
+  await page.getByRole('menuitem', { name: '日期', exact: true }).hover();
+  const panel = page.getByRole('menu', { name: '日期', exact: true });
   for (const name of ['今天', '最近 3 天', '最近 7 天']) await panel.getByRole('button', { name, exact: true }).waitFor();
   const from = panel.getByLabel('从', { exact: true });
   const to = panel.getByLabel('到', { exact: true });
 
   await press(panel.getByRole('button', { name: '最近 3 天', exact: true }));
-  await until(async () => (await from.inputValue()) === daysAgo(2) && (await to.inputValue()) === daysAgo(0), '点「最近 3 天」后起止日期不是前天 → 今天');
+  await until(async () => (await from.innerText()) === daysAgo(2) && (await to.innerText()) === daysAgo(0), '点「最近 3 天」后起止日期不是前天 → 今天');
   await panel.waitFor(); // 菜单没关
   await issueRow(issue).waitFor();
 
   await press(panel.getByRole('button', { name: '今天', exact: true }));
-  await until(async () => (await from.inputValue()) === daysAgo(0) && (await to.inputValue()) === daysAgo(0), '点「今天」后起止日期不都是今天');
+  await until(async () => (await from.innerText()) === daysAgo(0) && (await to.innerText()) === daysAgo(0), '点「今天」后起止日期不都是今天');
 
   await press(panel.getByRole('radio', { name: '更新时间', exact: true }));
   await press(panel.getByRole('button', { name: '最近 7 天', exact: true }));
-  await until(async () => (await from.inputValue()) === daysAgo(6) && (await to.inputValue()) === daysAgo(0), '换成「更新时间」后点「最近 7 天」，起止日期不是 6 天前 → 今天');
+  await until(async () => (await from.innerText()) === daysAgo(6) && (await to.innerText()) === daysAgo(0), '换成「更新时间」后点「最近 7 天」，起止日期不是 6 天前 → 今天');
   assert.equal(await panel.getByRole('radio', { name: '更新时间', exact: true }).getAttribute('aria-checked'), 'true', '点预设把「更新时间」切回了「创建时间」');
   await issueRow(issue).waitFor();
 });
