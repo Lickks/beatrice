@@ -33,6 +33,8 @@ export const PROJECTS_KEY = 'cc-agent.sidebar.filter.projects';
 export const VENDOR_KEY = 'cc-agent.sidebar.filter.vendor';
 export const GROUP_BY_KEY = 'cc-agent.sidebar.filter.groupBy';
 export const GROUP_DIALOGUE_KEY = 'cc-agent.sidebar.filter.groupDialogue';
+export const GROUP_AUTOMATION_KEY = 'cc-agent.sidebar.filter.groupAutomation';
+export const PINNED_SORT_BY_KEY = 'cc-agent.sidebar.pinnedSortBy';
 export const GROUP_DEVICE_KEY = 'cc-agent.sidebar.filter.groupDevice';
 export const DIALOGUE_GROUP_COLLAPSED_KEY = 'cc-agent.sidebar.dialogueGroupCollapsed';
 export const PINNED_SECTION_COLLAPSED_KEY = 'cc-agent.sidebar.pinnedSectionCollapsed';
@@ -70,6 +72,7 @@ export type FilterLastActivity = 'all' | '1d' | '3d' | '7d' | '30d';
 export type FilterSortBy = 'recency' | 'created' | 'priority';
 /** 按项目分组时的项目行顺序。activity = 跟任务排序走;custom = 拖拽持久序。 */
 export type FilterProjectOrder = 'activity' | 'custom';
+export type PinnedSortBy = 'manual' | 'recency';
 /**
  * 任务行右侧信息项（复选）。存储数组的顺序 = 用户勾选先后(nextTaskInfoAfterToggle
  * 按序追加),列表行据此渲染(2026-08-12 用户裁决);菜单里选项的排列另有固定顺序。
@@ -353,6 +356,42 @@ export function persistGroupDialogue(groupDialogue: boolean): void {
     storage.setItem(GROUP_DIALOGUE_KEY, String(groupDialogue));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist groupDialogue:', err);
+  }
+}
+
+export function loadGroupAutomation(): boolean {
+  try {
+    return safeStorage()?.getItem(GROUP_AUTOMATION_KEY) !== 'false';
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to read groupAutomation:', err);
+    return true;
+  }
+}
+
+export function persistGroupAutomation(value: boolean): void {
+  try {
+    safeStorage()?.setItem(GROUP_AUTOMATION_KEY, String(value));
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to persist groupAutomation:', err);
+  }
+}
+
+export function loadPinnedSortBy(): PinnedSortBy {
+  try {
+    return safeStorage()?.getItem(PINNED_SORT_BY_KEY) === 'recency' ? 'recency' : 'manual';
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to read pinnedSortBy:', err);
+    return 'manual';
+  }
+}
+
+export function persistPinnedSortBy(value: PinnedSortBy): void {
+  try {
+    const storage = safeStorage();
+    if (value === 'manual') storage?.removeItem(PINNED_SORT_BY_KEY);
+    else storage?.setItem(PINNED_SORT_BY_KEY, value);
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to persist pinnedSortBy:', err);
   }
 }
 

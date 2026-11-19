@@ -4968,6 +4968,7 @@
         "copied": "已複製深度連結"
       },
       "groupSummary": {
+        "automation": "自動化",
         "project": "專案",
         "dialogue": "對話"
       },
@@ -4982,7 +4983,13 @@
         "pinned": "置頂",
         "projects": "專案"
       },
+      "pinnedOrder": {
+        "heading": "置頂排序",
+        "manual": "手動",
+        "recency": "最近活動"
+      },
       "filterGroupBy": {
+        "automation": "將自動化歸為一組",
         "device": "裝置",
         "dialogue": "對話",
         "project": "專案",

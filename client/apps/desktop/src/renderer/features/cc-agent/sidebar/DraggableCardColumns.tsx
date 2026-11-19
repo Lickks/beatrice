@@ -22,6 +22,7 @@ export interface DraggableCardColumnsProps<T> {
   getId: (item: T) => string;
   renderItem: (item: T, index: number) => ReactNode;
   onReorder: (newOrderIds: string[]) => void;
+  disabled?: boolean;
   reducedMotion: boolean;
   groupId?: string;
   /** 与 SortableList 同口径；置顶卡片用原生 DnD 兼容分屏 drop。 */
@@ -122,6 +123,7 @@ export function DraggableCardColumns<T>({
   getId,
   renderItem,
   onReorder,
+  disabled,
   reducedMotion,
   groupId,
   forceFallback = true,
@@ -152,6 +154,7 @@ export function DraggableCardColumns<T>({
   }, [items, columns]);
 
   useEffect(() => {
+    if (disabled) return;
     const cols = columnRefs.current.slice(0, columns).filter((el): el is HTMLDivElement => el != null);
     if (cols.length === 0) return;
 
@@ -256,7 +259,7 @@ export function DraggableCardColumns<T>({
       nativeDropDispositionRef.current = null;
       instances.forEach((inst) => inst.destroy());
     };
-  }, [columns, forceFallback, reducedMotion, groupId]);
+  }, [columns, forceFallback, reducedMotion, groupId, disabled]);
 
   return (
     <div className="flex w-full items-stretch gap-[7px]">

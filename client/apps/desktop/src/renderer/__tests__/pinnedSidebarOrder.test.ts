@@ -5,6 +5,7 @@ import {
   isPinnedProjectEntryId,
   pinnedProjectEntryId,
   projectKeyFromPinnedEntryId,
+  sortPinnedSidebarEntries,
 } from '@/features/cc-agent/lib/pinnedSidebarOrder';
 import {
   mergeVisibleReorder,
@@ -12,6 +13,14 @@ import {
 } from '@/features/cc-agent/hooks/helpers/sidebarFilterCore';
 
 describe('pinned sidebar mixed project/conversation order', () => {
+  it('sorts recent activity for display without changing the manual order or equal ranks', () => {
+    const entries = [{ id: 'old', activity: 1 }, { id: 'new-a', activity: 2 }, { id: 'new-b', activity: 2 }];
+    const activity = (entry: (typeof entries)[number]) => entry.activity;
+    expect(sortPinnedSidebarEntries(entries, 'recency', activity).map((entry) => entry.id))
+      .toEqual(['new-a', 'new-b', 'old']);
+    expect(sortPinnedSidebarEntries(entries, 'manual', activity).map((entry) => entry.id))
+      .toEqual(['old', 'new-a', 'new-b']);
+  });
   it('encodes the stable project identity without depending on its display name', () => {
     const projectKey = 'remote:host-a:/workspace/my-project';
     const entryId = pinnedProjectEntryId(projectKey);

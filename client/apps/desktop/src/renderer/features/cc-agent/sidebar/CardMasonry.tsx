@@ -40,6 +40,7 @@ export interface CardMasonryProps<T> {
   renderItem: (item: T, index: number) => ReactNode;
   /** 拖拽落定写回的新 1 维顺序;与列表 / rail 同一份 manualPinnedOrder 契约。 */
   onReorder: (newOrderIds: string[]) => void;
+  disabled?: boolean;
   reducedMotion: boolean;
   /** SortableJS 跨列拖拽的 group 名;默认 'pinned-cards'。 */
   groupId?: string;
@@ -52,6 +53,7 @@ export function CardMasonry<T>({
   getId,
   renderItem,
   onReorder,
+  disabled,
   reducedMotion,
   groupId,
   forceFallback = true,
@@ -83,6 +85,7 @@ export function CardMasonry<T>({
             items={items}
             getId={getId}
             onReorder={onReorder}
+            disabled={disabled}
             reducedMotion={reducedMotion}
             forceFallback={forceFallback}
             className="flex flex-col gap-[7px]"
@@ -95,6 +98,7 @@ export function CardMasonry<T>({
             getId={getId}
             renderItem={renderItem}
             onReorder={onReorder}
+            disabled={disabled}
             reducedMotion={reducedMotion}
             groupId={groupId}
             forceFallback={forceFallback}

@@ -53,6 +53,8 @@ export interface SessionEntryListProps {
   onMoveSession?: (id: string, target: SessionMoveTarget) => void;
   projectOptions?: readonly FolderPickerOption[];
   onScheduleAction: (group: AutomationSessionGroup, action: AutomationScheduleAction) => void;
+  automationGroupCollapsed?: (groupKey: string) => boolean;
+  onAutomationGroupCollapsedChange?: (groupKey: string, collapsed: boolean) => void;
   indented?: boolean;
   matchMap?: ReadonlyMap<string, readonly number[]>;
   /**
@@ -84,8 +86,6 @@ export interface SessionEntryRowsProps extends Omit<
   'sessions' | 'scheduleSessionIndex' | 'sectionCollapsed'
 > {
   entries: readonly SidebarSessionEntry[];
-  automationGroupCollapsed?: (groupKey: string) => boolean;
-  onAutomationGroupCollapsedChange?: (groupKey: string, collapsed: boolean) => void;
 }
 
 export function SessionEntryRows({

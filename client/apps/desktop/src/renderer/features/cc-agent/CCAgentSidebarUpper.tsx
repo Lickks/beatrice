@@ -258,6 +258,7 @@ import {
   activePinnedSidebarEntryIds,
   pinnedProjectEntryId,
   projectKeyFromPinnedEntryId,
+  sortPinnedSidebarEntries,
 } from './lib/pinnedSidebarOrder';
 import { createLogger } from '@/lib/logger';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
@@ -730,6 +731,7 @@ export function CCAgentSidebarUpper() {
               activeSessionId={activeSessionId}
               notifications={railNotifications}
               manualPinnedOrder={filter.manualPinnedOrder}
+              pinnedSortBy={filter.pinnedSortBy}
               onReorderPinned={handleRailPinnedReorder}
             />
           </div>
@@ -1795,10 +1797,14 @@ function ExpandedView({
     visibleUnclassified,
   ]);
   const projectPriorityContext = projectPriorityProjection.context;
-  // 只重排置顶项目的子任务；置顶项自身仍按用户的拖拽顺序排列。
+  // 项目内部按照任务排序偏好；置顶项的顺序独立。
   const pinnedSortContext = filter.sortBy === 'priority' ? projectPriorityContext : undefined;
   const sortedPinnedEntries = useMemo(
-    () => visiblePinnedEntries.map((entry) =>
+    () => sortPinnedSidebarEntries(visiblePinnedEntries, filter.pinnedSortBy, (entry) =>
+      entry.kind === 'session'
+        ? sessionActivityMs(entry.session)
+        : entry.project.sessions.reduce((latest, session) => Math.max(latest, sessionActivityMs(session)), 0),
+    ).map((entry) =>
       entry.kind === 'project'
         ? {
             ...entry,
@@ -1810,7 +1816,7 @@ function ExpandedView({
           }
         : entry,
     ),
-    [visiblePinnedEntries, filter.sortBy, pinnedSortContext],
+    [visiblePinnedEntries, filter.pinnedSortBy, filter.sortBy, pinnedSortContext],
   );
 
   const visibleProjectsWithVendor = useMemo(() => {
@@ -3622,6 +3628,8 @@ function ExpandedView({
                * 在列表前，便于用户知道已有内容不是本轮权威结果。
                */}
               <PinnedSection
+                sortBy={filter.pinnedSortBy}
+                onSortByChange={filter.setPinnedSortBy}
                 entries={sortedPinnedEntries}
                 allKnownProjects={visibleProjectUniverse}
                 renderProject={(
@@ -3881,6 +3889,7 @@ interface CollapsedProps {
   notifications: ReadonlySet<string>;
   /** 与展开态共用的置顶顺序(置顶面板同序)。 */
   manualPinnedOrder: readonly string[];
+  pinnedSortBy: UseSidebarFilterReturn['pinnedSortBy'];
   /** 置顶瓷砖拖拽落定(写回 manualPinnedOrder,与展开态同一持久化语义)。 */
   onReorderPinned: (newOrderIds: string[]) => void;
 }
@@ -3900,6 +3909,7 @@ function CollapsedView({
   activeSessionId,
   notifications,
   manualPinnedOrder,
+  pinnedSortBy,
   onReorderPinned,
 }: CollapsedProps) {
   const { t } = useTranslation();
@@ -4013,6 +4023,7 @@ function CollapsedView({
         sessions={sessions}
         activeSessionId={activeSessionId}
         manualPinnedOrder={manualPinnedOrder}
+        pinnedSortBy={pinnedSortBy}
         runningSessionIds={railRunningIds}
         notifications={notifications}
         attentionKinds={attentionKinds}

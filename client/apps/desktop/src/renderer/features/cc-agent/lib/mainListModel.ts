@@ -32,17 +32,21 @@ import type {
 } from '../hooks/helpers/sidebarFilterCore';
 import { normalizeManualProjectOrder } from '../hooks/helpers/sidebarFilterCore';
 import {
+  getAutomationSidebarGroupInfo,
   groupAutomationSidebarEntries,
   type AutomationScheduleSessionInfo,
   type SidebarSessionEntry,
 } from './automationSidebarGrouping';
 import { sessionActivityMs, sessionCreatedMs } from './dateSessionGrouping';
-import type { ProjectNode } from './projectGrouping';
+import { withProjectSessions, type ProjectNode } from './projectGrouping';
 
 export type MainListEntry =
   | { kind: 'project'; project: ProjectNode }
   | { kind: 'dialogue-group'; sessions: Session[] }
+  | { kind: 'automations-group'; sessions: Session[] }
   | SidebarSessionEntry;
+
+export const AUTOMATIONS_GROUP_KEY = 'automations';
 
 /** 优先级排序的运行时上下文(组装层的运行中 / 需关注集合)。 */
 export interface MainListPriorityContext {
@@ -181,7 +185,7 @@ export function sessionPriorityRecencyMs(session: Session, ctx: MainListPriority
 
 export function getMainListEntrySessions(entry: MainListEntry): readonly Session[] {
   if (entry.kind === 'project') return entry.project.sessions;
-  if (entry.kind === 'dialogue-group') return entry.sessions;
+  if (entry.kind === 'dialogue-group' || entry.kind === 'automations-group') return entry.sessions;
   if (entry.kind === 'automation-group') return entry.group.sessions;
   return [entry.session];
 }
@@ -272,6 +276,8 @@ export interface BuildMainListEntriesInput {
   groupBy: 'project' | 'flat';
   /** true = 散排对话收进单个「对话组」条目。 */
   groupDialogue: boolean;
+  /** 自动化运行抽出后的成员，已应用侧栏当前可见范围。 */
+  automations?: readonly Session[];
   sortBy: FilterSortBy;
   projectOrder?: FilterProjectOrder;
   manualProjectOrder: readonly string[];
@@ -281,6 +287,32 @@ export interface BuildMainListEntriesInput {
 }
 
 const EMPTY_SESSION_ID_SET: ReadonlySet<string> = new Set<string>();
+
+export function partitionAutomationSessions(
+  projects: readonly ProjectNode[],
+  dialogues: readonly Session[],
+  unclassified: readonly Session[],
+  enabled: boolean,
+  scheduleSessionIndex?: ReadonlyMap<string, AutomationScheduleSessionInfo>,
+) {
+  if (!enabled) return { projects, dialogues, unclassified, automations: [] };
+  const automations = new Map<string, Session>();
+  const regular = (sessions: readonly Session[]) => sessions.filter((session) => {
+    if (!getAutomationSidebarGroupInfo(session, scheduleSessionIndex)) return true;
+    automations.set(JSON.stringify([session.deviceLinkDeviceId ?? null, session.id]), session);
+    return false;
+  });
+  // 在 Beatrice，空项目行仍提供文件浏览和新建会话入口。
+  const regularProjects = projects.map((project) => withProjectSessions(project, regular(project.sessions)));
+  const regularDialogues = regular(dialogues);
+  const regularUnclassified = regular(unclassified);
+  return {
+    projects: regularProjects,
+    dialogues: regularDialogues,
+    unclassified: regularUnclassified,
+    automations: [...automations.values()],
+  };
+}
 
 function buildFlatSessionEntries(
   sessions: readonly Session[],
@@ -299,6 +331,7 @@ export function buildMainListEntries({
   dialogues,
   groupBy,
   groupDialogue,
+  automations = [],
   sortBy,
   projectOrder = 'custom',
   manualProjectOrder,
@@ -308,6 +341,12 @@ export function buildMainListEntries({
 }: BuildMainListEntriesInput): MainListEntry[] {
   const ctx = priorityContext;
   const entries: MainListEntry[] = [];
+  if (automations.length > 0) {
+    entries.push({
+      kind: 'automations-group',
+      sessions: sortSessionsForMainList(automations, sortBy, ctx),
+    });
+  }
 
   if (groupBy === 'flat') {
     const flatEntries = buildFlatSessionEntries(

@@ -7705,7 +7705,13 @@
         "cc": "Claude",
         "codex": "Codex"
       },
+      "pinnedOrder": {
+        "heading": "고정 항목 정렬",
+        "manual": "수동",
+        "recency": "최근 활동"
+      },
       "filterGroupBy": {
+        "automation": "자동화 그룹화",
         "project": "프로젝트",
         "flat": "평면 목록",
         "device": "기기",
@@ -8055,6 +8061,7 @@
       },
       "railNavCount": "세션 {{count}}개",
       "groupSummary": {
+        "automation": "자동화",
         "project": "프로젝트",
         "dialogue": "대화"
       },

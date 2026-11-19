@@ -7705,7 +7705,13 @@
         "cc": "Claude",
         "codex": "Codex"
       },
+      "pinnedOrder": {
+        "heading": "固定項目の並び順",
+        "manual": "手動",
+        "recency": "最近のアクティビティ"
+      },
       "filterGroupBy": {
+        "automation": "自動化をグループ化",
         "project": "プロジェクト",
         "flat": "フラット表示",
         "device": "デバイス",
@@ -8055,6 +8061,7 @@
       },
       "railNavCount": "{{count}} 件のセッション",
       "groupSummary": {
+        "automation": "自動化",
         "project": "プロジェクト",
         "dialogue": "チャット"
       },
