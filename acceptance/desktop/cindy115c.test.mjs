@@ -174,12 +174,14 @@ test(acc.case('D-118', '本机 MCP 表单显示工具参数，进出全屏保留
     await mcpRow().waitFor();
 
     const id = await startSession('Claude', fake(
-      { tool: `custom_${mcpName}__draft_form`, input: { title: 'acc-标题', body: 'acc-内容' } },
+      { tool: `mcp__custom_${mcpName}__draft_form`, input: { title: 'acc-标题', body: 'acc-内容' } },
       { text: 'DONE' },
     ));
     const card = page.locator(`dialog[aria-label="${mcpName}"]`);
+    await card.waitFor({ timeout: 50_000 });
+    await card.scrollIntoViewIfNeeded();
     const fullscreen = card.getByRole('button', { name: '全屏', exact: true });
-    await fullscreen.waitFor({ timeout: 65_000 });
+    await fullscreen.waitFor({ timeout: 15_000 });
     assert.equal(await card.getByText('自定义 MCP', { exact: true }).count(), 1);
     const sandbox = card.locator('iframe');
     assert.equal(await sandbox.evaluate((frame) => getComputedStyle(frame).opacity), '1');
@@ -195,7 +197,7 @@ test(acc.case('D-118', '本机 MCP 表单显示工具参数，进出全屏保留
     await fullscreen.click();
     await card.getByRole('button', { name: '退出全屏', exact: true }).waitFor();
     assert.equal(await body.inputValue(), 'acc-草稿');
-    await body.press('Escape');
+    await page.keyboard.press('Escape');
     await fullscreen.waitFor();
     assert.equal(await body.inputValue(), 'acc-草稿');
     await waitSessionIdle(page, id, 20_000);
