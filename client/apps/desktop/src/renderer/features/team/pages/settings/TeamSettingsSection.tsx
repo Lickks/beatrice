@@ -16,7 +16,6 @@ import {
   FolderGit2,
   ListPlus,
   Lock,
-  MessageSquare,
   MessagesSquare,
   MousePointerClick,
   Server,
@@ -47,7 +46,6 @@ import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
 import { canManageSpace } from '../../templates/model';
 import { ChannelsSettings } from './ChannelsSettings';
 import { CodeSettings } from './CodeSettings';
-import { CommentsSettings } from './CommentsSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { LabelsSettings } from './LabelsSettings';
 import { McpSettings } from './McpSettings';
@@ -94,7 +92,6 @@ export const TEAM_SETTINGS_GROUPS: { id: string; tabs: TeamSettingsTab[] }[] = [
     tabs: [
       { id: 'preferences', icon: MousePointerClick, Component: PreferencesSettings },
       { id: 'notifications', icon: Bell, Component: NotificationsSettings },
-      { id: 'comments', icon: MessageSquare, Component: CommentsSettings },
     ],
   },
   {
@@ -126,7 +123,7 @@ function useVisibleTab() {
 }
 
 /** 每个分区的设置存在哪：这台电脑 / 当前团队空间（页头徽标） */
-const TAB_SCOPE: Record<string, SettingsScope> = { preferences: 'device', comments: 'device' };
+const TAB_SCOPE: Record<string, SettingsScope> = { preferences: 'device' };
 const scopeOf = (id: string): SettingsScope => TAB_SCOPE[id] ?? 'space';
 
 function missingTeamSpace(error: unknown): boolean {
@@ -156,7 +153,7 @@ export function TeamSettingsScope({ spaceId, children }: { spaceId: string; chil
 
 /** 团队空间各分区和设置行的搜索条目（应用设置的搜索框一起搜） */
 export function useTeamSettingsSearchDocs(): SettingsSearchDoc[] {
-  const { t } = useTranslation(['team', 'teamSpaces']);
+  const { t } = useTranslation(['team', 'teamSpaces', 'teamIssues', 'teamChat']);
   const visible = useVisibleTab();
   const ids = TEAM_SETTINGS_TAB_IDS.filter(visible);
   const key = ids.join(',');

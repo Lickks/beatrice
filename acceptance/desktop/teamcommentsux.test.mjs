@@ -1,4 +1,4 @@
-// D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」。
+// D-782 设置·偏好设置 → 评论与对话「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」。
 // D-785 任务编号边打边变 chip。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉；改过的本机评论偏好在 finally 里清掉。
 import assert from 'node:assert/strict';
@@ -103,7 +103,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-782', '设置·评论关掉「评论栏固定在底部」→ 长任务回到页首看不到评论框；打开 → 又吸在底部'), async () => {
+test(acc.case('D-782', '设置·偏好设置 → 评论与对话关掉「评论栏固定在底部」→ 长任务回到页首看不到评论框；打开 → 又吸在底部'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await postComment(issue, `/note ${Array.from({ length: 60 }, (_, i) => `acc 第 ${i + 1} 行`).join('\n')}`);
@@ -115,7 +115,7 @@ test(acc.case('D-782', '设置·评论关掉「评论栏固定在底部」→ �
       return r.top >= 0 && r.bottom <= window.innerHeight + 1;
     });
   const toggle = async (on) => {
-    await go(page, `#/settings?space=${space.id}&team=comments`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     const sw = page.getByRole('switch', { name: '评论栏固定在底部', exact: true });
     await sw.waitFor();
     if ((await sw.getAttribute('aria-checked')) !== String(on)) await press(sw);
@@ -139,7 +139,7 @@ test(acc.case('D-782', '设置·评论关掉「评论栏固定在底部」→ �
   }
 });
 
-test(acc.case('D-783', '设置·评论把「回复正在运行的数字员工时」改成「这一轮结束后开始」→ @运行中的员工时「织进」默认不勾，发出去不插话'), weekly, async () => {
+test(acc.case('D-783', '设置·偏好设置 → 评论与对话把「回复正在运行的数字员工时」改成「这一轮结束后开始」→ @运行中的员工时「织进」默认不勾，发出去不插话'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space, '按任务描述做。');
   const issue = await createIssue(space, {
@@ -149,7 +149,7 @@ test(acc.case('D-783', '设置·评论把「回复正在运行的数字员工时
     description: '先运行 `sleep 60`，再运行 `sleep 60`，结束后回复 OK。',
   });
   try {
-    await go(page, `#/settings?space=${space.id}&team=comments`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     await press(page.getByRole('combobox', { name: '回复正在运行的数字员工时', exact: true }));
     await press(page.getByRole('option', { name: '这一轮结束后开始', exact: true }));
     await page.getByRole('combobox', { name: '回复正在运行的数字员工时', exact: true }).getByText('这一轮结束后开始').waitFor();

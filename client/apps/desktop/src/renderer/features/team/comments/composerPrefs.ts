@@ -4,7 +4,7 @@
  * - `runningReply`：评论发给正在运行的数字员工时默认怎么处理——织进当前这一轮（steer，默认）或本轮结束后开始（after_run）；
  *   每条消息发送前仍可单独改
  *
- * 入口在团队空间设置「个人 · 评论」（pages/settings/CommentsSettings）。
+ * 入口在团队空间设置「偏好设置 → 评论与对话」。
  */
 import { useSyncExternalStore } from 'react';
 

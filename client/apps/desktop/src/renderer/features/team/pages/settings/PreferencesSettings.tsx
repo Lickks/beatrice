@@ -2,16 +2,19 @@
  * 设置·偏好设置（照 Multica preferences-tab）：
  * - 「打开任务」：点任务卡片 / 行时打开详情页还是悬浮预览，Shift+点击打开另一种。存在这台电脑上，所有团队空间共用（issues/peek）。
  * - 「创建任务时显示的字段」：新建任务对话框工具栏上常驻哪些字段，手动创建和数字员工创建各一列；存在这台电脑上、每个团队空间各一份（issues/createFields）。
- * - 「对话」：是否显示右下角的浮动对话按钮（chat/floatingChatStore，存本机、所有团队空间共用，默认显示）。
+ * - 「评论与对话」：评论栏吸底、回复正在运行的员工时的默认方式，以及浮动对话开关。
  * Multica 这页的主题、语言等在 Beatrice 的「应用设置」里，这里只放 Team 自己的。
  */
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_CLASS } from '@/components/settings/settingsRowClasses';
+import { SelectField } from '@/components/ui/select';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 
 import { setFloatingChatEnabled, useFloatingChatState } from '../../chat/floatingChatStore';
+import { setComposerPrefs, useComposerPrefs, type RunningReply } from '../../comments/composerPrefs';
 
 import {
   MANUAL_CREATE_FIELDS,
@@ -83,14 +86,34 @@ function CreateFieldsMatrix() {
   );
 }
 
-/** 右下角浮动对话按钮的开关（照 Multica Settings → Chat 的 floatingChatEnabled） */
-function FloatingChatSection() {
+function CommentsAndChatSection() {
   const { t } = useTranslation('teamChat');
+  const commentT = useTranslation('teamIssues').t;
+  const prefs = useComposerPrefs();
   const { enabled } = useFloatingChatState();
+  const runningReplyOptions: { value: RunningReply; label: string }[] = [
+    { value: 'steer', label: commentT('prefs.runningReply.steer') },
+    { value: 'after_run', label: commentT('prefs.runningReply.after_run') },
+  ];
   return (
-    <SettingsSection title={t('floating.settingTitle')}>
-      <div className={SETTINGS_CARD_CLASS}>
-        <div className={SETTINGS_ROW_CLASS}>
+    <SettingsSection title={commentT('prefs.title')}>
+      <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+        <div className={SETTINGS_ROW_CLASS} data-settings-anchor="sticky-comment-bar">
+          <div className="min-w-0 flex-1 text-13 font-medium">{commentT('prefs.sticky')}</div>
+          <Switch checked={prefs.sticky} aria-label={commentT('prefs.sticky')}
+            onCheckedChange={(sticky) => setComposerPrefs({ sticky })} />
+        </div>
+        <div className={SETTINGS_ROW_CLASS} data-settings-anchor="running-employee-reply">
+          <div className="min-w-0 flex-1 text-13 font-medium">{commentT('prefs.runningReply.title')}</div>
+          <SelectField
+            value={prefs.runningReply}
+            options={runningReplyOptions}
+            ariaLabel={commentT('prefs.runningReply.title')}
+            onValueChange={(runningReply) => setComposerPrefs({ runningReply })}
+            className="w-44 max-w-full"
+          />
+        </div>
+        <div className={SETTINGS_ROW_CLASS} data-settings-anchor="floating-chat">
           <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.setting')}</div>
           <Switch checked={enabled} aria-label={t('floating.setting')} onCheckedChange={setFloatingChatEnabled} />
         </div>
@@ -104,6 +127,7 @@ export function PreferencesSettings() {
   const mode = useIssueOpenMode();
   return (
     <SettingsTab>
+      <CommentsAndChatSection />
       <SettingsSection title={t('peek.openMode')}>
         <div className={SETTINGS_CARD_CLASS}>
           <div className={SETTINGS_ROW_CLASS}>
@@ -120,7 +144,6 @@ export function PreferencesSettings() {
         </div>
       </SettingsSection>
       <CreateFieldsMatrix />
-      <FloatingChatSection />
       <SettingsSection title={t('settings.run.title', { ns: 'team' })}>
         <QuotaRetrySection mode="team" />
       </SettingsSection>
