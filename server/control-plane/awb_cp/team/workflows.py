@@ -4,7 +4,7 @@
 
 - ``POST   /team/v1/spaces/{id}/statuses``          新建（owner/admin）``{name, category, color, description?, icon?, key?}``；
   不给 key 时按名称派生（:func:`derive_key`），分类建后不可改；新状态同时加进已存的 Default（工作流编辑器里建的不加）
-- ``PATCH  /team/v1/statuses/{id}``                  改名称 / 颜色 / 描述 / 图标（owner/admin；内置不可改）
+- ``PATCH  /team/v1/statuses/{id}``                  改名称 / 颜色 / 描述 / 图标 / 分类内位置（owner/admin；内置不可改）
 - ``PATCH  /team/v1/spaces/{id}/statuses/reorder``  ``{category, ids, include_system?}`` 分类内重排，必须给全
 - ``DELETE /team/v1/statuses/{id}``                  归档；有任务在用（含已完成）或有命名工作流列着时拒绝
 
@@ -59,6 +59,7 @@ from awb_cp.team.core import (
     member_role,
     new_id,
     ok,
+    parse_position,
     publish,
     record_activity,
     require_admin,
@@ -159,18 +160,18 @@ def _description(value: Any) -> str:
 def ordered_statuses(session: Session, space_id: str, *, include_archived: bool = False) -> list[tm.TeamStatus]:
     """看板顺序：分类、分类内位置。"""
     rows = [s for s in status_map(session, space_id).values() if include_archived or not s.archived_at]
-    return sorted(rows, key=lambda s: (CATEGORY_RANK.get(s.category, 9), s.position, s.created_at))
+    return sorted(rows, key=lambda s: (CATEGORY_RANK.get(s.category, 9), s.position, s.created_at, s.key))
 
 
 def _new_position(session: Session, space_id: str, category: str) -> float:
-    """排在本分类最后、下一分类之前（全局按 position 排也保持分类分组）。"""
+    """排在本分类最后。位置先按分类解释，再按数值排序。"""
     rows = list(status_map(session, space_id).values())
     rank = CATEGORY_RANK[category]
     mine = [s.position for s in rows if s.category == category]
     later = [s.position for s in rows if CATEGORY_RANK.get(s.category, 9) > rank]
     low = max(mine) if mine else max([s.position for s in rows if CATEGORY_RANK.get(s.category, 9) < rank] or [-1.0])
     high = min(later) if later else low + 2
-    return (low + high) / 2 if high > low else low + 1
+    return low / 2 + high / 2 if high > low else low + 1
 
 
 def create_status(
@@ -1085,7 +1086,10 @@ def _load_status(session: Session, status_id: str, user_id: str) -> tm.TeamStatu
     if row is None:
         raise TeamNotFound("issue status not found", "team_status_not_found")
     require_admin(session, row.space_id, user_id)
-    return row
+    locked = session.get(tm.TeamStatus, status_id, with_for_update=True, populate_existing=True)
+    if locked is None:
+        raise TeamNotFound("issue status not found", "team_status_not_found")
+    return locked
 
 
 def _check_status_editable(row: tm.TeamStatus) -> None:
@@ -1095,10 +1099,101 @@ def _check_status_editable(row: tm.TeamStatus) -> None:
         raise TeamConflict("archived statuses cannot be modified", "team_status_archived")
 
 
-def _set_status_icon(row: tm.TeamStatus, icon: Any) -> None:
-    if icon not in ICONS:
-        raise _bad("invalid status icon")
-    row.icon = icon
+def resolve_status(session: Session, space_id: str, ref: str) -> tm.TeamStatus:
+    """Multica 的解析顺序是 ID、key、名称；重用的名称优先指向活跃状态。"""
+    ref = ref.strip()
+    folded = ref.casefold()
+    catalog = status_map(session, space_id)
+    by_id = next((s for s in catalog.values() if s.id == ref), None)
+    if by_id is not None:
+        return by_id
+    by_key = catalog.get(folded)
+    if by_key is not None:
+        return by_key
+    matches = [s for s in catalog.values() if s.name.casefold() == folded]
+    matches = [s for s in matches if not s.archived_at] or matches
+    if len(matches) > 1:
+        raise _bad(f"status name {ref!r} is ambiguous; use a key or ID: "
+                   + ", ".join(sorted(s.key for s in matches)), "team_status_ambiguous")
+    if matches:
+        return matches[0]
+    raise TeamNotFound("issue status not found", "team_status_not_found")
+
+
+def list_statuses_for(session: Session, space_id: str, user_id: str, *,
+                      include_archived: bool = False) -> list[dict[str, Any]]:
+    require_member(session, space_id, user_id)
+    return [status_view(s) for s in ordered_statuses(session, space_id, include_archived=include_archived)]
+
+
+def get_status_for(session: Session, space_id: str, user_id: str, ref: str) -> dict[str, Any]:
+    require_member(session, space_id, user_id)
+    return status_view(resolve_status(session, space_id, ref))
+
+
+def create_status_for(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    require_admin(session, space_id, user_id)
+    row = create_status(session, space_id, name=body.get("name"), category=body.get("category"),
+                        color=body.get("color"), description=body.get("description") or "",
+                        icon=body.get("icon") or "", key=body.get("key") or None)
+    if add_to_default(session, space_id, row.key):
+        _workflow_changed(session, space_id, user_id, "updated")
+    _status_changed(session, space_id, user_id, "created")
+    return status_view(row)
+
+
+def update_status_for(session: Session, status_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    row = _load_status(session, status_id, user_id)
+    _check_status_editable(row)
+    if "name" in body:
+        name = _name(body["name"])
+        if any(s.id != row.id and not s.archived_at and s.name.lower() == name.lower()
+               for s in status_map(session, row.space_id).values()):
+            raise TeamConflict("a status with this name already exists", "team_status_exists")
+        row.name = name
+    if "description" in body:
+        row.description = _description(body["description"])
+    if "color" in body:
+        row.color = _color(body["color"])
+    if "icon" in body:
+        if body["icon"] not in ICONS:
+            raise _bad("invalid status icon")
+        row.icon = body["icon"]
+    if "position" in body:
+        row.position = parse_position(body["position"], code="team_status_invalid")
+    row.updated_at = iso()
+    _status_changed(session, row.space_id, user_id, "updated")
+    return status_view(row)
+
+
+def archive_status_for(session: Session, status_id: str, user_id: str) -> dict[str, Any]:
+    row = _load_status(session, status_id, user_id)
+    if row.is_system:
+        raise TeamForbidden("built-in statuses cannot be archived", "team_status_builtin")
+    if row.archived_at:
+        return status_view(row)
+    count = session.scalar(select(func.count()).select_from(tm.TeamIssue).where(
+        tm.TeamIssue.space_id == row.space_id, tm.TeamIssue.status == row.key)) or 0
+    if count:
+        raise TeamConflict(f"cannot archive status: {count} issues still use it; move them to another status "
+                           "first", "issue_status_in_use", data={"issue_count": int(count)})
+    named = [w.name for w in session.scalars(select(tm.TeamWorkflow).where(
+        tm.TeamWorkflow.space_id == row.space_id, tm.TeamWorkflow.is_default.is_(False))
+        .order_by(tm.TeamWorkflow.name)) if flow_of(w).has(row.key)]
+    if named:
+        raise TeamConflict(f"cannot archive status: workflow {named[0]!r} still uses it; remove it from the "
+                           "workflow first", "issue_status_in_workflow", data={"workflows": named})
+    row.archived_at = row.updated_at = iso()
+    default = _default_row(session, row.space_id)
+    if default is not None and flow_of(default).has(row.key):
+        # 其他步骤的「完成后去 / 退回到」不能再指向已归档的状态
+        default.steps_json = [
+            {k: v for k, v in s.items() if not (k in ("next_status_key", "back_status_key") and v == row.key)}
+            for s in (default.steps_json or []) if s.get("status_key") != row.key]
+        default.updated_at = iso()
+    _status_changed(session, row.space_id, user_id, "archived")
+    _workflow_changed(session, row.space_id, user_id, "updated")
+    return status_view(row)
 
 
 def set_status_icon_for(session: Session, space_id: str, status_key: str, user_id: str, icon: str) -> dict[str, Any]:
@@ -1106,11 +1201,7 @@ def set_status_icon_for(session: Session, space_id: str, status_key: str, user_i
     row = status_map(session, space_id).get(status_key)
     if row is None:
         raise TeamNotFound("issue status not found", "team_status_not_found")
-    _check_status_editable(row)
-    _set_status_icon(row, icon)
-    row.updated_at = iso()
-    _status_changed(session, space_id, user_id, "updated")
-    return status_view(row)
+    return update_status_for(session, row.id, user_id, {"icon": icon})
 
 
 # ---------------------------------------------------------------------------
@@ -1299,14 +1390,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_status_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                             user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
-            row = create_status(session, space_id, name=body.get("name"), category=body.get("category"),
-                                color=body.get("color"), description=body.get("description") or "",
-                                icon=body.get("icon") or "", key=body.get("key") or None)
-            if add_to_default(session, space_id, row.key):
-                _workflow_changed(session, space_id, user["id"], "updated")
-            _status_changed(session, space_id, user["id"], "created")
-            return ok(status_view(row))
+            return ok(create_status_for(session, space_id, user["id"], body))
 
     @router.patch("/v1/spaces/{space_id}/statuses/reorder")
     def reorder_statuses(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1335,54 +1419,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def update_status(status_id: str, body: dict[str, Any] = Body(default_factory=dict),
                       user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = _load_status(session, status_id, user["id"])
-            _check_status_editable(row)
-            if "name" in body:
-                name = _name(body["name"])
-                if any(s.id != row.id and not s.archived_at and s.name.lower() == name.lower()
-                       for s in status_map(session, row.space_id).values()):
-                    raise TeamConflict("a status with this name already exists", "team_status_exists")
-                row.name = name
-            if "description" in body:
-                row.description = _description(body["description"])
-            if "color" in body:
-                row.color = _color(body["color"])
-            if "icon" in body:
-                _set_status_icon(row, body["icon"])
-            row.updated_at = iso()
-            _status_changed(session, row.space_id, user["id"], "updated")
-            return ok(status_view(row))
+            return ok(update_status_for(session, status_id, user["id"], body))
 
     @router.delete("/v1/statuses/{status_id}")
     def archive_status(status_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = _load_status(session, status_id, user["id"])
-            if row.is_system:
-                raise TeamForbidden("built-in statuses cannot be archived", "team_status_builtin")
-            if row.archived_at:
-                return ok(status_view(row))
-            count = session.scalar(select(func.count()).select_from(tm.TeamIssue).where(
-                tm.TeamIssue.space_id == row.space_id, tm.TeamIssue.status == row.key)) or 0
-            if count:
-                raise TeamConflict(f"cannot archive status: {count} issues still use it; move them to another status "
-                                   "first", "issue_status_in_use", data={"issue_count": int(count)})
-            named = [w.name for w in session.scalars(select(tm.TeamWorkflow).where(
-                tm.TeamWorkflow.space_id == row.space_id, tm.TeamWorkflow.is_default.is_(False))
-                .order_by(tm.TeamWorkflow.name)) if flow_of(w).has(row.key)]
-            if named:
-                raise TeamConflict(f"cannot archive status: workflow {named[0]!r} still uses it; remove it from the "
-                                   "workflow first", "issue_status_in_workflow", data={"workflows": named})
-            row.archived_at = row.updated_at = iso()
-            default = _default_row(session, row.space_id)
-            if default is not None and flow_of(default).has(row.key):
-                # 其他步骤的「完成后去 / 退回到」不能再指向已归档的状态
-                default.steps_json = [
-                    {k: v for k, v in s.items() if not (k in ("next_status_key", "back_status_key") and v == row.key)}
-                    for s in (default.steps_json or []) if s.get("status_key") != row.key]
-                default.updated_at = iso()
-            _status_changed(session, row.space_id, user["id"], "archived")
-            _workflow_changed(session, row.space_id, user["id"], "updated")
-            return ok(status_view(row))
+            return ok(archive_status_for(session, status_id, user["id"]))
 
     # ---- 工作流 ----
 

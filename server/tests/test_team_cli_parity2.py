@@ -77,6 +77,85 @@ def test_workflow_tools_pick_squads_and_set_custom_status_icons() -> None:
     assert e.ok(alice, "workflow_status_set_icon", {**args, "icon": ""})["icon"] == ""
 
 
+def test_issue_status_tools_share_the_desktop_catalog_and_archive_guards() -> None:
+    e = Env()
+    token = e.solo_token()
+    assert {"issue_status_list", "issue_status_get", "issue_status_create", "issue_status_update",
+            "issue_status_archive"} <= {tool["name"] for tool in e.list_tools(token, "workflow")["tools"]}
+    e.ok(token, "workflow_get", {"workflow": "default"})
+    attributes = {"name": "QA Review", "category": "started", "color": "#ABCDEF", "icon": "three_quarters"}
+    made = e.ok(token, "issue_status_create", {**attributes, "key": "qa_review_gate"})
+    assert (made["key"], made["color"], made["icon"], made["space_id"]) == (
+        "qa_review_gate", "#abcdef", "three_quarters", e.space,
+    )
+    assert made["created_at"] and made["updated_at"]
+    for ref in (made["id"], " QA_REVIEW_GATE ", "qa REVIEW"):
+        assert e.ok(token, "issue_status_get", {"status": ref}) == made
+    assert made["key"] in {step["status_key"] for step in
+                          e.ok(token, "workflow_get", {"workflow": "default"})["steps"]}
+
+    update = {"status": made["key"], "name": "QA Check", "description": "Review the output",
+              "icon": "", "position": -6}
+    saved = e.ok(token, "issue_status_update", update)
+    assert (saved["name"], saved["description"], saved["icon"], saved["position"], saved["color"]) == (
+        "QA Check", "Review the output", "", -6.0, "#abcdef",
+    )
+    path = f"/spaces/{e.space}/statuses"
+    listed = e.ok(token, "issue_status_list")["statuses"]
+    assert listed == http(e, "GET", path)
+    assert [s["key"] for s in listed] == [s["key"] for s in e.ok(token, "space_get")["statuses"]]
+    order = {status["key"]: index for index, status in enumerate(listed)}
+    assert order["todo"] < order[made["key"]] < order["in_progress"]
+    e.fail(token, "issue_status_update", {"status": made["id"], "position": 10 ** 400},
+           400, "team_status_invalid")
+    e.fail(token, "issue_status_update", {"status": made["id"]}, 400, "INVALID_ARGS")
+    e.fail(token, "issue_status_update", {"status": made["id"], "category": "done"}, 400, "INVALID_ARGS")
+    e.fail(token, "issue_status_archive", {"status": "todo"}, 403, "team_status_builtin")
+    e.fail(token, "issue_status_create", {**attributes, "color": "   "}, 400, "INVALID_ARGS")
+
+    issue = e.issue(status=made["key"])
+    e.fail(token, "issue_status_archive", {"status": "QA Check"}, 409, "issue_status_in_use")
+    http(e, "PATCH", f"/issues/{issue['id']}", body={"status": "todo"})
+    flow = e.ok(token, "workflow_create", {"name": "Review flow", "steps": [{"status_key": made["key"]}]})
+    e.fail(token, "issue_status_archive", {"status": made["id"]}, 409, "issue_status_in_workflow")
+    e.ok(token, "workflow_delete", {"workflow": flow["id"]})
+    archived = e.ok(token, "issue_status_archive", {"status": made["id"]})
+    assert archived["archived_at"]
+    assert e.ok(token, "issue_status_archive", {"status": made["id"]}) == archived
+    e.fail(token, "issue_status_update", {"status": made["id"], "icon": "check"}, 409, "team_status_archived")
+
+    again = e.ok(token, "issue_status_create", {**attributes, "name": "QA Check"})
+    assert e.ok(token, "issue_status_get", {"status": "qa check"})["id"] == again["id"]
+    e.ok(token, "issue_status_archive", {"status": "QA Check"})
+    e.fail(token, "issue_status_get", {"status": "QA Check"}, 400, "team_status_ambiguous")
+    assert not {made["id"], again["id"]} & {status["id"] for status in e.ok(token, "issue_status_list")["statuses"]}
+    assert {made["id"], again["id"]} <= {status["id"] for status in
+           e.ok(token, "issue_status_list", {"include_archived": True})["statuses"]}
+    assert e.ok(token, "issue_status_get", {"status": made["key"]}) == archived
+
+
+def test_issue_status_tools_follow_member_permissions_and_space_scope() -> None:
+    e = Env()
+    write = {"name": "Ready for review", "category": "started", "color": "#123456"}
+    token = e.solo_token()
+    made = e.ok(token, "issue_status_create", write)
+    bob = e.solo_token(e.bob)
+    bob_employee, _ = e.token(employee=e.bob_emp)
+    for reader in (bob, bob_employee):
+        assert e.ok(reader, "issue_status_get", {"status": made["id"]})["name"] == write["name"]
+        e.fail(reader, "issue_status_create", {**write, "name": "Other"}, 403, "team_admin_required")
+        e.fail(reader, "issue_status_update", {"status": made["key"], "icon": "check"}, 403, "team_admin_required")
+        e.fail(reader, "issue_status_archive", {"status": made["key"]}, 403, "team_admin_required")
+
+    owner_employee, _ = e.token()
+    assert e.ok(owner_employee, "issue_status_update", {"status": made["key"], "icon": "check"})["icon"] == "check"
+    other = e.new_space("Other", "other", "OTH")
+    foreign = e.ok(token, "issue_status_create", {**write, "name": "Other status", "space": other})
+    for name, args in (("issue_status_get", {}), ("issue_status_update", {"icon": "check"}),
+                       ("issue_status_archive", {})):
+        e.fail(owner_employee, name, {"status": foreign["id"], **args}, 404, "team_status_not_found")
+
+
 def test_workflow_tools_follow_the_persons_role() -> None:
     e = Env()
     alice = e.solo_token()

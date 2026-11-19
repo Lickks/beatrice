@@ -275,8 +275,17 @@ def list_tools(arguments: dict) -> dict:
     category = arguments.get("category")
     result = post("tools/list", {"category": category} if category else {})
     if category:
-        if any(tool.get("name") == "node_usage_get" for tool in result.get("tools", [])):
+        names = {tool.get("name") for tool in result.get("tools", [])}
+        if "node_usage_get" in names:
             result["rules"] = {"node-usage": "Human node leaders only, checked on every call. Read-only current budget windows or this node's historical usage. Windows follow the administrator schedule (normally 5h, final daily window 4h); the history date filter does not change current budgets. History includes daily token totals by engine and model. Token totals include cache read/write and are not a bill. Never expose conversations, reset budgets, or assume employee ownership grants leader access."}
+        if "issue_status_list" in names:
+            result.setdefault("rules", {})["issue-status-catalog"] = (
+                "Use issue_status_list and issue_status_get to read the team space's catalog. "
+                "Creation, updates, and archiving require the same owner or admin role as Team settings. "
+                "Use a status key or ID when names are ambiguous, and pass an empty icon to restore its category default. "
+                "Before archiving a custom status, move any issues off it and remove it from named workflows. "
+                "Use issue_status to move an issue to a different status."
+            )
         return {"ok": True, **result, "hint": "Run one with call_tool({name, args})"}
     return {"ok": True, **result, "hint": "Use list_tools({category}) to see a category's tools"}
 

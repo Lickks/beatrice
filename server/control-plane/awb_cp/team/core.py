@@ -150,6 +150,8 @@ def parse_position(value: Any, field: str = "position", code: str = "team_invali
         raise TeamError(f"{field} must be a number", code)
     try:
         number = float(value)
+    except OverflowError:
+        raise TeamError(f"{field} must be a finite number", code) from None
     except ValueError:
         raise TeamError(f"{field} must be a number", code) from None
     if not math.isfinite(number):
@@ -432,6 +434,7 @@ USER_TOOLS = frozenset({
     "project_set_archived", "autopilot_run_stop",
     "node_usage_get",
     "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
+    "issue_status_list", "issue_status_get", "issue_status_create", "issue_status_update", "issue_status_archive",
     "workflow_status_set_icon", "project_workflow_get", "project_workflow_set",
     "project_file_list", "project_file_download", "project_file_upload", "project_file_delete",
     "view_list", "view_get", "view_issues",
