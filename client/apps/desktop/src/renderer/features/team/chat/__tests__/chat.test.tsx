@@ -785,9 +785,11 @@ describe('ChatPage', () => {
     const rects = vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([selectionRect] as unknown as DOMRectList);
     try {
       renderAt('/team/s1/chat?session=c1');
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
+      const input = await screen.findByRole('textbox', { name: 'input.label' });
+      await waitFor(() => expect(document.activeElement).toBe(input));
       const text = await screen.findByText('Original line');
       expect(text.closest('[data-comment-content]')?.getAttribute('data-comment-content')).toBe('reply-1');
+      input.blur();
       const node = text.firstChild as Text;
       const range = document.createRange();
       range.setStart(node, 0);
