@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
+from itertools import islice
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -160,6 +161,34 @@ def update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
             "created_at": row.created_at}
 
 
+_MERGE_UPDATE_EVENTS = frozenset({"merge_requested", "merged", "merge_review_failed", "merge_failed"})
+
+
+def _goal_updates(session: Session, goal: tm.TeamGoal, principals: access.Principals) -> list[dict[str, Any]]:
+    U = tm.TeamGoalUpdate
+    rows = list(session.scalars(select(U).where(U.goal_id == goal.id).order_by(U.created_at)))
+    if principals is None:
+        return [update_view(session, row) for row in rows]
+    hidden = access.hidden_projects(session, goal.space_id, principals)
+    if not hidden:
+        return [update_view(session, row) for row in rows]
+    # 旧系统动态只有展示文本。用目标里的合并请求范围过滤，不把分支名或 URL 当权限凭据。
+    MR = tm.TeamMergeRequest
+    legacy_projects = set(session.scalars(select(MR.project_id).where(MR.goal_id == goal.id,
+                                                                     MR.space_id == goal.space_id).distinct()))
+    visible = []
+    for row in rows:
+        details = row.details_json or {}
+        projects = set(details.get("scope_project_ids") or ())
+        if row.run_id and (run := session.get(tm.TeamRun, row.run_id)):
+            projects.update(access.run_projects(session, run))
+        if row.kind == "system" and row.event in _MERGE_UPDATE_EVENTS and "scope_project_ids" not in details:
+            projects.update(legacy_projects)
+        if hidden.isdisjoint(projects):
+            visible.append(update_view(session, row))
+    return visible
+
+
 def ledger_view(session: Session, row: tm.TeamGoalLedgerEntry) -> dict[str, Any]:
     return {"id": row.id, "goal_id": row.goal_id, "kind": row.kind, "title": row.title, "detail": row.detail,
             "status": row.status, "parent_id": row.parent_id, "position": row.position,
@@ -177,12 +206,37 @@ def ledger_rows(session: Session, goal_id: str, kind: str, *, limit: int | None 
     return list(session.scalars(q.limit(limit) if limit else q))
 
 
-def ledger_groups(session: Session, goal_id: str) -> dict[str, list[dict[str, Any]]]:
+def iteration_projects(session: Session, row: tm.TeamGoalIteration) -> set[str]:
     return {
-        "milestones": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "milestone")],
-        "attempts": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "attempt", limit=30,
-                                                                 newest_first=True)],
-        "facts": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "fact")],
+        project_id
+        for run_id in (row.run_id, row.evaluation_run_id)
+        if run_id and (run := session.get(tm.TeamRun, run_id))
+        for project_id in access.run_projects(session, run)
+    }
+
+
+def _iteration_visible(session: Session, row: tm.TeamGoalIteration | None, principals: access.Principals) -> bool:
+    return row is None or principals is None or all(
+        access.allows(session, row.space_id, project_id, principals)
+        for project_id in iteration_projects(session, row)
+    )
+
+
+def ledger_groups(session: Session, goal_id: str, principals: access.Principals) -> dict[str, list[dict[str, Any]]]:
+    def visible(kind: str, limit: int | None = None) -> list[dict[str, Any]]:
+        rows = ledger_rows(session, goal_id, kind, newest_first=kind == "attempt",
+                           limit=limit if principals is None else None)
+        views = (
+            ledger_view(session, row) for row in rows
+            if not row.iteration_id or principals is None or _iteration_visible(
+                session, session.get(tm.TeamGoalIteration, row.iteration_id), principals)
+        )
+        return list(islice(views, limit)) if limit is not None else list(views)
+
+    return {
+        "milestones": visible("milestone"),
+        "attempts": visible("attempt", 30),
+        "facts": visible("fact"),
     }
 
 
@@ -195,12 +249,12 @@ def iteration_view(row: tm.TeamGoalIteration) -> dict[str, Any]:
             "tokens": int(row.tokens or 0), "started_at": row.started_at, "finished_at": row.finished_at}
 
 
-def last_evaluation(session: Session, goal_id: str) -> dict[str, Any] | None:
+def last_evaluation(session: Session, goal_id: str, principals: access.Principals = None) -> dict[str, Any] | None:
     """最近一次评估：``{iteration, verdict..., at}``；没评估过 None。"""
     I = tm.TeamGoalIteration
     row = session.scalar(select(I).where(I.goal_id == goal_id, I.verdict_json.is_not(None))
                          .order_by(I.seq.desc()).limit(1))
-    if row is None:
+    if row is None or not _iteration_visible(session, row, principals):
         return None
     return {**dict(row.verdict_json), "iteration": int(row.seq), "run_id": row.evaluation_run_id,
             "at": row.finished_at or row.started_at}
@@ -334,17 +388,18 @@ def goal_detail(session: Session, goal: tm.TeamGoal, principals: access.Principa
     from awb_cp.team.merge_requests import goal_merge_requests
 
     view = goal_view(session, goal, principals)
-    view["evaluation"] = last_evaluation(session, goal.id)
-    view["iterations"] = [iteration_view(r) for r in session.scalars(
+    view["evaluation"] = last_evaluation(session, goal.id, principals)
+    iterations = session.scalars(
         select(tm.TeamGoalIteration).where(tm.TeamGoalIteration.goal_id == goal.id)
-        .order_by(tm.TeamGoalIteration.seq.desc()).limit(20))]
-    view["ledger"] = ledger_groups(session, goal.id)
+        .order_by(tm.TeamGoalIteration.seq.desc()))
+    view["iterations"] = list(islice((iteration_view(row) for row in iterations
+                                      if _iteration_visible(session, row, principals)), 20))
+    view["ledger"] = ledger_groups(session, goal.id, principals)
     view["wait"] = wait_state(session, goal, principals)
     view["usage"] = goal_usage(session, goal)
     view["issues"] = issue_tree(session, goal, principals)
     view["blockers"] = goal_blockers(session, goal, principals) if goal.status in OPEN else []
-    view["updates"] = [update_view(session, u) for u in session.scalars(
-        select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id).order_by(tm.TeamGoalUpdate.created_at))]
+    view["updates"] = _goal_updates(session, goal, principals)
     view["merge_requests"] = goal_merge_requests(session, goal.id, principals)
     return view
 
@@ -671,6 +726,11 @@ def add_timeline(session: Session, goal: tm.TeamGoal, *, kind: str, author_type:
                  event: str = "", content: str = "", run_id: str | None = None,
                  details: dict[str, Any] | None = None) -> tm.TeamGoalUpdate:
     """``content`` 是英文原文（员工读它）；``details`` 是给界面渲染的文案 key + 参数，平台句子才有。"""
+    projects = set((details or {}).get("scope_project_ids") or ())
+    if run_id and (run := session.get(tm.TeamRun, run_id)):
+        projects.update(access.run_projects(session, run))
+    if projects:
+        details = {**(details or {}), "scope_project_ids": sorted(projects)}
     row = tm.TeamGoalUpdate(
         id=new_id("tgup"), goal_id=goal.id, space_id=goal.space_id, kind=kind, author_type=author_type,
         author_id=author_id or "", run_id=run_id, content=content, event=event, created_at=iso(),
@@ -678,7 +738,7 @@ def add_timeline(session: Session, goal: tm.TeamGoal, *, kind: str, author_type:
     session.add(row)
     session.flush()
     publish(session, "goal_update:created", {"goal_id": goal.id, "update": update_view(session, row)},
-            space_id=goal.space_id, actor_type=author_type, actor_id=author_id)
+            space_id=goal.space_id, actor_type=author_type, actor_id=author_id, project_ids=projects)
     return row
 
 
@@ -699,8 +759,12 @@ def add_ledger(session: Session, goal: tm.TeamGoal, kind: str, *, author_type: s
 def _publish_ledger(session: Session, goal: tm.TeamGoal, rows: list[tm.TeamGoalLedgerEntry], *, actor_type: str,
                     actor_id: str) -> None:
     if rows:
+        projects: set[str] = set()
+        for iteration_id in {row.iteration_id for row in rows if row.iteration_id}:
+            if it := session.get(tm.TeamGoalIteration, iteration_id):
+                projects.update(iteration_projects(session, it))
         publish(session, "goal_ledger:updated", {"goal_id": goal.id, "entries": [ledger_view(session, r) for r in rows]},
-                space_id=goal.space_id, actor_type=actor_type, actor_id=actor_id)
+                space_id=goal.space_id, actor_type=actor_type, actor_id=actor_id, project_ids=projects)
 
 
 def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
@@ -868,9 +932,12 @@ def current_iteration(session: Session, goal_id: str) -> tm.TeamGoalIteration | 
     return session.scalar(select(I).where(I.goal_id == goal_id).order_by(I.seq.desc()).limit(1))
 
 
-def _ledger_entry(session: Session, goal: tm.TeamGoal, entry_id: Any, kind: str) -> tm.TeamGoalLedgerEntry:
+def _ledger_entry(session: Session, goal: tm.TeamGoal, entry_id: Any, kind: str,
+                  principals: access.Principals) -> tm.TeamGoalLedgerEntry:
     row = session.get(tm.TeamGoalLedgerEntry, str(entry_id or ""))
-    if row is None or row.goal_id != goal.id or row.kind != kind:
+    if (row is None or row.goal_id != goal.id or row.kind != kind
+            or (row.iteration_id and principals is not None and not _iteration_visible(
+                session, session.get(tm.TeamGoalIteration, row.iteration_id), principals))):
         raise TeamNotFound(f"{kind} {entry_id} not found on this goal", "team_goal_ledger_not_found")
     return row
 
@@ -882,7 +949,7 @@ def _item(raw: Any, field: str) -> dict[str, Any]:
 
 
 def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, author_type: str,
-                  author_id: str) -> list[tm.TeamGoalLedgerEntry]:
+                  author_id: str, principals: access.Principals = None) -> list[tm.TeamGoalLedgerEntry]:
     """员工写账本：改 / 加里程碑、记尝试、加 / 删事实。返回动过的行。"""
     it = current_iteration(session, goal.id)
     it_id = it.id if it is not None and it.phase != "done" else None
@@ -897,9 +964,9 @@ def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, 
             raise _bad(f"milestone status must be one of {', '.join(MILESTONE_STATES)}", "team_goal_ledger_invalid")
         parent = m.get("parent_id")
         if parent:
-            _ledger_entry(session, goal, parent, "milestone")
+            _ledger_entry(session, goal, parent, "milestone", principals)
         if m.get("id"):
-            row = _ledger_entry(session, goal, m["id"], "milestone")
+            row = _ledger_entry(session, goal, m["id"], "milestone", principals)
             if "title" in m and str(m["title"] or "").strip():
                 row.title = str(m["title"]).strip()[:512]
             if "detail" in m:
@@ -930,7 +997,7 @@ def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, 
             touched.append(add_ledger(session, goal, "fact", author_type=author_type, author_id=author_id,
                                       iteration_id=it_id, title=fact))
     for fid in args.get("remove_fact_ids") or []:
-        session.delete(_ledger_entry(session, goal, fid, "fact"))
+        session.delete(_ledger_entry(session, goal, fid, "fact", principals))
     session.flush()
     _publish_ledger(session, goal, touched, actor_type=author_type, actor_id=author_id)
     return touched
@@ -1117,7 +1184,8 @@ def register_tools(ctx: TeamContext) -> None:
         nxt = None
         if args.get("next") is not None:
             it, nxt = _owner_iteration(session, goal, ident), parse_next(session, ctx_, ident, args["next"])
-        rows = ledger_update(session, goal, args, author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id)
+        rows = ledger_update(session, goal, args, author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
+                             principals=access.for_identity(session, ident))
         out: dict[str, Any] = {"entries": [ledger_view(session, r) for r in rows]}
         if nxt is not None:
             it.next_json = nxt

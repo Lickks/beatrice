@@ -111,7 +111,8 @@ def _timeline(session: Session, row: tm.TeamMergeRequest, event: str, content: s
     goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
     if goal is not None:
         add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id, event=event,
-                     content=content, details=details)
+                     content=content, run_id=row.review_run_id if event == "merge_review_failed" else None,
+                     details={**(details or {}), "merge_request_id": row.id, "scope_project_ids": [row.project_id]})
 
 
 def _wake_owner(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, reason: str, note: str) -> None:

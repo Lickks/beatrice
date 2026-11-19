@@ -140,6 +140,34 @@ def test_review_sweep_restarts_lost_reviews_and_closes_silent_ones(gitlab: Any) 
     assert e.detail(g["id"])["pause_reason"] == "stop_condition"
 
 
+def test_private_merge_request_timeline_follows_project_membership(gitlab: Any) -> None:
+    e = Env()
+    try:
+        goal, project_id, token = mr_setup(e, gitlab)
+        project = f"/projects/{project_id}"
+        e.req("PATCH", project, {"visibility": "private"}).raise_for_status()
+        branch = "agent/e1/private-change"
+        e.tool(token, "merge_request_create", {"source_branch": branch})
+        path = f"/goals/{goal['id']}"
+        assert branch in str(e.detail(goal["id"])["updates"])
+        assert branch not in str(e.req("GET", path, user=e.bob).json()["result"])
+        assert branch not in str(e.h.events_for(e.bob, "goal_update:created"))
+
+        e.post(project + "/members", {"user_ids": [e.bob["id"]]})
+        assert branch in str(e.req("GET", path, user=e.bob).json()["result"]["updates"])
+        e.post(path + "/comments", {"content": "Shared note"}, e.bob)
+        with e.h.ctx.session() as session:
+            history = session.scalar(select(tm.TeamGoalUpdate).where(
+                tm.TeamGoalUpdate.goal_id == goal["id"], tm.TeamGoalUpdate.event == "merge_requested",
+            ))
+            history.details_json = None  # Upgraded rows have no source metadata.
+        e.req("DELETE", project + "/members/" + e.bob["id"]).raise_for_status()
+        detail = e.req("GET", path, user=e.bob).json()["result"]
+        assert branch not in str(detail["updates"]) and "Shared note" in str(detail["updates"])
+    finally:
+        e.h.close()
+
+
 def test_merge_protection_reports_what_gitlab_enforces(gitlab: Any) -> None:
     e = Env()
     pid, plain = e.project(), e.project(source="empty")
