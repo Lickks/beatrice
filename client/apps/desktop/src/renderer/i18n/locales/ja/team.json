@@ -84,7 +84,7 @@
     "empty": "結果がありません",
     "failed": "検索に失敗しました。しばらくしてからもう一度お試しください",
     "groups": {
-      "views": "保存済みビュー",
+      "views": "ビュー",
       "new": "新規",
       "pages": "ページ",
       "commands": "コマンド",
@@ -97,6 +97,13 @@
       "employees": "デジタル社員",
       "squads": "スクワッド",
       "autopilots": "自動化"
+    },
+    "builtinViews": {
+      "all_issues": "すべてのタスク",
+      "my_work": "自分の作業",
+      "working": "実行中",
+      "subscribed": "購読中",
+      "snoozed": "スヌーズ中"
     },
     "commands": {
       "newIssue": "新しいタスク",

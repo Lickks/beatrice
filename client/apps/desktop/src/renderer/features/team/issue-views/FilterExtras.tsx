@@ -458,7 +458,7 @@ export function RunsChip({
   /** 列表经过页签 / 筛选 / 搜索收窄了：胶囊和弹层注明「当前筛选」 */
   filtered?: boolean;
   working: boolean;
-  onWorking: (v: boolean) => void;
+  onWorking?: (v: boolean) => void;
   failed: boolean;
   onFailed: (v: boolean) => void;
   onOpenIssue: (issue: TeamIssue) => void;
@@ -472,7 +472,7 @@ export function RunsChip({
   const tp = useTranslation('teamProjects').t;
   const employees = [...new Map(workingRows.flatMap((r) => r.employees).map((e) => [e.id, e])).values()];
   const failedCount = failedRows.length;
-  if (!employees.length && !failedCount) return working ? <WorkingToggle on onChange={onWorking} /> : null;
+  if (!employees.length && !failedCount) return working && onWorking ? <WorkingToggle on onChange={onWorking} /> : null;
   const parts = [
     employees.length > 0 && t('filter.runsWorking', { count: employees.length }),
     failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
@@ -516,24 +516,26 @@ export function RunsChip({
   );
   if (onlyFailed) return chip;
 
-  const section = (label: string, count: number, pressed: boolean, toggle: () => void, rows: ReactNode) => (
+  const section = (label: string, count: number, pressed: boolean, toggle: (() => void) | undefined, rows: ReactNode) => (
     <section aria-label={label} className="py-1">
       <header className="flex h-7 items-center gap-2 px-2 text-xs font-medium text-[var(--text-secondary)]">
         {label}
         <span className="tabular-nums text-[var(--text-tertiary)]">{count}</span>
         <span className="flex-1" />
-        <button
-          type="button"
-          aria-pressed={pressed}
-          className={cn(
-            'h-6 rounded-md px-1.5 font-normal hover:bg-[var(--surface-hover)]',
-            pressed ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
-          )}
-          onClick={toggle}
-        >
-          {pressed && <Check className="mr-0.5 inline h-3 w-3" aria-hidden />}
-          {t('filter.runsOnly')}
-        </button>
+        {toggle && (
+          <button
+            type="button"
+            aria-pressed={pressed}
+            className={cn(
+              'h-6 rounded-md px-1.5 font-normal hover:bg-[var(--surface-hover)]',
+              pressed ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
+            )}
+            onClick={toggle}
+          >
+            {pressed && <Check className="mr-0.5 inline h-3 w-3" aria-hidden />}
+            {t('filter.runsOnly')}
+          </button>
+        )}
       </header>
       {rows}
     </section>
@@ -552,7 +554,7 @@ export function RunsChip({
           t('filter.runsWorkingSection'),
           workingRows.length,
           working,
-          () => onWorking(!working),
+          onWorking ? () => onWorking(!working) : undefined,
           workingRows.map((row) => {
             const time = elapsed(row.startedAt);
             return (

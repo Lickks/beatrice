@@ -135,6 +135,7 @@ import { toast } from '@/lib/toast';
 import { IssuesView } from '../../issues/IssuesView';
 import { latestFailedRun, type TeamEmployeeLite, type TeamIssue, type TeamProperty, type TeamRun } from '../../issues/types';
 import { removeDeletedIssuesFromInbox } from '../../inbox/useInboxList';
+import { SubIssues } from '../../issues/detail/SubIssues';
 import { BatchToolbar } from '../BatchToolbar';
 import { DisplayMenu } from '../DisplayMenu';
 import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
@@ -1478,6 +1479,93 @@ describe('BatchToolbar', () => {
     expect(option('server').getAttribute('aria-selected')).toBe('false');
     expect(option('mobile').getAttribute('aria-selected')).toBe('true');
     expect(option('web').getAttribute('aria-selected')).toBe('true');
+  });
+});
+
+describe('Selected issue context menu', () => {
+  const rows = [issue('a'), issue('b'), issue('c')];
+
+  function ListSurface({ mode }: { mode: 'list' | 'table' }) {
+    return <MemoryRouter><IssuesView spaceId="s1" defaultMode={mode} /></MemoryRouter>;
+  }
+
+  async function getRow(id: string) {
+    return (await screen.findByText(`title ${id}`)).closest<HTMLElement>('[data-issue-id]')!;
+  }
+
+  async function selectRows() {
+    const a = await getRow('a');
+    const b = await getRow('b');
+    fireEvent.click(within(a).getByRole('checkbox'));
+    fireEvent.click(within(b).getByRole('checkbox'));
+    expect(a.getAttribute('data-selected')).toBe('true');
+    expect(b.getAttribute('data-selected')).toBe('true');
+    return a;
+  }
+
+  async function setPriorityInContext(row: HTMLElement) {
+    fireEvent.contextMenu(within(row).getByText('title a'), { clientX: 80, clientY: 75 });
+    const popup = await screen.findByRole('dialog', { name: 'batch.label' });
+    expect(screen.queryByTestId('team-context-menu')).toBeNull();
+    expect(within(popup).getByText('batch.selected')).toBeTruthy();
+    fireEvent.click(within(popup).getByText('batch.priority'));
+    fireEvent.click(await screen.findByRole('option', { name: 'priority.high' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', {
+      issue_ids: ['a', 'b'], fields: { priority: 'high' },
+    }));
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'batch.label' })).toBeNull();
+  }
+
+  function batchResponse() {
+    post.mockResolvedValue({ updated: 2, unchanged: 0, results: ['a', 'b'].map((issue_id) => ({ issue_id, outcome: 'updated' })) });
+  }
+
+  it.each(['list', 'table'] as const)('uses an existing selection for the %s row menu', async (mode) => {
+    serveGrouped(rows);
+    batchResponse();
+    render(<ListSurface mode={mode} />);
+    await setPriorityInContext(await selectRows());
+  });
+
+  it('keeps the selection when switching from list to board and uses it for right-click', async () => {
+    serveGrouped(rows);
+    batchResponse();
+    render(<ListSurface mode="list" />);
+    await selectRows();
+    openMenu(screen.getByRole('button', { name: /^view.label/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'view.board' }));
+    const card = await waitFor(async () => {
+      const row = await getRow('a');
+      expect(row.tagName).toBe('BUTTON');
+      return row;
+    });
+    await setPriorityInContext(card);
+  });
+
+  it('leaves the single-issue menu on a different row and the native menu on inputs', async () => {
+    serveGrouped(rows);
+    render(<ListSurface mode="list" />);
+    const selected = await selectRows();
+    const input = within(selected).getByRole('checkbox');
+    fireEvent.contextMenu(input, { clientX: 70, clientY: 70 });
+    expect(screen.queryByRole('dialog', { name: 'batch.label' })).toBeNull();
+    expect(screen.queryByTestId('team-context-menu')).toBeNull();
+    fireEvent.contextMenu(await getRow('c'), { clientX: 80, clientY: 75 });
+    expect(await screen.findByTestId('team-context-menu')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'batch.label' })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('uses the same batch operations for selected sub-issues', async () => {
+    batchResponse();
+    render(<MemoryRouter>
+      <SubIssues issue={issue('parent')} data={{
+        issues: rows,
+        groups: [{ stage: null, total: 3, closed: 0, issue_ids: ['a', 'b', 'c'] }],
+      }} />
+    </MemoryRouter>);
+    await setPriorityInContext(await selectRows());
   });
 });
 

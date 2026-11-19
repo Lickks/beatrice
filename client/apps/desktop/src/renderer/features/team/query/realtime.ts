@@ -251,7 +251,7 @@ export const REFRESH_MAP: Rule[] = [
   },
   // 别人经分享链接加入会发 member:added：分享链接的「已用次数」跟着变（它的缓存 staleTime 为无限，只靠事件失效）
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
-  { prefix: 'squad:', keys: (s) => inSpace(s, workspaceKeys.squads) },
+  { prefix: 'squad:', keys: (s, _e, qc) => [...inSpace(s, workspaceKeys.squads), ...listsFilteredBy(s, qc, 'my_work=true')] },
   { prefix: 'pull_request:', keys: (s) => inSpace(s, issueListKeys.all) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
   { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [
@@ -291,7 +291,10 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'issue:', keys: inboxReferencing },
   { prefix: 'goal:', keys: inboxReferencing },
   // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
-  { prefix: 'employee:', state: true, keys: (s) => inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions) },
+  { prefix: 'employee:', state: true, keys: (s, _e, qc) => [
+    ...inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions),
+    ...listsFilteredBy(s, qc, 'my_work=true'),
+  ] },
   {
     prefix: 'run:',
     state: true,

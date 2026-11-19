@@ -23,7 +23,7 @@ import { STATE } from '../../stateColors';
 import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { CHEVRON_MOTION, ShimmerText } from '../../components/motion';
-import { BatchToolbar } from '../../issue-views/BatchToolbar';
+import { BatchToolbar, useBatchContextMenu } from '../../issue-views/BatchToolbar';
 import { Check } from '../../issue-views/DisplayMenu';
 import { ProgressRing } from '../../issue-views/display';
 import { teamPath } from '../../nav';
@@ -171,6 +171,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
   const issues = data.issues.map((i) => (local.has(i.id) ? { ...i, ...local.get(i.id) } : i));
   const byId = new Map(issues.map((i) => [i.id, i]));
   const picked = [...selected].filter((id) => byId.has(id));
+  const batchContext = useBatchContextMenu(picked);
   const allPicked = picked.length > 0 && picked.length === issues.length;
   const selectAll = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -281,6 +282,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
         <BatchToolbar
           spaceId={issue.space_id}
           selected={picked}
+          contextMenu={batchContext.contextMenu}
           issues={issues}
           placement="inline"
           clearSelectionOnApply
@@ -294,7 +296,8 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
       {/* 照 Multica 子任务区：所有分组放在同一张卡片里，阶段名是卡片里的一行小标题；行之间分隔线、悬停整条变色 */}
       {data.groups.length > 0 && (
         <Collapse open={!collapsed}>
-          <div className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+          <div onContextMenuCapture={batchContext.onContextMenuCapture}
+            className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
             {data.groups.map((g) => (
               <Fragment key={g.stage ?? 'none'}>
                 {(data.groups.length > 1 || g.stage !== null) && (

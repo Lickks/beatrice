@@ -60,6 +60,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { IssuesPage } from '../../pages/IssuesPage';
 import { MyIssuesPage } from '../../pages/MyIssuesPage';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { IssueBoardView, positionAt } from '../IssueViews';
@@ -453,6 +454,31 @@ describe('run confirm', () => {
     fireEvent.click(screen.getByText('go'));
     await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
     expect(confirmThree.mock.calls[0][0]).toMatchObject({ title: 'runConfirm.titlePromote', confirmText: 'runConfirm.confirmPromote' });
+  });
+});
+
+describe('IssuesPage built-in views', () => {
+  it.each(['my_work', 'working', 'subscribed'])('opens %s with its fixed filter and keeps workspace preferences', async (view) => {
+    const saved = JSON.stringify({ mode: 'list', filters: { priority: ['high'] } });
+    localStorage.setItem('team.issues.view.s1', saved);
+    const builtinStorage = `team.issues.view.s1.builtin.${view}`;
+    try {
+      render(
+        <MemoryRouter initialEntries={[`/team/s1/issues?view=${view}`]}>
+          <Routes>
+            <Route path="/team/:spaceId/issues" element={<IssuesPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(screen.getByText(`search.builtinViews.${view}`)).toBeTruthy();
+      await waitFor(() => expect(get.mock.calls.some(([url]) =>
+        String(url).startsWith('/team/v1/spaces/s1/issues?') && new URLSearchParams(String(url).split('?')[1]).get(view) === 'true',
+      )).toBe(true));
+      expect(localStorage.getItem('team.issues.view.s1')).toBe(saved);
+    } finally {
+      localStorage.removeItem('team.issues.view.s1');
+      localStorage.removeItem(builtinStorage);
+    }
   });
 });
 

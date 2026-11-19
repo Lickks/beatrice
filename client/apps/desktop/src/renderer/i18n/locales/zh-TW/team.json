@@ -84,7 +84,7 @@
     "empty": "沒有找到結果",
     "failed": "搜尋失敗，請稍後再試",
     "groups": {
-      "views": "已儲存的檢視",
+      "views": "檢視",
       "new": "新建",
       "pages": "頁面",
       "commands": "命令",
@@ -97,6 +97,13 @@
       "employees": "數位員工",
       "squads": "小隊",
       "autopilots": "自動化"
+    },
+    "builtinViews": {
+      "all_issues": "全部任務",
+      "my_work": "我的工作",
+      "working": "執行中",
+      "subscribed": "已訂閱",
+      "snoozed": "已延後"
     },
     "commands": {
       "newIssue": "新增任務",

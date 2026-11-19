@@ -239,17 +239,27 @@ const liveRows = async () => {
 
 describe('InboxPage', () => {
   // 实时事件由登录区根上的 TeamRealtimeSync 接到缓存失效，页面自己不订阅
-  const renderPage = () =>
+  const renderPage = (url = '/team/s1/inbox') =>
     render(
       <TeamQueryProvider>
         <TeamRealtimeSync />
-        <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <MemoryRouter initialEntries={[url]}>
           <Routes>
             <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
           </Routes>
         </MemoryRouter>
       </TeamQueryProvider>,
     );
+
+  it('opens the snoozed view directly without needing an issue in the URL', async () => {
+    api.get.mockImplementation(async (path: string) => path.endsWith('/inbox/snoozed')
+      ? [item({ issue_title: 'Postponed issue', snoozed_until: '2027-02-01T10:00:00Z' })]
+      : []);
+    renderPage('/team/s1/inbox?view=snoozed');
+    expect(await screen.findByText('Postponed issue')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/inbox/snoozed');
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/inbox');
+  });
 
   it('lists one row per group as served, marks read on select and embeds the issue detail', async () => {
     const read = new Set<string>();

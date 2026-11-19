@@ -1461,6 +1461,11 @@ def _created_by_user(user_id: str) -> Any:
     return or_((I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id), I.requester_user_id == user_id)
 
 
+def _my_work(space_id: str, user_id: str) -> Any:
+    I = tm.TeamIssue
+    return or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id), _involved(space_id, user_id))
+
+
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
                   scope: str | None = None, skip: tuple[str, ...] = (),
                   matched: dict[str, list[str]] | None = None) -> list[Any]:
@@ -1480,6 +1485,8 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         raise _bad("archived must be exclude, include or only")
     if creator_user_id := params.get("created_by_user_id"):
         conds.append(_created_by_user(creator_user_id))
+    if str(params.get("my_work") or "").lower() in ("1", "true"):
+        conds.append(_my_work(space_id, user_id or ""))
     if scope == "assigned":
         conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
     elif scope == "created":
@@ -1487,9 +1494,7 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
     elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
-        conds.append(or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
-                         _created_by_user(user_id or ""),
-                         _involved(space_id, user_id or "")))
+        conds.append(or_(_my_work(space_id, user_id or ""), _created_by_user(user_id or "")))
     elif scope is not None:
         raise _bad("scope must be all, assigned, created or involved")
     if "status" not in skip:
@@ -1600,6 +1605,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
       （IANA 时区，带了日期就必填）里的本地日期
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
     - ``subscribed=true``：我的任务或项目订阅（退订的不算；需要 ``user_id``）
+    - ``my_work=true``：「我的工作」视图，分给本人或本人关联的数字员工和小队
     - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
     - ``archived`` = exclude（默认，不含已归档）| include | only
 
@@ -1992,6 +1998,8 @@ def batch_update(
     for values in (add, remove):
         if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
             raise _bad("label edits must be arrays of label IDs")
+    if set(add).intersection(remove):
+        raise _bad("the same label cannot be added and removed in one edit")
     results = []
     for issue_id in ids:
         try:
@@ -1999,8 +2007,6 @@ def batch_update(
                 issue = get_issue(session, issue_id, space_id)
                 patch = dict(plain)
                 if label_delta:
-    if set(add).intersection(remove):
-        raise _bad("the same label cannot be added and removed in one edit")
                     current = session.scalars(select(tm.TeamIssueLabel.label_id)
                                               .where(tm.TeamIssueLabel.issue_id == issue_id)).all()
                     removed = set(remove)
@@ -2447,11 +2453,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.get("/v1/spaces/{space_id}/statuses")
     def list_statuses(space_id: str, request: Request, user: dict = Depends(current_user)):
+        from awb_cp.team.workflows import list_statuses_for
+
         with ctx.session() as session:
             include_archived = request.query_params.get("include_archived") == "true"
             return ok(list_statuses_for(session, space_id, user["id"], include_archived=include_archived))
-        from awb_cp.team.workflows import list_statuses_for
-
 
     # ---- 标签 ----
 

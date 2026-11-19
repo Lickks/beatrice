@@ -134,6 +134,14 @@ def test_filters_sort_pagination_and_my_issues() -> None:
     assert e.req("GET", f"/spaces/{e.space}/my-issues?scope=bogus").status_code == 400
     bob_assigned = e.req("GET", f"/spaces/{e.space}/my-issues?scope=assigned", e.bob).json()["result"]["issues"]
     assert [i["id"] for i in bob_assigned] == [i1["id"]]
+    # 「我的工作」只含分给本人和关联员工 / 小队的，不含仅由本人创建的任务。
+    assert ids("my_work=true") == ["ACM-3"]
+    bob_work = e.req("GET", f"/spaces/{e.space}/issues?my_work=true", e.bob).json()["result"]["issues"]
+    assert [i["id"] for i in bob_work] == [i1["id"]]
+    squad = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "Review", "leader_id": emp}).json()["result"]
+    e.create(assignee_type="squad", assignee_id=squad["id"])
+    assert set(ids("my_work=true")) == {"ACM-3", "ACM-4"}
+    assert e.list("my_work=true", "issues/facets")["total"] == 2
     assert i2 and i3
 
 
