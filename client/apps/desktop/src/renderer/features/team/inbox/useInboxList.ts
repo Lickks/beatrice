@@ -122,8 +122,16 @@ export function useInboxList(
   const raw = useMemo(() => {
     if (snoozed || extra.length === 0) return baseItems;
     const seen = new Set(baseItems.map(groupKeyOf));
-    return [...baseItems, ...extra.filter((i) => !seen.has(groupKeyOf(i)))];
-  }, [snoozed, baseItems, extra, groupKeyOf]);
+    const additions = extra.filter((item) => !seen.has(groupKeyOf(item)));
+    const openIndex = additions.findIndex((item) => groupKeyOf(item) === activeSelectedKey);
+    if (openIndex < 0) return [...baseItems, ...additions];
+    const [opened] = additions.splice(openIndex, 1);
+    // 分页按通知组时间倒序，保留组也回到它的原位置，归档时仍能找到正确的下一条。
+    const following = baseItems.findIndex((item) => item.created_at < opened.created_at ||
+      (item.created_at === opened.created_at && item.id < opened.id));
+    const at = following < 0 ? baseItems.length : following;
+    return [...baseItems.slice(0, at), opened, ...baseItems.slice(at), ...additions];
+  }, [snoozed, baseItems, extra, groupKeyOf, activeSelectedKey]);
 
   const needsGroup = !snoozed && loaded && !!selectedKey && !extraKeys.includes(selectedKey)
     && !raw.some((i) => groupKeyOf(i) === selectedKey);

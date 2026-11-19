@@ -555,12 +555,16 @@ describe('InboxPage idle filter', () => {
 it('只看未读时保留已打开的通知，归档后才查看下一条', async () => {
   let read = false;
   let archived = false;
-  const current = () => item({ id: 'n1', issue_id: 'i1', issue_title: 'Current', read });
-  const next = item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', read: false });
+  const earlier = item({ id: 'n0', issue_id: 'i0', issue_title: 'Earlier', read: false, created_at: '2026-10-24T12:00:00Z' });
+  const current = () => item({ id: 'n1', issue_id: 'i1', issue_title: 'Current', read, created_at: '2026-10-24T11:00:00Z' });
+  const next = item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', read: false, created_at: '2026-10-24T10:00:00Z' });
+  const last = item({ id: 'n3', issue_id: 'i3', issue_title: 'Last', read: false, created_at: '2026-10-24T09:00:00Z' });
   api.get.mockImplementation(async (path: string) => {
     if (path.includes('group_id=i1')) return archived ? [] : [current()];
     if (path.includes('/inbox/facets')) return { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 2 };
-    if (path.includes('/inbox')) return archived || (read && path.includes('unread_only=true')) ? [next] : [current(), next];
+    if (path.includes('/inbox')) return archived || (read && path.includes('unread_only=true'))
+      ? [earlier, next, last]
+      : [earlier, current(), next, last];
     return [];
   });
   api.post.mockImplementation(async (path: string) => {
@@ -582,6 +586,8 @@ it('只看未读时保留已打开的通知，归档后才查看下一条', asyn
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   fireEvent.click(screen.getByText('Current'));
   await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('group_id=i1')));
+  const names = ['Earlier', 'Current', 'Next', 'Last'];
+  expect(screen.getAllByTestId('inbox-row').map((row) => names.find((name) => row.textContent?.includes(name)))).toEqual(names);
   expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
   fireEvent.click(screen.getByRole('button', { name: 'detail-done' }));
   await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));

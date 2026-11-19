@@ -789,7 +789,9 @@ function InboxBody() {
   const viewParam = params.get('view');
   const view: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
   const [selectedKey, setSelectedKey] = useState(urlIssue);
-  const [chosenLanding, setChosenLanding] = useState<{ key: string; landing: InboxLanding | null; attempt: number } | null>(null);
+  const [chosenLanding, setChosenLanding] = useState<{
+    key: string; landing: InboxLanding | null; attempt: number; filters: InboxFilters;
+  } | null>(null);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
@@ -845,15 +847,18 @@ function InboxBody() {
 
   // 服务端已按任务合并成一行（每组最新一条）
   const grouped = raw;
+  const openGroupKey = view === 'inbox' && chosenLanding?.key === selectedKey && chosenLanding.filters === filters
+    ? selectedKey
+    : undefined;
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
   const visible = useMemo(
     () =>
       filterItems(grouped, effectiveFilters, {
         activeIssueIds,
         pinnedIdleKey: pinnedIdleKey === selectedKey ? selectedKey : null,
-        openGroupKey: view === 'inbox' && selectedKey ? selectedKey : undefined,
+        openGroupKey,
       }),
-    [grouped, view, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey],
+    [grouped, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey, openGroupKey],
   );
   useEffect(() => {
     if (!effectiveFilters.idleOnly || !selectedKey) setPinnedIdleKey('');
@@ -910,7 +915,7 @@ function InboxBody() {
     const key = groupKey(item);
     rememberOpenGroup(item);
     setSelectedKey(key);
-    setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
+    setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1, filters }));
     if (view === 'inbox' && !item.read) {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');
