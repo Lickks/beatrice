@@ -804,10 +804,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             with _NODE_DIRECT_OPENER.open(request, timeout=timeout) as response:
                 payload = json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
+            code = None
             try:
-                detail = str(json.loads(exc.read() or b"{}").get("error") or "")
+                failure = json.loads(exc.read() or b"{}")
+                detail = str(failure.get("error") or "")
+                code = failure.get("code")
             except Exception:  # noqa: BLE001
                 detail = ""
+            if method == "team_ssh_host_test" and code == "host_key_unverified":
+                from awb_cp.team.core import TeamError
+
+                raise TeamError(detail or "SSH host key verification failed", code, status=502) from exc
             raise ControlPlaneError(f"execution node returned HTTP {exc.code}" + (f": {detail}" if detail else "")) from exc
         except urllib.error.URLError as exc:
             raise ControlPlaneError(f"execution node unavailable: {exc.reason}") from exc

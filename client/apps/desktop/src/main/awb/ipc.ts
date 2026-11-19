@@ -370,6 +370,9 @@ export function registerAwbIpc(
       const msg = e instanceof Error ? e.message : String(e);
       if (scope === getActiveAppSession().generation && readAwbSessionCredentials()) markAwbError(msg);
       if (e instanceof AwbHttpError) {
+        if (method === 'ssh_host_test' && e.code === 'host_key_unverified') {
+          throwIpcError('SSH_HOST_KEY_UNVERIFIED', e.message);
+        }
         throwIpcError('INTERNAL', `${e.message} [${e.code}]`);
       }
       throwIpcError('INTERNAL', msg);

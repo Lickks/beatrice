@@ -13,7 +13,10 @@
  * thread 的真实 workingDir。
  */
 
+import { z } from 'zod';
+
 import {
+  MAX_SHARD_FILENAME_LEN,
   resolveMemoryScopeKey,
   type MakerMemoryManager,
   type MakerMemoryStore,
@@ -22,6 +25,12 @@ import {
 import type { MemoryToolResult } from '../beatrice_memoryToolRegistry.js';
 import type { MemoryMcpDeps } from '../types.js';
 import { classifyMemoryError } from './errors.js';
+
+export const shardNameSchema = z
+  .string()
+  .min(1)
+  .max(MAX_SHARD_FILENAME_LEN)
+  .describe('纯 slug 或 MEMORY.md 索引里的分片文件名（如 project_notes.md）');
 
 export function buildJsonResult(payload: unknown, isError = false): MemoryToolResult {
   return {

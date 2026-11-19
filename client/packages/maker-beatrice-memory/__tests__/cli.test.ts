@@ -2,6 +2,9 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createBeatriceMemoryMcpServer } from '@cindy/mcps/memory-server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { runCli } from '../src/cli.js';
@@ -145,5 +148,79 @@ describe('search through node:sqlite', () => {
     });
     const hits = await (await manager.getStore(SCOPE)).search('license');
     expect(hits.map((h) => h.filename)).toEqual(['feedback_x.md']);
+  });
+});
+
+describe('memory shard names through the execution-node MCP', () => {
+  it.each([SCOPE, 'ssh:host:ssh://host/repo'])('updates and consolidates existing names in %s', async (scope) => {
+    const filename = 'feedback_feedback_notes.md';
+    const source = 'feedback_source.md';
+    await run({
+      op: 'import',
+      partitions: [{
+        scope,
+        files: [
+          { filename, content: shard('legacy', '2026-01-01T00:00:00.000Z', 'legacy body') },
+          { filename: source, content: shard('source', '2026-01-01T00:00:00.000Z', 'source body') },
+        ],
+      }],
+    });
+
+    const server = createBeatriceMemoryMcpServer({ getManager: () => manager, workdir: scope });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'memory-node-test', version: '1.0.0' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      const [entry] = result.content as Array<{ text: string }>;
+      return JSON.parse(entry.text);
+    };
+    const options = { type: 'feedback', title: 'Notes', description: 'Current notes', body: 'updated body' };
+
+    try {
+      expect((await run({ op: 'index', scope })).index).toContain(filename);
+      expect(await invoke('memory_write', { ...options, name: filename, mode: 'update' })).toMatchObject({
+        ok: true, data: { filename },
+      });
+
+      expect(await invoke('memory_write', { ...options, name: 'notes', mode: 'append', body: 'extra' })).toMatchObject({
+        ok: true, data: { filename },
+      });
+      expect(await invoke('memory_write', { ...options, name: 'notes' })).toMatchObject({
+        ok: false, code: 'ALREADY_EXISTS',
+      });
+
+      for (const name of ['../feedback_notes.md', 'MEMORY.md', 'project_notes.MD', 'feedback_notes.md.md']) {
+        expect(await invoke('memory_write', { ...options, name })).toMatchObject({
+          ok: false, code: 'INVALID_PARAMS',
+        });
+      }
+
+      expect(await invoke('memory_consolidate', {
+        target: { ...options, name: filename, body: 'merged body' },
+        sources: [filename, source],
+      })).toMatchObject({ ok: true, data: { deletedSources: [source] } });
+      const { partitions } = await run({ op: 'export' });
+      expect(partitions[0].records).toMatchObject([{ filename, body: 'merged body' }]);
+
+      // Two different stored files can share the address of a legacy shard.
+      const canonical = 'feedback_notes.md';
+      expect(await invoke('memory_write', { ...options, name: canonical })).toMatchObject({
+        ok: true, data: { filename: canonical },
+      });
+      expect(await invoke('memory_write', { ...options, name: 'notes', mode: 'update' })).toMatchObject({
+        ok: false, code: 'INVALID_PARAMS', message: expect.stringContaining('ambiguous-address'),
+      });
+      expect(await invoke('memory_write', { ...options, name: filename, mode: 'update' })).toMatchObject({
+        ok: true, data: { filename },
+      });
+      const concurrent = await Promise.all(['parallel', 'feedback_parallel.md'].map((name) =>
+        invoke('memory_write', { ...options, name }),
+      ));
+      expect(concurrent.map((result) => result.ok ? 'ok' : result.code).sort())
+        .toEqual(['ALREADY_EXISTS', 'ok']);
+    } finally {
+      await client.close();
+    }
   });
 });

@@ -16,7 +16,7 @@
 
 import { z } from 'zod';
 
-import { withStore } from './_shared.js';
+import { shardNameSchema, withStore } from './_shared.js';
 import type { MemoryMcpDeps } from '../types.js';
 import type { MemoryToolRegistry } from '../beatrice_memoryToolRegistry.js';
 import type { WriteOptions } from '@cindy/maker-core/memory';
@@ -27,7 +27,7 @@ export function registerMemoryWriteTool(registry: MemoryToolRegistry, deps: Memo
     category: 'write',
     description:
       '写入一条 memory 分片。type 必须是 user/feedback/project/reference 之一; ' +
-      'name 是 filename slug ([a-z0-9_-]{1,64}, 不是显示文本); title 显示标题 (中英均可); ' +
+      'name 接受纯 slug 或 MEMORY.md 索引里的分片文件名（如 project_notes.md）; title 显示标题 (中英均可); ' +
       'description 一行 hook (用作 MEMORY.md 索引行, 无换行, ≤ 200 字符); body 主体内容。' +
       'mode 默认 create (撞名拒绝), 可选 update/append。' +
       ' 写入后 MEMORY.md 自动重建; 软超 size 上限返 warning + warningDetail' +
@@ -35,12 +35,7 @@ export function registerMemoryWriteTool(registry: MemoryToolRegistry, deps: Memo
       ' 按超限幅度决定不动 / 微剪 / memory_consolidate。',
     inputShape: {
       type: z.enum(['user', 'feedback', 'project', 'reference']),
-      name: z
-        .string()
-        .min(1)
-        .max(64)
-        .regex(/^[a-z0-9_-]+$/, 'slug 只允许 [a-z0-9_-]')
-        .describe('filename slug, 不是显示文本'),
+      name: shardNameSchema,
       title: z.string().min(1).max(100),
       description: z
         .string()

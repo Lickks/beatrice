@@ -27,6 +27,7 @@ import matter from 'gray-matter';
 import {
   CURATED_MEMORY_TYPES,
   DEFAULT_MEMORY_CONFIG,
+  MAX_SHARD_FILENAME_LEN,
   isMemoryType,
   MemoryError,
   type MemoryConfig,
@@ -118,42 +119,22 @@ export function memoryScopeDirName(scopeKey: string): string {
   return `ssh-${sanitizeWorkdir(hostSegment).slice(0, 24)}-${digest}`;
 }
 
-/** filename = `<type>_<slug>.md`; slug 误带 `<type>_` 前缀会被拒绝 (见 validateNoTypePrefix) */
+/** 裸 slug 和存量的重复类型前缀共享一个逻辑地址。 */
+function shardAddressKey(type: MemoryType, stem: string): string {
+  return stem.replace(new RegExp(`^(?:${type}[_-])+`), '');
+}
+
+/** 给新分片分配规范文件名。 */
 export function buildFilename(type: MemoryType, slug: string): string {
-  validateNoTypePrefix(type, slug);
+  const key = shardAddressKey(type, slug);
+  if (slug === type || key !== slug) {
+    const example = key && key !== type ? key : `brief-${type}`;
+    throw new MemoryError(
+      'invalid-slug',
+      `slug "${slug}" 包含类型 "${type}", 请传纯 slug (如 "${example}")`,
+    );
+  }
   return `${type}_${slug}${SHARD_EXT}`;
-}
-
-/**
- * 拒绝 slug 上误带的 `<type>_` 前缀 — memory_write 的调用方 (LLM) 常把 type
- * 写进 name, 造成 `feedback_feedback_foo.md` 双前缀分片 (#1652 附带 bug, #205 审计亦命中)。
- * **只报错不剥离**: 剥离会让存量双前缀分片在 update/append/consolidate 时定位错位 —
- * parseFilename 把 `feedback_feedback_foo.md` 的 slug 解析为 `feedback_foo`, 剥离后
- * 定位到 `feedback_foo.md`, 造成 not-found 或静默修改错误分片。报错让调用方传纯 slug,
- * 存量双前缀分片由一次性改名/去重迁移清理 (另行处理)。
- */
-function validateNoTypePrefix(type: MemoryType, slug: string): void {
-  if (slug === type) {
-    throw new MemoryError(
-      'invalid-slug',
-      `slug 不能等于 type 名 "${type}", 请传纯 slug (如 "${type}-brief")`,
-    );
-  }
-  if (slug.startsWith(`${type}_`)) {
-    throw new MemoryError(
-      'invalid-slug',
-      `slug "${slug}" 已带 type 前缀 "${type}_", 请传纯 slug (如 "${stripAllTypePrefixes(type, slug) || type + '-brief'}")`,
-    );
-  }
-}
-
-/** 剥掉 slug 上所有重复的 `<type>_` 前缀 — 错误信息示例必须本身可通过校验 */
-function stripAllTypePrefixes(type: MemoryType, slug: string): string {
-  let out = slug;
-  while (out.startsWith(`${type}_`)) {
-    out = out.slice(type.length + 1);
-  }
-  return out;
 }
 /** 解析 filename 反推 type + slug, 不匹配返 null */
 export function parseFilename(filename: string): { type: MemoryType; slug: string } | null {
@@ -287,7 +268,7 @@ export class MemoryStorage {
    */
   async write(opts: WriteOptions): Promise<WriteResult> {
     this.validateOpts(opts);
-    const filename = buildFilename(opts.type, opts.name);
+    const filename = await this.resolveFilename(opts.type, opts.name);
     const fullPath = path.join(this.dir, filename);
 
     let nextBody = opts.body;
@@ -336,7 +317,14 @@ export class MemoryStorage {
     // tryReadRaw 的 await 窗口后、真正写盘前复核 owner scope (review #2388
     // Codex 8th P1): 边界不得把 shard 写入旧 owner 根。
     this.beforeFileWrite?.();
-    await fs.writeFile(fullPath, fileText, 'utf8');
+    try {
+      await fs.writeFile(fullPath, fileText, { encoding: 'utf8', flag: mode === 'create' ? 'wx' : 'w' });
+    } catch (error) {
+      if (mode === 'create' && (error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new MemoryError('already-exists', `${filename} 已存在; 用 mode:'update' 覆盖或 mode:'append' 追加`);
+      }
+      throw error;
+    }
     // shard write 后、索引重建前复核 (review #2388 Codex 12th P1): writeFile
     // await 期间边界可能发生, 不得继续在旧 owner 下 rebuildIndex / 返回成功。
     // not-ready 时文件已落盘但 MEMORY.md 未更新 → 标记派生索引 dirty (Codex 23rd)。
@@ -352,6 +340,45 @@ export class MemoryStorage {
       result.warningDetail = detail;
     }
     return result;
+  }
+
+  /**
+   * 完整文件名指定一个分片。裸 slug 和带类型前缀的名称可匹配存量分片。
+   * 多个存量分片地址相同，要求调用方提供完整文件名。
+   */
+  async resolveFilename(type: MemoryType, rawName: string): Promise<string> {
+    if (!isMemoryType(type)) {
+      throw new MemoryError('invalid-type', `无效的记忆类型 "${type}"`);
+    }
+    const name = rawName.trim().replace(/\.md$/i, SHARD_EXT);
+    if (name.toLowerCase() === INDEX_FILENAME.toLowerCase() || name.length > MAX_SHARD_FILENAME_LEN) {
+      throw new MemoryError('invalid-filename', '请提供分片文件名或纯 slug');
+    }
+    const exact = parseFilename(name);
+    if (exact && exact.type !== type) {
+      throw new MemoryError('invalid-type', `文件名 "${name}" 属于类型 "${exact.type}"，与 "${type}" 不符`);
+    }
+    const stem = name.replace(/\.md$/, '');
+    if (!SLUG_REGEX.test(stem)) {
+      throw new MemoryError('invalid-slug', '分片名只允许 [a-z0-9_-] 或 MEMORY.md 索引里的文件名');
+    }
+    const key = shardAddressKey(type, stem);
+    validateSlug(key, this.config.maxSlugLen);
+    if (exact) return name;
+
+    const entries = await fs.readdir(this.dir, { withFileTypes: true });
+    this.beforeFileWrite?.();
+    const matches = entries
+      .filter((entry) => entry.isFile() && parseFilename(entry.name)?.type === type)
+      .map((entry) => entry.name)
+      .filter((filename) => shardAddressKey(type, filename.slice(0, -SHARD_EXT.length)) === key);
+    if (matches.length > 1) {
+      throw new MemoryError(
+        'ambiguous-address',
+        `"${key}" 对应多个分片 ${matches.sort().join(', ')}，请提供完整文件名`,
+      );
+    }
+    return matches[0] ?? buildFilename(type, stem);
   }
 
   async delete(filename: string): Promise<void> {
@@ -494,7 +521,6 @@ export class MemoryStorage {
     if (!isMemoryType(opts.type)) {
       throw new MemoryError('invalid-type', `type 必须是 user/feedback/project/reference, 收到 "${opts.type}"`);
     }
-    validateSlug(opts.name, this.config.maxSlugLen);
     if (!opts.title || opts.title.length === 0) {
       throw new MemoryError('invalid-frontmatter', 'title 必填');
     }

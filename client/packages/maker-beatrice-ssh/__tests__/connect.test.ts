@@ -18,6 +18,7 @@ import { writeKnownHost, type HostEntry } from '../src/hoststore.js';
 
 const ssh2Capture = vi.hoisted(() => ({
   connectOptions: null as Record<string, unknown> | null,
+  presentedKey: null as Buffer | null,
 }));
 
 vi.mock('ssh2', () => {
@@ -36,7 +37,14 @@ vi.mock('ssh2', () => {
     }
     connect(opts: Record<string, unknown>): this {
       ssh2Capture.connectOptions = opts;
-      queueMicrotask(() => this.emit('ready'));
+      queueMicrotask(() => {
+        const verify = opts.hostVerifier as (key: Buffer) => boolean;
+        if (ssh2Capture.presentedKey && !verify(ssh2Capture.presentedKey)) {
+          this.emit('error', new Error('Host denied (verification failed)'));
+        } else {
+          this.emit('ready');
+        }
+      });
       return this;
     }
     end(): void {}
@@ -57,6 +65,7 @@ import {
 import type { Client } from 'ssh2';
 
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
+const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bssh-hostkey-'));
 
 describe('openClient', () => {
   it('sends keepalive parameters alongside the existing connect fields', async () => {
@@ -86,6 +95,23 @@ describe('openClient', () => {
       keepaliveCountMax: KEEPALIVE_COUNT_MAX,
     });
   });
+
+  it('reports the host key change through the rejected connection and preserves the pinned key', async () => {
+    const home = tmpHome();
+    const key = Buffer.from('expected host key');
+    makeHostVerifier(home, HOST.host, HOST.port)(key);
+    ssh2Capture.presentedKey = Buffer.from('changed host key');
+    try {
+      await expect(openClient({ host: HOST, home, secret: 'PRIVATE KEY' })).rejects.toMatchObject({
+        code: 'HOST_KEY_UNVERIFIED',
+      });
+      ssh2Capture.presentedKey = key;
+      await expect(openClient({ host: HOST, home, secret: 'PRIVATE KEY' })).resolves.toBeDefined();
+    } finally {
+      ssh2Capture.presentedKey = null;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('withPosixShell', () => {
@@ -114,7 +140,6 @@ describe('withPosixShell', () => {
 describe('makeHostVerifier', () => {
   const keyA = Buffer.from('host-key-A');
   const keyB = Buffer.from('host-key-B');
-  const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bssh-hostkey-'));
 
   it('pins each port of one IP separately', () => {
     const home = tmpHome();

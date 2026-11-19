@@ -251,11 +251,10 @@ export class MakerMemoryStore {
     this.assertScopeOk();
     await this.init();
     // 防呆: 不允许把 target 写到正要被删的 source 里 (否则会自删)
-    const targetFilename = buildFilename(opts.target.type, opts.target.name);
-    const sourcesToDelete = opts.sources.filter((s) => s !== targetFilename);
+    const targetFilename = await this.storage.resolveFilename(opts.target.type, opts.target.name);
 
     // 写新的 (撞名时走 update)
-    const writeOpts: WriteOptions = { ...opts.target };
+    const writeOpts: WriteOptions = { ...opts.target, name: targetFilename };
     const targetExists = await this.tryReadRaw(targetFilename);
     if (targetExists) {
       writeOpts.mode = 'update';
@@ -271,7 +270,8 @@ export class MakerMemoryStore {
     // 删源之间有 await, 边界若在窗口内发生, 裸 storage.delete 仍会变更旧 owner
     // 文件; 后置复核无法撤销, 必须在每个删除动作前拦截。
     const deleted: string[] = [];
-    for (const src of sourcesToDelete) {
+    for (const src of opts.sources) {
+      if (src === writeRes.filename) continue;
       try {
         this.assertScopeOk();
         await this.storage.delete(src);

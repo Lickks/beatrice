@@ -342,7 +342,7 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
   const call = useMemo(() => employeeSshCall(employee.id), [employee.id]);
   return (
     <div className={TAB_BODY}>
-      <AwbRemoteHostsSection call={call} allowBrowse={false}
+      <AwbRemoteHostsSection key={employee.id} call={call} allowBrowse={false}
         renderHeader={(action) => <EmployeeTabHeader title={t('tabs.ssh')} hint={t('ssh.hint')}>{action}</EmployeeTabHeader>} />
     </div>
   );

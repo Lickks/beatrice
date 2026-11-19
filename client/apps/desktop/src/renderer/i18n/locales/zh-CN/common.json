@@ -2963,6 +2963,8 @@
         },
         "testing": "测试连接中…",
         "test": "测试连接",
+        "retest": "重新测试",
+        "hostKeyChanged": "SSH 主机指纹已变更，连接被拒绝。请向主机管理员核对指纹，确认后修正执行节点上对应账号的 ~/.ssh/known_hosts.json 中的记录，再重新测试。",
         "testOk": "连接成功",
         "secretUnchanged": "留空则沿用原来的密钥或密码",
         "secretSaved": "已保存，留空则不修改",

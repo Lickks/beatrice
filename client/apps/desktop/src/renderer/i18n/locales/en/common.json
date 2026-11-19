@@ -2964,6 +2964,8 @@
         },
         "testing": "Testing connection…",
         "test": "Test connection",
+        "retest": "Retest",
+        "hostKeyChanged": "The SSH host fingerprint changed, so the connection was refused. Verify the fingerprint with the host administrator, correct the record in ~/.ssh/known_hosts.json for the corresponding account on the execution node, and retest.",
         "testOk": "Connected",
         "secretUnchanged": "Leave blank to keep the current key or password",
         "secretSaved": "Saved. Leave blank to keep it.",

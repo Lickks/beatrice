@@ -73,6 +73,7 @@ export type IpcErrorCode =
   // 这是本机路径问题（缺失 / ~ 未展开 / 路径被改写），不是网络或服务器错误，renderer
   // 据此显示明确的路径错误并允许重新选择密钥 / 编辑主机。
   | 'SSH_KEY_FILE_NOT_FOUND'
+  | 'SSH_HOST_KEY_UNVERIFIED'
   // remote-ssh：远端 agent 阶段
   | 'SSH_NOT_CONNECTED'
   | 'SSH_INSTALL_FAILED'
@@ -279,6 +280,7 @@ const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
   'SSH_CONFIG_IO_FAILED',
   'SSH_HOST_NOT_FOUND',
   'SSH_KEY_FILE_NOT_FOUND',
+  'SSH_HOST_KEY_UNVERIFIED',
   'SSH_NOT_CONNECTED',
   'SSH_INSTALL_FAILED',
   'SSH_EXEC_FAILED',

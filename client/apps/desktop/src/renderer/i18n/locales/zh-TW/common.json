@@ -1724,6 +1724,8 @@
         "secretSaved": "已儲存，留空則不修改",
         "testing": "測試連線中…",
         "test": "測試連線",
+        "retest": "重新測試",
+        "hostKeyChanged": "SSH 主機指紋已變更，連線遭到拒絕。請向主機管理員核對指紋，確認後修正執行節點對應帳號的 ~/.ssh/known_hosts.json 中的記錄，再重新測試。",
         "description": "登記可讓 Beatrice Server 上的 Claude 透過 SSH 執行指令的業務機。主機與金鑰或密碼依帳號隔離，只存於伺服器該帳號目錄；Claude 只能連這裡登記過的機器。",
         "loading": "載入中…",
         "save": "儲存",
