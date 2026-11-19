@@ -27,7 +27,14 @@ vi.mock('../catalog', async (orig) => ({
     labels: [],
     properties: [],
     members: [{ user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' }],
-    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    employees: [
+      { id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true, skills: [
+        { id: 's1', name: 'review-code', description: 'Review changes', enabled: true },
+        { id: 's2', name: 'review-disabled', description: '', enabled: false },
+      ] },
+      { id: 'e2', name: 'Max', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true,
+        skills: [{ id: 's3', name: 'review-data', description: '', enabled: true }] },
+    ],
     squads: [],
     projects: [],
     loaded: true,
@@ -394,6 +401,32 @@ describe('CommentComposer 发送键跟随应用设置', () => {
 });
 
 describe('CommentComposer quick actions', () => {
+  it('immediately filters skills for the assignee and lets a current server preview block them', async () => {
+    post.mockResolvedValue({ employees: [], blocked: [] });
+    render(<CommentComposer issue={{ ...ISSUE, assignee_type: 'employee', assignee_id: 'e1' }} runs={[]} />);
+    const box = typeInto('comment.placeholder|Enter', '/');
+    expect(screen.getByRole('option', { name: /\/note/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /review-code/ })).toBeNull();
+    typeInto('comment.placeholder|Enter', 'rev');
+    expect(screen.getByRole('option', { name: /review-code/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /review-disabled|review-data/ })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('option', { name: /review-code/ })).toBeNull());
+    expect(box.textContent).toContain('/rev');
+  });
+
+  it('offers skills from an employee in the reply thread before considering the issue assignee', async () => {
+    const root = comment({ id: 'root1', author_type: 'employee', author_id: 'e2' }) as TeamComment;
+    render(<CommentComposer issue={{ ...ISSUE, assignee_type: 'employee', assignee_id: 'e1' }} runs={[]}
+                            parentId="root1" thread={[root]} />);
+    const box = typeInto('comment.replyPlaceholder', '/rev');
+    const candidate = screen.getByRole('option', { name: /review-data/ });
+    expect(screen.queryByRole('option', { name: /review-code/ })).toBeNull();
+    await act(async () => { fireEvent.mouseDown(candidate); });
+    await waitFor(() => expect(box.querySelector('[data-mention="skill"]')).toBeTruthy());
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('lists quick actions after "/" and puts the rendered request into the draft', async () => {
     get.mockImplementation(async (path: string) =>
       path.includes('/quick-actions')
@@ -1048,7 +1081,7 @@ describe('in-issue find', () => {
     expect(collectTextMatches(root, '')).toEqual([]);
   });
 
-  it('expands a folded long comment and a resolved thread when the hidden text matches the query', () => {
+  it('shows matches in a long comment and keeps resolved replies hidden until the discussion is opened', () => {
     const long = Array.from({ length: 40 }, (_, i) => (i === 30 ? 'the Needle line' : `line ${i}`)).join('\n');
     const entries = [
       comment({ id: 'big', thread_root_id: 'big', content: long }),
@@ -1065,6 +1098,8 @@ describe('in-issue find', () => {
     expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
     rerender(ui('needle'));
     expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
+    fireEvent.click(document.querySelector('[data-resolved-bar]')!);
     expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
     // 关掉查找恢复收起
     rerender(ui(''));

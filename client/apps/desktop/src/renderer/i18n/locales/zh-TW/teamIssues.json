@@ -462,6 +462,7 @@
     "restartFailed": "沒能停止當前執行，評論還沒有發送。"
   },
   "quickAction": {
+    "note": "新增備註，不喚醒數位員工",
     "label": "快捷操作"
   },
   "relations": {

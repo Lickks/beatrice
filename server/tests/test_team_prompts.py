@@ -462,7 +462,7 @@ def test_chat_dispatch_selects_only_current_member_input_and_enabled_assignments
             if sid != "tsk3":
                 s.add(tm.TeamEmployeeSkill(employee_id=x.emp, skill_id=sid, enabled=enabled, created_at=iso()))
         s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(), updated_at=iso()))
-    content = ("[/verilog-lint](slash://skill/tsk1) [/off-skill](slash://skill/tsk2) [/unmounted](slash://skill/tsk3)"
+    content = ("check [/stale label](slash://skill/tsk1) on foo.v [/off-skill](slash://skill/tsk2) [/unmounted](slash://skill/tsk3)"
                "\n\n> [/quoted](slash://skill/quoted)\n\n`[/code](slash://skill/code)`")
     sent = h.client.post("/team/v1/chats/tch/messages", headers=x.alice["headers"],
                          json={"content": content, "locale": "zh-CN"})
@@ -472,6 +472,10 @@ def test_chat_dispatch_selects_only_current_member_input_and_enabled_assignments
     dispatch = h.ctx.services["runs"].claim_for_node(h.default_node["id"], None)[0]
     assert dispatch["run_id"] == run_id
     assert dispatch["selected_skill_ids"] == ["tsk1"]
+    assert "check /team-verilog-lint on foo.v" in dispatch["prompt"]
+    assert "slash://skill/tsk1" not in dispatch["prompt"]
+    assert "[/off-skill](slash://skill/tsk2)" in dispatch["prompt"]
+    assert "> [/quoted](slash://skill/quoted)" in dispatch["prompt"]
     with h.ctx.session() as s:
         background = h.ctx.services["chat"].send(s, s.get(tm.TeamChat, "tch"), x.alice["id"], content)
     assert build(h, x, background["run_id"])["selected_skill_ids"] == []
@@ -480,11 +484,22 @@ def test_chat_dispatch_selects_only_current_member_input_and_enabled_assignments
 def test_comment_skill_selections_ignore_agent_authored_and_quoted_replies() -> None:
     h = TeamHarness()
     x = setup(h)
-    quoted = add_comment(h, x.alice["id"], "> [/example](slash://skill/example)\n\n[/lint](slash://skill/lint)")
+    with h.ctx.session() as s:
+        for skill_id in ("lint", "review", "example", "agent"):
+            s.add(tm.TeamSkill(id=skill_id, space_id="tsp", name=skill_id, created_by=x.alice["id"],
+                              created_at=iso(), updated_at=iso()))
+            s.add(tm.TeamEmployeeSkill(employee_id=x.emp, skill_id=skill_id, enabled=True, created_at=iso()))
+    quoted = add_comment(h, x.alice["id"], "> [/example](slash://skill/example)\n\n[/lint](slash://skill/lint) src/main")
     agent = add_comment(h, x.emp, "[/agent](slash://skill/agent)", author_type="employee")
     trigger = add_comment(h, x.alice["id"], "[/review](slash://skill/review)")
-    run = add_run(h, x, trigger_comment_id=trigger, coalesced_comment_ids_json=[quoted, agent])
+    run = add_run(h, x, trigger_comment_id=trigger, coalesced_comment_ids_json=[quoted, agent], model="m")
     assert build(h, x, run)["selected_skill_ids"] == ["lint", "review"]
+    dispatch = h.ctx.services["runs"].claim_for_node(h.default_node["id"], None)[0]
+    assert dispatch["selected_skill_ids"] == ["lint", "review"]
+    assert "/team-lint src/main" in dispatch["prompt"]
+    assert "slash://skill/review" not in dispatch["prompt"] and "[NEW COMMENT]" in dispatch["prompt"]
+    assert "[/example](slash://skill/example)" in dispatch["prompt"]
+    assert "[/agent](slash://skill/agent)" in dispatch["prompt"]
 
 
 def test_autopilot_and_quick_create_prompts() -> None:

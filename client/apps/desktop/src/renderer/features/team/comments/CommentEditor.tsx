@@ -49,7 +49,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { dedupFiles, isImageFile } from '../issues/attachments';
-import { MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../issues/mentions';
+import { isNote, MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../issues/mentions';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
@@ -81,6 +81,8 @@ export interface ComposerTrigger {
   to: number;
 }
 
+export type RoutingMention = { kind: MentionKind; id: string };
+
 export interface CommentEditorHandle {
   /** 把 [from, to) 换成一段 Markdown，光标落到它后面 */
   replace(from: number, to: number, markdown: string): void;
@@ -102,6 +104,8 @@ export interface CommentEditorHandle {
   flush(): void;
   /** 有还在传的或传失败还没移除的上传占位（提交时现读，按钮的禁用态会慢一帧；见 uploadPlaceholder） */
   hasActiveUploads(): boolean;
+  /** 斜杠菜单现读当前文档里的提及，避免等待 Markdown 防抖和网络预览。 */
+  readCommentRouting(): { mentions: RoutingMention[]; note: boolean; pendingMarkdown: boolean };
 }
 
 function MentionView({ node }: NodeViewProps) {
@@ -517,6 +521,15 @@ export const CommentEditor = forwardRef<
         editor.view.focus();
       },
       flush: () => flushRef.current(),
+      readCommentRouting() {
+        const mentions: RoutingMention[] = [];
+        const doc = editor?.state.doc;
+        doc?.descendants((node) => {
+          if (node.type.name === 'blockquote' || node.type.name === 'codeBlock') return false;
+          if (node.type.name === MENTION_NODE && node.attrs.id) mentions.push(node.attrs as RoutingMention);
+        });
+        return { mentions, note: !!doc && isNote(doc.textBetween(0, doc.content.size, '\n', leafText)), pendingMarkdown: !!pendingChange.current };
+      },
       clear() {
         lastEmitted.current = null;
         editor?.commands.clearContent(true);
