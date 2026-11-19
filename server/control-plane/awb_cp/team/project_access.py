@@ -1,0 +1,324 @@
+"""项目可见性，供 HTTP、工具、查询及运行入口复用。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import and_, exists, false, or_, select, true
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, RunIdentity, TeamNotFound
+
+WORKSPACE = "workspace"
+PRIVATE = "private"
+
+# None 只用于受信任的后台内部操作。空元组代表无用户授权的运行，只能访问公开项目。
+Principals = tuple[str, ...] | None
+
+
+def member(user_id: str) -> tuple[str, ...]:
+    return (user_id,)
+
+
+def for_run(session: Session, run: tm.TeamRun) -> tuple[str, ...]:
+    employee = session.get(tm.TeamEmployee, run.employee_id)
+    if employee is None or employee.archived_at or employee.deleted_at or not employee.owner_id:
+        return ()
+    return employee_principals(employee, run.originator_user_id)
+
+
+def for_actor(session: Session, actor_type: str, actor_id: str, run_id: str | None = None) -> Principals:
+    if actor_type == ACTOR_MEMBER:
+        return member(actor_id)
+    if actor_type == ACTOR_EMPLOYEE:
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        return for_run(session, run) if run and run.employee_id == actor_id else ()
+    return None
+
+
+def for_identity(session: Session, ident: RunIdentity) -> Principals:
+    return for_actor(session, ident.actor_type, ident.employee_id, ident.run_id)
+
+
+def predicate(principals: Principals, project: Any = tm.TeamProject) -> Any:
+    if principals is None:
+        return true()
+    M, S = tm.TeamProjectMember, tm.TeamMember
+    membership = [
+        exists(select(M.user_id).where(
+            M.project_id == project.id, M.space_id == project.space_id, M.user_id == user_id,
+            exists(select(S.user_id).where(S.space_id == M.space_id, S.user_id == M.user_id)),
+        )).correlate(project)
+        for user_id in principals
+    ]
+    return or_(project.visibility == WORKSPACE, and_(*membership) if membership else false())
+
+
+def project_reference(space_id: str, project_id: Any, principals: Principals) -> Any:
+    """项目为空的任务仍可见。此条件放在分页、聚合和预取之前。"""
+    if principals is None:
+        return true()
+    P = tm.TeamProject
+    allowed = select(P.id).where(P.space_id == space_id, predicate(principals)).correlate(None)
+    return or_(project_id.is_(None), project_id.in_(allowed))
+
+
+def issue_reference(space_id: str, issue_id: Any, principals: Principals) -> Any:
+    if principals is None:
+        return true()
+    I = tm.TeamIssue
+    allowed = select(I.id).where(I.space_id == space_id, project_reference(space_id, I.project_id, principals)).correlate(None)
+    return or_(issue_id.is_(None), issue_id.in_(allowed))
+
+
+def project_visible(session: Session, project: tm.TeamProject, principals: Principals) -> bool:
+    if principals is None or project.visibility == WORKSPACE:
+        return True
+    return bool(principals) and all(
+        session.get(tm.TeamMember, (project.space_id, user_id)) is not None
+        and session.get(tm.TeamProjectMember, (project.id, user_id)) is not None
+        for user_id in principals
+    )
+
+
+def allows(session: Session, space_id: str, project_id: str | None, principals: Principals) -> bool:
+    if project_id is None or principals is None:
+        return True
+    project = session.get(tm.TeamProject, project_id)
+    return project is not None and project.space_id == space_id and project_visible(session, project, principals)
+
+
+def require_project(session: Session, project: tm.TeamProject, principals: Principals) -> None:
+    if not project_visible(session, project, principals):
+        raise TeamNotFound("project not found", "team_project_not_found")
+
+
+def require_issue(session: Session, issue: tm.TeamIssue, principals: Principals) -> None:
+    if not allows(session, issue.space_id, issue.project_id, principals):
+        raise TeamNotFound("issue not found", "team_issue_not_found")
+
+
+def require_resource(session: Session, resource: tm.TeamProjectResource, principals: Principals,
+                     code: str = "team_project_resource_not_found") -> None:
+    if not allows(session, resource.space_id, resource.project_id, principals):
+        raise TeamNotFound("project resource not found", code)
+
+
+def employee_principals(employee: tm.TeamEmployee, originator: str | None) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((originator or employee.owner_id, employee.owner_id))) if employee.owner_id else ()
+
+
+def chat_project(session: Session, chat: tm.TeamChat | None, principals: Principals) -> str | None:
+    if chat is None or chat.project_id is None:
+        return None
+    bound = (*principals, chat.user_id) if principals else ()
+    return chat.project_id if allows(session, chat.space_id, chat.project_id, bound) else None
+
+
+def run_projects(session: Session, run: tm.TeamRun) -> set[str]:
+    """运行可能读取所在项目、父任务项目，以及派发时已注入的项目。"""
+    context = run.context_json or {}
+    projects = set(context.get("access_project_ids") or ())
+    dispatch = context.get("chat_dispatch") or {}
+    if project_id := (dispatch.get("workspace") or {}).get("project_id"):
+        projects.add(project_id)
+    if run.issue_id:
+        issue = session.get(tm.TeamIssue, run.issue_id)
+        if issue and issue.project_id:
+            projects.add(issue.project_id)
+    if run.autopilot_run_id:
+        record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+        autopilot = session.get(tm.TeamAutopilot, record.autopilot_id) if record else None
+        if autopilot and autopilot.project_id:
+            projects.add(autopilot.project_id)
+    if run.kind == "quick_create":
+        parent_id = context.get("parent_issue_id")
+        parent = session.get(tm.TeamIssue, parent_id) if parent_id else None
+        projects.update(project_id for project_id in (context.get("project_id"), parent.project_id if parent else None)
+                        if project_id)
+    return projects
+
+
+def hidden_projects(session: Session, space_id: str, principals: Principals) -> set[str]:
+    P = tm.TeamProject
+    return set(session.scalars(select(P.id).where(P.space_id == space_id, ~predicate(principals))))
+
+
+def allows_run(session: Session, run: tm.TeamRun, principals: Principals) -> bool:
+    return all(allows(session, run.space_id, project_id, principals) for project_id in run_projects(session, run))
+
+
+def require_run(session: Session, run: tm.TeamRun, principals: Principals) -> None:
+    if not allows_run(session, run, principals):
+        raise TeamNotFound("run not found", "team_run_not_found")
+
+
+def blob_projects(session: Session, blob: tm.TeamBlob) -> set[str]:
+    projects = {blob.project_id} if blob.project_id else set()
+    A, I = tm.TeamAttachment, tm.TeamIssue
+    projects.update(session.scalars(select(I.project_id).join(A, A.issue_id == I.id)
+                                   .where(A.blob_id == blob.id, I.project_id.is_not(None)).distinct()))
+    if blob.run_id and (run := session.get(tm.TeamRun, blob.run_id)) is not None:
+        projects.update(run_projects(session, run))
+    return projects
+
+
+def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals) -> bool:
+    return all(allows(session, blob.space_id, project_id, principals) for project_id in blob_projects(session, blob))
+
+
+def _issue_project(session: Session, issue_id: Any) -> str | None:
+    issue = session.get(tm.TeamIssue, issue_id) if isinstance(issue_id, str) and issue_id else None
+    return issue.project_id if issue else None
+
+
+def activity_projects(session: Session, action: str, details: dict[str, Any]) -> set[str]:
+    projects = set(details.get("scope_project_ids") or ())
+    if action == "project_changed":
+        projects.update(pid for key in ("from", "to") if (pid := details.get(key)))
+    issue_ids = [details.get(key) for key in ("original_id", "duplicate_id", "issue_id")]
+    if action == "parent_changed":
+        issue_ids.extend(details.get(key) for key in ("from", "to"))
+    projects.update(pid for iid in issue_ids if (pid := _issue_project(session, iid)))
+    return projects
+
+
+def activity_visible(session: Session, space_id: str, action: str, details: dict[str, Any], principals: Principals) -> bool:
+    return all(allows(session, space_id, pid, principals) for pid in activity_projects(session, action, details))
+
+
+def _event_projects(session: Session, event_type: str, payload: dict[str, Any]) -> set[str]:
+    projects: set[str] = set()
+    if event_type == "activity:created" and isinstance(payload.get("entry"), dict):
+        activity = payload["entry"]
+        projects.update(activity_projects(session, activity.get("action") or "", activity.get("details") or {}))
+    for view in (payload, payload.get("details"), payload.get("issue"), payload.get("resource"),
+                 payload.get("merge_request"), payload.get("item"), payload.get("autopilot")):
+        if not isinstance(view, dict):
+            continue
+        if isinstance(project_id := view.get("project_id"), str) and project_id:
+            projects.add(project_id)
+        if project_id := _issue_project(session, view.get("issue_id")):
+            projects.add(project_id)
+        details = view.get("details")
+        if isinstance(details, dict):
+            if isinstance(project_id := details.get("project_id"), str) and project_id:
+                projects.add(project_id)
+            projects.update(pid for pid in (details.get("scope_project_ids") or []) if isinstance(pid, str))
+    project = payload.get("project")
+    if isinstance(project, dict) and project.get("id"):
+        projects.add(project["id"])
+    for issue_id in payload.get("linked_issue_ids") or []:
+        if project_id := _issue_project(session, issue_id):
+            projects.add(project_id)
+    if event_type == "display:changed":
+        if payload.get("kind") == "team_projects" and payload.get("id"):
+            projects.add(payload["id"])
+        if payload.get("kind") == "team_issues":
+            if project_id := _issue_project(session, payload.get("id")):
+                projects.add(project_id)
+    if event_type.startswith(("run:", "supplement:")):
+        run_id = payload.get("run_id") or (payload.get("id") if event_type.startswith("run:") else None)
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        if run:
+            projects.update(run_projects(session, run))
+    if event_type.startswith("autopilot:") and (ap_id := payload.get("autopilot_id")):
+        ap = session.get(tm.TeamAutopilot, ap_id)
+        if ap and ap.project_id:
+            projects.add(ap.project_id)
+    return projects
+
+
+def restricted_run(view: dict[str, Any]) -> dict[str, Any]:
+    """保留工作负载行。任务、项目、调用内容和结果均不进入受限运行。"""
+    fields = ("id", "space_id", "employee_id", "kind", "status", "priority", "attempt", "max_attempts",
+              "created_at", "dispatched_at", "started_at", "completed_at", "usage")
+    return {**{field: view[field] for field in fields if field in view}, "restricted": True}
+
+
+def redact_issue_links(view: dict[str, Any], visible_issue: Any) -> dict[str, Any]:
+    hidden = {}
+    for field in ("parent_id", "duplicate_of_issue_id"):
+        if (issue_id := view.get(field)) and not visible_issue(issue_id):
+            hidden[field] = None
+            if field == "duplicate_of_issue_id" and "duplicate_of" in view:
+                hidden["duplicate_of"] = None
+    for field in ("unblock", "unblock_json"):
+        unblock = view.get(field)
+        if isinstance(unblock, dict) and (issue_id := unblock.get("issue_id")) and not visible_issue(issue_id):
+            hidden[field] = None
+    return {**view, **hidden} if hidden else view
+
+
+_RUN_STATUS_EVENTS = frozenset({"run:queued", "run:dispatched", "run:running", "run:waiting_local_directory",
+                               "run:completed", "run:failed", "run:cancelled"})
+
+
+def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """事务内解析受众，提交后再推。无名单的私有项目没有内容接收者。"""
+    P, M, S = tm.TeamProject, tm.TeamProjectMember, tm.TeamMember
+    spaces = {value for event in events if (value := event["space_id"])}
+    if not spaces:
+        return events
+    private: dict[str, set[str]] = {}
+    rows = session.execute(select(P.id, S.user_id).outerjoin(M, (M.project_id == P.id) & (M.space_id == P.space_id))
+                           .outerjoin(S, (S.space_id == P.space_id) & (S.user_id == M.user_id))
+                           .where(P.space_id.in_(spaces), P.visibility == PRIVATE))
+    for pid, uid in rows:
+        current = private.setdefault(pid, set())
+        if uid:
+            current.add(uid)
+    for event in events:
+        for project_id, members in event.get("_deleted_projects", {}).items():
+            private[project_id] = set(members)
+    if not private:
+        return [{key: value for key, value in event.items() if not key.startswith("_")} for event in events]
+
+    def visible_issue(uid: str, issue_id: Any) -> bool:
+        project_id = _issue_project(session, issue_id)
+        return project_id not in private or uid in private[project_id]
+
+    def recipients(space_id: str) -> set[str]:
+        if space_id not in members_by_space:
+            members_by_space[space_id] = set(session.scalars(select(S.user_id).where(S.space_id == space_id)))
+        return members_by_space[space_id]
+
+    members_by_space: dict[str, set[str]] = {}
+    output = []
+    for raw in events:
+        event = {key: value for key, value in raw.items() if not key.startswith("_")}
+        event_type, space_id, payload = event["type"], event["space_id"], event["payload"]
+        if not space_id:
+            output.append(event)
+            continue
+        ids = _event_projects(session, event_type, payload)
+        ids.update(raw.get("_project_ids") or ())
+        scopes = [private[project_id] for project_id in ids if project_id in private]
+        # 旧项目的位置、属性和关联不得随移动广播给原本无权的人。
+        views = {key: payload[key] for key in ("issue", "prev") if isinstance(payload.get(key), dict)}
+        needs_projection = any(
+            ((pid := view.get("project_id")) and pid in private)
+            or any(_issue_project(session, view.get(field)) in private for field in ("parent_id", "duplicate_of_issue_id"))
+            or any(isinstance(view.get(field), dict) and _issue_project(session, view[field].get("issue_id")) in private
+                   for field in ("unblock", "unblock_json"))
+            for view in views.values()
+        )
+        if not scopes and not needs_projection:
+            output.append(event)
+            continue
+        audience = set.intersection(*scopes) if scopes else recipients(space_id)
+        if target := event["user_id"]:
+            audience = audience & {target}
+        elif event_type in _RUN_STATUS_EVENTS and scopes:
+            for uid in sorted(recipients(space_id) - audience):
+                output.append({**event, "user_id": uid, "payload": restricted_run(payload)})
+        for uid in sorted(audience):
+            projected = dict(payload)
+            for key, view in views.items():
+                if key == "prev" and (pid := view.get("project_id")) in private and uid not in private[pid]:
+                    projected.pop("prev", None)
+                else:
+                    projected[key] = redact_issue_links(view, lambda issue_id: visible_issue(uid, issue_id))
+            output.append({**event, "user_id": uid, "payload": projected})
+    return output

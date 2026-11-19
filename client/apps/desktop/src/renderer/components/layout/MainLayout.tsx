@@ -660,7 +660,7 @@ export function MainLayout() {
         void joinByShareLink(payload.code);
         return;
       }
-      if (payload.type === 'team-issue' || payload.type === 'team-chat') {
+      if (payload.type === 'team-issue' || payload.type === 'team-chat' || payload.type === 'team-project') {
         navigate(teamDeepLinkPath(payload));
         return;
       }

@@ -581,6 +581,9 @@
     "confirm": "保存并通知"
   },
   "menu": {
+    "copyTitleLink": "复制带标题的链接",
+    "titleLinkCopied": "已复制标题和链接",
+    "titleLinkFailed": "复制标题和链接失败",
     "rename": "重命名任务",
     "relations": "关系",
     "createSubIssue": "创建子任务",

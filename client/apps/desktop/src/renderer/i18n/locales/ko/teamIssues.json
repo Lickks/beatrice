@@ -581,6 +581,9 @@
     "confirm": "저장하고 알림"
   },
   "menu": {
+    "copyTitleLink": "제목과 링크 복사",
+    "titleLinkCopied": "제목과 링크를 복사했습니다",
+    "titleLinkFailed": "제목과 링크를 복사할 수 없습니다",
     "rename": "작업 이름 변경",
     "relations": "관계",
     "createSubIssue": "하위 작업 만들기",

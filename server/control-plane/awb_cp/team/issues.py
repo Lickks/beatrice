@@ -50,7 +50,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -189,7 +189,7 @@ def identifier(session: Session, issue: tm.TeamIssue) -> str:
     return f"{space.issue_prefix if space else ''}-{issue.number}"
 
 
-def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, Any]]:
+def issue_views(session: Session, issues: list[tm.TeamIssue], principals: access.Principals = None) -> list[dict[str, Any]]:
     if not issues:
         return []
     labels: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -274,6 +274,15 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "created_at": issue.created_at,
             "updated_at": issue.updated_at,
         })
+    if principals is not None:
+        refs = {value for view in out for value in (view["parent_id"], view["duplicate_of_issue_id"],
+                (view["unblock"] or {}).get("issue_id")) if value}
+        if refs:
+            I = tm.TeamIssue
+            P = tm.TeamProject
+            visible = set(session.scalars(select(I.id).outerjoin(P, P.id == I.project_id)
+                          .where(I.id.in_(refs), or_(I.project_id.is_(None), access.predicate(principals)))))
+            out = [access.redact_issue_links(view, visible.__contains__) for view in out]
     return out
 
 
@@ -309,12 +318,12 @@ def live_duplicate_of(issue: tm.TeamIssue) -> str | None:
     return issue.duplicate_of_issue_id if issue.status == "cancelled" else None
 
 
-def issue_view(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
-    return issue_views(session, [issue])[0]
+def issue_view(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
+    return issue_views(session, [issue], principals)[0]
 
 
-def issue_detail(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
-    view = issue_view(session, issue)
+def issue_detail(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
+    view = issue_view(session, issue, principals)
     view["attachments"] = [attachment_view(a) for a in session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.issue_id == issue.id, tm.TeamAttachment.comment_id.is_(None))
         .order_by(tm.TeamAttachment.created_at))]
@@ -340,7 +349,9 @@ def get_issue(session: Session, issue_id: str, space_id: str | None = None) -> t
 def load_issue_for_user(session: Session, issue_id: str, user_id: str) -> tuple[tm.TeamIssue, str]:
     """取任务并校验成员资格；外人与不存在同样 404。返回 (任务, 角色)。"""
     issue = get_issue(session, issue_id)
-    return issue, require_member(session, issue.space_id, user_id)
+    role = require_member(session, issue.space_id, user_id)
+    access.require_issue(session, issue, access.member(user_id))
+    return issue, role
 
 
 def _bad(message: str, code: str = "team_issue_invalid") -> TeamError:
@@ -428,11 +439,12 @@ def validate_assignee(
         raise _bad("assignee_type must be 'member', 'employee', or 'squad'")
 
 
-def _validate_parent(session: Session, issue: tm.TeamIssue, parent_id: str) -> None:
+def _validate_parent(session: Session, issue: tm.TeamIssue, parent_id: str,
+                     principals: access.Principals = None) -> None:
     if parent_id == issue.id:
         raise _bad("an issue cannot be its own parent")
     cursor = session.get(tm.TeamIssue, parent_id)
-    if cursor is None or cursor.space_id != issue.space_id:
+    if cursor is None or cursor.space_id != issue.space_id or not access.allows(session, issue.space_id, cursor.project_id, principals):
         raise _bad("parent issue not found in this team space")
     seen = {parent_id}
     while cursor.parent_id:
@@ -582,6 +594,7 @@ def _apply_fields(
     if unknown:
         raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
     new: dict[str, Any] = {}
+    principals = access.for_actor(session, actor_type, actor_id, run_id)
     if "title" in f:
         title = str(f["title"] or "").strip()
         if not title:
@@ -616,7 +629,7 @@ def _apply_fields(
     if "parent_id" in f:
         parent_id = f["parent_id"] or None
         if parent_id and parent_id != issue.parent_id:
-            _validate_parent(session, issue, parent_id)
+            _validate_parent(session, issue, parent_id, principals)
         new["parent_id"] = parent_id
     if "project_id" in f:
         project_id = f["project_id"] or None
@@ -624,11 +637,22 @@ def _apply_fields(
             entering = issue.project_id != project_id
             lock = entering and not preview
             project = session.get(tm.TeamProject, project_id, with_for_update=lock, populate_existing=lock)
-            if project is None or project.space_id != issue.space_id:
+            if project is None or project.space_id != issue.space_id or not access.project_visible(session, project, principals):
                 raise _bad("project not found in this team space")
             if project.archived_at and entering:
                 raise TeamError("this project is archived", "team_project_archived")
         new["project_id"] = project_id
+    project_id = new.get("project_id", issue.project_id)
+    assignee = new.get("assignee_type", issue.assignee_type), new.get("assignee_id", issue.assignee_id)
+    if project_id and assignee[1] and (project_id != issue.project_id or assignee != (issue.assignee_type, issue.assignee_id)):
+        employee_id = assignee[1] if assignee[0] == ACTOR_EMPLOYEE else None
+        if assignee[0] == ACTOR_SQUAD:
+            squad = session.get(tm.TeamSquad, assignee[1])
+            employee_id = squad.leader_id if squad else None
+        if employee_id:
+            employee = session.get(tm.TeamEmployee, employee_id)
+            if employee and not access.allows(session, issue.space_id, project_id, access.member(employee.owner_id)):
+                raise TeamForbidden("the digital employee's owner is not a member of this project", "team_project_access_blocked")
     if "stage" in f:
         stage = f["stage"]
         if stage is not None and (isinstance(stage, bool) or not isinstance(stage, int) or stage < 1):
@@ -738,7 +762,8 @@ def _unblock_value(session: Session, issue: tm.TeamIssue, value: Any, *, actor_t
         if owner_type or owner_id or ask:
             raise _bad("unblock takes either owner_type + owner_id + ask, or issue_id, not both")
         other = session.get(tm.TeamIssue, waiting)
-        if other is None or other.space_id != issue.space_id:
+        if other is None or other.space_id != issue.space_id or not access.allows(
+                session, issue.space_id, other.project_id, access.for_actor(session, actor_type, actor_id, run_id)):
             raise _bad("the issue this one waits on was not found in this team space")
         if other.id == issue.id:
             raise _bad("an issue cannot wait on itself")
@@ -815,15 +840,19 @@ def link_attachments(
     if not isinstance(blob_ids, list):
         raise _bad("attachment_ids must be an array of blob ids")
     out = []
+    issue = session.get(tm.TeamIssue, issue_id)
+    principals = access.for_actor(session, uploader_type, uploader_id, run_id)
     for blob_id in dict.fromkeys(map(str, blob_ids)):
-        blob = session.get(tm.TeamBlob, blob_id)
-        if blob is None or blob.space_id != space_id:
+        blob = session.get(tm.TeamBlob, blob_id, with_for_update=True, populate_existing=True)
+        if blob is None or blob.space_id != space_id or not access.allows_blob(session, blob, principals):
             raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
         exists = session.scalar(select(tm.TeamAttachment.id).where(
             tm.TeamAttachment.blob_id == blob_id, tm.TeamAttachment.issue_id == issue_id,
             tm.TeamAttachment.comment_id.is_(None) if comment_id is None else tm.TeamAttachment.comment_id == comment_id))
         if exists:
             continue
+        if blob.project_id is None and issue is not None:
+            blob.project_id = issue.project_id
         row = tm.TeamAttachment(
             id=new_id("tatt"), space_id=space_id, blob_id=blob_id, issue_id=issue_id, comment_id=comment_id,
             run_id=run_id, uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
@@ -905,7 +934,8 @@ def _record_duplicate_mark(session: Session, issue: tm.TeamIssue, prev: dict[str
     return wrote
 
 
-def _prepare_duplicate_mark(session: Session, issue: tm.TeamIssue, f: dict[str, Any]) -> str | None:
+def _prepare_duplicate_mark(session: Session, issue: tm.TeamIssue, f: dict[str, Any],
+                            principals: access.Principals = None) -> str | None:
     """照 Multica parseDuplicateMark / lockAndCheckDuplicateMark：``duplicate_of_issue_id`` 把这次写入变成改状态为
     cancelled 并记下原任务。只有一层：原任务自己不能是重复，已被别人标为重复的任务也不能再标。
     取消标记就是把状态改离 cancelled。返回要记下的原任务 id。"""
@@ -919,7 +949,7 @@ def _prepare_duplicate_mark(session: Session, issue: tm.TeamIssue, f: dict[str, 
     if f.get("status") not in (None, "cancelled"):
         raise _bad("a duplicate is cancelled; status must be cancelled or omitted")
     target = session.get(tm.TeamIssue, str(target_id))
-    if target is None or target.space_id != issue.space_id:
+    if target is None or target.space_id != issue.space_id or not access.allows(session, issue.space_id, target.project_id, principals):
         raise _bad("duplicate target not found in this team space", "team_issue_duplicate_target_not_found")
     if live_duplicate_of(target):
         raise TeamConflict("the target issue is itself a duplicate; mark this issue as a duplicate of its original "
@@ -1099,12 +1129,12 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
     project_id = str(body.get("project_id") or "").strip() or None
     if project_id:
         project = session.get(tm.TeamProject, project_id)
-        if project is None or project.space_id != space_id:
+        if project is None or project.space_id != space_id or not access.project_visible(session, project, access.member(user_id)):
             raise _bad("project not found")
     parent_id = str(body.get("parent_issue_id") or "").strip() or None
     if parent_id:
         parent = session.get(tm.TeamIssue, parent_id)
-        if parent is None or parent.space_id != space_id:
+        if parent is None or parent.space_id != space_id or not access.allows(session, space_id, parent.project_id, access.member(user_id)):
             raise _bad("parent issue not found in this team space")
     # attachment_ids：回形针 / 拖进来的；inline_attachment_ids：粘贴进正文的（正文里写着 ``attachment://<id>``），建出的任务上标「从正文嵌入」
     picked: dict[str, list[str]] = {}
@@ -1114,7 +1144,7 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
             raise _bad(f"{key} must be an array of blob ids")
         for blob_id in ids:
             blob = session.get(tm.TeamBlob, str(blob_id))
-            if blob is None or blob.space_id != space_id:
+            if blob is None or blob.space_id != space_id or not access.allows_blob(session, blob, access.member(user_id)):
                 raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
         picked[key] = [str(b) for b in ids]
     context = {k: v for k, v in {
@@ -1140,12 +1170,14 @@ def update_issue(
     ``label_ids`` 是整组替换、``attachment_ids`` 是追加、``duplicate_of_issue_id`` 标为重复。没有实际变化时不写库、不发事件。
     ``stop_previous_assignee_runs``：这次改状态触发工作流交接时，停掉上一位负责人的运行（第 15 项）。"""
     issue = get_issue(session, issue_id)
+    principals = access.for_actor(session, actor_type, actor_id, run_id)
+    access.require_issue(session, issue, principals)
     if expected_revision is not None:
         session.refresh(issue, with_for_update=True)  # 先锁行再比版本，并发的两个写才会串行
         check_revision(expected_revision, issue.revision, "issue was changed by someone else; reload and retry",
-                       "team_issue_revision_conflict", lambda: {"issue": issue_view(session, issue)})
+                       "team_issue_revision_conflict", lambda: {"issue": issue_view(session, issue, principals)})
     f = dict(fields)
-    duplicate_of = _prepare_duplicate_mark(session, issue, f)
+    duplicate_of = _prepare_duplicate_mark(session, issue, f, principals)
     _workflow_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
                    stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
@@ -1175,6 +1207,10 @@ def update_issue(
     issue.updated_at = issue.last_activity_at = now
     _record_changes(session, issue, prev, changes, actor_type, actor_id)
     view = issue_view(session, issue)
+    if "project_id" in changes and any(
+            project.visibility == access.PRIVATE for project_id in (prev.get("project_id"), issue.project_id)
+            if project_id and (project := session.get(tm.TeamProject, project_id)) is not None):
+        publish(session, "project_access:changed", {}, space_id=issue.space_id)
     publish(session, "issue:updated", {"issue": view, "issue_revision": int(issue.revision),
                                        "changes": sorted(changes), "prev": prev},
             space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
@@ -1380,10 +1416,12 @@ def _forbid_delete(session: Session, issue: tm.TeamIssue, actor_type: str, actor
                             "and team-space owners or admins", "team_issue_delete_forbidden")
 
 
-def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str) -> None:
+def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str,
+                 run_id: str | None = None) -> None:
     """删任务连同评论、附件行、表情、标签关联、动态、订阅、置顶；子任务脱离父任务。
     先发 ``issue.deleted``，让第 6 项在任务还在时取消运行。"""
     issue = get_issue(session, issue_id)
+    access.require_issue(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
     _forbid_delete(session, issue, actor_type, actor_id)
     ctx.bus.emit(session, "issue.deleted", issue=issue, actor_type=actor_type, actor_id=actor_id)
     wake_waiting_issues(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, deleted=True)
@@ -1419,8 +1457,8 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
                 space_id=child.space_id, actor_type=actor_type, actor_id=actor_id)
     space_id = issue.space_id
     session.delete(issue)
-    publish(session, "issue:deleted", {"issue_id": issue_id}, space_id=space_id,
-            actor_type=actor_type, actor_id=actor_id)
+    publish(session, "issue:deleted", {"issue_id": issue_id}, space_id=space_id, actor_type=actor_type,
+            actor_id=actor_id, project_ids=(issue.project_id,) if issue.project_id else ())
 
 
 # ---------------------------------------------------------------------------
@@ -1468,13 +1506,15 @@ def _my_work(space_id: str, user_id: str) -> Any:
 
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
                   scope: str | None = None, skip: tuple[str, ...] = (),
-                  matched: dict[str, list[str]] | None = None) -> list[Any]:
+                  matched: dict[str, list[str]] | None = None, principals: access.Principals = None) -> list[Any]:
     """:func:`query_issues` 的筛选条件；``skip`` 里的维度（status / priority / assignee / creator / project /
     project_status / label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。
     ``matched``：同一请求里多次建条件时传同一个 dict，属性 / metadata 匹配只扫一遍空间。"""
     matched = {} if matched is None else matched
     I = tm.TeamIssue
-    conds: list[Any] = [I.space_id == space_id]
+    if principals is None and user_id is not None:
+        principals = access.member(user_id)
+    conds: list[Any] = [I.space_id == space_id, access.project_reference(space_id, I.project_id, principals)]
     statuses = status_map(session, space_id)
     archived = params.get("archived") or "exclude"
     if archived == "exclude":
@@ -1536,7 +1576,7 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if parent == "none":
         conds.append(I.parent_id.is_(None))
     elif parent:
-        conds.append(I.parent_id == parent)
+        conds.extend([I.parent_id == parent, access.issue_reference(space_id, I.parent_id, principals)])
     q = (params.get("q") or "").strip()
     if q:
         ors = []
@@ -1599,7 +1639,7 @@ def count_issues(session: Session, space_id: str, params: Any, *, user_id: str,
 
 
 def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
-                 scope: str | None = None) -> dict[str, Any]:
+                 scope: str | None = None, principals: access.Principals = None) -> dict[str, Any]:
     """筛选（同一项内 OR、不同项 AND）：
 
     - ``status`` / ``status_category`` / ``priority``：逗号分隔
@@ -1627,7 +1667,9 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
     带 ``group_by`` 时按组分页，见 :func:`_grouped`。
     """
-    conds = _filter_conds(session, space_id, params, user_id=user_id, scope=scope)
+    if principals is None and user_id is not None:
+        principals = access.member(user_id)
+    conds = _filter_conds(session, space_id, params, user_id=user_id, scope=scope, principals=principals)
     statuses = status_map(session, space_id)
     I = tm.TeamIssue
 
@@ -1660,10 +1702,10 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     except ValueError as error:
         raise _bad("limit and offset must be integers") from error
     if params.get("group_by"):
-        return _grouped(session, space_id, conds, order_by, params, limit=limit, offset=offset)
+        return _grouped(session, space_id, conds, order_by, params, limit=limit, offset=offset, principals=principals)
     total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
     rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
-    return {"issues": _list_views(session, rows), "total": int(total)}
+    return {"issues": _list_views(session, rows, principals), "total": int(total)}
 
 
 def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
@@ -1701,9 +1743,9 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
     return {"total": int(total), "facets": {d: {k: int(n) for k, n in v.items()} for d, v in facets.items()}}
 
 
-def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, Any]]:
-    views = issue_views(session, rows)
-    progress = _child_progress(session, rows)
+def _list_views(session: Session, rows: list[tm.TeamIssue], principals: access.Principals) -> list[dict[str, Any]]:
+    views = issue_views(session, rows, principals)
+    progress = _child_progress(session, rows, principals)
     for view in views:
         view["child_progress"] = progress.get(view["id"], {"total": 0, "done": 0})
     return views
@@ -1744,7 +1786,7 @@ def _group_limits(params: Any) -> dict[str, int]:
 
 
 def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[Any], params: Any, *,
-             limit: int, offset: int) -> dict[str, Any]:
+             limit: int, offset: int, principals: access.Principals) -> dict[str, Any]:
     """按组分页（照 Multica issue_table groups / rows）：计数按全量算，都在 SQL 里分组。
 
     - 不带 ``group``：每组按排序取前 ``per_group`` 条（默认 50，最大 500；``group_limit`` 单独给某几组更多），
@@ -1761,7 +1803,7 @@ def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[A
         total = session.scalar(select(func.count()).select_from(I).where(*visible, key == only)) or 0
         ids = list(session.scalars(select(I.id).where(*visible, key == only).order_by(*order_by)
                                    .offset(offset).limit(limit)))
-        return {"issues": _load_ordered(session, ids), "total": int(total)}
+        return {"issues": _load_ordered(session, ids, principals), "total": int(total)}
     try:
         per_group = max(1, min(int(params.get("per_group") or 50), 500))
     except ValueError as error:
@@ -1784,16 +1826,16 @@ def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[A
             hidden_keys.append(status)
             hidden_total += int(n)
     return {
-        "issues": _load_ordered(session, [i for ids in picked.values() for i in ids]),
+        "issues": _load_ordered(session, [i for ids in picked.values() for i in ids], principals),
         "total": sum(n for _, n in groups),
         "groups": [{"key": k, "total": n} for k, n in groups],
         "hidden_total": hidden_total, "hidden_statuses": hidden_keys,
     }
 
 
-def _load_ordered(session: Session, ids: list[str]) -> list[dict[str, Any]]:
+def _load_ordered(session: Session, ids: list[str], principals: access.Principals) -> list[dict[str, Any]]:
     rows = {r.id: r for r in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(ids)))} if ids else {}
-    return _list_views(session, [rows[i] for i in ids if i in rows])
+    return _list_views(session, [rows[i] for i in ids if i in rows], principals)
 
 
 def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
@@ -1802,13 +1844,15 @@ def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[di
     freq: dict[tuple[str, str], int] = defaultdict(int)
     A, I = tm.TeamActivity, tm.TeamIssue
     for details in session.scalars(select(A.details_json).where(
-            A.space_id == space_id, A.actor_type == ACTOR_MEMBER, A.actor_id == user_id, A.action == "assignee_changed")):
+            A.space_id == space_id, A.actor_type == ACTOR_MEMBER, A.actor_id == user_id, A.action == "assignee_changed",
+            access.issue_reference(space_id, A.issue_id, access.member(user_id)))):
         details = details or {}
         if details.get("to_type") and details.get("to_id"):
             freq[(details["to_type"], details["to_id"])] += 1
     for a_type, a_id, n in session.execute(select(I.assignee_type, I.assignee_id, func.count()).where(
             I.space_id == space_id, I.creator_type == ACTOR_MEMBER, I.creator_id == user_id,
-            I.assignee_id.is_not(None)).group_by(I.assignee_type, I.assignee_id)):
+            I.assignee_id.is_not(None), access.project_reference(space_id, I.project_id, access.member(user_id)))
+            .group_by(I.assignee_type, I.assignee_id)):
         freq[(a_type, a_id)] += int(n)
     return [{"assignee_type": t, "assignee_id": i, "frequency": n}
             for (t, i), n in sorted(freq.items(), key=lambda kv: -kv[1])]
@@ -1941,7 +1985,7 @@ def _property_sort_key(prop: tm.TeamProperty) -> Any:
     return value.as_string()
 
 
-def _child_progress(session: Session, issues: list[tm.TeamIssue]) -> dict[str, dict[str, int]]:
+def _child_progress(session: Session, issues: list[tm.TeamIssue], principals: access.Principals = None) -> dict[str, dict[str, int]]:
     """子任务进度：total、done（到达 done 类或 closed 类状态）。"""
     if not issues:
         return {}
@@ -1951,13 +1995,15 @@ def _child_progress(session: Session, issues: list[tm.TeamIssue]) -> dict[str, d
     C = tm.TeamIssue
     rows = session.execute(
         select(C.parent_id, func.count(), func.sum(case((C.status.in_(closed), 1), else_=0)))
-        .where(C.parent_id.in_([i.id for i in issues])).group_by(C.parent_id))
+        .where(C.parent_id.in_([i.id for i in issues]),
+               access.project_reference(issues[0].space_id, C.project_id, principals)).group_by(C.parent_id))
     return {pid: {"total": int(total), "done": int(done or 0)} for pid, total, done in rows}
 
 
-def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+def children(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
     """子任务，按阶段分组（阶段升序，未分阶段的在最后）；closed = 到达 done 类或 closed 类状态的个数。"""
-    rows = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id == issue.id)
+    rows = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id == issue.id,
+                                access.project_reference(issue.space_id, tm.TeamIssue.project_id, principals))
                                 .order_by(tm.TeamIssue.stage.is_(None), tm.TeamIssue.stage, tm.TeamIssue.position,
                                           tm.TeamIssue.created_at)))
     statuses = status_map(session, issue.space_id)
@@ -1969,7 +2015,7 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
         st = statuses.get(child.status)
         if (st.category if st else BUILTIN_CATEGORY.get(child.status)) in (CATEGORY_DONE, CATEGORY_CLOSED):
             g["closed"] += 1
-    return {"issues": issue_views(session, rows), "groups": list(groups.values())}
+    return {"issues": issue_views(session, rows, principals), "groups": list(groups.values())}
 
 
 # ---------------------------------------------------------------------------
@@ -2018,6 +2064,7 @@ def batch_update(
         try:
             with session.begin_nested():
                 issue = get_issue(session, issue_id, space_id)
+                access.require_issue(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
                 patch = dict(plain)
                 if label_delta:
                     current = session.scalars(select(tm.TeamIssueLabel.label_id)
@@ -2057,7 +2104,8 @@ def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: A
     ids = _batch_ids(issue_ids)
     # 整批校验权限，避免已删除其中一部分后才发现调用者缺少权限。
     for issue in (session.get(tm.TeamIssue, issue_id) for issue_id in ids):
-        if issue is not None and issue.space_id == space_id:
+        if issue is not None and issue.space_id == space_id and access.allows(
+                session, space_id, issue.project_id, access.for_actor(session, actor_type, actor_id)):
             _forbid_delete(session, issue, actor_type, actor_id)
     results = []
     for issue_id in ids:
@@ -2325,7 +2373,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             issue = create_issue(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                                  fields=_issue_body(body), allow_duplicate=allow_duplicate,
                                  suppress_run=bool(body.get("suppress_run")), outcomes=outcomes)
-            return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+            return ok({**issue_detail(session, issue, access.member(user["id"])), "trigger_outcomes": outcomes})
 
     @router.post("/v1/spaces/{space_id}/issues/quick-create", status_code=202)
     def quick_create_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -2355,10 +2403,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            view = issue_detail(session, issue)
+            view = issue_detail(session, issue, access.member(user["id"]))
             view["unread"] = session.get(tm.TeamIssueUnread, (user["id"], issue.id)) is not None
             # 从评论创建的子任务：来源快照和捕获后的变化（Multica 只在详情里给）
-            source_context = ctx.services["source_context"].detail(session, issue)
+            source_context = ctx.services["source_context"].detail(session, issue, access.member(user["id"]))
             if source_context:
                 view["source_context"] = source_context
             return ok(view)
@@ -2376,7 +2424,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                  fields=fields, suppress_run=bool(body.get("suppress_run")),
                                  outcomes=outcomes, expected_revision=body.get("expected_revision"),
                                  stop_previous_assignee_runs=bool(body.get("stop_previous_assignee_runs")))
-            return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+            return ok({**issue_detail(session, issue, access.member(user["id"])), "trigger_outcomes": outcomes})
 
     @router.delete("/v1/issues/{issue_id}")
     def delete_issue_route(issue_id: str, user: dict = Depends(current_user)):
@@ -2413,7 +2461,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_children(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(children(session, issue))
+            return ok(children(session, issue, access.member(user["id"])))
 
     @router.post("/v1/issues/{issue_id}/labels")
     def attach_label(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -2486,8 +2534,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                         .order_by(tm.TeamLabel.name)))
             # usage_count：这个标签现在挂在几个任务 / Skill 上（照 Multica ListLabels），删除确认和管理页都读它
             join = tm.TeamIssueLabel if resource_type == "issue" else tm.TeamSkillLabel
-            used = dict(session.execute(select(join.label_id, func.count()).where(join.label_id.in_([r.id for r in rows]))
-                                        .group_by(join.label_id)).all()) if rows else {}
+            usage = select(join.label_id, func.count()).where(join.label_id.in_([r.id for r in rows]))
+            if resource_type == "issue":
+                usage = usage.where(access.issue_reference(space_id, tm.TeamIssueLabel.issue_id, access.member(user["id"])))
+            used = dict(session.execute(usage.group_by(join.label_id)).all()) if rows else {}
             return ok([{**label_view(r), "usage_count": int(used.get(r.id, 0))} for r in rows])
 
     @router.post("/v1/spaces/{space_id}/labels")

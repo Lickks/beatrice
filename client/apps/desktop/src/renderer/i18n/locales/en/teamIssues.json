@@ -588,6 +588,9 @@
     "confirm": "Save and notify"
   },
   "menu": {
+    "copyTitleLink": "Copy link with title",
+    "titleLinkCopied": "Title and link copied",
+    "titleLinkFailed": "Could not copy title and link",
     "rename": "Rename issue",
     "relations": "Relations",
     "createSubIssue": "Create sub-issue",

@@ -40,7 +40,7 @@ import time
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -48,7 +48,7 @@ from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
 from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as project_access
 from awb_cp.team import revisions
 from awb_cp.team.core import (
     LONG_TEXT_MAX,
@@ -56,6 +56,7 @@ from awb_cp.team.core import (
     iso_after,
     parse_iso,
     ACTOR_EMPLOYEE,
+    authenticate_node,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
     USER_KIND_AI,
@@ -492,7 +493,7 @@ def _svn_copy(session: Session, row: tm.TeamEmployee, resource: tm.TeamProjectRe
 
 
 def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
-                      ssh_host_ids: set[str], focus_run_id: str | None
+                      ssh_host_ids: set[str], focus_run_id: str | None, principals: project_access.Principals = None
                       ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
     """员工手里的工作目录 → 人看得懂的清单。
 
@@ -507,7 +508,7 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
     for resource, project in session.execute(
             select(tm.TeamProjectResource, tm.TeamProject)
             .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
-            .where(tm.TeamProjectResource.space_id == row.space_id)).all():
+            .where(tm.TeamProjectResource.space_id == row.space_id, project_access.predicate(principals))).all():
         name = resource_workspace(resource)
         ref = dict(resource.ref_json or {})
         host = str(ref.get("host_id") or "")
@@ -593,6 +594,20 @@ def record_workspace_event(session: Session, row: tm.TeamEmployee, actor_id: str
     if not _recently_recorded(session, row, actor_id, action, new):
         revisions._add(session, row, actor_type=ACTOR_MEMBER, actor_id=actor_id, run_id=None,  # noqa: SLF001
                        action=action, field="workspace", old=None, new=new)
+
+
+def _managed_workspace(session: Session, employee_id: str, actor_id: str) -> tm.TeamEmployee:
+    """工位票有整个数字员工目录的权限，按工位里已有和即将写入的项目判断。"""
+    employee = _managed(session, employee_id, actor_id)
+    actor = session.get(cm.User, actor_id)
+    if actor is None or not actor.active:
+        raise TeamForbidden("workspace access was withdrawn", "team_employee_workspace_forbidden")
+    hidden = project_access.hidden_projects(session, employee.space_id, project_access.member(actor_id))
+    if hidden:
+        runs = session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id == employee_id))
+        if any(not hidden.isdisjoint(project_access.run_projects(session, run)) for run in runs):
+            raise TeamForbidden("you do not have access to this workspace", "team_employee_workspace_forbidden")
+    return employee
 
 
 def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
@@ -1534,18 +1549,33 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if run_id is not None and not isinstance(run_id, str):
             raise TeamError("run_id must be a string", "team_invalid")
         with ctx.session() as session:
-            _managed(session, employee_id, user["id"])
+            _managed_workspace(session, employee_id, user["id"])
         listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
         hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
                  for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
                  if h.get("id")]
-        access = issue_workspace_access(ctx, employee_id, user["id"])
         with ctx.session() as session:
-            row = _managed(session, employee_id, user["id"])
+            row = _managed_workspace(session, employee_id, user["id"])
             entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
-                                               {h["id"] for h in hosts}, run_id)
+                                               {h["id"] for h in hosts}, run_id, project_access.member(user["id"]))
+            access = issue_workspace_access(ctx, employee_id, user["id"])
             record_workspace_open(session, row, user["id"])
         return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
+
+    @router.post("/node/v1/employees/{employee_id}/workspace-permission")
+    def workspace_permission(employee_id: str, request: Request, body: dict = Body(...),
+                             authorization: str | None = Header(default=None)):
+        node_id = authenticate_node(ctx, request, authorization)
+        actor = body.get("actor_id")
+        with ctx.session() as session:
+            assigned = session.get(cm.UserNodeAssignment, employee_id)
+            if not isinstance(actor, str) or assigned is None or assigned.node_id != node_id:
+                return ok({"allowed": False})
+            try:
+                _managed_workspace(session, employee_id, actor)
+            except (TeamNotFound, TeamForbidden):
+                return ok({"allowed": False})
+            return ok({"allowed": True})
 
     @router.post("/v1/employees/{employee_id}/workspace-events")
     def workspace_event(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),

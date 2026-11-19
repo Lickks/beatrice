@@ -15,7 +15,7 @@ import { useJoinByShareLink } from './spaces/shareLinkJoin';
 import { useTeamSpaces } from './useTeamSpaces';
 
 export type DeepLinkPayload = Parameters<Parameters<Window['electronAPI']['onDeepLinkNavigate']>[0]>[0];
-type IssueDeepLink = Extract<DeepLinkPayload, { type: 'team-issue' }>;
+type IssueDeepLink = Extract<DeepLinkPayload, { type: 'team-issue' | 'team-project' }>;
 
 let soloHandoff: DeepLinkPayload | null = null;
 
@@ -50,7 +50,7 @@ export function TeamDeepLinkHost() {
   const handle = useCallback(
     (payload: DeepLinkPayload) => {
       if (payload.type === 'team-join') void join(payload.code);
-      else if (payload.type === 'team-issue') {
+      else if (payload.type === 'team-issue' || payload.type === 'team-project') {
         pendingIssue.current = payload;
         flushIssue();
       } else if (payload.type === 'team-chat') navigate(teamDeepLinkPath(payload));

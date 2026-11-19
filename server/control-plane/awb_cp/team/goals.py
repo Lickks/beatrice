@@ -27,7 +27,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team import tools as tl
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -101,12 +101,14 @@ def project_names(session: Session, ids: list[str]) -> dict[str, str]:
                                 .where(tm.TeamProject.id.in_(ids))).tuples().all())
 
 
-def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any]]:
+def goal_views(session: Session, goals: list[tm.TeamGoal], principals: access.Principals = None) -> list[dict[str, Any]]:
     if not goals:
         return []
     ids = [g.id for g in goals]
-    counts = dict(session.execute(select(tm.TeamIssue.goal_id, func.count()).where(tm.TeamIssue.goal_id.in_(ids))
-                                  .group_by(tm.TeamIssue.goal_id)).tuples().all())
+    I, P = tm.TeamIssue, tm.TeamProject
+    counts = dict(session.execute(select(I.goal_id, func.count()).outerjoin(P, P.id == I.project_id)
+                                  .where(I.goal_id.in_(ids), or_(I.project_id.is_(None), access.predicate(principals)))
+                                  .group_by(I.goal_id)).tuples().all())
     iterations = dict(session.execute(
         select(tm.TeamGoalIteration.goal_id, func.count()).where(tm.TeamGoalIteration.goal_id.in_(ids))
         .group_by(tm.TeamGoalIteration.goal_id)).tuples().all())
@@ -146,8 +148,8 @@ def _situation(goal: tm.TeamGoal) -> str | None:
     return "stalled" if wait.get("stuck") else "waiting"
 
 
-def goal_view(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
-    return goal_views(session, [goal])[0]
+def goal_view(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> dict[str, Any]:
+    return goal_views(session, [goal], principals)[0]
 
 
 def update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
@@ -204,13 +206,14 @@ def last_evaluation(session: Session, goal_id: str) -> dict[str, Any] | None:
             "at": row.finished_at or row.started_at}
 
 
-def goal_blockers(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
+def goal_blockers(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> list[dict[str, Any]]:
     """目标卡在哪几件事上：目标下阻塞的任务沿「在等哪个任务」往上找，找到要人 / 数字员工做事的那一个（根）。
     同一个根只列一次，等它的任务挂在 ``waiting``；链子尽头的任务没阻塞（还在做）就不算卡住。"""
     from awb_cp.team.issues import identifier, is_blocked
 
     roots: dict[str, dict[str, Any]] = {}
-    issues = session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
+    issues = session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id,
+                            access.project_reference(goal.space_id, tm.TeamIssue.project_id, principals))
                              .order_by(tm.TeamIssue.number))
     for issue in issues:
         if not is_blocked(session, issue.space_id, issue.status):
@@ -218,7 +221,8 @@ def goal_blockers(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
         cur, seen = issue, {issue.id}
         while cur is not None and (cur.unblock_json or {}).get("issue_id"):
             nxt = session.get(tm.TeamIssue, cur.unblock_json["issue_id"])
-            cur = nxt if nxt is not None and nxt.id not in seen and is_blocked(session, nxt.space_id, nxt.status) \
+            cur = nxt if (nxt is not None and nxt.id not in seen and is_blocked(session, nxt.space_id, nxt.status)
+                          and access.allows(session, goal.space_id, nxt.project_id, principals)) \
                 else None
             if cur is not None:
                 seen.add(cur.id)
@@ -234,22 +238,23 @@ def goal_blockers(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
     return list(roots.values())
 
 
-def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
+def issue_tree(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> list[dict[str, Any]]:
     """挂在目标上的任务及其各级子任务（子任务挂没挂目标都算），带创建者、负责人名字。"""
     from awb_cp.team.issues import issue_views
 
-    rows = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)))
+    condition = access.project_reference(goal.space_id, tm.TeamIssue.project_id, principals)
+    rows = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id, condition)))
     seen = {r.id for r in rows}
     frontier = list(seen)
     while frontier:
-        kids = [r for r in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id.in_(frontier)))
+        kids = [r for r in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id.in_(frontier), condition))
                 if r.id not in seen]
         seen |= {r.id for r in kids}
         rows += kids
         frontier = [r.id for r in kids]
     rows.sort(key=lambda r: r.number)
     out = []
-    for view in issue_views(session, rows):
+    for view in issue_views(session, rows, principals):
         view.pop("description", None)
         view["creator_name"] = tl._actor_name(session, view["creator_type"], view["creator_id"])  # noqa: SLF001
         view["assignee_name"] = tl._actor_name(session, view["assignee_type"], view["assignee_id"])  # noqa: SLF001
@@ -290,14 +295,15 @@ def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     return out
 
 
-def goal_runs(session: Session, goal: tm.TeamGoal, limit: int | None = None) -> list[dict[str, Any]]:
+def goal_runs(session: Session, goal: tm.TeamGoal, limit: int | None = None,
+              principals: access.Principals = None) -> list[dict[str, Any]]:
     """目标下的运行（和 goal_usage 同一口径：目标自己的加挂在它任务上的），新的在前。"""
     from awb_cp.team.runs import run_view
 
     q = select(tm.TeamRun).where(*_goal_run_conds(goal)).order_by(tm.TeamRun.created_at.desc())
     rows = session.scalars(q.limit(limit) if limit else q).all()
     preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-    return [run_view(session, r) for r in rows]
+    return [run_view(session, r) for r in rows if access.allows_run(session, r, principals)]
 
 
 def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
@@ -323,23 +329,23 @@ def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None
     return goal if goal is not None and goal.paused_at and goal.status not in CLOSED else None
 
 
-def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
+def goal_detail(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> dict[str, Any]:
     from awb_cp.team.goal_engine import wait_state
     from awb_cp.team.merge_requests import goal_merge_requests
 
-    view = goal_view(session, goal)
+    view = goal_view(session, goal, principals)
     view["evaluation"] = last_evaluation(session, goal.id)
     view["iterations"] = [iteration_view(r) for r in session.scalars(
         select(tm.TeamGoalIteration).where(tm.TeamGoalIteration.goal_id == goal.id)
         .order_by(tm.TeamGoalIteration.seq.desc()).limit(20))]
     view["ledger"] = ledger_groups(session, goal.id)
-    view["wait"] = wait_state(session, goal)
+    view["wait"] = wait_state(session, goal, principals)
     view["usage"] = goal_usage(session, goal)
-    view["issues"] = issue_tree(session, goal)
-    view["blockers"] = goal_blockers(session, goal) if goal.status in OPEN else []
+    view["issues"] = issue_tree(session, goal, principals)
+    view["blockers"] = goal_blockers(session, goal, principals) if goal.status in OPEN else []
     view["updates"] = [update_view(session, u) for u in session.scalars(
         select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id).order_by(tm.TeamGoalUpdate.created_at))]
-    view["merge_requests"] = goal_merge_requests(session, goal.id)
+    view["merge_requests"] = goal_merge_requests(session, goal.id, principals)
     return view
 
 
@@ -1065,7 +1071,7 @@ def register_tools(ctx: TeamContext) -> None:
         if ident.actor_type == ACTOR_MEMBER:
             where = [G.space_id == ident.space_id, *([G.status.in_(statuses)] if statuses else [])]
             return {"goals": goal_views(session, list(session.scalars(
-                select(G).where(*where).order_by(G.created_at.desc(), G.id))))}
+                select(G).where(*where).order_by(G.created_at.desc(), G.id))), access.for_identity(session, ident))}
         squads = select(S.id).where(S.space_id == ident.space_id, or_(
             S.leader_id == ident.employee_id,
             S.id.in_(select(SM.squad_id).where(SM.member_type == ACTOR_EMPLOYEE, SM.member_id == ident.employee_id))))
@@ -1074,20 +1080,22 @@ def register_tools(ctx: TeamContext) -> None:
             (G.owner_type == ACTOR_SQUAD) & G.owner_id.in_(squads), G.id == (ident.goal_id or ""))]
         if statuses:
             conds.append(G.status.in_(statuses))
-        return {"goals": goal_views(session, list(session.scalars(select(G).where(*conds).order_by(G.created_at))))}
+        return {"goals": goal_views(session, list(session.scalars(select(G).where(*conds).order_by(G.created_at))),
+                                     access.for_identity(session, ident))}
 
     @tool("goal_get", "One goal: its five sections (objective, scope, constraints, done conditions, stop conditions), "
           "the latest evaluation, iterations, the work ledger, what the goal is waiting for, usage, the issue tree "
           "and the timeline.", {"goal_id": goal_ref})
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
+        return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False),
+                           access.for_identity(session, ident))
 
     @tool("goal_runs", "Runs (executions) that count toward the goal's usage: the goal's own runs plus runs on its "
           "issues, newest first, each with status, employee, model and tokens.",
           {"goal_id": goal_ref, "limit": p("integer", "Max runs (default 50)", minimum=1)})
     def goal_runs_tool(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
-        return {"runs": goal_runs(session, goal, args.get("limit") or 50)}
+        return {"runs": goal_runs(session, goal, args.get("limit") or 50, access.for_identity(session, ident))}
 
     @tool("goal_ledger_update", "Update the goal's work ledger, your memory across iterations. Call it once every "
           "iteration: mark milestones, record what you tried and how it went, and add facts you learned — including "
@@ -1243,7 +1251,7 @@ def register_tools(ctx: TeamContext) -> None:
         body.update(owner_type=kind, owner_id=owner_id)
         goal = create_goal(session, ctx_, space_id=ident.space_id, actor_type=ACTOR_MEMBER, actor_id=ident.employee_id,
                            proposer_id=ident.employee_id, body=body)
-        return goal_detail(session, goal)
+        return goal_detail(session, goal, access.for_identity(session, ident))
 
     @tool("goal_update", "Edit a goal: its sections, owner, token budget or due date (only the fields you give). "
           "Raising the budget past what is used resumes a goal paused on budget by itself; after moving the due date "
@@ -1271,7 +1279,7 @@ def register_tools(ctx: TeamContext) -> None:
         if body.get("token_budget") == 0:
             body["token_budget"] = None
         update_goal(session, ctx_, goal, body, actor_id=ident.employee_id)
-        return goal_detail(session, goal)
+        return goal_detail(session, goal, access.for_identity(session, ident))
 
     @tool("goal_pause", "Pause a running goal; its owner stops until someone resumes it. Only the evaluation can "
           "mark a goal achieved. Proposer or team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",),
@@ -1344,9 +1352,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 conds.append(G.owner_id == q["owner_id"])
             if q.get("project_id"):
                 conds.append(G.id.in_(select(tm.TeamIssue.goal_id).where(
-                    tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id == q["project_id"])))
+                    tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id == q["project_id"],
+                    access.project_reference(space_id, tm.TeamIssue.project_id, access.member(user["id"])))))
             rows = list(session.scalars(select(G).where(*conds).order_by(G.created_at.desc(), G.id)))
-            return ok(goal_views(session, rows))
+            return ok(goal_views(session, rows, access.member(user["id"])))
 
     @router.post("/v1/spaces/{space_id}/goals")
     def create_goal_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1355,20 +1364,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             goal = create_goal(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                                proposer_id=user["id"], body=body)
-            return ok(goal_detail(session, goal))
+            return ok(goal_detail(session, goal, access.member(user["id"])))
 
     @router.get("/v1/goals/{goal_id}")
     def get_goal_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
-            return ok(goal_detail(session, goal))
+            return ok(goal_detail(session, goal, access.member(user["id"])))
 
     @router.get("/v1/goals/{goal_id}/runs")
     def goal_runs_route(goal_id: str, user: dict = Depends(current_user)):
         """目标详情右栏的迷你柱和「运行记录」弹窗：目标用量算进去的全部运行。"""
         with ctx.session() as session:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
-            return ok(goal_runs(session, goal))
+            return ok(goal_runs(session, goal, principals=access.member(user["id"])))
 
     @router.patch("/v1/goals/{goal_id}")
     def update_goal_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),

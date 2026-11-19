@@ -19,7 +19,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team import solo_tokens
 from awb_cp.team.core import TeamContext, TeamError, iso, ok, require_member, user_dependency
 from awb_cp.team.cron import CronError, zone
@@ -42,13 +42,16 @@ SEARCH_LIMIT = 20
 # ---------------------------------------------------------------------------
 
 
-def duplicates(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+def duplicates(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
     original = session.get(tm.TeamIssue, live_duplicate_of(issue) or "")
+    if original and not access.allows(session, issue.space_id, original.project_id, principals):
+        original = None
     rows = list(session.scalars(select(tm.TeamIssue).where(
-        tm.TeamIssue.duplicate_of_issue_id == issue.id, tm.TeamIssue.status == "cancelled")
+        tm.TeamIssue.duplicate_of_issue_id == issue.id, tm.TeamIssue.status == "cancelled",
+        access.project_reference(issue.space_id, tm.TeamIssue.project_id, principals))
         .order_by(tm.TeamIssue.created_at)))
-    return {"duplicate_of": issue_view(session, original) if original else None,
-            "duplicates": issue_views(session, rows)}
+    return {"duplicate_of": issue_view(session, original, principals) if original else None,
+            "duplicates": issue_views(session, rows, principals)}
 
 
 def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
@@ -103,7 +106,8 @@ def _snippet(text: str, phrase: str, terms: list[str]) -> str:
 
 
 def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT, *,
-           project_id: str | None = None, include_closed: bool = True, issues_only: bool = False) -> dict[str, Any]:
+           project_id: str | None = None, include_closed: bool = True, issues_only: bool = False,
+           principals: access.Principals = None) -> dict[str, Any]:
     """任务按编号、标题、描述、评论匹配，项目按标题、描述匹配；含已关闭的，不含已归档的（按编号搜除外）。排序照 Multica：已取消的（编号或标题
     完全命中的除外）排最后，其次按命中位置（编号 > 标题全等 > 标题开头 > 标题包含 > 描述 > 评论），再按状态、更新时间。
 
@@ -115,7 +119,7 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT, *
         return {"issues": [], "total": 0} if issues_only else {"issues": [], "projects": []}
     I, C = tm.TeamIssue, tm.TeamComment
     statuses = status_map(session, space_id)
-    scope = [I.space_id == space_id]
+    scope = [I.space_id == space_id, access.project_reference(space_id, I.project_id, principals)]
     if project_id is not None:
         scope.append(I.project_id == project_id)
     if not include_closed:
@@ -165,7 +169,7 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT, *
     if issues_only:
         return {"issues": issues, "total": total}
     P = tm.TeamProject
-    projects = list(session.scalars(select(P).where(P.space_id == space_id, P.archived_at.is_(None), or_(
+    projects = list(session.scalars(select(P).where(P.space_id == space_id, P.archived_at.is_(None), access.predicate(principals), or_(
         _has_all(P.title, terms), _has_all(P.description, terms))).order_by(P.updated_at.desc())))
 
     def project_rank(p: tm.TeamProject) -> tuple[Any, ...]:
@@ -183,7 +187,7 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT, *
     return {"issues": issues, "projects": out_projects}
 
 
-def search_catalog(session: Session, space_id: str) -> dict[str, Any]:
+def search_catalog(session: Session, space_id: str, principals: access.Principals = None) -> dict[str, Any]:
     """本空间未归档任务的编号、标题、状态、负责人，按更新时间倒序。桌面命令面板拿它在内存里秒出编号 / 标题命中，
     描述、评论命中仍走 :func:`search`（偏离 Multica 本地索引，见 ADR-0024 第 44 条）。"""
     I = tm.TeamIssue
@@ -191,7 +195,8 @@ def search_catalog(session: Session, space_id: str) -> dict[str, Any]:
     prefix = space.issue_prefix if space else ""
     statuses = status_map(session, space_id)
     rows = session.execute(select(I.id, I.number, I.title, I.status, I.assignee_type, I.assignee_id)
-                           .where(I.space_id == space_id, I.archived_at.is_(None)).order_by(I.updated_at.desc()))
+                           .where(I.space_id == space_id, I.archived_at.is_(None),
+                                  access.project_reference(space_id, I.project_id, principals)).order_by(I.updated_at.desc()))
     return {"issues": [{"id": r.id, "identifier": f"{prefix}-{r.number}", "number": r.number, "title": r.title,
                         "status_category": statuses[r.status].category if r.status in statuses else None,
                         "assignee_type": r.assignee_type, "assignee_id": r.assignee_id} for r in rows]}
@@ -291,7 +296,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_duplicates(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(duplicates(session, issue))
+            return ok(duplicates(session, issue, access.member(user["id"])))
 
     @router.get("/v1/issues/{issue_id}/deliverables")
     def list_deliverables(issue_id: str, user: dict = Depends(current_user)):
@@ -307,10 +312,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 limit = max(1, min(int(request.query_params.get("limit") or SEARCH_LIMIT), 50))
             except ValueError as error:
                 raise TeamError("limit must be an integer", "team_search_invalid") from error
-            return ok(search(session, space_id, request.query_params.get("q") or "", limit))
+            return ok(search(session, space_id, request.query_params.get("q") or "", limit, principals=access.member(user["id"])))
 
     @router.get("/v1/spaces/{space_id}/search/catalog")
     def search_catalog_route(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(search_catalog(session, space_id))
+            return ok(search_catalog(session, space_id, access.member(user["id"])))

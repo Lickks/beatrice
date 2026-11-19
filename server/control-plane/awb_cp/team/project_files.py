@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session
 
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.blobs import MAX_BLOB_BYTES, _RequestBodyStream
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -601,6 +601,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def member_resource(session: Session, resource_id: str, user_id: str) -> tm.TeamProjectResource:
         row = shared_resource(session, resource_id)
         require_member(session, row.space_id, user_id)
+        access.require_resource(session, row, access.member(user_id), "team_project_file_not_found")
         return row
 
     async def receive(request: Request, resource_id: str) -> tuple[str, str, int]:
@@ -675,7 +676,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         def commit() -> dict[str, Any]:
             try:
                 with ctx.session() as session:
-                    row = shared_resource(session, resource_id)
+                    row = member_resource(session, resource_id, user["id"])
                     changed = write_file(session, row, where, key=key, sha=sha, size=size, base=None,
                                          actor_type=ACTOR_MEMBER, actor_id=user["id"])
                     if changed:
@@ -748,6 +749,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is None:
                 raise TeamNotFound("resource not found", "team_project_files_not_found")
             require_member(session, row.space_id, user["id"])
+            access.require_resource(session, row, access.member(user["id"]), "team_project_files_not_found")
             target = _git_target(session, row)
         where = norm_path(path, allow_root=True)
         return ok({"path": where, "entries": git_tree(*target, where)})
@@ -759,6 +761,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is None:
                 raise TeamNotFound("resource not found", "team_project_files_not_found")
             require_member(session, row.space_id, user["id"])
+            access.require_resource(session, row, access.member(user["id"]), "team_project_files_not_found")
             target = _git_target(session, row)
         where = norm_path(path)
         data = git_file(*target, where)
@@ -775,6 +778,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         run = session.get(tm.TeamRun, run_id) if run_id else None
         if run is None or run.node_id != node_id or run.space_id != row.space_id:
             raise TeamNotFound("run not found", "team_run_not_found")
+        principals = access.for_run(session, run)
+        project = session.get(tm.TeamProject, row.project_id)
+        if project is None or (project.visibility == access.PRIVATE and (
+                row.project_id not in access.run_projects(session, run) or not access.project_visible(session, project, principals))):
+            raise TeamNotFound("project resource not found", "team_project_file_not_found")
         return row, run
 
     def node_base(raw: str) -> str:
@@ -783,18 +791,23 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return raw
 
     @router.get("/node/v1/project-resources/{resource_id}/manifest")
-    def node_manifest(resource_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
+    def node_manifest(resource_id: str, request: Request, run_id: str = "",
+                      authorization: str | None = Header(default=None)) -> Any:
         authenticate_node(ctx, request, authorization)
         with ctx.session() as session:
             row = shared_resource(session, resource_id)
+            if not access.allows(session, row.space_id, row.project_id, ()):
+                row, _ = node_run(session, request, authorization, resource_id, run_id)
             return ok({"resource_id": row.id, "files": manifest(session, row.id)})
 
     @router.get("/node/v1/project-resources/{resource_id}/files/content")
-    def node_content(resource_id: str, request: Request, path: str = "",
+    def node_content(resource_id: str, request: Request, path: str = "", run_id: str = "",
                      authorization: str | None = Header(default=None)) -> Any:
         authenticate_node(ctx, request, authorization)
         with ctx.session() as session:
             row = shared_resource(session, resource_id)
+            if not access.allows(session, row.space_id, row.project_id, ()):
+                row, _ = node_run(session, request, authorization, resource_id, run_id)
             f = _row(session, row.id, norm_path(path))
             if f is None or f.kind != "file":
                 raise TeamNotFound("file not found", "team_project_file_not_found")

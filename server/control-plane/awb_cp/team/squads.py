@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     LONG_TEXT_MAX,
     ACTOR_EMPLOYEE,
@@ -368,7 +368,7 @@ def set_member_role(session: Session, squad: tm.TeamSquad, user_id: str, member_
     return member_view(session, row)
 
 
-def member_status(session: Session, squad: tm.TeamSquad) -> list[dict[str, Any]]:
+def member_status(session: Session, squad: tm.TeamSquad, principals: access.Principals = None) -> list[dict[str, Any]]:
     """Multica ListSquadMemberStatus：数字员工 working / idle / archived + 在办任务 + 最近活动；真人 status 为空。
     Beatrice 没有运行时在线状态，不在工作即「空闲」；最近活动取在办运行的派发时间，没有就取最近一次运行的结束时间。"""
     space = session.get(tm.TeamSpace, squad.space_id)
@@ -382,7 +382,8 @@ def member_status(session: Session, squad: tm.TeamSquad) -> list[dict[str, Any]]
                                .order_by(tm.TeamRun.dispatched_at.desc())):
         runs_of.setdefault(run.employee_id, []).append(run)
     issue_ids = {r.issue_id for rows in runs_of.values() for r in rows if r.issue_id}
-    issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))}
+    issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids),
+              access.project_reference(squad.space_id, tm.TeamIssue.project_id, principals)))}
     idle = [e for e in emp_ids if not any(r.dispatched_at for r in runs_of.get(e, []))]
     last_done = dict(session.execute(
         select(tm.TeamRun.employee_id, func.max(tm.TeamRun.completed_at))
@@ -975,7 +976,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/squads/{squad_id}/members/status")
     def status_route(squad_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            return ok(member_status(session, _load_for_user(session, squad_id, user["id"])))
+            return ok(member_status(session, _load_for_user(session, squad_id, user["id"]), access.member(user["id"])))
 
     @router.post("/v1/squads/{squad_id}/members")
     def add_member_route(squad_id: str, body: dict[str, Any] = Body(default_factory=dict),

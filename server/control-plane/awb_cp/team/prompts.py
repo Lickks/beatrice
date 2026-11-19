@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import compose_instructions, is_beatrice
 from awb_cp.team.core import TeamContext
 from awb_cp.team.skill_selection import explicit_skill_ids, normalize_selected_skill_links
@@ -86,6 +86,7 @@ class _Facts:
         self.issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
         self.chat = session.get(tm.TeamChat, run.chat_id) if run.chat_id else None
         self.ctx = dict(run.context_json or {})
+        self.principals = access.for_run(session, run)
         self.kind = run.kind if run.kind in ("chat", "quick_create", "autopilot", "goal") else "issue"
         # 领取时 leader 已换人 / 小队已归档，就按普通运行处理（Multica 同样降级）
         from awb_cp.team.squads import leader_squad
@@ -96,7 +97,7 @@ class _Facts:
         self.autopilot = session.get(tm.TeamAutopilot, self.autopilot_run.autopilot_id) if self.autopilot_run else None
         project_id = (
             (self.issue.project_id if self.issue else None)
-            or (self.chat.project_id if self.chat else None)
+            or access.chat_project(session, self.chat, self.principals)
             or (self.autopilot.project_id if self.autopilot else None)
             or (self.ctx.get("project_id") if self.kind == "quick_create" else None)
         )

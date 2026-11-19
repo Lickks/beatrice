@@ -32,7 +32,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_SQUAD,
@@ -169,7 +169,7 @@ def _outstanding(session: Session, goal: tm.TeamGoal, exclude: str | None) -> in
         tm.TeamRun.id != (exclude or ""))) or 0)
 
 
-def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
+def wait_state(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> dict[str, Any] | None:
     """目标现在在干什么 / 等什么（详情页那一行）。"""
     if goal.status in ("achieved", "cancelled"):
         return None

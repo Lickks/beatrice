@@ -1,4 +1,42 @@
 {
+  "access": {
+    "label": "存取權限",
+    "workspace": "整個團隊空間",
+    "private": "僅專案成員",
+    "addMember": "新增成員",
+    "removeMember": "移除{{name}}",
+    "manager": "管理存取權限",
+    "employeeNotice": "數位員工的擁有者和執行發起人都在名單內，員工才能在此專案中執行。",
+    "makePublic": "向團隊空間公開",
+    "makePublicHint": "團隊空間中的成員都能看到此專案及其任務、留言和附件。",
+    "loading": "載入中…",
+    "retry": "重試",
+    "save": "儲存",
+    "privateProjects": "私有專案",
+    "noPrivateProjects": "沒有私有專案",
+    "noMembers": "沒有成員",
+    "joinTitle": "加入「{{title}}」？",
+    "joinHint": "你加入後，現有專案成員會收到通知。",
+    "join": "加入",
+    "joined": "已加入"
+  },
+  "folder": {
+    "label": "資料夾",
+    "root": "頂層",
+    "projects": "專案",
+    "new": "新增資料夾",
+    "rename": "重新命名資料夾",
+    "delete": "刪除資料夾",
+    "deleteHint": "資料夾中的專案會移回頂層。",
+    "name": "資料夾名稱",
+    "move": "移至資料夾"
+  },
+  "view": {
+    "board": "看板",
+    "groupBy": "群組",
+    "noGrouping": "不分組",
+    "lastActivity": "最近活動"
+  },
   "page": {
     "archived": "已封存的專案",
     "archivedEmpty": "沒有已封存的專案",
@@ -74,6 +112,9 @@
     "insteadHint": "封存會保留專案、任務和歷史，之後可以還原。"
   },
   "action": {
+    "copyTitleLink": "複製含標題的連結",
+    "titleLinkCopied": "已複製標題和連結",
+    "titleLinkFailed": "無法複製標題和連結",
     "archiveProject": "封存專案",
     "restoreProject": "還原專案",
     "deletingProject": "正在刪除…",
@@ -180,6 +221,7 @@
     "sharedHint": "所有數位員工共用這一份檔案，可以同時工作；執行結束時變更自動同步給所有人，同一個檔案被同時修改就另存副本。"
   },
   "create": {
+    "moreProperties": "更多屬性",
     "titlePlaceholder": "專案名稱",
     "descriptionPlaceholder": "這個專案要做成什麼？",
     "titleRequired": "請輸入專案名稱後再建立"

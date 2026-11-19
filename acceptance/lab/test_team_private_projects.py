@@ -1,0 +1,49 @@
+"""W-1184：私有项目的成员权限和数字员工两重身份。"""
+
+import pytest
+
+from lab import ASSIGNED_ISSUE, Cp, Node, acc_name, fake
+from test_team_tools import ENGINES, by_employee, must, new_issue, team, team_space, wait_run
+
+
+@pytest.mark.case("W-1184")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_private_project_visibility_for_runs_and_tools(cp: Cp, me: Node, tmp_account, engine: str) -> None:
+    with team_space(cp, me, engine, fake=True) as (sid, employee):
+        account = tmp_account()
+        member = account.login()
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": account.user_id, "role": "admin"}), "添加空间成员")
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {
+            "title": acc_name("private"), "visibility": "private",
+        }), "新建私有项目")
+        project_path = f"/projects/{project['id']}"
+        resource = must(team("POST", project_path + "/resources", me, {
+            "kind": "awb", "ref": {"source": "shared"},
+        }), "添加私有共享文件夹")
+        assert team("GET", project_path, member).status == 404
+        assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
+        private = new_issue(me, sid, project_id=project["id"], status="backlog")
+        assert team("GET", f"/issues/{private['id']}", member).status == 404
+
+        must(team("POST", project_path + "/members", me, {"user_ids": [account.user_id]}), "添加项目成员")
+        marker = acc_name("private-tool")
+        issue = new_issue(member, sid, project_id=project["id"], assignee_type="employee", assignee_id=employee["id"],
+                          description=fake(
+                              {"tool": "issue_get", "input": {"issue_id": ASSIGNED_ISSUE}},
+                              {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": marker}},
+                              {"text": "done"}))
+        assert wait_run(me, issue["id"])["status"] == "completed"
+        assert any(marker in comment["content"] for comment in by_employee(me, issue["id"], employee))
+
+        must(team("DELETE", project_path + "/members/" + account.user_id, me), "移除项目成员")
+        assert team("GET", f"/issues/{issue['id']}/runs", member).status == 404
+        assert team("GET", f"/project-resources/{resource['id']}/files", member).status == 404
+        rejected = team("POST", f"/spaces/{sid}/issues", member, {"title": acc_name("blocked"), "project_id": project["id"],
+                         "assignee_type": "employee", "assignee_id": employee["id"]})
+        assert rejected.status in (400, 404), rejected.body
+
+        # 将员工转交给名单外的人。即使任务发起人有权限，员工仍然不能被安排到私有项目。
+        must(team("POST", f"/employees/{employee['id']}/transfer", me, {"owner_id": account.user_id}), "转交员工")
+        rejected = team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("blocked-owner"), "project_id": project["id"],
+                         "assignee_type": "employee", "assignee_id": employee["id"]})
+        assert (rejected.status, rejected.code) == (403, "team_project_access_blocked"), rejected.body

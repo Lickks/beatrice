@@ -26,6 +26,7 @@ import { teamQueryClient } from './query/client';
 import { issueDetailOptions } from './query/issueDetail';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from './NavBits';
 import { ProjectIcon } from './projects/pickers';
+import { PrivateProjectLock } from './projects/ProjectAccess';
 
 const PinIssueMenu = lazy(() => import('./PinIssueMenu'));
 
@@ -42,6 +43,7 @@ export interface TeamPinItem {
   status_color?: string;
   /** 项目：图标 */
   icon?: string;
+  visibility?: 'workspace' | 'private';
   view_scope?: 'issues' | 'my';
 }
 
@@ -128,7 +130,10 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
   const rowContent = (
     <>
       <PinIcon pin={pin} />
-      <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="min-w-0 truncate">{pin.title || pin.item_id}</span>
+        {pin.item_type === 'project' && pin.visibility === 'private' && <PrivateProjectLock />}
+      </span>
       {pin.unread && (
         <span
           data-testid="pin-unread-dot"

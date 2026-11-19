@@ -594,6 +594,18 @@ class DownloadTests(unittest.TestCase):
         self.assertIn("listed.bin", {entry["name"] for entry in response.json()["result"]["entries"]})
 
     def test_workspace_ticket_reaches_workspace_files_only(self) -> None:
+        from unittest.mock import patch
+
+        with patch("awb_node.team.runner.CPClient.post", return_value={"allowed": True}):
+            self._assert_workspace_ticket_scope()
+        with patch("awb_node.team.runner.CPClient.post", return_value={"allowed": False}) as recheck:
+            denied = self._download(self.alice_workspace_ticket, "by-manager.txt")
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertEqual(denied.json()["detail"]["code"], "auth_workspace_access_revoked")
+        self.assertEqual(recheck.call_args.args[0], "/node/v1/employees/alice/workspace-permission")
+        self.assertEqual(recheck.call_args.args[1], {"actor_id": "bob"})
+
+    def _assert_workspace_ticket_scope(self) -> None:
         ticket = self.alice_workspace_ticket
         self.assertEqual(self._upload(ticket, "by-manager.txt", b"hi").status_code, 200)
         listed = self._rpc(ticket, "fs_list", {"workspace": "proj", "path": ""})

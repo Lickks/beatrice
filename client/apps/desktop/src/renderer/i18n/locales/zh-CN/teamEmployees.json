@@ -273,6 +273,7 @@
   "count": "{{count}} 个",
   "emptyTitle": "还没有数字员工",
   "runs": {
+    "privateProject": "私有项目",
     "now": "进行中",
     "nowCount": "{{count}} 个",
     "nowEmpty": "现在没有在跑的工作。",

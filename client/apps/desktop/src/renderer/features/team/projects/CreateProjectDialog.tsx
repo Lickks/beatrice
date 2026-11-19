@@ -5,12 +5,13 @@
  * 表单下面写明这一点；Git 地址格式不对时「创建」不可点。Ctrl/⌘ + 回车创建。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Plus, X } from 'lucide-react';
+import { Ellipsis, Plus, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 import { teamApi } from '../api';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
@@ -20,9 +21,11 @@ import { DateChip } from '../issues/pickers';
 import { TeamTip } from '../components/TeamTip';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
 import { useSpace } from '../spaces/useSpace';
-import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, canManageSshMachine, parseLeadKey } from './model';
+import { type Actor, type ProjectPriority, type ProjectStatus, type ProjectVisibility, type ResourceInput, type TeamProject, canManageSshMachine, parseLeadKey } from './model';
 import { ResourceForm } from './ResourceDialog';
 import { ResourceRow } from './ResourcesSection';
+import { ProjectAccessDraft } from './ProjectAccess';
+import { ProjectFolderPicker } from './folders';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
@@ -33,12 +36,14 @@ export function CreateProjectDialog({
   onOpenChange,
   spaceId,
   actors,
+  initialFolderId = null,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
   actors: Actor[];
+  initialFolderId?: string | null;
   onCreated: (project: TeamProject) => void;
 }) {
   const { t } = useTranslation('teamProjects');
@@ -51,6 +56,10 @@ export function CreateProjectDialog({
   const [status, setStatus] = useState<ProjectStatus>('planned');
   const [priority, setPriority] = useState<ProjectPriority>('none');
   const [lead, setLead] = useState('');
+  const [visibility, setVisibility] = useState<ProjectVisibility>('workspace');
+  const [members, setMembers] = useState<string[]>([]);
+  const [folderId, setFolderId] = useState(initialFolderId);
+  const [extra, setExtra] = useState<'lead' | 'start' | 'due' | null>(null);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [resources, setResources] = useState<ResourceInput[]>([]);
@@ -69,12 +78,16 @@ export function CreateProjectDialog({
     setStatus('planned');
     setPriority('none');
     setLead('');
+    setVisibility('workspace');
+    setMembers([]);
+    setFolderId(initialFolderId);
+    setExtra(null);
     setStartDate(null);
     setDueDate(null);
     setResources([]);
     setAddingResource(false);
     setError('');
-  }, [open]);
+  }, [open, initialFolderId]);
   const pending = addingResource ? draft : { input: null, invalid: false };
   // SSH 机器按「将要建的项目」的负责人判（服务端建项目时也是这么判的）
   const { space, myId } = useSpace(spaceId);
@@ -100,6 +113,9 @@ export function CreateProjectDialog({
         ...parseLeadKey(lead),
         start_date: startDate,
         due_date: dueDate,
+        visibility,
+        ...(visibility === 'private' ? { member_ids: members } : {}),
+        folder_id: folderId,
         resources: pending.input ? [...resources, pending.input] : resources,
       });
       onOpenChange(false);
@@ -135,6 +151,7 @@ export function CreateProjectDialog({
                 placeholder={t('create.titlePlaceholder')}
                 className="min-w-0 flex-1 bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
                 value={title}
+                maxLength={256}
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit();
@@ -157,14 +174,14 @@ export function CreateProjectDialog({
               />
             </Suspense>
 
-            <div className="mt-2 flex items-center justify-between">
+            {(resources.length > 0 || addingResource) && <div className="mt-2 flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--text-secondary)]">{t('resource.title')}</span>
               {!addingResource && (
                 <Button variant="secondary" size="xs" compact onClick={() => setAddingResource(true)}>
                   <Plus size={12} /> {t('resource.add')}
                 </Button>
               )}
-            </div>
+            </div>}
             {resources.length > 0 && (
               <ul className="space-y-1.5 pl-1">
                 {resources.map((res, i) => (
@@ -204,9 +221,28 @@ export function CreateProjectDialog({
           <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
             <ProjectStatusPicker value={status} onChange={setStatus} />
             <ProjectPriorityPicker value={priority} onChange={setPriority} />
-            <LeadPicker actors={actors} value={lead} onChange={setLead} />
-            <DateChip start label={t('field.startDate')} value={startDate} onChange={setStartDate} />
-            <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
+            <ProjectAccessDraft spaceId={spaceId} value={visibility} onChange={setVisibility}
+              memberIds={members} onMembersChange={setMembers}
+              requiredIds={[myId, parseLeadKey(lead).lead_type === 'member' ? parseLeadKey(lead).lead_id : null]
+                .filter((id): id is string => Boolean(id))} />
+            <ProjectFolderPicker spaceId={spaceId} value={folderId} onChange={setFolderId} />
+            {(lead || extra === 'lead') && <LeadPicker actors={actors} value={lead} defaultOpen={extra === 'lead'}
+              onChange={(value) => { setLead(value); setExtra(null); }} />}
+            {(startDate || extra === 'start') && <DateChip start label={t('field.startDate')} value={startDate}
+              defaultOpen={extra === 'start'} onChange={(value) => { setStartDate(value); setExtra(null); }} />}
+            {(dueDate || extra === 'due') && <DateChip label={t('field.dueDate')} value={dueDate}
+              defaultOpen={extra === 'due'} onChange={(value) => { setDueDate(value); setExtra(null); }} />}
+            {(!lead || !startDate || !dueDate || !resources.length) && <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" tone="quiet" size="sm" compact aria-label={t('create.moreProperties')}><Ellipsis size={15} /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
+                {!lead && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('lead'))}>{t('field.lead')}</DropdownMenuItem>}
+                {!startDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('start'))}>{t('field.startDate')}</DropdownMenuItem>}
+                {!dueDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('due'))}>{t('field.dueDate')}</DropdownMenuItem>}
+                {!resources.length && <DropdownMenuItem onSelect={() => setAddingResource(true)}>{t('resource.add')}</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>}
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-4 pt-2">
             {error ? <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span> : <span className="mr-auto" />}

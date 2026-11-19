@@ -1,4 +1,42 @@
 {
+  "access": {
+    "label": "Access",
+    "workspace": "Team space",
+    "private": "Project members only",
+    "addMember": "Add member",
+    "removeMember": "Remove {{name}}",
+    "manager": "Manages access",
+    "employeeNotice": "A digital employee can work here when its owner and the person who starts the run are both members.",
+    "makePublic": "Share with the team space",
+    "makePublicHint": "Everyone in the team space will be able to see this project, its issues, comments and attachments.",
+    "loading": "Loading…",
+    "retry": "Retry",
+    "save": "Save",
+    "privateProjects": "Private projects",
+    "noPrivateProjects": "There are no private projects.",
+    "noMembers": "No members",
+    "joinTitle": "Join {{title}}?",
+    "joinHint": "Existing project members will be notified when you join.",
+    "join": "Join",
+    "joined": "Joined"
+  },
+  "folder": {
+    "label": "Folder",
+    "root": "Top level",
+    "projects": "Projects",
+    "new": "New folder",
+    "rename": "Rename folder",
+    "delete": "Delete folder",
+    "deleteHint": "Projects in this folder move to the top level.",
+    "name": "Folder name",
+    "move": "Move to folder"
+  },
+  "view": {
+    "board": "Board",
+    "groupBy": "Group by",
+    "noGrouping": "No grouping",
+    "lastActivity": "Recent activity"
+  },
   "page": {
     "archived": "Archived projects",
     "archivedEmpty": "No archived projects",
@@ -77,6 +115,9 @@
     "insteadHint": "Archiving keeps the project, its tasks, and its history so you can restore it later."
   },
   "action": {
+    "copyTitleLink": "Copy link with title",
+    "titleLinkCopied": "Title and link copied",
+    "titleLinkFailed": "Could not copy title and link",
     "archiveProject": "Archive project",
     "restoreProject": "Restore project",
     "deletingProject": "Deleting…",
@@ -183,6 +224,7 @@
     "sharedHint": "All digital employees use this one set of files and can work at the same time; changes sync to everyone when a run ends, and a file changed by two runs at once is saved as a copy."
   },
   "create": {
+    "moreProperties": "More properties",
     "titlePlaceholder": "Project name",
     "descriptionPlaceholder": "What should this project achieve?",
     "titleRequired": "Enter a project name before creating"

@@ -22,12 +22,12 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Body, Depends
-from sqlalchemy import delete, func, select, update
+from fastapi import APIRouter, Body, Depends, Request
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     LONG_TEXT_MAX,
     check_len,
@@ -97,7 +97,7 @@ def _resource_counts(session: Session, project_ids: list[str]) -> dict[str, int]
     return {project_id: count for project_id, count in rows}
 
 
-def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int) -> dict[str, Any]:
+def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int, last_activity: str | None = None) -> dict[str, Any]:
     return {
         "id": row.id,
         "space_id": row.space_id,
@@ -111,10 +111,13 @@ def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int) -> d
         "start_date": row.start_date,
         "due_date": row.due_date,
         "workflow_id": row.workflow_id,
+        "folder_id": row.folder_id,
+        "visibility": row.visibility,
         "archived_at": row.archived_at,
         "created_by": row.created_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "last_activity_at": max(row.updated_at, last_activity or row.updated_at),
         "issue_count": stats[0],
         "done_count": stats[1],
         "resource_count": resource_count,
@@ -123,7 +126,9 @@ def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int) -> d
 
 def project_view(session: Session, project: tm.TeamProject) -> dict[str, Any]:
     stats = _issue_stats(session, project.space_id, [project.id]).get(project.id, (0, 0))
-    return _view(project, stats, _resource_counts(session, [project.id]).get(project.id, 0))
+    last_activity = session.scalar(select(func.max(tm.TeamIssue.last_activity_at))
+                                   .where(tm.TeamIssue.project_id == project.id))
+    return _view(project, stats, _resource_counts(session, [project.id]).get(project.id, 0), last_activity)
 
 
 def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
@@ -381,6 +386,7 @@ def _load_project(session: Session, project_id: str, user_id: str) -> tm.TeamPro
     if row is None:
         raise TeamNotFound("project not found", "team_project_not_found")
     require_member(session, row.space_id, user_id)
+    access.require_project(session, row, access.member(user_id))
     return row
 
 
@@ -389,6 +395,7 @@ def _load_resource(session: Session, resource_id: str, user_id: str) -> tm.TeamP
     if row is None:
         raise TeamNotFound("project resource not found", "team_project_resource_not_found")
     require_member(session, row.space_id, user_id)
+    access.require_resource(session, row, access.member(user_id))
     return row
 
 
@@ -473,6 +480,119 @@ def _prepare_machine(session: Session, ctx: TeamContext, project: tm.TeamProject
 # ---------------------------------------------------------------------------
 
 
+def _members(session: Session, project: tm.TeamProject) -> list[tm.TeamProjectMember]:
+    M, S = tm.TeamProjectMember, tm.TeamMember
+    return list(session.scalars(select(M).join(S, (S.space_id == M.space_id) & (S.user_id == M.user_id))
+                                .where(M.project_id == project.id, M.space_id == project.space_id)
+                                .order_by(M.created_at, M.user_id)))
+
+
+def access_manager(project: tm.TeamProject, members: list[tm.TeamProjectMember]) -> str | None:
+    if project.visibility != access.PRIVATE or not members:
+        return None
+    ids = {member.user_id for member in members}
+    if project.lead_type == ACTOR_MEMBER and project.lead_id in ids:
+        return project.lead_id
+    if project.created_by in ids:
+        return project.created_by
+    return min(members, key=lambda member: (member.created_at, member.added_by != member.user_id, member.user_id)).user_id
+
+
+def _human(actor_type: str) -> None:
+    if actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("only people can change project access", "team_project_access_human_required")
+
+
+def _require_access_manager(session: Session, project: tm.TeamProject, actor_type: str, actor_id: str) -> None:
+    _human(actor_type)
+    role = require_member(session, project.space_id, actor_id)
+    access.require_project(session, project, access.member(actor_id))
+    if role not in (ROLE_OWNER, ROLE_ADMIN) and actor_id != access_manager(project, _members(session, project)):
+        raise TeamForbidden("you cannot manage access to this project", "team_project_access_forbidden")
+
+
+def _member_ids(raw: Any, field: str) -> list[str]:
+    if not isinstance(raw, list) or any(not isinstance(uid, str) or not 1 <= len(uid) <= 64 for uid in raw):
+        raise TeamError(f"{field} must be an array of member IDs", "team_project_member_invalid")
+    return list(dict.fromkeys(raw))
+
+
+def _add_members(session: Session, project: tm.TeamProject, requested: list[str], actor_id: str) -> list[str]:
+    ids = list(dict.fromkeys(requested))
+    if not ids:
+        return []
+    S = tm.TeamMember
+    found = set(session.scalars(select(S.user_id).join(cm.User, cm.User.id == S.user_id)
+                                .where(S.space_id == project.space_id, S.user_id.in_(ids), cm.User.kind == "human")
+                                .with_for_update()))
+    if found != set(ids):
+        raise TeamError("all project members must be people in this team space", "team_project_member_invalid")
+    existing = {member.user_id for member in _members(session, project)}
+    added = [uid for uid in ids if uid not in existing]
+    now = iso()
+    session.add_all(tm.TeamProjectMember(project_id=project.id, space_id=project.space_id,
+                                         user_id=uid, added_by=actor_id, created_at=now) for uid in added)
+    return added
+
+
+def _members_changed(session: Session, project: tm.TeamProject, actor_id: str, affected: list[str]) -> None:
+    if not affected:
+        return
+    publish(session, "project:members_changed", {"project_id": project.id},
+            space_id=project.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    if project.visibility == access.PRIVATE:
+        for uid in affected:
+            publish(session, "project_access:changed", {}, space_id=project.space_id, user_id=uid)
+
+
+def _member_payload(project: tm.TeamProject, rows: list[tm.TeamProjectMember]) -> dict[str, Any]:
+    return {
+        "members": [{"user_id": row.user_id, "added_by": row.added_by, "created_at": row.created_at} for row in rows],
+        "manager_id": access_manager(project, rows),
+    }
+
+
+def add_members(session: Session, project_id: str, raw_ids: Any, actor_id: str) -> dict[str, Any]:
+    project = _locked_project(session, project_id)
+    _require_access_manager(session, project, ACTOR_MEMBER, actor_id)
+    requested = _member_ids(raw_ids, "user_ids")
+    if not requested:
+        raise TeamError("user_ids is required", "team_project_member_invalid")
+    added = _add_members(session, project, requested, actor_id)
+    _members_changed(session, project, actor_id, added)
+    return _member_payload(project, _members(session, project))
+
+
+def remove_member(session: Session, project_id: str, member_id: str, actor_id: str) -> dict[str, bool]:
+    project = _locked_project(session, project_id)
+    _require_access_manager(session, project, ACTOR_MEMBER, actor_id)
+    member = session.get(tm.TeamProjectMember, (project.id, member_id))
+    if member is None:
+        raise TeamNotFound("project member not found", "team_project_member_not_found")
+    if project.lead_type == ACTOR_MEMBER and project.lead_id == member_id:
+        raise TeamConflict("change the project lead before removing them", "team_project_lead_member")
+    session.delete(member)
+    session.flush()
+    _members_changed(session, project, actor_id, [member_id])
+    return {"deleted": True}
+
+
+def _folder(session: Session, space_id: str, folder_id: Any) -> str | None:
+    if folder_id is None:
+        return None
+    row = session.get(tm.TeamProjectFolder, folder_id, with_for_update=True, populate_existing=True) if isinstance(folder_id, str) else None
+    if row is None or row.space_id != space_id:
+        raise TeamNotFound("project folder not found", "team_project_folder_not_found")
+    return row.id
+
+
+def _locked_project(session: Session, project_id: str) -> tm.TeamProject:
+    row = session.get(tm.TeamProject, project_id, with_for_update=True, populate_existing=True)
+    if row is None:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    return row
+
+
 def create_project(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProject:
@@ -480,6 +600,15 @@ def create_project(
     if not title:
         raise TeamError("title is required", "team_invalid")
     lead_type, lead_id = _lead(session, space_id, fields.get("lead_type"), fields.get("lead_id"))
+    visibility = _enum(fields.get("visibility", access.WORKSPACE), "visibility", (access.WORKSPACE, access.PRIVATE))
+    requested = _member_ids(fields.get("member_ids", []), "member_ids")
+    if visibility == access.PRIVATE:
+        _human(actor_type)
+        requested.append(actor_id)
+        if lead_type == ACTOR_MEMBER and lead_id:
+            requested.append(lead_id)
+    elif requested:
+        raise TeamError("member_ids only adds members to a private project", "team_project_member_invalid")
     now = iso()
     row = tm.TeamProject(
         id=new_id("tpj"),
@@ -491,6 +620,8 @@ def create_project(
         priority=_enum(_str(fields, "priority") or "none", "priority", PRIORITIES),
         lead_type=lead_type,
         lead_id=lead_id,
+        folder_id=_folder(session, space_id, fields.get("folder_id")),
+        visibility=visibility,
         start_date=_date(fields, "start_date"),
         due_date=_date(fields, "due_date"),
         created_by=actor_id,
@@ -512,6 +643,7 @@ def create_project(
         for res in machines:
             _login_once(ctx, actor_id, normalize_resource_ref(session, space_id, "ssh", res.get("ref")), _ssh_secret(res))
     session.add(row)
+    _add_members(session, row, requested, actor_id)
     session.flush()
     added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i, logged_in=True)
              for i, res in enumerate(resources)]
@@ -522,11 +654,44 @@ def create_project(
     return row
 
 
+def _add_current_lead(session: Session, row: tm.TeamProject, lead: tuple[str | None, str | None],
+                                became_private: bool) -> bool:
+    if lead[1] is None:
+        return False
+    if lead != (row.lead_type, row.lead_id):
+        return True
+    return became_private and member_role(session, row.space_id, lead[1]) is not None
+
+
 def update_project(
     session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProject:
     """只改传了的字段；description / icon / lead / 日期传 null 即清空。"""
-    row = _get_project(session, project_id)
+    if "folder_id" in fields:
+        session.get(tm.TeamSpace, _get_project(session, project_id).space_id, with_for_update=True, populate_existing=True)
+    row = _locked_project(session, project_id)
+    old_visibility = row.visibility
+    visibility = _enum(fields.get("visibility", old_visibility), "visibility", (access.WORKSPACE, access.PRIVATE))
+    lead = row.lead_type, row.lead_id
+    if "lead_type" in fields or "lead_id" in fields:
+        lead = _lead(session, row.space_id, fields.get("lead_type", row.lead_type), fields.get("lead_id", row.lead_id))
+    requested = _member_ids(fields.get("member_ids", []), "member_ids")
+    if visibility != old_visibility or (old_visibility == access.PRIVATE and (requested or lead != (row.lead_type, row.lead_id))):
+        _require_access_manager(session, row, actor_type, actor_id)
+    if visibility == access.WORKSPACE:
+        if requested and set(requested) - {member.user_id for member in _members(session, row)}:
+            raise TeamError("member_ids only adds members to a private project", "team_project_member_invalid")
+        requested = []
+    else:
+        if old_visibility != visibility:
+            requested.append(actor_id)
+        if lead[0] == ACTOR_MEMBER and lead[1] and _add_current_lead(session, row, lead, old_visibility != visibility):
+            requested.append(lead[1])
+    added = _add_members(session, row, requested, actor_id)
+    row.visibility = visibility
+    row.lead_type, row.lead_id = lead
+    if "folder_id" in fields:
+        row.folder_id = _folder(session, row.space_id, fields["folder_id"])
     if "title" in fields:
         title = _str(fields, "title")
         if not title:
@@ -540,16 +705,15 @@ def update_project(
         row.status = _enum(_str(fields, "status"), "status", PROJECT_STATUSES)
     if "priority" in fields:
         row.priority = _enum(_str(fields, "priority"), "priority", PRIORITIES)
-    if "lead_type" in fields or "lead_id" in fields:
-        row.lead_type, row.lead_id = _lead(
-            session, row.space_id, fields.get("lead_type", row.lead_type), fields.get("lead_id", row.lead_id)
-        )
     if "start_date" in fields:
         row.start_date = _date(fields, "start_date")
     if "due_date" in fields:
         row.due_date = _date(fields, "due_date")
     row.updated_at = iso()
     session.flush()
+    _members_changed(session, row, actor_id, added)
+    if visibility != old_visibility:
+        publish(session, "project_access:changed", {}, space_id=row.space_id)
     _publish(session, "project:updated", {"project": project_view(session, row)}, row.space_id, actor_type, actor_id)
     return row
 
@@ -584,7 +748,7 @@ def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamPro
 
 
 def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:
-    row = _get_project(session, project_id)
+    row = _locked_project(session, project_id)
     _require_delete_role(session, row.space_id, actor_type, actor_id)
     from awb_cp.team.issues import issue_view
 
@@ -597,7 +761,7 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
         issue.updated_at = now
         _publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
                                             "changes": ["project_id"]}, issue.space_id, actor_type, actor_id)
-    for model in (tm.TeamChat, tm.TeamAutopilot):
+    for model in (tm.TeamChat, tm.TeamAutopilot, tm.TeamBlob):
         session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
     from awb_cp.team.project_files import drop_resource_files
 
@@ -606,13 +770,17 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
             drop_resource_files(session, ctx, res.id)
     session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
     session.execute(delete(tm.TeamProjectSubscriber).where(tm.TeamProjectSubscriber.project_id == row.id))
+    private_members = {row.id: [member.user_id for member in _members(session, row)]} if row.visibility == access.PRIVATE else None
+    session.execute(delete(tm.TeamProjectMember).where(tm.TeamProjectMember.project_id == row.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
     space_id = row.space_id
     session.delete(row)
-    _publish(session, "project:deleted", {"project_id": project_id}, space_id, actor_type, actor_id)
+    publish(session, "project:deleted", {"project_id": project_id}, space_id=space_id, actor_type=actor_type,
+            actor_id=actor_id, deleted_projects=private_members)
 
 
-def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: dict[str, Any]) -> dict[str, Any]:
+def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: dict[str, Any],
+              actor_type: str, actor_id: str) -> dict[str, Any]:
     """``{"source": "new", "name"?, "blob_id"?}`` → 在空间连的 GitLab 上建仓库，存成普通 Git 资源。"""
     from awb_cp.team import gitlab_repos
     from awb_cp.team.blobs import read_blob
@@ -623,7 +791,8 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
     blob_id = _str(ref, "blob_id")
     if blob_id:
         blob = session.get(tm.TeamBlob, blob_id)
-        if blob is None or blob.space_id != project.space_id:
+        if blob is None or blob.space_id != project.space_id or not access.allows_blob(
+            session, blob, access.for_actor(session, actor_type, actor_id)):
             raise TeamError("blob_id must be a file uploaded to this team space", "team_invalid")
         if not blob.filename.lower().endswith(".zip"):
             raise TeamError("the uploaded file must be a .zip archive", "team_invalid")
@@ -642,7 +811,7 @@ def _insert_resource(
     kind = _str(fields, "kind")
     raw = fields.get("ref")
     if kind == "awb" and isinstance(raw, dict) and raw.get("source") == "new":
-        ref = _new_repo(session, ctx, project, raw)
+        ref = _new_repo(session, ctx, project, raw, actor_type, actor_id)
     else:
         ref = normalize_resource_ref(session, project.space_id, kind, raw)
     if kind == "ssh" and not logged_in:
@@ -743,6 +912,146 @@ def remove_resource(session: Session, ctx: TeamContext, resource_id: str, *, act
 # ---------------------------------------------------------------------------
 
 
+_PROJECT_SORT_DIRECTIONS = {"name": "asc", "priority": "desc", "status": "asc", "progress": "desc",
+                            "start_date": "asc", "due_date": "asc", "created_at": "desc", "last_activity_at": "desc"}
+
+
+def list_projects(session: Session, space_id: str, principals: access.Principals, params: Any) -> list[dict[str, Any]]:
+    P, I = tm.TeamProject, tm.TeamIssue
+
+    def values(key: str) -> list[str]:
+        raw = params.getlist(key) if hasattr(params, "getlist") else params.get(key, [])
+        return [item.strip() for value in (raw if isinstance(raw, list) else [raw]) if value
+                for item in value.split(",") if item.strip()]
+
+    stmt = select(P).where(P.space_id == space_id, access.predicate(principals))
+    if str(params.get("archived") or "").lower() in ("true", "only"):
+        stmt = stmt.where(P.archived_at.is_not(None))
+    elif str(params.get("include_archived") or "").lower() != "true":
+        stmt = stmt.where(P.archived_at.is_(None))
+    if statuses := values("status"):
+        for status in statuses:
+            _enum(status, "status", PROJECT_STATUSES)
+        stmt = stmt.where(P.status.in_(statuses))
+    if priorities := values("priority"):
+        for priority in priorities:
+            _enum(priority, "priority", PRIORITIES)
+        stmt = stmt.where(P.priority.in_(priorities))
+    if leads := values("lead"):
+        conditions = []
+        for lead in leads:
+            if lead == "none":
+                conditions.append(P.lead_id.is_(None))
+            else:
+                kind, _, uid = lead.partition(":")
+                if kind not in (ACTOR_MEMBER, ACTOR_EMPLOYEE) or not 1 <= len(uid) <= 64:
+                    raise TeamError("lead must be member:<id>, employee:<id> or none", "team_invalid")
+                conditions.append((P.lead_type == kind) & (P.lead_id == uid))
+        stmt = stmt.where(or_(*conditions))
+    if text := str(params.get("q") or "").strip().lower():
+        stmt = stmt.where(or_(func.lower(P.title).contains(text, autoescape=True),
+                              func.lower(P.description).contains(text, autoescape=True)))
+    sort = params.get("sort") or "created_at"
+    _enum(sort, "sort", tuple(_PROJECT_SORT_DIRECTIONS))
+    direction = _enum(params.get("direction") or _PROJECT_SORT_DIRECTIONS[sort], "direction", ("asc", "desc"))
+    rows = list(session.scalars(stmt.order_by(P.created_at.desc(), P.id.desc())))
+    if not rows:
+        return []
+    ids = [row.id for row in rows]
+    stats, counts = _issue_stats(session, space_id, ids), _resource_counts(session, ids)
+    activity = dict(session.execute(select(I.project_id, func.max(I.last_activity_at))
+                                    .where(I.project_id.in_(ids)).group_by(I.project_id)).all())
+    views = [_view(row, stats.get(row.id, (0, 0)), counts.get(row.id, 0), activity.get(row.id)) for row in rows]
+
+    def sort_value(view: dict[str, Any]) -> Any:
+        if sort == "name":
+            return view["title"].casefold()
+        if sort == "priority":
+            return len(PRIORITIES) - PRIORITIES.index(view["priority"])
+        if sort == "status":
+            return PROJECT_STATUSES.index(view["status"])
+        if sort == "progress":
+            return view["done_count"] / view["issue_count"] if view["issue_count"] else 0
+        return view[sort]
+
+    views.sort(key=lambda view: (view["title"].casefold(), view["id"]))
+    present = [view for view in views if sort_value(view) is not None]
+    missing = [view for view in views if sort_value(view) is None]
+    present.sort(key=sort_value, reverse=direction == "desc")
+    offset = parse_int(params.get("offset") or 0, "offset", lo=0)
+    limit = parse_int(params["limit"], "limit", lo=1, hi=200) if params.get("limit") is not None else None
+    return (present + missing)[offset:offset + limit if limit is not None else None]
+
+
+def _folder_view(row: tm.TeamProjectFolder) -> dict[str, Any]:
+    return {"id": row.id, "name": row.name, "created_at": row.created_at}
+
+
+def list_folders(session: Session, space_id: str) -> list[dict[str, Any]]:
+    F = tm.TeamProjectFolder
+    return [_folder_view(row) for row in session.scalars(select(F).where(F.space_id == space_id)
+                                                       .order_by(F.created_at, F.id))]
+
+
+def save_folder(session: Session, ctx: TeamContext, space_id: str, user_id: str, *, name: Any,
+                folder_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
+    value = check_len(name.strip(), "name", 64) if isinstance(name, str) else ""
+    if not value:
+        raise TeamError("folder name is required", "team_project_folder_invalid")
+    session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
+    F = tm.TeamProjectFolder
+    row = session.get(F, folder_id, with_for_update=True, populate_existing=True) if folder_id else None
+    if folder_id and (row is None or row.space_id != space_id):
+        raise TeamNotFound("project folder not found", "team_project_folder_not_found")
+    names = select(F.id).where(F.space_id == space_id, func.lower(F.name) == value.lower())
+    if folder_id:
+        names = names.where(F.id != folder_id)
+    if session.scalar(names.limit(1)):
+        raise TeamConflict("a folder already has this name", "team_project_folder_duplicate")
+    if row is None:
+        row = F(id=new_id("tpf"), space_id=space_id, name=value, created_at=iso())
+        session.add(row)
+    else:
+        row.name = value
+    if project_id:
+        project = _load_project(session, project_id, user_id)
+        if project.space_id != space_id:
+            raise TeamNotFound("project not found", "team_project_not_found")
+        update_project(session, ctx, project.id, actor_type=ACTOR_MEMBER, actor_id=user_id, fields={"folder_id": row.id})
+    publish(session, "project_folder:changed", {}, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return _folder_view(row)
+
+
+def delete_folder(session: Session, space_id: str, folder_id: str, user_id: str) -> dict[str, bool]:
+    session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
+    _folder(session, space_id, folder_id)
+    F, P = tm.TeamProjectFolder, tm.TeamProject
+    session.execute(update(P).where(P.space_id == space_id, P.folder_id == folder_id).values(folder_id=None))
+    session.execute(delete(F).where(F.id == folder_id, F.space_id == space_id))
+    publish(session, "project_folder:changed", {}, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return {"deleted": True}
+
+
+def _preferences(body: dict[str, Any]) -> dict[str, Any]:
+    enum_fields = {
+        "mode": ("table", "board"), "group": ("none", "status", "priority", "lead", "folder"),
+        "dir": ("asc", "desc"), "sort": tuple(_PROJECT_SORT_DIRECTIONS),
+    }
+    values = {key: _enum(body.get(key), key, allowed) for key, allowed in enum_fields.items()}
+    hidden, filters = body.get("hidden"), body.get("filters")
+    columns = ("priority", "progress", "lead", "issues", "created_at", "start_date", "due_date", "last_activity_at")
+    if not isinstance(hidden, list) or any(column not in columns for column in hidden):
+        raise TeamError("invalid hidden project columns", "team_project_preferences_invalid")
+    if not isinstance(filters, dict) or set(filters) - {"status", "priority", "lead"}:
+        raise TeamError("invalid project filters", "team_project_preferences_invalid")
+    for name, choices in filters.items():
+        limit = 80 if name == "lead" else 16
+        if not isinstance(choices, list) or len(choices) > 200 or any(
+                not isinstance(item, str) or not 1 <= len(item) <= limit for item in choices):
+            raise TeamError("invalid project filter options", "team_project_preferences_invalid")
+    return {**{key: values[key] for key in enum_fields}, "hidden": list(dict.fromkeys(hidden)), "filters": filters}
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     import sys
 
@@ -753,28 +1062,56 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return {"actor_type": ACTOR_MEMBER, "actor_id": user["id"]}
 
     @router.get("/v1/spaces/{space_id}/projects")
-    def list_projects_route(
-        space_id: str,
-        status: str | None = None,
-        priority: str | None = None,
-        q: str | None = None,
-        archived: bool = False,
-        user: dict[str, Any] = Depends(current_user),
-    ) -> Any:
+    def list_projects_route(space_id: str, request: Request, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            stmt = select(tm.TeamProject).where(tm.TeamProject.space_id == space_id)
-            stmt = stmt.where(tm.TeamProject.archived_at.is_not(None) if archived else tm.TeamProject.archived_at.is_(None))
-            if status:
-                stmt = stmt.where(tm.TeamProject.status == status)
-            if priority:
-                stmt = stmt.where(tm.TeamProject.priority == priority)
-            if q:
-                stmt = stmt.where(func.lower(tm.TeamProject.title).contains(q.strip().lower(), autoescape=True))
-            rows = list(session.scalars(stmt.order_by(tm.TeamProject.created_at.desc())))
-            ids = [r.id for r in rows]
-            stats, counts = _issue_stats(session, space_id, ids), _resource_counts(session, ids)
-            return ok([_view(r, stats.get(r.id, (0, 0)), counts.get(r.id, 0)) for r in rows])
+            return ok(list_projects(session, space_id, access.member(user["id"]), request.query_params))
+
+    @router.get("/v1/spaces/{space_id}/project-folders")
+    def list_project_folders(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(list_folders(session, space_id))
+
+    @router.post("/v1/spaces/{space_id}/project-folders")
+    def create_project_folder(space_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(save_folder(session, ctx, space_id, user["id"], name=body.get("name"),
+                                  project_id=body.get("project_id")))
+
+    @router.patch("/v1/spaces/{space_id}/project-folders/{folder_id}")
+    def rename_project_folder(space_id: str, folder_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(save_folder(session, ctx, space_id, user["id"], name=body.get("name"), folder_id=folder_id))
+
+    @router.delete("/v1/spaces/{space_id}/project-folders/{folder_id}")
+    def delete_project_folder(space_id: str, folder_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(delete_folder(session, space_id, folder_id, user["id"]))
+
+    @router.get("/v1/spaces/{space_id}/projects/preferences")
+    def get_project_preferences(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            row = session.get(tm.TeamProjectPreference, (space_id, user["id"]))
+            return ok(row.config_json if row else None)
+
+    @router.put("/v1/spaces/{space_id}/projects/preferences")
+    def set_project_preferences(space_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            config = _preferences(body)
+            session.get(tm.TeamMember, (space_id, user["id"]), with_for_update=True, populate_existing=True)
+            row = session.get(tm.TeamProjectPreference, (space_id, user["id"]), with_for_update=True, populate_existing=True)
+            if row is None:
+                row = tm.TeamProjectPreference(space_id=space_id, user_id=user["id"])
+                session.add(row)
+            row.config_json = config
+            publish(session, "project_preferences:changed", {}, space_id=space_id, user_id=user["id"])
+            return ok(config)
 
     @router.post("/v1/spaces/{space_id}/projects")
     def create_project_route(
@@ -816,6 +1153,62 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             _load_project(session, project_id, user["id"])
             delete_project(session, ctx, project_id, **as_member(user))
             return ok({"id": project_id, "deleted": True})
+
+    @router.get("/v1/projects/{project_id}/members")
+    def list_project_members(project_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            project = _load_project(session, project_id, user["id"])
+            return ok(_member_payload(project, _members(session, project)))
+
+    @router.post("/v1/projects/{project_id}/members")
+    def add_project_members(project_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(add_members(session, project_id, body.get("user_ids"), user["id"]))
+
+    @router.delete("/v1/projects/{project_id}/members/{member_id}")
+    def remove_project_member(project_id: str, member_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(remove_member(session, project_id, member_id, user["id"]))
+
+    def require_owner(session: Session, space_id: str, user_id: str) -> None:
+        if require_member(session, space_id, user_id) != ROLE_OWNER:
+            raise TeamForbidden("only team space owners can recover private projects", "team_project_owner_required")
+
+    @router.get("/v1/spaces/{space_id}/private-projects")
+    def list_private_projects(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_owner(session, space_id, user["id"])
+            P, M = tm.TeamProject, tm.TeamProjectMember
+            projects = list(session.scalars(select(P).where(P.space_id == space_id, P.visibility == access.PRIVATE)
+                                            .order_by(P.created_at.desc())))
+            members: dict[str, list[str]] = {project.id: [] for project in projects}
+            for pid, uid in session.execute(select(M.project_id, M.user_id)
+                    .join(tm.TeamMember, (tm.TeamMember.space_id == M.space_id) & (tm.TeamMember.user_id == M.user_id))
+                    .where(M.project_id.in_(members)).order_by(M.created_at, M.user_id)):
+                members[pid].append(uid)
+            return ok([{"id": p.id, "title": p.title, "icon": p.icon, "lead_type": p.lead_type,
+                        "lead_id": p.lead_id, "archived_at": p.archived_at, "created_at": p.created_at,
+                        "member_ids": members[p.id], "is_member": user["id"] in members[p.id]} for p in projects])
+
+    @router.post("/v1/spaces/{space_id}/private-projects/{project_id}/join")
+    def join_private_project(space_id: str, project_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            uid = user["id"]
+            require_owner(session, space_id, uid)
+            project = _locked_project(session, project_id)
+            if project.space_id != space_id or project.visibility != access.PRIVATE:
+                raise TeamNotFound("private project not found", "team_project_not_found")
+            previous = _members(session, project)
+            added = _add_members(session, project, [uid], uid)
+            if added:
+                session.flush()
+                _members_changed(session, project, uid, added)
+                from awb_cp.team.inbox import notify
+                for row in previous:
+                    notify(session, space_id=space_id, recipient_id=row.user_id, type="project_owner_joined",
+                           actor_type=ACTOR_MEMBER, actor_id=uid, title=project.title,
+                           details={"project_id": project.id})
+            return ok(project_view(session, project))
 
     @router.get("/v1/projects/{project_id}/resources")
     def list_resources_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:

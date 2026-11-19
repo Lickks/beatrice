@@ -68,6 +68,7 @@ export type DeepLinkPayload =
   | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
+  | { type: 'team-project'; spaceId: string; projectId: string }
   /** 团队空间分享链接（beatrice://team/join/<码>） */
   | { type: 'team-join'; code: string }
   | { type: 'project'; workingDir: string }
@@ -145,6 +146,8 @@ function parseTeamChatDeepLink(raw: string): DeepLinkPayload | null {
   const join = /^join\/([0-9a-f]{24})\/?$/.exec(raw);
   if (join) return { type: 'team-join', code: join[1] };
   // beatrice://team/<空间>/issues/<任务>：聊天工具里任务结果带的链接
+  const project = /^([\w-]{1,128})\/projects\/([\w-]{1,128})\/?$/.exec(raw);
+  if (project) return { type: 'team-project', spaceId: project[1], projectId: project[2] };
   const issue = /^([\w-]{1,128})\/issues\/([\w-]{1,128})(?:\?deliverable=([^&?]+))?$/.exec(raw);
   if (issue) {
     try {

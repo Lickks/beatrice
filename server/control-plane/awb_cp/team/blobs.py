@@ -23,7 +23,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     TeamContext,
@@ -239,15 +239,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is None:
                 raise TeamNotFound("blob not found", "team_blob_not_found")
             require_member(session, row.space_id, user["id"])
+            if not access.allows_blob(session, row, access.member(user["id"])):
+                raise TeamNotFound("blob not found", "team_blob_not_found")
             meta = (row.filename, row.content_type, row.size_bytes)
         return _blob_response(ctx, blob_id, *meta)
 
     @router.get("/node/v1/blobs/{blob_id}")
-    def node_download_blob(blob_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
-        authenticate_node(ctx, request, authorization)
+    def node_download_blob(blob_id: str, request: Request, run_id: str | None = None,
+                           authorization: str | None = Header(default=None)) -> Any:
+        node_id = authenticate_node(ctx, request, authorization)
         with ctx.session() as session:
             row = session.get(tm.TeamBlob, blob_id)
-            if row is None:
+            run = session.get(tm.TeamRun, run_id) if run_id else None
+            principals = access.for_run(session, run) if run and run.node_id == node_id and row and run.space_id == row.space_id else ()
+            if row is None or not access.allows_blob(session, row, principals):
                 raise TeamNotFound("blob not found", "team_blob_not_found")
             meta = (row.filename, row.content_type, row.size_bytes)
         return _blob_response(ctx, blob_id, *meta)

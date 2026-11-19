@@ -2896,6 +2896,7 @@ interface ElectronAPI {
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
+        | { type: 'team-project'; spaceId: string; projectId: string }
         | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
@@ -2914,6 +2915,7 @@ interface ElectronAPI {
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
+    | { type: 'team-project'; spaceId: string; projectId: string }
     | { type: 'team-join'; code: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }

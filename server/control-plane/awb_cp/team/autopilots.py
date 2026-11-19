@@ -46,7 +46,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -750,14 +750,16 @@ class AutopilotService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def get(session: Session, autopilot_id: str, space_id: str | None = None) -> tm.TeamAutopilot:
+    def get(session: Session, autopilot_id: str, space_id: str | None = None,
+            principals: access.Principals = None) -> tm.TeamAutopilot:
         ap = session.get(tm.TeamAutopilot, autopilot_id) if autopilot_id else None
-        if ap is None or (space_id is not None and ap.space_id != space_id):
+        if ap is None or (space_id is not None and ap.space_id != space_id) or not access.allows(
+                session, ap.space_id, ap.project_id, principals):
             raise TeamNotFound("autopilot not found", "team_autopilot_not_found")
         return ap
 
     def load(self, session: Session, autopilot_id: str, user_id: str) -> tm.TeamAutopilot:
-        ap = self.get(session, autopilot_id)
+        ap = self.get(session, autopilot_id, principals=access.member(user_id))
         require_member(session, ap.space_id, user_id)
         return ap
 
@@ -815,11 +817,11 @@ class AutopilotService:
         return out
 
     @staticmethod
-    def _validate_project(session: Session, space_id: str, project_id: Any) -> str | None:
+    def _validate_project(session: Session, space_id: str, project_id: Any, user_id: str) -> str | None:
         if not project_id:
             return None
         project = session.get(tm.TeamProject, str(project_id), with_for_update=True, populate_existing=True)
-        if project is None or project.space_id != space_id:
+        if project is None or project.space_id != space_id or not access.project_visible(session, project, access.member(user_id)):
             raise _bad("project_id must reference a project in this team space")
         if project.archived_at:
             raise _bad("this project is archived", "team_project_archived")
@@ -847,7 +849,7 @@ class AutopilotService:
             description=check_len(str(body.get("description") or ""), "description", LONG_TEXT_MAX,
                                   "team_autopilot_invalid"),
             assignee_type=a_type, assignee_id=a_id, status="active", execution_mode=mode,
-            issue_title_template=template, project_id=self._validate_project(session, space_id, body.get("project_id")),
+            issue_title_template=template, project_id=self._validate_project(session, space_id, body.get("project_id"), user_id),
             subscriber_ids_json=self._validate_people(session, space_id, body.get("subscriber_ids"), "subscriber_ids"),
             collaborator_ids_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
@@ -871,7 +873,7 @@ class AutopilotService:
         if ("project_id" in body or (body.get("status", ap.status) == "active"
                                      and body.get("execution_mode", ap.execution_mode) == "create_issue")):
             # 项目归档先锁项目、再暂停规则。先验证目标项目，避免刷新规则时倒过来拿锁。
-            next_project = self._validate_project(session, ap.space_id, next_project)
+            next_project = self._validate_project(session, ap.space_id, next_project, user_id)
         before = {k: getattr(ap, k) for k in VERSIONED}
         if "title" in body:
             title = str(body["title"] or "").strip()
@@ -921,8 +923,12 @@ class AutopilotService:
             _touch(session, ap, "autopilot:archived", actor_type=ACTOR_MEMBER, actor_id=user_id)
         return autopilot_view(session, ap, user_id)
 
-    def list(self, session: Session, space_id: str, viewer_id: str | None, status: str | None = None) -> list[dict[str, Any]]:
-        q = select(tm.TeamAutopilot).where(tm.TeamAutopilot.space_id == space_id)
+    def list(self, session: Session, space_id: str, viewer_id: str | None, status: str | None = None,
+             principals: access.Principals = None) -> list[dict[str, Any]]:
+        if principals is None and viewer_id is not None:
+            principals = access.member(viewer_id)
+        q = select(tm.TeamAutopilot).where(tm.TeamAutopilot.space_id == space_id,
+                                         access.project_reference(space_id, tm.TeamAutopilot.project_id, principals))
         q = q.where(tm.TeamAutopilot.status == status) if status else q.where(tm.TeamAutopilot.status != "archived")
         rows = session.scalars(q.order_by(tm.TeamAutopilot.created_at.desc()))
         return [autopilot_view(session, ap, viewer_id) for ap in rows]
@@ -1125,6 +1131,8 @@ class AutopilotService:
         emp, squad_id, reason = self._resolve_executor(session, ap)
         if emp is not None:
             reason = self._admission(session, ap, emp, principal, bool(actor_user_id), trigger is not None)
+            if not reason and not access.allows(session, ap.space_id, ap.project_id, access.employee_principals(emp, principal)):
+                reason = "project_access_blocked"
         if not reason and emp is not None:
             reason = self._node_reason(session, emp)
         if not reason:
@@ -1754,12 +1762,12 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     @tool("autopilot_list", "Autopilots of this team space (multica autopilot list).",
           {"status": _p("string", "Filter by status", enum=["active", "paused"])})
     def autopilot_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return {"autopilots": svc.list(session, ident.space_id, _viewer(ident), args.get("status"))}
+        return {"autopilots": svc.list(session, ident.space_id, _viewer(ident), args.get("status"), access.for_identity(session, ident))}
 
     @tool("autopilot_get", "One autopilot with its triggers (multica autopilot get). Webhook URLs are never returned; "
           "triggers carry has_webhook_token / webhook_token_hint instead.", {"autopilot_id": ap_ref}, ("autopilot_id",))
     def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id), _viewer(ident))
+        return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident)), _viewer(ident))
 
     @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
           "trigger-add). Use it whenever the user asks for an automation or scheduled / recurring work (自动化、定时、"
@@ -1782,7 +1790,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     @tool("autopilot_trigger_add", "Add a schedule or webhook trigger to an existing autopilot (multica autopilot "
           "trigger-add)." + reply_rule, {"autopilot_id": ap_ref, **trigger_schema["properties"]}, ("autopilot_id", "kind"))
     def autopilot_trigger_add(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         added = svc.add_trigger(session, ap, _owner(session, ident), trigger_body(args))
         view = autopilot_view(session, ap)
         view["triggers"] = [{**t, **added} if t["id"] == added["id"] else t for t in view["triggers"]]
@@ -1792,7 +1800,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
           {"autopilot_id": ap_ref, **common, "status": _p("string", "New status", enum=["active", "paused"]),
            "clear_subscribers": _p("boolean", "Remove all subscribers")}, ("autopilot_id",))
     def autopilot_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         body = body_from(session, ident, args)
         if "status" in args:
             body["status"] = args["status"]
@@ -1804,7 +1812,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
           "stays (multica autopilot delete). Allowed when your owner may edit it.", {"autopilot_id": ap_ref},
           ("autopilot_id",))
     def autopilot_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return svc.archive(session, svc.get(session, args["autopilot_id"], ident.space_id), _owner(session, ident))
+        return svc.archive(session, svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident)), _owner(session, ident))
 
     trigger_ref = _p("string", "Trigger id (from autopilot_get triggers[].id)")
 
@@ -1817,13 +1825,13 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         body = {{"cron": "cron_expression"}.get(k, k): v for k, v in args.items() if k not in ("autopilot_id", "trigger_id")}
         if not body:
             raise TeamError("nothing to update; give enabled, cron, timezone, label or event_filters", "INVALID_ARGS")
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         return svc.update_trigger(session, ap, args["trigger_id"], _owner(session, ident), body)
 
     @tool("autopilot_trigger_delete", "Delete a trigger (multica autopilot trigger-delete). A webhook trigger's URL "
           "stops working at once.", {"autopilot_id": ap_ref, "trigger_id": trigger_ref}, ("autopilot_id", "trigger_id"))
     def autopilot_trigger_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         svc.delete_trigger(session, ap, args["trigger_id"], _owner(session, ident))
         return {"deleted": True}
 
@@ -1833,20 +1841,20 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
           {"autopilot_id": ap_ref, "trigger_id": trigger_ref}, ("autopilot_id", "trigger_id"))
     def autopilot_trigger_rotate_url(session: Session, _ctx: TeamContext, ident: RunIdentity,
                                      args: dict[str, Any]) -> Any:
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         view = svc.rotate_token(session, ap, args["trigger_id"], _owner(session, ident))
         return {**view, "webhook_url": webhook_url(view["webhook_path"])}
 
     @tool("autopilot_trigger", "Run an autopilot once now (multica autopilot trigger).", {"autopilot_id": ap_ref},
           ("autopilot_id",))
     def autopilot_trigger(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return svc.run_now(session, svc.get(session, args["autopilot_id"], ident.space_id), _owner(session, ident))
+        return svc.run_now(session, svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident)), _owner(session, ident))
 
     @tool("autopilot_runs", "Run history of an autopilot, newest first (multica autopilot runs).",
           {"autopilot_id": ap_ref, "limit": _p("integer", "Max runs (default 20)", minimum=1),
            "offset": _p("integer", "Pagination offset", minimum=0)}, ("autopilot_id",))
     def autopilot_runs(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         return {"runs": svc.runs(session, ap, limit=int(args.get("limit", 20)), offset=int(args.get("offset", 0)))}
 
 
@@ -1854,7 +1862,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
           {"autopilot_id": ap_ref, "run_id": _p("string", "History entry id from autopilot_runs")}, ("autopilot_id", "run_id"))
     def autopilot_run_stop(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         from awb_cp.team.tools import _actor
-        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
         actor = _actor(ident)
         return svc.stop_run(session, ap, args["run_id"], _owner(session, ident),
                             actor_type=actor["actor_type"], actor_id=actor["actor_id"])

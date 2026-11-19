@@ -9,6 +9,7 @@
  * 状态 / 优先级 / 负责人右边写当前值，只留打开 / 置顶 / 复制编号，运行中的每次运行一条「停止」（`onStopRun`，由调用方确认并停）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { copyTitleAsLink, teamTitleLink } from '../components/titleLink';
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound, Zap } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
@@ -299,6 +300,11 @@ function IssueMenuItems({
 
   return (
     <>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void copyTitleAsLink(
+        [issue.identifier, issue.title].filter(Boolean).join(' '), teamTitleLink('issues', issue.space_id, issue.id),
+      ).then(() => toast.success(t('menu.titleLinkCopied')), () => toast.error(t('menu.titleLinkFailed')))}>
+        <Copy size={14} /> {t('menu.copyTitleLink')}
+      </DropdownMenuItem>
       <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('rename')}>
         <Pencil size={14} />
         {t('menu.rename')}
@@ -586,6 +592,11 @@ function SidebarMenuItems({
       <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={copyIdentifier}>
         <Copy size={14} />
         {t('menu.copyIdentifier')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void copyTitleAsLink(
+        [issue.identifier, issue.title].filter(Boolean).join(' '), teamTitleLink('issues', issue.space_id, issue.id),
+      ).then(() => toast.success(t('menu.titleLinkCopied')), () => toast.error(t('menu.titleLinkFailed')))}>
+        <Copy size={14} /> {t('menu.copyTitleLink')}
       </DropdownMenuItem>
       {onStopRun && <SidebarStopRunItems issueId={issue.id} onStopRun={onStopRun} />}
     </>

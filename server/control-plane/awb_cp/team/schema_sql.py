@@ -44,8 +44,11 @@ def render() -> str:
             body = body.rstrip() + ", \n" + ", \n".join(keys)
         rendered = body.rstrip() + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
         if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
-                          "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers"}:
+                          "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers",
+                          "team_project_members", "team_project_folders", "team_project_preferences"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
+        if table.name == "team_blobs":
+            rendered = rendered.replace("\tproject_id VARCHAR(64), ", "\tproject_id VARCHAR(64),")
         parts.append(rendered)
     parts.append(END)
     return "\n\n".join(parts) + "\n"
@@ -122,6 +125,28 @@ def issue_requester_upgrade() -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def project_access_upgrade() -> str:
+    """存量项目可见范围为整个团队空间。名单、文件夹和项目显示偏好从空表开始。"""
+    parts = ["-- BEGIN TEAM PROJECT ACCESS", "SET @db := DATABASE();"]
+    for table, name, ddl in (
+        ("team_projects", "visibility", "visibility VARCHAR(16) NOT NULL DEFAULT ''workspace''"),
+        ("team_projects", "folder_id", "folder_id VARCHAR(64) NULL"),
+        ("team_blobs", "project_id", "project_id VARCHAR(64) NULL"),
+    ):
+        parts.append(
+            f"SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db "
+            f"AND TABLE_NAME = '{table}' AND COLUMN_NAME = '{name}'), 'DO 0', 'ALTER TABLE {table} ADD COLUMN {ddl}');\n"
+            "PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;"
+        )
+    schema = render()
+    for table in ("team_project_members", "team_project_folders", "team_project_preferences"):
+        match = re.search(rf"CREATE TABLE IF NOT EXISTS {table} \(.*?DEFAULT CHARSET=utf8mb4;", schema, re.S)
+        assert match is not None
+        parts.append(match.group())
+    parts.append("-- END TEAM PROJECT ACCESS")
+    return "\n\n".join(parts) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
@@ -138,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, tag, block in (
         ("alter-control-1.5.0-to-1.6.0.sql", "NATIVE CHAT SCHEMA", native_upgrade()),
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
+        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM PROJECT ACCESS", project_access_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")

@@ -420,4 +420,4 @@ def test_stuck_worker_is_killed_after_no_progress(env: SimpleNamespace, monkeypa
                         lambda command, ws: ["python3", "-c", "import time; time.sleep(60)"])
     with pytest.raises(shared_folder.SyncError):
         shared_folder._write(env.settings, FakeCP({"a.txt": b"x" * (4 * 1024 * 1024)}), env.op,  # noqa: SLF001
-                             env.ws, RID, {"a.txt": sha(b"x" * (4 * 1024 * 1024))}, [])
+                             env.ws, RID, {"a.txt": sha(b"x" * (4 * 1024 * 1024))}, [], env.payload["run_id"])

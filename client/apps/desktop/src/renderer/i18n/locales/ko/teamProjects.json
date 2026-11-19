@@ -1,4 +1,42 @@
 {
+  "access": {
+    "label": "접근 권한",
+    "workspace": "팀 공간 전체",
+    "private": "프로젝트 멤버만",
+    "addMember": "멤버 추가",
+    "removeMember": "{{name}} 제거",
+    "manager": "접근 권한 관리자",
+    "employeeNotice": "디지털 직원의 소유자와 실행을 시작한 사람이 모두 이 프로젝트의 멤버여야 합니다.",
+    "makePublic": "팀 공간에 공개",
+    "makePublicHint": "팀 공간의 모든 멤버가 이 프로젝트와 작업, 댓글, 첨부 파일을 볼 수 있습니다.",
+    "loading": "불러오는 중…",
+    "retry": "다시 시도",
+    "save": "저장",
+    "privateProjects": "비공개 프로젝트",
+    "noPrivateProjects": "비공개 프로젝트가 없습니다.",
+    "noMembers": "멤버 없음",
+    "joinTitle": "{{title}}에 참여하시겠습니까?",
+    "joinHint": "참여하면 기존 프로젝트 멤버에게 알림이 전송됩니다.",
+    "join": "참여",
+    "joined": "참여함"
+  },
+  "folder": {
+    "label": "폴더",
+    "root": "최상위",
+    "projects": "프로젝트",
+    "new": "새 폴더",
+    "rename": "폴더 이름 변경",
+    "delete": "폴더 삭제",
+    "deleteHint": "폴더의 프로젝트는 최상위로 이동합니다.",
+    "name": "폴더 이름",
+    "move": "폴더로 이동"
+  },
+  "view": {
+    "board": "보드",
+    "groupBy": "그룹화",
+    "noGrouping": "그룹화 안 함",
+    "lastActivity": "최근 활동"
+  },
   "page": {
     "archived": "보관된 프로젝트",
     "archivedEmpty": "보관된 프로젝트가 없습니다",
@@ -74,6 +112,9 @@
     "insteadHint": "보관하면 프로젝트, 작업, 기록을 유지하고 나중에 복원할 수 있습니다."
   },
   "action": {
+    "copyTitleLink": "제목과 링크 복사",
+    "titleLinkCopied": "제목과 링크를 복사했습니다",
+    "titleLinkFailed": "제목과 링크를 복사할 수 없습니다",
     "archiveProject": "프로젝트 보관",
     "restoreProject": "프로젝트 복원",
     "deletingProject": "삭제 중…",
@@ -180,6 +221,7 @@
     "sharedHint": "모든 디지털 직원이 이 파일들을 함께 쓰며 동시에 작업할 수 있습니다. 실행이 끝나면 변경이 모두에게 동기화되고, 같은 파일이 동시에 바뀌면 사본으로 저장됩니다."
   },
   "create": {
+    "moreProperties": "속성 더 보기",
     "titlePlaceholder": "프로젝트 이름",
     "descriptionPlaceholder": "이 프로젝트로 무엇을 이루려 하나요?",
     "titleRequired": "만들기 전에 프로젝트 이름을 입력하세요"

@@ -275,6 +275,7 @@
   "count": "{{count}}",
   "emptyTitle": "No digital employees yet",
   "runs": {
+    "privateProject": "Private project",
     "now": "In progress",
     "nowCount": "{{count}}",
     "nowEmpty": "Nothing running right now.",

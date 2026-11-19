@@ -42,7 +42,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -882,14 +882,15 @@ def _register_issue_effects(ctx: TeamContext) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _projects_by_workflow(session: Session, space_id: str) -> dict[str, list[str]]:
+def _projects_by_workflow(session: Session, space_id: str, principals: access.Principals = None) -> dict[str, list[str]]:
     rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
     known = {r.id for r in rows}
     default = _default_row(session, space_id)
     default_id = default.id if default else ""
     out: dict[str, list[str]] = {}
     for pid, wid in session.execute(select(tm.TeamProject.id, tm.TeamProject.workflow_id)
-                                    .where(tm.TeamProject.space_id == space_id).order_by(tm.TeamProject.created_at)):
+                                    .where(tm.TeamProject.space_id == space_id, access.predicate(principals))
+                                    .order_by(tm.TeamProject.created_at)):
         key = wid if wid in known else default_id
         if key:
             out.setdefault(key, []).append(pid)
@@ -905,8 +906,8 @@ def workflow_view(row: tm.TeamWorkflow, project_ids: list[str] | None = None) ->
     }
 
 
-def _view_one(session: Session, row: tm.TeamWorkflow) -> dict[str, Any]:
-    return workflow_view(row, _projects_by_workflow(session, row.space_id).get(row.id, []))
+def _view_one(session: Session, row: tm.TeamWorkflow, principals: access.Principals = None) -> dict[str, Any]:
+    return workflow_view(row, _projects_by_workflow(session, row.space_id, principals).get(row.id, []))
 
 
 def _census(session: Session, space_id: str, project_ids: list[str]) -> list[tuple[str, int]]:
@@ -1209,12 +1210,12 @@ def set_status_icon_for(session: Session, space_id: str, status_key: str, user_i
 # ---------------------------------------------------------------------------
 
 
-def list_for(session: Session, space_id: str, user_id: str) -> dict[str, Any]:
+def list_for(session: Session, space_id: str, user_id: str, principals: access.Principals = None) -> dict[str, Any]:
     require_member(session, space_id, user_id)
     ensure_default(session, space_id)
     rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
     rows.sort(key=lambda r: (not r.is_default, r.name.lower(), r.created_at))
-    used = _projects_by_workflow(session, space_id)
+    used = _projects_by_workflow(session, space_id, access.member(user_id) if principals is None else principals)
     views = [workflow_view(r, used.get(r.id, [])) for r in rows]
     return {"workflows": views, "total": len(views)}
 
@@ -1239,7 +1240,7 @@ def create_for(session: Session, space_id: str, user_id: str, body: dict[str, An
     if created:
         _status_changed(session, space_id, user_id, "created")
     _workflow_changed(session, space_id, user_id, "created")
-    return _view_one(session, row)
+    return _view_one(session, row, access.member(user_id))
 
 
 def update_for(session: Session, workflow_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1272,7 +1273,7 @@ def update_for(session: Session, workflow_id: str, user_id: str, body: dict[str,
     if created:
         _status_changed(session, row.space_id, user_id, "created")
     _workflow_changed(session, row.space_id, user_id, "updated")
-    return _view_one(session, row)
+    return _view_one(session, row, access.member(user_id))
 
 
 def delete_for(session: Session, workflow_id: str, user_id: str) -> dict[str, Any]:
@@ -1304,12 +1305,13 @@ def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status
     if not copy_for:
         row.steps_json, row.updated_at = steps, iso()
         _workflow_changed(session, row.space_id, user_id, "updated")
-        return _view_one(session, row)
+        return _view_one(session, row, access.member(user_id))
     if row.is_default:
         raise TeamError("the Default workflow cannot be copied for one project", "invalid_handoff")
     project = session.get(tm.TeamProject, copy_for)
     if project is None or project.space_id != row.space_id:
         raise TeamNotFound("project not found", "team_project_not_found")
+    access.require_project(session, project, access.member(user_id))
     if not _can_manage_project(session, project, user_id):
         raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
                             "team_admin_required")
@@ -1325,7 +1327,7 @@ def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status
     _workflow_changed(session, row.space_id, user_id, "created")
     publish(session, "project:updated", {"project": ctx.services["projects"].project_view(session, project)},
             space_id=row.space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
-    return _view_one(session, copy)
+    return _view_one(session, copy, access.member(user_id))
 
 
 def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str, user_id: str,
@@ -1334,6 +1336,7 @@ def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str
     if project is None:
         raise TeamNotFound("project not found", "team_project_not_found")
     require_member(session, project.space_id, user_id)
+    access.require_project(session, project, access.member(user_id))
     if not _can_manage_project(session, project, user_id):
         raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
                             "team_admin_required")
@@ -1442,7 +1445,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/workflows/{workflow_id}")
     def get_workflow(workflow_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            return ok(_view_one(session, _load_workflow(session, workflow_id, user["id"])))
+            return ok(_view_one(session, _load_workflow(session, workflow_id, user["id"]), access.member(user["id"])))
 
     @router.patch("/v1/workflows/{workflow_id}")
     def update_workflow(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1470,7 +1473,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             flow.steps = [step if s["status_key"] == step["status_key"] else s for s in flow.steps]
             pid = str_id(body.get("project_id"), "project_id")
             project = session.get(tm.TeamProject, pid) if pid else None
-            if project is not None and project.space_id != row.space_id:
+            if project is not None and (project.space_id != row.space_id
+                    or not access.project_visible(session, project, access.member(user["id"]))):
                 project = None
             catalog = status_map(session, row.space_id)
 

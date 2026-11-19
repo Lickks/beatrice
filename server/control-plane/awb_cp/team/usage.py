@@ -35,7 +35,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     TeamError,
     TeamContext,
@@ -264,7 +264,7 @@ def failures_by_employee(session: Session, runs: list[tm.TeamRun], space_id: str
 
 FAILED_RUNS_LIMIT = 200
 #: 没列出的失败运行按原因分：私有数字员工（查看者看不见）、别人的私聊、已删除的对话、超出条数上限
-HIDDEN_CAUSES = ("restricted_employee", "private_chat", "deleted_chat", "limit")
+HIDDEN_CAUSES = ("restricted_employee", "private_chat", "private_project", "deleted_chat", "limit")
 
 
 def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> dict[str, Any]:
@@ -282,6 +282,7 @@ def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
     preload_kept(session, tm.TeamIssue, (r.issue_id for r in failed))
     rows: list[dict[str, Any]] = []
     hidden: dict[tuple[str, str, str], int] = defaultdict(int)
+    hidden_projects = access.hidden_projects(session, space_id, access.member(user_id))
     for run in failed:
         reason = _outcome(run)[1]
         chat = chats.get(run.chat_id) if run.chat_id else None
@@ -291,6 +292,8 @@ def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
             cause = "deleted_chat"
         elif chat is not None and chat.user_id != user_id:
             cause = "private_chat"
+        elif hidden_projects and not hidden_projects.isdisjoint(access.run_projects(session, run)):
+            cause = "private_project"
         elif len(rows) >= FAILED_RUNS_LIMIT:
             cause = "limit"
         else:
@@ -369,7 +372,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             n, zone = _days(days), _tz(tz)
             with ctx.session() as session:
                 require_member(session, space_id, user["id"])
-                runs = ended_runs(session, space_id=space_id, cutoff=_cutoff(n, zone), project_id=project_id or None)
+                runs = ended_runs(session, space_id=space_id, cutoff=_cutoff(n, zone), project_id=project_id or None) \
+                    if access.allows(session, space_id, project_id or None, access.member(user["id"])) else []
                 return ok(build(session, runs, space_id, user["id"], zone))
 
         route.__name__ = f"usage_{path.replace('/', '_').replace('-', '_')}"

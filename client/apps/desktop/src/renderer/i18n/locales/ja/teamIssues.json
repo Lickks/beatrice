@@ -581,6 +581,9 @@
     "confirm": "保存して通知"
   },
   "menu": {
+    "copyTitleLink": "タイトル付きリンクをコピー",
+    "titleLinkCopied": "タイトル付きリンクをコピーしました",
+    "titleLinkFailed": "タイトル付きリンクをコピーできませんでした",
     "rename": "タスク名を変更",
     "relations": "関係",
     "createSubIssue": "サブタスクを作成",

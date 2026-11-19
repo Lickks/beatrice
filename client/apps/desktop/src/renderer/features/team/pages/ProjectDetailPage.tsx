@@ -57,6 +57,7 @@ import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArc
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
+import { ProjectAccess } from '../projects/ProjectAccess';
 import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { useSpace } from '../spaces/useSpace';
@@ -363,6 +364,9 @@ export function ProjectDetailPage() {
         <PropRow label={t('field.dueDate')}>
           <DateField value={project.due_date} onChange={(v) => void update({ due_date: v })} ariaLabel={t('field.dueDate')} />
         </PropRow>
+        <PropRow label={t('access.label')}>
+          <ProjectAccess spaceId={spaceId} project={project} onSaved={setProject} />
+        </PropRow>
         <ProjectWorkflowRow
           key={project.id}
           spaceId={spaceId}
@@ -424,6 +428,8 @@ export function ProjectDetailPage() {
             </TeamTip>
             <SubscribeProjectButton projectId={project.id} spaceId={spaceId} />
             <ProjectMenu
+              project={project}
+              spaceId={spaceId}
               className="flex h-7 w-7 items-center justify-center"
               pinned={isPinned}
               onRename={() => setTitleDraft(project.title)}

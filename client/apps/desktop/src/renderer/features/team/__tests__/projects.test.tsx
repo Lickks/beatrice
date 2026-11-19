@@ -248,9 +248,11 @@ describe('ProjectsPage', () => {
     renderAt('/team/s1/projects');
     await screen.findByText('Tapeout');
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual([
       'action.rename',
       'action.pin',
+      'action.copyTitleLink',
+      'folder.move',
       'action.archiveProject',
       'action.deleteProject',
     ]);
@@ -266,9 +268,11 @@ describe('ProjectsPage', () => {
     respond('owner');
     renderAt('/team/s1/projects');
     fireEvent.contextMenu(await screen.findByText('Tapeout'), { clientX: 5, clientY: 5 });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual([
       'action.rename',
       'action.pin',
+      'action.copyTitleLink',
+      'folder.move',
       'action.archiveProject',
       'action.deleteProject',
     ]);
@@ -307,22 +311,53 @@ describe('ProjectsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
     fireEvent.click(await screen.findByRole('switch', { name: 'field.progress' }));
     expect(screen.queryByRole('columnheader', { name: 'field.progress' })).toBeNull();
-    expect(JSON.parse(localStorage.getItem('team.projects.view.s1') ?? '{}').hidden).toEqual(['progress']);
+    expect(JSON.parse(localStorage.getItem('team.projects.view.s1') ?? '{}').hidden).toEqual(['start_date', 'due_date', 'last_activity_at', 'progress']);
   });
 
-  it('switches to cards; the view is remembered per space', async () => {
+  it('switches to a board; the view is remembered per space', async () => {
     respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
     const { unmount } = renderAt('/team/s1/projects');
     await screen.findByText('Alpha');
     fireEvent.click(screen.getByRole('button', { name: 'list.view' }));
-    fireEvent.click(await screen.findByRole('option', { name: 'list.viewCards' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'view.board' }));
     expect(await screen.findAllByTestId('project-card')).toHaveLength(2);
     expect(screen.queryByRole('table')).toBeNull();
     unmount();
     renderAt('/team/s1/projects');
     expect(await screen.findAllByTestId('project-card')).toHaveLength(2);
-    fireEvent.click(screen.getAllByTestId('project-card')[0]);
+    fireEvent.click(screen.getByText('Tapeout'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
+  });
+
+  it('applies another device’s view preferences and saves a moved board card', async () => {
+    const preferences = '/team/v1/spaces/s1/projects/preferences';
+    const projects = [PROJECT];
+    respond('owner', {
+      '/team/v1/spaces/s1/projects': projects,
+      [preferences]: { mode: 'board', group: 'status', sort: 'created_at', dir: 'desc', hidden: [], filters: {} },
+    });
+    api.put.mockResolvedValue({});
+    api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => {
+      const updated = { ...projects[0], ...body };
+      projects[0] = updated;
+      return updated;
+    });
+    renderAt('/team/s1/projects');
+    const card = await screen.findByTestId('project-card');
+    const column = screen.getByRole('region', { name: 'status.completed' });
+    const transfer = {
+      payload: '',
+      types: ['application/beatrice-team-project'],
+      setData: vi.fn((_mime: string, id: string) => { transfer.payload = id; }),
+      getData: vi.fn(() => transfer.payload),
+    };
+    fireEvent.dragStart(card, { dataTransfer: transfer });
+    fireEvent.drop(column, { dataTransfer: transfer });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'completed' }));
+    expect(await within(column).findByText('Tapeout')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'view.groupBy' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'field.priority' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(preferences, expect.objectContaining({ mode: 'board', group: 'priority' })));
   });
 
   it('batch: pin the unpinned, then keep unconfirmed project deletions available to retry', async () => {
@@ -488,7 +523,7 @@ describe('ProjectsPage', () => {
     fireEvent.click(within(card).getByLabelText('field.status'));
     fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
-    fireEvent.click(within(card).getByLabelText('field.priority'));
+    fireEvent.click(within(await screen.findByTestId('project-card')).getByLabelText('field.priority'));
     fireEvent.click(await screen.findByRole('option', { name: 'priority.high' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { priority: 'high' }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
@@ -699,7 +734,7 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1');
     await screen.findByRole('heading', { name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['action.rename', 'action.pin', 'action.archiveProject']);
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual(['action.rename', 'action.pin', 'action.copyTitleLink', 'folder.move', 'action.archiveProject']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
     const input = await screen.findByLabelText('field.title');
     fireEvent.change(input, { target: { value: 'Tapeout v3' } });
@@ -913,9 +948,11 @@ describe('ProjectDetailPage', () => {
     await screen.findByRole('heading', { name: 'Tapeout' });
     // 页头是「置顶 + ⋮」，⋮ 和列表行同一份菜单
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual([
       'action.rename',
       'action.pin',
+      'action.copyTitleLink',
+      'folder.move',
       'action.archiveProject',
       'action.deleteProject',
     ]);
@@ -993,7 +1030,8 @@ describe('CreateProjectDialog', () => {
       </IssueCatalogProvider>,
     );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
-    fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'create.moreProperties' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'resource.add' }));
     const form = screen.getByRole('group', { name: 'resource.add' });
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.click(within(form).getByRole('radio', { name: 'resource.choice.git' }));
@@ -1022,7 +1060,8 @@ describe('CreateProjectDialog', () => {
       </IssueCatalogProvider>,
     );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
-    fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'create.moreProperties' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'resource.add' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'resource.add' })).getByRole('radio', { name: 'resource.choice.git' }));
     const url = within(screen.getByRole('group', { name: 'resource.add' })).getByLabelText('resource.gitUrl');
     const create = screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;

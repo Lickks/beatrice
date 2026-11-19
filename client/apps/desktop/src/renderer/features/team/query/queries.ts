@@ -49,6 +49,10 @@ export const issueWorkflowKeys = {
 export const projectKeys = {
   all: (spaceId: string) => ['projects', spaceId] as const,
   list: (spaceId: string) => ['projects', spaceId, 'list'] as const,
+  folders: (spaceId: string) => ['projects', spaceId, 'folders'] as const,
+  members: (spaceId: string, projectId: string) => ['projects', spaceId, 'members', projectId] as const,
+  recovery: (spaceId: string) => ['projects', spaceId, 'private-overview'] as const,
+  preferences: (spaceId: string) => ['project-list-preferences', spaceId] as const,
 };
 export const labelKeys = {
   all: (spaceId: string) => ['labels', spaceId] as const,

@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 
 import { TeamTip } from '../../components/TeamTip';
+import { OwnerPrivateProjects } from '../../projects/OwnerPrivateProjects';
 import { teamApi } from '../../api';
 import { commentDrafts } from '../../comments/drafts';
 import { DialogHeader } from '../../issues/DialogHeader';
@@ -365,6 +366,7 @@ export function GeneralSettings() {
         <PrefixDialog open={prefixOpen} current={space.issue_prefix} onOpenChange={setPrefixOpen} onSubmit={savePrefix} />
       </SettingsSection>
 
+      {space.role === 'owner' && <OwnerPrivateProjects spaceId={spaceId} />}
       <SettingsSection
         title={(
           <span className="flex items-center gap-2">

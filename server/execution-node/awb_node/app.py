@@ -602,7 +602,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     def _execution_auth(authorization: str | None, *, allow_workspace: bool = False) -> AuthContext:
         if verifier is None or not node_id:
             raise HTTPException(status_code=503, detail={"error": "node token verifier is not configured", "code": "auth_node_unconfigured"})
-        return authenticate(
+        auth = authenticate(
             store,
             "",
             authorization,
@@ -613,6 +613,44 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             projection_revision=projections.revision,
             projection_epoch=projections.epoch,
         )
+        _check_workspace_permission(auth)
+        return auth
+
+    def _check_workspace_permission(auth: AuthContext) -> None:
+        if not auth.actor_id or auth.operator is None:
+            return
+        from awb_node.team.runner import CPClient
+
+        try:
+            runner = getattr(app.state, "team_runner", None)
+            cp = runner.cp if runner is not None else CPClient(settings, resolve_node_credential(settings, create=False))
+            result = cp.post(f"/node/v1/employees/{auth.operator.id}/workspace-permission",
+                             {"actor_id": auth.actor_id}, timeout=3)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"}) from error
+        if not isinstance(result, dict) or result.get("allowed") is not True:
+            raise HTTPException(status_code=403, detail={"code": "auth_workspace_access_revoked"})
+
+    async def _workspace_stream(websocket: WebSocket, auth: AuthContext, bridge: Any) -> None:
+        if not auth.actor_id:
+            await bridge
+            return
+        stream = asyncio.create_task(bridge)
+        try:
+            while not stream.done():
+                done, _pending = await asyncio.wait({stream}, timeout=2)
+                if not done:
+                    await asyncio.to_thread(_check_workspace_permission, auth)
+            await stream
+        except HTTPException:
+            try:
+                await websocket.close(code=4403)
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+        finally:
+            if not stream.done():
+                stream.cancel()
+                await asyncio.gather(stream, return_exceptions=True)
 
     def execution_auth(authorization: str | None = Header(default=None)) -> AuthContext:
         return _execution_auth(authorization)
@@ -1224,12 +1262,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.send_json({"type": "error", "code": error.code, "error": str(error)})
             await websocket.close(code=error.close_code)
             return
-        await watch_host.bridge_websocket(
+        await _workspace_stream(websocket, ctx, watch_host.bridge_websocket(
             websocket,
             operator_id=ctx.operator.id,
             root=target,
             hide_meta_files=hide_meta_files,
-        )
+        ))
 
     @app.websocket("/cc-mgr")
     async def cc_mgr(websocket: WebSocket) -> None:
@@ -1373,7 +1411,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             # SSH 项目的桥也在这里跑：绑上用户名，ssh helper 的 spawn/退出日志才追得到。
             with bind_log_context(operator=ctx.operator.username):
-                await bridge_terminal_websocket(
+                await _workspace_stream(websocket, ctx, bridge_terminal_websocket(
                     helper,
                     websocket,
                     ctx.operator,
@@ -1381,7 +1419,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     cwd=str(websocket.query_params.get("cwd") or ""),
                     cols=int(websocket.query_params.get("cols") or 80),
                     rows=int(websocket.query_params.get("rows") or 24),
-                )
+                ))
         except (SshHelperError, WebSocketDisconnect):
             try:
                 await websocket.close(code=4410)
@@ -1405,7 +1443,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         helper = router.ssh_helper
         try:
             with bind_log_context(operator=ctx.operator.username):
-                await bridge_ssh_fs_websocket(helper, websocket, ctx.operator)
+                await _workspace_stream(websocket, ctx, bridge_ssh_fs_websocket(helper, websocket, ctx.operator))
         except (SshHelperError, WebSocketDisconnect):
             try:
                 await websocket.close(code=4410)
@@ -1424,13 +1462,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.close(code=4400)
             return
         try:
-            await term_host.bridge_websocket(
+            await _workspace_stream(websocket, ctx, term_host.bridge_websocket(
                 websocket,
                 ctx.operator,
                 workspace=workspace,
                 cols=int(websocket.query_params.get("cols") or 80),
                 rows=int(websocket.query_params.get("rows") or 24),
-            )
+            ))
         except (TermError, WebSocketDisconnect):
             try:
                 await websocket.close(code=4410)

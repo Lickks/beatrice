@@ -581,6 +581,9 @@
     "confirm": "儲存並通知"
   },
   "menu": {
+    "copyTitleLink": "複製含標題的連結",
+    "titleLinkCopied": "已複製標題和連結",
+    "titleLinkFailed": "無法複製標題和連結",
     "rename": "重新命名任務",
     "relations": "關係",
     "createSubIssue": "建立子任務",

@@ -35,11 +35,11 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import and_, case, delete, exists, func, or_, select
+from sqlalchemy import literal, and_, case, delete, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -280,6 +280,15 @@ def _eligible(session: Session, space_id: str, user_id: str) -> bool:
     return user is not None and user.kind != "ai"
 
 
+def _visible_notice(user_id: str) -> Any:
+    T, I, P = tm.TeamInboxItem, tm.TeamIssue, tm.TeamProject
+    refs = select(I.project_id).where(I.id == T.issue_id, I.space_id == T.space_id).correlate(T)
+    hidden = select(P.id).where(P.space_id == T.space_id, ~access.predicate(access.member(user_id)),
+                               or_(P.id.in_(refs), P.id == T.details_json["project_id"].as_string(),
+                                   T.details_json["scope_project_ids"].as_string().contains(literal('"') + P.id + literal('"')))).correlate(T)
+    return ~exists(hidden)
+
+
 def notify(
     session: Session, *, space_id: str, recipient_id: str, type: str, issue_id: str | None = None, title: str,
     body: str = "", severity: str = "info", actor_type: str | None = None, actor_id: str | None = None,
@@ -290,6 +299,12 @@ def notify(
         return None
     if not _eligible(session, space_id, recipient_id) or _muted(session, space_id, recipient_id, type):
         return None
+    issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+    project_id = issue.project_id if issue else (details or {}).get("project_id")
+    if not access.allows(session, space_id, project_id, access.member(recipient_id)):
+        return None
+    if project_id:
+        details = {**(details or {}), "project_id": project_id}
     row = tm.TeamInboxItem(
         id=new_id("tinb"), space_id=space_id, recipient_id=recipient_id, type=type, severity=severity,
         issue_id=issue_id, title=(title or "")[:512], body=body or "", actor_type=actor_type,
@@ -526,7 +541,7 @@ def _publish_subscriber(session: Session, event: str, issue: tm.TeamIssue, user_
 def subscribe(session: Session, issue_id: str, user_id: str, reason: str) -> bool:
     """自动订阅：已退订（墓碑）的不复活；已有的「代理人」订阅在直接参与时升级成直接原因。返回是否有变化。"""
     issue = session.get(tm.TeamIssue, issue_id)
-    if issue is None or not user_id:
+    if issue is None or not user_id or not access.allows(session, issue.space_id, issue.project_id, access.member(user_id)):
         return False
     row = session.get(tm.TeamSubscriber, (issue_id, user_id))
     if row is not None:
@@ -590,7 +605,8 @@ def _subscribable(session: Session, space_id: str, user_id: str) -> bool:
 def subscribe_explicitly(session: Session, issue: tm.TeamIssue, user_id: str, *, actor_type: str,
                          actor_id: str) -> None:
     """订阅按钮：清掉退订墓碑。"""
-    if not _subscribable(session, issue.space_id, user_id):
+    if (not _subscribable(session, issue.space_id, user_id)
+            or not access.allows(session, issue.space_id, issue.project_id, access.member(user_id))):
         raise TeamForbidden("target user is not a member of this team space", "team_subscriber_not_member")
     row = session.get(tm.TeamSubscriber, (issue.id, user_id))
     if row is None and not insert_if_absent(session, tm.TeamSubscriber(issue_id=issue.id, user_id=user_id,
@@ -606,14 +622,17 @@ def subscribe_explicitly(session: Session, issue: tm.TeamIssue, user_id: str, *,
 def unsubscribe(session: Session, issue: tm.TeamIssue, user_id: str, *, subtree: bool, actor_type: str,
                 actor_id: str) -> list[str]:
     """退订留墓碑。``subtree`` 时整棵子树退订，并在根上留 subtree 墓碑，挡住以后新建的子任务。"""
-    if not _subscribable(session, issue.space_id, user_id):
+    if (not _subscribable(session, issue.space_id, user_id)
+            or not access.allows(session, issue.space_id, issue.project_id, access.member(user_id))):
         raise TeamForbidden("target user is not a member of this team space", "team_subscriber_not_member")
     now = iso()
     removed: list[str] = []
     if subtree:
         frontier, seen = [issue.id], {issue.id}
         while frontier:
-            children = list(session.scalars(select(tm.TeamIssue.id).where(tm.TeamIssue.parent_id.in_(frontier))))
+            children = list(session.scalars(select(tm.TeamIssue.id).where(
+                tm.TeamIssue.parent_id.in_(frontier), access.project_reference(
+                    issue.space_id, tm.TeamIssue.project_id, access.for_actor(session, actor_type, actor_id)))))
             frontier = [c for c in children if c not in seen]
             seen.update(frontier)
             for child_id in frontier:
@@ -782,7 +801,12 @@ def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
     ctx = run.context_json or {}
     requester = str(ctx.get("requester_id") or run.originator_user_id or "")
     prompt = str(ctx.get("quick_create_prompt") or "")
+    projects = access.run_projects(session, run)
+    if any(not access.allows(session, run.space_id, pid, access.member(requester)) for pid in projects):
+        return
     details = {"run_id": run.id, "employee_id": run.employee_id, "original_prompt": prompt}
+    if projects:
+        details["scope_project_ids"] = sorted(projects)
     if ctx.get("source_context_id"):
         details["source_context_id"] = ctx["source_context_id"]  # 失败时收件箱给「保留上下文重试」
     issue = session.scalars(select(tm.TeamIssue).where(
@@ -872,7 +896,8 @@ def _active_rows(session: Session, user_id: str, space_ids: list[str], *, snooze
         return []
     return list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id.in_(space_ids),
-        tm.TeamInboxItem.archived.is_(False), _has_active_snooze() if snoozed else ~_has_active_snooze())
+        tm.TeamInboxItem.archived.is_(False), _visible_notice(user_id),
+        _has_active_snooze() if snoozed else ~_has_active_snooze())
         .order_by(tm.TeamInboxItem.created_at.desc())))
 
 
@@ -959,12 +984,13 @@ def unread_summary(session: Session, user_id: str) -> dict[str, int]:
         select(T.space_id, func.count()).where(
             T.recipient_id == user_id, T.archived.is_(False), T.read.is_(False),
             T.space_id.in_(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)),
-            ~has_newer, ~_has_active_snooze()).group_by(T.space_id)).all()
+            ~has_newer, ~_has_active_snooze(), _visible_notice(user_id)).group_by(T.space_id)).all()
     return {space_id: int(n) for space_id, n in rows}
 
 
 def _load_item(session: Session, item_id: str, user_id: str) -> tm.TeamInboxItem:
-    row = session.get(tm.TeamInboxItem, item_id)
+    row = session.scalar(select(tm.TeamInboxItem).where(
+        tm.TeamInboxItem.id == item_id, _visible_notice(user_id)))
     if row is None or row.recipient_id != user_id or member_role(session, row.space_id, user_id) is None:
         raise TeamNotFound("inbox item not found", "team_inbox_not_found")
     return row
@@ -1026,7 +1052,8 @@ def _active_filters(query: dict[str, str]) -> dict[str, Any]:
 
 def _active_scope(user_id: str, space_id: str) -> tuple[Any, ...]:
     T = tm.TeamInboxItem
-    return (T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(False), ~_has_active_snooze())
+    return (T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(False),
+            ~_has_active_snooze(), _visible_notice(user_id))
 
 
 def _group_expr() -> Any:
@@ -1055,7 +1082,7 @@ def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, An
         newest = {r.key: r for r in session.execute(select(heads).where(heads.c.rank == 1))}
     else:
         rows = session.execute(select(T.id, T.issue_id, T.created_at, T.read, T.archived, T.actor_type, T.actor_id, T.type).where(
-            T.recipient_id == user_id, T.space_id == space_id)).all()
+            T.recipient_id == user_id, T.space_id == space_id, _visible_notice(user_id))).all()
         active_issues = {r.issue_id for r in rows if not r.archived and r.issue_id}
         newest = {}
         for r in rows:
@@ -1186,6 +1213,7 @@ def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, s
                             or_(T.issue_id.in_(keys), T.id.in_(keys)), _group_expr().in_(keys))
     else:
         q = select(T).where(T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True),
+                            _visible_notice(user_id),
                             or_(T.issue_id.in_(keys), and_(T.issue_id.is_(None), T.id.in_(keys))))
     rows = list(session.scalars(q)) if keys else []
     next_cursor = None
@@ -1604,6 +1632,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if issue is None:
             raise TeamNotFound("issue not found", "team_issue_not_found")
         require_member(session, issue.space_id, user_id)
+        access.require_issue(session, issue, access.member(user_id))
         return issue
 
     @router.get("/v1/issues/{issue_id}/inbox/snooze")
@@ -1658,6 +1687,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if project is None:
             raise TeamNotFound("project not found", "team_project_not_found")
         require_member(session, project.space_id, user_id)
+        access.require_project(session, project, access.member(user_id))
         return project
 
     @router.get("/v1/projects/{project_id}/subscription")

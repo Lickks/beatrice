@@ -56,6 +56,7 @@ export function plainSummary(text: string): string {
 }
 
 function runTitle(run: EmployeeRun, t: TFunction): string {
+  if (run.restricted) return t('runs.privateProject');
   if (run.issue_title) return run.issue_title;
   if (run.chat_title) return run.chat_title;
   const summary = plainSummary(run.trigger_summary ?? '');
@@ -230,7 +231,8 @@ function RunListRow({
       <button
         type="button"
         onClick={() => onOpen(run)}
-        title={t('runs.openTranscript')}
+        disabled={run.restricted}
+        title={run.restricted ? title : t('runs.openTranscript')}
         className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 text-left"
       >
         <span className="flex min-w-0 items-center gap-2 text-13">
@@ -249,7 +251,7 @@ function RunListRow({
         </span>
       </button>
       <TargetArrow spaceId={spaceId} run={run} />
-      {stoppable && <StopRunButton run={run} />}
+      {stoppable && !run.restricted && <StopRunButton run={run} />}
     </li>
   );
 }
@@ -406,10 +408,10 @@ export function RunsTab({
                   <tr
                     key={run.id}
                     data-run-id={run.id}
-                    onClick={() => onOpen(run)}
-                    onKeyDown={(e) => openOnKey(e, () => onOpen(run))}
-                    tabIndex={0}
-                    title={t('runs.openTranscript')}
+                    onClick={run.restricted ? undefined : () => onOpen(run)}
+                    onKeyDown={run.restricted ? undefined : (e) => openOnKey(e, () => onOpen(run))}
+                    tabIndex={run.restricted ? undefined : 0}
+                    title={run.restricted ? title : t('runs.openTranscript')}
                     className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
                   >
                     <td className="w-full min-w-[220px] py-2.5 pl-4 pr-3">
@@ -449,6 +451,7 @@ export function RunsTab({
                     <td className="py-2.5 pl-3 pr-4">
                       <button
                         type="button"
+                        disabled={run.restricted}
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpen(run);

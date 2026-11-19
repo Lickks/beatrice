@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import compose_instructions
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -532,9 +532,14 @@ class RunService:
         issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
         # 项目取法与 _workspace_spec 一致：任务的项目优先，没有任务就用聊天的项目
         project_id = issue.project_id if issue is not None else None
+        principals = access.employee_principals(employee, originator_user_id)
         if project_id is None and chat_id:
-            chat_row = session.get(tm.TeamChat, chat_id)
-            project_id = chat_row.project_id if chat_row is not None else None
+            project_id = access.chat_project(session, session.get(tm.TeamChat, chat_id), principals)
+        if not chat_id:
+            target = tm.TeamRun(space_id=employee.space_id, kind=kind, issue_id=issue_id,
+                                autopilot_run_id=autopilot_run_id, context_json=context)
+            if not access.allows_run(session, target, principals):
+                return {"status": "blocked", "run_id": None, "reason": "project_access_blocked"}
         if self._ssh_switch_blocks(session, employee, project_id):
             return {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}
         if goal_id is None and issue is not None:
@@ -712,7 +717,7 @@ class RunService:
 
     def cancel_for(self, session: Session, *, issue_id: str | None = None, employee_id: str | None = None,
                    trigger_comment_id: str | None = None, actor_type: str = ACTOR_SYSTEM, actor_id: str = "",
-                   trail: bool = False) -> int:
+                   trail: bool = False, principals: access.Principals = None) -> int:
         """批量停止。``trail``：人手动停的，像 :meth:`cancel` 一样在各任务动态里留痕（ADR-0007）。"""
         q = select(tm.TeamRun).where(tm.TeamRun.status.in_(PENDING + ACTIVE))
         if issue_id:
@@ -726,6 +731,8 @@ class RunService:
             # 逐条加锁重读：和节点上报完成 / 领取并发时，已到终态的不再改回 cancelled
             run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
             if run is None or run.status in TERMINAL:
+                continue
+            if not access.allows_run(session, run, principals):
                 continue
             if trigger_comment_id and not run.covers_comment(trigger_comment_id):
                 continue
@@ -946,6 +953,9 @@ class RunService:
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
                         tm.TeamChatCommand.type != "reply")):
                     continue
+                if not access.allows_run(session, run, access.for_run(session, run)):
+                    self.fail(session, run, "project_access_blocked", "project access was withdrawn")
+                    continue
                 if run.chat_id:
                     wakeups = self.ctx.services.get("chat_wakeups")
                     if wakeups is not None and not wakeups.can_claim(session, run):
@@ -986,7 +996,28 @@ class RunService:
             token_hash=sha256_hex(token), run_id=run.id, employee_id=run.employee_id, space_id=run.space_id,
             expires_at=iso_after(RUN_TOKEN_TTL_SEC), created_at=iso(),
         ))
-        resume = None if run.force_fresh_session else self._prior_session(session, run)
+        resume_project_ids: set[str] = set()
+        resume = None if run.force_fresh_session else self._prior_session(session, run, project_ids=resume_project_ids)
+        project_ids = access.run_projects(session, run)
+        if run.chat_id:
+            chat = session.get(tm.TeamChat, run.chat_id)
+            principals = access.for_run(session, run)
+            if pid := access.chat_project(session, chat, principals):
+                project_ids.add(pid)
+            elif chat and chat.project_id:
+                resume = None
+            anchor = (resume or {}).get("resume_anchor") or {}
+            if pid := (anchor.get("workspace_spec") or {}).get("project_id"):
+                if access.allows(session, run.space_id, pid, principals):
+                    project_ids.add(pid)
+                else:
+                    resume = None
+        if resume:
+            project_ids.update(resume_project_ids)
+        if pid := spec.get("project_id"):
+            project_ids.add(pid)
+        # 保存派发时的项目，项目此后改为私有或对话解绑时仍可重验权限。
+        run.context_json = {**(run.context_json or {}), "access_project_ids": sorted(project_ids)}
         if run.issue_id:
             issue = session.get(tm.TeamIssue, run.issue_id)
             if issue is not None:
@@ -1062,22 +1093,30 @@ class RunService:
                                 "chat_revision": chat.revision, "chat_dispatch": payload}
         return payload
 
-    def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:
+    def _prior_session(self, session: Session, run: tm.TeamRun, *,
+                       project_ids: set[str] | None = None) -> dict[str, Any] | None:
         """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。
         会话号只在同一引擎里有意义：员工换过引擎后，旧引擎的会话号交给新引擎只会报 No conversation found。"""
+        principals = access.for_run(session, run)
+
+        def from_run(source: tm.TeamRun, resume: dict[str, Any]) -> dict[str, Any]:
+            if project_ids is not None and (resume.get("session_id") or (resume.get("resume_anchor") or {}).get("session_id")):
+                project_ids.update(access.run_projects(session, source))
+            return resume
+
         if run.rerun_of_run_id:
             src = session.get(tm.TeamRun, run.rerun_of_run_id)
-            if src is None:
+            if src is None or not access.allows_run(session, src, principals):
                 return None
             sid = None if (src.failure_reason in RESUME_UNSAFE or src.engine != run.engine
                            or src.retired_session_id == src.session_id) else src.session_id
-            return {"session_id": sid, "work_dir": src.work_dir} if (sid or src.work_dir) else None
+            return from_run(src, {"session_id": sid, "work_dir": src.work_dir}) if (sid or src.work_dir) else None
         if run.retry_of_run_id:
             parent = session.get(tm.TeamRun, run.retry_of_run_id)
-            if parent is not None and (parent.session_id or parent.work_dir):
+            if parent is not None and (parent.session_id or parent.work_dir) and access.allows_run(session, parent, principals):
                 sid = None if (parent.failure_reason in RESUME_UNSAFE or parent.engine != run.engine
                                or parent.retired_session_id == parent.session_id) else parent.session_id
-                return {"session_id": sid, "work_dir": parent.work_dir}
+                return from_run(parent, {"session_id": sid, "work_dir": parent.work_dir})
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             if chat and chat.session_id:
@@ -1089,12 +1128,12 @@ class RunService:
                               if not (candidate.context_json or {}).get("ancestry_run_id")), None)
                 if prior is not None:
                     if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
-                            or prior.retired_session_id == prior.session_id):
+                            or prior.retired_session_id == prior.session_id or not access.allows_run(session, prior, principals)):
                         return {"session_id": None, "work_dir": chat.work_dir}
                     anchor = chat.resume_anchor_json or {}
                     fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
-                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
-                            **({"resume_anchor": anchor} if anchor else {})}
+                    return from_run(prior, {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                                            **({"resume_anchor": anchor} if anchor else {})})
                 for command in session.scalars(select(tm.TeamChatCommand).where(
                         tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.status == "completed",
                         tm.TeamChatCommand.type.in_(("rollback", "edit_resend")))
@@ -1107,21 +1146,22 @@ class RunService:
                     source = session.get(tm.TeamRun, command.run_id)
                     if (source is None or source.chat_id != chat.id or source.employee_id != run.employee_id
                             or source.engine != run.engine or provenance.get("engine") != run.engine
-                            or source.failure_reason in RESUME_UNSAFE or source.retired_session_id == source.session_id):
+                            or source.failure_reason in RESUME_UNSAFE or source.retired_session_id == source.session_id
+                            or not access.allows_run(session, source, principals)):
                         return {"session_id": None, "work_dir": chat.work_dir}
                     anchor = chat.resume_anchor_json or {}
                     fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
-                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
-                            **({"resume_anchor": anchor} if anchor else {})}
+                    return from_run(source, {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                                             **({"resume_anchor": anchor} if anchor else {})})
                 prior = candidates[0] if candidates else None
                 if prior is not None:
                     if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
-                            or prior.retired_session_id == prior.session_id):
+                            or prior.retired_session_id == prior.session_id or not access.allows_run(session, prior, principals)):
                         return {"session_id": None, "work_dir": chat.work_dir}
                     anchor = chat.resume_anchor_json or {}
                     fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
-                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
-                            **({"resume_anchor": anchor} if anchor else {})}
+                    return from_run(prior, {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                                            **({"resume_anchor": anchor} if anchor else {})})
                 return {"session_id": None, "work_dir": chat.work_dir}
         q = select(tm.TeamRun).where(
             tm.TeamRun.employee_id == run.employee_id,
@@ -1142,13 +1182,14 @@ class RunService:
         for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
             if run.kind == "goal" and (prior.context_json or {}).get("goal_role") in ("evaluate", "review_merge"):
                 continue  # 评估运行是独立的全新会话：负责人不接它的，它也不接负责人的（force_fresh_session）
-            if prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id:
+            if (prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id
+                    or not access.allows_run(session, prior, principals)):
                 # 更早那次的会话号多半就是同一个会话：不能跳过坏的这次又接回去（#6066）
                 poisoned.add(prior.session_id)
                 continue
             if prior.session_id in poisoned:
                 continue
-            return {"session_id": prior.session_id, "work_dir": prior.work_dir}
+            return from_run(prior, {"session_id": prior.session_id, "work_dir": prior.work_dir})
         return None
 
     def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, project_id: str | None) -> bool:
@@ -1175,11 +1216,12 @@ class RunService:
                 identifier = f"{space.issue_prefix}-{issue.number}" if space else str(issue.number)
         elif run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
-            inherited = (chat.resume_anchor_json or {}).get("workspace_spec") if chat else None
-            if inherited:
+            principals = access.for_run(session, run)
+            project_id = access.chat_project(session, chat, principals)
+            inherited = (chat.resume_anchor_json or {}).get("workspace_spec") if chat and (project_id or not chat.project_id) else None
+            if inherited and access.allows(session, run.space_id, inherited.get("project_id"), principals):
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
-            project_id = chat.project_id if chat else None
         elif run.kind == "goal" and run.goal_id:
             # 目标跨项目：目标的每一轮在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
@@ -1232,7 +1274,7 @@ class RunService:
         if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
             project_id = issue.project_id
         elif run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
-            project_id = chat.project_id
+            project_id = access.chat_project(session, chat, access.for_run(session, run))
         projects = self.ctx.services.get("projects")
         if not project_id or projects is None:
             return []
@@ -1285,6 +1327,9 @@ class RunService:
             if (run.status != "dispatched" or context.get("dispatch_received") is not False
                     or not self._valid_dispatch_token(session, run, token)):
                 return {"accepted": False}
+            if not access.allows_run(session, run, access.for_run(session, run)):
+                self.fail(session, run, "project_access_blocked", "project access was withdrawn")
+                return {"accepted": False}
             run.context_json = {**context, "dispatch_received": True}
             run.last_seen_at = iso()
             return {"accepted": True}
@@ -1308,6 +1353,9 @@ class RunService:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
             if run.status not in ("dispatched", "running"):
+                return {"status": run.status, "cancel": True}
+            if not access.allows_run(session, run, access.for_run(session, run)):
+                self.fail(session, run, "project_access_blocked", "project access was withdrawn")
                 return {"status": run.status, "cancel": True}
             if (run.context_json or {}).get("dispatch_received") is not True or not self._valid_dispatch_token(
                     session, run, body.get("run_token")):
@@ -1763,6 +1811,9 @@ class RunService:
                     if run is not None and run.status == "deferred":
                         self._set_status(session, run, "queued")
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
+                if not access.allows_run(session, run, access.for_run(session, run)):
+                    self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+                    continue
                 if self._node_stale(run.node_id, NODE_STALE_SEC):
                     self._recover_lost_run(session, run, "runtime_offline", "execution node stopped responding")
                     continue
@@ -1802,6 +1853,8 @@ class RunService:
         run = session.get(tm.TeamRun, row.run_id)
         if run is None or run.status in TERMINAL:
             raise TeamForbidden("run has ended", "team_run_token_invalid")
+        if not access.allows_run(session, run, access.for_run(session, run)):
+            raise TeamForbidden("project access was withdrawn", "team_project_access_blocked")
         return RunIdentity(
             run_id=run.id, employee_id=run.employee_id, space_id=run.space_id, issue_id=run.issue_id,
             chat_id=run.chat_id, originator_user_id=run.originator_user_id, goal_id=run.goal_id,
@@ -1809,13 +1862,15 @@ class RunService:
 
 
 def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descendants: bool = False,
-                      include_supplements: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
+                      include_supplements: bool = False, limit: int | None = None,
+                      principals: access.Principals = None) -> list[dict[str, Any]]:
     I, R = tm.TeamIssue, tm.TeamRun
     if include_descendants:
         subtree = select(I.id).where(I.id == issue.id).cte(recursive=True)
         subtree = subtree.union(select(I.id).join(subtree, subtree.c.id == I.parent_id)
                                 .where(I.space_id == issue.space_id))
-        scope = R.issue_id.in_(select(subtree.c.id))
+        scope = R.issue_id.in_(select(I.id).where(I.id.in_(select(subtree.c.id)),
+                            access.project_reference(issue.space_id, I.project_id, principals)))
     else:
         scope = R.issue_id == issue.id
     query = select(R).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
@@ -1833,6 +1888,8 @@ def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descenda
     space = session.get(tm.TeamSpace, issue.space_id)
     views = []
     for row in rows:
+        if not access.allows_run(session, row, principals):
+            continue
         view = run_view(session, row)
         if include_supplements:
             view["supplements"] = sups.get(row.id, [])
@@ -1877,7 +1934,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if issue is None:
                 raise TeamNotFound("issue not found", "team_issue_not_found")
             require_member(session, issue.space_id, user["id"])
-            return ok(issue_run_history(session, issue, include_descendants=include_descendants, include_supplements=True))
+            principals = access.member(user["id"])
+            access.require_issue(session, issue, principals)
+            return ok(issue_run_history(session, issue, include_descendants=include_descendants,
+                                        include_supplements=True, principals=principals))
 
     @router.get("/v1/spaces/{space_id}/runs")
     def list_space_runs(
@@ -1912,20 +1972,25 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamRun.status == status)
             rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
             preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-            views = [run_view(session, r) for r in rows]
+            hidden_projects = access.hidden_projects(session, space_id, access.member(user["id"]))
+            views = [access.restricted_run(run_view(session, r)) if hidden_projects
+                     and not hidden_projects.isdisjoint(access.run_projects(session, r))
+                     else run_view(session, r) for r in rows]
             # 每行带上任务编号和标题，客户端不用再逐个取任务（照 Multica 运行列表一次出齐）
             space = session.get(tm.TeamSpace, space_id)
             issues = {i.id: i for i in session.scalars(
                 select(tm.TeamIssue).where(tm.TeamIssue.id.in_({r.issue_id for r in rows if r.issue_id})))}
             for v in views:
-                issue = issues.get(v["issue_id"]) if v["issue_id"] else None
+                issue = issues.get(v["issue_id"]) if v.get("issue_id") else None
+                if v.get("restricted"):
+                    continue
                 v["issue_identifier"] = f"{space.issue_prefix if space else ''}-{issue.number}" if issue else None
                 v["issue_title"] = issue.title if issue else None
             if include_chats:
                 titles = {c.id: c.title for c in session.scalars(
                     select(tm.TeamChat).where(tm.TeamChat.id.in_({r.chat_id for r in rows if r.chat_id})))}
                 for v in views:
-                    if v["chat_id"]:
+                    if v.get("chat_id"):
                         v["chat_title"] = titles.get(v["chat_id"], "")
             return ok(views)
 
@@ -1934,6 +1999,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if run is None:
             raise TeamNotFound("run not found", "team_run_not_found")
         require_member(session, run.space_id, user_id)
+        access.require_run(session, run, access.member(user_id))
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             if chat is None or chat.user_id != user_id:
@@ -1964,6 +2030,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if run is None or run.status not in TERMINAL:
                     continue
                 require_member(session, run.space_id, user["id"])
+                if not access.allows_run(session, run, access.member(user["id"])):
+                    continue
                 if run.chat_id:
                     chat = chats.get(run.chat_id)
                     if chat is None or chat.user_id != user["id"]:
@@ -2017,8 +2085,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
         with ctx.session() as session:
             employee = _managed(session, employee_id, user["id"])
+            # 员工管理权限只负责这一步，运行仍有自己的项目可见范围。
             return ok({"cancelled": service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER,
-                                                       actor_id=user["id"], trail=True)})
+                                                       actor_id=user["id"], trail=True,
+                                                       principals=access.member(user["id"]))})
 
     @router.post("/v1/issues/{issue_id}/rerun")
     def rerun_issue(issue_id: str, user: dict = Depends(current_user)) -> Any:
@@ -2028,6 +2098,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if issue is None:
                 raise TeamNotFound("issue not found", "team_issue_not_found")
             require_member(session, issue.space_id, user["id"])
+            access.require_issue(session, issue, access.member(user["id"]))
             return ok(service.rerun_issue(session, issue, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                                           originator_user_id=user["id"]))
 

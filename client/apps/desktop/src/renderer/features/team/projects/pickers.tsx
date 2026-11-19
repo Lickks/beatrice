@@ -78,7 +78,9 @@ export function ProjectPriorityPicker({ value, onChange, trigger }: { value: Pro
 }
 
 /** 负责人：成员或数字员工（小队不能当项目负责人）；值是 `member:<id>` / `employee:<id>`，空串 = 无。 */
-export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor[]; value: string; onChange: (key: string) => void; trigger?: ReactNode }) {
+export function LeadPicker({ actors, value, onChange, trigger, defaultOpen }: {
+  actors: Actor[]; value: string; onChange: (key: string) => void; trigger?: ReactNode; defaultOpen?: boolean;
+}) {
   const { t } = useTranslation('teamProjects');
   const current = actors.find((a) => `${a.type}:${a.id}` === value);
   const node = trigger ?? (
@@ -90,7 +92,7 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
     />
   );
   return (
-    <DeferredPopup trigger={node} ariaLabel={t('field.lead')}>
+    <DeferredPopup trigger={node} ariaLabel={t('field.lead')} eager={defaultOpen}>
       {(open) => {
         const options: PickerOption[] = [
           { value: '', label: t('lead.none'), icon: <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" /> },
@@ -105,7 +107,7 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
               })),
           ),
         ];
-        return <OptionsPicker defaultOpen={open} ariaLabel={t('field.lead')} options={options} selected={[value]} onSelect={onChange} trigger={node} />;
+        return <OptionsPicker defaultOpen={defaultOpen || open} ariaLabel={t('field.lead')} options={options} selected={[value]} onSelect={onChange} trigger={node} />;
       }}
     </DeferredPopup>
   );

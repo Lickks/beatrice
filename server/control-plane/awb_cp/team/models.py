@@ -193,10 +193,42 @@ class TeamProject(ControlBase):
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     workflow_id: Mapped[str | None] = _id(nullable=True)
+    folder_id: Mapped[str | None] = _id(nullable=True)
+    visibility: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'workspace'"))
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectMember(ControlBase):
+    __tablename__ = "team_project_members"
+    __table_args__ = (Index("idx_team_project_members_user", "space_id", "user_id"), {**_TABLE_ARGS})
+
+    project_id: Mapped[str] = _id(primary=True)
+    user_id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    added_by: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectFolder(ControlBase):
+    __tablename__ = "team_project_folders"
+    __table_args__ = (Index("idx_team_project_folders_space", "space_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectPreference(ControlBase):
+    __tablename__ = "team_project_preferences"
+    __table_args__ = ({**_TABLE_ARGS},)
+
+    space_id: Mapped[str] = _id(primary=True)
+    user_id: Mapped[str] = _id(primary=True)
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
 
 
 class TeamProjectResource(ControlBase):
@@ -292,6 +324,7 @@ class TeamBlob(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    project_id: Mapped[str | None] = _id(nullable=True)
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(String(256), nullable=False, default="application/octet-stream")
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))

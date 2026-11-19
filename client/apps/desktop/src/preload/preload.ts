@@ -3670,6 +3670,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
+        | { type: 'team-project'; spaceId: string; projectId: string }
         | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
@@ -3685,6 +3686,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         spaceId?: unknown;
         chatId?: unknown;
         issueId?: unknown;
+        projectId?: unknown;
         workingDir?: unknown;
         filePath?: unknown;
         tab?: unknown;
@@ -3701,6 +3703,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
             (p.messageClientId !== undefined && (typeof p.messageClientId !== 'string' || !/^[\w:.-]{1,1024}$/.test(p.messageClientId)))) return;
         callback({ type: 'team-chat', spaceId: p.spaceId, chatId: p.chatId,
           ...(typeof p.messageClientId === 'string' ? { messageClientId: p.messageClientId } : {}) });
+      } else if (p.type === 'team-project') {
+        if (typeof p.spaceId === 'string' && /^[\w-]{1,128}$/.test(p.spaceId) &&
+            typeof p.projectId === 'string' && /^[\w-]{1,128}$/.test(p.projectId)) {
+          callback({ type: 'team-project', spaceId: p.spaceId, projectId: p.projectId });
+        }
       } else if (p.type === 'team-issue') {
         if (typeof p.spaceId !== 'string' || !/^[\w-]{1,128}$/.test(p.spaceId) ||
             typeof p.issueId !== 'string' || !/^[\w-]{1,128}$/.test(p.issueId)) return;
@@ -3750,6 +3757,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
+    | { type: 'team-project'; spaceId: string; projectId: string }
     | { type: 'team-join'; code: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }

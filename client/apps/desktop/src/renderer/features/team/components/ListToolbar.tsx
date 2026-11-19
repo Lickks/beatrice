@@ -5,7 +5,7 @@
  * 排序、隐藏的列、筛选按团队空间记在本机（useListView），搜索不记。
  */
 import { ArrowDown, ArrowUp, ChevronDown, Filter, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -44,23 +44,37 @@ export function useListView<S extends string, C extends string, V extends ListVi
   key: string,
   defaults: V,
   defaultDir: Record<S, SortDir>,
+  sync?: { value?: V | null; onChange: (value: V) => void; normalize?: (value: V) => V },
 ) {
-  const [view, setView] = useState<V>(() => readView(key, defaults));
-  // 换团队空间就换一份
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setView(readView(key, defaults)), [key]);
+  const [view, setView] = useState<V>(() => sync?.normalize?.(readView(key, defaults)) ?? readView(key, defaults));
+  const current = useRef(view);
+  const normalize = sync?.normalize;
+  const onChange = sync?.onChange;
+  const remote = sync?.value;
+  useEffect(() => {
+    const local = readView(key, defaults);
+    current.current = normalize?.(local) ?? local;
+    setView(current.current);
+  }, [key, defaults, normalize]);
+  useEffect(() => {
+    if (remote == null) return;
+    current.current = remote;
+    setView(remote);
+  }, [key, remote]);
   const update = useCallback(
-    (fn: (v: V) => V) =>
-      setView((prev) => {
-        const next = fn(prev);
-        try {
-          localStorage.setItem(key, JSON.stringify(next));
-        } catch {
-          // 存不下只影响下次打开
-        }
-        return next;
-      }),
-    [key],
+    (fn: (v: V) => V) => {
+      const next = fn(current.current);
+      if (next === current.current) return;
+      current.current = next;
+      setView(next);
+      try {
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // 存不下只影响下次打开
+      }
+      onChange?.(next);
+    },
+    [key, onChange],
   );
   return {
     view,

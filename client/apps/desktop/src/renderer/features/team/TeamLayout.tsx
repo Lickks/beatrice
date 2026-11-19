@@ -82,6 +82,7 @@ import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
 import { useScrollFade } from './useScrollFade';
 import { TeamDeepLinkHost } from './TeamDeepLinkHost';
+import { ProjectFoldersNav } from './projects/folders';
 
 interface NavItem {
   page: string;
@@ -496,6 +497,7 @@ function TeamShell() {
                   )}
                 </div>
               ))}
+              {spaceId && <ProjectFoldersNav spaceId={spaceId} />}
             </nav>
 
             <div className="space-y-0.5 border-t border-sidebar-border px-3 pt-2">{navRows(TEAM_NAV_FOOTER)}</div>

@@ -324,6 +324,7 @@ export interface TeamRunContextReceipt {
 
 export interface TeamRun {
   id: string;
+  restricted?: boolean;
   space_id: string;
   employee_id: string;
   employee_name: string;

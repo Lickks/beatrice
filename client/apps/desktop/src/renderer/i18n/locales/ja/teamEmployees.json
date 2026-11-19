@@ -273,6 +273,7 @@
   "count": "{{count}} 件",
   "emptyTitle": "デジタル社員はまだいません",
   "runs": {
+    "privateProject": "非公開プロジェクト",
     "now": "進行中",
     "nowCount": "{{count}} 件",
     "nowEmpty": "現在実行中の作業はありません。",

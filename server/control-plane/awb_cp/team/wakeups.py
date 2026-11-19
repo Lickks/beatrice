@@ -35,7 +35,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -543,13 +543,15 @@ class WakeupService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def authorized(session: Session, space_id: str, principal: str | None, emp: tm.TeamEmployee | None) -> bool:
+    def authorized(session: Session, space_id: str, principal: str | None, emp: tm.TeamEmployee | None,
+                   project_id: str | None = None) -> bool:
         """登记的人仍是成员、仍能让目标员工干活（Multica authorize）。"""
         if not principal or emp is None or emp.space_id != space_id or emp.archived_at:
             return False
         if member_role(session, space_id, principal) is None:
             return False
-        return can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal)
+        return (can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal)
+                and access.allows(session, space_id, project_id, access.employee_principals(emp, principal)))
 
     @staticmethod
     def _managed(session: Session, issue: tm.TeamIssue, wakeup_id: str, principal: str | None) -> tm.TeamWakeup:
@@ -628,7 +630,7 @@ class WakeupService:
         if not emp_id:
             raise _bad("employee_id is required")
         emp = session.get(tm.TeamEmployee, emp_id)
-        if not self.authorized(session, issue.space_id, principal, emp):
+        if not self.authorized(session, issue.space_id, principal, emp, issue.project_id):
             raise _forbidden()
         if fields["filter_actor_id"]:
             if fields["filter_actor_type"] == ACTOR_MEMBER:
@@ -741,7 +743,7 @@ class WakeupService:
         if w.mode == "once" and w.last_run_id:
             # 只触发一次的规则已经触发过：派发时会丢掉这次输入（同 Multica），不能回 200 却什么都不做
             raise _bad("this one-time wakeup has already fired; turn it on again first")
-        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id)):
+        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id), issue.project_id):
             raise _forbidden()
         key = new_id("manual")
         self._add_receipt(session, w, MANUAL, {"event_id": key, "requested_at": iso(), "actor_type": ACTOR_MEMBER,
@@ -758,7 +760,7 @@ class WakeupService:
                 or isinstance(revision, bool) or revision < 1:
             raise _bad("instruction must be 1–12000 bytes and revision is required")
         w = self._managed(session, issue, wakeup_id, principal)
-        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id)):
+        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id), issue.project_id):
             raise _forbidden()
         if int(w.revision) != revision or w.instruction != str(body.get("expected_instruction") or ""):
             raise TeamConflict("wakeup changed; refresh and retry", "team_wakeup_conflict")
@@ -1216,7 +1218,7 @@ class WakeupService:
             session.delete(w)
             return
         emp = session.get(tm.TeamEmployee, w.employee_id) if w.employee_id else None
-        if w.disabled_at or _closed(session, issue) or not self.authorized(session, w.space_id, w.created_by, emp):
+        if w.disabled_at or _closed(session, issue) or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id):
             if not w.disabled_at:
                 w.last_error = DISABLED_ERROR
             w.enabled, w.disabled_at = False, w.disabled_at or iso()
@@ -1542,7 +1544,7 @@ class WakeupService:
                 pending = [r for r in self._pending(session, w) if r.run_id in (None, run.id)
                            and (not w.condition_json or r.event_type in CONDITION_INPUTS)]
                 if not pending or self._rule_runs(session, w.id, ("queued", "dispatched")) \
-                        or not self.authorized(session, w.space_id, w.created_by, emp) \
+                        or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id) \
                         or self._acknowledged(session, w, run.employee_id, issue.id, pending):
                     continue
                 rule_chain, loop = self._chain(session, w, pending)
@@ -1629,7 +1631,7 @@ class WakeupService:
         _publish(session, "wakeup:updated", w)
         return self.system_child_done(session, issue)
 
-    def space_child_done(self, session: Session, space_id: str) -> dict[str, Any]:
+    def space_child_done(self, session: Session, space_id: str, principals: access.Principals = None) -> dict[str, Any]:
         """设置·唤醒页（Multica workspace system wakeups）：内置指令原文 + 进行中的任务里有几条单独改过这条规则。
         空间默认开关和默认指令在空间 settings 里，跟空间一起取、一起改。"""
         from awb_cp.team.triggers import CHILD_DONE, CHILD_DONE_INSTRUCTION, CHILD_DONE_INSTRUCTION_MAX
@@ -1638,7 +1640,8 @@ class WakeupService:
             select(tm.TeamIssue.status, tm.TeamWakeup.instruction, tm.TeamWakeup.enabled)
             .join(tm.TeamIssue, tm.TeamIssue.id == tm.TeamWakeup.issue_id)
             .where(tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.system_rule == CHILD_DONE,
-                   tm.TeamIssue.archived_at.is_(None)))
+                   tm.TeamIssue.archived_at.is_(None),
+                   access.project_reference(space_id, tm.TeamIssue.project_id, principals)))
         customized = sum(
             1 for status, instruction, enabled in rows
             if ((instruction or "").strip() or not enabled)
@@ -1651,10 +1654,12 @@ class WakeupService:
     # ------------------------------------------------------------------
 
     def inventory(self, session: Session, space_id: str, *, scope: str, kind: str = "all", source: str = "",
-                  employee_id: str = "", search: str = "", offset: int = 0, limit: int = 50) -> dict[str, Any]:
+                  employee_id: str = "", search: str = "", offset: int = 0, limit: int = 50,
+                  principals: access.Principals = None) -> dict[str, Any]:
         """全空间的规则（不含指令），按 进行中 / 已暂停 / 已结束 分组计数、分页。search 匹配任务编号 / 标题 / 被唤醒的数字员工名。"""
         # ponytail: 全空间读进内存再分组（启用上限 1000 条），历史规则多到拖慢时改成 SQL 分页
-        rules = list(session.scalars(select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id)))
+        rules = list(session.scalars(select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id,
+                         access.issue_reference(space_id, tm.TeamWakeup.issue_id, principals))))
         issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(
             tm.TeamIssue.id.in_({w.issue_id for w in rules})))} if rules else {}
         space = session.get(tm.TeamSpace, space_id)
@@ -1719,10 +1724,11 @@ class WakeupService:
                 "offset": offset, "limit": limit}
 
 
-    def summaries(self, session: Session, space_id: str, issue_ids: list[str]) -> dict[str, Any]:
+    def summaries(self, session: Session, space_id: str, issue_ids: list[str], principals: access.Principals = None) -> dict[str, Any]:
         """每个开着的任务：启用的非系统规则数、事件规则数，按下次触发时间排前 3 条预览（不含指令）。"""
         q = select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.enabled.is_(True),
-                                        tm.TeamWakeup.system_rule.is_(None))
+                                        tm.TeamWakeup.system_rule.is_(None),
+                                        access.issue_reference(space_id, tm.TeamWakeup.issue_id, principals))
         if issue_ids:
             q = q.where(tm.TeamWakeup.issue_id.in_(issue_ids))
         by_issue: dict[str, list[tm.TeamWakeup]] = {}
@@ -1738,10 +1744,11 @@ class WakeupService:
                              "previews": [wakeup_view(session, w, instruction=False) for w in rules[:3]]}
         return out
 
-    def paused(self, session: Session, space_id: str) -> list[dict[str, Any]]:
+    def paused(self, session: Session, space_id: str, principals: access.Principals = None) -> list[dict[str, Any]]:
         rows = session.scalars(select(tm.TeamWakeup).where(
             tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.enabled.is_(False),
-            tm.TeamWakeup.paused_reason.in_(("loop", "rate", "max_fires"))).order_by(tm.TeamWakeup.updated_at.desc()))
+            tm.TeamWakeup.paused_reason.in_(("loop", "rate", "max_fires")),
+            access.issue_reference(space_id, tm.TeamWakeup.issue_id, principals)).order_by(tm.TeamWakeup.updated_at.desc()))
         out = []
         for w in rows:
             issue = session.get(tm.TeamIssue, w.issue_id)
@@ -2108,26 +2115,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(service.inventory(session, space_id, scope=scope, kind=kind, source=source,
-                                        employee_id=employee_id, search=search[:256], offset=offset, limit=limit))
+                                        employee_id=employee_id, search=search[:256], offset=offset, limit=limit,
+                                        principals=access.member(user["id"])))
 
     @router.get("/v1/spaces/{space_id}/wakeup-summaries")
     def summaries_route(space_id: str, issue_ids: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
         ids = [i for i in dict.fromkeys(x.strip() for x in issue_ids.split(",")) if i][:500]
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(service.summaries(session, space_id, ids))
+            return ok(service.summaries(session, space_id, ids, access.member(user["id"])))
 
     @router.get("/v1/spaces/{space_id}/wakeups/paused")
     def paused_route(space_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(service.paused(session, space_id))
+            return ok(service.paused(session, space_id, access.member(user["id"])))
 
     @router.get("/v1/spaces/{space_id}/system-wakeups/child_done")
     def space_system_get(space_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(service.space_child_done(session, space_id))
+            return ok(service.space_child_done(session, space_id, access.member(user["id"])))
 
     @router.get("/v1/issues/{issue_id}/system-wakeups/child_done")
     def system_get(issue_id: str, user: dict = Depends(current_user)) -> Any:

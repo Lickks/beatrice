@@ -255,6 +255,8 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
   { prefix: 'squad:', keys: (s, _e, qc) => [...inSpace(s, workspaceKeys.squads), ...listsFilteredBy(s, qc, 'my_work=true')] },
   { prefix: 'pull_request:', keys: (s) => inSpace(s, issueListKeys.all) },
+  { prefix: 'project_folder:', keys: (s) => inSpace(s, projectKeys.all) },
+  { prefix: 'project_preferences:', keys: (s) => inSpace(s, projectKeys.preferences) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
   { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [
     ...listsFilteredBy(s, qc, 'subscribed='),
@@ -405,6 +407,11 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (event.type === 'run:context') {
         const runId = payloadOf(event).run_id;
         if (typeof runId === 'string') void qc.invalidateQueries({ queryKey: runDetailKey(runId), exact: true });
+        return;
+      }
+      if (event.type === 'project_access:changed') {
+        // 查询数据已经不再有权限，包含本地搜索和仍开着的详情。
+        void qc.resetQueries({ predicate: (query) => query.queryKey[0] !== 'project-list-preferences' });
         return;
       }
       if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);

@@ -26,7 +26,7 @@ from awb_common.avatar import AvatarTooLarge, check_image_data_url
 from awb_common.git_url import same_git_repository
 from awb_common.objectstore import ObjectNotFound
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import is_beatrice
 from awb_cp.team.blobs import blob_view, read_blob, save_blob
 from awb_cp.team.core import (
@@ -176,13 +176,18 @@ def _issue(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> 
             row = session.scalar(select(tm.TeamIssue).where(
                 tm.TeamIssue.space_id == ident.space_id, tm.TeamIssue.number == int(m.group(2))))
             if row is not None:
+                access.require_issue(session, row, access.for_identity(session, ident))
                 return row
-    return _svc(ctx, "issues", "get_issue")(session, ref, ident.space_id)
+    row = _svc(ctx, "issues", "get_issue")(session, ref, ident.space_id)
+    access.require_issue(session, row, access.for_identity(session, ident))
+    return row
 
 
 def _comment(session: Session, ctx: TeamContext, ident: RunIdentity, comment_id: str) -> tm.TeamComment:
     row = _svc(ctx, "comments", "get_comment")(session, comment_id)
-    if row.space_id != ident.space_id:
+    issue = session.get(tm.TeamIssue, row.issue_id)
+    if row.space_id != ident.space_id or issue is None or not access.allows(
+            session, ident.space_id, issue.project_id, access.for_identity(session, ident)):
         raise TeamNotFound("comment not found", "team_comment_not_found")
     return row
 
@@ -191,6 +196,8 @@ def _in_space(session: Session, model: Any, ident: RunIdentity, row_id: Any, wha
     row = session.get(model, row_id) if row_id else None
     if row is None or row.space_id != ident.space_id:
         raise TeamNotFound(f"{what} not found", f"team_{what.replace(' ', '_')}_not_found")
+    if model is tm.TeamProjectResource:
+        access.require_resource(session, row, access.for_identity(session, ident))
     return row
 
 
@@ -222,7 +229,8 @@ def _employee(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamEmployee
 
 
 def _project(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProject:
-    return _by_id_or_name(session, tm.TeamProject, ident, ref, "project", tm.TeamProject.title)
+    return _by_id_or_name(session, tm.TeamProject, ident, ref, "project", tm.TeamProject.title,
+                          tm.TeamProject.id, access.predicate(access.for_identity(session, ident)))
 
 
 def _label(session: Session, ident: RunIdentity, ref: Any, resource_type: str = "issue") -> tm.TeamLabel:
@@ -377,8 +385,8 @@ def _unblock_fields(session: Session, ctx: TeamContext, ident: RunIdentity,
     return {"owner_type": owner_type, "owner_id": owner_id, "ask": args.get("unblock_ask") or ""}
 
 
-def _issue_result(session: Session, ctx: TeamContext, issue: tm.TeamIssue, outcomes: list[Any]) -> dict[str, Any]:
-    return {**_svc(ctx, "issues", "issue_view")(session, issue), "trigger_outcomes": outcomes}
+def _issue_result(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.TeamIssue, outcomes: list[Any]) -> dict[str, Any]:
+    return {**_svc(ctx, "issues", "issue_view")(session, issue, access.for_identity(session, ident)), "trigger_outcomes": outcomes}
 
 
 def _update(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.TeamIssue, fields: dict[str, Any],
@@ -386,7 +394,7 @@ def _update(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.Te
     outcomes: list[Any] = []
     _svc(ctx, "issues", "update_issue")(session, ctx, issue.id, fields=fields, suppress_run=bool(no_start),
                                         run_id=ident.run_id, outcomes=outcomes, **_actor(ident))
-    return _issue_result(session, ctx, issue, outcomes)
+    return _issue_result(session, ctx, ident, issue, outcomes)
 
 
 def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
@@ -463,7 +471,8 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
     if str(args.get("sort") or "").startswith("property:"):
         params["sort"] = "property:" + _property(session, ident, args["sort"].removeprefix("property:")).id
     viewer = _owner(session, ident) if args.get("my_work") or args.get("subscribed") else None
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer)
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer,
+                                                 principals=access.for_identity(session, ident))
     return {"issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
             "total": result["total"]}
 
@@ -547,7 +556,8 @@ def view_issues(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
     profile = session.get(tm.TeamUserProfile, viewer) if viewer else None
     params: dict[str, Any] = {**view_query_params(session, row), "tz": (profile.timezone if profile else "") or "UTC",
                               "limit": min(args.get("limit") or 100, 100), "offset": offset}
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer)
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer,
+                                                 principals=access.for_identity(session, ident))
     end = offset + len(result["issues"])
     return {"view": {"id": row.id, "name": row.name},
             "issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
@@ -570,7 +580,9 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     other = _issue(session, ctx, ident, args[picked[0]]) if picked[0] in ("before", "after") else None
     if other is not None and other.id == issue.id:
         raise _bad("cannot reorder an issue relative to itself")
-    column = select(tm.TeamIssue).where(tm.TeamIssue.space_id == ident.space_id, tm.TeamIssue.status == issue.status)
+    column = select(tm.TeamIssue).where(tm.TeamIssue.space_id == ident.space_id, tm.TeamIssue.status == issue.status,
+                                       access.project_reference(ident.space_id, tm.TeamIssue.project_id,
+                                                                access.for_identity(session, ident)))
     if issue.project_id:  # 同 Multica：有项目就只看这个项目的列
         column = column.where(tm.TeamIssue.project_id == issue.project_id)
     rows = list(session.scalars(column.order_by(tm.TeamIssue.position, tm.TeamIssue.created_at.desc(),
@@ -579,7 +591,7 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     if other is not None and other.id not in {r.id for r in ordered}:
         raise _bad(f"{args[picked[0]]} is not in the {issue.status} column of {args['issue_id']}")
     if not ordered:
-        return _issue_result(session, ctx, issue, [])
+        return _issue_result(session, ctx, ident, issue, [])
     index = {"top": 0, "bottom": len(ordered)}.get(picked[0])
     if index is None:
         index = next(i for i, r in enumerate(ordered) if r.id == other.id) + (picked[0] == "after")
@@ -590,7 +602,7 @@ def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     else:
         position = (ordered[index - 1].position + ordered[index].position) / 2
     if position == issue.position:
-        return _issue_result(session, ctx, issue, [])
+        return _issue_result(session, ctx, ident, issue, [])
     return _update(session, ctx, ident, issue, {"position": position})
 
 
@@ -605,7 +617,8 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
     project_id = _project(session, ident, args["project"]).id if args.get("project") else None
     return search(session, ident.space_id, args["query"], limit=min(int(args.get("limit", 20)), 500),
-                  project_id=project_id, include_closed=bool(args.get("include_closed")), issues_only=True)
+                  project_id=project_id, include_closed=bool(args.get("include_closed")), issues_only=True,
+                  principals=access.for_identity(session, ident))
 
 
 
@@ -687,15 +700,16 @@ def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any
        required=("issue_id",))
 def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    view = _svc(ctx, "issues", "issue_detail")(session, issue)
-    source_context = _svc(ctx, "source_context", "detail")(session, issue)
+    principals = access.for_identity(session, ident)
+    view = _svc(ctx, "issues", "issue_detail")(session, issue, principals)
+    source_context = _svc(ctx, "source_context", "detail")(session, issue, principals)
     if source_context:
         view["source_context"] = source_context
     view["assignee_name"] = _actor_name(session, issue.assignee_type, issue.assignee_id)
     view["creator_name"] = _actor_name(session, issue.creator_type, issue.creator_id)
-    parent = session.get(tm.TeamIssue, issue.parent_id) if issue.parent_id else None
-    view["parent"] = _compact_issue(_svc(ctx, "issues", "issue_view")(session, parent)) if parent else None
-    kids = _svc(ctx, "issues", "children")(session, issue)
+    parent = session.get(tm.TeamIssue, view["parent_id"]) if view["parent_id"] else None
+    view["parent"] = _compact_issue(_svc(ctx, "issues", "issue_view")(session, parent, principals)) if parent else None
+    kids = _svc(ctx, "issues", "children")(session, issue, principals)
     view["children"] = {"issues": [_compact_issue(i) for i in kids["issues"]], "groups": kids["groups"]}
     project = session.get(tm.TeamProject, issue.project_id) if issue.project_id else None
     view["project"] = {"id": project.id, "title": project.title, "status": project.status,
@@ -761,7 +775,7 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
         **_actor(ident))
     if run is not None and run.kind == "quick_create":
         _svc(ctx, "source_context", "attach_pending")(session, run, issue)
-    return _issue_result(session, ctx, issue, outcomes)
+    return _issue_result(session, ctx, ident, issue, outcomes)
 
 
 @_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update). Setting "
@@ -831,7 +845,7 @@ def issue_archive(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 @_tool("issue_children", "issue", "Sub-issues grouped by stage (multica issue children).", {"issue_id": _ISSUE_REF},
        required=("issue_id",))
 def issue_children(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    kids = _svc(ctx, "issues", "children")(session, _issue(session, ctx, ident, args["issue_id"]))
+    kids = _svc(ctx, "issues", "children")(session, _issue(session, ctx, ident, args["issue_id"]), access.for_identity(session, ident))
     return {"issues": [_compact_issue(i) for i in kids["issues"]], "groups": kids["groups"]}
 
 
@@ -846,6 +860,7 @@ def _private_chat_filter(ident: RunIdentity) -> Any:
 def _visible_run(session: Session, ident: RunIdentity, run_id: Any) -> tm.TeamRun:
     """按 id 取本空间的运行；别人的私聊运行当作不存在，不暴露它在不在。"""
     run = _in_space(session, tm.TeamRun, ident, run_id, "run")
+    access.require_run(session, run, access.for_identity(session, ident))
     if run.chat_id:
         if ident.actor_type == ACTOR_MEMBER:
             chat = session.get(tm.TeamChat, run.chat_id)
@@ -862,14 +877,6 @@ def _visible_run(session: Session, ident: RunIdentity, run_id: Any) -> tm.TeamRu
     return run
 
 
-def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> list[dict[str, Any]]:
-    from awb_cp.team.runs import run_view
-
-    rows = session.scalars(select(tm.TeamRun).where(*where).order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
-    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-    return [run_view(session, r) for r in rows]
-
-
 @_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. timeline_output "
        "is the redacted final output shown in Activity when it could not be posted as a comment. Queued wait_reason "
        "distinguishes employee_busy (no employee slot) and node_busy (node memory pressure). A deferred Beatrice quota "
@@ -882,7 +889,7 @@ def issue_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
 
     issue = _issue(session, ctx, ident, args["issue_id"])
     return {"runs": issue_run_history(session, issue, include_descendants=args.get("include_descendants", False),
-                                      limit=args.get("limit") or 50)}
+                                      limit=args.get("limit") or 50, principals=access.for_identity(session, ident))}
 
 
 @_tool("issue_run_messages", "issue", "Execution log of one run (multica issue run-messages).", {
@@ -923,7 +930,8 @@ def issue_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
        }, required=("issue_id",))
 def issue_timeline(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    entries, truncated = _svc(ctx, "comments", "timeline")(session, issue)
+    page = _svc(ctx, "comments", "timeline")(session, issue, principals=access.for_identity(session, ident))
+    entries, truncated = page["entries"], page["next_cursor"]
     actions = set(args.get("action") or [])
     if actions or args.get("activity_only"):
         entries = [e for e in entries if e["type"] == "activity" and (not actions or e["action"] in actions)]
@@ -1400,6 +1408,9 @@ def issue_property_unset(session: Session, ctx: TeamContext, ident: RunIdentity,
 
 _PROJECT_REF = _p("string", "Project id or title")
 _PROJECT_PROPS = {
+    "visibility": _p("string", "Project access (people can change it)", enum=["workspace", "private"]),
+    "member_ids": _p("array", "Team member IDs to add to a private project", items={"type": "string", "maxLength": 64}),
+    "folder_id": _p(["string", "null"], "Project folder ID, or null to move to the top level"),
     "title": _p("string", "Project title"),
     "description": _p("string", "Description (included in the context of runs on its issues)"),
     "icon": _p("string", "Emoji icon"),
@@ -1428,19 +1439,49 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
     return _svc(ctx, "projects", "project_view")(session, row)
 
 
-@_tool("project_list", "project", "Projects of this team space (multica project list).", {
-    "status": _PROJECT_PROPS["status"], "q": _p("string", "Title contains"),
-    "archived": _p("boolean", "List archived projects instead of active projects")})
+@_tool("project_list", "project", "List projects you can access in this team space. Filters support comma-separated values.",
+       {"status": _p("string", "Filter by status"), "priority": _p("string", "Filter by priority"),
+        "lead": _p("string", "Filter by member:<id>, employee:<id>, or none"),
+        "q": _p("string", "Title or description contains"),
+        "sort": _p("string", "Sort field", enum=["name", "priority", "status", "progress", "start_date", "due_date",
+                                                   "created_at", "last_activity_at"]),
+        "direction": _p("string", "Sort direction", enum=["asc", "desc"]),
+        "limit": _p("integer", "Max projects to return", minimum=1, maximum=200),
+        "offset": _p("integer", "Projects to skip", minimum=0),
+        "archived": _p("boolean", "List only archived projects"),
+        "include_archived": _p("boolean", "Include archived projects along with active projects")})
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    q = select(tm.TeamProject).where(tm.TeamProject.space_id == ident.space_id)
-    archived = tm.TeamProject.archived_at
-    q = q.where(archived.is_not(None) if args.get("archived") else archived.is_(None))
-    if args.get("status"):
-        q = q.where(tm.TeamProject.status == args["status"])
-    if args.get("q"):
-        q = q.where(func.lower(tm.TeamProject.title).contains(args["q"].lower(), autoescape=True))
-    rows = session.scalars(q.order_by(tm.TeamProject.created_at))
-    return {"projects": [_project_view(session, ctx, r) for r in rows]}
+    return {"projects": _svc(ctx, "projects", "list_projects")(session, ident.space_id,
+                                                             access.for_identity(session, ident), args)}
+
+
+@_tool("project_folder_list", "project", "List shared project folders for this team space.")
+def project_folder_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return {"folders": _svc(ctx, "projects", "list_folders")(session, ident.space_id)}
+
+
+@_tool("project_folder_create", "project", "Create a project folder and optionally move a visible project into it.",
+       {"name": _p("string", "Folder name", minLength=1, maxLength=64), "project_id": _PROJECT_REF},
+       required=("name",), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+def project_folder_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    target = _project(session, ident, args["project_id"]).id if args.get("project_id") else None
+    return _svc(ctx, "projects", "save_folder")(session, ctx, ident.space_id, ident.employee_id,
+                                               name=args["name"], project_id=target)
+
+
+@_tool("project_folder_rename", "project", "Rename a shared project folder.",
+       {"folder_id": _p("string", "Folder ID"), "name": _p("string", "New name", minLength=1, maxLength=64)},
+       required=("folder_id", "name"), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+def project_folder_rename(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _svc(ctx, "projects", "save_folder")(session, ctx, ident.space_id, ident.employee_id,
+                                               name=args["name"], folder_id=args["folder_id"])
+
+
+@_tool("project_folder_delete", "project", "Remove a shared project folder and move its projects to the top level.",
+       {"folder_id": _p("string", "Folder ID")}, required=("folder_id",),
+       visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+def project_folder_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _svc(ctx, "projects", "delete_folder")(session, ident.space_id, args["folder_id"], ident.employee_id)
 
 
 @_tool("project_get", "project", "One project with its resources (multica project get).", {"project_id": _PROJECT_REF},
@@ -1450,6 +1491,33 @@ def project_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
     resources = _svc(ctx, "projects", "project_resources")(session, row.id)
     return {**_project_view(session, ctx, row),
             "resources": [_svc(ctx, "projects", "resource_view")(r) for r in resources]}
+
+
+@_tool("project_member_list", "project", "List project members and the access manager.",
+       {"project_id": _PROJECT_REF}, required=("project_id",))
+def project_member_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.projects import _member_payload, _members
+
+    project = _project(session, ident, args["project_id"])
+    return _member_payload(project, _members(session, project))
+
+
+@_tool("project_member_add", "project", "Add team members to a project you can manage as a person.",
+       {"project_id": _PROJECT_REF, "user_ids": _PROJECT_PROPS["member_ids"]},
+       required=("project_id", "user_ids"), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+def project_member_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.projects import add_members
+
+    return add_members(session, _project(session, ident, args["project_id"]).id, args["user_ids"], ident.employee_id)
+
+
+@_tool("project_member_remove", "project", "Remove a project member as a person who manages access.",
+       {"project_id": _PROJECT_REF, "user_id": _p("string", "Project member ID", maxLength=64)},
+       required=("project_id", "user_id"), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+def project_member_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.projects import remove_member
+
+    return remove_member(session, _project(session, ident, args["project_id"]).id, args["user_id"], ident.employee_id)
 
 
 @_tool("project_resource_list", "project", "Resources attached to a project (multica project resource list).",
@@ -1714,13 +1782,13 @@ def _workflow_body(session: Session, ident: RunIdentity, args: dict[str, Any]) -
 @_tool("workflow_list", "workflow", "Workflows of this team space with the projects using each (multica workflow "
        "list). Default applies to projects that chose no workflow.")
 def workflow_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return _workflows(ctx).list_for(session, ident.space_id, _owner(session, ident))
+    return _workflows(ctx).list_for(session, ident.space_id, _owner(session, ident), access.for_identity(session, ident))
 
 
 @_tool("workflow_get", "workflow", "One workflow: its statuses in order and who each one hands the issue to "
        "(multica workflow get).", {"workflow": _WORKFLOW_REF}, required=("workflow",))
 def workflow_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return _workflows(ctx)._view_one(session, _workflow(session, ctx, ident, args["workflow"]))  # noqa: SLF001
+    return _workflows(ctx)._view_one(session, _workflow(session, ctx, ident, args["workflow"]), access.for_identity(session, ident))  # noqa: SLF001
 
 
 @_tool("workflow_create", "workflow", "Create a workflow; you (or your owner) become its owner (multica workflow "
@@ -1847,7 +1915,7 @@ def project_workflow_get(session: Session, ctx: TeamContext, ident: RunIdentity,
     row = session.get(tm.TeamWorkflow, project.workflow_id) if project.workflow_id else None
     if row is None or row.space_id != ident.space_id:
         row = wf.ensure_default(session, ident.space_id)
-    return {"project_id": project.id, "workflow": wf._view_one(session, row)}  # noqa: SLF001
+    return {"project_id": project.id, "workflow": wf._view_one(session, row, access.for_identity(session, ident))}  # noqa: SLF001
 
 
 @_tool("project_workflow_set", "workflow", "Switch a project to another workflow, or back to default (multica "
@@ -2138,7 +2206,12 @@ def employee_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
              _private_chat_filter(ident)]
     if args.get("status"):
         where.append(tm.TeamRun.status == args["status"])
-    return {"runs": _runs(session, ctx, where, args.get("limit") or 50)}
+    rows = list(session.scalars(select(tm.TeamRun).where(*where).order_by(tm.TeamRun.created_at.desc())
+                               .limit(args.get("limit") or 50)))
+    from awb_cp.team.runs import run_view
+    hidden = access.hidden_projects(session, ident.space_id, access.for_identity(session, ident))
+    return {"runs": [access.restricted_run(run_view(session, row)) if hidden and not hidden.isdisjoint(access.run_projects(session, row))
+                     else run_view(session, row) for row in rows]}
 
 
 @_tool("employee_skills_list", "employee", "Skills bound to a digital employee (multica agent skills list).",
@@ -2480,7 +2553,7 @@ def employee_disk_usage(session: Session, ctx: TeamContext, ident: RunIdentity, 
 def employee_cancel_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
     return {"cancelled": ctx.services["runs"].cancel_for(session, employee_id=target.user_id, **_actor(ident),
-                                                         trail=True)}
+                                                         trail=True, principals=access.for_identity(session, ident))}
 
 
 @_tool("employee_usage", "employee", "Token usage and cost of a digital employee's finished runs: totals and per "
@@ -2527,6 +2600,8 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
     att = session.get(tm.TeamAttachment, ref)
     blob = session.get(tm.TeamBlob, att.blob_id if att else ref)
     if blob is None or blob.space_id != ident.space_id or (att is not None and att.space_id != ident.space_id):
+        raise TeamNotFound("attachment not found", "team_attachment_not_found")
+    if not access.allows_blob(session, blob, access.for_identity(session, ident)):
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
     if int(blob.size_bytes) > MAX_TOOL_BYTES:
         raise TeamError(f"attachment is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")

@@ -1,4 +1,42 @@
 {
+  "access": {
+    "label": "アクセス",
+    "workspace": "チームスペース全体",
+    "private": "プロジェクトメンバーのみ",
+    "addMember": "メンバーを追加",
+    "removeMember": "{{name}}を削除",
+    "manager": "アクセス管理者",
+    "employeeNotice": "デジタル社員の所有者と実行を開始した人の両方が、プロジェクトのメンバーである必要があります。",
+    "makePublic": "チームスペースに公開",
+    "makePublicHint": "チームスペースの全メンバーが、このプロジェクトとタスク、コメント、添付ファイルを閲覧できます。",
+    "loading": "読み込み中…",
+    "retry": "再試行",
+    "save": "保存",
+    "privateProjects": "非公開プロジェクト",
+    "noPrivateProjects": "非公開プロジェクトはありません。",
+    "noMembers": "メンバーなし",
+    "joinTitle": "「{{title}}」に参加しますか？",
+    "joinHint": "参加すると現在のプロジェクトメンバーに通知されます。",
+    "join": "参加",
+    "joined": "参加済み"
+  },
+  "folder": {
+    "label": "フォルダー",
+    "root": "トップレベル",
+    "projects": "プロジェクト",
+    "new": "新しいフォルダー",
+    "rename": "フォルダー名を変更",
+    "delete": "フォルダーを削除",
+    "deleteHint": "このフォルダーのプロジェクトはトップレベルに移動します。",
+    "name": "フォルダー名",
+    "move": "フォルダーに移動"
+  },
+  "view": {
+    "board": "ボード",
+    "groupBy": "グループ化",
+    "noGrouping": "グループ化なし",
+    "lastActivity": "最近のアクティビティ"
+  },
   "page": {
     "archived": "アーカイブ済みプロジェクト",
     "archivedEmpty": "アーカイブ済みのプロジェクトはありません",
@@ -74,6 +112,9 @@
     "insteadHint": "アーカイブするとプロジェクト、タスク、履歴が保存され、後から復元できます。"
   },
   "action": {
+    "copyTitleLink": "タイトル付きリンクをコピー",
+    "titleLinkCopied": "タイトル付きリンクをコピーしました",
+    "titleLinkFailed": "タイトル付きリンクをコピーできませんでした",
     "archiveProject": "プロジェクトをアーカイブ",
     "restoreProject": "プロジェクトを復元",
     "deletingProject": "削除中…",
@@ -180,6 +221,7 @@
     "sharedHint": "すべてのデジタル社員がこの 1 つのファイル群を使い、同時に作業できます。実行が終わると変更は全員に同期され、同じファイルが同時に変更された場合はコピーとして保存されます。"
   },
   "create": {
+    "moreProperties": "その他のプロパティ",
     "titlePlaceholder": "プロジェクト名",
     "descriptionPlaceholder": "このプロジェクトで何を達成しますか？",
     "titleRequired": "作成する前にプロジェクト名を入力してください"

@@ -109,7 +109,8 @@ describe('CreateProjectDialog with a local folder', () => {
     };
     open();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
-    fireEvent.click(screen.getByText('resource.add'));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'create.moreProperties' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'resource.add' }));
     fireEvent.click(await screen.findByText('resource.pickFolder'));
     await waitFor(() => expect(create().disabled).toBe(true));
     await act(async () => finish({ blob: { id: 'tblob_1', filename: 'chip.zip' }, skippedDirs: [] }));

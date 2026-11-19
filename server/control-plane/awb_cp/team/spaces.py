@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
 from awb_cp import avatar_store, ldap_auth, models as cm
 from awb_cp.control_store import iso_utc
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.blobs import delete_blob_object
 from awb_cp.team.core import (
     ACTOR_MEMBER,
@@ -288,6 +288,7 @@ def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
 def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
     """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。
     侧栏按类型画图标：任务带 ``status`` / ``status_category`` / ``status_color``，项目带 ``icon``。"""
+    rows = [row for row in rows if _pin_visible(session, row.item_type, row.item_id, row.user_id)]
     issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
     project_ids = [r.item_id for r in rows if r.item_type == "project"]
     view_ids = [r.item_id for r in rows if r.item_type == "view"]
@@ -309,11 +310,12 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
             category, color = looks.get((space_id, status), (None, ""))
             extra[issue_id] = {"status": status, "status_category": category, "status_color": color}
     if project_ids:
-        for project_id, title, icon in session.execute(
-            select(tm.TeamProject.id, tm.TeamProject.title, tm.TeamProject.icon).where(tm.TeamProject.id.in_(project_ids))
+        for project_id, title, icon, visibility in session.execute(
+            select(tm.TeamProject.id, tm.TeamProject.title, tm.TeamProject.icon, tm.TeamProject.visibility)
+            .where(tm.TeamProject.id.in_(project_ids))
         ):
             titles[project_id] = title
-            extra[project_id] = {"icon": icon}
+            extra[project_id] = {"icon": icon, "visibility": visibility}
     if view_ids:
         from awb_cp.team.issue_views import visible_to
 
@@ -330,6 +332,16 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
     ).tuples().all()) if issue_ids else set()
     return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {}),
              **({"unread": (r.user_id, r.item_id) in unread} if r.item_type == "issue" else {})} for r in rows]
+
+
+def _pin_visible(session: Session, kind: str, item_id: str, user_id: str) -> bool:
+    if kind == "project":
+        project = session.get(tm.TeamProject, item_id)
+        return project is None or access.project_visible(session, project, access.member(user_id))
+    if kind == "issue":
+        issue = session.get(tm.TeamIssue, item_id)
+        return issue is None or access.allows(session, issue.space_id, issue.project_id, access.member(user_id))
+    return True
 
 
 def _pin_view(row: tm.TeamPin) -> dict[str, Any]:
@@ -379,6 +391,10 @@ def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, ac
     chat:done 之类的事件，必须排在移出之后，否则投递时他还在房间里，会收到自己被移出那一刻的对话事件。"""
     space_id, user_id = target.space_id, target.user_id
     session.delete(target)
+    session.execute(delete(tm.TeamProjectMember).where(tm.TeamProjectMember.space_id == space_id,
+                                                       tm.TeamProjectMember.user_id == user_id))
+    session.execute(delete(tm.TeamProjectPreference).where(tm.TeamProjectPreference.space_id == space_id,
+                                                           tm.TeamProjectPreference.user_id == user_id))
     session.flush()
     payload = {"space_id": space_id, "user_id": user_id}
     publish(session, "member:removed", payload, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
@@ -728,7 +744,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             model = {"issue": tm.TeamIssue, "project": tm.TeamProject, "view": tm.TeamIssueView}[item_type]
             item = session.get(model, item_id) if item_id else None
             if item is None or item.space_id != space_id or (
-                    item_type == "view" and not visible_to(item, user["id"])):
+                    item_type == "view" and not visible_to(item, user["id"])) or not _pin_visible(
+                        session, item_type, item_id, user["id"]):
                 raise TeamNotFound(f"{item_type} not found", f"team_{item_type}_not_found")
             top = session.scalar(select(func.max(tm.TeamPin.position)).where(
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"]))
@@ -754,6 +771,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],
                 tm.TeamPin.id.in_(list(positions)),
             )).all()
+            rows = [row for row in rows if _pin_visible(session, row.item_type, row.item_id, user["id"])]
             for row in rows:
                 row.position = positions[row.id]
             publish(session, "pin:reordered", {"items": [{"id": r.id, "position": r.position} for r in rows]},

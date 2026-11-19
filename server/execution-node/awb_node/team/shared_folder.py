@@ -306,22 +306,24 @@ def _q(path: str) -> str:
     return quote(path, safe="")
 
 
-def remote_files(cp: Any, resource_id: str) -> tuple[dict[str, str], list[str]]:
+def remote_files(cp: Any, resource_id: str, run_id: str = "") -> tuple[dict[str, str], list[str]]:
     """→ ({文件路径: sha}, [空文件夹])"""
-    data = cp.get_json(f"/node/v1/project-resources/{resource_id}/manifest")
+    suffix = f"?run_id={_q(run_id)}" if run_id else ""
+    data = cp.get_json(f"/node/v1/project-resources/{resource_id}/manifest{suffix}")
     files = {f["path"]: f["sha256"] for f in data["files"] if f["kind"] == "file"}
     dirs = [f["path"] for f in data["files"] if f["kind"] == "dir"]
     return files, dirs
 
 
 def download(settings: Any, cp: Any, resource_id: str, path: str,
-             consume: Callable[[int, Any], None] | None = None) -> str:
+             consume: Callable[[int, Any], None] | None = None, *, run_id: str = "") -> str:
     """下载共享文件夹里的一个文件：边下边算哈希、写进缓存，给了 ``consume(大小, 读流)`` 就同时交给它（写工位的 tar）。
     整份内容不进内存。返回内容真实的 sha（拿清单和取内容之间别人改了，就是新内容的）。"""
     fd, tmp = tempfile.mkstemp(dir=_cache_dir(settings))
+    suffix = f"&run_id={_q(run_id)}" if run_id else ""
     try:
         with os.fdopen(fd, "wb") as out, cp.open_stream(
-                f"/node/v1/project-resources/{resource_id}/files/content?path={_q(path)}") as (size, body):
+                f"/node/v1/project-resources/{resource_id}/files/content?path={_q(path)}{suffix}") as (size, body):
             tee = _Reader(body, lambda: None, out)
             if consume is not None:
                 consume(size, tee)
@@ -338,7 +340,7 @@ def download(settings: Any, cp: Any, resource_id: str, path: str,
 
 
 def _write(settings: Any, cp: Any, op: Any, ws: Path, resource_id: str, files: dict[str, str],
-           dirs: list[str]) -> dict[str, str]:
+           dirs: list[str], run_id: str) -> dict[str, str]:
     """把共享端这些文件（路径 → 清单里的 sha）写进工位：缓存里有就从缓存读，没有就边下载边写（同时进缓存），
     整份内容不进内存。返回 {路径: 写进去的内容的 sha}。"""
     written: dict[str, str] = {}
@@ -357,7 +359,7 @@ def _write(settings: Any, cp: Any, op: Any, ws: Path, resource_id: str, files: d
 
                 cached = _cached(settings, sha)
                 if cached is None:
-                    written[rel] = download(settings, cp, resource_id, rel, add)
+                    written[rel] = download(settings, cp, resource_id, rel, add, run_id=run_id)
                     continue
                 with cached.open("rb") as fh:
                     add(os.fstat(fh.fileno()).st_size, fh)
@@ -478,7 +480,7 @@ def upload_changes(settings: Any, cp: Any, op: Any, ws: Path, run_id: str, resou
                     if current and old is not None and is_text(old):
                         theirs = cache_get(settings, current)
                         if theirs is None:
-                            current = download(settings, cp, resource_id, path)
+                            current = download(settings, cp, resource_id, path, run_id=run_id)
                             theirs = cache_get(settings, current)
                         if theirs is not None and is_text(theirs):
                             merged = merge3(data, old, theirs)  # type: ignore[arg-type]
@@ -517,7 +519,7 @@ def pull(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path) -> 
     found = scan(op, ws, (state or {}).get("stat") or {})
     local = found["files"]
     base: dict[str, str] = (state or {}).get("base") or {}
-    remote, _ = remote_files(cp, resource_id)
+    remote, _ = remote_files(cp, resource_id, str(payload["run_id"]))
     # 只补传新增和修改；删除不在这里补（工位被回收后重建是空的，不能当成「全删了」）
     pending = [p for p, f in local.items() if base.get(p) != f["sha"] and remote.get(p) != f["sha"]]
     if pending:
@@ -527,11 +529,11 @@ def pull(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path) -> 
         if not uploaded["ok"]:
             # 没传上去的改动只在工位里有：这时再按共享端覆盖 / 删除就丢了，工位和基线都不动，等下一次
             raise SyncError(f"shared folder: local changes could not be uploaded: {uploaded.get('error', '')}")
-    remote, dirs = remote_files(cp, resource_id)
+    remote, dirs = remote_files(cp, resource_id, str(payload["run_id"]))
     held = _held(found["skipped"])
     to_write = {p: sha for p, sha in remote.items() if (local.get(p) or {}).get("sha") != sha and not held(p)}
     # 拿清单和取内容之间别人改了：写进去的是新内容，基线就记新内容的哈希（下载时已按真实哈希进缓存）
-    remote.update(_write(settings, cp, op, ws, resource_id, to_write, dirs))
+    remote.update(_write(settings, cp, op, ws, resource_id, to_write, dirs, str(payload["run_id"])))
     remove(op, ws, [p for p in local if p not in remote and not held(p)])
     stat = scan(op, ws, local)["files"]
     # 合并要基线内容：没在缓存里的小文件补进去（头一回全量，之后只有新的）
@@ -554,7 +556,7 @@ def push(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path, sha
     try:
         found = scan(op, ws, state.get("stat") or {})
         local = found["files"]
-        remote, _ = remote_files(cp, resource_id)
+        remote, _ = remote_files(cp, resource_id, str(payload["run_id"]))
         held = _held(found["skipped"])
         kept = {p: sha for p, sha in base.items() if held(p)}
         result, new_base = upload_changes(settings, cp, op, ws, str(payload["run_id"]), resource_id, employee,

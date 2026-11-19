@@ -299,6 +299,7 @@ CREATE TABLE IF NOT EXISTS team_autopilots (
 CREATE TABLE IF NOT EXISTS team_blobs (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
+	project_id VARCHAR(64),
 	filename VARCHAR(512) NOT NULL, 
 	content_type VARCHAR(256) NOT NULL, 
 	size_bytes BIGINT NOT NULL DEFAULT 0, 
@@ -1074,6 +1075,32 @@ CREATE TABLE IF NOT EXISTS team_project_files (
 	KEY idx_team_project_files_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_project_folders (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	name VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_project_folders_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_members (
+	project_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	added_by VARCHAR(64) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (project_id, user_id),
+	KEY idx_team_project_members_user (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_preferences (
+	space_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	config_json JSON NOT NULL,
+	PRIMARY KEY (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_project_resources (
 	id VARCHAR(64) NOT NULL, 
 	project_id VARCHAR(64) NOT NULL, 
@@ -1111,6 +1138,8 @@ CREATE TABLE IF NOT EXISTS team_projects (
 	start_date VARCHAR(10),
 	due_date VARCHAR(10),
 	workflow_id VARCHAR(64),
+	folder_id VARCHAR(64),
+	visibility VARCHAR(16) NOT NULL DEFAULT 'workspace',
 	archived_at VARCHAR(40),
 	created_by VARCHAR(64) NOT NULL,
 	created_at VARCHAR(40) NOT NULL,

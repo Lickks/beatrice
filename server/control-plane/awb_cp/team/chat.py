@@ -58,7 +58,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
@@ -592,13 +592,15 @@ def _str(value: Any, field: str, max_len: int, *, required: bool = False, trim: 
     return value
 
 
-def _project_id(session: Session, space_id: str, value: Any) -> str | None:
+def _project_id(session: Session, space_id: str, value: Any, user_id: str, employee_id: str) -> str | None:
     if value is None or value == "":
         return None
     if not isinstance(value, str):
         raise TeamError("project_id must be a string or null", "team_invalid")
     project = session.get(tm.TeamProject, value)
-    if project is None or project.space_id != space_id:
+    employee = session.get(tm.TeamEmployee, employee_id)
+    principals = access.employee_principals(employee, user_id) if employee else ()
+    if project is None or project.space_id != space_id or not access.project_visible(session, project, principals):
         raise TeamNotFound("project not found", "team_project_not_found")
     return project.id
 
@@ -611,7 +613,8 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
         raise TeamError("attachment_ids must be an array of blob ids", "team_invalid")
     for blob_id in dict.fromkeys(map(str, blob_ids)):
         blob = session.get(tm.TeamBlob, blob_id)
-        if blob is None or blob.space_id != chat.space_id:
+        if blob is None or blob.space_id != chat.space_id or not access.allows_blob(
+                session, blob, access.for_actor(session, uploader_type, uploader_id, run_id)):
             raise TeamError(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
         session.add(tm.TeamAttachment(
             id=new_id("tatt"), space_id=chat.space_id, blob_id=blob.id, chat_message_id=message.id, run_id=run_id,
@@ -1341,7 +1344,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
             now = iso()
             chat = tm.TeamChat(id=new_id("tch"), space_id=space_id, employee_id=employee.user_id, user_id=user["id"],
-                               title=title, project_id=_project_id(session, space_id, body.get("project_id")),
+                               title=title, project_id=_project_id(session, space_id, body.get("project_id"), user["id"], employee.user_id),
                                status="active", created_at=now, updated_at=now)
             session.add(chat)
             session.flush()
@@ -1441,7 +1444,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if "title" in body:
                 chat.title = _str(body["title"], "title", TITLE_MAX, required=True)
             else:
-                chat.project_id = _project_id(session, chat.space_id, body["project_id"])
+                chat.project_id = _project_id(session, chat.space_id, body["project_id"], user["id"], chat.employee_id)
                 _touch(chat)
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))

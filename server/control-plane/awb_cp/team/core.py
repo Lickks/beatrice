@@ -429,6 +429,8 @@ class JobRunner:
 #: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只有运行中的员工才用得上的
 #: （唤醒的 checkin、聊天、squad_activity、目标负责人那一侧的账本 / 提问 / 上报 / 提交 / 停下、评估交结论）
 USER_TOOLS = frozenset({
+    "project_member_list", "project_member_add", "project_member_remove", "project_folder_list", "project_folder_create",
+    "project_folder_rename", "project_folder_delete",
     "issue_batch_update", "issue_delete", "view_create", "view_update", "view_duplicate", "view_delete",
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",
@@ -613,14 +615,18 @@ class TeamContext:
     @contextmanager
     def session(self) -> Iterator[Session]:
         """开一个事务；期间 publish 的事件攒在会话里，提交成功之后才投给在线连接（回滚的不推）。"""
+        from awb_cp.team.project_access import events_for_delivery
+
         with self.store._session() as session:  # noqa: SLF001 - 同包内共用会话工厂
             session.info[_PENDING] = []
             yield session
-        pending = [event for event, _ in session.info[_PENDING]]
-        if pending:
-            self.hub.deliver(pending)
-            if any(event["type"] not in DISPLAY_ONLY_EVENTS for event in pending):
-                self.hub.notify()
+            session.flush()
+            pending = [event for event, _ in session.info[_PENDING]]
+            delivery = events_for_delivery(session, pending) if pending else []
+        if delivery:
+            self.hub.deliver(delivery)
+        if any(event["type"] not in DISPLAY_ONLY_EVENTS for event in pending):
+            self.hub.notify()
 
 
 #: 只给界面看的流式事件：它们所在的事务不会产生节点要领的命令（排队、停止、插话、原生命令、释放资源），
@@ -690,6 +696,8 @@ def publish(
     user_id: str | None = None,
     actor_type: str = ACTOR_SYSTEM,
     actor_id: str = "",
+    project_ids: tuple[str, ...] = (),
+    deleted_projects: dict[str, list[str]] | None = None,
 ) -> None:
     """记一条实时事件，事务提交后才推到内存里的在线连接。``space_id`` 给团队空间全体成员；``user_id`` 只给那一个人。"""
     prev = payload.get("prev")
@@ -697,6 +705,10 @@ def publish(
         payload = {**payload, "prev": {k: v for k, v in prev.items() if k not in INTERNAL_ONLY_PREV_KEYS}}
     event = {"type": event_type, "space_id": space_id, "user_id": user_id, "payload": payload,
              "actor_type": actor_type, "actor_id": actor_id or "", "created_at": iso()}
+    if project_ids:
+        event["_project_ids"] = project_ids
+    if deleted_projects:
+        event["_deleted_projects"] = deleted_projects
     # 记下发出时所处的保存点链：保存点回滚时（见 _drop_rolled_back）连带撤掉这里发的事件
     chain, tx = [], session.get_nested_transaction() or session.get_transaction()
     while tx is not None:

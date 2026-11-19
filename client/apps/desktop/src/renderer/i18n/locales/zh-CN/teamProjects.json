@@ -1,4 +1,42 @@
 {
+  "access": {
+    "label": "访问权限",
+    "workspace": "整个团队空间",
+    "private": "仅项目成员",
+    "addMember": "添加成员",
+    "removeMember": "移除{{name}}",
+    "manager": "管理访问权限",
+    "employeeNotice": "数字员工的所有者和运行发起人都在名单里，员工才能在这个项目中运行。",
+    "makePublic": "向团队空间公开",
+    "makePublicHint": "团队空间内的所有成员都能看到此项目及其中的任务、评论和附件。",
+    "loading": "加载中…",
+    "retry": "重试",
+    "save": "保存",
+    "privateProjects": "私有项目",
+    "noPrivateProjects": "暂无私有项目",
+    "noMembers": "暂无成员",
+    "joinTitle": "加入「{{title}}」？",
+    "joinHint": "你加入后，现有项目成员会收到通知。",
+    "join": "加入",
+    "joined": "已加入"
+  },
+  "folder": {
+    "label": "文件夹",
+    "root": "顶层",
+    "projects": "项目",
+    "new": "新建文件夹",
+    "rename": "重命名文件夹",
+    "delete": "删除文件夹",
+    "deleteHint": "文件夹内的项目会回到顶层。",
+    "name": "文件夹名称",
+    "move": "移动到文件夹"
+  },
+  "view": {
+    "board": "看板",
+    "groupBy": "分组",
+    "noGrouping": "不分组",
+    "lastActivity": "最近活动"
+  },
   "page": {
     "archived": "已归档项目",
     "archivedEmpty": "暂无已归档项目",
@@ -74,6 +112,9 @@
     "insteadHint": "归档会保留项目、任务和历史，之后可以恢复。"
   },
   "action": {
+    "copyTitleLink": "复制带标题的链接",
+    "titleLinkCopied": "已复制标题和链接",
+    "titleLinkFailed": "复制标题和链接失败",
     "archiveProject": "归档项目",
     "restoreProject": "恢复项目",
     "deletingProject": "正在删除…",
@@ -180,6 +221,7 @@
     "sharedHint": "所有数字员工共用这一份文件，可以同时干活；运行结束时改动自动同步给所有人，同一个文件被同时改了就另存副本。"
   },
   "create": {
+    "moreProperties": "更多属性",
     "titlePlaceholder": "项目名称",
     "descriptionPlaceholder": "这个项目要做成什么？",
     "titleRequired": "请输入项目名称后再创建"

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team import tools as tl
 from awb_cp.team import vcs
 from awb_cp.team.core import (
@@ -62,10 +62,10 @@ def mr_view(session: Session, row: tm.TeamMergeRequest) -> dict[str, Any]:
             "reason": row.reason or "", "review_run_id": row.review_run_id, "decided_at": row.decided_at, "created_at": row.created_at, "updated_at": row.updated_at}
 
 
-def goal_merge_requests(session: Session, goal_id: str) -> list[dict[str, Any]]:
+def goal_merge_requests(session: Session, goal_id: str, principals: access.Principals = None) -> list[dict[str, Any]]:
     rows = session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal_id)
                            .order_by(tm.TeamMergeRequest.created_at.desc()))
-    return [mr_view(session, r) for r in rows]
+    return [mr_view(session, r) for r in rows if access.allows(session, r.space_id, r.project_id, principals)]
 
 
 def _git_resource(session: Session, project_id: str | None) -> tm.TeamProjectResource | None:
@@ -256,6 +256,8 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
 
     issue_id = str(args.get("issue_id") or ident.issue_id or "")
     issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+    if issue is not None:
+        access.require_issue(session, issue, access.for_identity(session, ident))
     if issue is None or issue.space_id != ident.space_id:
         raise TeamNotFound("issue not found; pass issue_id when this run is not on an issue", "team_issue_not_found")
     resource = _git_resource(session, issue.project_id)
@@ -353,11 +355,12 @@ def _can(levels: Any, user_id: int, level: int) -> bool:
     return False
 
 
-def merge_protection(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
+def merge_protection(session: Session, goal: tm.TeamGoal, principals: access.Principals = None) -> list[dict[str, Any]]:
     from awb_cp.team.goal_engine import owner_target
 
     ids = list(session.scalars(select(tm.TeamIssue.project_id).where(
-        tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None)).distinct()))
+        tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None),
+        access.project_reference(goal.space_id, tm.TeamIssue.project_id, principals)).distinct()))
     target = owner_target(session, goal)
     employee = session.get(tm.TeamEmployee, target[0]) if target else None
     token = str((employee.custom_env_json or {}).get("GITLAB_TOKEN") or "") if employee else ""
@@ -438,4 +441,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def protection_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal, _ = g.load_goal_for_user(session, goal_id, user["id"])
-            return ok(merge_protection(session, goal))
+            return ok(merge_protection(session, goal, access.member(user["id"])))

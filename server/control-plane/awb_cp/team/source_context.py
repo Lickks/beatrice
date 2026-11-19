@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -164,7 +164,9 @@ def _parse_token(token: Any) -> tuple[str, str] | None:
 def _anchor_space(session: Session, anchor_id: str, user_id: str) -> str:
     """锚点评论所在团队空间；不是成员（或评论不存在）一律 404。"""
     anchor = session.get(tm.TeamComment, anchor_id)
-    if anchor is None or member_role(session, anchor.space_id, user_id) is None:
+    issue = session.get(tm.TeamIssue, anchor.issue_id) if anchor else None
+    if anchor is None or issue is None or member_role(session, anchor.space_id, user_id) is None or not access.allows(
+            session, anchor.space_id, issue.project_id, access.member(user_id)):
         raise TeamNotFound("comment not found", "team_comment_not_found")
     return anchor.space_id
 
@@ -216,7 +218,7 @@ def create_sub_issue(session: Session, ctx: TeamContext, anchor_id: str, user_id
                              fields={**_issue_body(req), "parent_id": source_id}, allow_duplicate=False,
                              outcomes=outcomes)
         _persist(session, space_id, built, user_id, issue_id=issue.id)
-        return 201, {**issue_detail(session, issue), "source_context": detail(session, issue),
+        return 201, {**issue_detail(session, issue), "source_context": detail(session, issue, access.member(user_id)),
                      "trigger_outcomes": outcomes}
     if mode == "agent":
         req = body.get("quick_create")
@@ -263,6 +265,7 @@ def retry(session: Session, ctx: TeamContext, run_id: str, user_id: str) -> str:
     run = session.get(tm.TeamRun, run_id)
     if run is None or member_role(session, run.space_id, user_id) is None:
         raise TeamNotFound("run not found", "team_run_not_found")
+    access.require_run(session, run, access.member(user_id))
     c = run.context_json or {}
     # 加锁后再判：两次并发重试排队，后一个看到 origin_run_id 已指向新运行，就不会再起第二个
     row = session.get(tm.TeamIssueSourceContext, c.get("source_context_id") or "", with_for_update=True,
@@ -352,7 +355,7 @@ def _author_states(session: Session, space_id: str, thread: list[dict[str, Any]]
     return out
 
 
-def detail(session: Session, issue: tm.TeamIssue) -> dict[str, Any] | None:
+def detail(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any] | None:
     """任务挂着的来源上下文 + 现在对比捕获时的变化（Multica issueSourceContextDetail）；没有时 None。"""
     row = session.scalars(select(tm.TeamIssueSourceContext).where(
         tm.TeamIssueSourceContext.issue_id == issue.id, tm.TeamIssueSourceContext.state == "attached")).first()
@@ -373,6 +376,10 @@ def detail(session: Session, issue: tm.TeamIssue) -> dict[str, Any] | None:
     source = session.get(tm.TeamIssue, anchor.issue_id if anchor_ok else row.source_issue_id)
     if source is None:
         out.update(source_issue_state="deleted", comment_thread_state="unavailable", display_state="deleted")
+        return out
+    if not access.allows(session, source.space_id, source.project_id, principals):
+        out.update(source_issue_state="unavailable", comment_thread_state="unavailable",
+                   anchor_comment_state="unavailable", display_state="unavailable")
         return out
     current = issue_snapshot(session, source)
     reasons, files = _issue_changes(captured["source_issue"], current)

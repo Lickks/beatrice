@@ -36,7 +36,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -148,7 +148,8 @@ def _comment_entries(session: Session, comments: list[tm.TeamComment]) -> list[d
     return [{**view, "type": "comment", "comment_type": view["type"]} for view in comment_views(session, comments)]
 
 
-def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None) -> dict[str, Any]:
+def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None, *,
+             principals: access.Principals = None) -> dict[str, Any]:
     """按创建时间与 ID 分页，补齐本页回复所属的讨论根。"""
     before = _timeline_cursor(cursor)
     C, A = tm.TeamComment, tm.TeamActivity
@@ -169,6 +170,8 @@ def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None) -
     entries.extend({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
                     "actor_id": a.actor_id, "action": a.action, "details": a.details_json or {},
                     "created_at": a.created_at} for a in page if isinstance(a, A))
+    entries = [entry for entry in entries if entry["type"] != "activity" or
+               access.activity_visible(session, issue.space_id, entry["action"], entry["details"], principals)]
     entries.sort(key=lambda e: (e["created_at"], e["id"]))
     next_cursor = None
     if len(candidates) > len(page):
@@ -480,6 +483,9 @@ def remove_reaction(session: Session, ctx: TeamContext, *, target_type: str, tar
 def _load_comment_for_user(session: Session, comment_id: str, user_id: str) -> tm.TeamComment:
     comment = get_comment(session, comment_id)
     require_member(session, comment.space_id, user_id)
+    issue = session.get(tm.TeamIssue, comment.issue_id)
+    if issue is None or not access.allows(session, comment.space_id, issue.project_id, access.member(user_id)):
+        raise TeamNotFound("comment not found", "team_comment_not_found")
     return comment
 
 
@@ -583,7 +589,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(timeline(session, issue, cursor))
+            return ok(timeline(session, issue, cursor, principals=access.member(user["id"])))
 
     @router.get("/v1/issues/{issue_id}/timeline/thread/{comment_id}")
     def timeline_thread(issue_id: str, comment_id: str, user: dict = Depends(current_user)):

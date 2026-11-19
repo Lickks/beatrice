@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy import delete, select
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
@@ -91,4 +91,5 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if issue is None:
                 raise TeamNotFound("issue not found", "team_issue_not_found")
             require_member(session, issue.space_id, user["id"])
+            access.require_issue(session, issue, access.member(user["id"]))
             return ok({"count": mark_issue_read(session, issue, user["id"])})

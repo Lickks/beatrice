@@ -273,6 +273,7 @@
   "count": "{{count}}개",
   "emptyTitle": "아직 디지털 직원이 없습니다.",
   "runs": {
+    "privateProject": "비공개 프로젝트",
     "now": "진행 중",
     "nowCount": "{{count}}개",
     "nowEmpty": "지금 실행 중인 항목이 없습니다.",

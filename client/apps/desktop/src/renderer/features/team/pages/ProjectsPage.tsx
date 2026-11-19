@@ -7,7 +7,7 @@
  * 表格行首勾选后底部浮条「置顶」（有没置顶的才出）和「删除」（owner/admin，和单个删除同一个权限）。视图偏好按团队空间记在本机。
  */
 import { AlertTriangle, Archive, ArchiveRestore, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -52,6 +52,9 @@ import { ProgressBar, ProgressRing } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker, projectStatusTint } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
+import { PrivateProjectLock } from '../projects/ProjectAccess';
+import { PROJECT_DRAG_TYPE, useProjectFolders } from '../projects/folders';
+import { useScrollRestore } from '../components/scrollRestore';
 import {
   type ProjectRunSignal,
   type TeamProject,
@@ -95,24 +98,38 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
   );
 }
 
-type SortField = 'name' | 'priority' | 'status' | 'progress' | 'created';
-type Column = 'priority' | 'progress' | 'lead' | 'issues' | 'created';
-type Mode = 'table' | 'cards';
+type SortField = 'name' | 'priority' | 'status' | 'progress' | 'created_at' | 'start_date' | 'due_date' | 'last_activity_at';
+type Column = Exclude<SortField, 'name' | 'status'> | 'lead' | 'issues';
+type Mode = 'table' | 'board';
+type Group = 'none' | 'status' | 'priority' | 'lead' | 'folder';
+type ProjectView = ListView<SortField, Column> & { mode: Mode; group: Group };
 
-const SORTS: SortField[] = ['name', 'priority', 'status', 'progress', 'created'];
-const COLUMNS: Column[] = ['priority', 'progress', 'lead', 'issues', 'created'];
-/** 照 Multica PROJECT_SORT_DEFAULT_DIRECTION */
-const SORT_DIR = { name: 'asc', priority: 'desc', status: 'asc', progress: 'desc', created: 'desc' } as const;
+const SORTS: SortField[] = ['name', 'priority', 'status', 'progress', 'start_date', 'due_date', 'created_at', 'last_activity_at'];
+const COLUMNS: Column[] = ['priority', 'progress', 'lead', 'issues', 'start_date', 'due_date', 'created_at', 'last_activity_at'];
+const SORT_DIR = { name: 'asc', priority: 'desc', status: 'asc', progress: 'desc', created_at: 'desc',
+  start_date: 'asc', due_date: 'asc', last_activity_at: 'desc' } as const;
 const PRIORITY_ORDER: Record<string, number> = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
 const STATUS_ORDER: Record<string, number> = Object.fromEntries(PROJECT_STATUSES.map((s, i) => [s, i]));
 /** 默认显示的列沿用改版前的表格（Multica 默认藏起任务数） */
-const DEFAULT_VIEW: ListView<SortField, Column> & { mode: Mode } = { sort: 'created', dir: 'desc', hidden: [], filters: {}, mode: 'table' };
+const DEFAULT_VIEW: ProjectView = { sort: 'created_at', dir: 'desc', hidden: ['start_date', 'due_date', 'last_activity_at'],
+  filters: {}, mode: 'table', group: 'none' };
 
-const sortValue = (field: SortField) => (p: TeamProject): string | number => {
+function normalizeView(view: ProjectView): ProjectView {
+  const raw = view as Omit<ProjectView, 'sort' | 'mode' | 'hidden'> & {
+    sort: SortField | 'created'; mode: Mode | 'cards'; hidden: (Column | 'created')[];
+  };
+  return { ...view, sort: raw.sort === 'created' ? 'created_at' : raw.sort,
+    mode: raw.mode === 'cards' ? 'board' : raw.mode,
+    hidden: raw.hidden.map((column) => column === 'created' ? 'created_at' : column) };
+}
+
+const sortValue = (field: SortField) => (p: TeamProject): string | number | null => {
   if (field === 'priority') return PRIORITY_ORDER[p.priority] ?? 0;
   if (field === 'status') return STATUS_ORDER[p.status] ?? 0;
   if (field === 'progress') return p.issue_count > 0 ? p.done_count / p.issue_count : -1;
-  if (field === 'created') return Date.parse(p.created_at);
+  if (field === 'created_at') return Date.parse(p.created_at);
+  if (field === 'last_activity_at') return Date.parse(p.last_activity_at ?? p.created_at);
+  if (field === 'start_date' || field === 'due_date') return p[field];
   return p.title;
 };
 
@@ -147,6 +164,7 @@ function RenameInput({ initial, label, onDone }: { initial: string; label: strin
       autoFocus
       aria-label={label}
       value={value}
+      maxLength={256}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => finish(value)}
@@ -222,13 +240,28 @@ export function ProjectsPage() {
   const [menuId, setMenuId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { ref, width } = useWidth();
-  const list = useListView<SortField, Column, typeof DEFAULT_VIEW>(`team.projects.view.${spaceId}`, DEFAULT_VIEW, SORT_DIR);
+  const preferencesUrl = `/team/v1/spaces/${spaceId}/projects/preferences`;
+  const preferencesKey = projectKeys.preferences(spaceId);
+  const preferences = useQuery({ queryKey: preferencesKey, enabled: Boolean(spaceId),
+    queryFn: () => teamApi.get<ProjectView | null>(preferencesUrl) }, teamQueryClient);
+  const savePreference = useMutation({ mutationFn: (value: ProjectView) => teamApi.put<ProjectView>(preferencesUrl, value),
+    scope: { id: preferencesUrl }, onError: (error) => toast.error(error.message) }, teamQueryClient);
+  const list = useListView<SortField, Column, ProjectView>(`team.projects.view.${spaceId}`, DEFAULT_VIEW, SORT_DIR, {
+    value: preferences.data, normalize: normalizeView,
+    onChange: (value) => {
+      if (preferences.isSuccess) savePreference.mutate(value);
+    },
+  });
+  const { data: folders = [] } = useProjectFolders(spaceId);
   const { view } = list;
-  const cards = view.mode === 'cards';
+  const cards = view.mode === 'board';
+  const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null);
+  const grouping = cards && view.group === 'none' ? 'status' : view.group;
+  useScrollRestore(`projects-board:${spaceId}:${showArchived}:${grouping}`, boardEl, loaded && cards, false, 'scrollLeft');
   const canDelete = canDeleteProject(role);
   /** 列开关打开、而且表格放得下 */
   const show = (c: Column) =>
-    list.visible(c) && (c === 'issues' || c === 'created' ? width >= SHOW_META_WIDTH : c === 'lead' ? width >= SHOW_LEAD_WIDTH : true);
+    list.visible(c) && (c === 'issues' || c === 'created_at' || c === 'start_date' || c === 'due_date' || c === 'last_activity_at' ? width >= SHOW_META_WIDTH : c === 'lead' ? width >= SHOW_LEAD_WIDTH : true);
 
   // 搜索在本地筛（标题包含或拼音前缀，照 Multica projects-page），服务端的 q 只认原文
   const projects = useMemo(() => {
@@ -367,6 +400,8 @@ export function ProjectsPage() {
   const rowMenu = (p: TeamProject, ctxMenu?: typeof ctx) => (
     <ProjectMenu
       ctx={ctxMenu}
+      project={p}
+      spaceId={spaceId}
       pinned={pinned.has(p.id)}
       onRename={() => setRenaming(p.id)}
       onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
@@ -380,9 +415,10 @@ export function ProjectsPage() {
     renaming === p.id ? (
       <RenameInput initial={p.title} label={t('field.title')} onDone={(next) => void rename(p, next)} />
     ) : (
-      <span className="truncate" title={p.title}>
-        {p.title}
-      </span>
+      <>
+        <span className="min-w-0 truncate" title={p.title}>{p.title}</span>
+        {p.visibility === 'private' && <PrivateProjectLock />}
+      </>
     );
 
   const empty = loaded && !loadFailed && projects.length === 0 && !query;
@@ -397,8 +433,38 @@ export function ProjectsPage() {
     progress: t('field.progress'),
     lead: t('field.lead'),
     issues: t('field.issues'),
-    created: t('field.createdAt'),
+    created_at: t('field.createdAt'),
+    start_date: t('field.startDate'),
+    due_date: t('field.dueDate'),
+    last_activity_at: t('view.lastActivity'),
   };
+  const sortLabel = (field: SortField) => field === 'name' ? t('field.title')
+    : field === 'status' ? t('field.status') : columnLabel[field];
+  const groupLabel = (group: Group) => group === 'none' ? t('view.noGrouping')
+    : group === 'folder' ? t('folder.label') : t(`field.${group}`);
+  const keyOf = (project: TeamProject) => grouping === 'status' ? project.status
+    : grouping === 'priority' ? project.priority
+    : grouping === 'lead' ? leadKey(project.lead_type, project.lead_id)
+    : grouping === 'folder' ? project.folder_id ?? '' : '';
+  const groupKeys = grouping === 'status' ? PROJECT_STATUSES
+    : grouping === 'priority' ? PROJECT_PRIORITIES
+    : grouping === 'lead' ? [...new Set([...rows.map(keyOf), ''])]
+    : grouping === 'folder' ? ['', ...folders.map((folder) => folder.id)] : [''];
+  const groups = groupKeys.map((key) => ({
+    key, rows: rows.filter((project) => keyOf(project) === key),
+    label: grouping === 'status' ? t(`status.${key}`)
+      : grouping === 'priority' ? t(`priority.${key}`)
+      : grouping === 'lead' ? actorName(actors, parseLeadKey(key).lead_type, parseLeadKey(key).lead_id) || t('lead.none')
+      : grouping === 'folder' ? folders.find((folder) => folder.id === key)?.name ?? t('folder.root') : '',
+  }));
+  const activeGroup = (id: string, key: string) => {
+    const project = rows.find((row) => row.id === id);
+    if (!project || keyOf(project) === key) return;
+    const patch = grouping === 'status' ? { status: key } : grouping === 'priority' ? { priority: key }
+      : grouping === 'lead' ? parseLeadKey(key) : { folder_id: key || null };
+    void patchProject(project, patch);
+  };
+  const formatDate = (date: string | null) => date ?? '—';
   const ViewIcon = cards ? LayoutGrid : Rows3;
 
   return (
@@ -456,7 +522,7 @@ export function ProjectsPage() {
               <div className="ml-auto flex items-center gap-1">
                 <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
                 <ListDisplayMenu<SortField, Column>
-                  sorts={SORTS.map((s) => ({ value: s, label: s === 'name' ? t('field.title') : s === 'created' ? t('field.createdAt') : t(`field.${s}`) }))}
+                  sorts={SORTS.map((s) => ({ value: s, label: sortLabel(s) }))}
                   sort={view.sort}
                   dir={view.dir}
                   onSort={list.setSort}
@@ -465,14 +531,21 @@ export function ProjectsPage() {
                   visible={list.visible}
                   onToggleColumn={list.toggleColumn}
                 />
+                <OptionsPicker searchable={false} align="end" width="w-48" ariaLabel={t('view.groupBy')}
+                  options={(cards ? ['status', 'priority', 'lead', 'folder'] : ['none', 'status', 'priority', 'lead', 'folder'])
+                    .map((group) => ({ value: group, label: groupLabel(group as Group) }))}
+                  selected={[grouping]} onSelect={(group) => list.update((current) => ({ ...current, group: group as Group }))}
+                  trigger={<Button variant="secondary" size="sm" compact aria-label={t('view.groupBy')}>
+                    {grouping === 'none' ? t('view.groupBy') : groupLabel(grouping)}
+                  </Button>} />
                 <OptionsPicker
                   searchable={false}
                   align="end"
                   width="w-40"
                   ariaLabel={tl('list.view')}
-                  options={(['table', 'cards'] as Mode[]).map((m) => ({
+                  options={(['table', 'board'] as Mode[]).map((m) => ({
                     value: m,
-                    label: tl(m === 'table' ? 'list.viewTable' : 'list.viewCards'),
+                    label: m === 'table' ? tl('list.viewTable') : t('view.board'),
                     icon: m === 'table' ? <Rows3 size={14} /> : <LayoutGrid size={14} />,
                   }))}
                   selected={[view.mode]}
@@ -481,7 +554,7 @@ export function ProjectsPage() {
                     <TeamTip text={tl('list.view')}>
                       <Button variant="secondary" size="sm" compact className="font-normal">
                         <ViewIcon size={13} />
-                        {tl(cards ? 'list.viewCards' : 'list.viewTable')}
+                        {cards ? t('view.board') : tl('list.viewTable')}
                       </Button>
                     </TeamTip>
                   }
@@ -502,13 +575,24 @@ export function ProjectsPage() {
                 }}
               />
             ) : cards ? (
-              <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(240px,1fr))] content-start gap-3 overflow-auto pb-4">
-                {rows.map((p) => {
+              <div ref={setBoardEl} className="flex min-h-0 items-start gap-3 overflow-x-auto pb-4" data-testid="project-board">
+                {groups.map(({ key, label, rows: columnRows }) => (
+                  <section key={key} aria-label={label} className="flex min-h-0 w-[290px] shrink-0 flex-col gap-2"
+                    onDragOver={(event) => { if (event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) event.preventDefault(); }}
+                    onDrop={(event) => { event.preventDefault(); activeGroup(event.dataTransfer.getData(PROJECT_DRAG_TYPE), key); }}>
+                    <header className="flex min-w-0 items-center gap-2 px-1 py-2 text-sm font-medium">
+                      <span className="min-w-0 truncate" title={label}>{label}</span>
+                      <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{columnRows.length}</span>
+                    </header>
+                    <div className="min-h-24 space-y-2 overflow-y-auto">
+                  {columnRows.map((p) => {
                   const lead = actorName(actors, p.lead_type, p.lead_id);
                   return (
                     <div
                       key={p.id}
                       data-testid="project-card"
+                      draggable={!showArchived && renaming !== p.id}
+                      onDragStart={(event) => event.dataTransfer.setData(PROJECT_DRAG_TYPE, p.id)}
                       role="link"
                       tabIndex={0}
                       onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
@@ -544,7 +628,10 @@ export function ProjectsPage() {
                       </span>
                     </div>
                   );
-                })}
+                  })}
+                    </div>
+                  </section>
+                ))}
               </div>
             ) : (
               <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
@@ -560,13 +647,22 @@ export function ProjectsPage() {
                       {show('progress') && sortTh('progress', t('field.progress'))}
                       {show('lead') && <th className={th}>{t('field.lead')}</th>}
                       {show('issues') && <th className={th}>{t('field.issues')}</th>}
-                      {show('created') && sortTh('created', t('field.createdAt'))}
+                      {show('start_date') && sortTh('start_date', t('field.startDate'))}
+                      {show('due_date') && sortTh('due_date', t('field.dueDate'))}
+                      {show('created_at') && sortTh('created_at', t('field.createdAt'))}
+                      {show('last_activity_at') && sortTh('last_activity_at', t('view.lastActivity'))}
                       {showArchived && <th className={th}>{t('archive.archivedAt')}</th>}
                       <th className="w-10" />
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((p) => {
+                    {groups.filter((group) => group.rows.length).flatMap((group) => [
+                      ...(grouping === 'none' ? [] : [<tr key={`group:${group.key}`}>
+                        <th colSpan={20} scope="rowgroup" className="px-4 py-2 text-left text-xs font-medium text-[var(--text-secondary)]">
+                          <span className="inline-block max-w-64 truncate align-middle" title={group.label}>{group.label}</span> · {group.rows.length}
+                        </th>
+                      </tr>]),
+                      ...group.rows.map((p) => {
                       const lead = actorName(actors, p.lead_type, p.lead_id);
                       const checked = sel.selected.has(p.id);
                       return (
@@ -616,7 +712,10 @@ export function ProjectsPage() {
                             </td>
                           )}
                           {show('issues') && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
-                          {show('created') && <td className={`${td} whitespace-nowrap text-[var(--text-secondary)]`}>{createdAgo(p)}</td>}
+                          {show('start_date') && <td className={td}>{formatDate(p.start_date)}</td>}
+                          {show('due_date') && <td className={td}>{formatDate(p.due_date)}</td>}
+                          {show('created_at') && <td className={`${td} whitespace-nowrap text-[var(--text-secondary)]`}>{createdAgo(p)}</td>}
+                          {show('last_activity_at') && <td className={td}>{formatRelative(Date.parse(p.last_activity_at ?? p.created_at), Date.now(), common)}</td>}
                           {showArchived && (
                             <td className={td}>
                               <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -635,7 +734,8 @@ export function ProjectsPage() {
                           </td>
                         </tr>
                       );
-                    })}
+                      }),
+                    ])}
                   </tbody>
                 </table>
               </div>
