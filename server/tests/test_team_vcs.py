@@ -288,17 +288,36 @@ def test_unlink_reference_uses_only_linked_requests_and_lists_ambiguous_urls(env
     with env.h.ctx.session() as session:
         row = session.get(tm.TeamIssue, issue["id"])
         with pytest.raises(vcs.TeamError) as error:
-            vcs.resolve_synced_pull_request(session, row, "!42", linked_only=True)
+            vcs.resolve_synced_pull_request(session, row, "!42", principals=None, linked_only=True)
         assert error.value.code == "team_vcs_pr_ambiguous"
         assert [candidate["url"] for candidate in error.value.data["candidates"]] == [
             "http://example.com/group/alpha/-/merge_requests/42",
             "http://example.com/group/beta/-/merge_requests/42",
         ]
         selected = vcs.resolve_synced_pull_request(session, row,
-            "https://example.com/group/beta/-/merge_requests/42/diffs#changes", linked_only=True)
+            "https://example.com/group/beta/-/merge_requests/42/diffs#changes", principals=None, linked_only=True)
         assert selected.repo == "group/beta"
         with pytest.raises(vcs.TeamNotFound):
-            vcs.resolve_synced_pull_request(session, row, "example.com/group/unrelated/-/merge_requests/42", linked_only=True)
+            vcs.resolve_synced_pull_request(session, row, "example.com/group/unrelated/-/merge_requests/42",
+                                            principals=None, linked_only=True)
+
+
+def test_private_merge_request_stays_private_when_linked_to_a_public_issue(env: Env) -> None:
+    project = env.call("POST", f"/spaces/{env.space}/projects",
+                       json={"title": "Restricted project", "visibility": "private"})
+    private = env.issue(title="Restricted issue", project_id=project["id"])
+    public = env.issue(title="Shared issue")
+    env.mr(title=f"{private['identifier']} Restricted change")
+    (pr,) = env.prs(private["id"])["pull_requests"]
+    path = f"/issues/{public['id']}/pull-requests"
+    ref = {"pull_request_id": pr["id"]}
+    assert env.call("POST", path, json=ref)["pull_requests"][0]["id"] == pr["id"]
+    visible = env.call("GET", path, env.bob)
+    assert visible["pull_requests"] == [] and visible["auto_complete"]["state"] == "none"
+    assert env.raw("GET", f"{path}/{pr['id']}/diff", env.bob).status_code == 404
+    assert env.raw("POST", path, env.bob, json=ref).status_code == 404
+    assert env.raw("DELETE", f"{path}/{pr['id']}", env.bob).status_code == 404
+    assert "Restricted change" not in str(env.h.events_for(env.bob, "pull_request:updated"))
 
 
 def test_all_prs_must_merge_and_settings(env: Env) -> None:

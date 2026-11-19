@@ -53,7 +53,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
@@ -76,6 +76,7 @@ from awb_cp.team.core import (
     sha256_hex,
     user_dependency,
 )
+from awb_cp.team.issues import load_issue_for_user
 from awb_cp.team.statuses import BUILTIN_STATUSES, CATEGORY_DONE, CATEGORY_STARTED, effective_status
 
 log = logging.getLogger("awb.cp.team.vcs")
@@ -394,12 +395,13 @@ def _linked(session: Session, issue_id: str) -> list[tuple[tm.TeamIssuePullReque
     return [(link, pr) for link, pr in rows]
 
 
-def decide(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+def decide(session: Session, issue: tm.TeamIssue, prs: list[tm.TeamPullRequest] | None = None) -> dict[str, Any]:
     """照 decidePRAutoComplete：none / terminal / workspace_disabled / issue_disabled / at_target /
     waiting（还有 open/draft）/ not_merged（有关闭未合并）/ all_merged。"""
     space = session.get(tm.TeamSpace, issue.space_id)
     target, target_name = resolve_target(session, space) if space else ("", "")
-    prs = [pr for _, pr in _linked(session, issue.id)]
+    if prs is None:
+        prs = [pr for _, pr in _linked(session, issue.id)]
     disabled = bool(issue.pr_auto_complete_disabled)
     named: list[tm.TeamPullRequest] = []
     if not prs:
@@ -446,7 +448,8 @@ def maybe_auto_complete(session: Session, ctx: TeamContext, issue_id: str) -> bo
     issues_svc = ctx.services.get("issues")
     if issue is None or issues_svc is None:
         return False
-    d = decide(session, issue)
+    prs = [pr for _, pr in _linked(session, issue.id)]
+    d = decide(session, issue, prs)
     if d["state"] != "all_merged":
         return False
     prev = issue.status
@@ -458,19 +461,25 @@ def maybe_auto_complete(session: Session, ctx: TeamContext, issue_id: str) -> bo
                                     fields={"status": d["target_status"]}, suppress_run=True)
             record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_SYSTEM,
                             actor_id="", action="pr_auto_completed",
-                            details={"from": prev, "to": d["target_status"], "pull_requests": d["pull_requests"]})
+                            details={"from": prev, "to": d["target_status"], "pull_requests": d["pull_requests"],
+                                     "scope_project_ids": sorted(set().union(
+                                         *(pull_request_projects(session, pr) for pr in prs)))})
     except Exception:  # noqa: BLE001
         log.warning("auto complete of issue %s to %s failed", issue.id, d["target_status"], exc_info=True)
         return False
     return True
 
 
-def issue_pull_requests(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+def issue_pull_requests(session: Session, issue: tm.TeamIssue, principals: access.Principals) -> dict[str, Any]:
     space = session.get(tm.TeamSpace, issue.space_id)
     ident = f"{space.issue_prefix}-{issue.number}" if space else ""
+    linked = _linked(session, issue.id)
+    hidden = access.hidden_projects(session, issue.space_id, principals) if linked else set()
+    if hidden:
+        linked = [(link, pr) for link, pr in linked if hidden.isdisjoint(pull_request_projects(session, pr))]
     return {
-        "pull_requests": [pr_view(pr, link, ident) for link, pr in _linked(session, issue.id)],
-        "auto_complete": decide(session, issue),
+        "pull_requests": [pr_view(pr, link, ident) for link, pr in linked],
+        "auto_complete": decide(session, issue, [pr for _, pr in linked]),
     }
 
 
@@ -881,21 +890,51 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
                        "merge request has been synced", "team_vcs_pr_not_found")
 
 
+def pull_request_projects(session: Session, pr: tm.TeamPullRequest) -> set[str]:
+    I, L, R = tm.TeamIssue, tm.TeamIssuePullRequest, tm.TeamProjectResource
+    projects = set(session.scalars(select(I.project_id).join(L, L.issue_id == I.id).where(
+        I.space_id == pr.space_id, I.project_id.is_not(None), L.pull_request_id == pr.id, L.excluded.is_(False),
+    )))
+    connection = session.get(tm.TeamVcsConnection, pr.connection_id)
+    if connection is not None:
+        instance = urlparse(connection.instance_url)
+        repo = (instance.hostname, "/".join(p for p in (instance.path.strip("/"), pr.repo) if p))
+        for resource in session.scalars(select(R).where(R.space_id == pr.space_id, R.kind == "awb")):
+            ref = resource.ref_json or {}
+            if ref.get("source") == "git" and git_url_project(ref.get("git_url") or "") == repo:
+                projects.add(resource.project_id)
+    return projects
+
+
+def require_pull_request(session: Session, pr: tm.TeamPullRequest | None, space_id: str,
+                         principals: access.Principals) -> set[str]:
+    if pr is None or pr.space_id != space_id:
+        raise TeamNotFound("merge request not found", "team_vcs_pr_not_found")
+    projects = pull_request_projects(session, pr)
+    if any(not access.allows(session, space_id, pid, principals) for pid in projects):
+        raise TeamNotFound("merge request not found", "team_vcs_pr_not_found")
+    return projects
+
+
 def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str, *,
-                                linked_only: bool = False) -> tm.TeamPullRequest:
+                                principals: access.Principals, linked_only: bool = False) -> tm.TeamPullRequest:
     ref = ref.strip()
     if not ref:
         raise TeamError("merge request is required", "team_vcs_url_required")
     url = normalize_pr_url(ref)
     if not linked_only:
-        return find_pull_request(session, issue.space_id, {"url": ref} if url else {"pull_request_id": ref})
+        pr = find_pull_request(session, issue.space_id, {"url": ref} if url else {"pull_request_id": ref})
+        require_pull_request(session, pr, issue.space_id, principals)
+        return pr
 
     links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
     query = select(pr).join(links, links.pull_request_id == pr.id).where(
         links.issue_id == issue.id, links.excluded.is_(False), pr.space_id == issue.space_id)
     if re.fullmatch(r"[!#]?[0-9]{1,10}", ref):
         number = int(ref.lstrip("!#"))
-        matches = list(session.scalars(query.where(pr.number == number).order_by(pr.repo, pr.id).limit(5)))
+        hidden = access.hidden_projects(session, issue.space_id, principals)
+        matches = [row for row in session.scalars(query.where(pr.number == number).order_by(pr.repo, pr.id))
+                   if not hidden or hidden.isdisjoint(pull_request_projects(session, row))]
         if len(matches) > 1:
             raise TeamError(f"number {number} matches several linked merge requests; use the full URL or ID",
                             "team_vcs_pr_ambiguous", data={"candidates": [
@@ -910,6 +949,7 @@ def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str,
         match = session.scalar(query.where(pr.id == ref))
     if match is None:
         raise TeamNotFound("merge request not linked to this issue", "team_vcs_pr_not_found")
+    require_pull_request(session, match, issue.space_id, principals)
     return match
 
 
@@ -968,14 +1008,14 @@ def _adopt_orphan_prs(session: Session, conn: tm.TeamVcsConnection) -> None:
 
 
 def set_issue_pr_auto_complete(session: Session, issue: tm.TeamIssue, disabled: bool,
-                               *, actor_type: str, actor_id: str) -> dict[str, Any]:
+                               *, actor_type: str, actor_id: str, principals: access.Principals) -> dict[str, Any]:
     if bool(issue.pr_auto_complete_disabled) != disabled:
         issue.pr_auto_complete_disabled = disabled
         issue.updated_at = iso()
         record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
                         actor_id=actor_id, action="pr_auto_complete_changed", details={"disabled": disabled})
         _issue_changed(session, issue)
-    return issue_pull_requests(session, issue)
+    return issue_pull_requests(session, issue, principals)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -993,11 +1033,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return conn
 
     def load_issue(session: Session, issue_id: str, user_id: str) -> tm.TeamIssue:
-        issue = session.get(tm.TeamIssue, issue_id)
-        if issue is None:
-            raise TeamNotFound("issue not found", "team_issue_not_found")
-        require_member(session, issue.space_id, user_id)
-        return issue
+        return load_issue_for_user(session, issue_id, user_id)[0]
 
     def rotated(conn: tm.TeamVcsConnection, request: Request) -> dict[str, Any]:
         secret = new_token("glwh")
@@ -1089,25 +1125,29 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/issues/{issue_id}/pull-requests")
     def list_issue_prs(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            return ok(issue_pull_requests(session, load_issue(session, issue_id, user["id"])))
+            return ok(issue_pull_requests(session, load_issue(session, issue_id, user["id"]), access.member(user["id"])))
 
     @router.post("/v1/issues/{issue_id}/pull-requests")
     def link_issue_pr(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
                       user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
-            link_pull_request(session, ctx, issue, find_pull_request(session, issue.space_id, body), user["id"])
-            return ok(issue_pull_requests(session, issue))
+            pr = find_pull_request(session, issue.space_id, body)
+            principals = access.member(user["id"])
+            require_pull_request(session, pr, issue.space_id, principals)
+            link_pull_request(session, ctx, issue, pr, user["id"])
+            return ok(issue_pull_requests(session, issue, principals))
 
     @router.delete("/v1/issues/{issue_id}/pull-requests/{pr_id}")
     def unlink_issue_pr(issue_id: str, pr_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
             pr = session.get(tm.TeamPullRequest, pr_id)
-            if pr is None or pr.space_id != issue.space_id:
-                raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
+            principals = access.member(user["id"])
+            require_pull_request(session, pr, issue.space_id, principals)
+            assert pr is not None
             unlink_pull_request(session, ctx, issue, pr, ACTOR_MEMBER, user["id"])
-            return ok(issue_pull_requests(session, issue))
+            return ok(issue_pull_requests(session, issue, principals))
 
     @router.get("/v1/issues/{issue_id}/pull-requests/{pr_id}/diff")
     def issue_pr_diff(issue_id: str, pr_id: str, user: dict = Depends(current_user)):
@@ -1116,6 +1156,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             linked = session.get(tm.TeamIssuePullRequest, (issue.id, pr_id))
             if linked is None or linked.excluded:
                 raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+            require_pull_request(session, session.get(tm.TeamPullRequest, pr_id), issue.space_id, access.member(user["id"]))
         return ok(pull_request_diff(ctx, pr_id))
 
     @router.put("/v1/issues/{issue_id}/pr-auto-complete")
@@ -1126,7 +1167,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
             return ok(set_issue_pr_auto_complete(session, issue, body["disabled"],
-                                                 actor_type=ACTOR_MEMBER, actor_id=user["id"]))
+                                                 actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                                 principals=access.member(user["id"])))
 
     # 任务 / 团队空间删除时清掉关联行（team_issue_pull_requests 没有 space_id，spaces 的通用清理够不到）
     def on_issue_deleted(session: Session, *, issue: tm.TeamIssue, **_kw: Any) -> None:
@@ -1145,7 +1187,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
               "properties": {"issue_id": _p("string", "Issue identifier like S-12 (or the internal issue id)")}}
 
     def tool_issue_prs(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return issue_pull_requests(session, _issue(session, tctx, ident, args["issue_id"]))
+        return issue_pull_requests(session, _issue(session, tctx, ident, args["issue_id"]), access.for_identity(session, ident))
 
     ctx.tools.register(
         "issue_pull_requests", category="issue", input_schema=schema,
@@ -1167,6 +1209,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         linked = session.get(tm.TeamIssuePullRequest, (issue.id, str(args["pull_request_id"])))
         if linked is None or linked.excluded:
             raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        require_pull_request(session, session.get(tm.TeamPullRequest, linked.pull_request_id),
+                             issue.space_id, access.for_identity(session, ident))
         return pull_request_diff(tctx, linked.pull_request_id)
 
     ctx.tools.register(
@@ -1185,19 +1229,22 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def tool_link(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        pr = resolve_synced_pull_request(session, issue, args["pull_request"])
+        principals = access.for_identity(session, ident)
+        pr = resolve_synced_pull_request(session, issue, args["pull_request"], principals=principals)
         link_pull_request(session, tctx, issue, pr, ident.employee_id, actor_type=ident.actor_type)
-        return issue_pull_requests(session, issue)
+        return issue_pull_requests(session, issue, principals)
 
     def tool_unlink(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        pr = resolve_synced_pull_request(session, issue, args["pull_request"], linked_only=True)
+        principals = access.for_identity(session, ident)
+        pr = resolve_synced_pull_request(session, issue, args["pull_request"], principals=principals, linked_only=True)
         unlink_pull_request(session, tctx, issue, pr, ident.actor_type, ident.employee_id)
-        return issue_pull_requests(session, issue)
+        return issue_pull_requests(session, issue, principals)
 
     def tool_set_auto_complete(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
-        return set_issue_pr_auto_complete(session, issue, args["disabled"], **_actor(ident))
+        return set_issue_pr_auto_complete(session, issue, args["disabled"],
+                                          principals=access.for_identity(session, ident), **_actor(ident))
 
     register_pr_write("issue_pull_request_link", "Link a GitLab merge request already synced to this team space.",
                       {"pull_request": _p("string", "GitLab merge request URL or synced ID")}, tool_link)

@@ -280,12 +280,12 @@ def _eligible(session: Session, space_id: str, user_id: str) -> bool:
     return user is not None and user.kind != "ai"
 
 
-def _visible_notice(user_id: str) -> Any:
-    T, I, P = tm.TeamInboxItem, tm.TeamIssue, tm.TeamProject
-    refs = select(I.project_id).where(I.id == T.issue_id, I.space_id == T.space_id).correlate(T)
-    hidden = select(P.id).where(P.space_id == T.space_id, ~access.predicate(access.member(user_id)),
-                               or_(P.id.in_(refs), P.id == T.details_json["project_id"].as_string(),
-                                   T.details_json["scope_project_ids"].as_string().contains(literal('"') + P.id + literal('"')))).correlate(T)
+def _visible_notice(user_id: str, notice: Any = tm.TeamInboxItem) -> Any:
+    I, P = tm.TeamIssue, tm.TeamProject
+    refs = select(I.project_id).where(I.id == notice.issue_id, I.space_id == notice.space_id).correlate(notice)
+    hidden = select(P.id).where(P.space_id == notice.space_id, ~access.predicate(access.member(user_id)),
+                               or_(P.id.in_(refs), P.id == notice.details_json["project_id"].as_string(),
+                                   notice.details_json["scope_project_ids"].as_string().contains(literal('"') + P.id + literal('"')))).correlate(notice)
     return ~exists(hidden)
 
 
@@ -978,7 +978,7 @@ def unread_summary(session: Session, user_id: str) -> dict[str, int]:
     T, newer = tm.TeamInboxItem, aliased(tm.TeamInboxItem)
     has_newer = exists().where(
         newer.recipient_id == T.recipient_id, newer.space_id == T.space_id, newer.issue_id == T.issue_id,
-        newer.archived.is_(False),
+        newer.archived.is_(False), _visible_notice(user_id, newer),
         or_(newer.created_at > T.created_at, and_(newer.created_at == T.created_at, newer.id > T.id)))
     rows = session.execute(
         select(T.space_id, func.count()).where(
@@ -1241,9 +1241,12 @@ def _list_notifications(session: Session, user_id: str, space_id: str, *, archiv
     q = select(T, I.project_id).outerjoin(I, and_(I.id == T.issue_id, I.space_id == T.space_id))
     if archived:
         active = aliased(T)
-        has_active_sibling = exists().where(active.recipient_id == user_id, active.space_id == space_id,
-                                            active.issue_id == T.issue_id, active.archived.is_(False))
-        q = q.where(T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True), ~has_active_sibling)
+        has_active_sibling = exists().where(
+            active.recipient_id == user_id, active.space_id == space_id, active.issue_id == T.issue_id,
+            active.archived.is_(False), _visible_notice(user_id, active),
+        )
+        q = q.where(T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True),
+                    _visible_notice(user_id), ~has_active_sibling)
     else:
         q = q.where(*_active_scope(user_id, space_id))
     if project_id:

@@ -212,6 +212,11 @@ def _event_projects(session: Session, event_type: str, payload: dict[str, Any]) 
     for issue_id in payload.get("linked_issue_ids") or []:
         if project_id := _issue_project(session, issue_id):
             projects.add(project_id)
+    if event_type == "pull_request:updated" and isinstance(pr_view := payload.get("pull_request"), dict):
+        from awb_cp.team.vcs import pull_request_projects
+
+        if (pr_id := pr_view.get("id")) and (pr := session.get(tm.TeamPullRequest, pr_id)):
+            projects.update(pull_request_projects(session, pr))
     if event_type == "display:changed":
         if payload.get("kind") == "team_projects" and payload.get("id"):
             projects.add(payload["id"])

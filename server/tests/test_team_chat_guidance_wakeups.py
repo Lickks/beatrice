@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from awb_cp.team import chat_wakeups, models as tm
-from awb_cp.team.core import now_dt
+from awb_cp.team.core import iso, now_dt
 from team_harness import TeamHarness
 from test_team_chat import api, new_chat, node, poll, setup
 
@@ -145,5 +145,45 @@ def test_condition_queues_in_same_chat_and_archive_cancels_follow_ups():
         api(h, "PATCH", f"/v1/chats/{cid}/archive", x.alice, {"archived": True})
         status = {row["id"]: row["status"] for row in api(h, "GET", f"/v1/chats/{cid}/wakeups", x.alice)}
         assert status[reminder["id"]] == "cancelled" and status[scheduled["id"]] == "fired"
+    finally:
+        h.close()
+
+
+@pytest.mark.parametrize(("kind", "withdraw"), (("issue_reply", "bob"), ("run", "alice"), ("pull_request", "alice")))
+def test_private_conditions_require_the_requester_and_employee_owner(kind, withdraw):
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        project = api(h, "POST", "/v1/spaces/tsp/projects", x.carol, {
+            "title": "Restricted work", "visibility": "private", "member_ids": [x.alice["id"], x.bob["id"]],
+        })
+        issue = api(h, "POST", "/v1/spaces/tsp/issues", x.carol, {
+            "title": "Target", "project_id": project["id"],
+        })
+        cid = new_chat(h, x, x.bob)["id"]
+        dispatch = running(h, cid, x.bob)
+        with h.ctx.session() as session:
+            session.add(tm.TeamRun(
+                id="watched", space_id="tsp", employee_id=x.emp, kind="issue", status="completed",
+                context_json={"access_project_ids": [project["id"]]}, engine="claude", created_at=iso(),
+            ))
+            session.add(tm.TeamPullRequest(
+                id="observed-pr", space_id="tsp", connection_id="git", repo="test/example", number=1,
+                created_at=iso(), updated_at=iso(), state="merged",
+            ))
+            session.add(tm.TeamIssuePullRequest(issue_id=issue["id"], pull_request_id="observed-pr", linked_at=iso()))
+        condition = {
+            "issue_reply": {"type": "issue_reply", "issue_id": issue["id"]},
+            "run": {"type": "run", "run_id": "watched"},
+            "pull_request": {"type": "pull_request", "repo": "test/example", "number": 1, "event": "merged"},
+        }[kind]
+        args = {"title": "Follow up", "instruction": "Report what happened", "condition": condition}
+        row = tool(h, dispatch, "chat_wakeup_create", args)
+        other = getattr(x, withdraw)
+        api(h, "DELETE", f"/v1/projects/{project['id']}/members/{other['id']}", x.carol)
+        tool(h, dispatch, "chat_wakeup_create", args, 404)
+        h.ctx.services["chat_wakeups"].tick()
+        [settled] = api(h, "GET", f"/v1/chats/{cid}/wakeups", x.bob)
+        assert settled["id"] == row["id"] and settled["status"] == "cancelled" and settled["last_run_id"] is None
     finally:
         h.close()

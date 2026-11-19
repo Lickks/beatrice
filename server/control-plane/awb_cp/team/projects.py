@@ -749,6 +749,7 @@ def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamPro
 
 def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:
     row = _locked_project(session, project_id)
+    access.require_project(session, row, access.for_actor(session, actor_type, actor_id))
     _require_delete_role(session, row.space_id, actor_type, actor_id)
     from awb_cp.team.issues import issue_view
 

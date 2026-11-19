@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
     RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee, iso,
@@ -18,6 +18,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import effective_status, status_category
+from awb_cp.team.vcs import require_pull_request
 
 POLL_SECONDS = 30
 MIN_CHECK_SECONDS = 600
@@ -78,7 +79,8 @@ def _schedule(args: dict[str, Any], now: datetime) -> tuple[str, str, str, int |
     return "check", iso(min(now + timedelta(seconds=interval), deadline)), iso(deadline), interval
 
 
-def _watched_run(session: Session, chat: tm.TeamChat, requester: str, run_id: str) -> tm.TeamRun | None:
+def _watched_run(session: Session, chat: tm.TeamChat, requester: str, run_id: str,
+                 principals: access.Principals) -> tm.TeamRun | None:
     run = session.get(tm.TeamRun, run_id)
     if run is None:
         return None
@@ -87,6 +89,7 @@ def _watched_run(session: Session, chat: tm.TeamChat, requester: str, run_id: st
     if (run.space_id != chat.space_id or (employee is not None and not can_view_employee(session, employee, requester))
             or (run.chat_id and (target is None or (target.id != chat.id and target.user_id != requester)))):
         raise TeamNotFound("run not found", "team_run_not_found")
+    access.require_run(session, run, principals)
     return run
 
 
@@ -96,10 +99,11 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
 
     if not isinstance(value, dict):
         raise _invalid("condition must be an object")
+    principals = access.for_identity(session, ident)
     kind = value.get("type")
     if kind == "run":
         run_id = _str(value.get("run_id"), "run_id", 64, required=True)
-        if _watched_run(session, chat, ident.originator_user_id or "", run_id) is None or run_id == ident.run_id:
+        if _watched_run(session, chat, ident.originator_user_id or "", run_id, principals) is None or run_id == ident.run_id:
             raise _invalid("choose a known run other than the current run")
         return {"type": kind, "run_id": run_id}
     if kind == "pull_request":
@@ -114,6 +118,7 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
         ).order_by(tm.TeamPullRequest.updated_at.desc())).first()
         if pr is None:
             raise _invalid("choose a merge request already synced into this team space")
+        require_pull_request(session, pr, chat.space_id, principals)
         baseline = _pr_check(pr) if event == "checks_finished" else ""
         return {"type": kind, "pull_request_id": pr.id, "event": event, "baseline": baseline}
     if kind not in ("issue", "children_done", "issue_reply"):
@@ -149,11 +154,12 @@ def _pr_check(pr: tm.TeamPullRequest) -> str:
     return ""
 
 
-def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> tuple[bool, dict[str, Any]]:
+def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
+               principals: access.Principals, project_ids: set[str]) -> tuple[bool, dict[str, Any]]:
     c = row.condition_json or {}
     kind = c["type"]
     if kind == "run":
-        run = _watched_run(session, chat, row.requester_id, c["run_id"])
+        run = session.get(tm.TeamRun, c["run_id"])
         if run is None:
             return True, {"run_id": c["run_id"], "deleted": True}
         status = run.status
@@ -162,6 +168,9 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> t
                                     .order_by(tm.TeamRun.created_at.desc())).first()
             # Find the retained end of the retry chain before reporting a result.
             while retry is not None:
+                if not access.allows_run(session, retry, principals):
+                    return False, {}
+                project_ids.update(access.run_projects(session, retry))
                 status = retry.status
                 if status != "failed" or not will_retry(session, retry):
                     break
@@ -189,15 +198,17 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> t
                "in_review": actual == "in_review", "blocked": actual == "blocked"}
         return (actual == c["status"] if "status" in c else met[c["state"]]), {"issue_id": issue.id, "status": actual}
     if kind == "children_done":
-        query = select(tm.TeamIssue.stage, tm.TeamIssue.status).where(
+        query = select(tm.TeamIssue.stage, tm.TeamIssue.status, tm.TeamIssue.project_id).where(
             tm.TeamIssue.space_id == chat.space_id, tm.TeamIssue.parent_id == issue.id,
+            access.project_reference(chat.space_id, tm.TeamIssue.project_id, principals),
         )
         stage = c.get("stage")
         if stage is not None:
             query = query.where(tm.TeamIssue.stage <= stage)
         children = session.execute(query).all()
-        done = sum(effective_status(session, issue.space_id, status) in ("done", "cancelled") for _, status in children)
-        met = done == len(children) and bool(children) and (stage is None or any(s == stage for s, _ in children))
+        project_ids.update(project_id for _, _, project_id in children if project_id)
+        done = sum(effective_status(session, issue.space_id, status) in ("done", "cancelled") for _, status, _ in children)
+        met = done == len(children) and bool(children) and (stage is None or any(s == stage for s, _, _ in children))
         return met, {"issue_id": issue.id, "finished": done, "total": len(children)}
     query = select(tm.TeamComment).where(
         tm.TeamComment.issue_id == issue.id, tm.TeamComment.author_type == "member",
@@ -209,7 +220,7 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> t
     return bool(reply), ({"issue_id": issue.id, "comment_id": reply.id, "excerpt": reply.content[:500]} if reply else {})
 
 
-def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
+def _last_run(session: Session, row: tm.TeamChatWakeup) -> tm.TeamRun | None:
     run = session.get(tm.TeamRun, row.last_run_id) if row.last_run_id else None
     visited: set[str] = set()
     while run is not None and run.status == "failed" and run.id not in visited:
@@ -220,6 +231,11 @@ def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
         if retry is None:
             break
         run = retry
+    return run
+
+
+def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
+    run = _last_run(session, row)
     return {
         "id": row.id, "status": row.status, "kind": row.kind, "title": row.title,
         "source_message_id": row.source_message_id, "last_run_id": run.id if run else None,
@@ -230,10 +246,6 @@ def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
 
 def _emit(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> None:
     _publish_chat(session, chat, "chat:wakeup", {"chat_id": chat.id, "wakeup": view(session, row)})
-
-
-def _last_run(session: Session, row: tm.TeamChatWakeup) -> tm.TeamRun | None:
-    return session.get(tm.TeamRun, view(session, row)["last_run_id"]) if row.last_run_id else None
 
 
 def _origin(session: Session, source: tm.TeamRun) -> tuple[str, str | None]:
@@ -272,19 +284,38 @@ class ChatWakeups:
         return [view(session, row) for row in rows]
 
     @staticmethod
-    def _requester(session: Session, chat: tm.TeamChat, requester: str) -> None:
+    def _requester(session: Session, chat: tm.TeamChat, requester: str) -> tm.TeamEmployee:
         require_member(session, chat.space_id, requester)
-        require_chat_writable(session, chat, requester)
+        employee = require_chat_writable(session, chat, requester)
         if chat.user_id != requester and _channel_binding(session, chat) is None:
             raise TeamForbidden("conversation access was revoked", "team_chat_access_revoked")
+        return employee
 
     @staticmethod
-    def _authorize(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> None:
-        ChatWakeups._requester(session, chat, row.requester_id)
+    def _authorize(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> tuple[access.Principals, set[str]]:
+        employee = ChatWakeups._requester(session, chat, row.requester_id)
         if row.employee_id != chat.employee_id or row.generation != chat.generation:
             raise TeamConflict("conversation context changed", "team_chat_stale_generation")
-        if (row.condition_json or {}).get("type") == "run":
-            _watched_run(session, chat, row.requester_id, row.condition_json["run_id"])
+        principals = access.employee_principals(employee, row.requester_id)
+        projects: set[str] = set()
+        if source := session.get(tm.TeamRun, row.source_run_id):
+            access.require_run(session, source, principals)
+            projects.update(access.run_projects(session, source))
+        condition = row.condition_json or {}
+        kind = condition.get("type")
+        if kind == "run":
+            run = _watched_run(session, chat, row.requester_id, condition["run_id"], principals)
+            if run:
+                projects.update(access.run_projects(session, run))
+        elif kind == "pull_request":
+            if pr := session.get(tm.TeamPullRequest, condition["pull_request_id"]):
+                projects.update(require_pull_request(session, pr, chat.space_id, principals))
+        elif issue_id := condition.get("issue_id"):
+            if issue := session.get(tm.TeamIssue, issue_id):
+                access.require_issue(session, issue, principals)
+                if issue.project_id:
+                    projects.add(issue.project_id)
+        return principals, projects
 
     def save(self, session: Session, chat: tm.TeamChat, ident: RunIdentity,
              args: dict[str, Any], row: tm.TeamChatWakeup | None = None) -> dict[str, Any]:
@@ -338,7 +369,7 @@ class ChatWakeups:
             self.settle(session, chat, row, "cancelled", "session_archived")
 
     def dispatch(self, session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
-                 reason: str, observed: dict[str, Any]) -> bool:
+                 reason: str, observed: dict[str, Any], project_ids: set[str]) -> bool:
         note = f"Scheduled update for this conversation: {row.title}\nWakeup ID: {row.id}\nReason: {reason}\n"
         if observed:
             note += "Observed facts: " + json.dumps(observed, ensure_ascii=False) + "\n"
@@ -356,7 +387,7 @@ class ChatWakeups:
             session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
             trigger_source="chat_wakeup", originator_user_id=row.requester_id,
             context={"chat_wakeup_id": row.id, "chat_wakeup_reason": reason, "chat_system_input": note,
-                     "trigger_summary": row.title},
+                     "trigger_summary": row.title, "access_project_ids": sorted(project_ids)},
         )
         if not result.get("run_id"):
             return False
@@ -391,7 +422,7 @@ class ChatWakeups:
 
     def _fire(self, session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup, now: datetime) -> None:
         try:
-            self._authorize(session, chat, row)
+            principals, project_ids = self._authorize(session, chat, row)
         except (TeamConflict, TeamForbidden, TeamNotFound) as err:
             self.settle(session, chat, row, "cancelled", err.code)
             return
@@ -406,12 +437,12 @@ class ChatWakeups:
             if now >= deadline or (row.kind == "check" and row.check_count >= MAX_CHECKS):
                 reason = "expired"
             elif row.kind == "condition":
-                met, observed = _condition(session, chat, row)
+                met, observed = _condition(session, chat, row, principals, project_ids)
                 if not met:
                     row.next_eval_at = iso(min(now + timedelta(seconds=POLL_SECONDS), deadline))
                     return
         try:
-            queued = self.dispatch(session, chat, row, reason, observed)
+            queued = self.dispatch(session, chat, row, reason, observed, project_ids)
         except TeamConflict as err:
             if err.code != "team_chat_command_pending":
                 raise
@@ -443,11 +474,11 @@ class ChatWakeups:
         return True
 
     def retry(self, session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> dict[str, Any]:
-        self._authorize(session, chat, row)
+        _, project_ids = self._authorize(session, chat, row)
         prior = _last_run(session, row)
         if prior is None or prior.status != "failed" or row.status not in ("fired", "expired", "active"):
             raise TeamConflict("there is no failed update to retry", "team_chat_wakeup_not_retryable")
-        if not self.dispatch(session, chat, row, "retry", {}):
+        if not self.dispatch(session, chat, row, "retry", {}, project_ids):
             raise TeamConflict("the digital employee is unavailable", "team_chat_blocked")
         row.updated_at = iso()
         _emit(session, chat, row)

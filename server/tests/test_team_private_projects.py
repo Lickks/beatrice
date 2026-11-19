@@ -84,6 +84,9 @@ def test_private_projects_filter_lists_relations_and_events_before_projection(ob
     comment = api(e, e.member, "POST", issue_path + "/comments", {"content": "Private note @all", "attachment_ids": [blob_id]})
     assert comment["attachments"]
     api(e, e.owner, "GET", issue_path, status=404)
+    api(e, e.member, "GET", issue_path + "/pull-requests")
+    api(e, e.admin, "GET", issue_path + "/pull-requests", status=404)
+    api(e, e.admin, "PUT", issue_path + "/pr-auto-complete", {"disabled": True}, status=404)
     api(e, e.admin, "GET", f"/comments/{comment['id']}/sub-issue-preview", status=404)
     api(e, e.admin, "GET", "/blobs/" + blob_id, status=404)
     api(e, e.admin, "PATCH", "/issues/" + public["id"], {"attachment_ids": [blob_id]}, status=400)

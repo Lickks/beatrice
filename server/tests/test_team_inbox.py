@@ -511,7 +511,11 @@ def test_inbox_mcp_reads_stored_recipient_for_verified_live_and_delegated_runs()
     e = Env()
     emp = e.employee()
     own = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], title="my notice")
-    archived = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], title="my archived notice")
+    project = e.req("POST", f"/spaces/{e.space}/projects", e.bob, json={
+        "title": "Archived work", "visibility": "private", "member_ids": [e.alice["id"]],
+    })
+    archived = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"],
+                       title="my archived notice", project_id=project["id"])
     e.issue(e.alice, assignee_type="member", assignee_id=e.bob["id"], title="someone else's notice")
     item = next(i for i in e.inbox(e.alice) if i["issue_id"] == archived["id"])
     e.req("POST", f"/inbox/{item['id']}/archive", e.alice)
@@ -540,6 +544,12 @@ def test_inbox_mcp_reads_stored_recipient_for_verified_live_and_delegated_runs()
             assert call.status_code == (200 if is_allowed else 404), call.text
             if is_allowed:
                 assert [(r["title"], r["read"]) for r in call.json()["result"]["items"]] == [(title, False)]
+    e.req("DELETE", f"/projects/{project['id']}/members/{e.alice['id']}", e.bob)
+    archived_after = e.h.client.post("/team/node/v1/tool", headers=headers, json={
+        "token": tokens["self"], "name": "inbox_list", "args": {"archived": True, "limit": 1, "type": "issue_assigned"},
+    })
+    assert archived_after.status_code == 200, archived_after.text
+    assert archived_after.json()["result"] == {"items": [], "has_more": False, "next_cursor": None}
 
 
 def test_archived_page_cursor_filters_and_facets() -> None:
