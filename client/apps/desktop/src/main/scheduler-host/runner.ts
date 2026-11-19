@@ -262,7 +262,7 @@ export interface SchedulerQueueDeps {
   onAutoResumeFailed?: (
     sessionId: string,
     runId: string,
-    listener: () => void,
+    listener: (detail?: string) => void,
   ) => () => void;
   /** Schedule pause/delete：撤销仍属于该 run 的退避或派发前隐藏续跑。 */
   cancelAutoResume?: (sessionId: string, runId: string) => void;
@@ -2143,6 +2143,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
       );
     };
 
+    const stopWatchingPreDispatchResume = sq.onAutoResumeFailed?.(sessionId, ctx.runId, (detail) => {
+      if (detail && !ctx.signal.aborted) failDispatch(new Error(formatAutoResumeFailure(detail)));
+    });
+    if (stopWatchingPreDispatchResume) {
+      void dispatchGate.then(stopWatchingPreDispatchResume, stopWatchingPreDispatchResume);
+    }
     const enqueueResult = await sq.enqueuePrompt({
       sessionId,
       text: promptToSend,
@@ -2286,8 +2292,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // → run 按 aborted 收尾(引擎按 /abort/i 识别错误文案)。
         failDispatch(new Error('queued heartbeat prompt removed before dispatch (aborted)'));
       },
+    }).catch((error: unknown) => {
+      stopWatchingPreDispatchResume?.();
+      throw error;
     });
     if ('retry' in enqueueResult) {
+      stopWatchingPreDispatchResume?.();
       // 崩溃恢复快照尚未成功读回 → 持久化去重做不了,顺延本次 fire(90s 后重试,
       // 届时恢复多半已完成);一次性任务无法顺延,按可见失败收口。
       if (this.canDefer(schedule)) {
@@ -2301,6 +2311,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       throw new Error(errMsg);
     }
     if ('duplicate' in enqueueResult) {
+      stopWatchingPreDispatchResume?.();
       // 权威去重命中(恢复快照读回后发现同任务项)。
       return this.settleDuplicateQueuedFire(schedule, ctx, sessionId);
     }
@@ -3132,7 +3143,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       autoResumeFailureUnsub = this.deps.schedulerQueue?.onAutoResumeFailed?.(
         sessionId,
         options.origin.runId,
-        () => fail(new Error(formatAutoResumeFailure(lastTerminalError))),
+        (detail) => fail(new Error(formatAutoResumeFailure(detail ?? lastTerminalError))),
       );
       stopListeningTurn = (): void => {
         cleanup();

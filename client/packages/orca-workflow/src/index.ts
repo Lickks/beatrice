@@ -5,6 +5,7 @@ export {
   type OrcaBridgeMcpDeps,
   type OrcaWorkerReportOperation,
   type OrcaWorkerReportQueueIdentity,
+  type OrcaCapturedWorkerReport,
   type OrcaWorkerReportQueueResult,
   type OrcaLeadHistoryReadParams,
   type OrcaLeadHistoryPage,

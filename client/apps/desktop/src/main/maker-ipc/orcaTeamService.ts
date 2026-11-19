@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AgentKind } from '@cindy/maker-core';
 import type { OrcaTaskActionGuard } from './orcaTaskActionAuthority.js';
 import { AcceptedCallbackDispatchCancelled } from './acceptedCallbackRunner.js';
@@ -12,7 +13,7 @@ import type {
 import { rebuildQueuedOrcaLeadMessage, rebuildQueuedOrcaWorkerMessage } from './orcaInterAgentDispatcher.js';
 import { isOrcaCollaborationInput } from './agent-input-coordinator.js';
 import type {
-  OrcaWorkerReportOperation, OrcaWorkerReportQueueIdentity, OrcaWorkerReportQueueResult,
+  OrcaCapturedWorkerReport, OrcaWorkerReportOperation, OrcaWorkerReportQueueIdentity, OrcaWorkerReportQueueResult,
 } from '@cindy/orca-workflow';
 import {
   createSessionQueueControlService,
@@ -457,7 +458,7 @@ export interface OrcaTeamService {
   /** Synchronous boundary: seal report ownership before a queued direct turn starts. */
   noteWorkerProductTerminal(capture: WorkerTerminalTurnCapture | undefined): void;
   clearAutoBridgeState(sessionId: string): void;
-  captureLocalWorkerReport(sessionId: string): (accepted: boolean) => Promise<void>;
+  captureLocalWorkerReport(sessionId: string): OrcaCapturedWorkerReport;
   /** True while an accepted worker task still owes this Lead its report. */
   hasPendingWorkerReports(leadSessionId: string): boolean;
   handleWorkerTurnStarted(sessionId: string): Promise<void>;
@@ -468,6 +469,7 @@ export interface OrcaTeamService {
 interface AutoBridgeState {
   pending: boolean;
   reportsInFlight: Set<Promise<void>>;
+  reportDispatchId?: string;
   terminalObserved: boolean;
   ready: boolean;
   inFlight: boolean;
@@ -797,9 +799,18 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       return fail('These reports are no longer pending or do not belong to this Worker.');
     }
     const first = selected[0]!;
+    const dispatchId = first.origin?.kind === 'orca' ? first.origin.reportDispatchId : undefined;
+    const isSameDispatch = (item: AgentInputQueuedMessage): boolean =>
+      ownsReport(item) && item.origin?.kind === 'orca' && item.origin.reportDispatchId === dispatchId;
     if (operation.action === 'cancel') {
+      if (!snapshot.pendingQueue.some(item => item.clientId !== first.clientId && isSameDispatch(item))) {
+        return fail('The final queued report for this dispatch must stay in the Lead queue. Update it instead.');
+      }
       return deps.removeQueuedMessage(leadSessionId, first.clientId, first)
         ? { ok: true, queued_message_id: first.clientId } : fail('The report has changed.');
+    }
+    if (operation.action === 'merge' && selected.some(item => !isSameDispatch(item))) {
+      return fail('Only reports for the same dispatch can be merged.');
     }
     const next = rebuildQueuedOrcaWorkerMessage(first, operation.message, workerId, worker.role);
     const accepted = operation.action === 'merge'
@@ -1740,7 +1751,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       const settled = new Promise<void>(resolve => { release = resolve; });
       state.reportsInFlight.add(settled);
       let finished = false;
-      return async (accepted) => {
+      state.reportDispatchId ??= randomUUID();
+      const finish: OrcaCapturedWorkerReport = async (accepted) => {
         if (finished) return;
         finished = true;
         try {
@@ -1754,6 +1766,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           release();
         }
       };
+      finish.dispatchId = state.reportDispatchId;
+      return finish;
     },
     captureWorkerTerminalTurn,
     noteWorkerProductTerminal,

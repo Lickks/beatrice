@@ -72,6 +72,7 @@ export interface DispatchOrcaInterAgentMessageParams {
   senderLabel: string;
   workerId?: string;
   autoBridgeFailure?: boolean;
+  reportDispatchId?: string;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
   imagePaths?: string[];
@@ -453,6 +454,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         senderLabel: await resolveSenderLabel(),
         autoBridgeFailureWorkerId,
         senderWorkerId,
+        reportDispatchId: senderWorkerId ? params.reportDispatchId : undefined,
         createOpts,
         ...(imageFiles.length ? { files: imageFiles } : {}),
       });
@@ -808,6 +810,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
   senderLabel: string;
   autoBridgeFailureWorkerId?: string;
   senderWorkerId?: string;
+  reportDispatchId?: string;
   createOpts: AgentInputCreateOpts;
   files?: AgentInputSerializedFile[];
 }): AgentInputQueuedMessage {
@@ -835,6 +838,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
       displayText: params.rawContent,
       ...(params.autoBridgeFailureWorkerId ? { autoBridgeFailureWorkerId: params.autoBridgeFailureWorkerId } : {}),
       ...(params.senderWorkerId ? { senderWorkerId: params.senderWorkerId } : {}),
+      ...(params.reportDispatchId ? { reportDispatchId: params.reportDispatchId } : {}),
     },
   };
 }

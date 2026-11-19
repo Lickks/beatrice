@@ -599,7 +599,7 @@ function AskUserQuestionForm({
     options.length > 0 && !currentQ?.answerConstraints?.choices ? (
       <div className="overflow-hidden rounded-[12px] border border-[var(--ask-option-border)] bg-[var(--ask-option-list-bg)]">
         {showCustomInput ? (
-          <div className="flex items-start gap-2 px-[16px] py-[14px]">
+          <div data-testid="interaction-answer-composer" className="flex w-full min-w-0 flex-col gap-2 p-3">
             {isMultiSelect && (
               <div
                 className={cn(
@@ -644,7 +644,7 @@ function AskUserQuestionForm({
               }}
               placeholder={t('chat.askUserQuestion.answerPlaceholder')}
               className={cn(
-                'min-h-[22px] min-w-0 flex-1 bg-transparent text-14 font-normal leading-[1.571] outline-none',
+                'min-h-[44px] w-full min-w-0 bg-transparent text-14 font-normal leading-[1.571] outline-none',
                 'text-[var(--ask-input-text)] placeholder:text-[var(--ask-input-placeholder)]',
                 'select-text',
               )}
@@ -817,7 +817,7 @@ function AskUserQuestionForm({
 
         {/* Free-text input when no options */}
         {options.length === 0 && (
-          <div className="flex items-end gap-2">
+          <div data-testid="interaction-answer-composer" className="flex w-full min-w-0 flex-col gap-2 rounded-[8px] border border-[var(--ask-input-border)] bg-[var(--ask-input-bg)] p-3 focus-within:border-[var(--chat-input-border-focus)]">
             <AutoGrowingAnswerTextarea
               textareaRef={inputRef}
               value={customInput}
@@ -836,8 +836,8 @@ function AskUserQuestionForm({
               placeholder={t('chat.askUserQuestion.answerPlaceholder')}
               autoFocus
               className={cn(
-                'min-h-10 min-w-0 flex-1 rounded-[8px] border px-3 py-[8px] text-14 leading-[1.571] outline-none',
-                'border-[var(--ask-input-border)] bg-[var(--ask-input-bg)] text-[var(--ask-input-text)]',
+                'min-h-[44px] w-full min-w-0 bg-transparent text-14 leading-[1.571] outline-none',
+                'text-[var(--ask-input-text)]',
                 'placeholder:text-[var(--ask-input-placeholder)]',
               )}
             />
@@ -849,7 +849,7 @@ function AskUserQuestionForm({
                 data-testid={isLastQuestion ? undefined : 'ask-user-custom-next'}
                 aria-label={isLastQuestion ? undefined : t('chat.askUserQuestion.next')}
                 className={cn(
-                  'h-10 rounded-[9999px] text-14 font-medium transition-colors',
+                  'h-10 self-end rounded-[9999px] text-14 font-medium transition-colors',
                   isLastQuestion ? 'px-4' : 'flex w-10 items-center justify-center',
                   customInput.trim()
                     ? 'bg-[var(--ask-send-bg)] text-[var(--ask-send-text)]'

@@ -120,6 +120,10 @@ export interface OrcaWorkerReportQueueIdentity {
   leadSessionId: string;
 }
 
+export type OrcaCapturedWorkerReport = ((accepted: boolean) => Promise<void>) & {
+  dispatchId?: string;
+};
+
 export type OrcaWorkerReportQueueResult =
   | { ok: true; messages?: Array<{ queued_message_id: string; position: number; content: string; consuming: boolean }>; queued_message_id?: string }
   | { ok: false; error: string };
@@ -164,13 +168,14 @@ export interface OrcaBridgeMcpDeps {
     identity: OrcaWorkerReportQueueIdentity,
     operation: OrcaWorkerReportOperation,
   ) => Promise<OrcaWorkerReportQueueResult>;
-  captureLocalWorkerReport?: (sessionId: string) => (accepted: boolean) => Promise<void>;
+  captureLocalWorkerReport?: (sessionId: string) => OrcaCapturedWorkerReport;
   dispatchInterAgentMessage?: (params: {
     targetSessionId: string;
     rawContent: string;
     source: 'lead' | 'worker';
     senderLabel: string;
     workerId?: string;
+    reportDispatchId?: string;
     /** 仅 send_to_lead 显式选择时传入;缺省(含 auto-bridge 自动补报)等价 'queue'。 */
     delivery?: OrcaMessageDelivery;
     onAccepted?: () => void | Promise<void>;
@@ -366,6 +371,7 @@ async function dispatchOrcaToolMessage(input: {
   rawContent?: string;
   source?: 'lead' | 'worker';
   senderLabel?: string;
+  reportDispatchId?: string;
   delivery?: OrcaMessageDelivery;
   log: Logger;
   meta: OrcaSendMeta;
@@ -386,6 +392,7 @@ async function dispatchOrcaToolMessage(input: {
       source: input.source,
       senderLabel: input.senderLabel,
       workerId: input.meta.workerId,
+      ...(input.reportDispatchId ? { reportDispatchId: input.reportDispatchId } : {}),
       ...(input.delivery ? { delivery: input.delivery } : {}),
       onAccepted: input.hostOnAccepted ?? input.onAccepted,
       onAcceptedRollback: input.hostOnAcceptedRollback,
@@ -810,6 +817,7 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
               rawContent: message,
               source: 'worker',
               senderLabel: link.workerId,
+              reportDispatchId: finishReport?.dispatchId,
               ...(delivery ? { delivery } : {}),
               log,
               meta: {

@@ -6827,6 +6827,11 @@ export class CodexAgent extends BaseAgent {
             return 'accept';
           } else if (decision.verdict === 'block') {
             denialReason = formatPermissionDenial('auto', decision.reason);
+            if (kind === 'mcpServerElicitation' && decision.policyReason === 'missing_evidence' && decision.reason) {
+              emitAutoReviewRuntimeNotice(
+                `[MCP_APPROVAL_AUTO_BLOCKED] Automatic approval review blocked this tool call. No user rejection was received. ${decision.reason}`,
+              );
+            }
             // 模型判定动作有更安全的做法 —— 按 Auto 本意保持静默。
             // (审阅器故障已在 resolveAutoReviewDecision 降级成 ask,不会走到这里。)
             return 'decline';

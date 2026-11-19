@@ -13,6 +13,8 @@ import {
 export type AutoReviewDecision = {
   verdict: 'allow' | 'block' | 'ask';
   reason?: string;
+  /** Only a local policy check can set this field. */
+  policyReason?: 'missing_evidence';
   /**
    * `true` = 这个 `ask` 来自**审阅器没跑起来**（delegate 缺失 / 超时 / 抛错 / 返回非法），
    * 不是模型判定动作危险。
@@ -436,6 +438,7 @@ export async function resolveAutoReviewDecision(
     return {
       verdict: 'block',
       reason: missingEvidenceReason,
+      policyReason: 'missing_evidence',
     };
   }
   if (!delegate) {

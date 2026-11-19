@@ -1101,7 +1101,7 @@ const pendingSchedulerAutoResumeRunBySession = new Map<
   string,
   { runId: string; attemptToken: number }
 >();
-const schedulerAutoResumeFailureListeners = new Map<string, Set<() => void>>();
+const schedulerAutoResumeFailureListeners = new Map<string, Set<(detail?: string) => void>>();
 
 function schedulerAutoResumeRunKey(sessionId: string, runId: string): string {
   return JSON.stringify([sessionId, runId]);
@@ -1129,6 +1129,7 @@ function notifySchedulerAutoResumeFailed(
   sessionId: string,
   runId: string,
   attemptToken?: number,
+  detail?: string,
 ): void {
   const current = pendingSchedulerAutoResumeRunBySession.get(sessionId);
   if (
@@ -1144,17 +1145,17 @@ function notifySchedulerAutoResumeFailed(
   if (!listeners) return;
   for (const listener of listeners) {
     try {
-      listener();
+      listener(detail);
     } catch {
       // Runner listener failures must not break chat recovery cleanup.
     }
   }
 }
 
-function failPendingSchedulerAutoResume(sessionId: string, attemptToken?: number): void {
+function failPendingSchedulerAutoResume(sessionId: string, attemptToken?: number, detail?: string): void {
   const current = pendingSchedulerAutoResumeRunBySession.get(sessionId);
   if (!current || (attemptToken !== undefined && current.attemptToken !== attemptToken)) return;
-  notifySchedulerAutoResumeFailed(sessionId, current.runId, attemptToken);
+  notifySchedulerAutoResumeFailed(sessionId, current.runId, attemptToken, detail);
 }
 
 export function isSchedulerAutoResumePending(sessionId: string, runId: string): boolean {
@@ -1164,7 +1165,7 @@ export function isSchedulerAutoResumePending(sessionId: string, runId: string): 
 export function onSchedulerAutoResumeFailed(
   sessionId: string,
   runId: string,
-  listener: () => void,
+  listener: (detail?: string) => void,
 ): () => void {
   const key = schedulerAutoResumeRunKey(sessionId, runId);
   let listeners = schedulerAutoResumeFailureListeners.get(key);
@@ -1212,8 +1213,8 @@ const autoResumeBookkeeping = new AutoResumeBookkeeping({
   // holder 是可变绑定,必须懒读(模块初始化时 coordinator 还没建)。
   abandonTakeover: (sessionId, message, attemptToken) =>
     agentInputCoordinatorHolder?.abandonAutoResume(sessionId, message, attemptToken),
-  onAutoResumeFailed: (sessionId, attemptToken) =>
-    failPendingSchedulerAutoResume(sessionId, attemptToken),
+  onAutoResumeFailed: (sessionId, attemptToken, detail) =>
+    failPendingSchedulerAutoResume(sessionId, attemptToken, detail),
   log: (message, fields) => log.debug(message, fields),
 });
 
