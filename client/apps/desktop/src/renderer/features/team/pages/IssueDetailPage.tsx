@@ -641,20 +641,9 @@ export function IssueDetailBody({
           {/* 收件箱里打开时（给了 onDone）归档 / 恢复由收件箱管 */}
           {!onDone && <IssueInboxRestoreButton spaceId={spaceId} issueId={issue.id} />}
           {readsInbox && !peek && <IssueInboxSnoozeButton spaceId={spaceId} issueId={issue.id} />}
-          {onDone &&
-            (category === 'done' || category === 'closed' ? (
-              <TeamTip text={t('detail.archiveNotification')} keys={archiveKey}>
-                <button
-                  type="button"
-                  aria-label={t('detail.archiveNotification')}
-                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                  onClick={onDone}
-                >
-                  <Archive className="h-4 w-4" />
-                </button>
-              </TeamTip>
-            ) : (
-              doneKey && (
+          {onDone && (
+            <>
+              {category !== 'done' && category !== 'closed' && doneKey && (
                 <TeamTip text={t('detail.markDone')}>
                   <button
                     type="button"
@@ -666,8 +655,19 @@ export function IssueDetailBody({
                     <Check className="h-4 w-4" />
                   </button>
                 </TeamTip>
-              )
-            ))}
+              )}
+              <TeamTip text={t('detail.archiveNotification')} keys={archiveKey}>
+                <button
+                  type="button"
+                  aria-label={t('detail.archiveNotification')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  onClick={onDone}
+                >
+                  <Archive className="h-4 w-4" />
+                </button>
+              </TeamTip>
+            </>
+          )}
           {extraActions}
           {peek?.trailing}
         </>

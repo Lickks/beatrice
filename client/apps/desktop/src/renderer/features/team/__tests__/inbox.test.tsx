@@ -552,6 +552,41 @@ describe('InboxPage idle filter', () => {
   });
 });
 
+it('只看未读时保留已打开的通知，归档后才查看下一条', async () => {
+  let read = false;
+  let archived = false;
+  const current = () => item({ id: 'n1', issue_id: 'i1', issue_title: 'Current', read });
+  const next = item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', read: false });
+  api.get.mockImplementation(async (path: string) => {
+    if (path.includes('group_id=i1')) return archived ? [] : [current()];
+    if (path.includes('/inbox/facets')) return { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 2 };
+    if (path.includes('/inbox')) return archived || (read && path.includes('unread_only=true')) ? [next] : [current(), next];
+    return [];
+  });
+  api.post.mockImplementation(async (path: string) => {
+    if (path.endsWith('/n1/read')) read = true;
+    if (path.endsWith('/n1/archive')) archived = true;
+    return {};
+  });
+  render(
+    <MemoryRouter initialEntries={['/team/s1/inbox']}>
+      <Routes>
+        <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await screen.findByText('Current');
+  openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /filters.unread_only/ }));
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.click(screen.getByText('Current'));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('group_id=i1')));
+  expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+  fireEvent.click(screen.getByRole('button', { name: 'detail-done' }));
+  await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+});
+
 describe('InboxPage activity badge & detail done', () => {
   const renderAt = (url = '/team/s1/inbox') =>
     render(

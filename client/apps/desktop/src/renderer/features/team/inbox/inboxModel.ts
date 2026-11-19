@@ -140,13 +140,15 @@ export function inboxFilterValues(item: InboxItem, key: ExtraFilter, now = new D
 export function filterItems(
   items: InboxItem[],
   f: InboxFilters,
-  { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null } = {},
+  { activeIssueIds, pinnedIdleKey, openGroupKey }: {
+    activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null; openGroupKey?: string;
+  } = {},
 ): InboxItem[] {
   const now = new Date();
   const matches = (key: string, selected: string[] | undefined, values: string[]) =>
     !selected?.length || values.some((value) => selected.includes(value)) !== !!f.negated?.includes(key);
   return items.filter(
-    (i) =>
+    (i) => (openGroupKey != null && groupKey(i) === openGroupKey) || (
       (!f.unreadOnly || !i.read) &&
       (!f.idleOnly ||
         (i.issue_id != null && !activeIssueIds?.has(i.issue_id)) ||
@@ -155,7 +157,7 @@ export function filterItems(
       matches('statuses', f.statuses, i.issue_status ? [i.issue_status] : []) &&
       matches('priorities', f.priorities, i.issue_priority ? [i.issue_priority] : []) &&
       matches('actors', f.actors, [actorKey(i) ?? '']) &&
-      EXTRA_INBOX_FILTERS.every((key) => matches(key, f[key], inboxFilterValues(i, key, now))),
+      EXTRA_INBOX_FILTERS.every((key) => matches(key, f[key], inboxFilterValues(i, key, now)))),
   );
 }
 

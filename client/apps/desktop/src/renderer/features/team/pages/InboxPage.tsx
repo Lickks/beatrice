@@ -825,7 +825,7 @@ function InboxBody() {
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
   const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey === selectedKey ? pinnedIdleKey : '', view === 'archived');
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
-  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra } = useInboxList(
+  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup } = useInboxList(
     spaceId,
     view,
     query,
@@ -851,8 +851,9 @@ function InboxBody() {
       filterItems(grouped, effectiveFilters, {
         activeIssueIds,
         pinnedIdleKey: pinnedIdleKey === selectedKey ? selectedKey : null,
+        openGroupKey: view === 'inbox' && selectedKey ? selectedKey : undefined,
       }),
-    [grouped, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey],
+    [grouped, view, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey],
   );
   useEffect(() => {
     if (!effectiveFilters.idleOnly || !selectedKey) setPinnedIdleKey('');
@@ -907,6 +908,7 @@ function InboxBody() {
 
   const select = (item: InboxItem) => {
     const key = groupKey(item);
+    rememberOpenGroup(item);
     setSelectedKey(key);
     setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
     if (view === 'inbox' && !item.read) {

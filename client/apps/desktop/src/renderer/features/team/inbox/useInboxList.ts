@@ -106,11 +106,16 @@ export function useInboxList(
 
   // 深链接到还没翻到的组，单独取一组。
   const [extraKeys, setExtraKeys] = useState<string[]>([]);
+  const activeSelectedKey = view === 'inbox' ? selectedKey : '';
+  const selectedOnPage = baseItems.some((item) => groupKeyOf(item) === activeSelectedKey);
+  const groups = activeSelectedKey && !extraKeys.includes(activeSelectedKey)
+    ? [...extraKeys, activeSelectedKey]
+    : extraKeys;
   const extra = useQueries({
-    queries: extraKeys.map((key) => ({
+    queries: groups.map((key) => ({
       queryKey: archived ? inboxListKeys.group(spaceId, key) : inboxListKeys.activeGroup(spaceId, key),
       queryFn: ({ signal }) => getInboxPage(pageUrl, '', null, key, signal),
-      enabled: !snoozed,
+      enabled: !snoozed && (key !== activeSelectedKey || (loaded && !selectedOnPage)),
     })),
     combine: groupItems,
   }, teamQueryClient);
@@ -139,6 +144,15 @@ export function useInboxList(
       void teamQueryClient.setQueriesData({ queryKey: inboxListKeys.all(spaceId) }, (old: unknown) => mapInboxCache(old, fn)),
     [spaceId],
   );
+  const rememberOpenGroup = useCallback((item: InboxItem) => {
+    if (view !== 'inbox') return;
+    // 已读后可能从当前筛选页消失。用无筛选的单组缓存保留已打开的详情，并继续跟服务端对账。
+    teamQueryClient.setQueryData<ArchivedPage>(inboxListKeys.activeGroup(spaceId, groupKeyOf(item)), {
+      items: [item],
+      next_cursor: null,
+      has_more: false,
+    });
+  }, [view, spaceId, groupKeyOf]);
   const resetExtra = useCallback(() => setExtraKeys([]), []);
 
   return {
@@ -147,6 +161,6 @@ export function useInboxList(
     loadingMore: !snoozed && paged.isFetchingNextPage,
     loadMoreError: !snoozed && paged.isFetchNextPageError,
     facets: snoozed ? null : (facets.data ?? null),
-    loadMore, retry, refresh, patch, resetExtra,
+    loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup,
   };
 }

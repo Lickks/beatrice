@@ -58,7 +58,7 @@ import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'unstarted', priority: 'low', revision: 1 };
 
-function mount(issue: Record<string, unknown> = ISSUE) {
+function mount(issue: Record<string, unknown> = ISSUE, onDone?: () => void) {
   get.mockImplementation((path: string) => {
     if (path === '/team/v1/issues/i1') return Promise.resolve(issue);
     if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
@@ -67,7 +67,7 @@ function mount(issue: Record<string, unknown> = ISSUE) {
   });
   return render(
     <MemoryRouter>
-      <IssueDetailBody issueId="i1" />
+      <IssueDetailBody issueId="i1" onDone={onDone} />
     </MemoryRouter>,
   );
 }
@@ -88,6 +88,14 @@ afterEach(() => {
 });
 
 describe('任务详情改属性先变后同步', () => {
+  it('未完成任务可从详情直接归档当前通知', async () => {
+    const archive = vi.fn();
+    mount(ISSUE, archive);
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.archiveNotification' }));
+    expect(archive).toHaveBeenCalledOnce();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
   it('点完属性值立刻变，服务端返回后以返回为准', async () => {
     let done: (v: unknown) => void = () => {};
     patch.mockReturnValue(new Promise((r) => (done = r)));
