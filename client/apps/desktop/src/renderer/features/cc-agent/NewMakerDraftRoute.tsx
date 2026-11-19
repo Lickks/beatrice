@@ -2915,7 +2915,7 @@ export function NewMakerDraftRoute() {
   }, []);
 
   useLayoutEffect(() => {
-    if (location.state?.workspacePrompt !== 'generic' || !defaultProject || !awbRequireRemoteWorkspace()) return;
+    if (location.state?.workspacePrompt !== 'generic' || !awbRequireRemoteWorkspace()) return;
     const current = getDraft();
     if (defaultProjectRequest.current?.key !== location.key) {
       defaultProjectRequest.current = {
@@ -2924,18 +2924,23 @@ export function NewMakerDraftRoute() {
     }
     const request = defaultProjectRequest.current;
     if (request.applied) return;
-    if (current.deviceLinkDeviceId || current.workingDir !== request.previous ||
+    const consumeIntent = () => {
+      request.applied = true;
+      const { workspacePrompt: _consumed, ...state } = location.state as Record<string, unknown>;
+      navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state });
+    };
+    if (!defaultProject || current.deviceLinkDeviceId || current.workingDir !== request.previous ||
       modePickerSelectionSeqRef.current !== request.seq || getDraftPresence(NEW_MAKER_DRAFT_KEY) ||
       sendInFlightRef.current) {
-      request.applied = true;
+      consumeIntent();
       return;
     }
     if (!projectPickerOptions.some(({ path }) => path === defaultProject)) return;
-    request.applied = true;
     if (current.workingDir !== defaultProject) {
       applyDraftTarget({ deviceId: null, deviceName: null, workingDir: defaultProject });
     }
-  }, [applyDraftTarget, defaultProject, location.key, location.state, projectPickerOptions]);
+    consumeIntent();
+  }, [applyDraftTarget, defaultProject, location, navigate, projectPickerOptions]);
 
   /**
    * 换设备(#807)。**一并清掉 workingDir 与 extraDirs** —— 上一台机器的路径在新机器上

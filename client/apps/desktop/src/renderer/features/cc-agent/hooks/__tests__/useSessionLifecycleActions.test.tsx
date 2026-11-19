@@ -137,7 +137,7 @@ describe('useSessionLifecycleActions archive optimistic ordering', () => {
     expect(mocks.beginStatusTransition.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.navigate.mock.invocationCallOrder[0],
     );
-    expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/new');
+    expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
     expect(mocks.completeStatusTransition).toHaveBeenCalledWith(
       { sessionId: 'session-1', token: 1 },
       expect.objectContaining({ id: 'session-1', status: 'archived' }),

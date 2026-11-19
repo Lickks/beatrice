@@ -56,7 +56,7 @@ export function CCAgentIndexRedirect() {
       };
 
       if (last?.kind === 'new') {
-        if (!cancelled) navigate('/cc-agent/new', { replace: true });
+        if (!cancelled) navigate('/cc-agent/new', { replace: true, state: { workspacePrompt: 'generic' } });
         return;
       }
 
@@ -78,7 +78,7 @@ export function CCAgentIndexRedirect() {
         }
       }
       // 列表为空 → transient draft route(无后端 session)
-      if (!cancelled) navigate('/cc-agent/new', { replace: true });
+      if (!cancelled) navigate('/cc-agent/new', { replace: true, state: { workspacePrompt: 'generic' } });
     })();
 
     return () => {

@@ -89,12 +89,12 @@ export function useProjectGroups(
               displayLabel: entry.host ?? ssh.host,
             }
           : null,
-        displayName: entry.name,
+        displayName: projectAliases?.get(projectKey) || entry.name,
         segments: 1,
         sessions: [],
         latestActivityAt: '',
       });
     }
     return { ...groups, projects };
-  }, [equivalentResult, groups, enrichedProjects, includeEmptyProjects, sshHosts, knownProjects]);
+  }, [equivalentResult, groups, enrichedProjects, includeEmptyProjects, sshHosts, knownProjects, projectAliases]);
 }

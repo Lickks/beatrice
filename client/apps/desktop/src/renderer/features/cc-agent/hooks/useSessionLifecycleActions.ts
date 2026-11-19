@@ -103,7 +103,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         // 后再用 patchLocal 从所有桶移除。
         const archivedRowStaysInList = listFilter === 'all';
         const leaveArchivedSession = () => {
-          if (sessionId === activeSessionId) navigate('/cc-agent/new');
+          if (sessionId === activeSessionId) navigate('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
         };
         if (archivedRowStaysInList) {
           flushSync(leaveArchivedSession);
