@@ -211,6 +211,53 @@ function makeHarness(opts?: {
   return { scheduler, storage, clock, runner, fireCalls };
 }
 
+describe('Scheduler automatic deadlines', () => {
+  it('arms the next deadline after creation and runs without a manual tick', async () => {
+    vi.useFakeTimers();
+    const storage = new InMemoryStorage();
+    const runner = { fire: vi.fn(async () => ({ sessionId: 'session' })) };
+    const scheduler = new Scheduler({ storage, runner, generateId: makeIdGen() });
+    try {
+      await scheduler.start();
+      await scheduler.create({ ...baseInput, intervalMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(runner.fire).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runner.fire).toHaveBeenCalledTimes(1);
+    } finally {
+      await scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('dispatches another deadline while a prior run is still in flight', async () => {
+    vi.useFakeTimers();
+    let finishFirst!: () => void;
+    const first = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const runner = {
+      fire: vi.fn(async (schedule: Schedule) => {
+        if (schedule.name === 'long run') await first;
+        return { sessionId: schedule.id };
+      }),
+    };
+    const scheduler = new Scheduler({
+      storage: new InMemoryStorage(), runner, generateId: makeIdGen(), maxConcurrentRuns: 2,
+    });
+    try {
+      await scheduler.start();
+      await scheduler.create({ ...baseInput, name: 'long run', intervalMs: 5_000 });
+      await scheduler.create({ ...baseInput, name: 'next run', intervalMs: 7_000 });
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(runner.fire.mock.calls.map(([schedule]) => schedule.name)).toEqual(['long run', 'next run']);
+    } finally {
+      finishFirst();
+      await vi.advanceTimersByTimeAsync(0);
+      await scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('Scheduler', () => {
   let h: Harness;
   beforeEach(() => {

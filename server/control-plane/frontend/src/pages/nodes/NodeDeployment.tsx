@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../../adminEvents";
 import { Link } from "react-router-dom";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { getNodeDeployment, nodeInstallAction, startNodeInstall, type NodeDeploymentOverview, type NodeInstallJob } from "../../api";
@@ -38,7 +39,8 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
   const load = useCallback(async () => {
     try { setOverview(await getNodeDeployment(token)); } catch (reason) { setError(message(reason)); }
   }, [token]);
-  useEffect(() => { void load(); const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 3000); return () => window.clearInterval(timer); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useAdminEvents(token, (topic) => topic === "node-deployments" || topic === "node-upgrades", () => void load());
   useEffect(() => { setConfirmed(false); setCode(""); setCleanup(false); setEditingConnection(false); setConnection({password: "", private_key: "", passphrase: "", sudo_password: ""}); }, [selected, overview?.jobs.find(j => j.id === selected)?.status]);
   const job = overview?.jobs.find(j => j.id === selected);
   const currentStep = Math.max(0, STEPS.findIndex(([step]) => step === stepGroup(job?.step || "connect")));

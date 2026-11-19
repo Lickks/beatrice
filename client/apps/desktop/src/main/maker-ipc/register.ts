@@ -936,7 +936,7 @@ import {
   tapWindowBroadcast,
 } from '../device-link/broadcast-tap.js';
 import { emitSessionCreated } from '../localDb/ipc/sessionCreatedBroadcast.js';
-import { setBusyProbe as setDeviceLinkBusyProbe } from '../device-link/index.js';
+import { notifyDeviceLinkBusyChanged, setBusyProbe as setDeviceLinkBusyProbe } from '../device-link/index.js';
 import {
   markRemoteSettingPersistedInsideHandler,
   setRemoteReviewInputGuard as setDeviceLinkRemoteReviewInputGuard,
@@ -6174,9 +6174,10 @@ export function registerModelVisibilitySyncIpc(): void {
 export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions): void {
   log.info('registering maker:* IPC handlers');
   getAgentIslandService()?.setPermissionResolver(resolvePendingPermissionFromAgentIsland);
-  sessionTurnActivityTracker.setTurnKeepaliveChangeListener(
-    options.onAnySessionTurnKeepaliveChange ?? null,
-  );
+  sessionTurnActivityTracker.setTurnKeepaliveChangeListener((isRunning) => {
+    options.onAnySessionTurnKeepaliveChange?.(isRunning);
+    notifyDeviceLinkBusyChanged();
+  });
   gitSnapshotCoordinator = createGitSnapshotCoordinator(maker);
   // 接上 DB 改名通知(用户手动改名后自动起名收手)与拦截意识探针(装了
   // will-user-message 钩子时不把用户原话送去标题模型)。
@@ -6184,9 +6185,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     isUserMessageScreeningActive: hasEnabledUserMessageHookGhost,
   });
 
-  // device-link busy presence:把「本机是否有 turn 在跑」探针注入 device-link host,
-  // 它每 5s 取一次、翻转才上报,让控制端设备列表显示 busy 三态(规则 2:回调注入解耦)。
+  // Turn 边沿触发 presence 更新，探针取当前全部会话的忙闲。
   setDeviceLinkBusyProbe(() => anySessionInTurn(maker));
+  notifyDeviceLinkBusyChanged();
 
   // device-link 参数级收敛:远程 create-session 的 workingDir / worktree:create 的 baseRepo
   // 必须是本机当前可访问的目录,挡掉控制端用任意路径越权起进程或执行 git。

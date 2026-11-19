@@ -64,6 +64,8 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    deadline_delay,
+    wake_job,
     can_invoke_employee,
     check_len,
     check_revision,
@@ -713,34 +715,54 @@ def _apply_archived(session: Session, issue: tm.TeamIssue, f: dict[str, Any], ch
         changes.add("archived_at")
 
 
-#: 自动归档每小时扫一次
-AUTO_ARCHIVE_SEC = 3600.0
+def _auto_archive_spaces(session: Session) -> dict[str, int]:
+    return {space.id: space.settings_json["auto_archive_days"] for space in session.scalars(select(tm.TeamSpace))
+            if isinstance((space.settings_json or {}).get("auto_archive_days"), int)}
+
+
+def _archive_conditions(session: Session, space_id: str) -> tuple[Any, ...]:
+    closed = [key for key in status_map(session, space_id) if is_terminal(session, space_id, key)]
+    return (tm.TeamIssue.space_id == space_id, tm.TeamIssue.archived_at.is_(None),
+            tm.TeamIssue.status.in_(closed))
 
 
 def auto_archive(ctx: TeamContext, now: str | None = None) -> int:
-    """开了「结束满 N 天自动归档」的团队空间：结束（done / cancelled 分类）后 N 天没再动过的任务归档。
-    以 ``updated_at`` 为准（改状态会刷新它），归档以系统身份记一条动态。返回归档了几条。"""
-    from datetime import timedelta
-
+    """按空间设置归档过了静置期的结束任务。以任务最近更新时间为准。"""
     count = 0
     current = parse_iso(now) if now else now_dt()
     with ctx.session() as session:
-        spaces = [(sp.id, int(sp.settings_json["auto_archive_days"])) for sp in session.scalars(select(tm.TeamSpace))
-                  if isinstance((sp.settings_json or {}).get("auto_archive_days"), int)]
-    for space_id, days in spaces:
+        spaces = _auto_archive_spaces(session)
+    for space_id, days in spaces.items():
         cutoff = iso(current - timedelta(days=days))
         with ctx.session() as session:
-            closed = [k for k, st in status_map(session, space_id).items()
-                      if is_terminal(session, space_id, k)]
             ids = list(session.scalars(select(tm.TeamIssue.id).where(
-                tm.TeamIssue.space_id == space_id, tm.TeamIssue.archived_at.is_(None),
-                tm.TeamIssue.status.in_(closed or [""]), tm.TeamIssue.updated_at < cutoff).limit(500)))
+                *_archive_conditions(session, space_id), tm.TeamIssue.updated_at < cutoff).limit(500)))
         for issue_id in ids:
             with ctx.session() as session:
+                issue = session.get(tm.TeamIssue, issue_id, with_for_update=True, populate_existing=True)
+                space = session.get(tm.TeamSpace, space_id)
+                configured = (space.settings_json or {}).get("auto_archive_days") if space else None
+                if (issue is None or not isinstance(configured, int) or issue.archived_at or
+                        issue.updated_at >= iso(current - timedelta(days=configured)) or
+                        not is_terminal(session, space_id, issue.status)):
+                    continue
                 update_issue(session, ctx, issue_id, actor_type=ACTOR_SYSTEM, actor_id="", fields={"archived": True},
                              suppress_run=True)
                 count += 1
     return count
+
+
+def _run_auto_archive(ctx: TeamContext) -> float | None:
+    auto_archive(ctx)
+    deadlines = []
+    with ctx.session() as session:
+        for space_id, days in _auto_archive_spaces(session).items():
+            oldest = parse_iso(session.scalar(select(func.min(tm.TeamIssue.updated_at)).where(
+                *_archive_conditions(session, space_id))))
+            if oldest is not None:
+                deadlines.append(oldest + timedelta(days=days))
+    delay = deadline_delay(min(deadlines, default=None))
+    return max(0.1, delay) if delay is not None else None
 
 
 def is_blocked(session: Session, space_id: str, status: str) -> bool:
@@ -2290,7 +2312,15 @@ def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["issues"] = sys.modules[__name__]
-    ctx.jobs.add("team-issue-auto-archive", AUTO_ARCHIVE_SEC, lambda: auto_archive(ctx))
+    ctx.jobs.add_deadline("team-issue-auto-archive", lambda: _run_auto_archive(ctx), threaded=True)
+
+    def reschedule_archive(session: Session, issue: tm.TeamIssue, **_: Any) -> None:
+        space = session.get(tm.TeamSpace, issue.space_id)
+        if space is not None and (space.settings_json or {}).get("auto_archive_days"):
+            wake_job(session, "team-issue-auto-archive")
+
+    ctx.bus.on("issue.created", reschedule_archive)
+    ctx.bus.on("issue.updated", reschedule_archive)
     ctx.bus.on("issue.created", lambda session, **kw: _on_issue_created_unblock(ctx, session, **kw))
     ctx.bus.on("issue.updated", lambda session, **kw: _on_issue_updated_unblock(ctx, session, **kw))
     current_user = user_dependency(ctx)

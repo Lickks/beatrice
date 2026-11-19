@@ -516,6 +516,7 @@ class CodexHost:
         # 绑定的 socket 路径。
         self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
+        self.on_usage_directory_ready: Callable[[Operator, Path], None] | None = None
         # 订阅模式下最近一次交给各 operator daemon 的 access token：daemon 回头说它
         # 401 了，平台就知道「坏的是哪一张」，文件里已经换过就不必再续一次。
         self._issued_tokens: dict[str, str] = {}
@@ -752,6 +753,7 @@ class CodexHost:
                 raise CodexError("Codex is updating", "engine_updating")
             control = self.control_socket(op_id)
             if self._daemon_running(op_id, op):
+                self._watch_usage(op)
                 return control
 
             # socket 探测(含它自己的重试)都没连上,不代表 daemon 真死了——它的
@@ -768,6 +770,7 @@ class CodexHost:
                     poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
                 if settled:
+                    self._watch_usage(op)
                     return control
                 log.warning(
                     "codex daemon socket unreachable after %.1fs (operator=%s); restarting",
@@ -776,7 +779,13 @@ class CodexHost:
 
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
-            return self._spawn_daemon(op_id, op, sock)
+            ready = self._spawn_daemon(op_id, op, sock)
+            self._watch_usage(op)
+            return ready
+
+    def _watch_usage(self, op: Operator | None) -> None:
+        if op is not None and self.on_usage_directory_ready is not None:
+            self.on_usage_directory_ready(op, codex_home_dir(op.personal_root))
 
     def _stale_daemon_pattern(self, sock: Path) -> str:
         """按命令行匹配这个 operator 的 codex daemon——``_kill_stale_daemons``

@@ -116,7 +116,7 @@ describe('Team raw conversation projection', () => {
     }
   });
 
-  it('reconciles a missed final notification automatically while the connection stays open (D-1963)', async () => {
+  it('does not query idle conversations and catches up on reconnect (D-1963)', async () => {
     vi.useFakeTimers();
     const previousVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
@@ -126,8 +126,12 @@ describe('Team raw conversation projection', () => {
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(hook.result.current.state?.messages[0].content).toBe('partial');
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(replay).toHaveBeenLastCalledWith({ chatId: 'c1', afterSeq: 1 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(replay).toHaveBeenCalledTimes(1);
+      replay.mockResolvedValueOnce(page([entry(1, { type: 'text', data: { text: 'partial complete', isFinal: true } }), entry(3, { type: 'done', data: {} })], { reset: true }));
+      act(() => bus.emit({ type: 'reset' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(replay).toHaveBeenLastCalledWith({ chatId: 'c1', afterSeq: 1, reset: true });
       expect(hook.result.current.state?.messages[0]).toMatchObject({ content: 'partial complete', isStreaming: false });
       const calls = replay.mock.calls.length;
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
@@ -148,17 +152,19 @@ describe('Team raw conversation projection', () => {
     vi.useFakeTimers();
     teamQueryClient.clear();
     const running = { id: 'r1', model: 'model-a', status: 'running', completed_at: null, usage: { input_tokens: 2, output_tokens: 3, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 } };
-    // 首次按 `GET /team/v1/runs?ids=` 批量取（返回数组），之后进行中的运行走单条轮询
+    // 首次批量取，收到状态事件后只重取该运行。
     const single = vi.fn().mockResolvedValue({ ...running, status: 'completed', completed_at: '2026-10-31T00:00:01Z' });
     runApi.get.mockImplementation((path: string) => (path.startsWith('/team/v1/runs?ids=') ? Promise.resolve([running]) : single(path)));
-    const first = renderHook(({ active }) => useConversationRunMetadata(['r1', 'r1'], active), { initialProps: { active: 'r1' as string | null } });
-    const second = renderHook(() => useConversationRunMetadata(['r1'], 'r1'));
+    const first = renderHook(() => useConversationRunMetadata(['r1', 'r1']));
+    const second = renderHook(() => useConversationRunMetadata(['r1']));
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(10); });
       expect(runApi.get).toHaveBeenCalledTimes(1);
       expect(first.result.current.get('r1')?.status).toBe('running');
-      first.rerender({ active: null });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(runApi.get).toHaveBeenCalledTimes(1);
+      act(() => bus.emit({ type: 'run:completed', payload: { id: 'r1' } }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
       expect(first.result.current.get('r1')?.status).toBe('completed');
       expect(second.result.current.get('r1')?.completed_at).toBe('2026-10-31T00:00:01Z');
     } finally { first.unmount(); second.unmount(); teamQueryClient.clear(); vi.useRealTimers(); }

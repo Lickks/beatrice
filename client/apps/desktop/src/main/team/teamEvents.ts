@@ -20,6 +20,14 @@ import { teamConversationReplay } from './teamConversationRuntime.js';
 export const TEAM_EVENT_CHANNEL = 'team:event';
 
 type Frame = Record<string, unknown>;
+const frameListeners = new Set<(frame: Frame) => void>();
+
+export function subscribeMainTeamEvents(listener: (frame: Frame) => void): () => void {
+  frameListeners.add(listener);
+  if (teamEventStream.connected) listener({ type: 'connection', state: 'open' });
+  teamEventStream.start();
+  return () => { frameListeners.delete(listener); };
+}
 
 /** raw SDK 事件只在 main 获取；SSE 对 Renderer 只广播聊天失效提示。 */
 export function rendererTeamFrame(frame: Frame): Frame | null {
@@ -36,6 +44,7 @@ export function rendererTeamFrame(frame: Frame): Frame | null {
 function broadcast(frame: Frame): void {
   const safe = rendererTeamFrame(frame);
   if (!safe) return;
+  for (const listener of frameListeners) listener(safe);
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(TEAM_EVENT_CHANNEL, safe);
   }
@@ -72,6 +81,7 @@ export function parseSseChunk(buffer: string, onFrame: (data: Frame) => void): s
 
 class TeamEventStream {
   private started = false;
+  connected = false;
   private req: http.ClientRequest | null = null;
   /** 上一条连接断过（或被主动重连）：下一次 `ready` 到来时通知渲染进程整页重取 */
   private needsReset = false;
@@ -91,6 +101,7 @@ class TeamEventStream {
   }
 
   private reconnect(delayMs: number): void {
+    this.connected = false;
     this.needsReset = true;
     teamConversationReplay.invalidateLive();
     this.generation += 1;
@@ -118,12 +129,14 @@ class TeamEventStream {
       headers: { Authorization: `Bearer ${endpoint.token}`, Accept: 'text/event-stream' },
     });
     this.req = req;
+    // Server sends an SSE keepalive every 15s. Reconnect if a half-open stream stops delivering bytes.
+    req.setTimeout(45_000, () => this.scheduleRetry(gen));
     req.on('response', (res) => {
       if (gen !== this.generation) return res.destroy();
       if (res.statusCode === 401) {
         res.resume();
         void refreshAwbSession().then(
-          () => this.reconnect(0),
+          () => { if (gen === this.generation) this.reconnect(0); },
           () => this.scheduleRetry(gen),
         );
         return;
@@ -133,14 +146,15 @@ class TeamEventStream {
         this.scheduleRetry(gen);
         return;
       }
-      this.backoffMs = 500;
-      broadcast({ type: 'connection', state: 'open' });
       let buffer = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
         buffer = parseSseChunk(buffer + chunk, (frame) => {
           if (gen !== this.generation) return;
           if (frame.type === 'ready') {
+            this.connected = true;
+            this.backoffMs = 500;
+            broadcast({ type: 'connection', state: 'open' });
             if (this.needsReset) broadcast({ type: 'reset' });
             this.needsReset = false;
             return;
@@ -155,6 +169,7 @@ class TeamEventStream {
       res.on('error', () => this.scheduleRetry(gen));
     });
     req.on('error', () => this.scheduleRetry(gen));
+    req.on('close', () => this.scheduleRetry(gen));
     req.end();
   }
 

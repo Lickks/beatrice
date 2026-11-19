@@ -162,16 +162,20 @@ class Upgrader:
         self.installer = Installer(self)
         while True:
             try:
-                if self.installer.tick():
-                    time.sleep(POLL_SEC)
-                    continue
-                job = self._request("POST", "/upgrader/claim")
+                if self.installer.busy():
+                    self.installer.thread.join()
+                claim = self._request("POST", "/upgrader/claim", {
+                    "public_key": self.installer.public, "wait_sec": 25,
+                }, timeout=35)
             except (urllib.error.URLError, OSError, ValueError) as error:
                 log.warning("claim failed: %s", error)
                 time.sleep(POLL_SEC)
                 continue
-            if not job:
-                time.sleep(POLL_SEC)
+            if not claim:
+                continue
+            job = claim["job"]
+            if claim["kind"] == "install":
+                self.installer.start(job)
                 continue
             log.info("job %s: upgrade %s to %s", job["id"], ",".join(job["node_ids"]), job["version"])
             status, results, error = self.run(job)

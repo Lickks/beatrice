@@ -105,9 +105,11 @@ class ModelCatalogSnapshotManager:
         current_mode: Callable[[], str] | None = None,
         engine: str = DEFAULT_ENGINE,
         refresh_timeout_seconds: float = MODEL_CATALOG_REFRESH_TIMEOUT_SEC,
+        on_changed: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
+        self._on_changed = on_changed
         self.ttl_seconds = ttl_seconds
         # 后台收敛的看门狗预算：超过它还没落地，就记明确失败，而不是永远 loading。
         self.refresh_timeout_seconds = refresh_timeout_seconds
@@ -123,11 +125,11 @@ class ModelCatalogSnapshotManager:
         self._started_at: float | None = None
         self._idle = threading.Event()
 
-    def get(self) -> dict[str, Any]:
+    def get(self, *, refresh: bool = True) -> dict[str, Any]:
         mode = self._mode()
         state = self._load_state()
         snapshot = self._bucket(state, mode, self.engine)
-        if self._is_stale(snapshot) or not self._matches_mode(snapshot, mode):
+        if refresh and (self._is_stale(snapshot) or not self._matches_mode(snapshot, mode)):
             self.refresh_background()
             state = self._load_state()
             snapshot = self._bucket(state, mode, self.engine)
@@ -157,6 +159,8 @@ class ModelCatalogSnapshotManager:
                 name=f"model-catalog-refresh-{self.engine}",
                 daemon=True,
             )
+            if self._on_changed is not None:
+                self._on_changed()
             thread.start()
             return True
 
@@ -194,6 +198,8 @@ class ModelCatalogSnapshotManager:
             self._loading = False
             self._started_at = None
             self._idle.set()
+        if self._on_changed is not None:
+            self._on_changed()
 
     def _watchdog_record_failure(self, error: str) -> None:
         """超时看门狗：把这次刷新记成明确失败，last-good 目录原样保留。

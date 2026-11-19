@@ -490,7 +490,7 @@ async function initStore(store: FileTreeStore): Promise<void> {
       });
 
     store.watcherOff = onFileTreeEventFor(store.deviceId, (event) => {
-      if (event.workdir !== store.workdir) return;
+      if (event.workdir !== store.workdir || event.type === 'git-status') return;
       // AWB 扩展事件,上游没有该类型:watch 服务重连后要求整树重拉,而不是当
       // 单个文件变更走合并队列(resync 的 relPath 恒为空,合并窗口没有意义)。
       if (event.type === 'resync') {

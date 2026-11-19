@@ -286,6 +286,7 @@ class CcMgrHost:
         # bridge connect to a dead one (hello hangs).
         self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
+        self.on_usage_directory_ready: Callable[[Operator, Path], None] | None = None
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -462,6 +463,8 @@ class CcMgrHost:
 
             if running:
                 if not for_claude or not self._no_credential_marker(sock).exists():
+                    if for_claude and op is not None and self.on_usage_directory_ready is not None:
+                        self.on_usage_directory_ready(op, sock.parent)
                     return sock
                 # 回连拉起的 daemon 没带 token，上面没有 Claude 会话。凭证还没来就原样拒绝，
                 # 不动它；来了才重起带上，Codex 的回连桥会自己接回来。
@@ -475,7 +478,10 @@ class CcMgrHost:
             # same second" path.
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
-            return self._spawn_daemon(op_id, op, sock, for_claude=for_claude)
+            ready = self._spawn_daemon(op_id, op, sock, for_claude=for_claude)
+            if for_claude and op is not None and self.on_usage_directory_ready is not None:
+                self.on_usage_directory_ready(op, ready.parent)
+            return ready
 
     def _no_credential_marker(self, sock: Path) -> Path:
         """标记当前 daemon 没带 Claude token。节点重启后接回的 daemon 不在内存里，要落盘。"""

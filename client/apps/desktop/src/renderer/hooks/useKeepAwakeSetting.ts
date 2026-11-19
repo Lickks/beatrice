@@ -3,9 +3,9 @@
  * ---------------------------------------------------------------------------
  * keepAwake 落在 device-link settings store(main 用 powerSaveBlocker 防休眠),
  * 但 UI 上归入「应用行为」section,与「远程控制 / 我的设备」不在同一个 tab。为避免
- * 在「应用行为」里挂上 useDeviceLinkSettings 那套 30s 设备列表轮询 / presence 订阅,
+ * 在「应用行为」里挂上 useDeviceLinkSettings 那套 设备列表读取 / presence 订阅,
  * 这里只做最小数据层:挂载时读一次 getState 取初值 + setKeepAwake 走 IPC(乐观更新
- * + toast + 失败回滚)。跨实例同步由 main 的 5s 轮询负责(见 device-link/index.ts),
+ * + toast + 失败回滚)。跨实例同步由 main 的文件变更监听负责(见 device-link/index.ts),
  * 渲染层只反映本进程当前值。
  */
 

@@ -253,30 +253,35 @@ function ScopedSubagentsBody({
         if (timer) clearTimeout(timer);
       };
     }
-    void loadRuns();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => {
+      void loadRuns();
+      setDetailRefreshVersion((version) => version + 1);
+      setTranscriptRefreshVersion((version) => version + 1);
+    };
     const unsubscribe = window.electronAPI.localDb.subagentRuns.onChanged((payload, ownerStamp) => {
       if (!isCurrentSubagentRunsChange(payload, ownerStamp, ctx.sessionId)) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        void loadRuns();
-        setDetailRefreshVersion((version) => version + 1);
-        setTranscriptRefreshVersion((version) => version + 1);
-      }, 50);
+      timer = setTimeout(refresh, 50);
     });
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    void loadRuns();
     return () => {
       if (timer) clearTimeout(timer);
       unsubscribe();
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
     };
   }, [ctx.sessionId, loadRuns, remoteDevice, visible]);
 
   /**
-   * Anything still open in the local list. `queued` is projected as `running`
-   * by the time it reaches here, so the terminal set is the whole vocabulary.
+   * Detached Pi can outlive its event source. Claude Code and Codex publish their
+   * persisted observations through onChanged.
    */
   const hasUnfinishedLocalRun = useMemo(
     () => !remoteDevice && runs.some((run) => (
-      run.status !== 'completed' && run.status !== 'failed' && run.status !== 'stopped'
+      run.provider === 'pi' && run.status !== 'completed' && run.status !== 'failed' && run.status !== 'stopped'
     )),
     [remoteDevice, runs],
   );

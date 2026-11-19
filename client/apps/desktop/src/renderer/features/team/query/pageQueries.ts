@@ -623,8 +623,6 @@ export const wakeupKeys = {
     ['workspaces', spaceId, 'wakeups', 'runs', issueId, wakeupId, lastRunId] as const,
 };
 
-/** 空间唤醒清单：照 Multica 每 10 秒再取一次（下次触发时间、剩余时间靠它走），事件来了立刻刷 */
-export const WAKEUP_INVENTORY_POLL_MS = 10_000;
 export const wakeupInventoryOptions = (spaceId: string, params: WakeupInventoryParams) =>
   queryOptions({
     queryKey: wakeupKeys.inventory(spaceId, params),
@@ -641,7 +639,6 @@ export const wakeupInventoryOptions = (spaceId: string, params: WakeupInventoryP
         })}`,
       ),
     enabled: !!spaceId,
-    refetchInterval: WAKEUP_INVENTORY_POLL_MS,
     // 翻页 / 换筛选时先留着上一份
     placeholderData: (prev) => prev,
   });

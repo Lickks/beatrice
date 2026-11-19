@@ -10,13 +10,16 @@ vi.mock('../awbUsageIdentity', () => ({
 }));
 
 const rpc = vi.fn();
+let notifyUsage = (_event: unknown) => {};
 const fullUsage = (totals: Record<string, number>) => ({ result: { totals, errors: [] } });
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 10, 19, 12));
   rpc.mockReset();
-  vi.stubGlobal('electronAPI', { awb: { rpc } });
+  vi.stubGlobal('electronAPI', { awb: { rpc }, team: { startEvents: vi.fn(async () => true),
+    onEvent: (callback: typeof notifyUsage) => { notifyUsage = callback; return () => { notifyUsage = () => {}; }; },
+  } });
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
 });
 
@@ -44,6 +47,9 @@ describe('useAwbSessionTokens', () => {
     expect(result.current.activeRow?.tokens).toBe(368_300_000);
     expect(result.current.otherRow?.tokens).toBe(7);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(rpc).toHaveBeenCalledTimes(1);
+    notifyUsage({ type: 'personal_usage:changed' });
+    await act(() => vi.advanceTimersByTimeAsync(75));
     expect(result.current.footer?.tokens).toBe(953_700_000);
     expect(result.current.activeRow?.tokens).toBe(953_700_000);
     unmount();

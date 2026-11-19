@@ -30,6 +30,7 @@ import {
   isProviderModelRouteDisabled,
   isProviderRouteSuspended,
 } from '../utility-model/oneShotCandidates';
+import { onModelDisableOverridesChanged } from '../maker-host/model-disable-store';
 import { EmbeddingWorker } from './EmbeddingWorker';
 import { VecTableRegistry, type VecTableSpec } from './VecTableRegistry';
 import {
@@ -109,6 +110,7 @@ function embeddingDisabledError(modelId: string): Error & { code: string } {
 export class EmbeddingService {
   private readonly registry: VecTableRegistry;
   private readonly worker: EmbeddingWorker;
+  private unsubscribeModelDisable: (() => void) | undefined;
 
   constructor(private readonly deps: EmbeddingServiceDeps) {
     this.registry = new VecTableRegistry(deps.getDbClient, deps.log);
@@ -130,10 +132,13 @@ export class EmbeddingService {
 
   start(): void {
     this.registry.preload();
+    this.unsubscribeModelDisable ??= onModelDisableOverridesChanged(() => this.worker.wake());
     this.worker.start();
   }
 
   async stop(): Promise<void> {
+    this.unsubscribeModelDisable?.();
+    this.unsubscribeModelDisable = undefined;
     await this.worker.stop();
   }
 
@@ -172,6 +177,7 @@ export class EmbeddingService {
         skipped: result.skipped,
       }),
     );
+    if (result.inserted > 0) this.worker.wake();
     return result;
   }
 

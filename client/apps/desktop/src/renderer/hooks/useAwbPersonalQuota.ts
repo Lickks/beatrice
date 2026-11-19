@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';
-import type { TeamEvent } from '@/features/team/events';
+import { subscribeAwbUsageChanges } from './awbUsageEvents';
 import {
   getAwbUsageGeneration,
   isAwbUsageConfigured,
@@ -14,9 +13,6 @@ export interface AwbPersonalQuotaWindow {
   resetsAt: number | null;
 }
 
-const POLL_MS = 180_000;
-// 节点每 10 秒扫描一次引擎用量，回合结束的通知可能早于记账。
-const POST_TURN_READ_MS = 12_000;
 const RESET_RETRY_MS = 5_000;
 const RESET_RETRY_WINDOW_MS = 60_000;
 const listeners = new Set<() => void>();
@@ -27,8 +23,8 @@ const emptyStatus = { failed: false, refreshing: false };
 let status = emptyStatus;
 let readStartedAt = -Infinity;
 let nextReadAt = 0;
-let postTurnReadAt = Infinity;
-let remainingPostTurnReads = 0;
+let retries = 0;
+let unsubscribeChanges: (() => void) | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function getSnapshot(): AwbPersonalQuotaWindow | null {
@@ -75,7 +71,8 @@ function scheduleRead(): void {
   const resetDeadline = resetAt > 0 && resetReadAt <= resetAt + RESET_RETRY_WINDOW_MS
     ? resetReadAt
     : Infinity;
-  const dueAt = Math.min(nextReadAt, postTurnReadAt, resetDeadline);
+  const dueAt = Math.min(nextReadAt, resetDeadline);
+  if (!Number.isFinite(dueAt)) return;
   const delay = dueAt - Date.now();
   if (delay > 0) {
     timer = setTimeout(scheduleRead, delay);
@@ -89,33 +86,25 @@ async function readQuota(): Promise<void> {
   reading = true;
   setReadStatus(status.failed, true);
   readStartedAt = Date.now();
-  nextReadAt = readStartedAt + POLL_MS;
-  if (postTurnReadAt <= readStartedAt) {
-    remainingPostTurnReads -= 1;
-    postTurnReadAt = remainingPostTurnReads > 0 ? readStartedAt + POST_TURN_READ_MS : Infinity;
-  }
+  nextReadAt = Infinity;
   try {
     const response = await window.electronAPI.awb.rpc('quota_status', {});
     if (owner === getAwbUsageGeneration()) {
       publish(parseStatus(response.result));
+      retries = 0;
       setReadStatus(false, false);
     }
   } catch {
-    if (owner === getAwbUsageGeneration()) setReadStatus(true, false);
+    if (owner === getAwbUsageGeneration()) {
+      setReadStatus(true, false);
+      if (retries++ < 3) nextReadAt = Math.min(nextReadAt, Date.now() + RESET_RETRY_MS * retries);
+    }
   } finally {
     if (owner === getAwbUsageGeneration()) {
       reading = false;
       scheduleRead();
     }
   }
-}
-
-function refreshAfterTurn(): void {
-  const now = Date.now();
-  if (!reading) nextReadAt = now;
-  postTurnReadAt = now + POST_TURN_READ_MS;
-  remainingPostTurnReads = 2;
-  scheduleRead();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -126,36 +115,23 @@ function subscribe(listener: () => void): () => void {
       reading = false;
       readStartedAt = -Infinity;
       nextReadAt = 0;
-      postTurnReadAt = Infinity;
-      remainingPostTurnReads = 0;
+      retries = 0;
       setReadStatus(false, false);
       publish(null);
       scheduleRead();
     });
-    // 设置页会卸载额度入口。继续接收回合通知，返回时再取数。
-    window.electronAPI?.maker?.onEvent?.((payload, ownerStamp?: unknown) => {
-      if (!isDataOwnerPushCurrent(ownerStamp)) return;
-      if ((payload as { refreshAwbPersonalQuota?: boolean } | null)?.refreshAwbPersonalQuota === true)
-        refreshAfterTurn();
-    });
-    // 团队私人对话在控制面运行。它的终态事件只推给这次对话的用户。
-    window.electronAPI?.team?.onEvent?.((raw, ownerStamp?: unknown) => {
-      if (!isDataOwnerPushCurrent(ownerStamp)) return;
-      const event = raw as TeamEvent<{ chat_id?: string }> | null;
-      if (
-        event?.payload?.chat_id &&
-        (event.type === 'run:completed' || event.type === 'run:failed' || event.type === 'run:cancelled')
-      ) refreshAfterTurn();
-    });
   }
   if (listeners.size === 1) {
-    document.addEventListener('visibilitychange', scheduleRead);
-    scheduleRead();
+    unsubscribeChanges = subscribeAwbUsageChanges(
+      ['personal_usage:changed', 'personal_quota:changed'], retryAwbPersonalQuota,
+    );
+    retryAwbPersonalQuota();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
-      document.removeEventListener('visibilitychange', scheduleRead);
+      unsubscribeChanges?.();
+      unsubscribeChanges = undefined;
       clearTimeout(timer);
     }
   };
@@ -183,5 +159,6 @@ export function useAwbPersonalQuotaStatus(enabled: boolean): typeof emptyStatus 
 
 export function retryAwbPersonalQuota(): void {
   nextReadAt = Date.now();
+  if (!reading) retries = 0;
   scheduleRead();
 }

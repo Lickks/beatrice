@@ -139,6 +139,20 @@ def test_watch_reports_changes_and_rejects_non_dir(me: Node, workspace: str) -> 
     finally:
         sock.close()
 
+    git = me.must("workspace_exec", {"workspace": workspace, "cmd": "git init -q watched"})
+    assert git["exitCode"] == 0, git
+    repo_sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"})
+    try:
+        ready = json.loads(repo_sock.recv(timeout=5))
+        assert ready["type"] == "ready" and ready["git_status"] is True, ready
+        staged = me.must("workspace_exec", {"workspace": workspace, "cmd": "git -C watched add new.txt"})
+        assert staged["exitCode"] == 0, staged
+        msg = json.loads(repo_sock.recv(timeout=5))
+        assert msg["type"] == "events"
+        assert {"type": "git-status", "relPath": ""} in msg["events"]
+    finally:
+        repo_sock.close()
+
     me.must("fs_write", {"workspace": workspace, "path": "not_a_dir.txt", "content": "x"})
     bad_url = me.ws_url(f"/fs/watch?workspace={workspace}&path=not_a_dir.txt")
     bad_sock = connect(bad_url, additional_headers={"Authorization": f"Bearer {me.token}"})

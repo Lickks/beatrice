@@ -68,8 +68,9 @@ function deviceSupportsGzip(deviceId: string, workdir: string): Promise<boolean>
 
 export interface FileTreeEventPayload {
   workdir: string;
-  type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'resync';
+  type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'resync' | 'git-status';
   relPath: string;
+  gitStatusWatched?: boolean;
 }
 
 /** searchCollect(device 分支的非流式搜索)返回形状。 */

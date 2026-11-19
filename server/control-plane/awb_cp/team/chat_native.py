@@ -557,9 +557,18 @@ def _command_projects_allowed(session, chat, run, inherited=()):
     return True
 
 
+def _publish_command_result(session, chat, row):
+    from awb_cp.team.core import wake_job
+
+    wake_job(session, "chat-guidance")
+    wake_job(session, "chat-wakeups", key=f"chat:{chat.id}")
+    _publish(session, chat, "chat:command_result", {**command_view(row, chat), "chat_id": chat.id,
+                                                   "result": row.result_json, "error": row.error})
+
+
 def _withdraw_project_command(session, chat, row):
     row.status, row.error, row.completed_at = "failed", _COMMAND_PROJECT_DENIED, iso()
-    _publish(session, chat, "chat:command_result", {**command_view(row, chat), "error": row.error})
+    _publish_command_result(session, chat, row)
 
 
 class NativeChatService:
@@ -834,6 +843,7 @@ class NativeChatService:
                 chat = locked_chat(session, row.chat_id)
                 if row.generation != chat.generation or row.revision != chat.revision:
                     row.status, row.error, row.completed_at = "failed", "chat revision changed", iso()
+                    _publish_command_result(session, chat, row)
                     continue
                 result = item.get("result") or {}
                 if not isinstance(result, dict):
@@ -848,8 +858,7 @@ class NativeChatService:
                 row.result_json = {**(row.result_json or {}), **result}
                 row.error = str(item.get("error") or "") or None
                 row.completed_at = iso()
-                _publish(session, chat, "chat:command_result", {**command_view(row, chat), "result": row.result_json,
-                                                         "error": row.error})
+                _publish_command_result(session, chat, row)
         return ids
 
     def _commit_command(self, session, row, chat, result, source_history):

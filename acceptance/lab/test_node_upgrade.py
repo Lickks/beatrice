@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import subprocess
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -105,8 +107,30 @@ def uploaded(cp: Cp):
 def test_upgrade_stops_all_then_starts_new_version(cp, uploaded):
     version = uploaded(acc_version())["version"]
     mark = calls_mark()
-    job = cp.must("admin_node_upgrade_start", {"version": version, "node_ids": NODES})
-    finished = wait_job(cp, job["id"])
+    request = urllib.request.Request(f"{CP_URL}/admin/events", headers={
+        "Authorization": f"Bearer {ADMIN_TOKEN}", "Accept": "text/event-stream",
+    })
+    with urllib.request.urlopen(request, timeout=30) as stream:
+        assert json.loads(stream.readline()[6:]) == {"type": "ready"}
+        job = cp.must("admin_node_upgrade_start", {"version": version, "node_ids": NODES})
+        finished = None
+        got_log = False
+        deadline = time.monotonic() + 120
+        for line in stream:
+            if time.monotonic() >= deadline:
+                break
+            if not line.startswith(b"data: "):
+                continue
+            event = json.loads(line[6:])
+            if event.get("topic") == "node-upgrade-log" and event.get("id") == job["id"]:
+                got_log = True
+            if event.get("topic") == "node-upgrades" and event.get("id") is None:
+                snapshot = next(j for j in cp.must("admin_node_upgrade_overview")["jobs"] if j["id"] == job["id"])
+                if snapshot["status"] in ("succeeded", "failed"):
+                    finished = snapshot
+            if finished is not None and got_log:
+                break
+    assert finished is not None and got_log, "管理端未收到升级终态或日志通知"
     log = cp.must("admin_node_upgrade_log", {"job_id": job["id"]})["text"]
     assert finished["status"] == "succeeded", f"{finished}\n{log[-3000:]}"
     assert finished["results"] == {node: "succeeded" for node in NODES}

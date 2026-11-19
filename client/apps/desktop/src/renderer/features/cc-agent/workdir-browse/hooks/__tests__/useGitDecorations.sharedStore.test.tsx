@@ -86,6 +86,26 @@ describe('useGitDecorations shared store', () => {
     vi.useRealTimers();
   });
 
+  it('switches from reconciliation to Git events once the watcher covers repository metadata', async () => {
+    const workdir = 'awb://git-watch-status';
+    const hook = renderHook(() => useGitDecorations({ workdir, remoteHostId: 'awb', entries: entriesOf('a.ts') }));
+    await flushMicrotasks();
+    mocks.eventHandler.current?.({ workdir, type: 'resync', relPath: '', gitStatusWatched: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    const readyCalls = statusCalls();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(statusCalls()).toBe(readyCalls);
+
+    mocks.eventHandler.current?.({ workdir, type: 'git-status', relPath: '' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(statusCalls()).toBe(readyCalls + 1);
+
+    mocks.eventHandler.current?.({ workdir, type: 'git-status', relPath: '', gitStatusWatched: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(statusCalls()).toBeGreaterThan(readyCalls + 2);
+    hook.unmount();
+  });
+
   it('双 consumer 挂同一 workdir 只发一组 status/ignore RPC 并共享一次 watch 订阅', async () => {
     // 'build' 必须在 listed 路径里才会被查询到、进而按响应判定为 ignored——
     // check-ignore 只对本轮实际查过的路径做增删对账(不再无条件信任整份响应)。

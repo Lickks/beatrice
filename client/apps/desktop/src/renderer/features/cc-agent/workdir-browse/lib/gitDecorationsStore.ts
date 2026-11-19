@@ -6,7 +6,7 @@
  *
  *   - 一个 watch 订阅(onFileTreeEventFor):事件按 WATCH_DEBOUNCE_MS 折叠,
  *     一批 burst 只触发一次 status 刷新(双 consumer 不翻倍)。
- *   - 一个 15s 轮询 + window focus 监听:tick 只刷 status。
+ *   - 目录监听覆盖 Git 元数据时用事件更新；无覆盖或断线时保留 15s 对账。
  *   - gitStatus singleflight:gen 比对丢过期结果;结果经结构等价比较,不变时
  *     快照引用不换(下游 useMemo / memo(FileTreeRow) 链零失效)。
  *   - gitCheckIgnore 按路径 key 增量缓存:listed 路径集合不变 → 零查询;
@@ -314,15 +314,24 @@ export function consumeGitDecorationStore(opts: {
  */
 function activateStore(store: GitDecorationStore): void {
   if (store.watchOff || store.pollTimer !== null) return;
+  const startFallback = () => {
+    if (store.pollTimer !== null) return;
+    store.pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshStatus(store);
+    }, POLL_MS);
+  };
+  startFallback();
   store.watchOff = onFileTreeEventFor(store.deviceId, (event) => {
     if (event.workdir !== store.workdir) return;
+    if (event.gitStatusWatched === true && store.pollTimer !== null) {
+      window.clearInterval(store.pollTimer);
+      store.pollTimer = null;
+    } else if (event.gitStatusWatched === false) {
+      startFallback();
+    }
     scheduleWatchRefresh(store);
   });
-
-  store.pollTimer = window.setInterval(() => {
-    if (document.visibilityState !== 'visible') return;
-    void refreshStatus(store);
-  }, POLL_MS);
 
   const onFocus = (): void => {
     void refreshStatus(store);

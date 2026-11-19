@@ -32,7 +32,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm, project_access as access
@@ -51,6 +51,7 @@ from awb_cp.team.core import (
     TeamNotFound,
     can_invoke_employee,
     display_name,
+    deadline_delay,
     iso,
     member_role,
     new_id,
@@ -61,6 +62,7 @@ from awb_cp.team.core import (
     record_activity,
     require_member,
     user_dependency,
+    wake_job,
 )
 from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
 from awb_cp.team.squads import leader_squad_for_issue
@@ -322,6 +324,7 @@ def wakeup_reply(session: Session, w: tm.TeamWakeup) -> dict[str, Any]:
 
 
 def _publish(session: Session, event: str, w: tm.TeamWakeup) -> None:
+    wake_job(session, "wakeups", key=f"rule:{w.id}")
     payload = {"issue_id": w.issue_id, "wakeup_id": w.id}
     watched = _watched_issue(session, w.space_id, w.condition_json)
     if event != "wakeup:deleted" and (watched or (w.condition_json or {}).get("type") != "other_issue"):
@@ -356,6 +359,7 @@ def _closed(session: Session, issue: tm.TeamIssue) -> bool:
 class WakeupService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
+        self._resume_pending = True
 
     # ------------------------------------------------------------------
     # 校验（Multica Validate + Expiry + validateCondition）
@@ -716,7 +720,7 @@ class WakeupService:
             met, fingerprint, _, diagnostic = self.evaluate(session, w)
             self._diagnose(w, diagnostic)
             w.condition_state = fingerprint if met else ""
-            w.next_fire_at = iso(now + timedelta(seconds=POLL_SEC))
+            w.next_fire_at = None
         if old is None:
             source_emp = _source_employee(session, w)
             _activity(session, w, "wakeup_created", actor_type=ACTOR_EMPLOYEE if source_emp else ACTOR_MEMBER,
@@ -887,6 +891,7 @@ class WakeupService:
             tm.TeamWakeupReceipt.event_type == event_type, tm.TeamWakeupReceipt.processed_at.is_(None),
             tm.TeamWakeupReceipt.run_id.is_(None)).limit(1))
         if pending is None:
+            wake_job(session, "wakeups")
             session.add(tm.TeamWakeupReceipt(
                 id=new_id("twr"), wakeup_id=w.id, revision=w.revision, event_type=event_type, coalesced_count=1,
                 payload_json={**payload, "coalesced_count": 1,
@@ -896,6 +901,7 @@ class WakeupService:
         old = pending.payload_json or {}
         if old.get("event_id") and old.get("event_id") == payload.get("event_id"):
             return
+        wake_job(session, "wakeups")
         pending.coalesced_count = int(pending.coalesced_count or 1) + 1
         pending.payload_json = {**payload, "coalesced_count": pending.coalesced_count,
                                 "first_occurred_at": old.get("first_occurred_at")}
@@ -987,6 +993,7 @@ class WakeupService:
 
     def on_issue_updated(self, session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
                          actor_type: str, actor_id: str, run_id: str | None = None, **_: Any) -> None:
+        wake_job(session, "wakeups", key=f"issue:{issue.id}")
         if "status" in changes and _closed(session, issue):
             self.stop_closed(session, issue)
         else:
@@ -996,6 +1003,8 @@ class WakeupService:
                 self._children_changed(session, parent_id, issue, actor_type, actor_id, run_id)
 
     def on_issue_deleted(self, session: Session, issue: tm.TeamIssue, **_: Any) -> None:
+        wake_job(session, "wakeups", key=f"issue:{issue.id}")
+        self._children_changed(session, issue.parent_id, issue, ACTOR_SYSTEM, "", None)
         ids = list(session.scalars(select(tm.TeamWakeup.id).where(tm.TeamWakeup.issue_id == issue.id)))
         if ids:
             session.execute(delete(tm.TeamWakeupReceipt).where(tm.TeamWakeupReceipt.wakeup_id.in_(ids)))
@@ -1057,6 +1066,7 @@ class WakeupService:
         etype = RUN_EVENTS.get(run.status)
         if not run.issue_id or etype is None or run.status == prev_status:
             return
+        wake_job(session, "wakeups")
         self.capture(session, session.get(tm.TeamIssue, run.issue_id), etype, key=f"{run.id}:{run.status}",
                      run_id=run.id, employee_id=run.employee_id, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
                      status=run.status, retry_of_run_id=run.retry_of_run_id, rerun_of_run_id=run.rerun_of_run_id)
@@ -1175,10 +1185,11 @@ class WakeupService:
                 complete = False
         return hinted, (causes if complete else None)
 
-    def _poll_condition(self, session: Session, w: tm.TeamWakeup, now: datetime) -> str | None:
+    def _check_condition(self, session: Session, w: tm.TeamWakeup, now: datetime,
+                         *, force: bool = False) -> str | None:
         hinted, causes = self._consume_hints(session, w)
         due = _dt(w.next_fire_at)
-        if not hinted and due is not None and due > now:
+        if not force and not hinted and due is not None and due > now:
             return w.next_fire_at
         met, fingerprint, observed, diagnostic = self.evaluate(session, w)
         self._diagnose(w, diagnostic)
@@ -1194,20 +1205,50 @@ class WakeupService:
             w.condition_state = fingerprint
         else:
             w.condition_state = ""
-        return iso(now + timedelta(seconds=POLL_SEC))
+        return None
 
     # ------------------------------------------------------------------
     # 调度（Multica dispatch）
     # ------------------------------------------------------------------
 
-    def tick(self) -> None:
-        now = now_dt()
+    def prune_receipts(self) -> None:
+        cutoff = iso(now_dt() - timedelta(days=RECEIPT_RETENTION_DAYS))
         with self.ctx.session() as session:
-            cutoff = iso(now - timedelta(days=RECEIPT_RETENTION_DAYS))
             old = list(session.scalars(select(tm.TeamWakeupReceipt.id).where(
                 tm.TeamWakeupReceipt.processed_at.is_not(None), tm.TeamWakeupReceipt.processed_at < cutoff).limit(1000)))
             if old:
                 session.execute(delete(tm.TeamWakeupReceipt).where(tm.TeamWakeupReceipt.id.in_(old)))
+
+    def _changed_conditions(self, session: Session, keys: set[str]) -> set[str]:
+        W = tm.TeamWakeup
+        query = select(W.id).where(W.enabled.is_(True), W.system_rule.is_(None),
+                                   W.condition_json["type"].as_string().is_not(None))
+        if self._resume_pending:
+            return set(session.scalars(query))
+        if not keys:
+            return set()
+        by_kind: dict[str, set[str]] = {}
+        for key in keys:
+            kind, _, value = key.partition(":")
+            by_kind.setdefault(kind, set()).add(value)
+        pr_issues = by_kind.get("pr_issue", set())
+        if pr_ids := by_kind.get("pr"):
+            L = tm.TeamIssuePullRequest
+            pr_issues.update(session.scalars(select(L.issue_id).where(
+                L.pull_request_id.in_(pr_ids), L.excluded.is_(False))))
+        return set(session.scalars(query.where(or_(
+            W.id.in_(by_kind.get("rule", ())),
+            (W.condition_json["type"].as_string() == "other_issue")
+            & W.condition_json["issue_id"].as_string().in_(by_kind.get("issue", ())),
+            (W.condition_json["type"].as_string() == "pull_request") & W.issue_id.in_(pr_issues),
+            W.space_id.in_(by_kind.get("space", ())),
+        ))))
+
+    def tick(self) -> float | None:
+        now = now_dt()
+        changed = self.ctx.jobs.take_keys("wakeups")
+        with self.ctx.session() as session:
+            forced = self._changed_conditions(session, changed)
             inputs = list(session.scalars(select(tm.TeamWakeupReceipt.wakeup_id).where(
                 tm.TeamWakeupReceipt.processed_at.is_(None)).distinct()))
             # ponytail: 到点判断在 Python 里做（TS 列是 ISO 文本），启用规则上万时改成按时间列索引查
@@ -1215,24 +1256,43 @@ class WakeupService:
                 tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.system_rule.is_(None))).all()
             due = [wid for wid, nxt, exp in timed
                    if (nxt and _dt(nxt) <= now) or (exp and _dt(exp) <= now)]
-        for wid in list(dict.fromkeys([*inputs, *due]))[:TICK_MAX_RULES]:
+        self._resume_pending = False
+        waiting = list(dict.fromkeys([*forced, *inputs, *due]))
+        for wid in waiting[:TICK_MAX_RULES]:
             try:
                 with self.ctx.session() as session:
                     w = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.id == wid).with_for_update()
                                        .execution_options(populate_existing=True))
                     # 到点的规则加锁后再看一眼 enabled：筛选时是启用的，等锁期间可能已被停用
                     if w is not None and not w.system_rule and (w.enabled or wid in inputs):
-                        self.dispatch(session, w, now_dt())
+                        self.dispatch(session, w, now_dt(), force_condition=wid in forced)
             except Exception as error:  # noqa: BLE001 - 一条规则出错，输入留着下一轮再试
                 log.exception("wakeup %s dispatch failed", wid)
                 with self.ctx.session() as session:
                     w = session.get(tm.TeamWakeup, wid)
                     if w is not None:
                         w.last_error = str(error)[:500]
+                        if wid in forced and w.condition_json and w.enabled:
+                            w.next_fire_at = iso(now + timedelta(seconds=POLL_SEC))
+        for wid in forced.intersection(waiting[TICK_MAX_RULES:]):
+            self.ctx.jobs.wake("wakeups", key=f"rule:{wid}")
+        W, R = tm.TeamWakeup, tm.TeamWakeupReceipt
+        with self.ctx.session() as session:
+            remaining = session.scalar(select(R.id).join(W, W.id == R.wakeup_id).where(
+                R.processed_at.is_(None)).limit(1))
+            next_fire, expiry = session.execute(select(func.min(W.next_fire_at), func.min(W.expires_at))
+                .where(W.enabled.is_(True), W.system_rule.is_(None))).one()
+        deadlines = [due for value in (next_fire, expiry) if (due := _dt(value)) is not None]
+        if remaining is not None:
+            deadlines.append(now + timedelta(seconds=POLL_SEC))
+        if not deadlines:
+            return None
+        delay = deadline_delay(min(deadlines))
+        return max(0.1, delay) if delay is not None else None
 
-    def dispatch(self, session: Session, w: tm.TeamWakeup, now: datetime) -> None:
+    def dispatch(self, session: Session, w: tm.TeamWakeup, now: datetime, *, force_condition: bool = False) -> None:
         before = (w.enabled, w.next_fire_at, w.last_run_id, w.paused_reason, w.timed_out_at, w.fire_count, w.last_error)
-        self._dispatch(session, w, now)
+        self._dispatch(session, w, now, force_condition=force_condition)
         if w not in session.deleted and before != (
                 w.enabled, w.next_fire_at, w.last_run_id, w.paused_reason, w.timed_out_at, w.fire_count, w.last_error):
             w.updated_at = iso()
@@ -1250,7 +1310,7 @@ class WakeupService:
         w.enabled, w.next_fire_at, w.timed_out_at = False, None, iso()
         _activity(session, w, "wakeup_timed_out", {"woke": w.kind == "event" and w.on_timeout == "wake"})
 
-    def _dispatch(self, session: Session, w: tm.TeamWakeup, now: datetime) -> None:  # noqa: C901 - 照 Multica 一条直线
+    def _dispatch(self, session: Session, w: tm.TeamWakeup, now: datetime, *, force_condition: bool = False) -> None:  # noqa: C901 - 照 Multica 一条直线
         issue = session.get(tm.TeamIssue, w.issue_id)
         if issue is None:
             session.execute(delete(tm.TeamWakeupReceipt).where(tm.TeamWakeupReceipt.wakeup_id == w.id))
@@ -1288,7 +1348,7 @@ class WakeupService:
                 session.flush()
         if w.condition_json:
             if w.enabled and not timed_out:
-                next_fire = self._poll_condition(session, w, now)
+                next_fire = self._check_condition(session, w, now, force=force_condition)
             else:
                 self._consume_hints(session, w)
         due = _dt(next_fire)
@@ -2082,7 +2142,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     prompts = ctx.services.get("prompts")
     if prompts is not None:
         prompts.register_turn_extension(service.join_turn)
-    ctx.jobs.add("wakeups", POLL_SEC, service.tick)
+    ctx.jobs.add_deadline("wakeups", service.tick)
+    ctx.jobs.add("wakeup-receipt-prune", 3600.0, service.prune_receipts)
     _register_tools(ctx, service)
     current_user = user_dependency(ctx)
 

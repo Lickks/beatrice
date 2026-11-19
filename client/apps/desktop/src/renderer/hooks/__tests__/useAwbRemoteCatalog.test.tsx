@@ -30,6 +30,7 @@ function catalog(model: string, source = 'gateway', authMode = 'gateway') {
 type RpcFn = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 interface AwbBridge {
+  team?: { onEvent: (fn: (event: unknown) => void) => () => void; startEvents: () => Promise<boolean> };
   awb: {
     rpc: RpcFn;
     onChanged: (cb: (snap: unknown) => void) => () => void;
@@ -90,20 +91,24 @@ describe('useAwbRemoteCatalog cache', () => {
     second.unmount();
   });
 
-  it('refreshes the cached catalog after 60 seconds', async () => {
+  it('refreshes on notification without polling idle catalogs', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
     const rpc = vi
       .fn()
       .mockResolvedValueOnce({ result: catalog('model-a') })
       .mockResolvedValueOnce({ result: catalog('model-b') });
-    setAwbRpc(rpc);
+    const { bridge } = setAwbRpc(rpc);
+    let signal = (_event: unknown) => {};
+    bridge.team = { onEvent: callback => { signal = callback; return () => {}; }, startEvents: async () => true };
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(hook.result.current.startModel).toBe('model-a');
 
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(rpc).toHaveBeenCalledTimes(1);
+    await act(async () => { signal({ type: 'model_catalog:changed' }); });
     expect(rpc).toHaveBeenCalledTimes(2);
     expect(hook.result.current.startModel).toBe('model-b');
     hook.unmount();
@@ -137,7 +142,7 @@ describe('useAwbRemoteCatalog cache', () => {
     codex.unmount();
   });
 
-  it('引擎没配模型时是正常的空目录：不报错，按 60 秒周期刷新，不每 5 秒重拉', async () => {
+  it('引擎没配模型时是正常的空目录，既不报错也不重复查询', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
     const rpc = vi.fn().mockResolvedValue({
@@ -153,7 +158,7 @@ describe('useAwbRemoteCatalog cache', () => {
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(rpc).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledTimes(1);
     codex.unmount();
   });
 
@@ -178,7 +183,6 @@ describe('useAwbRemoteCatalog cache', () => {
     second.unmount();
 
     // 过期后两个 consumer 同时挂载:singleflight,恰好再一轮。
-    // (挂载时排 0ms 的补拉定时器,推 0ms 让它触发。)
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     const third = renderHook(() => useAwbRemoteCatalog('awb'));
     const fourth = renderHook(() => useAwbRemoteCatalog('awb'));

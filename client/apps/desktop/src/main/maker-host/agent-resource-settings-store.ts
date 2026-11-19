@@ -16,6 +16,7 @@
 import { app } from 'electron';
 import path from 'node:path';
 
+import { watchSettingsFile } from '../watch-settings-file.js';
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
@@ -94,6 +95,19 @@ const store = createOverrideSettingsFile<AgentResourceSettings>({
   label: 'agent-resource',
 });
 
+const resourceSettingsListeners = new Set<() => void>();
+
+export function onAgentResourceSettingsChanged(listener: () => void): () => void {
+  resourceSettingsListeners.add(listener);
+  const stop = watchSettingsFile(settingsFilePath(), listener, (error) => {
+    log.warn('agent resource settings watch failed', { error: String(error) });
+  });
+  return () => {
+    resourceSettingsListeners.delete(listener);
+    stop();
+  };
+}
+
 export function readAgentResourceSettings(): AgentResourceSettings {
   // 隐藏配置约定:直接改文件也是正式入口,读取前按 mtime 失效缓存。
   store.invalidateIfChanged();
@@ -115,10 +129,13 @@ export function writeAgentResourceSetting<K extends keyof AgentResourceSettings>
   store.invalidateIfChanged();
   store.writePatch({ [key]: value } as Partial<AgentResourceSettings>);
   log.info('agent resource setting written', { key, value });
+  for (const listener of resourceSettingsListeners) listener();
 }
 
 export function resetAgentResourceSettings(): AgentResourceSettings {
-  return store.reset();
+  const value = store.reset();
+  for (const listener of resourceSettingsListeners) listener();
+  return value;
 }
 
 export const __testing = { normalize };

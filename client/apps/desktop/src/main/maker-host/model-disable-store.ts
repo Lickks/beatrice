@@ -20,6 +20,7 @@ import { modelDisableKey, type ModelDisableOverrides } from '@cindy/model-provid
 import { desktopMakerLogger } from './logger-adapter.js';
 import { createOverrideSettingsFile } from './override-settings-file.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
+import { watchSettingsFile } from '../watch-settings-file.js';
 
 const log = desktopMakerLogger.child('model-disable-store');
 
@@ -72,13 +73,31 @@ function normalize(raw: unknown): ModelAccessPrefs {
   };
 }
 
+const modelDisablePath = () => ownerScopedUserDataPath('model-disable-prefs.json');
 const store = createOverrideSettingsFile<ModelAccessPrefs>({
-  filePath: () => ownerScopedUserDataPath('model-disable-prefs.json'),
+  filePath: modelDisablePath,
   defaults: DEFAULTS,
   normalize,
   log,
   label: 'model-disable',
 });
+
+const modelDisableListeners = new Set<() => void>();
+
+export function onModelDisableOverridesChanged(listener: () => void): () => void {
+  modelDisableListeners.add(listener);
+  const stop = watchSettingsFile(modelDisablePath(), listener, (error) => {
+    log.warn('model disable prefs watch failed', { error: String(error) });
+  });
+  return () => {
+    modelDisableListeners.delete(listener);
+    stop();
+  };
+}
+
+function notifyModelDisableChanged(): void {
+  for (const listener of modelDisableListeners) listener();
+}
 
 /** 当前停用 override 快照(注入 provider-service → buildRegistry)。 */
 export function readModelDisableOverrides(): ModelDisableOverrides {
@@ -125,6 +144,7 @@ export function setModelsDisabled(
   }
   if (!changed) return;
   store.writePatch({ disabledModels });
+  notifyModelDisableChanged();
   log.info('model access override written', { providerId, count: modelIds.length, disabled });
 }
 
@@ -151,6 +171,7 @@ export function setProviderDisabled(providerId: string, disabled: boolean): void
     return;
   }
   store.writePatch({ disabledProviders });
+  notifyModelDisableChanged();
   log.info('provider access override written', { providerId, disabled });
 }
 
@@ -210,5 +231,6 @@ export function clearProviderDisableOverrides(providerId: string): void {
   }
   if (!changed) return;
   store.writePatch({ disabledProviders, disabledModels });
+  notifyModelDisableChanged();
   log.info('provider disable overrides cleared on delete', { providerId });
 }

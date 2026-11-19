@@ -278,6 +278,40 @@ export function registerTeamIpc(): void {
     catch { return throwIpcError('INTERNAL', 'Unable to read Team conversation file'); }
   });
 
+  const mountedConversations = new Map<number, Map<string, () => void>>();
+  ipcMain.handle('team:retainConversation', (event, chatId: unknown, viewId: unknown, retain: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof chatId !== 'string' || !/^[\w-]{1,128}$/.test(chatId) ||
+        typeof viewId !== 'string' || !/^[\w-]{1,128}$/.test(viewId) || typeof retain !== 'boolean') {
+      return throwIpcError('INVALID_PARAMS', 'Invalid Team conversation subscription');
+    }
+    const sender = event.sender;
+    let views = mountedConversations.get(sender.id);
+    if (!views && retain) {
+      views = new Map();
+      mountedConversations.set(sender.id, views);
+      const releaseAll = () => {
+        for (const release of mountedConversations.get(sender.id)?.values() ?? []) release();
+        mountedConversations.get(sender.id)?.clear();
+      };
+      sender.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+        if (mainFrame && !inPlace) releaseAll();
+      });
+      sender.on('render-process-gone', releaseAll);
+      sender.once('destroyed', () => {
+        releaseAll();
+        mountedConversations.delete(sender.id);
+      });
+    }
+    if (!views) return;
+    if (retain) {
+      if (!views.has(viewId)) views.set(viewId, teamConversationReplay.retain(chatId));
+    } else {
+      views.get(viewId)?.();
+      views.delete(viewId);
+    }
+  });
+
   ipcMain.handle(TEAM_CONVERSATION_REPLAY_CHANNEL, async (event, raw: unknown) => {
     assertTrustedAppRendererEvent(event);
     let input;

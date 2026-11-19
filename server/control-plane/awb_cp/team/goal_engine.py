@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter
@@ -40,10 +41,12 @@ from awb_cp.team.core import (
     TeamContext,
     can_invoke_employee,
     display_name,
+    deadline_delay,
     iso,
     iso_after,
     parse_iso,
     now_dt,
+    wake_job,
 )
 
 log = logging.getLogger("awb.cp.team.goal_engine")
@@ -255,6 +258,8 @@ def _moved(session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> boo
 class GoalEngine:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
+        self._resume_pending = True
+        self._deadlines: dict[str, datetime] = {}
 
     # ---------------- 事件 ----------------
 
@@ -278,24 +283,75 @@ class GoalEngine:
 
     # ---------------- 后台 ----------------
 
-    def tick(self) -> None:
+    def tick(self) -> float | None:
         from awb_cp.team import goals as g
 
-        with self.ctx.session() as session:
-            ids = list(session.scalars(select(tm.TeamGoal.id).where(tm.TeamGoal.status.in_(g.OPEN))))
+        now = now_dt()
+        ids = self.ctx.jobs.take_keys("team-goal-engine")
+        ids.update(goal_id for goal_id, due in self._deadlines.items() if due <= now)
+        if self._resume_pending:
+            with self.ctx.session() as session:
+                ids.update(session.scalars(select(tm.TeamGoal.id).where(tm.TeamGoal.status.in_(g.OPEN))))
+            self._resume_pending = False
         for goal_id in ids:
+            due = None
             try:
                 with self.ctx.session() as session:
-                    goal = session.get(tm.TeamGoal, goal_id)
+                    goal = session.get(tm.TeamGoal, goal_id, with_for_update=True, populate_existing=True)
                     if goal is not None and goal.status in g.OPEN:
                         self.step(session, goal)
+                        due = self._next_step(session, goal)
             except Exception:  # noqa: BLE001 - 一个目标出错不能拖垮别的
                 log.exception("goal %s step failed", goal_id)
-        try:
-            with self.ctx.session() as session:
-                self.housekeeping(session)
-        except Exception:  # noqa: BLE001
-            log.exception("goal housekeeping failed")
+                due = parse_iso(iso_after(RETRY_SECONDS))
+            if due is None:
+                self._deadlines.pop(goal_id, None)
+            else:
+                self._deadlines[goal_id] = due
+        return deadline_delay(min(self._deadlines.values(), default=None))
+
+    def _next_step(self, session: Session, goal: tm.TeamGoal) -> datetime | None:
+        from awb_cp.team.goals import OPEN
+
+        if goal.status not in OPEN or goal.paused_at:
+            return None
+        it = open_iteration(session, goal.id)
+        if it is not None:
+            # 等运行终态由状态事件唤醒。提交后评估暂时入队失败则安排一次重试。
+            if it.phase == "work" and it.submission and not _outstanding(session, goal, it.run_id):
+                return parse_iso(iso_after(RETRY_SECONDS))
+            return None
+        wait = goal.wait_json or {}
+        if wait and not wait.get("woke") and not _wait_over(wait):
+            return parse_iso(wait.get("until"))
+        return parse_iso(goal.next_iteration_at) or now_dt()
+
+    def run_housekeeping(self) -> float | None:
+        from awb_cp.team.goals import OPEN
+
+        G = tm.TeamGoal
+        deadlines = []
+        with self.ctx.session() as session:
+            self.housekeeping(session, reviews=False)
+            oldest_digest = parse_iso(session.scalar(select(func.min(func.coalesce(
+                G.last_digest_at, G.created_at))).where(G.status.in_(OPEN))))
+            if oldest_digest is not None:
+                deadlines.append(oldest_digest + timedelta(seconds=DIGEST_SECONDS))
+            for value in session.scalars(select(G.due_date).where(G.status.in_(OPEN),
+                                             G.paused_at.is_(None), G.due_date.is_not(None))):
+                try:
+                    boundary = date.fromisoformat(value) + timedelta(days=1)
+                except (ValueError, OverflowError):
+                    continue
+                deadlines.append(datetime.combine(boundary, time.min, tzinfo=timezone.utc))
+        return deadline_delay(min(deadlines, default=None))
+
+    def run_merge_reviews(self) -> float | None:
+        from awb_cp.team.merge_requests import sweep_reviews
+
+        with self.ctx.session() as session:
+            blocked = sweep_reviews(session, self.ctx)
+        return float(RETRY_SECONDS) if blocked else None
 
     def step(self, session: Session, goal: tm.TeamGoal) -> None:
         """推一个目标往前走一步（可重入：每次 tick 都调，没事可做就什么都不动）。"""
@@ -647,6 +703,9 @@ class GoalEngine:
         if prev_status == run.status or run.status not in ("completed", "failed", "cancelled"):
             return
         if run.goal_id:
+            wake_job(session, "team-goal-engine", key=run.goal_id)
+            if (run.context_json or {}).get("merge_request_id"):
+                wake_job(session, "team-goal-merge-reviews")
             enforce_after_run(session, self.ctx, run)
         if run.status == "failed" and run.issue_id and run.kind != "goal" and not will_retry(session, run):
             issue = session.get(tm.TeamIssue, run.issue_id)
@@ -703,11 +762,12 @@ class GoalEngine:
 
     # ---------------- 截止日、每日摘要 ----------------
 
-    def housekeeping(self, session: Session) -> None:
+    def housekeeping(self, session: Session, *, reviews: bool = True) -> None:
         from awb_cp.team import goals as g
         from awb_cp.team.merge_requests import sweep_reviews
 
-        sweep_reviews(session, self.ctx)
+        if reviews:
+            sweep_reviews(session, self.ctx)
         for goal in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.status.in_(g.OPEN),
                                                               tm.TeamGoal.paused_at.is_(None),
                                                               tm.TeamGoal.due_date.is_not(None))).all():
@@ -1241,7 +1301,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.bus.on("issue.updated", engine.on_issue_updated)
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
     ctx.bus.on("comment.created", engine.on_comment_created)
-    ctx.jobs.add("team-goal-engine", 15.0, engine.tick)
+    def wake_goal(session: Session, goal: tm.TeamGoal, changes: set[str] | None = None, **_: Any) -> None:
+        wake_job(session, "team-goal-engine", key=goal.id)
+        if changes is None or changes & {"status", "paused_at", "due_date"}:
+            wake_job(session, "team-goal-housekeeping")
+        if changes and changes & {"status", "paused_at", "owner_id", "owner_type"}:
+            wake_job(session, "team-goal-merge-reviews")
+
+    ctx.bus.on("goal.created", wake_goal)
+    ctx.bus.on("goal.updated", wake_goal)
+    ctx.jobs.add_deadline("team-goal-engine", engine.tick)
+    ctx.jobs.add_deadline("team-goal-housekeeping", engine.run_housekeeping)
+    ctx.jobs.add_deadline("team-goal-merge-reviews", engine.run_merge_reviews, threaded=True)
     prompts = ctx.services.get("prompts")
     if prompts is not None:
         prompts.register_turn_extension(goal_context_extension)

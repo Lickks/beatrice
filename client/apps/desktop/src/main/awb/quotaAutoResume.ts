@@ -39,6 +39,7 @@ import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
 import { teamRequest } from '../team/teamHttp.js';
+import { subscribeMainTeamEvents } from '../team/teamEvents.js';
 
 export const QUOTA_POLL_INTERVAL_MS = 60_000;
 
@@ -276,7 +277,7 @@ export class QuotaAutoResume {
 
   /** 每 60 秒一次;导出给测试直接驱动。 */
   async poll(): Promise<void> {
-    if (this.polling || this.disposed) return;
+    if (this.polling || this.disposed || (!this.pending.size && !this.watchGoals)) return;
     this.polling = true;
     try {
       let status: AwbQuotaStatus;
@@ -305,6 +306,7 @@ export class QuotaAutoResume {
 // ── 单例与接线 ────────────────────────────────────────────────────────────────
 
 let instance: QuotaAutoResume | null = null;
+let unsubscribeQuotaEvents: (() => void) | undefined;
 const log = createLogger('awb/quotaAutoResume');
 
 export interface StartQuotaAutoResumeDeps {
@@ -371,12 +373,19 @@ export function startQuotaAutoResume(deps: StartQuotaAutoResumeDeps): QuotaAutoR
     },
   });
   instance = created;
+  unsubscribeQuotaEvents = subscribeMainTeamEvents((event) => {
+    if (event.type === 'personal_quota:changed' || (event.type === 'connection' && event.state === 'open')) {
+      void created.poll();
+    }
+  });
   void created.start();
   return created;
 }
 
 /** 切账号 / 登出:丢掉旧 owner 的定时与轮询(库里的排程留给它下次登录恢复)。 */
 export function resetQuotaAutoResume(): void {
+  unsubscribeQuotaEvents?.();
+  unsubscribeQuotaEvents = undefined;
   instance?.dispose();
   instance = null;
 }

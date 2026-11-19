@@ -1,5 +1,6 @@
+import { useAdminEvents } from "../../adminEvents";
 // 「清理记录」页签：每张清理单的来源、目标、释放、跳过；点一行在右侧抽屉看每个目标（账号或节点
-// 数据目录）的结果，执行中的能取消。有执行中的单子时每 2 秒刷新。
+// 数据目录）的结果，执行中的能取消。
 import { useCallback, useEffect, useState } from "react";
 import { spaceApi, type ControlPlaneNode, type ControlPlaneOperator, type SpaceOrder, type SpaceOrderResult, type SpaceRule, type SpaceTarget } from "../../api";
 import { accountName } from "../../components/AccountLabel";
@@ -36,12 +37,7 @@ export default function OrdersTab({
     }
   }, [token]);
   useEffect(() => { void load(); }, [load]);
-  const running = !!orders?.some((o) => o.status === "running");
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => void load(), 2000);
-    return () => clearInterval(timer);
-  }, [running, load]);
+  useAdminEvents(token, (topic) => topic === "space-orders", () => void load());
 
   const byId = new Map(operators.map((op) => [op.id, op]));
   const nameOf = (id: string, fallback = "") => { const op = byId.get(id); return op ? accountName(op) : fallback || id; };

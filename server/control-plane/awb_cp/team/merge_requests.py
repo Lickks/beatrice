@@ -33,6 +33,7 @@ from awb_cp.team.core import (
     new_id,
     ok,
     publish,
+    wake_job,
     user_dependency,
 )
 
@@ -100,6 +101,8 @@ def _target_branch(conn: tm.TeamVcsConnection, repo: str, resource: tm.TeamProje
 
 
 def _publish(session: Session, row: tm.TeamMergeRequest, actor_type: str, actor_id: str) -> None:
+    if row.state == "verifying":
+        wake_job(session, "team-goal-merge-reviews")
     publish(session, "merge_request:updated", {"merge_request": mr_view(session, row)}, space_id=row.space_id,
             actor_type=actor_type, actor_id=actor_id)
 
@@ -184,11 +187,12 @@ def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, ve
                    {"condition": "found by the merge review", "detail": detail[:8000], "run_id": row.review_run_id})
 
 
-def sweep_reviews(session: Session, ctx: TeamContext) -> None:
+def sweep_reviews(session: Session, ctx: TeamContext) -> bool:
     """在审的 MR：目标取消 / 删了的不再审；审查运行没开起来的再开；跑完没交结论的按不通过；环境原因没跑成的重开审查。"""
     from awb_cp.team.goal_engine import _follow
     from awb_cp.team.runs import ENV_FAILURES, TERMINAL
 
+    blocked = False
     for row in list(session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.state == "verifying"))):
         goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
         if goal is None or goal.status == "cancelled":
@@ -200,14 +204,18 @@ def sweep_reviews(session: Session, ctx: TeamContext) -> None:
         run = _follow(session, row.review_run_id) if row.review_run_id else None
         if run is None:
             start_review(session, ctx, row)
+            blocked |= not row.review_run_id
             continue
         if run.status not in TERMINAL:
             continue
         if run.status == "cancelled" or (run.status == "failed" and (run.failure_reason or "") in ENV_FAILURES):
+            previous = row.review_run_id
             start_review(session, ctx, row)
+            blocked |= not row.review_run_id or row.review_run_id == previous
             continue
         review_done(session, ctx, row, {"verdict": "not_met", "items": [],
                                         "summary": "The review ended without reporting a verdict."})
+    return blocked
 
 
 def _merge_failed(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, error: TeamError, *,

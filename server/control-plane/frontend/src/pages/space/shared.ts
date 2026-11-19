@@ -1,3 +1,4 @@
+import { waitForAdminState } from "../../adminEvents";
 // 空间清理几处页面共用的文案和小工具。
 import { spaceApi, type SpaceCatalogItem, type SpaceEntryTag, type SpaceItemParams, type SpaceOrder, type SpaceProtectReason } from "../../api";
 
@@ -59,12 +60,10 @@ export function groupedCatalog(catalog: SpaceCatalogItem[]): Array<[string, Spac
 
 /** 等清理单跑完（浏览里勾选删除用：几秒内就完） */
 export async function waitOrder(token: string, orderId: string, timeoutMs = 10 * 60_000): Promise<SpaceOrder> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const order = await spaceApi.order(token, orderId);
-    if (order.status !== "running" || Date.now() > deadline) return order;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
+  return waitForAdminState(
+    token, (topic, id) => topic === "space-orders" && id === orderId,
+    () => spaceApi.order(token, orderId), (order) => order.status !== "running", timeoutMs,
+  );
 }
 
 export function orderSummary(order: SpaceOrder): { cleaned: number; skipped: number; failed: number } {

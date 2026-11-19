@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { usageTaskRangeBounds } from '@/components/settings/usage/usageHistoryStats';
 import { getAwbUsageGeneration, isAwbUsageConfigured, useAwbUsageGeneration } from './awbUsageIdentity';
 import { localDayKey } from './useAwbUsageHistory';
+import { subscribeAwbUsageChanges } from './awbUsageEvents';
 
-const REFRESH_MS = 30_000;
 const BATCH_DELAY_MS = 25;
 const BATCH_SIZE = 100;
 
@@ -20,6 +20,7 @@ const subscribers = new Map<string, Set<Listener>>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let reading = false;
 let refreshRequested = false;
+let unsubscribeChanges: (() => void) | undefined;
 
 function schedule(delay: number): void {
   clearTimeout(timer);
@@ -68,7 +69,12 @@ async function refresh(): Promise<void> {
     }
   } finally {
     reading = false;
-    schedule(refreshRequested ? BATCH_DELAY_MS : REFRESH_MS);
+    if (refreshRequested) schedule(BATCH_DELAY_MS);
+    else {
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      schedule(midnight.getTime() - Date.now());
+    }
   }
 }
 
@@ -79,8 +85,7 @@ export function useAwbSessionTokens(sessionId: string | undefined) {
   useEffect(() => {
     if (!sessionId || !isAwbUsageConfigured() || !window.electronAPI?.awb?.rpc) return;
     if (!subscribers.size) {
-      document.addEventListener('visibilitychange', requestRefresh);
-      window.addEventListener('online', requestRefresh);
+      unsubscribeChanges = subscribeAwbUsageChanges(['personal_usage:changed'], requestRefresh);
     }
     const listeners = subscribers.get(sessionId) ?? new Set<Listener>();
     const listener: Listener = next => setUsage(previous =>
@@ -95,8 +100,8 @@ export function useAwbSessionTokens(sessionId: string | undefined) {
       if (!listeners.size) subscribers.delete(sessionId);
       if (!subscribers.size) {
         clearTimeout(timer);
-        document.removeEventListener('visibilitychange', requestRefresh);
-        window.removeEventListener('online', requestRefresh);
+        unsubscribeChanges?.();
+        unsubscribeChanges = undefined;
       }
     };
   }, [sessionId, generation]);

@@ -55,13 +55,15 @@ export type FileTreeEventType =
   | 'unlink'
   | 'addDir'
   | 'unlinkDir'
-  | 'resync';
+  | 'resync'
+  | 'git-status';
 
 export interface FileTreeEvent {
   workdir: string;
   type: FileTreeEventType;
   /** workdir-relative POSIX path */
   relPath: string;
+  gitStatusWatched?: boolean;
 }
 
 /** 订阅函数抽象:默认走 watcher-host 单例,测试注入假实现。 */

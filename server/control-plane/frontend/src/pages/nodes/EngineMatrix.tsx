@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../../adminEvents";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getEngineUpdateStatus, rollbackEngineUpdates, startEngineUpdates, type ControlPlaneNode, type EngineKey, type EngineUpdateState,
@@ -55,11 +56,8 @@ export default function EngineMatrix({
     if (!token) return;
     try { setUpdate(await getEngineUpdateStatus(token)); } catch (reason) { onError(message(reason)); }
   }, [token, onError]);
-  useEffect(() => {
-    void loadStatus();
-    const id = window.setInterval(() => { if (!document.hidden) void loadStatus(); }, 5000);
-    return () => window.clearInterval(id);
-  }, [loadStatus]);
+  useEffect(() => { void loadStatus(); }, [loadStatus]);
+  useAdminEvents(token, (topic) => topic === "engine-updates" || topic === "nodes", () => void loadStatus());
 
   const updating = Object.values(update?.nodes || {}).some((per) => Object.values(per || {}).some((item) => !!item?.state && BUSY.has(item.state)));
   const roundStats = useMemo(() => {

@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../../adminEvents";
 // 账号详情页主体：头部（身份 + 操作）、可编辑字段、页签内容，以及这个账号相关的所有确认框。
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -116,12 +117,7 @@ export default function OperatorDetail({
   useEffect(() => void loadNode(), [loadNode, operator.home_node_id, rev]);
   useEffect(() => void refreshMigration(), [refreshMigration, rev]);
 
-  // 迁移进行中每 2 秒刷新进度；从进行中变成结束时重读账号与节点数据。
-  useEffect(() => {
-    if (migration?.state !== "running") return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refreshMigration(); }, 2000);
-    return () => window.clearInterval(timer);
-  }, [migration?.state, refreshMigration]);
+  useAdminEvents(token, (topic, id) => topic === "migration" && id === operator.id, () => void refreshMigration());
   const prevState = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (prevState.current === "running" && migration && migration.state !== "running") {

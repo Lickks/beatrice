@@ -22,17 +22,18 @@ export interface TeamEvent<P = Record<string, unknown>> {
 let started = false;
 
 export function subscribeTeamEvents(handler: (event: TeamEvent) => void): () => void {
+  const off = window.electronAPI.team.onEvent((frame) => {
+    if (frame && typeof frame === 'object' && typeof (frame as TeamEvent).type === 'string') {
+      handler(frame as TeamEvent);
+    }
+  });
   if (!started) {
     started = true;
     void window.electronAPI.team.startEvents().catch(() => {
       started = false;
     });
   }
-  return window.electronAPI.team.onEvent((frame) => {
-    if (frame && typeof frame === 'object' && typeof (frame as TeamEvent).type === 'string') {
-      handler(frame as TeamEvent);
-    }
-  });
+  return off;
 }
 
 /** 订阅实时事件；handler 用最新闭包，不需要放进 deps。 */

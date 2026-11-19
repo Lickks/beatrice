@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../../adminEvents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { getNodeRuntimeSnapshot, listNodes } from "../../api";
@@ -55,7 +56,8 @@ export default function NodesWorkbench() {
     const id = window.setInterval(() => { if (!document.hidden) void load(); }, POLL_MS);
     return () => window.clearInterval(id);
   }, [load, paused]);
-  // 回到前台时快照多半已过 30s 陈旧线，补读一次，不等下一个 tick。
+  useAdminEvents(token, (topic) => topic === "nodes", () => { if (!paused) void load(); });
+  // 回到前台时补读资源采样。
   useEffect(() => {
     if (paused) return;
     const onVisible = () => { if (document.visibilityState === "visible") void load(); };

@@ -29,7 +29,7 @@ from awb_cp.models import UserNodeAssignment
 from awb_cp.service import call_nodes
 from awb_cp.team import models as tm
 from awb_common.store.usage_metering import TOKEN_FIELDS
-from awb_cp.team.core import ACTOR_EMPLOYEE, TeamContext, TeamError, TeamNotFound
+from awb_cp.team.core import ACTOR_EMPLOYEE, TeamContext, TeamError, TeamNotFound, publish
 
 log = logging.getLogger("awb.cp.team.quota")
 
@@ -96,6 +96,7 @@ def charge_payer(ctx: TeamContext, node_id: str, run_id: str, total: Any) -> dic
     ``total`` 四个分项全是 0 是开跑前的放行检查。他的节点连不上就放行。返回 ``{exhausted, message, resets_at, payer}``。"""
     from awb_cp.models import User
     from awb_cp.team.employees import _node
+    from awb_cp.team.runs import _publish_run
 
     if not isinstance(total, dict) or set(total) != set(TOKEN_FIELDS) or any(
             isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in total.values()):
@@ -110,6 +111,8 @@ def charge_payer(ctx: TeamContext, node_id: str, run_id: str, total: Any) -> dic
             if total[f] > recorded:
                 tokens += total[f] - recorded
                 setattr(run, f, total[f])
+        if tokens:
+            _publish_run(session, "run:usage", {"run_id": run.id, "chat_id": run.chat_id}, run)
         if tokens and run.goal_id and run.status in ("completed", "failed", "cancelled"):
             # 用量常在运行结束之后才补报到，结束时那次判断数不到它：补报到了再判一次
             from awb_cp.team.goals import enforce_after_run
@@ -126,6 +129,9 @@ def charge_payer(ctx: TeamContext, node_id: str, run_id: str, total: Any) -> dic
     except Exception as error:  # noqa: BLE001 - 额度检查坏了放行，不让正在跑的任务停下
         log.info("payer quota for run %s (payer %s) unavailable: %s", run_id, payer, error)
         return passed
+    if tokens and isinstance(hit, dict):
+        with ctx.session() as session:
+            publish(session, "personal_quota:changed", {}, space_id=None, user_id=payer)
     if not (isinstance(hit, dict) and hit.get("exhausted")):
         return passed
     return {"exhausted": True, "message": f"{name} 的{hit.get('message') or 'Beatrice 5 小时额度已用完'}",

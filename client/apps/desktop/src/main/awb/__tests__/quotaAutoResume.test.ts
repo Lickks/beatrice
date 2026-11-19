@@ -8,6 +8,7 @@ vi.mock('../../localDb/client/current.js', () => ({ getDbClient: vi.fn() }));
 vi.mock('../../localDb/ipc/sessions.js', () => ({ broadcastSessionPatched: vi.fn() }));
 vi.mock('../../localDb/schema.js', () => ({ sessions: {} }));
 vi.mock('../controlPlane.js', () => ({ createAwbNodeClient: vi.fn() }));
+vi.mock('../../team/teamEvents.js', () => ({ subscribeMainTeamEvents: vi.fn(() => () => {}) }));
 vi.mock('../store.js', () => ({ readAwbSessionCredentials: vi.fn() }));
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),

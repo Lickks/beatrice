@@ -46,7 +46,9 @@ import {
   writeAutoRelaunchOnIdle,
 } from './auto-update-settings-store';
 import {
+  AUTO_UPDATE_BUSY_QUIET_PERIOD_MS,
   AUTO_UPDATE_IDLE_THRESHOLD_SECONDS,
+  AUTO_UPDATE_RESUME_COOLDOWN_MS,
   getAutoRelaunchBlockReason,
   type AutoRelaunchBlockReason,
 } from './updateAutoRelaunchPolicy';
@@ -135,7 +137,7 @@ function writeReloginFlag(targetVersion: string): void {
 
 const FIRST_CHECK_DELAY_MS = 10_000;         // first background check delay
 const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30min polling
-const AUTO_RELAUNCH_POLL_INTERVAL_MS = 30_000;
+const AUTO_RELAUNCH_UNOBSERVABLE_RECHECK_MS = 30_000;
 // 启动态 manifest 短超时（#26）：probe 最坏 1.5s + external CDN P99 < 5s，8s 留足余量
 const STARTUP_MANIFEST_TIMEOUT_MS = 8_000;
 
@@ -145,7 +147,9 @@ let currentStatus: UpdateStatus = 'idle';
 let readyVersion: string | undefined;
 let readyFilePath: string | undefined;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let autoRelaunchPollTimer: ReturnType<typeof setInterval> | null = null;
+let autoRelaunchTimer: ReturnType<typeof setTimeout> | undefined;
+let autoRelaunchMonitoring = false;
+let autoRelaunchEvaluation = 0;
 let isRelaunching = false;
 let lastErrorCode: string | undefined;
 let autoRelaunchInProgress = false;
@@ -179,6 +183,9 @@ function setStatus(status: UpdateStatus, extra?: Partial<UpdateStatusPayload>): 
   broadcastStatus({ status, ...extra });
   if (status === 'ready' && !startupUpdateCheckInProgress && !extra?.errorCode) {
     void evaluateAutoRelaunch('status-ready');
+  } else if (status !== 'ready') {
+    clearTimeout(autoRelaunchTimer);
+    autoRelaunchTimer = undefined;
   }
 }
 
@@ -358,6 +365,7 @@ async function requestAutoRelaunch(
     return { accepted: false, blockReason };
   }
 
+  if (isRelaunching || autoRelaunchInProgress) return { accepted: false, blockReason: 'relaunching' };
   lastAutoRelaunchBlockReason = null;
   autoRelaunchInProgress = true;
   log.info('auto relaunch conditions met (%s), applying update v%s', reason, readyVersion ?? '<unknown>');
@@ -366,27 +374,46 @@ async function requestAutoRelaunch(
 }
 
 async function evaluateAutoRelaunch(reason: string): Promise<void> {
-  await requestAutoRelaunch(reason, resolvedRelaunchTheme);
+  const generation = ++autoRelaunchEvaluation;
+  const result = await requestAutoRelaunch(reason, resolvedRelaunchTheme);
+  if (!autoRelaunchMonitoring || generation !== autoRelaunchEvaluation) return;
+  const now = Date.now();
+  switch (result.blockReason) {
+    case 'recent-busy':
+      armAutoRelaunch((lastBusyAtMs ?? now) + AUTO_UPDATE_BUSY_QUIET_PERIOD_MS);
+      return;
+    case 'recent-resume':
+      armAutoRelaunch((lastResumeAtMs ?? now) + AUTO_UPDATE_RESUME_COOLDOWN_MS);
+      return;
+    case 'user-active': {
+      const idleMs = (AUTO_UPDATE_IDLE_THRESHOLD_SECONDS - readSystemIdleTimeSeconds()) * 1_000;
+      armAutoRelaunch(now + (idleMs > 0 ? idleMs : AUTO_RELAUNCH_UNOBSERVABLE_RECHECK_MS));
+      return;
+    }
+    case 'busy':
+    case 'screen-state-unknown':
+      // Other instances can write scheduler activity without a local notification.
+      armAutoRelaunch(now + AUTO_RELAUNCH_UNOBSERVABLE_RECHECK_MS);
+      return;
+    default:
+      clearTimeout(autoRelaunchTimer);
+      autoRelaunchTimer = undefined;
+  }
 }
 
-function markRecentResume(): void {
-  lastResumeAtMs = Date.now();
-}
-
-function markRecentBusyActivity(): void {
-  lastBusyAtMs = Date.now();
+function armAutoRelaunch(at: number): void {
+  if (!autoRelaunchMonitoring || currentStatus !== 'ready' || !readAutoUpdateSettings().autoRelaunchOnIdle) return;
+  clearTimeout(autoRelaunchTimer);
+  autoRelaunchTimer = setTimeout(() => {
+    autoRelaunchTimer = undefined;
+    void evaluateAutoRelaunch('deadline');
+  }, Math.max(250, at - Date.now()));
+  autoRelaunchTimer.unref?.();
 }
 
 function handlePowerMonitorActivity(): void {
-  markRecentResume();
+  lastResumeAtMs = Date.now();
   void evaluateAutoRelaunch('power-activity');
-}
-
-function startAutoRelaunchPoller(): void {
-  if (autoRelaunchPollTimer || isDev()) return;
-  autoRelaunchPollTimer = setInterval(() => {
-    void evaluateAutoRelaunch('poll');
-  }, AUTO_RELAUNCH_POLL_INTERVAL_MS);
 }
 
 function formatBytes(bytes: number): string {
@@ -477,14 +504,10 @@ export function setUpdateAutoRelaunchBusyProbe(
   void evaluateAutoRelaunch('busy-probe-installed');
 }
 
-/**
- * Only records the activity. Evaluating here can never pass: lastBusyAtMs was just
- * set, so the result is always busy / recent-busy. Busy edges can arrive dozens of
- * times per second (remote invokes), and each evaluation re-ran the busy probe and
- * logged a block. The 30s poller picks the relaunch up after the quiet period.
- */
+/** A busy edge restarts the quiet-period deadline without running the expensive probe. */
 export function notifyUpdateAutoRelaunchBusyStateChanged(): void {
-  markRecentBusyActivity();
+  lastBusyAtMs = Date.now();
+  armAutoRelaunch(lastBusyAtMs + AUTO_UPDATE_BUSY_QUIET_PERIOD_MS);
 }
 
 /**
@@ -1355,7 +1378,8 @@ export function initUpdateService(): void {
     return;
   }
 
-  startAutoRelaunchPoller();
+  autoRelaunchMonitoring = true;
+  if (currentStatus === 'ready') void evaluateAutoRelaunch('monitor-start');
   powerMonitor.on('resume', handlePowerMonitorActivity);
   powerMonitor.on('unlock-screen', handlePowerMonitorActivity);
   powerMonitor.on('user-did-become-active', handlePowerMonitorActivity);
@@ -1384,10 +1408,10 @@ export function stopUpdateService(): void {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-  if (autoRelaunchPollTimer) {
-    clearInterval(autoRelaunchPollTimer);
-    autoRelaunchPollTimer = null;
-  }
+  autoRelaunchMonitoring = false;
+  autoRelaunchEvaluation++;
+  clearTimeout(autoRelaunchTimer);
+  autoRelaunchTimer = undefined;
   powerMonitor.removeListener('resume', handlePowerMonitorActivity);
   powerMonitor.removeListener('unlock-screen', handlePowerMonitorActivity);
   powerMonitor.removeListener('user-did-become-active', handlePowerMonitorActivity);

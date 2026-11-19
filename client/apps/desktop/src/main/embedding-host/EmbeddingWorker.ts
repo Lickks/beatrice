@@ -1,7 +1,7 @@
 /**
  * EmbeddingWorker — main 进程长生命周期的串行 embedding 处理器。
  *
- * 周期 5s, 单 tick 一次。每次 tick:
+ * 启动、入队和配置变化唤醒处理器。每次处理：
  *   1. SELECT 32 条 status='pending' AND scheduled_at <= now (按 scheduled_at ASC)
  *   2. 按 source 分组 → 查 Provider; 没有 Provider 的整组跳过 (warn 日志, 不动 status)
  *   3. provider.getTextsForJobs(jobs) 拿到 text 数组; text === null 的 job 直接批量 UPDATE done
@@ -23,19 +23,21 @@
  */
 
 import type { EmbeddingClient } from '@cindy/embedding-client';
-import { EmbeddingError } from '@cindy/embedding-client';
+import { EmbeddingError, listEmbeddingModels } from '@cindy/embedding-client';
 
 import type { createLogger } from '../logger';
 import type { DbClient } from '../localDb/client/DbClient';
 import {
   getProvider,
   isProviderSuspended,
+  listProviderSources,
   listSuspendedProviderSources,
+  onEmbeddingProvidersChanged,
   setProviderSuspended,
   type EmbeddingJobForProvider,
 } from './providers';
 
-const TICK_INTERVAL_MS = 5_000;
+const STORAGE_RETRY_MS = 5_000;
 const BATCH_SIZE = 32;
 
 interface JobRow {
@@ -70,6 +72,9 @@ export interface EmbeddingWorkerStatus {
 
 export class EmbeddingWorker {
   private timer: NodeJS.Timeout | null = null;
+  private started = false;
+  private wakeRequested = false;
+  private unsubscribeProviders: (() => void) | undefined;
   private inFlight = false;
   private lastTickAt: number | null = null;
   private lastTickProcessed: number | null = null;
@@ -94,11 +99,26 @@ export class EmbeddingWorker {
   }
 
   start(): void {
-    if (this.timer) return;
+    if (this.started || this.aborted) return;
+    this.started = true;
+    this.unsubscribeProviders = onEmbeddingProvidersChanged(() => this.wake());
     this.opts.log.info(JSON.stringify({ event: 'embeddingWorker.start' }));
-    // 启动后立刻 tick 一次 (don't wait the first 5s)
-    void this.tickSafe();
-    this.timer = setInterval(() => void this.tickSafe(), TICK_INTERVAL_MS);
+    this.wake();
+  }
+
+  wake(): void {
+    if (!this.started) return;
+    this.wakeRequested = true;
+    if (!this.inFlight) this.scheduleAt(Date.now());
+  }
+
+  private scheduleAt(at: number): void {
+    if (!this.started) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.tickSafe();
+    }, Math.min(2_147_483_647, Math.max(0, at - Date.now())));
     this.timer.unref?.();
   }
 
@@ -107,11 +127,14 @@ export class EmbeddingWorker {
   // better-sqlite3 写事务是同步原子的, 不会被切断)。这样 db.backup 无锁争用、秒级完成。
   // 保留 async 签名: 调用方 (EmbeddingService.stop) 仍 await 它, 契约不变。
   async stop(): Promise<void> {
+    this.started = false;
     this.aborted = true;
+    this.unsubscribeProviders?.();
+    this.unsubscribeProviders = undefined;
     this.abortResolve?.();
     this.abortResolve = null;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     this.opts.log.info(JSON.stringify({ event: 'embeddingWorker.stop' }));
@@ -119,7 +142,7 @@ export class EmbeddingWorker {
 
   getStatus(): EmbeddingWorkerStatus {
     return {
-      running: this.timer !== null,
+      running: this.started,
       lastTickAt: this.lastTickAt,
       lastTickProcessed: this.lastTickProcessed,
     };
@@ -134,9 +157,30 @@ export class EmbeddingWorker {
   private async tickSafe(): Promise<void> {
     if (this.inFlight) return;
     this.inFlight = true;
+    this.wakeRequested = false;
+    let nextWake: number | null = null;
     try {
-      await Promise.race([this.tick(), this.abortPromise]);
+      const sources = listProviderSources().filter((source) => !isProviderSuspended(source));
+      const disabledModels = listEmbeddingModels()
+        .map((model) => model.id)
+        .filter((model) => this.opts.isRouteSuspended?.(model));
+      await Promise.race([this.tick(sources, disabledModels), this.abortPromise]);
+      if (this.started && sources.length && this.opts.isVecAvailable() && !this.opts.isRouteSuspended?.()) {
+        const allowedSources = sources.filter((source) => !isProviderSuspended(source));
+        if (allowedSources.length) {
+          const modelFilter = disabledModels.length
+            ? ` AND model_id NOT IN (${disabledModels.map(() => '?').join(',')})`
+            : '';
+          const row = await this.opts.getDbClient().queryOne<{ next: number | null }>(
+            `SELECT min(scheduled_at) AS next FROM embedding_jobs
+             WHERE status = 'pending' AND source IN (${allowedSources.map(() => '?').join(',')})${modelFilter}`,
+            [...allowedSources, ...disabledModels],
+          );
+          nextWake = row?.next ?? null;
+        }
+      }
     } catch (err) {
+      nextWake = Date.now() + STORAGE_RETRY_MS;
       this.opts.log.error(
         JSON.stringify({
           event: 'embeddingWorker.tick.fatal',
@@ -145,10 +189,12 @@ export class EmbeddingWorker {
       );
     } finally {
       this.inFlight = false;
+      if (this.wakeRequested) this.scheduleAt(Date.now());
+      else if (nextWake !== null) this.scheduleAt(nextWake);
     }
   }
 
-  private async tick(): Promise<void> {
+  private async tick(registeredSources?: string[], disabledModels: string[] = []): Promise<void> {
     if (!this.opts.isVecAvailable()) {
       if (!this.vecWarned) {
         this.opts.log.warn(
@@ -180,23 +226,27 @@ export class EmbeddingWorker {
       return;
     }
     this.suspendedWarned = false;
+    if (registeredSources?.length === 0) return;
 
     const now = Date.now();
     const suspendedSources = listSuspendedProviderSources();
-    const sourceFilter =
-      suspendedSources.length === 0
-        ? ''
-        : ` AND source NOT IN (${suspendedSources.map(() => '?').join(',')})`;
+    const sources = registeredSources ?? suspendedSources;
+    const sourceFilter = sources.length
+      ? ` AND source ${registeredSources ? 'IN' : 'NOT IN'} (${sources.map(() => '?').join(',')})`
+      : '';
+    const modelFilter = disabledModels.length
+      ? ` AND model_id NOT IN (${disabledModels.map(() => '?').join(',')})`
+      : '';
 
     // 1. 取一批 pending job。暂停的 consumer source 在 SQL 层排除,避免它的旧 job
     // 占满 LIMIT 后饿死仍可用的插件 source。
     const jobs = await this.opts.getDbClient().query<JobRow>(
       `SELECT rowid, source, source_id, chunk_index, model_id, vec_table, attempts
            FROM embedding_jobs
-          WHERE status = 'pending' AND scheduled_at <= ?${sourceFilter}
+          WHERE status = 'pending' AND scheduled_at <= ?${sourceFilter}${modelFilter}
           ORDER BY scheduled_at ASC
           LIMIT ?`,
-      [now, ...suspendedSources, BATCH_SIZE],
+      [now, ...sources, ...disabledModels, BATCH_SIZE],
     );
 
     this.lastTickAt = now;
@@ -247,6 +297,7 @@ export class EmbeddingWorker {
         }));
         texts = await provider.getTextsForJobs(arg);
       } catch (err) {
+        if (this.aborted) return;
         if (isProviderSuspended(source)) continue;
         // Provider 抛错: 整批走可重试错误 (与 embedding API 失败同语义)
         this.opts.log.error(

@@ -1,4 +1,5 @@
-// 账号：/operators 是列表页（关键数字 + 满宽账号表格），/operators/:name 是账号详情页。两者共用同一份数据加载与轮询。
+import { useAdminEvents } from "../adminEvents";
+// 账号：/operators 是列表页（关键数字 + 满宽账号表格），/operators/:name 是账号详情页。两者共用同一份数据加载与事件刷新。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { listModelGroups, listNodes, listOperators, listTokenQuotas, type ControlPlaneNode, type ModelGroup } from "../api";
@@ -14,7 +15,6 @@ import OperatorDetail from "./operators/OperatorDetail";
 import OperatorListView from "./operators/OperatorListView";
 import { parseTab } from "./operators/types";
 
-const REFRESH_MS = 30000;
 
 export default function OperatorsPage() {
   const { token } = useAuth();
@@ -36,44 +36,54 @@ export default function OperatorsPage() {
   const [nodeChange, setNodeChange] = useState<{ operator: OperatorRow; targetId: string } | null>(null);
   const seq = useRef(0);
 
-  const load = useCallback(async () => {
+  const loadOperators = useCallback(async () => {
     if (!token) return;
     const mine = ++seq.current;
     setBusy(true);
     try {
-      const [ops, nodeRows, groupResult] = await Promise.all([
-        listOperators(token),
-        listNodes(token),
-        listModelGroups(token).catch(() => ({ groups: [] as ModelGroup[] })),
-      ]);
+      const ops = await listOperators(token);
       if (mine !== seq.current) return;
       setRows(ops as OperatorRow[]);
-      setNodes(nodeRows);
-      setGroups(groupResult.groups || []);
       setError("");
-      setLoaded(true);
     } catch (e) {
       if (mine === seq.current) setError(message(e));
-      setLoaded(true);
     } finally {
-      if (mine === seq.current) setBusy(false);
+      if (mine === seq.current) {
+        setLoaded(true);
+        setBusy(false);
+      }
     }
-    // 额度占比要跨节点扇出，慢，不挡列表；取不到就不显示紧张标记
-    listTokenQuotas(token)
-      .then((result) => {
-        if (mine !== seq.current) return;
-        const next: Record<string, number> = {};
-        for (const row of result.operators || []) if (typeof row.token_quota_used_percent === "number") next[row.user_id] = row.token_quota_used_percent;
-        setQuotaPct(next);
-      })
-      .catch(() => undefined);
   }, [token]);
+  const loadNodes = useCallback(async () => {
+    if (token) await listNodes(token).then(setNodes, () => {});
+  }, [token]);
+  const loadGroups = useCallback(async () => {
+    if (token) await listModelGroups(token).then((result) => setGroups(result.groups || []), () => {});
+  }, [token]);
+  const quotaSeq = useRef(0);
+  const loadQuotas = useCallback(async () => {
+    if (!token) return;
+    const mine = ++quotaSeq.current;
+    // 额度跨节点聚合，独立加载。
+    await listTokenQuotas(token).then((result) => {
+      if (mine !== quotaSeq.current) return;
+      const next: Record<string, number> = {};
+      for (const row of result.operators || []) {
+        if (typeof row.token_quota_used_percent === "number") next[row.user_id] = row.token_quota_used_percent;
+      }
+      setQuotaPct(next);
+    }, () => {});
+  }, [token]);
+  const load = useCallback(async () => {
+    void loadQuotas();
+    await Promise.all([loadOperators(), loadNodes(), loadGroups()]);
+  }, [loadOperators, loadNodes, loadGroups, loadQuotas]);
 
   useEffect(() => void load(), [load]);
-  useEffect(() => {
-    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useAdminEvents(token, (topic) => topic === "operators", () => void loadOperators());
+  useAdminEvents(token, (topic) => topic === "nodes", () => void loadNodes());
+  useAdminEvents(token, (topic) => topic === "model-groups", () => void loadGroups());
+  useAdminEvents(token, (topic) => topic === "quota" || topic === "operators", () => void loadQuotas());
 
   const selected = useMemo(() => rows.find((row) => row.id === selectedId), [rows, selectedId]);
   const onTab = (next: string) => navigate(operatorPath(selectedId, next === "overview" ? undefined : next), { replace: true });

@@ -5,47 +5,25 @@ import { createChatEmbeddingSettingsWatcher } from '../chat-embedding-settings-w
 describe('chat embedding settings watcher', () => {
   it('rebinds across owners and forwards external file changes', () => {
     const listeners = new Map<string, () => void>();
-    const deps = {
-      watchFile: vi.fn(
-        (
-          file: string,
-          _options: { persistent: boolean; interval: number },
-          listener: () => void,
-        ) => {
-          listeners.set(file, listener);
-        },
-      ),
-      unwatchFile: vi.fn((file: string) => {
-        listeners.delete(file);
-      }),
-    };
+    const subscribe = vi.fn((file: string, listener: () => void) => {
+      listeners.set(file, listener);
+      return () => { listeners.delete(file); };
+    });
     const onChange = vi.fn();
-    const watcher = createChatEmbeddingSettingsWatcher(onChange, deps);
+    const watcher = createChatEmbeddingSettingsWatcher(onChange, subscribe);
 
     watcher.rebind('owner-a/chat-embedding-settings.json');
-    expect(deps.watchFile).toHaveBeenCalledWith(
-      'owner-a/chat-embedding-settings.json',
-      { persistent: false, interval: 750 },
-      expect.any(Function),
-    );
     listeners.get('owner-a/chat-embedding-settings.json')?.();
     expect(onChange).toHaveBeenCalledTimes(1);
 
     watcher.rebind('owner-b/chat-embedding-settings.json');
-    expect(deps.unwatchFile).toHaveBeenCalledWith(
-      'owner-a/chat-embedding-settings.json',
-      expect.any(Function),
-    );
     expect(listeners.has('owner-a/chat-embedding-settings.json')).toBe(false);
     listeners.get('owner-b/chat-embedding-settings.json')?.();
     expect(onChange).toHaveBeenCalledTimes(2);
 
     watcher.rebind('owner-b/chat-embedding-settings.json');
-    expect(deps.watchFile).toHaveBeenCalledTimes(2);
+    expect(subscribe).toHaveBeenCalledTimes(2);
     watcher.dispose();
-    expect(deps.unwatchFile).toHaveBeenLastCalledWith(
-      'owner-b/chat-embedding-settings.json',
-      expect.any(Function),
-    );
+    expect(listeners.size).toBe(0);
   });
 });

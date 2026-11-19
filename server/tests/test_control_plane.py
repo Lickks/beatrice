@@ -805,7 +805,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             "awb_cp.control_store.ControlStore", return_value=store
         ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen), patch(
             "awb_cp.app._model_catalog_apply_wait_sec", return_value=3.0
-        ), patch("awb_cp.app.MODEL_CATALOG_APPLY_POLL_SEC", 0.05):
+        ):
             settings = Settings(
                 role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                 control_signing_key_path=Path(tmp) / "signing.key",

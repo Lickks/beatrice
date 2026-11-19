@@ -24,6 +24,7 @@ from awb_common.db import (
 )
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_cp import models as m
+from awb_cp.admin_events import track as track_admin_change
 from awb_cp.team import models as _team_models  # noqa: F401 - 注册 Team 表，create_all 一并建出
 
 log = logging.getLogger("awb.control.store")
@@ -244,6 +245,9 @@ class ControlStore:
         self.engine = engine
         self._sessionmaker = make_sessionmaker(engine)
         self._init_schema()
+
+    def bind_admin_events(self, events: Any) -> None:
+        events.bind(self._sessionmaker)
 
     def _ensure_database(self) -> None:
         ensure_database(self.mysql)
@@ -974,13 +978,16 @@ class ControlStore:
         values["updated_at"] = iso_utc()
         try:
             with self._session() as session:
-                result = session.execute(
+                row = session.get(m.Node, node_id, with_for_update=True)
+                if row is None:
+                    raise NotFoundError(f"node not found: {node_id}")
+                if any(getattr(row, key) != value for key, value in values.items()
+                       if key not in {"updated_at", "config_applied_at"}):
+                    track_admin_change(session, "nodes", node_id)
+                session.execute(
                     update(m.Node).where(m.Node.id == node_id).values(**values),
                     execution_options=_NO_SYNC,
                 )
-                # 更新成同一份值时 rowcount 也可能是 0，所以再查一次才敢说不存在。
-                if result.rowcount == 0 and session.get(m.Node, node_id) is None:
-                    raise NotFoundError(f"node not found: {node_id}")
         except IntegrityError as exc:
             raise ConflictError("node name already exists") from exc
         node = self.get_node(node_id)
@@ -1158,12 +1165,20 @@ class ControlStore:
         if heartbeat:
             values["last_heartbeat_at"] = now
         with self._session() as session:
-            result = session.execute(
+            row = session.get(m.Node, node_id, with_for_update=True)
+            if row is None:
+                raise NotFoundError(f"node not found: {node_id}")
+            if any(getattr(row, key) != value for key, value in values.items()
+                   if key not in {"updated_at", "last_heartbeat_at", "metadata_json", "config_applied_at"}):
+                track_admin_change(session, "nodes", node_id)
+            metadata = values.get("metadata_json")
+            prior = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+            if isinstance(metadata, dict) and metadata.get("engine_update") != prior.get("engine_update"):
+                track_admin_change(session, "engine-updates", node_id)
+            session.execute(
                 update(m.Node).where(m.Node.id == node_id).values(**values),
                 execution_options=_NO_SYNC,
             )
-            if result.rowcount == 0 and session.get(m.Node, node_id) is None:
-                raise NotFoundError(f"node not found: {node_id}")
         node = self.get_node(node_id)
         assert node is not None
         return node
@@ -1497,7 +1512,9 @@ class ControlStore:
         columns = {"results": "results_json"}
         values = {columns.get(key, key): value for key, value in changes.items()}
         with self._session() as session:
-            session.execute(update(m.SpaceCleanupOrder).where(m.SpaceCleanupOrder.id == order_id).values(**values).execution_options(**_NO_SYNC))
+            result = session.execute(update(m.SpaceCleanupOrder).where(m.SpaceCleanupOrder.id == order_id).values(**values).execution_options(**_NO_SYNC))
+            if result.rowcount:
+                track_admin_change(session, "space-orders", order_id)
 
     def get_space_order(self, order_id: str) -> dict[str, Any] | None:
         with self._session() as session:
@@ -1555,6 +1572,19 @@ class ControlStore:
                 }],
                 ("value_json", "updated_at", "updated_by"),
             )
+            topics = {
+                "node.upgrade": "node-upgrades",
+                "client.releases": "releases",
+                "auth.ldap": "ldap",
+                "auth.ldap.sync": "ldap",
+                "engine.update": "engine-updates",
+                "space.cleanup.rules": "space-rules",
+                "runtime.config": "settings",
+            }
+            if topic := topics.get(key):
+                track_admin_change(session, topic)
+                if topic == "node-upgrades":
+                    track_admin_change(session, "upgrader-work")
 
     # --- 分组与模型覆盖 ---
 
@@ -2149,14 +2179,16 @@ class ControlStore:
         values = {key: value for key, value in changes.items() if key in allowed}
         values["updated_at"] = iso_utc()
         with self._session() as session:
+            user_id = session.scalar(select(m.OperatorMigration.user_id).where(m.OperatorMigration.id == migration_id))
             result = session.execute(
                 update(m.OperatorMigration)
                 .where(m.OperatorMigration.id == migration_id)
                 .values(**values),
                 execution_options=_NO_SYNC,
             )
-            if result.rowcount == 0 and session.get(m.OperatorMigration, migration_id) is None:
+            if result.rowcount == 0 and user_id is None:
                 return None
+            track_admin_change(session, "migration", user_id)
         return self.get_migration(migration_id)
 
     def active_migration_for_user(self, user_id: str) -> dict[str, Any] | None:

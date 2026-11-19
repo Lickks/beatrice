@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import after_commit, publish
+from awb_cp.team import core
+from awb_cp.team.core import JobRunner, after_commit, publish, wake_job
 from team_harness import TeamHarness
 
 
@@ -73,3 +74,38 @@ def test_after_commit_waits_for_the_root_commit_not_a_savepoint() -> None:
     except RuntimeError:
         pass
     assert calls == [], "根事务回滚了还跑"
+
+
+def test_deadline_job_recomputes_after_commit_and_ignores_rolled_back_keys(monkeypatch) -> None:
+    h = TeamHarness()
+    now = 1.0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
+    calls = []
+
+    def run():
+        keys = h.ctx.jobs.take_keys("deadline-test")
+        calls.append(keys)
+        return 4 if keys else None
+
+    h.ctx.jobs = JobRunner()
+    h.ctx.jobs.add_deadline("deadline-test", run)
+    h.ctx.jobs.run_due()
+    with h.ctx.session() as session:
+        with session.begin_nested() as rolled_back:
+            wake_job(session, "deadline-test", key="discarded")
+            rolled_back.rollback()
+        with session.begin_nested():
+            wake_job(session, "deadline-test", key="persisted")
+        h.ctx.jobs.run_due()
+        assert calls == [set()]
+    h.ctx.jobs.run_due()
+    assert calls == [set(), {"persisted"}]
+    now += 3
+    h.ctx.jobs.run_due()
+    assert len(calls) == 2
+    now += 1
+    h.ctx.jobs.run_due()
+    assert calls == [set(), {"persisted"}, set()]
+    h.ctx.jobs.run_due()
+    assert len(calls) == 3
+    h.close()

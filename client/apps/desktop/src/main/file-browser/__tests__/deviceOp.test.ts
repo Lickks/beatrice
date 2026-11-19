@@ -21,6 +21,7 @@ import {
 } from '@cindy/remote-file-service';
 import { FILE_BROWSER_EVENT_CHANNEL } from '@cindy/device-link';
 import type { RemoteWorkingDirCheckResult } from '../../device-link/remote-workdir-guard.js';
+import { runDeviceLinkInvokeContext } from '../../device-link/invoke-context.js';
 
 const pushSpy = vi.fn();
 const ownerStampState = vi.hoisted(() => ({
@@ -207,6 +208,28 @@ describe('file-browser device-op', () => {
     expect(await handleRemoteOp({ op: 'deleteEntry', workdir, relPath: 'docs/y.md' })).toMatchObject({
       ok: true,
     });
+  });
+
+  it('wakes the requesting controller on upload completion and keeps the result scoped', async () => {
+    let complete!: (value: { key: string; size: number; contentType: string }) => void;
+    uploadMock.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    const asController = <T,>(deviceId: string, fn: () => T): T =>
+      runDeviceLinkInvokeContext({ controllerDeviceId: deviceId, channel: 'file-browser:remote-op' }, fn);
+    const exportFile = { op: 'exportFileStart', workdir, relPath: 'src/a.ts' };
+    const start = await asController('owner-device', () => handleRemoteOp(exportFile)) as {
+      transferId: string; waitForProgress: boolean;
+    };
+    expect(start.waitForProgress).toBe(true);
+    const status = { op: 'exportFileStatus', workdir, transferId: start.transferId, knownUploaded: 0 };
+    await expect(asController('other-device', () => handleRemoteOp(status))).resolves.toMatchObject({ ok: false });
+
+    const reply = asController('owner-device', () => handleRemoteOp(status));
+    let replied = false;
+    void reply.then(() => { replied = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(replied).toBe(false);
+    complete({ key: 'oss/a.ts', size: 20, contentType: 'text/plain' });
+    await expect(reply).resolves.toMatchObject({ state: 'done', key: 'oss/a.ts' });
   });
 
   it('exportFile two-phase: start/status lifecycle and traversal rejection', async () => {

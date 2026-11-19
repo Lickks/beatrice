@@ -33,12 +33,16 @@ export function useTeamConversation(chatId: string | null) {
   useEffect(() => {
     setSnapshot(initial());
     if (!chatId) return;
+    const viewId = crypto.randomUUID();
+    void window.electronAPI.team.retainConversation?.(chatId, viewId, true).catch(() => {});
     let disposed = false;
     let busy = false;
     let requested = false;
     // 进页面不要求主进程重建：它已有的投影直接给完整快照，再从游标往后补。
     let resetRequested = false;
     let cursor = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
     let current = initial();
     // 和 Solo 同一个刷新节奏：文字增量、工具 / 思考这类高频事件攒到下一拍（32ms，打字时 250ms）再渲染；
     // 首次加载、重建、结束 / 出错 / 交互这些控制事件立刻渲染，顺带带上已攒着的。
@@ -58,6 +62,7 @@ export function useTeamConversation(chatId: string | null) {
       resetRequested ||= reset;
       if (busy) return;
       busy = true;
+      clearTimeout(retryTimer);
       try {
         while (requested && !disposed) {
           requested = false;
@@ -65,7 +70,9 @@ export function useTeamConversation(chatId: string | null) {
           resetRequested = false;
           const page = await window.electronAPI.team.replayConversation({ chatId, afterSeq: cursor, ...(replace ? { reset: true } : {}) });
           if (disposed) return;
-          // 主进程说这轮对账没有任何变化：不重建 state，也不 setSnapshot（每 2 秒一次的空转不触发重渲染）
+          retries = 0;
+          if (current.error) { current = { ...current, error: null }; publish(true); }
+          // 主进程说这轮对账没有任何变化：不重建 state，也不 setSnapshot
           if (page.unchanged) {
             cursor = page.next_cursor;
             continue;
@@ -98,20 +105,33 @@ export function useTeamConversation(chatId: string | null) {
           if (cursor < page.high_watermark) requested = true;
         }
       } catch (error) {
-        if (!disposed) { current = { ...current, error }; publish(true); }
+        if (!disposed) {
+          current = { ...current, error };
+          publish(true);
+          if (retries++ < 3) retryTimer = setTimeout(() => void refresh(), 500 * 2 ** (retries - 1));
+        }
       } finally { busy = false; }
     };
     refreshRef.current = (reset) => { void refresh(reset); };
     void refresh();
-    const reconcile = window.setInterval(() => {
-      if (document.visibilityState === 'hidden') return;
-      void refresh();
-    }, 2000);
-    return () => { disposed = true; window.clearInterval(reconcile); if (flushTimer) clearTimeout(flushTimer); refreshRef.current = () => {}; };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      disposed = true;
+      void window.electronAPI.team.retainConversation?.(chatId, viewId, false).catch(() => {});
+      document.removeEventListener('visibilitychange', onVisible);
+      clearTimeout(retryTimer);
+      if (flushTimer) clearTimeout(flushTimer);
+      refreshRef.current = () => {};
+    };
   }, [chatId]);
   useTeamEvents((event) => {
-    if (event.type === 'reset' || (event.type === 'connection' && event.state === 'open')) refreshRef.current(true);
-    else if (event.payload?.chat_id === chatId && ['chat:engine_event', 'chat:done', 'chat:command_result'].includes(event.type)) refreshRef.current();
+    if (event.type === 'reset' || event.type === 'project_access:changed' ||
+      (event.type === 'connection' && event.state === 'open')) refreshRef.current(true);
+    else if (event.payload?.chat_id === chatId &&
+      ['chat:engine_event', 'chat:done', 'chat:command_result', 'chat:projection_changed'].includes(event.type)) refreshRef.current();
   });
   const refresh = useCallback(() => refreshRef.current(), []);
   return { ...snapshot, refresh };
@@ -168,13 +188,14 @@ interface ConversationRunMetadata {
 }
 
 /** Shared query cache deduplicates the same run across page, dock and floating views. */
-export function useConversationRunMetadata(runIds: readonly string[], activeRunId: string | null) {
+export function useConversationRunMetadata(runIds: readonly string[]) {
   const ids = [...new Set(runIds)].sort();
   // 统一用渲染进程的共享 client：组件不一定在 QueryClientProvider 里（测试、
   // 停靠窗、浮窗都直接挂），和下面的 useQueries 保持同一份缓存。
   const queryClient = teamQueryClient;
+  const changedDuringBatch = useRef(new Set<string>());
   // 已完成的运行一次批量取回（`GET /team/v1/runs?ids=`，最多 100 个），写进各自的
-  // query 缓存后按 staleTime: Infinity 不再重取；进行中的仍走单条轮询。
+  // query 缓存；状态、用量事件和重连按运行 id 标记过期。
   const missing = ids.filter((id) => queryClient.getQueryData(['team', 'conversation-run', id]) === undefined);
   const batchIds = missing.slice(0, 100);
   const batch = useQuery({
@@ -184,7 +205,13 @@ export function useConversationRunMetadata(runIds: readonly string[], activeRunI
       const rows = await teamApi.get<ConversationRunMetadata[]>(
         `/team/v1/runs?ids=${encodeURIComponent(batchIds.join(','))}`,
       );
-      for (const row of rows) queryClient.setQueryData(['team', 'conversation-run', row.id], row);
+      for (const row of rows) {
+        const queryKey = ['team', 'conversation-run', row.id];
+        queryClient.setQueryData(queryKey, row);
+        if (changedDuringBatch.current.delete(row.id)) {
+          void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+        }
+      }
       return rows.length;
     },
     enabled: batchIds.length > 0,
@@ -196,8 +223,23 @@ export function useConversationRunMetadata(runIds: readonly string[], activeRunI
     staleTime: Infinity,
     // 批量取完后 batchIds 变空，那个禁用的空 key 查询会一直 pending；只在批量真在取时才等它
     enabled: !batchIds.length || !batch.isPending,
-    refetchInterval: (query: { state: { data?: ConversationRunMetadata } }) => id === activeRunId || !query.state.data?.completed_at ? 2000 : false,
   })) }, teamQueryClient);
+  useTeamEvents((event) => {
+    const invalidate = (id: string) => {
+      const queryKey = ['team', 'conversation-run', id];
+      if (batchIds.includes(id)) changedDuringBatch.current.add(id);
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    };
+    if (event.type === 'reset' || event.type === 'project_access:changed') {
+      for (const id of ids) invalidate(id);
+      return;
+    }
+    if (!['run:queued', 'run:dispatched', 'run:running', 'run:waiting', 'run:cancelled', 'run:failed', 'run:completed', 'run:usage'].includes(event.type)) return;
+    const id = event.payload?.run_id ?? event.payload?.id;
+    if (typeof id === 'string' && ids.includes(id)) {
+      invalidate(id);
+    }
+  });
   // Map 只在数据真变了才换引用：下游 streamMessages / metadataById 的 useMemo 才有意义（打字时不重算整串消息）
   const cache = useRef<{ ids: readonly string[]; data: ReadonlyArray<ConversationRunMetadata | undefined>; map: Map<string, ConversationRunMetadata> } | null>(null);
   const data = queries.map((query) => query.data);

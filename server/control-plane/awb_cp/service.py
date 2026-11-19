@@ -222,6 +222,7 @@ class ControlPlaneService:
     #: 把一个用户的投影立刻推给节点（``user_projection_upsert``），由 app 层注入。
     #: 会话代数推进后靠它让节点当场知道，不等下一次心跳。
     push_projection: Callable[[str, dict[str, Any]], Any] | None = None
+    notify_user_revoked: Callable[[str], None] | None = None
 
     def ping(self) -> bool:
         return self.store.ping()
@@ -841,6 +842,8 @@ class ControlPlaneService:
         登出 / 改密 / 停用前签发的票在节点上还能用到下一次心跳。推不到（节点离线、
         超时）只记日志不报错：登出本身已在库里生效，心跳对账会补上。
         """
+        if self.notify_user_revoked is not None:
+            self.notify_user_revoked(user_id)
         if self.push_projection is None:
             return
         user = self.store.get_user(user_id)

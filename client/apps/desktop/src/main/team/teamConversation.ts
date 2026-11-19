@@ -120,6 +120,7 @@ export function parseTeamConversationReplayInput(value: unknown): TeamConversati
 /** 每个聊天独占 translator 状态；窗口只读取缓存，绝不创建 Maker / Session 或写本地库。 */
 export class TeamConversationReplayService {
   private readonly chats = new Map<string, ChatState>();
+  private readonly mounted = new Map<string, number>();
   private scope = '';
   constructor(private readonly deps: {
     createAdapter: () => Adapter;
@@ -130,6 +131,15 @@ export class TeamConversationReplayService {
     clearMedia?: (chatId?: string) => void;
     resolveMedia?: (chatId: string, runId: string, items: NativeToolMedia[], mappings: readonly TeamConversationMedia[]) => Promise<ProcessMediaRef[]>;
   }) {}
+
+  retain(chatId: string): () => void {
+    this.mounted.set(chatId, (this.mounted.get(chatId) ?? 0) + 1);
+    return () => {
+      const count = this.mounted.get(chatId) ?? 0;
+      if (count <= 1) this.mounted.delete(chatId);
+      else this.mounted.set(chatId, count - 1);
+    };
+  }
 
   dispose(): void {
     for (const chat of this.chats.values()) chat.adapter.dispose();
@@ -328,7 +338,7 @@ export class TeamConversationReplayService {
 
   /**
    * LRU：投影超过 MAX_CACHED_TEAM_CHATS 份时，回收最久没被回放、也没在跑的对话。
-   * 挂载中的视图每 2 秒回放一次，所以它不会被回收；最近跑着的（还有 run 没结束）也不回收。
+   * 挂载中的视图通过 retain 保留投影，运行中的对话也保留。
    */
   private evict(keepChatId: string): void {
     if (this.chats.size <= MAX_CACHED_TEAM_CHATS) return;
@@ -337,7 +347,7 @@ export class TeamConversationReplayService {
       let oldestId: string | undefined;
       let oldest = Number.POSITIVE_INFINITY;
       for (const [id, state] of this.chats) {
-        if (id === keepChatId || state.activeRuns.size > 0 || now - state.lastAccess < TEAM_CHAT_ACTIVE_MS) continue;
+        if (id === keepChatId || this.mounted.has(id) || state.activeRuns.size > 0 || now - state.lastAccess < TEAM_CHAT_ACTIVE_MS) continue;
         if (state.lastAccess < oldest) { oldest = state.lastAccess; oldestId = id; }
       }
       // 全都在用（或都在跑）：宁可暂时多留几份，也不回收活着的投影

@@ -31,6 +31,7 @@
  * watch;断链清理/重连重放天然覆盖)。事件经 pushToTopicSubscribers 推回。
  */
 
+import { getDeviceLinkInvokeContext } from '../device-link/invoke-context';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { gzip as gzipCb, gunzip as gunzipCb } from 'node:zlib';
@@ -161,6 +162,8 @@ interface RemoteOpArgs {
   caseSensitive?: boolean;
   maxMatches?: number;
   transferId?: string;
+  /** Last progress observed by a controller that supports the bounded wait. */
+  knownUploaded?: number;
 }
 
 /** 该 workdir 在被控端的执行位置:本地 fs、二跳到 SSH remote host,或歧义拒绝。 */
@@ -227,34 +230,51 @@ function bad(message: string): { ok: false; message: string } {
 }
 
 /**
- * exportFile 是分钟级长任务(2GB 上 OSS),不能塞进单次 invoke(relay 请求
- * 超时 30s)。两段式:Start 立即返回 transferId、上传后台跑;控制端轮询
- * Status 到终态。
- *
- * Status 读取必须幂等:终态回包可能在 relay 上丢失(与控制端轮询的瞬断容忍
- * 是同一故障面),控制端会重发同一 transferId 的查询——若"读到即删",重查
- * 得到 unknown transfer(非瞬时错),整次取回作废、2GB 从头再传。故终态
- * job 保留一段 TTL 后才清(进程重启表清空,控制端会得到 unknown → 报错重试,
- * 不会悬挂)。
+ * 大文件在被控端异步上传。控制端可等待字节进度或终态，断线后按同一 transferId
+ * 重新读取。终态会暂存，保证回执丢失时仍可取回上传结果。
  */
 interface ExportJob {
   state: 'uploading' | 'done' | 'error';
   key?: string;
   message?: string;
   size: number;
-  /** 已上传字节(uploadLocalFile 进度回调),Status 轮询带回控制端显示。 */
   uploaded: number;
+  workdir: string;
+  controllerDeviceId: string | null;
+  waiters: Set<() => void>;
+  progressTimer?: ReturnType<typeof setTimeout>;
 }
 const exportJobs = new Map<string, ExportJob>();
-
-/** 终态 job 保留时长:覆盖控制端轮询间隔(1.5s)+ 瞬断容忍窗口(~40s)富余。 */
 const EXPORT_JOB_LINGER_MS = 10 * 60 * 1000;
+const EXPORT_PROGRESS_WAIT_MS = 12_000;
 
-/** 写入终态并安排延迟清理(替代"Status 读到即删",保证重查幂等)。 */
-function setExportJobTerminal(transferId: string, job: ExportJob): void {
-  exportJobs.set(transferId, job);
+function wakeExportProgress(job: ExportJob): void {
+  clearTimeout(job.progressTimer);
+  job.progressTimer = undefined;
+  for (const wake of job.waiters) wake();
+}
+
+function setExportJobTerminal(transferId: string, job: ExportJob, result: Pick<ExportJob, 'state' | 'size' | 'uploaded' | 'key' | 'message'>): void {
+  Object.assign(job, result);
+  wakeExportProgress(job);
   const timer = setTimeout(() => exportJobs.delete(transferId), EXPORT_JOB_LINGER_MS);
   timer.unref?.();
+}
+
+function waitForExportProgress(job: ExportJob, knownUploaded: number | undefined): Promise<void> {
+  if (job.state !== 'uploading' || knownUploaded !== job.uploaded || job.waiters.size >= 4) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const wake = () => {
+      clearTimeout(timeout);
+      job.waiters.delete(wake);
+      resolve();
+    };
+    const timeout = setTimeout(wake, EXPORT_PROGRESS_WAIT_MS);
+    timeout.unref?.();
+    job.waiters.add(wake);
+  });
 }
 
 /** SSH 二跳的非流式搜索:searchStart + 收集事件到 end/超时,与本地 collect 同形。 */
@@ -567,15 +587,27 @@ async function handleRemoteOp(args: RemoteOpArgs): Promise<unknown> {
           return bad(`path escapes workdir: ${relPath}`);
         }
         const transferId = `exp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-        exportJobs.set(transferId, { state: 'uploading', size: st.size, uploaded: 0 });
+        const job: ExportJob = {
+          state: 'uploading',
+          size: st.size,
+          uploaded: 0,
+          workdir,
+          controllerDeviceId: getDeviceLinkInvokeContext()?.controllerDeviceId ?? null,
+          waiters: new Set(),
+        };
+        exportJobs.set(transferId, job);
         void uploadLocalFile(realAbs, {
           onProgress: (uploadedBytes) => {
-            const j = exportJobs.get(transferId);
-            if (j && j.state === 'uploading') j.uploaded = uploadedBytes;
+            if (job.state !== 'uploading' || uploadedBytes <= job.uploaded) return;
+            job.uploaded = uploadedBytes;
+            if (job.waiters.size && !job.progressTimer) {
+              job.progressTimer = setTimeout(() => wakeExportProgress(job), 200);
+              job.progressTimer.unref?.();
+            }
           },
         })
           .then((up) => {
-            setExportJobTerminal(transferId, { state: 'done', key: up.key, size: up.size, uploaded: up.size });
+            setExportJobTerminal(transferId, job, { state: 'done', key: up.key, size: up.size, uploaded: up.size });
           })
           .catch((err) => {
             // 回包用 message 而非 String(err):这条会原样显示在控制端(手机预览页)
@@ -584,16 +616,20 @@ async function handleRemoteOp(args: RemoteOpArgs): Promise<unknown> {
             const message = err instanceof Error ? err.message || err.name : String(err);
             // 日志单独带原始 error(stack 与 cause 链都要留着排障),不跟着回包降级成字符串。
             log.warn('exportFile upload failed', { transferId }, err);
-            setExportJobTerminal(transferId, { state: 'error', message, size: st.size, uploaded: 0 });
+            setExportJobTerminal(transferId, job, { state: 'error', message, size: st.size, uploaded: 0 });
           });
-        return { ok: true as const, transferId, size: st.size, mtimeMs: st.mtimeMs };
+        return { ok: true as const, transferId, size: st.size, mtimeMs: st.mtimeMs, waitForProgress: true as const };
       } catch (err) {
         return bad(String(err));
       }
     }
     case 'exportFileStatus': {
       const job = exportJobs.get(args.transferId ?? '');
-      if (!job) return bad(`unknown transfer: ${args.transferId ?? '<none>'}`);
+      if (!job || job.workdir !== workdir ||
+          job.controllerDeviceId !== (getDeviceLinkInvokeContext()?.controllerDeviceId ?? null)) {
+        return bad(`unknown transfer: ${args.transferId ?? '<none>'}`);
+      }
+      await waitForExportProgress(job, args.knownUploaded);
       // 幂等:终态不因读取而删除(延迟清理见 setExportJobTerminal),回包丢失后重查仍拿到 done/key。
       return {
         ok: true as const,

@@ -15,7 +15,7 @@
  * **多 consumer 的启停归属** (PR #1707 review): host 的生命周期不属于任何单个
  * consumer。chat consumer 由「聊天嵌入」设置控制, 插件向量 consumer (embed.text)
  * 是按需的 —— 谁都可能是唯一在用的那个, 所以:
- *   - 没有任何 consumer 要用 → 根本不启动 (零 Worker setInterval, 用户感受不到轮询)
+ *   - 没有任何 consumer 要用 → 根本不启动 (没有 Worker 和数据库工作)
  *   - 插件首次请求向量 → ensureEmbeddingServiceForPluginVector() 打标 + 懒启动
  *   - 关掉「聊天嵌入」→ 只有在没有插件 consumer 时才 stopEmbeddingHost
  * 启动动作本身要 bootstrap 的依赖 (DbClient / api key / gateway url), 所以这里只存

@@ -1133,8 +1133,8 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
       expect(method).toBe('personal_usage_task_totals');
       return taskRpc(params);
     };
-    let makerEvent!: (payload: unknown) => void;
-    let teamEvent!: (payload: unknown) => void;
+    const teamListeners = new Set<(payload: unknown) => void>();
+    const teamEvent = (event: unknown) => { for (const listener of teamListeners) listener(event); };
     Object.defineProperty(window, 'electronAPI', {
       configurable: true,
       value: {
@@ -1143,8 +1143,10 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
           onChanged: () => () => {},
           rpc,
         },
-        maker: { onEvent: (listener: typeof makerEvent) => { makerEvent = listener; return () => {}; } },
-        team: { onEvent: (listener: typeof teamEvent) => { teamEvent = listener; return () => {}; } },
+        team: { onEvent: (listener: typeof teamEvent) => {
+          teamListeners.add(listener);
+          return () => { teamListeners.delete(listener); };
+        } },
       },
     });
     const scene = (vendorKey?: 'cc' | 'codex', workingDir?: string) => (
@@ -1172,9 +1174,9 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(bottom().textContent).not.toContain('368.3M');
     expect(taskRpc).toHaveBeenCalledWith(expect.objectContaining({ session_ids: ['session'] }));
 
-    // 设置页卸载两个入口，期间收到的回合结束通知在返回时兑现。
+    // 设置页期间不查，返回时读取已入账数据。
     view.rerender(<></>);
-    await act(async () => { makerEvent({ refreshAwbPersonalQuota: true }); });
+    await act(async () => { teamEvent({ type: 'personal_usage:changed' }); });
     expect(quotaRpc).toHaveBeenCalledTimes(1);
     view.rerender(scene());
     await act(async () => {});
@@ -1182,7 +1184,10 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 76%');
     status = { ...status, used: 278 };
-    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    await act(async () => {
+      teamEvent({ type: 'personal_usage:changed' });
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
     view.rerender(scene('codex', 'awb://default'));
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
     expect(bottom().textContent).toContain('剩余 72%');
@@ -1197,16 +1202,19 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
     expect(bottom().textContent).toContain('剩余 72%');
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(quotaRpc).toHaveBeenCalledTimes(6);
+    expect(quotaRpc).toHaveBeenCalledTimes(5);
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 100%');
     expect(bottom().textContent).toContain('5小时 剩余 100%');
 
     view.rerender(scene());
     await act(async () => { teamEvent({ type: 'run:completed', payload: { issue_id: 'issue' } }); });
-    expect(quotaRpc).toHaveBeenCalledTimes(6);
+    expect(quotaRpc).toHaveBeenCalledTimes(5);
     status = { ...status, used: 100 };
-    await act(async () => { teamEvent({ type: 'run:completed', payload: { chat_id: 'chat' } }); });
-    expect(quotaRpc).toHaveBeenCalledTimes(7);
+    await act(async () => {
+      teamEvent({ type: 'personal_quota:changed' });
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(quotaRpc).toHaveBeenCalledTimes(6);
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 90%');
   });
 

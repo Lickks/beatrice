@@ -173,6 +173,7 @@ export class AwbWebSocketWatchRegistry {
     ws.on('close', (code) => {
       if (entry.stopped || entry.ws !== ws) return;
       entry.ws = null;
+      this.emit(entry, { workdir: entry.workdir, type: 'git-status', relPath: '', gitStatusWatched: false });
       if (code === 4401 && !entry.refreshingAuth) {
         entry.refreshingAuth = true;
         void entry.node
@@ -244,13 +245,17 @@ export class AwbWebSocketWatchRegistry {
       return;
     }
     if (!payload || typeof payload !== 'object') return;
-    const frame = payload as { type?: string; events?: Array<{ type?: string; relPath?: string }> };
+    const frame = payload as { type?: string; git_status?: boolean; events?: Array<{ type?: string; relPath?: string }> };
     if (frame.type === 'ready') {
-      this.emit(entry, { workdir: entry.workdir, type: 'resync', relPath: '' });
+      this.emit(entry, { workdir: entry.workdir, type: 'resync', relPath: '', gitStatusWatched: frame.git_status === true });
       return;
     }
     if (frame.type === 'events' && Array.isArray(frame.events)) {
       for (const event of frame.events) {
+        if (event.type === 'git-status') {
+          this.emit(entry, { workdir: entry.workdir, type: 'git-status', relPath: '' });
+          continue;
+        }
         if (!event.relPath || !['add', 'change', 'unlink'].includes(String(event.type))) continue;
         this.emit(entry, {
           workdir: entry.workdir,

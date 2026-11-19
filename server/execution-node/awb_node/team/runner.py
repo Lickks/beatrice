@@ -871,16 +871,10 @@ class RunExecution(threading.Thread):
         self._ack(supplement_id, delivered, None if delivered else "turn_not_started")
 
     def _steer_when_ready(self, supplement_id: str, text: str) -> None:
-        """turn 建好前到的插话：等引擎这一轮真正开始（query 启动可能要很久）再投，等不到才报没送达。"""
-        deadline = time.monotonic() + PENDING_STEER_WAIT_SEC
-        while True:
-            if self.turn.steer(text):
-                self._ack(supplement_id, True, None)
-                return
-            if self.status == "finished" or time.monotonic() > deadline:
-                self._ack(supplement_id, False, "turn_not_started")
-                return
-            time.sleep(1.0)
+        """等真实引擎就绪信号，再投递建 turn 前排队的插话。"""
+        turn = self.turn
+        delivered = bool(turn and turn.wait_for_steer(PENDING_STEER_WAIT_SEC) and turn.steer(text))
+        self._ack(supplement_id, delivered, None if delivered else "turn_not_started")
 
     def _ack(self, supplement_id: str, delivered: bool, error: str | None) -> None:
         _ack_supplement(self.runner.cp, supplement_id, delivered, error)

@@ -93,7 +93,7 @@ import {
 } from './claude-hooks/bash-concurrency-hook.js';
 import { createReadImageHook } from './claude-hooks/read-image-hook.js';
 import { ensureAgentShellGuards } from './agent-shell-guards.js';
-import { readAgentResourceSettings } from './agent-resource-settings-store.js';
+import { onAgentResourceSettingsChanged, readAgentResourceSettings } from './agent-resource-settings-store.js';
 import { createCommandConcurrencyGate } from './command-concurrency-gate.js';
 import {
   deriveAvailableModels,
@@ -1035,6 +1035,7 @@ export function getMaker(): Maker {
     // 上限每次准入判断现读设置文件,热更即刻生效;默认 0 = 不限 = 不排队。
     const commandConcurrencyGate = createCommandConcurrencyGate({
       readMaxConcurrent: () => readAgentResourceSettings().maxConcurrentCommands,
+      onLimitChanged: onAgentResourceSettingsChanged,
       log: desktopMakerLogger.child('command-gate'),
     });
     const claudeAgent = new ClaudeCodeAgent({

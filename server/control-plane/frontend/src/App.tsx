@@ -1,3 +1,4 @@
+import { useAdminRevision } from "./adminEvents";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
 import { getLdapSyncStatus, getNodeDeployment, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
@@ -242,25 +243,41 @@ function useBadges(token: string | null) {
   const [pending, setPending] = useState(0);
   const [hits, setHits] = useState(0);
   const [ldapTodo, setLdapTodo] = useState(0);
+  const deploymentRevision = useAdminRevision(token, "node-deployments");
+  const ldapRevision = useAdminRevision(token, "ldap");
+  const complianceRevision = useAdminRevision(token, "compliance");
+  const [complianceAge, setComplianceAge] = useState(0);
+  useEffect(() => {
+    if (!token || !hits) return;
+    // 近 7 天统计即便没有新记录，也会随旧记录移出时间窗减少。
+    const timer = setTimeout(() => setComplianceAge((age) => age + 1), 60_000);
+    return () => clearTimeout(timer);
+  }, [token, hits, complianceAge]);
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    const load = () => {
-      getNodeDeployment(token).then((r) => alive && setPending(r.jobs.filter(j => !["succeeded", "cleaned", "stopped"].includes(j.status)).length), () => {});
-      // 读的是定时同步 / 打开域账号页时记下的数，不连 AD
-      getLdapSyncStatus(token).then((s) => alive && setLdapTodo(s.enabled ? s.pending : 0), () => {});
-      rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
-        (d) => alive && setHits((d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
-        () => {}
-      );
-    };
-    load();
-    const t = setInterval(load, 60_000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [token]);
+    void getNodeDeployment(token).then((r) => {
+      if (alive) setPending(r.jobs.filter(j => !["succeeded", "cleaned", "stopped"].includes(j.status)).length);
+    }, () => {});
+    return () => { alive = false; };
+  }, [token, deploymentRevision]);
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    void getLdapSyncStatus(token).then((s) => {
+      if (alive) setLdapTodo(s.enabled ? s.pending : 0);
+    }, () => {});
+    return () => { alive = false; };
+  }, [token, ldapRevision]);
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    void rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
+      (d) => { if (alive) setHits((d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)); },
+      () => {},
+    );
+    return () => { alive = false; };
+  }, [token, complianceRevision, complianceAge]);
   return { pending, hits, ldapTodo };
 }
 

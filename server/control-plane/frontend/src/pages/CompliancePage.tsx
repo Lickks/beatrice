@@ -11,6 +11,7 @@
  * 服务端只认「最近 N 天」滚动窗口，自定义起止日期在前端按本地日期再筛一遍。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAdminEvents } from "../adminEvents";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountText, useAccountIndex } from "../components/AccountLabel";
@@ -134,6 +135,7 @@ export default function CompliancePage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useAdminEvents(token, (topic) => topic === "compliance", () => void load());
 
   // 范围 + 引擎筛过的命中（不含账号条件：汇总表要靠它挑账号）
   const scoped = useMemo(

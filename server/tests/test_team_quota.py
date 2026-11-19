@@ -102,7 +102,13 @@ def test_relayed_usage_is_the_runs_usage_even_after_it_was_stopped() -> None:
     charge(h, run_id, 0, body={"total": usage(100, 20, 300, 40)})
     with h.ctx.session() as s:
         assert x.runs.cancel(s, run_id, actor_type="member", actor_id=x.alice["id"])
+    h.delivered.clear()
     charge(h, run_id, 0, body={"total": usage(105, 21, 300, 40)})
+    charge(h, run_id, 0, body={"total": usage(105, 21, 300, 40)})
+    assert [event["payload"] for event in h.delivered if event["type"] == "run:usage"] == [
+        {"run_id": run_id, "chat_id": None},
+    ]
+    assert [event["user_id"] for event in h.delivered if event["type"] == "personal_quota:changed"] == [x.alice["id"]]
     got = h.client.get(f"/team/v1/runs?ids={run_id}", headers=x.alice["headers"]).json()["result"][0]["usage"]
     assert {k: got[k] for k in usage()} == usage(105, 21, 300, 40)
 

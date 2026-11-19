@@ -20,7 +20,7 @@ vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: { acce
 vi.mock('../teamHttp.js', () => ({ currentTeamEndpoint: () => ({ baseUrl: 'http://cp', token: 't' }) }));
 vi.mock('node:http', () => {
   const request = (url: URL) => {
-    const req = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
+    const req = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn(), setTimeout: vi.fn() });
     requests.push({ url, req });
     return req;
   };

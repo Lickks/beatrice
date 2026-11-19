@@ -6,7 +6,7 @@
  * 各自重复订阅 presence。
  *
  * - 列表来自 main 转发的 REST(device-link:list-devices)
- * - presence push(device-link:presence-changed)触发即时刷新;30s 轮询兜底
+ * - presence push、重连和页面重新获得焦点触发刷新
  * - controlledBy 来自 getState() 初值 + onControlledState push(谁在控制本机)
  * - 开关 / 重命名 / 删除 写 main,失败 toast,成功后 refresh
  */
@@ -63,8 +63,6 @@ export interface DeviceLinkSettings {
   setDeviceControlEnabled: (deviceId: string, enabled: boolean) => Promise<void>;
 }
 
-const POLL_INTERVAL_MS = 30_000;
-
 export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
   const { t } = useTranslation();
   const [enabled, setEnabledState] = useState(false);
@@ -78,6 +76,7 @@ export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
   const [listError, setListError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const mounted = useRef(true);
+  const loadGeneration = useRef(0);
   const disabledControlDeviceIdsRef = useRef<string[]>([]);
   // getState() 与 ownership push 可能乱序返回;事件版本推进后,旧快照不得覆盖新事实。
   const ownershipEventVersion = useRef(0);
@@ -97,15 +96,20 @@ export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
   const refresh = useCallback(
     async (showSpinner = false) => {
       if (!active) return;
+      const generation = ++loadGeneration.current;
+      const disabledBeforeRead = disabledControlDeviceIdsRef.current;
       if (showSpinner) setRefreshing(true);
       try {
         const { devices: list } = await window.electronAPI.deviceLink.listDevices();
-        if (!mounted.current) return;
-        setDevices(list);
+        if (!mounted.current || generation !== loadGeneration.current) return;
+        const disabled = new Set(disabledControlDeviceIdsRef.current);
+        setDevices(disabledBeforeRead === disabledControlDeviceIdsRef.current
+          ? list
+          : list.map((device) => ({ ...device, controlEnabled: !disabled.has(device.deviceId) })));
         setListError(null);
       } catch (err) {
+        if (!mounted.current || generation !== loadGeneration.current) return;
         log.warn('listDevices failed', err);
-        if (!mounted.current) return;
         const ipcErr = extractIpcError(err);
         setListError(
           ipcErr?.code === 'DEVICE_LINK_UNAVAILABLE'
@@ -113,7 +117,7 @@ export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
             : t('settings.devices.error.listFailed'),
         );
       } finally {
-        if (mounted.current && showSpinner) setRefreshing(false);
+        if (mounted.current && generation === loadGeneration.current) setRefreshing(false);
       }
     },
     [active, t],
@@ -147,8 +151,6 @@ export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
         applyDisabledControlDeviceIds(s.disabledControlDeviceIds ?? []);
       })
       .catch((err) => log.warn('getState failed', err));
-    void refresh();
-
     const offPresence = window.electronAPI.deviceLink.onPresenceChanged(() => {
       void refresh();
     });
@@ -165,16 +167,21 @@ export function useDeviceLinkSettings(active = true): DeviceLinkSettings {
     const offControlTarget = window.electronAPI.deviceLink.onControlTargetChanged((p) => {
       applyDisabledControlDeviceIds(p.disabledControlDeviceIds ?? []);
     });
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    const refreshOnFocus = () => void refresh();
+    window.addEventListener('focus', refreshOnFocus);
+    window.addEventListener('online', refreshOnFocus);
+    void refresh();
     return () => {
       mounted.current = false;
+      loadGeneration.current++;
+      window.removeEventListener('focus', refreshOnFocus);
+      window.removeEventListener('online', refreshOnFocus);
       offPresence();
       offStatus();
       offIssue();
       offOwnership();
       offControlled();
       offControlTarget();
-      clearInterval(timer);
     };
   }, [active, applyDisabledControlDeviceIds, refresh]);
 

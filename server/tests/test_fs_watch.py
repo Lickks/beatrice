@@ -6,7 +6,7 @@ from typing import Any
 
 from watchfiles import Change
 
-from awb_node.workspace.fs_watch import WorkspaceWatchFilter, WorkspaceWatchHost, _relative_event
+from awb_node.workspace.fs_watch import WorkspaceWatchFilter, WorkspaceWatchHost, _event_frames, _relative_event
 
 
 class FakeWebSocket:
@@ -61,6 +61,18 @@ class FsWatchTest(unittest.IsolatedAsyncioTestCase):
 
         include_meta = WorkspaceWatchFilter(hide_meta_files=False)
         self.assertTrue(include_meta(Change.added, "/workspace/src/Foo.cs.meta"))
+
+    def test_git_metadata_notifications_do_not_expose_metadata_paths(self) -> None:
+        git_dir = Path("/workspace/.git")
+        watch_filter = WorkspaceWatchFilter(git_dir=git_dir)
+        self.assertTrue(watch_filter(Change.modified, str(git_dir / "index")))
+        self.assertTrue(watch_filter(Change.modified, str(git_dir / "refs/heads/main")))
+        self.assertFalse(watch_filter(Change.modified, str(git_dir / "objects/new")))
+        events = list(_event_frames(git_dir.parent, {
+            (Change.modified, str(git_dir / "index")),
+            (Change.modified, str(git_dir / "refs/heads/main")),
+        }))
+        self.assertEqual(events, [[{"type": "git-status", "relPath": ""}]])
 
     async def test_bridge_sends_ready_then_batched_relative_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

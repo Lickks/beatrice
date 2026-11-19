@@ -1,46 +1,32 @@
-import fs from 'node:fs';
-
-interface WatchDeps {
-  watchFile(
-    file: string,
-    options: { persistent: boolean; interval: number },
-    listener: () => void,
-  ): void;
-  unwatchFile(file: string, listener: () => void): void;
-}
+import { createLogger } from '../logger.js';
+import { watchSettingsFile } from '../watch-settings-file.js';
 
 export interface ChatEmbeddingSettingsWatcher {
   rebind(file: string): void;
   dispose(): void;
 }
 
-const productionDeps: WatchDeps = {
-  watchFile: (file, options, listener) => fs.watchFile(file, options, listener),
-  unwatchFile: (file, listener) => fs.unwatchFile(file, listener),
-};
+const log = createLogger('chat-embedding-settings-watcher');
 
-/**
- * Watch the active owner's tiny override file so another Cindy process sharing userData can make
- * this process reconcile its enqueue/query runtime. `watchFile` also observes create/delete, which
- * is required because reset removes the override file rather than writing the default.
- */
+/** Another process sharing the profile may write, replace or reset the active owner's file. */
 export function createChatEmbeddingSettingsWatcher(
   onChange: () => void,
-  deps: WatchDeps = productionDeps,
+  subscribe: typeof watchSettingsFile = watchSettingsFile,
 ): ChatEmbeddingSettingsWatcher {
   let watchedFile: string | null = null;
-  const listener = () => onChange();
-
+  let stop: (() => void) | undefined;
   return {
     rebind(file: string) {
       if (watchedFile === file) return;
-      if (watchedFile) deps.unwatchFile(watchedFile, listener);
+      stop?.();
       watchedFile = file;
-      deps.watchFile(file, { persistent: false, interval: 750 }, listener);
+      stop = subscribe(file, onChange, (error) => {
+        log.warn('chat embedding settings watch failed', { error: String(error) });
+      });
     },
     dispose() {
-      if (!watchedFile) return;
-      deps.unwatchFile(watchedFile, listener);
+      stop?.();
+      stop = undefined;
       watchedFile = null;
     },
   };

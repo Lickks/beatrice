@@ -60,6 +60,8 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    deadline_delay,
+    wake_job,
     can_invoke_employee,
     check_len,
     display_name,
@@ -90,7 +92,6 @@ MAX_WEBHOOK_BYTES = 256 * 1024
 WEBHOOK_PATH = "/team/hooks/autopilots/"
 TOKEN_PREFIX = "awt_"
 DUPLICATE_WINDOW = timedelta(seconds=60)
-SCHEDULE_TICK_SEC = 30
 SCHEDULE_LATENESS = timedelta(minutes=5)
 FAIL_MONITOR_INTERVAL_SEC = 24 * 3600
 FAIL_LOOKBACK = timedelta(days=7)
@@ -677,6 +678,7 @@ def delivery_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) 
 def _touch(session: Session, ap: tm.TeamAutopilot, event: str = "autopilot:updated", *, actor_type: str = ACTOR_SYSTEM,
            actor_id: str = "", **extra: Any) -> None:
     ap.updated_at = iso()
+    wake_job(session, "autopilot_schedule")
     # 事件只带 id，客户端重取；webhook 凭证永远不进广播
     publish(session, event, {"autopilot_id": ap.id, **extra}, space_id=ap.space_id, actor_type=actor_type,
             actor_id=actor_id)
@@ -1386,6 +1388,9 @@ class AutopilotService:
                         continue
                     plan = self.due_plan(trigger, now)
                     if plan is None:
+                        due = parse_iso(trigger.next_run_at)
+                        if due is None or due <= now:
+                            trigger.next_run_at = next_run(trigger, now)
                         continue
                     planned = iso(plan)
                     trigger.last_planned_at = planned
@@ -1400,6 +1405,15 @@ class AutopilotService:
             except Exception:  # noqa: BLE001 - 一条坏了不能挡住别的
                 log.exception("autopilot schedule dispatch failed for trigger %s", trigger_id)
         return fired
+
+    def run_schedule(self) -> float | None:
+        self.schedule_tick()
+        with self.ctx.session() as session:
+            T, A = tm.TeamAutopilotTrigger, tm.TeamAutopilot
+            due = session.scalar(select(func.min(T.next_run_at)).join(A, A.id == T.autopilot_id).where(
+                T.kind == "schedule", T.enabled.is_(True), A.status == "active"))
+        delay = deadline_delay(due)
+        return max(1.0, delay) if delay is not None else None
 
     def failure_monitor(self, now: datetime | None = None) -> list[str]:
         since = iso((now or now_dt()) - FAIL_LOOKBACK)
@@ -1877,7 +1891,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["autopilots"] = svc
     ctx.bus.on("run.status_changed", svc.on_run_status_changed)
     ctx.bus.on("issue.updated", svc.on_issue_updated)
-    ctx.jobs.add("autopilot_schedule", SCHEDULE_TICK_SEC, svc.schedule_tick)
+    ctx.jobs.add_deadline("autopilot_schedule", svc.run_schedule)
     ctx.jobs.add("autopilot_failure_monitor", FAIL_MONITOR_INTERVAL_SEC, svc.failure_monitor)
     register_tools(ctx, svc)
     current_user = user_dependency(ctx)

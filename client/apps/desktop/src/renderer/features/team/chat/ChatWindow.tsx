@@ -599,7 +599,7 @@ export function ChatWindow({
     const runId = native.messageRuns[message.clientId] ?? messagesById.get(message.clientId)?.run_id;
     return runId ? [runId] : [];
   }))], [projectedMessages, native.messageRuns, messagesById]);
-  const runMetadata = useConversationRunMetadata(headRun ? [...displayedRunIds, headRun] : displayedRunIds, headRun);
+  const runMetadata = useConversationRunMetadata(headRun ? [...displayedRunIds, headRun] : displayedRunIds);
   const streamMessages = useMemo(
     () => applyConversationRunMetadata(projectedMessages, native.messageRuns, messagesById, runMetadata),
     [projectedMessages, native.messageRuns, messagesById, runMetadata],

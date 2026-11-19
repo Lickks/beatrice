@@ -127,9 +127,7 @@ def test_condition_queues_in_same_chat_and_archive_cancels_follow_ups():
         h.ctx.services["chat_wakeups"].tick()
         assert not [c for c in poll(h, (first["run_id"],)) if c["type"] == "run"]
         node(h, f"runs/{first['run_id']}/complete", {"output": "Waiting", "session_id": "original"})
-        with h.ctx.session() as session:
-            session.get(tm.TeamIssue, issue["id"]).status = "in_review"
-            session.get(tm.TeamChatWakeup, scheduled["id"]).next_eval_at = "2026-01-01T00:00:00Z"
+        api(h, "PATCH", f"/v1/issues/{issue['id']}", x.alice, {"status": "in_review"})
         h.ctx.services["chat_wakeups"].tick()
         [second] = [c["run"] for c in poll(h) if c["type"] == "run"]
         assert second["chat_id"] == cid and second["resume"]["session_id"] == "original"

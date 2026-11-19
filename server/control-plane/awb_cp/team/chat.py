@@ -72,6 +72,7 @@ from awb_cp.team.core import (
     can_invoke_employee,
     can_view_employee,
     check_len,
+    deadline_delay,
     display_name,
     insert_if_absent,
     iso,
@@ -82,6 +83,7 @@ from awb_cp.team.core import (
     publish,
     require_member,
     user_dependency,
+    wake_job,
 )
 from awb_cp.team.delegation import redact
 from awb_cp.team.issues import attachment_view
@@ -754,8 +756,10 @@ class ChatService:
             run = session.get(tm.TeamRun, row.run_id)
             if chat is None or run is None or not _can_supplement(session, chat, run):
                 row.status, row.updated_at = "rejected", iso()
+                wake_job(session, "chat-guidance")
                 continue
             row.status, row.updated_at = "delivering", iso()
+            wake_job(session, "chat-guidance")
             commands.append({"type": "steer", "run_id": row.run_id, "supplement_id": row.message_id,
                              "text": format_supplement(display_name(session, row.author_id), message.content)})
         return commands
@@ -769,27 +773,39 @@ class ChatService:
             raise TeamNotFound("supplement not found", "team_supplement_not_found")
         if row.status == "delivering":
             row.status, row.updated_at = ("delivered" if delivered else "rejected"), iso()
+            wake_job(session, "chat-guidance")
             chat = session.get(tm.TeamChat, row.chat_id)
             if chat is not None:
                 _publish_chat(session, chat, "chat:guidance", {"chat_id": chat.id, "message_id": message_id,
                                                                "status": row.status, "run_id": row.run_id})
         return {"id": message_id, "status": row.status}
 
-    def settle_guidance(self) -> None:
+    @staticmethod
+    def _guidance_due(cutoff: str):
+        G = tm.TeamChatGuidance
+        return select(G.chat_id).join(tm.TeamRun, tm.TeamRun.id == G.run_id).where(or_(
+            G.status == "rejected",
+            (G.status == "pending") & tm.TeamRun.status.in_(TERMINAL),
+            (G.status == "delivering") & (G.updated_at <= cutoff),
+        )).distinct()
+
+    def settle_guidance(self) -> float | None:
+        cutoff = iso(now_dt() - timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC))
         with self.ctx.session() as session:
-            cutoff = iso(now_dt() - timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC))
-            ids = list(session.scalars(select(tm.TeamChatGuidance.chat_id).join(
-                tm.TeamRun, tm.TeamRun.id == tm.TeamChatGuidance.run_id,
-            ).where(or_(
-                tm.TeamChatGuidance.status == "rejected",
-                (tm.TeamChatGuidance.status == "pending") & tm.TeamRun.status.in_(TERMINAL),
-                (tm.TeamChatGuidance.status == "delivering") & (tm.TeamChatGuidance.updated_at < cutoff),
-            )).distinct().limit(100)))
+            ids = list(session.scalars(self._guidance_due(cutoff).limit(100)))
         for chat_id in ids:
             with self.ctx.session() as session:
                 chat = session.get(tm.TeamChat, chat_id, with_for_update=True, populate_existing=True)
                 if chat is not None:
                     self._requeue_guidance(session, chat, cutoff)
+        with self.ctx.session() as session:
+            # Open guidance can be blocked by an earlier message or an active chat command.
+            if session.scalar(self._guidance_due(cutoff).limit(1)) is not None:
+                return 2.0
+            G = tm.TeamChatGuidance
+            oldest = parse_iso(session.scalar(select(func.min(G.updated_at))
+                .join(tm.TeamRun, tm.TeamRun.id == G.run_id).where(G.status == "delivering")))
+        return deadline_delay(oldest + timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC)) if oldest else None
 
     def _requeue_guidance(self, session: Session, chat: tm.TeamChat, cutoff: str) -> None:
         rows = session.execute(select(tm.TeamChatGuidance, tm.TeamRun).join(
@@ -801,7 +817,7 @@ class ChatService:
             if row is None or row.status not in OPEN_GUIDANCE:
                 continue
             if ((row.status == "pending" and run.status not in TERMINAL) or
-                    (row.status == "delivering" and row.updated_at >= cutoff)):
+                    (row.status == "delivering" and row.updated_at > cutoff)):
                 break
             message = session.get(tm.TeamChatMessage, row.message_id)
             try:
@@ -1032,6 +1048,7 @@ class ChatService:
             return
         if run.status not in TERMINAL or prev_status in TERMINAL:
             return
+        wake_job(session, "chat-guidance")
         for interaction in session.scalars(select(tm.TeamChatInteraction).where(
                 tm.TeamChatInteraction.run_id == run.id, tm.TeamChatInteraction.status == "pending")):
             interaction.status = "replied"
@@ -1323,7 +1340,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     service = ChatService(ctx)
     ctx.services["chat"] = service
     ctx.bus.on("run.status_changed", service.on_run_status_changed)
-    ctx.jobs.add("chat-guidance", 2, service.settle_guidance, threaded=True)
+    ctx.jobs.add_deadline("chat-guidance", service.settle_guidance, threaded=True)
     _register_tools(ctx)
     current_user = user_dependency(ctx)
 

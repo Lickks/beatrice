@@ -33,7 +33,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 # fcntl / termios / select are POSIX-only. Import lazily inside PTY paths so
 # Windows unit tests can still import helper functions (control JSON, workspace
@@ -84,10 +84,8 @@ _MAX_SESSIONS_PER_WORKSPACE = 8
 _MAX_SESSIONS_PER_OPERATOR = 24
 _READ_CHUNK = 64 * 1024
 
-# An open terminal keeps one thread parked in `_read_master` for its whole life.
-# It gets its own pool so open shells cannot drain the default pool that runs
-# every other RPC (fs / git / workspace) on the node.
-# ponytail: fixed cap; shells past it queue for a free reader, raise if nodes host more.
+# Pasting into a full PTY can block until its process reads stdin. Keep those
+# writes off the event loop and out of the pool serving the other node RPCs.
 _TERM_IO_EXECUTOR = ThreadPoolExecutor(max_workers=256, thread_name_prefix="term-io")
 
 # Why a session went away, reported on the exit frame so the desktop can say
@@ -424,6 +422,7 @@ class TermSession:
     # Set when the platform closed this session on purpose (LRU eviction), so
     # the exit frame can name the cause. None = the shell exited on its own.
     close_reason: str | None = None
+    on_close: Callable[[], None] | None = field(default=None, repr=False)
 
     def touch(self) -> None:
         self.last_activity_at = time.time()
@@ -500,6 +499,9 @@ class TermSession:
             pid = self.pid
             proc = self.proc
             cleanup = list(self.cleanup_paths)
+            on_close, self.on_close = self.on_close, None
+        if on_close is not None:
+            on_close()
         try:
             os.close(fd)
         except OSError:
@@ -879,17 +881,9 @@ class TermHost:
         async def pty_to_ws() -> None:
             try:
                 while not stop.is_set():
-                    try:
-                        chunk = await loop.run_in_executor(
-                            _TERM_IO_EXECUTOR, self._read_master, session.master_fd
-                        )
-                    except OSError:
-                        break
+                    chunk = await self._read_master(session)
                     if chunk is None:
                         break
-                    if chunk == b"":
-                        await asyncio.sleep(0.02)
-                        continue
                     session.touch()
                     try:
                         await websocket.send_bytes(chunk)
@@ -957,28 +951,44 @@ class TermHost:
             )
 
     @staticmethod
-    def _read_master(fd: int) -> bytes | None:
-        """Read available PTY data.
+    async def _read_master(session: TermSession) -> bytes | None:
+        """Wait for bytes, EOF or a platform-driven close without polling the PTY."""
+        loop = asyncio.get_running_loop()
+        received: asyncio.Future[bytes | None] = loop.create_future()
 
-        Returns:
-          bytes: data
-          b'': would-block / empty
-          None: EOF
-        """
-        import select
+        def finished(data: bytes | None) -> None:
+            if not received.done():
+                received.set_result(data)
+
+        def closed() -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(finished, None)
+
+        with session.lock:
+            if session.closed:
+                return None
+            # Keep the reader registered on a distinct fd. A close from another
+            # thread cannot turn this selector registration into a reused fd.
+            fd = os.dup(session.master_fd)
+            session.on_close = closed
+
+        def readable() -> None:
+            if received.done():
+                return
+            try:
+                data = os.read(fd, _READ_CHUNK)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                data = b""
+            finished(data or None)
 
         try:
-            r, _, _ = select.select([fd], [], [], 0.2)
-        except (ValueError, OSError):
-            return None
-        if not r:
-            return b""
-        try:
-            data = os.read(fd, _READ_CHUNK)
-        except OSError as e:
-            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
-                return b""
-            return None
-        if not data:
-            return None
-        return data
+            loop.add_reader(fd, readable)
+            return await received
+        finally:
+            loop.remove_reader(fd)
+            with session.lock:
+                if session.on_close is closed:
+                    session.on_close = None
+            os.close(fd)

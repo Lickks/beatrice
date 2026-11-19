@@ -13,8 +13,7 @@
  * 与 main 侧 awbCacheEndpointId 同一口径);模块级监听只挂一份。
  *
  * 取数纪律:TTL 内 remount 零 RPC;过期后 inflight singleflight,多 consumer
- * 共享一轮拉取,由 store 内的共享刷新定时器续期。读取失败(Server 重启、断网)
- * 得到的空目录兜底只挂 ERROR_RETRY_MS 就重拉,Server 回来后几秒内恢复完整目录。
+ * 共享一轮拉取。长挂载时由目录变更和重新连接触发重取，短暂失败有限重试。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -29,6 +28,7 @@ import {
 import { isAwbRemoteHostId } from '../../shared/awbProfile';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
 import { createLogger } from '@/lib/logger';
+import { subscribeTeamEvents } from '@/features/team/events';
 
 const log = createLogger('useAwbRemoteCatalog');
 
@@ -55,8 +55,10 @@ interface CatalogCacheEntry {
   /** 这份缓存多久后过期:正常目录 CACHE_TTL_MS,读取失败的兜底 ERROR_RETRY_MS。 */
   cacheTtlMs: number;
   inflight: Promise<AwbRemoteCatalog> | null;
-  /** 共享刷新定时器:TTL 到点重拉一次,让长挂载的 UI 也收敛到新目录。 */
+  /** 有订阅者时，短暂失败由这一份定时器重试。 */
   refreshTimer: ReturnType<typeof setTimeout> | null;
+  retries: number;
+  unsubscribeChanges?: () => void;
   gen: number;
   /** 最近一次拉取失败的原因；缓存里存的是兜底目录时靠它如实告诉用户读取失败。 */
   lastError: string | null;
@@ -92,6 +94,7 @@ function entryFor(agent: AwbCatalogAgent, identity: CatalogIdentity): CatalogCac
       cacheTtlMs: CACHE_TTL_MS,
       inflight: null,
       refreshTimer: null,
+      retries: 0,
       gen: 0,
       lastError: null,
       listeners: new Set(),
@@ -110,14 +113,12 @@ function clearRefreshTimer(entry: CatalogCacheEntry): void {
 
 function scheduleRefresh(agent: AwbCatalogAgent, entry: CatalogCacheEntry): void {
   clearRefreshTimer(entry);
-  if (!entry.cacheUpdatedAt) return;
+  if (!entry.cacheUpdatedAt || !entry.lastError || entry.retries >= 3 || entry.listeners.size === 0) return;
   const delay = Math.max(0, entry.cacheUpdatedAt + entry.cacheTtlMs - Date.now());
   entry.refreshTimer = setTimeout(() => {
     entry.refreshTimer = null;
-    // 长挂载时 TTL 到点后台续拉一轮,失败/成功都照常通知;再排下一轮。
-    void fetchCatalog(agent, entry).finally(() => {
-      if (entry.listeners.size > 0 && entry.cacheUpdatedAt) scheduleRefresh(agent, entry);
-    });
+    entry.retries += 1;
+    void fetchCatalog(agent, entry).finally(() => scheduleRefresh(agent, entry));
   }, delay);
 }
 
@@ -152,6 +153,7 @@ async function fetchCatalog(
         entry.cacheTtlMs = CACHE_TTL_MS;
         entry.inflight = null;
         entry.lastError = null;
+        entry.retries = 0;
         notify(entry, { status: 'ready', catalog });
       }
       return catalog;
@@ -203,6 +205,7 @@ function ensureIdentityListener(): boolean {
       entry.cacheUpdatedAt = 0;
       entry.inflight = null;
       entry.lastError = null;
+      entry.retries = 0;
       clearRefreshTimer(entry);
       notify(entry, { status: 'loading' });
     }
@@ -223,6 +226,7 @@ export function evictAwbRemoteCatalog(agent?: AwbCatalogAgent | null): void {
     entry.cacheUpdatedAt = 0;
     entry.inflight = null;
     entry.lastError = null;
+    entry.retries = 0;
     clearRefreshTimer(entry);
   }
 }
@@ -299,11 +303,23 @@ export function useAwbRemoteCatalog(
       setError(null);
     };
     entry.listeners.add(onEvent);
+    const team = window.electronAPI?.team;
+    if (entry.listeners.size === 1 && team?.onEvent && team?.startEvents) {
+      entry.unsubscribeChanges = subscribeTeamEvents(event => {
+        if (entryKey(resolvedAgent, currentIdentity()) !== entryKeyStr) return;
+        if (event.type === 'model_catalog:changed' || (event.type === 'connection' && event.state === 'open')) {
+          evictAwbRemoteCatalog(resolvedAgent);
+          void fetchCatalog(resolvedAgent, entry).finally(() => scheduleRefresh(resolvedAgent, entry));
+        }
+      });
+    }
     if (entry.cache) {
       setCatalog(entry.cache);
       setLoading(false);
       setError(entry.lastError);
-      scheduleRefresh(resolvedAgent, entry);
+      if (Date.now() - entry.cacheUpdatedAt >= entry.cacheTtlMs) {
+        void fetchCatalog(resolvedAgent, entry).finally(() => scheduleRefresh(resolvedAgent, entry));
+      } else scheduleRefresh(resolvedAgent, entry);
     } else {
       setLoading(true);
       void fetchCatalog(resolvedAgent, entry).then(() => {
@@ -312,7 +328,11 @@ export function useAwbRemoteCatalog(
     }
     return () => {
       entry.listeners.delete(onEvent);
-      if (entry.listeners.size === 0) clearRefreshTimer(entry);
+      if (entry.listeners.size === 0) {
+        clearRefreshTimer(entry);
+        entry.unsubscribeChanges?.();
+        entry.unsubscribeChanges = undefined;
+      }
     };
   }, [active, resolvedAgent, entryKeyStr, entryVersion]);
 

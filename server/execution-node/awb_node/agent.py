@@ -6,6 +6,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Callable
 
 from awb_common import node_ops
@@ -95,6 +96,8 @@ class NodeAgent:
         self.config_sync_status = "pending"
         self.config_sync_error: str | None = None
         self._task: asyncio.Task[None] | None = None
+        self._compliance_task: asyncio.Task[None] | None = None
+        self._compliance_revision: str | None = None
         self._engine_reconcile_keys: set[str] = set()
         self._stop = asyncio.Event()
 
@@ -227,6 +230,27 @@ class NodeAgent:
         self.last_response = response
         return response
 
+    def notify_compliance_changed(self) -> None:
+        if not getattr(self.settings, "control_plane_url", ""):
+            return
+        self._compliance_revision = uuid.uuid4().hex
+        if self._compliance_task is None or self._compliance_task.done():
+            self._compliance_task = asyncio.create_task(self._send_compliance_notice())
+
+    async def _send_compliance_notice(self) -> None:
+        sent = None
+        while sent != self._compliance_revision:
+            sent = self._compliance_revision
+            try:
+                await asyncio.to_thread(
+                    self.transport, self._url("/node/compliance-changed"),
+                    {"node_id": self._identity()["node_id"], "revision": sent},
+                    self._credential(),
+                )
+            except Exception:  # noqa: BLE001 — 下次心跳带最新版本，控制面按版本去重
+                log.warning("could not notify control plane of new compliance records", exc_info=True)
+                return
+
     def _build_heartbeat_payload(self) -> dict[str, Any]:
         """采集一次心跳负载。**同步函数，只能在线程里调**，见 heartbeat_once。
 
@@ -239,6 +263,9 @@ class NodeAgent:
                 self.usage_compaction()
             except Exception:  # noqa: BLE001 —— 生命周期推进失败不影响心跳
                 log.warning("usage compaction failed", exc_info=True)
+        metadata = {"engine_update": self.engine_update_progress() if self.engine_update_progress else {}}
+        if self._compliance_revision:
+            metadata["compliance_revision"] = self._compliance_revision
         return {
             **self._identity(),
             "resources": self.snapshot(),
@@ -246,7 +273,7 @@ class NodeAgent:
             "config_sync_status": self.config_sync_status,
             "config_sync_error": self.config_sync_error,
             # 引擎更新由节点按心跳里的目标版本自己执行，进度也只从这里回到控制面。
-            "metadata": {"engine_update": self.engine_update_progress() if self.engine_update_progress else {}},
+            "metadata": metadata,
         }
 
     async def heartbeat_once(self) -> dict[str, Any]:
@@ -273,14 +300,11 @@ class NodeAgent:
 
     async def stop(self) -> None:
         self._stop.set()
-        task = self._task
-        self._task = None
-        if task is not None:
+        tasks = [task for task in (self._task, self._compliance_task) if task is not None]
+        self._task = self._compliance_task = None
+        for task in tasks:
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(self) -> None:
         registered = False

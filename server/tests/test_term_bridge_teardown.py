@@ -12,11 +12,12 @@ EOF 的假 PTY，断言 exit 帧在**客户端没断开**的情况下就到达�
 from __future__ import annotations
 
 import asyncio
+import os
 import unittest
 from typing import Any
 from unittest.mock import MagicMock
 
-from awb_node.session.term import CLOSE_REASON_CAPACITY, TermHost
+from awb_node.session.term import CLOSE_REASON_CAPACITY, TermHost, TermSession
 
 
 class _FakeWebSocket:
@@ -85,7 +86,7 @@ class BridgeTeardownTest(unittest.IsolatedAsyncioTestCase):
         host.open_session = MagicMock(return_value=session)  # type: ignore[method-assign]
         # PTY 侧读一次就 EOF → pty_to_ws 立刻结束；同时给会话打上平台回收标记，
         # 模拟「第 9 条终端把这条顶掉」。
-        def _emit_eof_then_mark(_fd: int) -> bytes | None:
+        async def _emit_eof_then_mark(_session: TermSession) -> bytes | None:
             session.close_reason = CLOSE_REASON_CAPACITY
             return None
 
@@ -104,6 +105,20 @@ class BridgeTeardownTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ws.closed, "收尾后应关闭 WS")
         session.close.assert_called_once()
 
+    async def test_platform_close_wakes_an_idle_selector(self) -> None:
+        read_fd, write_fd = os.pipe()
+        session = TermSession("op_test", "default", read_fd, 0, None, 80, 24)
+        reading = asyncio.create_task(TermHost._read_master(session))
+        try:
+            await asyncio.sleep(0)
+            self.assertIsNotNone(session.on_close)
+            await asyncio.to_thread(session.close, CLOSE_REASON_CAPACITY)
+            self.assertIsNone(await asyncio.wait_for(reading, 1))
+            self.assertEqual(session.close_reason, CLOSE_REASON_CAPACITY)
+        finally:
+            session.close()
+            os.close(write_fd)
+
     async def test_ordinary_exit_omits_reason(self) -> None:
         host = TermHost(settings=MagicMock(), store=MagicMock())
         ws = _FakeWebSocket()
@@ -116,7 +131,10 @@ class BridgeTeardownTest(unittest.IsolatedAsyncioTestCase):
         session.close_reason = None
 
         host.open_session = MagicMock(return_value=session)  # type: ignore[method-assign]
-        host._read_master = staticmethod(lambda _fd: None)  # type: ignore[method-assign]
+        async def eof(_session: TermSession) -> None:
+            return None
+
+        host._read_master = eof  # type: ignore[method-assign]
 
         await asyncio.wait_for(
             host.bridge_websocket(ws, MagicMock(id="op_test"), workspace="default"),
@@ -146,7 +164,10 @@ class BridgeTeardownTest(unittest.IsolatedAsyncioTestCase):
             return session
 
         host.open_session = _open  # type: ignore[method-assign]
-        host._read_master = staticmethod(lambda _fd: None)  # type: ignore[method-assign]
+        async def eof(_session: TermSession) -> None:
+            return None
+
+        host._read_master = eof  # type: ignore[method-assign]
         await asyncio.wait_for(
             host.bridge_websocket(_FakeWebSocket(), MagicMock(id="op_test"), workspace="default"),
             timeout=10,

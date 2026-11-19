@@ -156,7 +156,7 @@ export interface SchedulerOptions {
   /**
    * 全局并发闸门:同时 in-flight 的 run(自动触发 + 手动 runNow)达到该值时,tick
    * 不再放行新的自动触发。到点未放行的任务不丢 —— 它们保留在 activeSchedules 里,
-   * nextFireAt 停在过去,后续每个 tick 天然重试,槽位释放后按「等得最久优先」依次
+   * nextFireAt 停在过去,槽位释放后按「等得最久优先」依次
    * 放行(错过的 cron 点不补发,与 nextIntervalFire 的语义一致)。手动 runNow 是
    * 用户显式动作,不被闸门拦截,但计入占用、会挤压后续自动触发。
    * 背景:每个 run 都会在宿主进程里实例化完整会话上下文(agent 子进程 + MCP 注册),
@@ -204,7 +204,7 @@ export interface SchedulerOptions {
   processId?: number;
 }
 
-const DEFAULT_TICK_MS = 1_000;
+const SCHEDULE_RETRY_MS = 1_000;
 
 /**
  * maxConcurrentRuns 缺省值。内部常量,宿主可经 SchedulerOptions 覆盖,不进用户设置。
@@ -218,7 +218,7 @@ const DEFAULT_TICK_MS = 1_000;
  */
 export const DEFAULT_MAX_CONCURRENT_RUNS = 8;
 
-/** 并发闸门「有任务在排队」日志的节流间隔 —— tick 每秒一次,不节流会刷屏。 */
+/** 并发闸门「有任务在排队」日志的节流间隔。 */
 const GATE_LOG_THROTTLE_MS = 30_000;
 
 /** 单条执行超过该时长后输出周期性长跑诊断。 */
@@ -339,7 +339,7 @@ export class Scheduler extends EventEmitter {
   private readonly validateSavedRoute?: (schedule: Schedule) => Promise<void>;
   private readonly clock: Clock;
   private readonly logger?: Logger;
-  private readonly tickIntervalMs: number;
+  private readonly tickIntervalMs: number | undefined;
   private readonly generateId: () => string;
 
   private readonly activeSchedules = new Map<string, Schedule>();
@@ -347,7 +347,10 @@ export class Scheduler extends EventEmitter {
   // 临界区。否则 update 恢复 expired 的 await 返回后，pause 可能先删缓存，旧 update
   // 再把 active 快照加回来。不同 schedule 仍可并发，避免全局锁拖慢无关任务。
   private readonly scheduleMutationTails = new Map<string, Promise<void>>();
-  private tickHandle: ReturnType<typeof setInterval> | null = null;
+  private tickHandle: ReturnType<typeof setTimeout> | null = null;
+  private tickGeneration = 0;
+  private nextTickAt = Infinity;
+  private dispatchingDue = false;
   private started = false;
   // In-flight run 心跳定时器:inflight registry 非空时运行(fireOne / runNow /
   // passive 实例的手动触发都靠它续租),清空时停,见 startHeartbeatLoopIfNeeded。
@@ -364,6 +367,7 @@ export class Scheduler extends EventEmitter {
   // 两个 map 在 fireOne / runNow 的 try 顶部注册,在 finally 中清理,确保不泄漏。
   private readonly inflightControllers = new Map<string, AbortController>();
   private readonly inflightByschedule = new Map<string, Set<string>>();
+  private readonly inflightSettledListeners = new Map<string, Set<() => void>>();
   // 被 silenceInflightRuns 标记为"本轮静默"的 runId。仅内存(进程重启丢失 →
   // 通知照发,fail-safe);fireOne/runNow 终态落库后清理对应条目。
   private readonly silencedRuns = new Set<string>();
@@ -432,7 +436,7 @@ export class Scheduler extends EventEmitter {
     this.validateSavedRoute = opts.validateSavedRoute;
     this.clock = opts.clock ?? { now: () => Date.now() };
     this.logger = opts.logger;
-    this.tickIntervalMs = opts.tickIntervalMs ?? DEFAULT_TICK_MS;
+    this.tickIntervalMs = opts.tickIntervalMs;
     this.generateId = opts.generateId ?? defaultGenerateId;
     this.isManagedWorkspaceDir = opts.isManagedWorkspaceDir;
     this.validateTargetSession = opts.validateTargetSession;
@@ -546,15 +550,50 @@ export class Scheduler extends EventEmitter {
     }
     // 刚做完全量加载,视作一次已完成的 DB 同步。
     this.lastDbSyncAt = now;
-    this.tickHandle = setInterval(() => {
-      this.tick().catch((err) => this.logger?.error?.('scheduler tick error', err));
-    }, this.tickIntervalMs);
     this.started = true;
+    this.armNextTick();
+  }
+
+  private armNextTick(): void {
+    if (!this.started || this.dispatchingDue) return;
+    const now = this.clock.now();
+    let wakeAt = now + (this.tickIntervalMs ?? Math.max(SCHEDULE_RETRY_MS, this.lastDbSyncAt + DB_SYNC_INTERVAL_MS - now));
+    if (this.tickIntervalMs === undefined) {
+      if (this.pendingReplans.size > 0) wakeAt = Math.min(wakeAt, now + SCHEDULE_RETRY_MS);
+      const canDispatch = this.countSlotsInUse() < this.maxConcurrentRuns;
+      for (const schedule of this.activeSchedules.values()) {
+        const fireAt = canDispatch && !this.inflightByschedule.has(schedule.id)
+          ? schedule.nextFireAt ?? Infinity
+          : Infinity;
+        wakeAt = Math.min(wakeAt, Math.max(now + SCHEDULE_RETRY_MS, Math.min(fireAt, schedule.expireAt ?? Infinity)));
+      }
+    }
+
+    if (this.tickHandle && this.nextTickAt <= wakeAt) return;
+    if (this.tickHandle) clearTimeout(this.tickHandle);
+    this.nextTickAt = wakeAt;
+    const generation = this.tickGeneration;
+    this.tickHandle = setTimeout(() => {
+      this.tickHandle = null;
+      this.nextTickAt = Infinity;
+      this.dispatchingDue = true;
+      void this.dispatchDue(wakeAt, false)
+        .catch((err) => this.logger?.error?.('scheduler tick error', err))
+        .finally(() => {
+          if (generation !== this.tickGeneration) return;
+          this.dispatchingDue = false;
+          this.armNextTick();
+        });
+    }, wakeAt - now);
   }
 
   async stop(): Promise<void> {
+    this.started = false;
+    this.tickGeneration++;
+    this.dispatchingDue = false;
+    this.nextTickAt = Infinity;
     if (this.tickHandle) {
-      clearInterval(this.tickHandle);
+      clearTimeout(this.tickHandle);
       this.tickHandle = null;
     }
     // 切账号 / 进程退出前主动 abort 所有 in-flight —— 不然 runner 还在跑,事件流
@@ -579,6 +618,9 @@ export class Scheduler extends EventEmitter {
     this.waitingSchedules.clear();
     this.inflightControllers.clear();
     this.inflightByschedule.clear();
+    for (const listeners of this.inflightSettledListeners.values()) {
+      for (const notify of listeners) notify();
+    }
     // abandonedRuns **刻意不清**:stop 只是发出 abort,被强制收口过的 run 的 runner
     // 可能仍在跑、几分钟后才 settle。清掉保护会让那次迟到 settle 覆写用户已看到的
     // failed 并二次重排 schedule(review #944 P1)。集合只存 runId,留到进程退出无成本。
@@ -595,17 +637,18 @@ export class Scheduler extends EventEmitter {
     this.emitRuntimeState();
   }
 
-  // Public for testing — tests construct Scheduler with a long tickIntervalMs to disable
-  // the real interval, then call tick() directly with a fake clock. Production code should
-  // rely on the interval scheduled in start(); use runNow() (not tick) for force-fire.
+  // Public for testing. Manual ticks wait for the runs they dispatch.
   async tick(): Promise<void> {
+    return this.dispatchDue(this.lastTickAt, true);
+  }
+
+  private async dispatchDue(expectedWakeAt: number, waitForRuns: boolean): Promise<void> {
     const now = this.clock.now();
-    // 捕获本次 tick 的定时器句柄:await 期间 stop() 换掉句柄后,旧 tick 不再继续干活。
-    const tickHandle = this.tickHandle;
+    const generation = this.tickGeneration;
     // 挂起唤醒防误杀:tick 间隔出现大缺口说明进程刚从系统睡眠恢复。同机共库的
     // 实例一起睡一起醒,此刻所有 in-flight 心跳都停留在睡前——立刻清扫会把对方
     // 仍活着的 run 误判成僵尸。推迟一个完整过期窗口,给所有 owner 续心跳的机会。
-    if (this.lastTickAt > 0 && now - this.lastTickAt > SUSPEND_GAP_MS) {
+    if (expectedWakeAt > 0 && now - expectedWakeAt > SUSPEND_GAP_MS) {
       this.sweepBlockedUntil = now + RUN_HEARTBEAT_STALE_MS;
     }
     this.lastTickAt = now;
@@ -619,6 +662,7 @@ export class Scheduler extends EventEmitter {
       try {
         const dispatchSnapshots = new Map(this.automaticDispatchSchedules);
         const actives = await this.storage.listActive();
+        if (this.tickGeneration !== generation) return;
         const previousSchedules = new Map(this.activeSchedules);
         this.activeSchedules.clear();
         const activeIds = new Set(actives.map((sch) => sch.id));
@@ -641,7 +685,7 @@ export class Scheduler extends EventEmitter {
         const currentById = new Map(actives.map((sch) => [sch.id, sch]));
         for (const [runId, previous] of dispatchSnapshots) {
           const current = currentById.get(previous.id) ?? await this.storage.get(previous.id);
-          if (this.tickHandle !== tickHandle) return;
+          if (this.tickGeneration !== generation) return;
           // An awaited read must not overwrite a newer local edit or reinsert
           // a dispatch guard whose attempt has already finished.
           if (current && this.automaticDispatchSchedules.get(runId) === previous) {
@@ -658,11 +702,13 @@ export class Scheduler extends EventEmitter {
     }
     // 补排重试要排在挑选 due 之前:本次刚补上的 nextFireAt 若已到期,同一个 tick 就能
     // 把它捞进 due,不必再等一整个 tick 间隔。
+    if (this.tickGeneration !== generation) return;
     await this.retryPendingReplans(now);
+    if (this.tickGeneration !== generation) return;
     const due: Schedule[] = [];
     for (const sch of this.activeSchedules.values()) {
       if (await this.expireSchedule(sch, this.clock.now())) continue;
-      if (this.tickHandle !== tickHandle) return;
+      if (this.tickGeneration !== generation) return;
       if (sch.nextFireAt !== undefined && sch.nextFireAt <= now && !this.inflightByschedule.has(sch.id)) {
         due.push(sch);
       }
@@ -707,8 +753,9 @@ export class Scheduler extends EventEmitter {
         })),
       });
     }
-    if (firePromises.length === 0) return;
-    await Promise.all(firePromises);
+    const finished = Promise.all(firePromises);
+    if (waitForRuns) await finished;
+    else void finished.catch((err) => this.logger?.error?.('scheduler run error', err));
   }
 
   /** Deadline expiry never aborts an already running turn. Match the persisted
@@ -2031,6 +2078,7 @@ export class Scheduler extends EventEmitter {
     if (set?.delete(runId)) {
       residuals.push('scheduleIndex');
       if (set.size === 0) this.inflightByschedule.delete(scheduleId);
+      this.notifyInflightSettled(scheduleId);
     }
     const sessionId = this.runIdToSessionId.get(runId);
     if (sessionId !== undefined) {
@@ -2307,6 +2355,7 @@ export class Scheduler extends EventEmitter {
     }
     this.runIdToBoundSessionId.delete(runId);
     this.stopHeartbeatLoopIfIdle();
+    this.notifyInflightSettled(scheduleId);
   }
 
   /**
@@ -2318,8 +2367,12 @@ export class Scheduler extends EventEmitter {
     return this.sessionIdToRunId.get(sessionId);
   }
 
+  private notifyInflightSettled(scheduleId: string): void {
+    for (const notify of this.inflightSettledListeners.get(scheduleId) ?? []) notify();
+  }
+
   /**
-   * 中断该 schedule 名下所有 in-flight run,polling 等它们 settle(map 清空)。
+   * 中断该 schedule 名下所有 in-flight run，等待它们从登记表移除。
    * 5s 超时兜底 —— 极端情况下 runner 不响应 abort 也不能让 delete/pause 永远卡死;
    * 超时后 schedule 该删/该停继续走,fireOne 后续 storage.update 找不到 schedule
    * 是 no-op(schedule 行已删)或更新到 paused 行(无害,wasAborted 短路了重排)。
@@ -2350,9 +2403,22 @@ export class Scheduler extends EventEmitter {
       }
       return n;
     };
-    const deadline = this.clock.now() + 5000;
-    while (pendingCount() > 0 && this.clock.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 50));
+    if (pendingCount() > 0) {
+      await new Promise<void>((resolve) => {
+        const listeners = this.inflightSettledListeners.get(scheduleId) ?? new Set();
+        this.inflightSettledListeners.set(scheduleId, listeners);
+        const finish = () => {
+          clearTimeout(timeout);
+          listeners.delete(check);
+          if (listeners.size === 0) this.inflightSettledListeners.delete(scheduleId);
+          resolve();
+        };
+        const check = () => {
+          if (pendingCount() === 0) finish();
+        };
+        const timeout = setTimeout(finish, 5000);
+        listeners.add(check);
+      });
     }
     const remaining = pendingCount();
     if (remaining > 0) {
@@ -2380,6 +2446,9 @@ export class Scheduler extends EventEmitter {
   }
 
   private emitEvent(e: SchedulerEvent): void {
+    if (this.tickIntervalMs === undefined && (e.type === 'changed' || e.type === 'runtime-state')) {
+      this.armNextTick();
+    }
     this.emit(e.type, e);
   }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ErrorNotice } from '@/components/ui/error-notice';
+import { subscribeAwbUsageChanges } from '@/hooks/awbUsageEvents';
 import { toUsageHistoryPayload } from '@/hooks/useAwbUsageHistory';
 import { AWB_USAGE_HISTORY_DAYS } from '@/lib/awbUsageHistoryWindow';
 import { NodeUsageTable } from './NodeUsageTable';
@@ -23,6 +24,11 @@ export function NodeUsageSection({
   const [quotaAttempt, setQuotaAttempt] = useState(0);
   const denied = useRef(onDenied);
   denied.current = onDenied;
+
+  useEffect(() => subscribeAwbUsageChanges(['node_usage:changed'], () => {
+    setHistoryAttempt(attempt => attempt + 1);
+    setQuotaAttempt(attempt => attempt + 1);
+  }), []);
 
   useEffect(() => {
     let live = true;
@@ -50,7 +56,6 @@ export function NodeUsageSection({
 
   useEffect(() => {
     let live = true;
-    let nextRefresh: ReturnType<typeof setTimeout> | undefined;
     void nodeUsageRequest<Quotas>({ view: 'quota' }).then(
       result => {
         if (live) setQuotas(result);
@@ -60,13 +65,8 @@ export function NodeUsageSection({
         setQuotas(null);
         if (String(error).includes('node_usage_forbidden')) denied.current();
       },
-    ).finally(() => {
-      if (live) nextRefresh = setTimeout(() => setQuotaAttempt(attempt => attempt + 1), 60_000);
-    });
-    return () => {
-      live = false;
-      clearTimeout(nextRefresh);
-    };
+    );
+    return () => { live = false; };
   }, [quotaAttempt]);
 
   // Undefined means the first request is pending; null means it settled with an error.

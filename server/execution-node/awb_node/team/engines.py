@@ -231,6 +231,19 @@ class NativeConversation:
         self._interaction_lock = threading.Lock()
         self._raw_calls: dict[Any, str] = {}
         self._published_media: set[str] = set()
+        self._steering_changed = threading.Condition()
+        self._steering_ready = False
+
+    def _set_steering_ready(self, ready: bool) -> None:
+        with self._steering_changed:
+            self._steering_ready = ready
+            self._steering_changed.notify_all()
+
+    def wait_for_steer(self, timeout: float) -> bool:
+        """Wait for an engine turn to accept steering, or for the execution to end."""
+        with self._steering_changed:
+            self._steering_changed.wait_for(lambda: self._steering_ready or self._done.is_set(), timeout)
+            return self._steering_ready and not self._done.is_set()
 
     def _raw(self, event: dict[str, Any], direction: str = "inbound") -> None:
         if self.req.chat_id:
@@ -527,6 +540,7 @@ class ClaudeTurn(NativeConversation):
     def _finish(self) -> None:
         self._result.output = self._last_text
         self._done.set()
+        self._set_steering_ready(False)
 
     def _fail(self, error: str, reason: str) -> None:
         if self._done.is_set():
@@ -550,6 +564,7 @@ class ClaudeTurn(NativeConversation):
             self._turn_active = True
             delivered = with_selected_skill_content(self.req.prompt, self.req.selected_skills)
             self._send_user(delivered)
+            self._set_steering_ready(True)
             self._result.context_receipt = context_receipt(self.req, delivered, inline=True)
             while not self._done.wait(1.0):
                 idle = time.monotonic() - self._last_event_at
@@ -899,6 +914,7 @@ class CodexTurn(NativeConversation):
                     if turn_id and turn_id not in self._completed_turns:
                         self._turn_id = turn_id
                         self._start_native_turn(turn_id)
+                        self._set_steering_ready(True)
             try:
                 if called:
                     self._raw(_conversation_frame(msg))
@@ -976,6 +992,7 @@ class CodexTurn(NativeConversation):
                 self._register_turn(str(event_turn_id))
                 self._turn_id = str(event_turn_id)
                 self._start_native_turn(self._turn_id)
+                self._set_steering_ready(True)
         elif method == "item/completed":
             if self._turn_id and event_turn_id not in (None, self._turn_id):
                 return
@@ -991,6 +1008,7 @@ class CodexTurn(NativeConversation):
                 return
             completed_id = str(turn.get("id") or self._turn_id or "")
             self._completed_turns.add(completed_id)
+            self._set_steering_ready(False)
             with self._descendant_changed:
                 self._descendant_changed.notify_all()
             self._complete_native_turn(completed_id)
@@ -1149,6 +1167,7 @@ class CodexTurn(NativeConversation):
             return
         self._result.output = self._deliverable()
         self._done.set()
+        self._set_steering_ready(False)
         self._plan_wake.set()
 
     def _fail(self, error: str, reason: str) -> None:
@@ -1304,6 +1323,7 @@ class CodexTurn(NativeConversation):
             return bool(self._interactions) or self._plan_followup is not None
 
     def _start_turn(self, text: str, mode: str | None = None, *, include_selected_skills: bool = False) -> None:
+        self._set_steering_ready(False)
         self._turn_id = None
         self._proposed_plan = None
         self._last_text = ""

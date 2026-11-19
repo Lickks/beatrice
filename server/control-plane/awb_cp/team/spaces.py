@@ -62,6 +62,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    wake_job,
     insert_if_absent,
     iso,
     new_id,
@@ -493,6 +494,8 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
         # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
         merged = {**(space.settings_json or {}), **body["settings"]}
         space.settings_json = {k: v for k, v in merged.items() if v is not None}
+        if "auto_archive_days" in body["settings"]:
+            wake_job(session, "team-issue-auto-archive")
     space.updated_at = iso()
     publish(session, "space:updated", {"space": space_view(space)}, space_id=space_id,
             actor_type=ACTOR_MEMBER, actor_id=user_id)

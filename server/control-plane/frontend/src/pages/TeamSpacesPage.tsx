@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../adminEvents";
 // 团队空间：/teams 是空间列表页，/teams/:spaceId 是详情页（成员 / 数字员工 / 兜底操作）。两个视图共用同一份数据加载与刷新。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -10,7 +11,6 @@ import { message } from "./operatorShared";
 import SpaceDetail from "./teams/SpaceDetail";
 import SpaceList from "./teams/SpaceList";
 
-const REFRESH_MS = 30000;
 
 export default function TeamSpacesPage() {
   const { token } = useAuth();
@@ -69,10 +69,7 @@ export default function TeamSpacesPage() {
     setDetailErr("");
     void loadDetail();
   }, [loadDetail]);
-  useEffect(() => {
-    const timer = window.setInterval(() => { if (!document.hidden) reload(); }, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [reload]);
+  useAdminEvents(token, (topic) => topic === "team-spaces" || topic === "operators", reload);
 
   const orphans = useMemo(() => operators.filter((o) => o.kind === "ai" && o.employee === null), [operators]);
   const humans = useMemo(() => operators.filter((o) => o.kind !== "ai" && o.active), [operators]);

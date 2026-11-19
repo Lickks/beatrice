@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
@@ -79,5 +80,16 @@ def mount_team(app: FastAPI, ctx: TeamContext, *, start_jobs: bool | None = None
     if start_jobs is None:
         start_jobs = os.environ.get("AWB_TEAM_JOBS", "1") != "0"
     if start_jobs:
-        ctx.jobs.start()
+        previous_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(application: FastAPI):
+            async with previous_lifespan(application) as state:
+                ctx.jobs.start()
+                try:
+                    yield state
+                finally:
+                    ctx.jobs.stop()
+
+        app.router.lifespan_context = lifespan
     return ctx

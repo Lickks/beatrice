@@ -1,14 +1,10 @@
-/**
- * 账号被停用 / 在别处退出后，节点只拒绝**下一次**请求；用户停在主界面不动时可能很久
- * 都没有请求。这里在窗口获得焦点时、以及窗口可见期间每 5 分钟顺手碰一次节点。
- * 判定与清场都在 refreshAwbSession → expireAwbSession 里，这里只负责「碰一下」。
- */
-
+/** Revocations are pushed by the control plane. Probe the execution node while the stream is unavailable. */
 import { app, BrowserWindow } from 'electron';
 
 import { getAwbProductMode } from '../../shared/awbProductMode.js';
 import { getActiveAppSession } from '../appSessionState.js';
-import { createAwbNodeClient } from './controlPlane.js';
+import { subscribeMainTeamEvents } from '../team/teamEvents.js';
+import { createAwbNodeClient, refreshAwbSession } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
 
 export const AWB_LIVENESS_INTERVAL_MS = 5 * 60_000;
@@ -38,7 +34,23 @@ function anyWindowVisible(): boolean {
 export function startAwbSessionLiveness(): void {
   if (!getAwbProductMode().enabled) return;
   app.on('browser-window-focus', () => void checkAwbSessionAlive());
-  setInterval(() => {
-    if (anyWindowVisible()) void checkAwbSessionAlive();
-  }, AWB_LIVENESS_INTERVAL_MS).unref?.();
+  let fallback: ReturnType<typeof setInterval> | undefined;
+  const startFallback = () => {
+    fallback ??= setInterval(() => {
+      if (anyWindowVisible()) void checkAwbSessionAlive();
+    }, AWB_LIVENESS_INTERVAL_MS).unref();
+  };
+  startFallback();
+  subscribeMainTeamEvents(event => {
+    if (event.type === 'session:revoked') {
+      // Validate the current ticket at the control plane. An older delayed notice
+      // cannot sign out an account that already logged in again.
+      void refreshAwbSession().catch(() => {});
+    } else if (event.type === 'connection' && event.state === 'open') {
+      clearInterval(fallback);
+      fallback = undefined;
+    } else if (event.type === 'connection' && event.state === 'closed') {
+      startFallback();
+    }
+  });
 }

@@ -42,9 +42,17 @@ export interface EmbeddingProvider {
 
 const providers = new Map<string, EmbeddingProvider>();
 const suspendedSources = new Set<string>();
+const providerListeners = new Set<() => void>();
+
+export function onEmbeddingProvidersChanged(listener: () => void): () => void {
+  providerListeners.add(listener);
+  return () => providerListeners.delete(listener);
+}
+
 
 export function registerProvider(provider: EmbeddingProvider): void {
   providers.set(provider.source, provider);
+  for (const listener of providerListeners) listener();
 }
 
 export function getProvider(source: string): EmbeddingProvider | undefined {
@@ -57,8 +65,10 @@ export function listProviderSources(): string[] {
 
 /** Pause queued work for a consumer source without unregistering its provider. */
 export function setProviderSuspended(source: string, suspended: boolean): void {
+  if (suspended === suspendedSources.has(source)) return;
   if (suspended) suspendedSources.add(source);
   else suspendedSources.delete(source);
+  for (const listener of providerListeners) listener();
 }
 
 export function isProviderSuspended(source: string): boolean {

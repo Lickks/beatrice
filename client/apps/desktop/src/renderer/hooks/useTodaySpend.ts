@@ -102,21 +102,29 @@ export function useTodaySpend(): TodaySpendData {
       setData((prev) => ({ ...prev, codexTokens: snapshot.total }));
     });
 
-    // 3. 每分钟检查日期是否变化(跨午夜 0:00 主动重拉, 避免显示残留昨天数据)
-    const dateCheckInterval = setInterval(() => {
+    // 跨日只安排下一次当地午夜，睡眠后恢复到前台时对齐。
+    let midnightTimer: ReturnType<typeof setTimeout>;
+    const refreshOnNewDay = () => {
       const newDay = localDayKey();
       if (newDay !== currentDay) {
         currentDay = newDay;
         refreshClaude();
         refreshCodex();
       }
-    }, 60_000);
+      clearTimeout(midnightTimer);
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      midnightTimer = setTimeout(refreshOnNewDay, midnight.getTime() - Date.now());
+    };
+    refreshOnNewDay();
+    window.addEventListener('focus', refreshOnNewDay);
 
     return () => {
       cancelled = true;
       unsubscribe();
       unsubscribeCodex();
-      clearInterval(dateCheckInterval);
+      clearTimeout(midnightTimer);
+      window.removeEventListener('focus', refreshOnNewDay);
     };
   }, []);
 

@@ -134,16 +134,12 @@ class Installer:
         self.public = public_key(self.private)
         self.thread: threading.Thread | None = None
 
-    def tick(self) -> bool:
-        # 领任务和心跳不能与当前线程重复领同一任务。
-        if self.thread and self.thread.is_alive():
-            return True
-        job = self.request("POST", "/upgrader/install/claim", {"public_key": self.public})
-        if not job:
-            return False
+    def busy(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self, job: dict[str, Any]) -> None:
         self.thread = threading.Thread(target=self.run, args=(job,), daemon=True)
         self.thread.start()
-        return True
 
     def _progress(self, job, **fields):
         return self.request("POST", f"/upgrader/install/{job['id']}/progress", {"lease": job["lease"], **fields})

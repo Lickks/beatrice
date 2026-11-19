@@ -38,6 +38,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    wake_job,
     can_manage_employee,
     can_view_employee,
     iso,
@@ -91,6 +92,7 @@ def _callback_url(ctx: TeamContext, channel_type: str) -> str:
 
 
 def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_id: str) -> None:
+    wake_job(session, "channel-supervisor")
     publish(session, "channel:changed", {"installation_id": inst.id, "employee_id": inst.employee_id,
                                          "channel_type": inst.channel_type},
             space_id=inst.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
@@ -321,8 +323,6 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
         emp = _employee(session, ident, args["employee_id"])
         inst = connect(session, ctx, emp, actor(session, ident), args["channel_type"], args["config"])
         view = _view(session, inst, actor(session, ident), supervisor)
-        session.commit()  # 先落库，再让 supervisor 连上它
-        supervisor.reconcile()
         return view
 
     @tool("employee_channel_disconnect", "Disconnect one chat-app connection of a digital employee (id from "
@@ -339,8 +339,6 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
                                 "team_channel_manage_forbidden")
         inst.status, inst.revoked_at, inst.updated_at = "revoked", iso(), iso()
         _publish_changed(session, inst, user_id)
-        session.commit()
-        supervisor.reconcile()
         return {"disconnected": inst.id}
 
 
@@ -368,7 +366,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
     ctx.bus.on("issue.deleted", lambda session, issue, **_: session.execute(delete(tm.TeamChannelIssueOrigin).where(
         tm.TeamChannelIssueOrigin.issue_id == issue.id)))
-    ctx.jobs.add("channel-supervisor", 5.0, supervisor.reconcile)
+    ctx.bus.on("space.deleted", lambda session, **_: wake_job(session, "channel-supervisor"))
+    ctx.jobs.add_deadline("channel-supervisor", supervisor.reconcile)
     channel_weaver.register(router, ctx, engine)
     if test_enabled:
         ce.FACTORIES["test"] = TestChannel
@@ -394,7 +393,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             inst = connect(session, ctx, employee, user["id"], str(body.get("channel_type") or ""),
                            body.get("config"))
             view = _view(session, inst, user["id"], supervisor)
-        supervisor.reconcile()
         return ok(view)
 
     @router.get("/v1/spaces/{space_id}/channels")
@@ -425,7 +423,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                     "team_channel_manage_forbidden")
             inst.status, inst.revoked_at, inst.updated_at = "revoked", iso(), iso()
             _publish_changed(session, inst, user["id"])
-        supervisor.reconcile()
         return ok({"disconnected": installation_id})
 
     # ---------------- 钉钉群（Multica 近期钉群：员工详情和设置里看，团队空间 owner / admin 能「忘记」） ----------------

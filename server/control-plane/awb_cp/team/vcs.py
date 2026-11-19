@@ -70,6 +70,7 @@ from awb_cp.team.core import (
     now_dt,
     ok,
     publish,
+    wake_job,
     record_activity,
     require_admin,
     require_member,
@@ -483,7 +484,13 @@ def issue_pull_requests(session: Session, issue: tm.TeamIssue, principals: acces
     }
 
 
+def _pr_changed(session: Session, pr: tm.TeamPullRequest) -> None:
+    wake_job(session, "wakeups", key=f"pr:{pr.id}")
+    wake_job(session, "chat-wakeups", key=f"pr:{pr.id}")
+
+
 def _issue_changed(session: Session, issue: tm.TeamIssue) -> None:
+    wake_job(session, "wakeups", key=f"pr_issue:{issue.id}")
     publish(session, "pull_request:updated", {"issue_id": issue.id, "linked_issue_ids": [issue.id]},
             space_id=issue.space_id)
 
@@ -585,6 +592,7 @@ def mirror_merge_request(session: Session, ctx: TeamContext, conn: tm.TeamVcsCon
         maybe_auto_complete(session, ctx, issue_id)
     if state in OPEN_STATES:
         _refresh_after_commit(session, ctx, pr.id)
+    _pr_changed(session, pr)
     publish(session, "pull_request:updated",
             {"pull_request": pr_view(pr), "linked_issue_ids": sorted(set(linked) | touched)}, space_id=conn.space_id)
 
@@ -621,6 +629,7 @@ def mirror_pipeline(session: Session, conn: tm.TeamVcsConnection, payload: dict[
         pr.updated_at = iso()
         linked = list(session.scalars(select(tm.TeamIssuePullRequest.issue_id).where(
             tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False))))
+        _pr_changed(session, pr)
         publish(session, "pull_request:updated", {"pull_request": pr_view(pr), "linked_issue_ids": linked},
                 space_id=conn.space_id)
 
@@ -820,6 +829,7 @@ def refresh_merge_status(ctx: TeamContext, pr_id: str) -> None:
         if view != before:
             linked = session.scalars(select(tm.TeamIssuePullRequest.issue_id).where(
                 tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False)))
+            _pr_changed(session, pr)
             publish(session, "pull_request:updated", {"pull_request": view, "linked_issue_ids": sorted(linked)},
                     space_id=pr.space_id)
 

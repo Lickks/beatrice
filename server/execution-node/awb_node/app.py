@@ -460,8 +460,12 @@ def warn_if_init_missing(pid: int) -> bool:
     return True
 
 
-def _meter_usage_pass(usage_meter: Any, window_refresher: Any, quota_enforcer: Any, runner: Any) -> None:
-    usage_meter.scan_once()
+def _meter_usage_pass(usage_meter: Any, window_refresher: Any, quota_enforcer: Any, runner: Any,
+                      operator_ids: set[str] | None = None) -> None:
+    if operator_ids is None:
+        usage_meter.scan_once()
+    else:
+        usage_meter.scan_once(operator_ids)
     window_refresher.tick(usage_meter.charged)
     if usage_meter.charged:
         quota_enforcer.enforce(usage_meter.charged)
@@ -786,6 +790,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         from awb_node.session.codex_host import codex_home_dir
         from awb_node.session.reclaim import live_operator_ids
         from awb_node.usage_meter import SCAN_INTERVAL_SEC, UsageMeter
+        from awb_node.usage_watch import UsageFileWatch
 
         usage_meter = UsageMeter(
             store,
@@ -799,21 +804,53 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         quota_enforcer = QuotaEnforcer(store, ccmgr, codex_host)
         window_refresher = WindowRefresher()
 
+        ledger_watch = UsageFileWatch()
+        app.state.ledger_watch = ledger_watch
+        ccmgr.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=False)
+        codex_host.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=True)
+
         async def usage_meter_loop() -> None:
-            """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``），
-            入账后额度用完的账号叫停（见 ``quota_stop.py``）。"""
+            """记账后通知控制面作废个人用量快照，离线时合并未送达的账号。"""
             log = logging.getLogger("awb.usage_meter")
+            notify_client = None
+            pending_users: set[str] = set()
+            if str(getattr(settings, "control_plane_url", "") or ""):
+                from awb_node.node_credential import resolve_credential
+                from awb_node.team.runner import CPClient
+
+                notify_client = CPClient(settings, await asyncio.to_thread(resolve_credential, settings))
+            loop = asyncio.get_running_loop()
+            next_reconcile = loop.time()
             while True:
-                await asyncio.sleep(SCAN_INTERVAL_SEC)
+                operator_ids = None
+                if (remaining := next_reconcile - loop.time()) > 0:
+                    try:
+                        await asyncio.wait_for(ledger_watch.event.wait(), timeout=remaining)
+                        operator_ids = ledger_watch.take()
+                    except asyncio.TimeoutError:
+                        pass
+                if operator_ids is None:
+                    next_reconcile = loop.time() + SCAN_INTERVAL_SEC
                 try:
                     await asyncio.to_thread(
                         _meter_usage_pass, usage_meter, window_refresher, quota_enforcer,
-                        getattr(app.state, "team_runner", None),
+                        getattr(app.state, "team_runner", None), operator_ids,
                     )
                 except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
                     log.exception("usage meter pass failed")
+                if notify_client is None:
+                    continue
+                pending_users.update(usage_meter.changed_user_ids)
+                while pending_users:
+                    batch = sorted(pending_users)[:128]
+                    try:
+                        await asyncio.to_thread(notify_client.post, "/node/v1/usage-changed", {"user_ids": batch}, timeout=5)
+                    except Exception:  # noqa: BLE001 — 下一轮继续，界面重连也会读快照
+                        log.warning("could not notify control plane of metered usage", exc_info=True)
+                        break
+                    pending_users.difference_update(batch)
 
-        asyncio.create_task(usage_meter_loop())
+        app.state.usage_meter_task = asyncio.create_task(usage_meter_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
             if os.environ.get("AWB_TEAM_RUNNER", "1") != "0":
@@ -834,6 +871,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def shutdown() -> None:
+        if task := getattr(app.state, "usage_meter_task", None):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if ledger_watch := getattr(app.state, "ledger_watch", None):
+            await ledger_watch.stop()
         await watch_host.stop_all()
         await node_agent.stop()
         term_host.stop_all()
@@ -1309,6 +1351,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 explanation=hit["explanation"],
                 model=hit["model"],
             )
+            node_agent.notify_compliance_changed()
 
         try:
             # 桥与 daemon 的生命周期日志都在这一支里产生（spawn/ready/重连/放弃），
@@ -1370,6 +1413,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 explanation=hit["explanation"],
                 model=hit["model"],
             )
+            node_agent.notify_compliance_changed()
 
         try:
             # 同 /cc-mgr：Codex 的 daemon 与桥日志在这一支里，按 op=<name> 绑定。

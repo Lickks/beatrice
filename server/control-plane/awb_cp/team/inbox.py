@@ -51,6 +51,8 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    deadline_delay,
+    wake_job,
     can_view_employee,
     display_name,
     insert_if_absent,
@@ -933,12 +935,13 @@ def _set_snooze(session: Session, issue: tm.TeamIssue, user_id: str, until: str 
         if row is not None:
             row.until = until
             row.snoozed_at = row.snoozed_at or iso()
+    wake_job(session, "team-inbox-snooze")
     publish(session, "inbox:batch", {"action": "snooze", "issue_id": issue.id}, space_id=issue.space_id,
             user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
     return {"until": until, "previous_until": previous}
 
 
-def _expire_snoozes(ctx: TeamContext) -> None:
+def _expire_snoozes(ctx: TeamContext) -> float | None:
     S, T = tm.TeamInboxSnooze, tm.TeamInboxItem
     with ctx.session() as session:
         due = list(session.scalars(select(S).where(S.until <= _snooze_time(now_dt())).order_by(S.until).limit(100)))
@@ -955,6 +958,7 @@ def _expire_snoozes(ctx: TeamContext) -> None:
                     T.archived.is_(False), T.created_at > row.snoozed_at)) if row.snoozed_at else 0
                 notify(session, space_id=row.space_id, recipient_id=row.recipient_id, issue_id=row.issue_id,
                        type="snooze_due", title=issue.title, details={"updates": count})
+        return deadline_delay(session.scalar(select(func.min(S.until))))
 
 
 def _validate_snooze(body: dict[str, Any]) -> str | None:
@@ -1486,7 +1490,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                      ("member.removed", on_member_removed)):
         ctx.bus.on(name, fn)
     _register_tools(ctx)
-    ctx.jobs.add("team-inbox-snooze", 15.0, lambda: _expire_snoozes(ctx))
+    ctx.jobs.add_deadline("team-inbox-snooze", lambda: _expire_snoozes(ctx))
     current_user = user_dependency(ctx)
 
     @router.get("/v1/spaces/{space_id}/inbox")

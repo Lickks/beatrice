@@ -23,7 +23,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, watch, type FSWatcher } from 'node:fs';
 import { createCodexTurnDiffProjector } from './turn-diff.js';
 
 import {
@@ -9278,7 +9278,10 @@ export class CodexAgent extends BaseAgent {
       seenRolloutPlanCallIds.clear();
 
       let stopped = false;
-      let timer: ReturnType<typeof setInterval> | null = null;
+      let watcher: FSWatcher | undefined;
+      let retryTimer: ReturnType<typeof setInterval> | undefined;
+      let reading = true;
+      let requested = false;
       let rolloutPath = '';
       let offset = 0;
       let remainder = '';
@@ -9319,7 +9322,7 @@ export class CodexAgent extends BaseAgent {
         }
       };
 
-      const poll = async (allowFallbackTurnId: boolean): Promise<void> => {
+      const readAppend = async (allowFallbackTurnId: boolean): Promise<void> => {
         if (stopped || !rolloutPath) return;
         let stat: Awaited<ReturnType<typeof fs.stat>>;
         try {
@@ -9339,18 +9342,43 @@ export class CodexAgent extends BaseAgent {
         try {
           handle = await fs.open(rolloutPath, 'r');
           const read = await handle.read(buffer, 0, length, offset);
+          if (stopped) return;
           offset += read.bytesRead;
           scanText(buffer.subarray(0, read.bytesRead).toString('utf8'), allowFallbackTurnId);
         } catch (e) {
-          log.debug('rollout plan fallback poll failed', { error: String(e), threadId, turnId });
+          log.debug('rollout plan fallback read failed', { error: String(e), threadId, turnId });
         } finally {
           try { await handle?.close(); } catch { /* no-op */ }
         }
       };
 
+      const requestRead = async (): Promise<void> => {
+        requested = true;
+        if (reading || stopped) return;
+        reading = true;
+        try {
+          while (requested && !stopped) {
+            requested = false;
+            await readAppend(true);
+          }
+        } finally {
+          reading = false;
+        }
+      };
+
+      const usePollingFallback = (error: unknown): void => {
+        if (stopped || retryTimer) return;
+        watcher?.close();
+        watcher = undefined;
+        log.debug('rollout plan fallback directory watch failed', { error: String(error), threadId, turnId });
+        retryTimer = setInterval(() => void requestRead(), 500);
+        retryTimer.unref?.();
+      };
+
       stopRolloutPlanFallback = () => {
-        if (timer) clearInterval(timer);
         stopped = true;
+        watcher?.close();
+        clearInterval(retryTimer);
       };
 
       void (async () => {
@@ -9365,9 +9393,18 @@ export class CodexAgent extends BaseAgent {
           return;
         }
         if (stopped) return;
-        await poll(false);
-        if (stopped) return;
-        timer = setInterval(() => void poll(true), 500);
+        const name = path.basename(rolloutPath);
+        try {
+          watcher = watch(path.dirname(rolloutPath), { persistent: false }, (_event, filename) => {
+            if (filename === null || filename === name) void requestRead();
+          });
+          watcher.on('error', usePollingFallback);
+        } catch (error) {
+          usePollingFallback(error);
+        }
+        await readAppend(false);
+        reading = false;
+        if (requested) void requestRead();
       })();
     };
 

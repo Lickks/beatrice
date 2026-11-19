@@ -19,8 +19,13 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 
-from awb_cp.team.core import TeamContext, TeamError, authenticate_user, error_response, user_space_ids
+from awb_cp.models import User, UserNodeAssignment
+from awb_cp.team.core import (
+    TeamContext, TeamError, authenticate_node, authenticate_user, error_response, iso, ok, user_space_ids,
+)
 
 KEEPALIVE_SEC = 15.0
 #: 每隔这么久重验一次登录态（失效就断开），并按库重对一次空间房间，兜底没发定向事件的成员变动（如账号被删）
@@ -36,7 +41,37 @@ def _frame(data: dict[str, Any]) -> bytes:
     return f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
 
 
+class MeteredUsers(BaseModel):
+    user_ids: list[str] = Field(min_length=1, max_length=128)
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
+    @router.post("/node/v1/usage-changed")
+    def usage_changed(body: MeteredUsers, request: Request, authorization: str | None = Header(default=None)) -> dict:
+        node_id = authenticate_node(ctx, request, authorization)
+        if any(not user_id.strip() or len(user_id) > 64 for user_id in body.user_ids):
+            raise TeamError("invalid user id", "invalid_request")
+        with ctx.session() as session:
+            users = session.scalars(
+                select(User.id).join(UserNodeAssignment, UserNodeAssignment.user_id == User.id).where(
+                    UserNodeAssignment.node_id == node_id, User.id.in_(body.user_ids), User.kind == "human", User.active.is_(True),
+                )
+            ).all()
+        # The node has already committed the ledger. Only a private invalidation crosses the wire.
+        from awb_cp.node_usage import access, leader_key
+
+        stamp = iso()
+        events = [{"type": "personal_usage:changed", "user_id": user_id, "created_at": stamp}
+                  for user_id in users]
+        leader = ctx.store.get_platform_setting(leader_key(node_id))
+        permitted = access(ctx.service, {"id": leader})["node"] if users and isinstance(leader, str) else None
+        if permitted and permitted["id"] == node_id:
+            events.append({"type": "node_usage:changed", "user_id": leader, "created_at": stamp})
+        ctx.hub.deliver(events)
+        if users and (admin_events := getattr(request.app.state, "admin_events", None)) is not None:
+            admin_events.publish(("quota", None), ("usage", None))
+        return ok({})
+
     @router.get("/v1/events")
     async def stream_events(request: Request, authorization: str | None = Header(default=None)) -> Any:
         try:

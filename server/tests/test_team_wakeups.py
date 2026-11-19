@@ -684,11 +684,9 @@ def test_other_issue_blocked_condition_matches_only_blocked() -> None:
     assert e.call("POST", f"/issues/{i}/wakeups", json={"employee_id": e.emp, "instruction": "x", "condition": {
         "type": "other_issue", "issue_id": other, "state": "in_progress"}}).status_code == 400
     e.req("PATCH", f"/issues/{other}", json={"status": "in_review"})
-    e.past(w["id"])
     e.tick()
     assert e.runs(i, trigger_source="wakeup") == []
     e.req("PATCH", f"/issues/{other}", json={"status": "blocked"})
-    e.past(w["id"])
     e.tick()
     (run,) = e.runs(i, trigger_source="wakeup")
     assert '"status":"blocked"' in run.handoff_note

@@ -25,7 +25,8 @@ class FsWatchError(RuntimeError):
 
 
 class WorkspaceWatchFilter(DefaultFilter):
-    def __init__(self, *, hide_meta_files: bool = True) -> None:
+    def __init__(self, *, hide_meta_files: bool = True, git_dir: Path | None = None) -> None:
+        self.git_dir = git_dir
         self.ignored_dir_names = {
             ".git",
             ".svn",
@@ -56,6 +57,8 @@ class WorkspaceWatchFilter(DefaultFilter):
         self.hide_meta_files = hide_meta_files
 
     def __call__(self, change: Change, path: str) -> bool:
+        if self.git_dir is not None and _git_metadata_changed(self.git_dir, Path(path)):
+            return True
         if any(part in self.ignored_dir_names for part in Path(path).parts):
             return False
         if not super().__call__(change, path):
@@ -66,6 +69,18 @@ class WorkspaceWatchFilter(DefaultFilter):
         if self.hide_meta_files and name.endswith(".meta"):
             return False
         return True
+
+
+def _git_metadata_changed(git_dir: Path, path: Path) -> bool:
+    try:
+        parts = path.relative_to(git_dir).parts
+    except ValueError:
+        return False
+    return (
+        not parts
+        or parts in (("HEAD",), ("index",), ("packed-refs",), ("config",), ("info", "exclude"))
+        or parts[:2] == ("refs", "heads")
+    )
 
 
 def _event_type(change: Change) -> str | None:
@@ -98,6 +113,8 @@ def _resolved_relative_event(root_path: Path, change: Change, raw_path: str) -> 
         return None
     if not rel or rel == "." or rel.startswith("../"):
         return None
+    if _git_metadata_changed(root_path / ".git", path):
+        return {"type": "git-status", "relPath": ""}
     event_type = _event_type(change)
     if event_type is None:
         return None
@@ -115,15 +132,21 @@ def _event_frames(
     except (ValueError, OSError):
         return
     events: list[dict[str, str]] = []
+    git_changed = False
     for change, path in sorted(changes, key=lambda row: row[1]):
         if stop is not None and stop.is_set():
             return
         event = _resolved_relative_event(root_path, change, path)
         if event is not None:
+            if event["type"] == "git-status":
+                git_changed = True
+                continue
             events.append(event)
             if len(events) == _MAX_EVENTS_PER_FRAME:
                 yield events
                 events = []
+    if git_changed:
+        events.append({"type": "git-status", "relPath": ""})
     if events:
         yield events
 
@@ -261,6 +284,8 @@ class WorkspaceWatchHost:
             await websocket.close(code=error.close_code)
             return
         await websocket.accept()
+        git_dir = root / ".git"
+        watches_git_status = git_dir.is_dir() and not git_dir.is_symlink()
         producer: asyncio.Task[None] | None = None
         consumer: asyncio.Task[None] | None = None
         try:
@@ -269,7 +294,9 @@ class WorkspaceWatchHost:
                 extra = {"_event_root": root} if prepared else {}
                 source = self._watch_factory(
                     root,
-                    watch_filter=WorkspaceWatchFilter(hide_meta_files=hide_meta_files),
+                    watch_filter=WorkspaceWatchFilter(
+                        hide_meta_files=hide_meta_files, git_dir=git_dir if watches_git_status else None,
+                    ),
                     debounce=100,
                     step=50,
                     stop_event=stop_event,
@@ -300,7 +327,10 @@ class WorkspaceWatchHost:
             self._tasks.update({producer, consumer})
             self._sockets[stop_event] = websocket
             await asyncio.sleep(0)
-            await websocket.send_json({"type": "ready", "protocol": 1})
+            ready: dict[str, Any] = {"type": "ready", "protocol": 1}
+            if watches_git_status:
+                ready["git_status"] = True
+            await websocket.send_json(ready)
             done, pending = await asyncio.wait(
                 {producer, consumer},
                 return_when=asyncio.FIRST_COMPLETED,

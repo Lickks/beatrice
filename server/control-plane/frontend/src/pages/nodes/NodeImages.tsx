@@ -1,3 +1,4 @@
+import { useAdminEvents } from "../../adminEvents";
 import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteNodeImage, getNodeUpgradeLog, getNodeUpgradeOverview, startNodeUpgrade,
@@ -57,11 +58,8 @@ export default function NodeImages({
     if (!token) return;
     try { setOverview(await getNodeUpgradeOverview(token)); } catch (reason) { onError(message(reason)); }
   }, [token, onError]);
-  useEffect(() => {
-    void load();
-    const id = window.setInterval(() => { if (!document.hidden) void load(); }, 10000);
-    return () => window.clearInterval(id);
-  }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useAdminEvents(token, (topic) => topic === "node-upgrades", () => void load());
 
   const images = useMemo(() => [...(overview?.images || [])].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)), [overview]);
   const jobs = overview?.jobs || [];
@@ -70,23 +68,24 @@ export default function NodeImages({
   const anyActive = jobs.some(active);
   const nameOf = (id: string) => nodes.find((node) => node.id === id)?.name || id;
 
-  // 任务日志按偏移量增量拉；任务没结束就 2 秒一轮。
-  const pullLog = useCallback(async () => {
-    if (!token || !job) return;
-    const current = logRef.current.jobId === job.id ? logRef.current : { jobId: job.id, text: "", offset: 0 };
-    try {
-      const chunk = await getNodeUpgradeLog(token, job.id, current.offset);
-      setLog({ jobId: job.id, text: current.text + chunk.text, offset: chunk.offset });
-      if (chunk.job.status !== job.status) void load();
-    } catch (reason) { onError(message(reason)); }
-  }, [token, job, load, onError]);
-  const jobActive = active(job);
+  const [logRevision, advanceLog] = useState(0);
+  const selectedJobId = job?.id;
+  useAdminEvents(token,
+    (topic, id) => topic === "node-upgrades" || (topic === "node-upgrade-log" && id === selectedJobId),
+    () => advanceLog((revision) => revision + 1));
   useEffect(() => {
-    void pullLog();
-    if (!jobActive) return;
-    const id = window.setInterval(() => void pullLog(), 2000);
-    return () => window.clearInterval(id);
-  }, [pullLog, jobActive]);
+    if (!token || !selectedJobId) return;
+    let alive = true;
+    const current = logRef.current.jobId === selectedJobId
+      ? logRef.current : { jobId: selectedJobId, text: "", offset: 0 };
+    void getNodeUpgradeLog(token, selectedJobId, current.offset).then((chunk) => {
+      if (!alive) return;
+      const next = { jobId: selectedJobId, text: current.text + chunk.text, offset: chunk.offset };
+      logRef.current = next;
+      setLog(next);
+    }, (reason) => { if (alive) onError(message(reason)); });
+    return () => { alive = false; };
+  }, [token, selectedJobId, logRevision, onError]);
 
   const openWizard = useCallback((version?: string, nodeIds?: string[]) => {
     const chosen = version || images[0]?.version || "";

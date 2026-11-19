@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 import re
 import threading
 import time
@@ -46,6 +47,7 @@ from awb_cp.team.core import (
     can_invoke_employee,
     can_view_employee,
     display_name,
+    deadline_delay,
     iso,
     iso_after,
     new_id,
@@ -58,6 +60,7 @@ from awb_cp.team.core import (
     require_member,
     sha256_hex,
     user_dependency,
+    wake_job,
 )
 from awb_cp.team.mcp import employee_mcp_servers
 from awb_cp.team.pricing import run_cost
@@ -1414,6 +1417,7 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             from awb_cp.team.chat_native import validate_report
             chat = validate_report(session, run, body)
+            previous = (chat.session_id, chat.work_dir, chat.resume_anchor_json) if chat is not None else None
             if "context_receipt" in body:
                 if run.status != "running" or not self._valid_dispatch_token(session, run, body.get("run_token")):
                     raise TeamConflict("run dispatch is no longer current", "team_run_dispatch_stale")
@@ -1430,6 +1434,10 @@ class RunService:
                 run.work_dir = str(body["work_dir"])
                 if chat is not None:
                     chat.work_dir = run.work_dir
+            if chat is not None and previous != (chat.session_id, chat.work_dir, chat.resume_anchor_json):
+                from awb_cp.team.chat import _publish_chat
+
+                _publish_chat(session, chat, "chat:projection_changed", {"chat_id": chat.id})
             run.last_seen_at = iso()
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
@@ -1467,12 +1475,14 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             from awb_cp.team.chat_native import validate_report
             validate_report(session, run, body)
+            before = run.context_json
             self._apply_report(run, body)
             if body.get("work_dir"):
                 run.work_dir = str(body["work_dir"])
             if body.get("branch_name") is not None:
                 run.branch_name = body.get("branch_name") or None
             if run.status in TERMINAL:  # 已被停止：只记会话，不再改状态
+                self._publish_late_report(session, run, before)
                 return {"status": run.status}
             output = str(body.get("output") or "")
             if "show_timeline_output" in (run.context_json or {}):
@@ -1491,11 +1501,19 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             from awb_cp.team.chat_native import validate_report
             validate_report(session, run, body)
+            before = run.context_json
             self._apply_report(run, body)
             if run.status in TERMINAL:
+                self._publish_late_report(session, run, before)
                 return {"status": run.status}
             self.fail(session, run, str(body.get("failure_reason") or "agent_error.unknown"), str(body.get("error") or ""))
             return {"status": run.status}
+
+    @staticmethod
+    def _publish_late_report(session: Session, run: tm.TeamRun, before: dict[str, Any] | None) -> None:
+        if run.context_json != before:
+            _publish_run(session, "run:context", {"run_id": run.id, "issue_id": run.issue_id,
+                                                 "chat_id": run.chat_id}, run)
 
     @staticmethod
     def _resumed(session: Session, run: tm.TeamRun) -> bool:
@@ -1716,6 +1734,7 @@ class RunService:
                 if sup.run_id not in reported:
                     continue
                 sup.status = "delivering"
+                wake_job(session, "team-run-supplement-acks")
                 sup.attempt_count = int(sup.attempt_count or 0) + 1
                 sup.updated_at = now
                 commands.append({
@@ -1774,7 +1793,7 @@ class RunService:
         reference = seen if seen is not None else self._booted
         return time.monotonic() - reference > threshold
 
-    def wake_quota_retries(self) -> None:
+    def wake_quota_retries(self) -> float | None:
         """额度提前恢复时，唤醒原来那条重试。发起人的节点可能与员工的节点不同。"""
         from awb_cp.team.quota import payer_of, recovered_payers
 
@@ -1789,9 +1808,11 @@ class RunService:
                     .order_by(tm.TeamRun.id)
                 )
             }
+        if not waiting:
+            return None
         recovered = recovered_payers(self.ctx, set(waiting.values()) - {""})
         if not recovered:
-            return
+            return float(QUOTA_RECOVERY_POLL_SEC)
         with self.ctx.session() as session:
             for run_id, payer_id in waiting.items():
                 if payer_id not in recovered:
@@ -1801,15 +1822,49 @@ class RunService:
                 if run is not None and run.status == "deferred" and payer_of(session, run) == payer_id:
                     self._set_status(session, run, "queued", fire_at=None)
 
+        return float(QUOTA_RECOVERY_POLL_SEC)
+
+    def promote_due(self) -> float | None:
+        R = tm.TeamRun
+        with self.ctx.session() as session:
+            now = iso()
+            due = list(session.scalars(select(R).where(
+                R.status == "deferred", or_(R.fire_at.is_(None), R.fire_at <= now))
+                .with_for_update().execution_options(populate_existing=True)))
+            for run in due:
+                self._set_status(session, run, "queued")
+            return deadline_delay(session.scalar(select(func.min(R.fire_at)).where(R.status == "deferred")))
+
+    def revoke_inaccessible(self) -> None:
+        space_ids = self.ctx.jobs.take_keys("team-runs-access")
+        if space_ids:
+            with self.ctx.session() as session:
+                for run in session.scalars(select(tm.TeamRun).where(
+                        tm.TeamRun.space_id.in_(space_ids), tm.TeamRun.status.in_(("dispatched", "running")))).all():
+                    if not access.allows_run(session, run, access.for_run(session, run)):
+                        self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+
+    def expire_supplement_acks(self) -> float | None:
+        S = tm.TeamRunSupplement
+        cutoff = iso(now_dt() - timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC))
+        with self.ctx.session() as session:
+            for sup in session.scalars(select(S).where(S.status == "delivering", S.updated_at <= cutoff)
+                                       .with_for_update().execution_options(populate_existing=True)):
+                sup.status, sup.failure_reason, sup.updated_at = "failed", "timeout", iso()
+                run = session.get(tm.TeamRun, sup.run_id)
+                if run is not None:
+                    _publish_run(session, "supplement:updated", supplement_view(sup), run)
+            earliest = parse_iso(session.scalar(select(func.min(S.updated_at)).where(S.status == "delivering")))
+        return deadline_delay(earliest + timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC)) if earliest else None
+
     def sweep(self) -> None:
+        self.promote_due()
+        self.expire_supplement_acks()
+        self.sweep_health()
+
+    def sweep_health(self) -> None:
         with self.ctx.session() as session:
             now = now_dt()
-            for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "deferred")).all():
-                fire = parse_iso(run.fire_at)
-                if fire is None or fire <= now:
-                    run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
-                    if run is not None and run.status == "deferred":
-                        self._set_status(session, run, "queued")
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
                 if not access.allows_run(session, run, access.for_run(session, run)):
                     self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
@@ -1821,15 +1876,6 @@ class RunService:
                     dispatched = parse_iso(run.dispatched_at)
                     if dispatched and (now - dispatched).total_seconds() > DISPATCH_TIMEOUT_SEC:
                         self.fail(session, run, "timeout", "run did not start within 5 minutes")
-            for sup in session.scalars(
-                select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.status == "delivering")
-            ).all():
-                updated = parse_iso(sup.updated_at)
-                if updated and (now - updated).total_seconds() > SUPPLEMENT_ACK_TIMEOUT_SEC:
-                    sup.status, sup.failure_reason, sup.updated_at = "failed", "timeout", iso()
-                    run = session.get(tm.TeamRun, sup.run_id)
-                    if run is not None:
-                        _publish_run(session, "supplement:updated", supplement_view(sup), run)
             # 排队过期：节点失联超过重连宽限、且自己也排了这么久（不重试）
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "queued")).all():
                 created = parse_iso(run.created_at)
@@ -1904,8 +1950,23 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     service = RunService(ctx)
     ctx.services["runs"] = service
     current_user = user_dependency(ctx)
-    ctx.jobs.add("team-runs-sweep", 30.0, service.sweep)
-    ctx.jobs.add("team-quota-recovery", QUOTA_RECOVERY_POLL_SEC, service.wake_quota_retries, threaded=True)
+    ctx.jobs.add("team-runs-sweep", 30.0, service.sweep_health)
+    ctx.jobs.add_deadline("team-runs-deferred", service.promote_due)
+    ctx.jobs.add_deadline("team-runs-access", service.revoke_inaccessible)
+    ctx.jobs.add_deadline("team-run-supplement-acks", service.expire_supplement_acks)
+    ctx.jobs.add_deadline("team-quota-recovery", service.wake_quota_retries, threaded=True)
+
+    def on_run_schedule(session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
+        if run.status == "deferred" or prev_status == "deferred":
+            wake_job(session, "team-runs-deferred")
+        if run.retry_of_run_id and (run.status == "deferred" or prev_status == "deferred"):
+            wake_job(session, "team-quota-recovery")
+
+    def on_member_removed(session: Session, space_id: str, **_: Any) -> None:
+        wake_job(session, "team-runs-access", key=space_id)
+
+    ctx.bus.on("run.status_changed", on_run_schedule)
+    ctx.bus.on("member.removed", on_member_removed)
 
     def on_issue_deleted(session: Session, issue: Any, actor_type: str, actor_id: str, **_: Any) -> None:
         service.cancel_for(session, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id)

@@ -13,13 +13,18 @@ function makeGate(opts?: {
   runningTtlMs?: number;
 }): { gate: CommandConcurrencyGate; setLimit: (n: number) => void } {
   let limit = 2;
+  const listeners = new Set<() => void>();
   const gate = createCommandConcurrencyGate({
     readMaxConcurrent: opts?.limit ?? (() => limit),
     log: silentLog,
+    onLimitChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     queueWaitMaxMs: opts?.queueWaitMaxMs,
     runningTtlMs: opts?.runningTtlMs,
   });
-  return { gate, setLimit: (n) => (limit = n) };
+  return { gate, setLimit: (n) => { limit = n; for (const listener of listeners) listener(); } };
 }
 
 /** 让已 resolve 的 promise 回调有机会跑完(fake timers 下 microtask 仍即时)。 */
@@ -101,7 +106,7 @@ describe('command concurrency gate', () => {
     await expect(next).resolves.toBe('queued');
   });
 
-  it('repumps queued waiters within one poll interval after the limit is raised (no acquire/release needed)', async () => {
+  it('repumps queued waiters on settings change after the limit is raised (no acquire/release needed)', async () => {
     const { gate, setLimit } = makeGate();
     await gate.acquire({ toolUseId: 'a', sessionId: 's1' });
     await gate.acquire({ toolUseId: 'b', sessionId: 's1' });
@@ -109,9 +114,8 @@ describe('command concurrency gate', () => {
     const d = gate.acquire({ toolUseId: 'd', sessionId: 's1' });
     expect(gate.snapshot()).toEqual({ running: 2, queued: 2 });
 
-    // limit 热更调高:没有任何 acquire/release 事件,repump 轮询必须自己唤醒队列
+    // limit 热更调高:没有任何 acquire/release 事件,设置事件立即唤醒队列
     setLimit(4);
-    vi.advanceTimersByTime(1000);
     await expect(c).resolves.toBe('queued');
     await expect(d).resolves.toBe('queued');
     expect(gate.snapshot()).toEqual({ running: 4, queued: 0 });
@@ -124,9 +128,8 @@ describe('command concurrency gate', () => {
     const waiting = gate.acquire({ toolUseId: 'c', sessionId: 's1' });
 
     setLimit(0);
-    vi.advanceTimersByTime(1000);
     await expect(waiting).resolves.toBe('queued');
-    // 队列清空后 repump 轮询自停:继续推进时间不应产生任何状态变化
+    // 队列清空后停止监听设置:继续推进时间不应产生任何状态变化
     vi.advanceTimersByTime(10_000);
     expect(gate.snapshot()).toEqual({ running: 3, queued: 0 });
   });

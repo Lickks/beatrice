@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { checkEngineUpdates, getEngineNodeVersions, getGlobalControlSettings, getNodeRuntimeSnapshot, listClientLogs, listClientReleases, getNodeDeployment, listNodes, listOperators, listTeamSpaces, MODEL_ENGINE_LABELS, MODEL_ENGINES, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
+import { useAdminRevision } from "../adminEvents";
 import { list, normalizeUser } from "../components/nodeResources";
 import { Meter, PageBody, PageHeader, RelTime,  Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
 import { IconLayers, IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
@@ -96,35 +97,45 @@ export default function OverviewPage() {
   const t = token || "";
   const [days, setDays] = usePersistedState("overview.days", "7");
   const [tick, setTick] = useState(0);
+  const [sample, setSample] = useState(0);
   useEffect(() => {
-    // 页面可见时每分钟自动刷新一次
-    const auto = window.setInterval(() => {
-      if (!document.hidden) setTick((x) => x + 1);
-    }, 60000);
-    return () => window.clearInterval(auto);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setSample((value) => value + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
   }, []);
+  const nodeRevision = useAdminRevision(token, "nodes");
+  const operatorRevision = useAdminRevision(token, "operators");
+  const teamRevision = useAdminRevision(token, "team-spaces");
+  const settingsRevision = useAdminRevision(token, "settings", "model-catalog");
+  const releaseRevision = useAdminRevision(token, "releases");
+  const logRevision = useAdminRevision(token, "client-logs");
+  const engineRevision = useAdminRevision(token, "engine-updates", "nodes");
+  const deploymentRevision = useAdminRevision(token, "node-deployments");
+  const complianceRevision = useAdminRevision(token, "compliance");
+  const usageRevision = useAdminRevision(token, "usage");
 
   const n = Number(days) || 7;
   const start = addDaysISO(todayISO(), -(n - 1));
   const end = todayISO();
   const rangeLabel = RANGES.find((r) => r.value === days)?.label || "";
 
-  const nodes = useBlock(() => listNodes(t), [t], tick);
-  const operators = useBlock(() => listOperators(t), [t], tick);
-  const teams = useBlock(() => listTeamSpaces(t), [t], tick);
-  const usage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: n, start_date: start, end_date: end }), [t, n], tick);
+  const nodes = useBlock(() => listNodes(t), [t], tick + sample + nodeRevision);
+  const operators = useBlock(() => listOperators(t), [t], tick + operatorRevision);
+  const teams = useBlock(() => listTeamSpaces(t), [t], tick + teamRevision);
+  const usage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: n, start_date: start, end_date: end }), [t, n, end], tick + usageRevision);
   const pw = prevWindow(start, end);
-  const prevUsage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: pw.days, start_date: pw.start, end_date: pw.end }), [t, n], tick);
-  const settings = useBlock(() => getGlobalControlSettings(t), [t], tick);
-  const releases = useBlock(() => listClientReleases(t), [t], tick);
-  const clientLogs = useBlock(() => listClientLogs(t, { limit: 200 }), [t], tick);
-  const engineVers = useBlock(() => getEngineNodeVersions(t), [t], tick);
+  const prevUsage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: pw.days, start_date: pw.start, end_date: pw.end }), [t, n, end], tick);
+  const settings = useBlock(() => getGlobalControlSettings(t, false), [t], tick + settingsRevision);
+  const releases = useBlock(() => listClientReleases(t), [t], tick + releaseRevision);
+  const clientLogs = useBlock(() => listClientLogs(t, { limit: 200 }), [t], tick + logRevision);
+  const engineVers = useBlock(() => getEngineNodeVersions(t), [t], tick + engineRevision);
   // 最新版本走控制面缓存，不强制联网查
-  const latestEng = useBlock(() => checkEngineUpdates(t, false), [t], tick);
+  const latestEng = useBlock(() => checkEngineUpdates(t, false), [t], tick + engineRevision);
   // 运行中会话：只读各在线节点的心跳快照（不传 refresh，零节点 probe）。
   const sessions = useBlock<SessionData>(
     async () => {
-      const online = (await listNodes(t)).filter((x) => x.status === "online");
+      const online = (nodes.data ?? []).filter((x) => x.status === "online");
       const snaps = await Promise.allSettled(online.map((x) => getNodeRuntimeSnapshot(t, x.id)));
       const out: SessionData = { claude: 0, codex: 0, codexKnown: false, failed: 0, byNode: {} };
       snaps.forEach((s, idx) => {
@@ -147,15 +158,15 @@ export default function OverviewPage() {
       });
       return out;
     },
-    [t],
+    [t, nodes.data],
     tick,
   );
 
-  const deployments = useBlock(() => getNodeDeployment(t).then(result => result.jobs.filter(job => !["succeeded", "cleaned", "stopped"].includes(job.status))), [t], tick);
+  const deployments = useBlock(() => getNodeDeployment(t).then(result => result.jobs.filter(job => !["succeeded", "cleaned", "stopped"].includes(job.status))), [t], tick + deploymentRevision);
   const compliance = useBlock(
     () => rpc<{ per_operator?: { recent_hits: number }[] }>(t, "admin_compliance_overview", { days: 7 }).then((d) => (d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
-    [t],
-    tick,
+    [t, end],
+    tick + sample + complianceRevision,
   );
 
   const blocks = [nodes, operators, teams, usage, sessions, deployments, compliance];

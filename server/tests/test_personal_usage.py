@@ -302,3 +302,34 @@ def test_task_ranking_rejects_invalid_ranges_and_other_accounts(personal_app, bo
     client, _, _, _, _, token = personal_app
     response = client.post("/me/usage-task-ranking", headers={"Authorization": "Bearer " + token}, json=body)
     assert response.status_code == 422, response.text
+
+
+def test_node_usage_notice_only_reaches_assigned_humans_and_current_leader(personal_app, monkeypatch):
+    client, service, user, old, current, _token = personal_app
+    from awb_cp.node_usage import leader_key
+
+    leader = service.create_user(username="leader", password="test-pass", node_id=current)["user"]
+    moved = service.create_user(username="moved", password="test-pass", node_id=old)["user"]
+    service.store.set_platform_setting(leader_key(current), leader["id"])
+    monkeypatch.setattr(service.store, "authenticate_node_credential",
+                        lambda node_id, credential: (node_id, credential) == (current, "node-proof"))
+    frames = []
+    monkeypatch.setattr(client.app.state.team.hub, "deliver", frames.extend)
+    headers = {"X-Node-Id": current, "Authorization": "Bearer node-proof"}
+    path = "/team/node/v1/usage-changed"
+    body = {"user_ids": [user["id"], moved["id"]]}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, json=body, headers=headers).status_code == 200
+    assert {(frame["type"], frame["user_id"]) for frame in frames} == {
+        ("personal_usage:changed", user["id"]), ("node_usage:changed", leader["id"]),
+    }
+    assert all(not frame.get("payload") and not frame.get("space_id") for frame in frames)
+
+
+def test_logout_only_notifies_current_user(personal_app, monkeypatch):
+    client, service, user, _old, _current, token = personal_app
+    monkeypatch.setattr(service, "push_projection", None)
+    frames = []
+    monkeypatch.setattr(client.app.state.team.hub, "deliver", frames.extend)
+    assert client.post("/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert frames == [{"type": "session:revoked", "user_id": user["id"]}]

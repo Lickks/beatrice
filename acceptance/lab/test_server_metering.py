@@ -1,7 +1,6 @@
 """Server 自己记账：T-14 ~ T-17。
 
-会话归属由 Server 在执行入口确认，用量从引擎调用记录入账。节点每 10 秒扫一次，Claude daemon 每 20 秒或每轮结束落一次账，所以查用量都
-轮询等一会儿。
+会话归属由 Server 在执行入口确认，用量从引擎调用记录入账；账号订阅收到入账通知后能读到用量。
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import pytest
 from bridge import retry_on_disconnect
 from lab import Node, acc_name, fake
 from test_agent_dialog import _cwd_for
+from test_team_spaces import listen
 
 from metering import METER_WAIT, _session_tokens, _wait_tokens, _new_session, _start, _start_claude
 
@@ -32,9 +32,12 @@ def test_t14_turn_finished_after_disconnect_is_metered(me: Node, workspace: str,
         b, _ = _start(me, engine, sid, cwd, fake({"text": "OK"}))
         b.close()  # 不等这一轮结束
 
-    retry_on_disconnect(run)
-    got = _wait_tokens(me, sid)
-    assert got > 0, f"{engine} 断开后跑完的这一轮在 {METER_WAIT}s 内没有记到会话 {sid} 上"
+    with listen(me) as tap:
+        retry_on_disconnect(run)
+        def metered(event: dict) -> bool:
+            return event["type"] == "personal_usage:changed" and _session_tokens(me, sid) > 0
+
+        assert tap.wait(metered, f"{engine} 断开后该会话入账的通知", timeout=METER_WAIT)
 
 
 # =============================================================================

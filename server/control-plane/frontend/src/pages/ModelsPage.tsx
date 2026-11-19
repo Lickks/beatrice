@@ -1,5 +1,6 @@
 // 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。列表页 + 右侧详情抽屉：`?engine=` 当前引擎，`?model=<id>` 表示抽屉里打开的模型。
-// 刷新目录 RPC 立即返回 pending，探节点 + 收敛在 CP 后台跑；前端轮询 admin_platform_settings_get 等终态。
+// 控制面在后台刷新目录，目录变化后由管理端订阅重读。
+import { useAdminEvents, waitForAdminState } from "../adminEvents";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -35,7 +36,6 @@ import {
   effortSourceBadge,
   engineCatalogMeta,
   engineCatalogView,
-  engineHasCatalog,
   engineOverrides,
   errorMessage,
   notifyErr,
@@ -45,7 +45,7 @@ import {
 } from "./models/common";
 
 const perEngine = <T,>(v: T): Record<ModelEngine, T> => ({ claude: v, codex: v });
-const CATALOG_SETTLE_TIMEOUT_MS = 130_000; // CP 侧 120s 看门狗 + 一轮轮询余量
+const CATALOG_SETTLE_TIMEOUT_MS = 130_000;
 const REFRESH_RPC = { claude: refreshGlobalModelCatalog, codex: refreshGlobalCodexModelCatalog };
 const CATALOG_KEYS = {
   claude: { catalog: "catalog", meta: "catalog_meta" },
@@ -112,7 +112,6 @@ export default function ModelsPage() {
   const [draft, setDraft] = useState<ModelDraft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const testLock = useRef(false);
-  const pollKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -128,31 +127,9 @@ export default function ModelsPage() {
   const canEdit = authMode === "gateway"; // 覆盖能不能编辑按该引擎自己的模式判
   const needsRefresh = mismatch || (settings !== null && !hasCatalog && !pending);
 
-  // 打开页面时目录还空着：后台可能正在取，每 2s 拉一次设置，最多 15s。
-  useEffect(() => {
-    if (!token || settings === null || hasCatalog) return;
-    const key = `${token}:${authMode}:${engine}`;
-    if (pollKeyRef.current === key) return;
-    pollKeyRef.current = key;
-    let cancelled = false;
-    let timer: number | undefined;
-    const deadline = Date.now() + 15_000;
-    const poll = async () => {
-      try {
-        const value = await getGlobalControlSettings(token);
-        if (cancelled) return;
-        setSettings((current) => ({ ...(current || value), ...value }));
-        if (!engineHasCatalog(value, authMode, engine) && Date.now() < deadline) timer = window.setTimeout(() => void poll(), 2_000);
-      } catch {
-        if (!cancelled && Date.now() < deadline) timer = window.setTimeout(() => void poll(), 2_000);
-      }
-    };
-    timer = window.setTimeout(() => void poll(), 2_000);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [token, authMode, engine, settings !== null && !hasCatalog]); // eslint-disable-line react-hooks/exhaustive-deps
+  useAdminEvents(token, (topic) => topic === "model-catalog" || topic === "settings", () => {
+    if (token) void getGlobalControlSettings(token, false).then(setSettings).catch(() => {});
+  });
 
   const useOf = (id: string) => usage?.[`${engine}:${id}`];
   const engineTotal = models.reduce((a, m) => a + (useOf(m.id)?.tokens || 0), 0);
@@ -174,17 +151,18 @@ export default function ModelsPage() {
     setRefreshing((cur) => ({ ...cur, [target]: true }));
     setRefreshError((cur) => ({ ...cur, [target]: "" }));
     try {
-      await REFRESH_RPC[target](token); // 立即返回 pending，收敛在 CP 后台
-      const deadline = Date.now() + CATALOG_SETTLE_TIMEOUT_MS;
-      let last = await getGlobalControlSettings(token);
-      while (engineCatalogMeta(last, target).loading && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        last = await getGlobalControlSettings(token);
-      }
+      await REFRESH_RPC[target](token);
+      const last = await waitForAdminState(
+        token, (topic, id) => topic === "model-catalog" && id === target,
+        () => getGlobalControlSettings(token, false),
+        (settings) => !engineCatalogMeta(settings, target).loading,
+        CATALOG_SETTLE_TIMEOUT_MS,
+      );
       const keys = CATALOG_KEYS[target];
       setSettings((current) => ({ ...(current || last), [keys.catalog]: last[keys.catalog], [keys.meta]: last[keys.meta] }));
       const m = last[keys.meta];
-      if (!m?.loading && m?.last_error) {
+      if (m?.loading) throw new Error("等待模型目录刷新超时");
+      if (m?.last_error) {
         setRefreshError((cur) => ({ ...cur, [target]: `刷新失败：${m.last_error}` }));
         notifyErr(`${name}刷新失败：${m.last_error}`);
       } else notifyOk(`${name}已刷新`);

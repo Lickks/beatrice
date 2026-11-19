@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
-from awb_cp.team.core import ACTOR_SYSTEM, TeamContext
+from awb_cp.team.core import ACTOR_SYSTEM, TeamContext, wake_job
 from awb_cp.team.runs import PENDING, will_retry
 from awb_cp.team.statuses import CATEGORY_STARTED, CATEGORY_UNSTARTED, status_category
 
@@ -157,6 +157,7 @@ class Target:
 class DelegationService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
+        self._resume_pending = True
 
     # ------------------------------------------------------------------
     # 判定
@@ -405,6 +406,8 @@ class DelegationService:
     # ------------------------------------------------------------------
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
+        if run.issue_id and run.status != prev_status and run.status in ("completed", "failed", "cancelled"):
+            wake_job(session, "team-delegated-failure", key=run.issue_id)
         if run.status != "failed" or prev_status == "failed" or not run.delegated_from_run_id:
             return
         if self.retry_pending(session, run):
@@ -416,16 +419,25 @@ class DelegationService:
         except Exception:  # noqa: BLE001
             log.exception("delegated failure recovery for run %s failed", run.id)
 
-    def sweep(self) -> dict[str, int]:
+    def recover_pending(self) -> float | None:
+        issues = self.ctx.jobs.take_keys("team-delegated-failure")
+        if self._resume_pending or issues:
+            self.sweep(None if self._resume_pending else issues)
+        self._resume_pending = False
+        return None
+
+    def sweep(self, issue_ids: set[str] | None = None) -> dict[str, int]:
         """RecoverPendingDelegatedFailures：从还没被送达的回传评论出发补派。"""
         result = {"scanned": 0, "replayed": 0, "exhausted": 0}
         with self.ctx.session() as session:
             # ponytail: 没有 Multica 的 recovery_settled_at 标记，每轮把未删的回传评论都过一遍（一条失败一行，
             # 量随历史慢慢涨）；真成瓶颈时给 team_comments 加 settled 列并在送达 / 用尽时打上
-            ids = list(session.scalars(select(tm.TeamComment.id).where(
-                tm.TeamComment.author_type == ACTOR_SYSTEM, tm.TeamComment.type == COMMENT_TYPE,
-                tm.TeamComment.source_run_id.is_not(None), tm.TeamComment.deleted_at.is_(None),
-            ).order_by(tm.TeamComment.created_at, tm.TeamComment.id)))
+            C = tm.TeamComment
+            query = select(C.id).where(C.author_type == ACTOR_SYSTEM, C.type == COMMENT_TYPE,
+                                      C.source_run_id.is_not(None), C.deleted_at.is_(None))
+            if issue_ids is not None:
+                query = query.where(C.issue_id.in_(issue_ids))
+            ids = list(session.scalars(query.order_by(C.created_at, C.id)))
         for comment_id in ids:
             if result["replayed"] + result["exhausted"] >= SWEEP_BATCH:
                 break
@@ -448,4 +460,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     service = DelegationService(ctx)
     ctx.services["delegation"] = service
     ctx.bus.on("run.status_changed", service.on_run_status_changed)
+    def issue_updated(session: Session, issue: tm.TeamIssue, changes: set[str], **_: Any) -> None:
+        if changes & {"status", "assignee_type", "assignee_id"}:
+            wake_job(session, "team-delegated-failure", key=issue.id)
+
+    ctx.bus.on("issue.updated", issue_updated)
+    ctx.jobs.add_deadline("team-delegated-failure", service.recover_pending)
     ctx.jobs.add("team-delegated-failure-recovery", SWEEP_SEC, service.sweep)

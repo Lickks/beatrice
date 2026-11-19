@@ -251,6 +251,16 @@ export class WechatTaskStore {
     });
   }
 
+  async nextTaskDeadline(bindingEpoch: string): Promise<number | null> {
+    const row = await this.#db.queryOne<{ deadline: number | null }>(
+      `SELECT MIN(MIN(expires_at, COALESCE(lease_until, expires_at))) AS deadline
+       FROM wechat_inbox
+       WHERE binding_epoch = ? AND status IN ('pending', 'dispatching')`,
+      [bindingEpoch],
+    );
+    return row?.deadline ?? null;
+  }
+
   async leaseNextTask(args: {
     bindingEpoch: string;
     now: number;

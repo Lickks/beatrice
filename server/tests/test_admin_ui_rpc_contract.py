@@ -35,7 +35,8 @@ def _frontend_rpc_methods() -> set[str]:
 
 
 def _cp_registered_methods() -> set[str]:
-    return set(_CP_METHOD.findall(_CP_APP.read_text(encoding="utf-8")))
+    modules = (_CP_APP, _CP_APP.with_name("space_cleanup.py"))
+    return {method for module in modules for method in _CP_METHOD.findall(module.read_text(encoding="utf-8"))}
 
 
 def test_every_admin_ui_rpc_is_registered() -> None:

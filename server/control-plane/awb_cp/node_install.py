@@ -9,7 +9,7 @@ import re
 import secrets
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from awb_cp.control_store import iso_utc, hash_secret
@@ -64,17 +64,33 @@ def url(value: Any, field: str, *, https: bool = False) -> str:
 
 
 class NodeInstallService:
-    def __init__(self, store: Any, upgrades: Any, service: Any, node_call: Any):
+    def __init__(self, store: Any, upgrades: Any, service: Any, node_call: Any,
+                 *, on_changed: Callable[[], None] | None = None,
+                 on_heartbeat: Callable[[str, float], Any] | None = None):
         self.store, self.upgrades, self.service, self.node_call = store, upgrades, service, node_call
         self.lock = threading.RLock()
         self.executor_seen = 0.0
+        self._on_changed = on_changed
+        self._on_heartbeat = on_heartbeat
+
+    def _touch_executor(self, job: dict[str, Any] | None = None) -> None:
+        was_online = time.monotonic() - self.executor_seen < 30
+        self.executor_seen = time.monotonic()
+        if self._on_heartbeat:
+            self._on_heartbeat("executor", 30)
+            if job is not None:
+                self._on_heartbeat(job["id"], 45.1)
+        if not was_online and self._on_changed:
+            self._on_changed()
 
     def _load(self) -> dict[str, Any]:
         value = self.store.get_platform_setting(KEY)
         return copy.deepcopy(value) if isinstance(value, dict) else {"jobs": [], "config": {}}
 
-    def _save(self, state: dict[str, Any]) -> None:
+    def _save(self, state: dict[str, Any], *, notify: bool = True) -> None:
         self.store.set_platform_setting(KEY, state, updated_by="admin")
+        if notify and self._on_changed:
+            self._on_changed()
 
     @staticmethod
     def _job(state: dict[str, Any], job_id: Any) -> dict[str, Any]:
@@ -296,16 +312,20 @@ class NodeInstallService:
             if (state.get("executor_key") not in (None, executor_key)
                     and (state["config"] or state["jobs"] or time.monotonic() - self.executor_seen < 30)):
                 raise NodeUpgradeError("执行器密钥变化，请恢复原执行器数据卷", "executor_key_changed", 409)
+            changed = state.get("executor_key") != executor_key
             state["executor_key"] = executor_key
-            self.executor_seen = time.monotonic()
             now = time.time()
             for job in state["jobs"]:
                 if job["status"] == "running" and now - job.get("heartbeat", 0) > 45:
                     job.update(status="failed", error="执行器连接中断，请点击重试；重试会先核对机器状态", login=None)
+                    changed = True
             job = next((j for j in state["jobs"] if j["status"] == "queued"), None)
             if job:
                 job.update(status="running", heartbeat=now, lease=secrets.token_hex(16))
-            self._save(state)
+                changed = True
+            if changed:
+                self._save(state)
+            self._touch_executor(job)
             return copy.deepcopy(job) if job else None
 
     def progress(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -314,7 +334,6 @@ class NodeInstallService:
             job = self._job(state, job_id)
             if job["status"] != "running" or not secrets.compare_digest(str(job.get("lease")), str(params.get("lease"))):
                 raise NodeUpgradeError("执行租约已失效", "lease_expired", 409)
-            self.executor_seen = time.monotonic()
             job["heartbeat"] = time.time()
             if params.get("step") and params["step"] != job.get("step"):
                 if params["step"] == "runtime" and job["action"] == "install":
@@ -343,7 +362,8 @@ class NodeInstallService:
                     self.store.update_node(job["node_id"], status="disabled")
                     self.store.delete_node(job["node_id"])
             job["updated_at"] = iso_utc()
-            self._save(state)
+            self._save(state, notify=not bool(params.get("heartbeat_only")))
+            self._touch_executor(job if job["status"] == "running" else None)
             return {"cancel_requested": job["cancel_requested"], "reply": reply}
 
     def admit(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:

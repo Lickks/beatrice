@@ -359,64 +359,123 @@ class EventHub:
 @dataclass
 class _Job:
     name: str
-    interval: float
+    interval: float | None
     fn: Callable[[], Any]
-    threaded: bool = False
-    next_at: float = 0.0
+    threaded: bool
+    next_at: float
     running: bool = False
+    keys: set[str] = field(default_factory=set)
+    processing_keys: set[str] = field(default_factory=set)
 
 
 class JobRunner:
     def __init__(self) -> None:
-        self._jobs: list[_Job] = []
-        self._stop = threading.Event()
+        self._jobs: dict[str, _Job] = {}
+        self._condition = threading.Condition()
+        self._stopped = False
         self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
 
     def add(self, name: str, interval: float, fn: Callable[[], Any], *, threaded: bool = False) -> None:
-        """``threaded=True`` 的任务单独开线程跑，不挡住同一轮里到点的排程 / sweep。"""
-        self._jobs.append(_Job(name, interval, fn, threaded, time.monotonic() + min(interval, 5.0)))
+        """定期维护。业务作业可改用 add_deadline，空闲时不执行查询。"""
+        self._add(_Job(name, interval, fn, threaded, time.monotonic() + min(interval, 5.0)))
+
+    def add_deadline(self, name: str, fn: Callable[[], float | None], *, threaded: bool = False) -> None:
+        """启动时恢复一次。回调返回距下次到期的秒数，None 表示等待下一次写入唤醒。"""
+        self._add(_Job(name, None, fn, threaded, time.monotonic()))
+
+    def _add(self, job: _Job) -> None:
+        with self._condition:
+            self._jobs[job.name] = job
+            self._condition.notify()
+
+    def wake(self, name: str, delay: float = 0.0, *, key: str | None = None) -> None:
+        with self._condition:
+            job = self._jobs.get(name)
+            if job is None:
+                return
+            if key is not None:
+                job.keys.add(key)
+            due = time.monotonic() + max(0.0, delay)
+            if due < job.next_at:
+                job.next_at = due
+                self._condition.notify()
+
+    def take_keys(self, name: str) -> set[str]:
+        with self._condition:
+            job = self._jobs.get(name)
+            if job is None:
+                return set()
+            pending, job.keys = job.keys, set()
+            if job.running:
+                job.processing_keys.update(pending)
+            return pending
 
     def _run_job(self, job: _Job) -> None:
+        delay = None
         try:
-            job.fn()
+            result = job.fn()
+            if job.interval is None:
+                delay = result
         except Exception:  # noqa: BLE001 - 一个任务出错不能拖垮其它任务
             log.exception("team job %s failed", job.name)
+            if job.interval is None:
+                with self._condition:
+                    job.keys.update(job.processing_keys)
+                delay = 5.0
         finally:
-            if job.threaded:
-                with self._lock:
-                    job.running = False
+            with self._condition:
+                if delay is not None:
+                    job.next_at = min(job.next_at, time.monotonic() + max(0.0, delay))
+                job.processing_keys.clear()
+                job.running = False
+                self._condition.notify()
 
     def run_due(self, force: bool = False) -> None:
-        """跑一轮到点的任务（测试里 force=True 全跑一遍，独立线程的任务也同步跑完好断言）。"""
-        now = time.monotonic()
-        for job in self._jobs:
-            if not force and job.next_at > now:
-                continue
-            job.next_at = now + job.interval
+        """测试里 force=True 同步跑一轮，避免后台执行和断言竞态。"""
+        with self._condition:
+            now = time.monotonic()
+            due = [job for job in self._jobs.values() if not job.running and (force or job.next_at <= now)]
+            for job in due:
+                job.next_at = math.inf if job.interval is None else now + job.interval
+                job.running = True
+        for job in due:
             if job.threaded and not force:
-                with self._lock:
-                    if job.running:
-                        continue
-                    job.running = True
-                threading.Thread(target=self._run_job, args=(job,), name=f"team-job-{job.name}",
-                                 daemon=True).start()
+                threading.Thread(target=self._run_job, args=(job,), name=f"team-job-{job.name}", daemon=True).start()
             else:
                 self._run_job(job)
 
     def start(self) -> None:
-        if self._thread is not None:
-            return
+        with self._condition:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stopped = False
+            self._thread = threading.Thread(target=self._loop, name="team-jobs", daemon=True)
+            self._thread.start()
 
-        def loop() -> None:
-            while not self._stop.wait(1.0):
-                self.run_due()
-
-        self._thread = threading.Thread(target=loop, name="team-jobs", daemon=True)
-        self._thread.start()
+    def _loop(self) -> None:
+        while True:
+            with self._condition:
+                if self._stopped:
+                    return
+                next_at = min((job.next_at for job in self._jobs.values() if not job.running), default=math.inf)
+                delay = next_at - time.monotonic()
+                if delay > 0:
+                    self._condition.wait(None if math.isinf(delay) else min(delay, threading.TIMEOUT_MAX))
+                    continue
+            self.run_due()
 
     def stop(self) -> None:
-        self._stop.set()
+        with self._condition:
+            self._stopped = True
+            self._condition.notify()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+
+def deadline_delay(when: str | datetime | None) -> float | None:
+    due = parse_iso(when) if isinstance(when, str) else when
+    return max(0.0, (due - now_dt()).total_seconds()) if due is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -618,35 +677,54 @@ class TeamContext:
 
         with self.store._session() as session:  # noqa: SLF001 - 同包内共用会话工厂
             session.info[_PENDING] = []
+            session.info[_JOB_WAKEUPS] = []
             yield session
             session.flush()
             pending = [event for event, _ in session.info[_PENDING]]
             delivery = events_for_delivery(session, pending) if pending else []
+            wakeups = {signal for signal, _ in session.info[_JOB_WAKEUPS]}
         if delivery:
             self.hub.deliver(delivery)
         if any(event["type"] not in DISPLAY_ONLY_EVENTS for event in pending):
             self.hub.notify()
+        for name, key in wakeups:
+            self.jobs.wake(name, key=key)
 
 
 #: 只给界面看的流式事件：它们所在的事务不会产生节点要领的命令（排队、停止、插话、原生命令、释放资源），
 #: 不唤醒节点长轮询；同一事务里只要还有别的事件照常唤醒
-DISPLAY_ONLY_EVENTS = frozenset({"run:message", "chat:engine_event"})
+DISPLAY_ONLY_EVENTS = frozenset({
+    "run:message", "run:usage", "chat:engine_event", "chat:projection_changed", "personal_quota:changed",
+})
 
 
 #: 会话里攒着、等提交后才推送的事件：[(事件, 发出时所处的事务链)]
 _PENDING = "team_pending_events"
+_JOB_WAKEUPS = "team_job_wakeups"
+
+
+def wake_job(session: Session, name: str, *, key: str | None = None) -> None:
+    """事务提交后唤醒从持久化状态读取的作业。保存点回滚时一同撤掉。"""
+    session.info.setdefault(_JOB_WAKEUPS, []).append(((name, key), _transaction_chain(session)))
+
+
+def _transaction_chain(session: Session) -> list[Any]:
+    chain = []
+    tx = session.get_nested_transaction() or session.get_transaction()
+    while tx is not None:
+        chain.append(tx)
+        tx = tx.parent
+    return chain
 
 
 @event.listens_for(Session, "after_soft_rollback")
 def _drop_rolled_back(session: Session, previous_transaction: Any) -> None:
     """保存点（或整个事务）回滚后，撤掉在里面发出的事件：它们对应的改动已经没了。"""
-    pending = session.info.get(_PENDING)
-    if pending:
-        # 发事件时会话还没开始事务（chain 为空）的，只随整个事务回滚而撤掉
-        root = previous_transaction.parent is None
-        session.info[_PENDING] = [(e, chain) for e, chain in pending
-                                  if not (previous_transaction in chain or (root and not chain))]
-
+    root = previous_transaction.parent is None
+    for key in (_PENDING, _JOB_WAKEUPS):
+        if pending := session.info.get(key):
+            session.info[key] = [(value, chain) for value, chain in pending
+                                 if not (previous_transaction in chain or (root and not chain))]
 
 #: 会被别的接口当快照带出去的显示列（``employee_name``、``issue_title``、``leader_name``……都取自它们）
 DISPLAY_COLUMNS = ("name", "title", "avatar", "icon", "display_name")
@@ -709,11 +787,7 @@ def publish(
     if deleted_projects:
         event["_deleted_projects"] = deleted_projects
     # 记下发出时所处的保存点链：保存点回滚时（见 _drop_rolled_back）连带撤掉这里发的事件
-    chain, tx = [], session.get_nested_transaction() or session.get_transaction()
-    while tx is not None:
-        chain.append(tx)
-        tx = tx.parent
-    session.info.setdefault(_PENDING, []).append((event, chain))
+    session.info.setdefault(_PENDING, []).append((event, _transaction_chain(session)))
 
 
 def record_activity(

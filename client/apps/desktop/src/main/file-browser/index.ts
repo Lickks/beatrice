@@ -337,9 +337,9 @@ async function fetchRemoteBigFile(
       },
       async (destPath, progress, transferSignal) => {
         // 两段式:Start 立即回 transferId(上传在被控端后台跑,2GB 分钟级,
-        // 单次 invoke 的 30s 超时罩不住),轮询 Status 到终态再下载。
+        // 单次 invoke 的 30s 超时罩不住),等待上传终态再下载。
         progress(0, args.size);
-        const start = await deviceOpInvoke<{ ok: boolean; transferId?: string; message?: string }>(
+        const start = await deviceOpInvoke<{ ok: boolean; transferId?: string; message?: string; waitForProgress?: boolean }>(
           deviceId,
           { op: 'exportFileStart', workdir: args.workdir, relPath: args.relPath },
         );
@@ -352,8 +352,11 @@ async function fetchRemoteBigFile(
         // 这条线。瞬态错误(断链/超时/重连中)继续轮询,连续 20 次(约 40s)才
         // 放弃——双实例测试环境的 relay 抢占和生产网络抖动都盖得住。
         let transientFails = 0;
+        let uploaded = 0;
         for (;;) {
-          await new Promise((r) => setTimeout(r, 1500));
+          if (!start.waitForProgress || transientFails > 0) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
           if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
           if (Date.now() > deadline) throw new Error('remote upload timed out (30min)');
           let st: {
@@ -374,7 +377,9 @@ async function fetchRemoteBigFile(
               op: 'exportFileStatus',
               workdir: args.workdir,
               transferId: start.transferId,
+              ...(start.waitForProgress ? { knownUploaded: uploaded } : {}),
             });
+            if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
             transientFails = 0;
           } catch (err) {
             const msg = String(err);
@@ -394,7 +399,8 @@ async function fetchRemoteBigFile(
             break;
           }
           // 上传阶段:被控端回报真实已上传字节(phase=upload,renderer 分相显示)。
-          progress(Math.min(st.uploaded ?? 0, args.size), args.size, 'upload');
+          uploaded = st.uploaded ?? uploaded;
+          progress(Math.min(uploaded, args.size), args.size, 'upload');
         }
         const res = { key };
         // …再流式直下到随机 part 文件，并由字节计数回调持续上报下载进度。

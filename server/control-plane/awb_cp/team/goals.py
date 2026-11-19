@@ -44,6 +44,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    wake_job,
     can_invoke_employee,
     check_len,
     display_name,
@@ -710,7 +711,7 @@ def _save(session: Session, ctx: TeamContext, goal: tm.TeamGoal, prev: dict[str,
 
 
 def event(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: str) -> None:
-    """记一个事件原因，引擎下一次 tick 开轮（goal_engine.mark_event）。"""
+    """记一个事件原因，提交后唤醒目标引擎（goal_engine.mark_event）。"""
     engine = ctx.services.get("goal_engine")
     if engine is not None:
         engine.mark_event(session, goal, reason)
@@ -876,6 +877,9 @@ def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
         mr.goal_id = None
     space_id, goal_id = goal.space_id, goal.id
     session.delete(goal)
+    wake_job(session, "team-goal-engine", key=goal_id)
+    wake_job(session, "team-goal-housekeeping")
+    wake_job(session, "team-goal-merge-reviews")
     publish(session, "goal:deleted", {"goal_id": goal_id}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
 

@@ -1129,6 +1129,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   team: {
     readConversationFile: (input: TeamConversationFileInput): Promise<TeamConversationFileResult> =>
       ipcRenderer.invoke(TEAM_CONVERSATION_READ_FILE_CHANNEL, input),
+    retainConversation: (chatId: string, viewId: string, retain: boolean): Promise<void> =>
+      ipcRenderer.invoke('team:retainConversation', chatId, viewId, retain),
     replayConversation: (input: TeamConversationReplayInput): Promise<TeamConversationReplayResult> =>
       ipcRenderer.invoke(TEAM_CONVERSATION_REPLAY_CHANNEL, input),
     request: (method: string, path: string, body?: unknown, readId?: string): Promise<unknown> =>

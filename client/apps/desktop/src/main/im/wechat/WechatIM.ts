@@ -166,6 +166,8 @@ export class WechatIM extends BaseIM implements RichChannelIM {
   } | null = null;
   #authorizationAbort: AbortController | null = null;
   #pollBarrier: Promise<void> = Promise.resolve();
+  #taskQueueRevision = 0;
+  #wakeTaskPump: (() => void) | undefined;
   #compatibilityDisabled = false;
   #compatibilityRevision = 0;
   #lifecycleBarrier: Promise<void> = Promise.resolve();
@@ -923,6 +925,10 @@ export class WechatIM extends BaseIM implements RichChannelIM {
           }
         } finally {
           releasePollBarrier();
+          if (committed?.committed && inputs.length > 0) {
+            this.#taskQueueRevision++;
+            this.#wakeTaskPump?.();
+          }
         }
         if (!committed.committed) return;
         cursor = result.cursor;
@@ -968,19 +974,38 @@ export class WechatIM extends BaseIM implements RichChannelIM {
     }
   }
 
+  #waitForTaskQueueChange(queueRevision: number, signal: AbortSignal, deadline: number | null): Promise<void> {
+    if (queueRevision !== this.#taskQueueRevision || signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const wake = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', wake);
+        if (this.#wakeTaskPump === wake) this.#wakeTaskPump = undefined;
+        resolve();
+      };
+      this.#wakeTaskPump = wake;
+      signal.addEventListener('abort', wake, { once: true });
+      if (deadline !== null) timer = setTimeout(wake, Math.max(0, deadline - this.#now()));
+    });
+  }
+
   async #taskPump(
     binding: WechatActiveBinding,
     signal: AbortSignal,
     generation: number,
   ): Promise<void> {
     while (!signal.aborted && this.#isGenerationCurrent(generation)) {
+      const queueRevision = this.#taskQueueRevision;
       await this.#pollBarrier;
+      if (signal.aborted || !this.#isGenerationCurrent(generation)) return;
       const task = await this.#requireStore().leaseNextTask({
         bindingEpoch: binding.bindingEpoch,
         now: this.#now(),
       });
       if (!task) {
-        await delay(IDLE_PUMP_DELAY_MS, signal);
+        const deadline = await this.#requireStore().nextTaskDeadline(binding.bindingEpoch);
+        await this.#waitForTaskQueueChange(queueRevision, signal, deadline);
         continue;
       }
       try {

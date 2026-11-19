@@ -301,6 +301,7 @@ class NodeUpgradeService:
                 old = b""
             # ponytail: 对象不能追加，整段读出再写回；日志按任务算，几百 KB 内无感，真大了改成分段对象
             self.objects.put_bytes(key, old + text.encode("utf-8"), "text/plain")
+            self.upgrader_seen_at = iso_utc()
 
     def finish(self, job_id: str, status: Any, results: Any, error: Any) -> dict[str, Any]:
         if status not in ("succeeded", "failed"):

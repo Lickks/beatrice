@@ -242,12 +242,48 @@ def test_installer_http_routes_require_executor_token(env, tmp_path, monkeypatch
         client = TestClient(create_control_plane_app(Settings(role="control-plane", data_dir=tmp_path,
             admin_token="admin-test", control_signing_key_path=tmp_path / "signing.key")))
         for token in ("wrong", "admin-test", ""):
-            response = client.post("/upgrader/install/claim", headers={"Authorization": f"Bearer {token}"}, json={"public_key": public_key(env.key)})
+            response = client.post("/upgrader/claim", headers={"Authorization": f"Bearer {token}"}, json={"public_key": public_key(env.key), "wait_sec": 0})
             assert response.status_code == 401
-        accepted = client.post("/upgrader/install/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": public_key(env.key)})
+        accepted = client.post("/upgrader/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": public_key(env.key), "wait_sec": 0})
         assert accepted.status_code == 200 and accepted.json()["result"] is None
-        bad_key = client.post("/upgrader/install/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": "invalid"})
+        bad_key = client.post("/upgrader/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": "invalid", "wait_sec": 0})
         assert bad_key.status_code == 400
+
+
+def test_installer_claim_wakes_when_admin_enqueues(env, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from awb_cp.app import create_control_plane_app
+
+    monkeypatch.setenv("AWB_UPGRADER_TOKEN", "installer-test-token")
+    monkeypatch.setattr("awb_cp.control_store.ControlStore", lambda _: env.store)
+    client = TestClient(create_control_plane_app(Settings(
+        role="control-plane", data_dir=tmp_path, admin_token="admin-test",
+        control_signing_key_path=tmp_path / "signing.key",
+    )))
+    installs = client.app.state.node_installs
+    installs.upgrades = env.api.upgrades
+    waiting = Event()
+    wait = client.app.state.admin_events.wait
+
+    def notify_wait(topic, version, timeout):
+        if topic == "upgrader-work":
+            waiting.set()
+        return wait(topic, version, timeout)
+
+    monkeypatch.setattr(client.app.state.admin_events, "wait", notify_wait)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(
+            client.post, "/upgrader/claim",
+            headers={"Authorization": "Bearer installer-test-token"},
+            json={"public_key": public_key(env.key), "wait_sec": 5},
+        )
+        assert waiting.wait(2)
+        job = installs.start(env.params)
+        response = future.result(timeout=3)
+    assert response.json()["result"]["kind"] == "install"
+    assert response.json()["result"]["job"]["id"] == job["id"]
 
 def test_gateway_readiness_does_not_require_subscription_login(env):
     e = env

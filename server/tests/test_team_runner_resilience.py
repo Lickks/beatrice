@@ -78,16 +78,17 @@ def test_claude_turn_reports_runtime_recovery_when_ccmgr_unreachable() -> None:
     assert result.failure_reason == "runtime_recovery"
 
 
-def test_steer_before_turn_waits_until_turn_accepts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """turn 建好前到的插话先排队；turn 起来后等它真正开始（steer 返回 True）再投，只确认一次送达。"""
+def test_steer_before_turn_waits_until_turn_accepts() -> None:
+    """建 turn 前的插话收到就绪通知后只投递、确认一次。"""
     cp = RecordingCP()
     ex = _execution(cp)
     ex.steer("sup_1", "补充一句")
     assert ex._pending_steers == [("sup_1", "补充一句")]
-    attempts = iter([False, False, True])
-    ex.turn = SimpleNamespace(steer=lambda _text: next(attempts))
-    monkeypatch.setattr(runner_mod.time, "sleep", lambda _s: None)
+    calls = []
+    ex.turn = SimpleNamespace(wait_for_steer=lambda timeout: calls.append(timeout) or True,
+                              steer=lambda text: calls.append(text) or True)
     ex._steer_when_ready("sup_1", "补充一句")
+    assert calls == [runner_mod.PENDING_STEER_WAIT_SEC, "补充一句"]
     assert cp.posts == [("/node/v1/supplements/sup_1/ack", {"delivered": True, "error": None})]
 
 

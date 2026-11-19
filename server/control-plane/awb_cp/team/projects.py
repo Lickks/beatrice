@@ -41,6 +41,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    wake_job,
     iso,
     member_role,
     new_id,
@@ -540,6 +541,9 @@ def _members_changed(session: Session, project: tm.TeamProject, actor_id: str, a
     publish(session, "project:members_changed", {"project_id": project.id},
             space_id=project.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
     if project.visibility == access.PRIVATE:
+        wake_job(session, "team-runs-access", key=project.space_id)
+        wake_job(session, "chat-wakeups", key=f"space:{project.space_id}")
+        wake_job(session, "wakeups", key=f"space:{project.space_id}")
         for uid in affected:
             publish(session, "project_access:changed", {}, space_id=project.space_id, user_id=uid)
 
@@ -698,6 +702,9 @@ def update_project(
     session.flush()
     _members_changed(session, row, actor_id, added)
     if visibility != old_visibility:
+        wake_job(session, "team-runs-access", key=row.space_id)
+        wake_job(session, "chat-wakeups", key=f"space:{row.space_id}")
+        wake_job(session, "wakeups", key=f"space:{row.space_id}")
         publish(session, "project_access:changed", {}, space_id=row.space_id)
     _publish(session, "project:updated", {"project": project_view(session, row)}, row.space_id, actor_type, actor_id)
     return row

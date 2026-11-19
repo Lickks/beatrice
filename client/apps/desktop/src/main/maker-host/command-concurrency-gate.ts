@@ -11,9 +11,7 @@
  *  - 释放事件丢失(进程被杀、hook 没触发)→ TTL 兜底回收 + SessionEnd 清扫;
  *  - limit 每次准入判断现读,设置热更即刻生效;limit <= 0 = 不限,但在途命令
  *    仍登记 running,保证中途调低 limit 时计数不失真;
- *  - 队列非空期间跑一个轻量 repump 轮询(默认 1s,队列清空即停):设置 store 没有
- *    变更事件,limit 被调高(或改为不限)后等待者最迟一个轮询周期内被唤醒,
- *    不必干等下一次 acquire/release 或 120s fail-open。
+ *  - 设置变化立即唤醒队列,漏释放的槽按最早到期时刻回收。
  *
  * 释放语义: release 按 toolUseId 幂等,多事件重复释放(PostToolUse 与
  * PermissionDenied 先后到达等)只生效一次。
@@ -58,14 +56,12 @@ export interface CommandConcurrencyGateOptions {
   queueWaitMaxMs?: number;
   /** running 记录的 TTL,兜底回收释放事件丢失的槽。默认 30min。 */
   runningTtlMs?: number;
-  /** 队列非空期间的 repump 轮询间隔(响应 limit 热更调高)。默认 1s。 */
-  repumpIntervalMs?: number;
+  onLimitChanged?: (listener: () => void) => () => void;
   now?: () => number;
 }
 
 const DEFAULT_QUEUE_WAIT_MAX_MS = 120_000;
 const DEFAULT_RUNNING_TTL_MS = 30 * 60_000;
-const DEFAULT_REPUMP_INTERVAL_MS = 1_000;
 
 interface RunningEntry {
   sessionId: string;
@@ -88,27 +84,30 @@ export function createCommandConcurrencyGate(
   const now = options.now ?? Date.now;
   const queueWaitMaxMs = options.queueWaitMaxMs ?? DEFAULT_QUEUE_WAIT_MAX_MS;
   const runningTtlMs = options.runningTtlMs ?? DEFAULT_RUNNING_TTL_MS;
-  const repumpIntervalMs = options.repumpIntervalMs ?? DEFAULT_REPUMP_INTERVAL_MS;
 
   const running = new Map<string, RunningEntry>();
   const queue: Waiter[] = [];
-  /**
-   * 队列非空期间的 repump 轮询:设置 store 没有变更事件,limit 被调高后必须有人
-   * 主动再跑 pump,否则等待者只能干等下一次 acquire/release 或 fail-open 超时
-   * (bot review P1)。队列清空即自停,空闲零成本。
-   */
-  let repumpTimer: ReturnType<typeof setInterval> | null = null;
+  let staleTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribeLimit: (() => void) | undefined;
 
-  function ensureRepumpTimer(): void {
-    if (repumpTimer !== null || queue.length === 0) return;
-    repumpTimer = setInterval(() => {
-      pump();
-      if (queue.length === 0 && repumpTimer !== null) {
-        clearInterval(repumpTimer);
-        repumpTimer = null;
-      }
-    }, repumpIntervalMs);
-    (repumpTimer as { unref?: () => void }).unref?.();
+  function scheduleQueueWake(): void {
+    clearTimeout(staleTimer);
+    staleTimer = undefined;
+    if (queue.length === 0) {
+      unsubscribeLimit?.();
+      unsubscribeLimit = undefined;
+      return;
+    }
+
+    unsubscribeLimit ??= options.onLimitChanged?.(pump);
+    let nextExpiry = Infinity;
+    for (const entry of running.values()) {
+      nextExpiry = Math.min(nextExpiry, entry.admittedAt + runningTtlMs);
+    }
+    if (Number.isFinite(nextExpiry)) {
+      staleTimer = setTimeout(pump, Math.max(0, nextExpiry - now()));
+      staleTimer.unref?.();
+    }
   }
 
   function readLimit(): number {
@@ -167,11 +166,12 @@ export function createCommandConcurrencyGate(
     sweepStaleRunning();
     while (queue.length > 0) {
       const limit = readLimit();
-      if (!hasFreeSlot(limit)) return;
+      if (!hasFreeSlot(limit)) break;
       const waiter = queue.shift()!;
       admit(waiter.toolUseId, waiter.sessionId);
       settleWaiter(waiter, 'queued');
     }
+    scheduleQueueWake();
   }
 
   function acquire(args: {
@@ -189,6 +189,7 @@ export function createCommandConcurrencyGate(
     // 同 id 重复 acquire(理论上不发生):刷新登记时间即可,不重复占槽。
     if (running.has(toolUseId)) {
       admit(toolUseId, sessionId);
+      scheduleQueueWake();
       return Promise.resolve('immediate');
     }
     const limit = readLimit();
@@ -215,6 +216,7 @@ export function createCommandConcurrencyGate(
             limit: readLimit(),
           });
           settleWaiter(waiter, 'wait-timeout');
+          pump();
         }, queueWaitMaxMs),
       };
       // Electron main 常驻,unref 防测试/退出被空转 timer 拖住(node timer 才有)。
@@ -223,12 +225,13 @@ export function createCommandConcurrencyGate(
         const onAbort = () => {
           if (!removeWaiter(waiter)) return;
           settleWaiter(waiter, 'aborted');
+          pump();
         };
         waiter.onAbort = onAbort;
         signal.addEventListener('abort', onAbort, { once: true });
       }
       queue.push(waiter);
-      ensureRepumpTimer();
+      scheduleQueueWake();
       log.debug?.('command gate queued', {
         toolUseId,
         sessionId,
@@ -257,6 +260,7 @@ export function createCommandConcurrencyGate(
     const waiter = queue.find((w) => w.toolUseId === toolUseId);
     if (waiter && removeWaiter(waiter)) {
       settleWaiter(waiter, 'aborted');
+      pump();
     }
   }
 

@@ -10,6 +10,7 @@ import type {
   UsageHistoryModelDay,
   UsageHistoryPayload,
 } from './useUsageHistory';
+import { useAwbPersonalUsageChanges } from './awbUsageEvents';
 import type { UsageTaskRow } from '@/components/settings/usage/UsageTaskTable';
 
 /** 本机可打开的近期会话列表上限。 */
@@ -174,7 +175,7 @@ export function toUsageTaskRows(raw: unknown, sessions: readonly Session[]): Usa
 }
 
 /**
- * 进页面拉一次。读不到（未配置 Server / 网络失败）时 history 保持 null、refreshing=false，
+ * 打开、用量入账或恢复连接时读取。读不到（未配置 Server / 网络失败）时 history 保持 null、refreshing=false，
  * 页面走上游的「加载失败」态。
  */
 export function useAwbUsageHistory(): {
@@ -182,6 +183,7 @@ export function useAwbUsageHistory(): {
 } {
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  useAwbPersonalUsageChanges(retry);
   const [state, setState] = useState({
     history: null as UsageHistoryPayload | null, refreshing: true, partial: false,
   });
@@ -229,6 +231,7 @@ export function useAwbUsageTaskRanking(start: string | undefined, end: string | 
   const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<{ attempt: number; ranking: TaskRanking } | null>(null);
   const retry = useCallback(() => setAttempt(value => value + 1), []);
+  useAwbPersonalUsageChanges(retry, enabled);
 
   useEffect(() => {
     if (!enabled) return;

@@ -38,6 +38,7 @@ from awb_common.roles import (
     route_available,
 )
 from awb_cp import ldap_auth
+from awb_cp.admin_events import AdminEvents
 from awb_cp.team import admin as team_admin
 from awb_cp.team.core import TeamError, error_response
 
@@ -51,7 +52,6 @@ log = logging.getLogger("awb.cp")
 #: 只有心跳，见 awb_node/agent.py 的 _apply_response）。这中间管理端点「刷新目录」，
 #: 闸门拿到空集合就报「没有节点应用了当前配置」——用户看到的就是「每次切完认证模式
 #: 刷新都失败」。所以有在线节点正等着领新配置时，先等它，别急着判失败。
-MODEL_CATALOG_APPLY_POLL_SEC = 0.5
 #: 等多久 = 一个心跳周期 + 应用耗时 + 余量。耗时的两段：等下一次心跳（0..interval，
 #: 默认 15s），然后是节点侧的 apply 本身——切认证模式要停这个引擎的全部 daemon、
 #: 重建 proxy，lab 实测约 10s。两段相加才是「CP 看到 applied」的时刻，默认口径下
@@ -88,6 +88,11 @@ class NodeBody(BaseModel):
     config_revision: int | None = None
     config_sync_status: str | None = None
     config_sync_error: str | None = None
+
+
+class NodeComplianceBody(BaseModel):
+    node_id: str
+    revision: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
 class NodeClientLogBody(BaseModel):
@@ -371,6 +376,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     objects = objectstore.connect(settings)
     objectstore.set_default(objects)
     store = ControlStore(settings.control_mysql_config())
+    admin_events = AdminEvents()
+    store.bind_admin_events(admin_events)
     signer = NodeTokenSigner(load_or_create_private_key(key_path))
     public_key_path = getattr(settings, "control_signing_public_key_path", None)
     if public_key_path is not None:
@@ -428,6 +435,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     app.state.role = "control-plane"
     app.state.settings = settings
     app.state.control_store = store
+    app.state.admin_events = admin_events
     app.state.control_plane = service
     app.state.client_releases = client_releases
 
@@ -474,6 +482,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         if not secrets_equal(_bearer(authorization), settings.admin_token):
             raise HTTPException(status_code=401, detail={"error": "admin token required", "code": "auth_admin_required"})
+
+    @app.get("/admin/events")
+    async def admin_event_stream(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        return admin_events.response(request, _require_admin, authorization)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -590,14 +602,33 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         自注册路径下这不是异常状态，是常态——第一次报到起、到管理员批准为止的每一个
         心跳周期都走这里。
         """
-        if not result.get("node"):
+        node = result.get("node")
+        if not node:
             return {}
-        return service.record_node_config_sync(
+        synced = service.record_node_config_sync(
             node_id=body.node_id,
             reported_revision=body.config_revision,
             status=body.config_sync_status,
             error=body.config_sync_error,
         )
+        config = synced["config_sync"]
+        if config["applied_revision"] == config["desired_revision"] and config["status"] == "applied" and (
+            node.get("applied_config_revision") != config["applied_revision"]
+            or node.get("config_sync_status") != "applied"
+        ):
+            # 配额默认值跟运行配置一起下发；等节点确认应用后再让客户端查询。
+            users = [
+                str(user["user_id"]) for user in result.get("user_projections", [])
+                if user.get("active") and user.get("kind") == "human"
+            ]
+            _quota_changed(users, {body.node_id})
+            _notify_model_catalog_changed(users)
+        return synced
+
+    def _mark_node_alive(node_id: str) -> None:
+        # 最后一条心跳之后没有写入。截止时间到达也要更新在线显示。
+        if admin_events.expire("nodes", node_id, settings.node_offline_after_sec + 0.1):
+            admin_events.publish(("nodes", node_id))
 
     @app.post("/node/register")
     def node_register(
@@ -617,6 +648,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 source_ip=request.client.host if request.client else None,
             )
             result.update(_node_sync(body, result))
+            if result.get("node"):
+                _mark_node_alive(body.node_id)
             return result
 
         return _result(register)
@@ -631,9 +664,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 metadata=_node_metadata(body),
             )
             result.update(_node_sync(body, result))
+            if result.get("node"):
+                _mark_node_alive(body.node_id)
+                revision = (body.metadata or {}).get("compliance_revision")
+                if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{32}", revision):
+                    admin_events.publish_revision("compliance", body.node_id, revision)
             return result
 
         return _result(heartbeat)
+
+    @app.post("/node/compliance-changed")
+    def node_compliance_changed(body: NodeComplianceBody, authorization: str | None = Header(default=None)) -> Any:
+        def changed() -> dict[str, bool]:
+            service._require_node_credential(body.node_id, _bearer(authorization))
+            admin_events.publish_revision("compliance", body.node_id, body.revision)
+            return {"ok": True}
+
+        return _result(changed)
 
     @app.post("/node/client-logs")
     def node_client_logs(body: NodeClientLogBody, authorization: str | None = Header(default=None)) -> Any:
@@ -642,6 +689,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         def store_one() -> dict[str, Any]:
             service._require_node_credential(body.node_id, _bearer(authorization))
             stored = client_logs.store_batch(objects, body.operator, body.params)
+            admin_events.publish(("client-logs", None))
             return {"uploadCode": stored.upload_code, "records": stored.records, "day": stored.day}
 
         return _result(store_one)
@@ -976,10 +1024,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return False
 
     def _runtime_applied_model_nodes() -> list[dict[str, Any]]:
-        desired = int(service.runtime_config()["revision"])
         deadline = time.monotonic() + _model_catalog_apply_wait_sec(settings)
         eligible: list[dict[str, Any]] = []
         while True:
+            seen = admin_events.version("nodes")
+            desired = int(service.runtime_config()["revision"])
             eligible = []
             for node in service.list_nodes_with_user_counts():
                 if node.get("status") == "disabled":
@@ -993,7 +1042,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 break
             if time.monotonic() >= deadline:
                 break
-            time.sleep(MODEL_CATALOG_APPLY_POLL_SEC)
+            admin_events.wait("nodes", seen, max(0.0, deadline - time.monotonic()))
         return sorted(
             eligible,
             key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
@@ -1074,6 +1123,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         store,
         _fetch_model_catalog_snapshot,
         current_mode=lambda: _catalog_mode_for(ENGINE_CLAUDE),
+        on_changed=lambda: admin_events.publish(("model-catalog", ENGINE_CLAUDE)),
     )
     # 独立实例、独立桶(见 model_catalog.py 顶部 ENGINE_* 注释)——两个引擎同时跑,
     # 一份 codex 目录刷新绝不能覆盖 Claude 那份,反之亦然。
@@ -1082,6 +1132,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         _fetch_codex_model_catalog_snapshot,
         current_mode=lambda: _catalog_mode_for(ENGINE_CODEX),
         engine=ENGINE_CODEX,
+        on_changed=lambda: admin_events.publish(("model-catalog", ENGINE_CODEX)),
     )
     app.state.model_catalog_snapshots = model_catalog_snapshots
     app.state.codex_model_catalog_snapshots = codex_model_catalog_snapshots
@@ -1176,7 +1227,56 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             team_admin.refuse_ai(_tctx(), current)
         elif method == "user_runtime_stop":
             team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
-        return _node_admin_call(node_id, method, node_params)
+        result = _node_admin_call(node_id, method, node_params)
+        if method == "user_quota_set":
+            _quota_changed([current["id"]], {node_id})
+        return result
+
+    def _quota_changed(user_ids: list[str], node_ids: set[str]) -> None:
+        if not user_ids:
+            return
+        from awb_cp.node_usage import access, leader_key
+
+        ctx = _tctx()
+        changes = [{"type": "personal_quota:changed", "user_id": user_id} for user_id in user_ids]
+        for node_id in node_ids:
+            leader = store.get_platform_setting(leader_key(node_id))
+            if isinstance(leader, str):
+                grant = access(service, {"id": leader})
+                if grant["allowed"] and grant["node"]["id"] == node_id:
+                    changes.append({"type": "node_usage:changed", "user_id": leader})
+        ctx.hub.deliver(changes)
+        ctx.jobs.wake("team-quota-recovery")
+        admin_events.publish(("quota", None))
+
+    def _reset_token_quota(params: dict[str, Any]) -> dict[str, Any]:
+        result = service.reset_token_quota(
+            params.get("user_ids"),
+            lambda user_id: _operator_node_call({"user_id": user_id}, "user_token_quota_reset"),
+            rpc_client_ip.get(),
+        )
+        changed = [entry for entry in result["results"] if entry["ok"]]
+        _quota_changed([entry["user_id"] for entry in changed], {entry["record"]["node_id"] for entry in changed})
+        return result
+
+    def _notify_model_catalog_changed(user_ids: list[str]) -> None:
+        if user_ids:
+            _tctx().hub.deliver([{"type": "model_catalog:changed", "user_id": user_id} for user_id in user_ids])
+
+    def _set_operator_model_group(params: dict[str, Any]) -> dict[str, Any]:
+        def push(node_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
+            result = _push_user_projection(node_id, user)
+            if isinstance(result, dict) and result.get("ok") is not False and not result.get("skipped"):
+                if user.get("active") and user.get("kind") == "human":
+                    _notify_model_catalog_changed([user["id"]])
+            return result
+
+        return _annotated(service.set_operator_model_group(params, push))
+
+    def _set_channel_settings(params: dict[str, Any]) -> dict[str, Any]:
+        result = service.set_channel_settings(params)
+        _tctx().jobs.wake("channel-supervisor")
+        return result
 
     def _delete_operator(params: dict[str, Any]) -> dict[str, Any]:
         """删号：先删归属节点上的账号（Linux 用户、个人目录、节点库记录），成功了再删控制面这一行。
@@ -1407,12 +1507,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ),
         )
 
-    def _platform_settings_get() -> dict[str, Any]:
+    def _platform_settings_get(*, refresh_catalogs: bool = True) -> dict[str, Any]:
         # 目录快照归 app 层的两个 ModelCatalogSnapshotManager 管（它们要经
         # _node_admin_call 出站探测），service 只出不含目录的那部分。
         result = service.platform_settings()
-        result.update(model_catalog_snapshots.get())
-        codex_snapshot = codex_model_catalog_snapshots.get()
+        result.update(model_catalog_snapshots.get(refresh=refresh_catalogs))
+        codex_snapshot = codex_model_catalog_snapshots.get(refresh=refresh_catalogs)
         result["codex_catalog"] = codex_snapshot["catalog"]
         result["codex_catalog_meta"] = codex_snapshot["catalog_meta"]
         # 目录快照由执行节点构建，节点要等下一次心跳才领到新探测结果（约 25s）；控制面才是
@@ -1477,14 +1577,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _global_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
         # C1（冻结决策）：刷新立即返回 pending，探节点 + 收敛在后台 singleflight 里跑。
-        # 请求线程不再等 applied（旧实现在这里 0.5s 轮询最长 30s，随后逐节点串行 RPC），
-        # 管理端按 catalog_meta.loading/pending 轮询终态；120s 未收敛由看门狗记明确失败。
+        # 目录状态通知由刷新管理器发布。应用回执和截止时间唤醒后台等待。
         refreshed = model_catalog_snapshots.refresh()
-        return {**_platform_settings_get(), **refreshed}
+        return {**_platform_settings_get(refresh_catalogs=False), **refreshed}
 
     def _global_codex_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
         refreshed = codex_model_catalog_snapshots.refresh()
-        out = _platform_settings_get()
+        out = _platform_settings_get(refresh_catalogs=False)
         out["codex_catalog"] = refreshed["catalog"]
         out["codex_catalog_meta"] = refreshed["catalog_meta"]
         return out
@@ -1714,6 +1813,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if node_ids is not None:
                 state["scope"] = {engine: node_ids for engine in targets}
             service.store.set_platform_setting("engine.update", state, updated_by="admin")
+            admin_events.expire("engine-updates", "timeout", ENGINE_UPDATE_TIMEOUT_SEC + 0.1)
         return _engine_update_view()
 
     def _engine_update_status(params: dict[str, Any]) -> dict[str, Any]:
@@ -1802,9 +1902,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_resume": lambda p: _set_lifecycle(p, "active"),
         "admin_operator_archive": lambda p: _set_lifecycle(p, "archived"),
         "admin_operator_set_active": _set_active,
-        "admin_operator_set_model_group": lambda p: _annotated(
-            service.set_operator_model_group(p, _push_user_projection)
-        ),
+        "admin_operator_set_model_group": _set_operator_model_group,
         "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
         "admin_operator_migrate": _migrate,
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
@@ -1836,17 +1934,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node_id, "user_quota_list", {}, timeout=AGGREGATE_TIMEOUT
             )
         ),
-        "admin_token_quota_reset": lambda p: service.reset_token_quota(
-            p.get("user_ids"),
-            lambda user_id: _operator_node_call({"user_id": user_id}, "user_token_quota_reset"),
-            rpc_client_ip.get(),
-        ),
+        "admin_token_quota_reset": _reset_token_quota,
         "admin_token_quota_resets": lambda p: {
             "resets": service.store.list_token_quota_resets(200, user_id=str(p.get("user_id") or "") or None)
         },
         "admin_compliance_overview": _compliance_overview,
         "admin_channel_settings_get": lambda p: service.channel_settings_view(),
-        "admin_channel_settings_set": lambda p: service.set_channel_settings(p),
+        "admin_channel_settings_set": _set_channel_settings,
         "admin_ldap_settings_get": lambda p: service.ldap_settings_view(),
         "admin_ldap_settings_set": lambda p: service.set_ldap_settings(p),
         "admin_ldap_settings_test": lambda p: service.test_ldap_settings(p),
@@ -1855,7 +1949,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_ldap_provision": lambda p: service.provision_ldap_users(p, _push_user_projection),
         "admin_ldap_sync_status": lambda p: service.ldap_sync_status(),
         "admin_ldap_sync_run": lambda p: service.sync_ldap_users(),
-        "admin_platform_settings_get": lambda p: _platform_settings_get(),
+        "admin_platform_settings_get": lambda p: _platform_settings_get(refresh_catalogs=p.get("refresh_catalogs") is not False),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,
         "admin_global_codex_model_catalog_refresh": _global_codex_model_catalog_refresh,
@@ -1929,7 +2023,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     from awb_cp.node_install import NodeInstallService
 
-    node_installs = NodeInstallService(store, node_upgrades, service, lambda node_id, method, params: _node_admin_call(node_id, method, params, timeout=60 if method.endswith("_verify") else 10))
+    node_installs = NodeInstallService(
+        store, node_upgrades, service,
+        lambda node_id, method, params: _node_admin_call(node_id, method, params, timeout=60 if method.endswith("_verify") else 10),
+        on_changed=lambda: admin_events.publish(("node-deployments", None), ("upgrader-work", None)),
+        on_heartbeat=lambda job_id, delay: admin_events.expire("node-deployments", job_id, delay),
+    )
     app.state.node_installs = node_installs
     service.node_assignment_blocked = node_installs.blocks_assignment
     control_methods.update({
@@ -2031,14 +2130,31 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=401, detail={"error": "upgrader token required", "code": "auth_upgrader_required"})
 
     @app.post("/upgrader/claim")
-    def upgrader_claim(authorization: str | None = Header(default=None)) -> Any:
+    def upgrader_claim(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
         _require_upgrader(authorization)
-        return _result(node_upgrades.claim)
 
-    @app.post("/upgrader/install/claim")
-    def installer_claim(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
-        _require_upgrader(authorization)
-        return _result(lambda: node_installs.claim(str(payload.get("public_key") or "")))
+        def claim() -> dict[str, Any] | None:
+            wait_sec = payload.get("wait_sec")
+            if isinstance(wait_sec, bool) or not isinstance(wait_sec, (int, float)) or not 0 <= wait_sec <= 25:
+                raise NodeUpgradeError("wait_sec 必须在 0 到 25 之间", "invalid_parameter")
+            executor_key = str(payload.get("public_key") or "")
+            deadline = time.monotonic() + wait_sec
+            while True:
+                seen = admin_events.version("upgrader-work")
+                job = node_installs.claim(executor_key)
+                if job is not None:
+                    return {"kind": "install", "job": job}
+                job = node_upgrades.claim()
+                if admin_events.expire("node-upgrades", "executor", 30.1):
+                    admin_events.publish(("node-upgrades", "executor"))
+                if job is not None:
+                    return {"kind": "upgrade", "job": job}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                admin_events.wait("upgrader-work", seen, remaining)
+
+        return _result(claim)
 
     @app.post("/upgrader/install/{job_id}/{operation}")
     def installer_progress(job_id: str, operation: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
@@ -2068,7 +2184,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     @app.post("/upgrader/jobs/{job_id}/log")
     def upgrader_log(job_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
         _require_upgrader(authorization)
-        return _result(lambda: node_upgrades.append_log(job_id, str(payload.get("text") or "")))
+        def append() -> None:
+            node_upgrades.append_log(job_id, str(payload.get("text") or ""))
+            if admin_events.expire("node-upgrades", "executor", 30.1):
+                admin_events.publish(("node-upgrades", "executor"))
+            admin_events.publish(("node-upgrade-log", job_id))
+        return _result(append)
 
     @app.post("/upgrader/jobs/{job_id}/finish")
     def upgrader_finish(job_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
@@ -2408,5 +2529,27 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     team_ctx.jobs.add("space-cleanup-rules", space_cleanup.RULE_TICK_SEC, space.tick, threaded=True)
     # AD 里停用 / 删掉的人自动停用并踢下线，改名跟着改
     team_ctx.jobs.add("ldap-sync", ldap_auth.SYNC_INTERVAL_SEC, service.sync_ldap_users, threaded=True)
+    service.notify_user_revoked = lambda user_id: team_ctx.hub.deliver([
+        {"type": "session:revoked", "user_id": user_id},
+    ])
     mount_team(app, team_ctx)
+
+    # 控制面重启后已有在线节点和升级也有各自的截止时间。
+    now = datetime.now(timezone.utc)
+    for node in service.list_nodes():
+        heartbeat = node.get("last_heartbeat_at")
+        if node.get("status") == "online" and heartbeat:
+            try:
+                remaining = settings.node_offline_after_sec - (now - datetime.fromisoformat(heartbeat)).total_seconds()
+            except ValueError:
+                continue
+            if remaining > 0:
+                admin_events.expire("nodes", node["id"], remaining + 0.1)
+    if started_at := _engine_update_state().get("started_at"):
+        try:
+            remaining = ENGINE_UPDATE_TIMEOUT_SEC - (now - datetime.fromisoformat(started_at)).total_seconds()
+        except ValueError:
+            remaining = 0
+        if remaining > 0:
+            admin_events.expire("engine-updates", "timeout", remaining + 0.1)
     return app

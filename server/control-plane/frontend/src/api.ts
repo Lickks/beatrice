@@ -1053,8 +1053,8 @@ export type ClientReleaseList = {
   items?: ClientRelease[];
 };
 
-export function getGlobalControlSettings(token: string) {
-  return rpc<ControlSettings>(token, "admin_platform_settings_get");
+export function getGlobalControlSettings(token: string, refreshCatalogs = true) {
+  return rpc<ControlSettings>(token, "admin_platform_settings_get", { refresh_catalogs: refreshCatalogs });
 }
 
 export function updateGlobalControlSettings(token: string, patch: ControlSettingsPatch) {

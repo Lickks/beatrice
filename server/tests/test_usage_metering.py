@@ -770,3 +770,40 @@ def test_codex_bridge_registers_each_turn_it_starts(store):
     bridge.observe({"id": 6, "error": {"code": -1, "message": "busy"}})
     assert store.turn_session_ids(op.id, [("codex", "turn-5"), ("codex", "turn-6")]) == {("codex", "turn-5"): sid}
     assert bridge.turns == {}
+
+
+def test_watch_notifies_only_for_the_ledger_belonging_to_the_attached_operator(tmp_path, monkeypatch):
+    import asyncio
+    from awb_node import usage_watch
+
+    async def exercise():
+        operator_root = tmp_path / 'operator'
+        state = operator_root / 'state'
+        state.mkdir(parents=True)
+        started = asyncio.Event()
+        changes: asyncio.Queue[str] = asyncio.Queue()
+
+        async def watch(directory, *, recursive, watch_filter, **_kwargs):
+            assert directory == state and not recursive
+            started.set()
+            while True:
+                path = await changes.get()
+                if watch_filter(1, path):
+                    yield {(1, path)}
+
+        monkeypatch.setattr(usage_watch, 'threaded_awatch', watch)
+        service = usage_watch.UsageFileWatch()
+        try:
+            service.attach('op', operator_root, state, recursive=False)
+            await asyncio.wait_for(started.wait(), 1)
+            assert service.take() == {'op'}  # Read existing content when registering.
+            await changes.put(str(state / 'unrelated.log'))
+            await asyncio.sleep(0)
+            assert not service.event.is_set()
+            await changes.put(str(state / LEDGER_NAME))
+            await asyncio.wait_for(service.event.wait(), 1)
+            assert service.take() == {'op'}
+        finally:
+            await service.stop()
+
+    asyncio.run(exercise())

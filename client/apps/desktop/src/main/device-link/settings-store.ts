@@ -18,11 +18,12 @@
  * 多实例语义:多个实例共享同一 userData 时本文件也是共享的(device-link 单持有者
  * 仲裁场景,见 ./ownership.ts)。缓存按文件 mtime 失效——任何实例写入后,其它实例
  * 下一次 read 会检测到 mtime 变化并从盘上重载,保证被动实例改的授权(允许被控开关 /
- * 撤销控制端)能被持有 relay 连接的实例看到;持有者对变化的响应轮询在 index.ts。
+ * 撤销控制端)能被持有 relay 连接的实例看到;持有者通过目录变更事件应用写入。
  */
 
 import { app } from 'electron';
 import fs from 'node:fs';
+import { watchSettingsFile } from '../watch-settings-file.js';
 import path from 'node:path';
 
 import { createLogger } from '../logger';
@@ -55,6 +56,12 @@ const DEFAULTS: DeviceLinkSettings = {
 
 function settingsFilePath(): string {
   return path.join(app.getPath('userData'), 'device-link-settings.json');
+}
+
+export function watchDeviceLinkSettings(onChange: () => void): () => void {
+  return watchSettingsFile(settingsFilePath(), onChange, (error) => {
+    log.warn('device link settings watch failed', { error: String(error) });
+  });
 }
 
 function normalize(raw: unknown): DeviceLinkSettings {

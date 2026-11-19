@@ -7,14 +7,14 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
-    RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee, iso,
-    new_id, now_dt, ok, parse_iso, require_member, user_dependency,
+    RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee,
+    deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, user_dependency, wake_job,
 )
 from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import effective_status, status_category
@@ -245,6 +245,7 @@ def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
 
 
 def _emit(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> None:
+    wake_job(session, "chat-wakeups")
     _publish_chat(session, chat, "chat:wakeup", {"chat_id": chat.id, "wakeup": view(session, row)})
 
 
@@ -275,6 +276,7 @@ def _copy_channel_delivery(session: Session, source_run_id: str, next_run_id: st
 class ChatWakeups:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
+        self._resume_pending = True
 
     def list(self, session: Session, chat: tm.TeamChat, requester: str | None = None) -> list[dict[str, Any]]:
         query = select(tm.TeamChatWakeup).where(tm.TeamChatWakeup.chat_id == chat.id)
@@ -395,12 +397,43 @@ class ChatWakeups:
         _copy_channel_delivery(session, row.source_run_id, row.last_run_id)
         return True
 
-    def tick(self) -> None:
+    def _changed_conditions(self, session: Session, keys: set[str]) -> list[tuple[str, str]]:
+        W = tm.TeamChatWakeup
+        rows = select(W.id, W.chat_id).where(W.status == "active", W.kind == "condition")
+        if self._resume_pending:
+            return list(session.execute(rows).tuples())
+        by_kind: dict[str, set[str]] = {}
+        for key in keys:
+            kind, _, value = key.partition(":")
+            by_kind.setdefault(kind, set()).add(value)
+        run_ids = by_kind.get("run", set())
+        for run_id in list(run_ids):
+            cursor = run_id
+            while (run := session.get(tm.TeamRun, cursor)) is not None and run.retry_of_run_id:
+                cursor = run.retry_of_run_id
+                if cursor in run_ids:
+                    break
+                run_ids.add(cursor)
+        clauses = [
+            W.condition_json["issue_id"].as_string().in_(by_kind.get("issue", ())),
+            W.condition_json["run_id"].as_string().in_(run_ids),
+            W.condition_json["pull_request_id"].as_string().in_(by_kind.get("pr", ())),
+            W.chat_id.in_(by_kind.get("chat", ())),
+            W.space_id.in_(by_kind.get("space", ())),
+        ]
+        return list(session.execute(rows.where(or_(*clauses))).tuples()) if keys else []
+
+    def tick(self) -> float | None:
         now = now_dt()
+        changed = self.ctx.jobs.take_keys("chat-wakeups")
         with self.ctx.session() as session:
-            keys = list(session.execute(select(tm.TeamChatWakeup.id, tm.TeamChatWakeup.chat_id).where(
-                tm.TeamChatWakeup.status == "active", tm.TeamChatWakeup.next_eval_at <= iso(now),
-            ).order_by(tm.TeamChatWakeup.next_eval_at).limit(100)))
+            W = tm.TeamChatWakeup
+            forced = set(self._changed_conditions(session, changed))
+            due = session.execute(select(W.id, W.chat_id).where(
+                W.status == "active", W.next_eval_at <= iso(now),
+            ).order_by(W.next_eval_at).limit(100)).tuples()
+            keys = dict.fromkeys([*due, *forced])
+        self._resume_pending = False
         for wakeup_id, chat_id in keys:
             try:
                 with self.ctx.session() as session:
@@ -409,16 +442,22 @@ class ChatWakeups:
                         session.execute(delete(tm.TeamChatWakeup).where(tm.TeamChatWakeup.id == wakeup_id))
                         continue
                     row = session.get(tm.TeamChatWakeup, wakeup_id, with_for_update=True, populate_existing=True)
-                    if row is None or row.status != "active" or row.next_eval_at > iso(now):
+                    if row is None or row.status != "active" or (
+                            row.next_eval_at > iso(now) and (wakeup_id, chat_id) not in forced):
                         continue
                     self._fire(session, chat, row, now)
             except Exception:  # Other due wakeups still need to be evaluated.
                 log.exception("chat wakeup %s could not be evaluated", wakeup_id)
                 with self.ctx.session() as session:
-                    session.execute(update(tm.TeamChatWakeup).where(
-                        tm.TeamChatWakeup.id == wakeup_id, tm.TeamChatWakeup.status == "active",
-                        tm.TeamChatWakeup.next_eval_at <= iso(now),
-                    ).values(next_eval_at=iso(now + timedelta(seconds=POLL_SECONDS))))
+                    W = tm.TeamChatWakeup
+                    query = update(W).where(W.id == wakeup_id, W.status == "active")
+                    if (wakeup_id, chat_id) not in forced:
+                        query = query.where(W.next_eval_at <= iso(now))
+                    session.execute(query.values(next_eval_at=iso(now + timedelta(seconds=POLL_SECONDS))))
+        with self.ctx.session() as session:
+            due = session.scalar(select(func.min(tm.TeamChatWakeup.next_eval_at)).where(
+                tm.TeamChatWakeup.status == "active"))
+        return deadline_delay(due)
 
     def _fire(self, session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup, now: datetime) -> None:
         try:
@@ -439,7 +478,7 @@ class ChatWakeups:
             elif row.kind == "condition":
                 met, observed = _condition(session, chat, row, principals, project_ids)
                 if not met:
-                    row.next_eval_at = iso(min(now + timedelta(seconds=POLL_SECONDS), deadline))
+                    row.next_eval_at = iso(deadline)
                     return
         try:
             queued = self.dispatch(session, chat, row, reason, observed, project_ids)
@@ -515,7 +554,30 @@ WAKEUP_ID = {"wakeup_id": {"type": "string", "minLength": 1, "maxLength": 64}}
 def register(router: APIRouter, ctx: TeamContext) -> None:
     svc = ChatWakeups(ctx)
     ctx.services["chat_wakeups"] = svc
-    ctx.jobs.add("chat-wakeups", POLL_SECONDS, svc.tick, threaded=True)
+    ctx.jobs.add_deadline("chat-wakeups", svc.tick, threaded=True)
+
+    def issue_changed(session: Session, issue: tm.TeamIssue, prev: dict | None = None, **_: Any) -> None:
+        for issue_id in {issue.id, issue.parent_id, (prev or {}).get("parent_id")} - {None}:
+            wake_job(session, "chat-wakeups", key=f"issue:{issue_id}")
+
+    def issue_deleted(session: Session, issue: tm.TeamIssue, **kwargs: Any) -> None:
+        issue_changed(session, issue, **kwargs)
+        # Deleting an issue can also delete a run followed by a condition.
+        wake_job(session, "chat-wakeups", key=f"space:{issue.space_id}")
+
+    def run_finished(session: Session, run: tm.TeamRun, **_: Any) -> None:
+        if run.status in TERMINAL:
+            wake_job(session, "chat-wakeups", key=f"run:{run.id}")
+
+    def member_removed(session: Session, space_id: str, **_: Any) -> None:
+        wake_job(session, "chat-wakeups", key=f"space:{space_id}")
+
+    ctx.bus.on("issue.created", issue_changed)
+    ctx.bus.on("issue.updated", issue_changed)
+    ctx.bus.on("issue.deleted", issue_deleted)
+    ctx.bus.on("comment.created", issue_changed)
+    ctx.bus.on("run.status_changed", run_finished)
+    ctx.bus.on("member.removed", member_removed)
     current_user = user_dependency(ctx)
 
     @router.get("/v1/spaces/{space_id}/chats/wakeups-summary")
@@ -576,7 +638,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return svc.list(session, active_chat(session, ident), ident.originator_user_id)
 
     @tool("chat_wakeup_create", "Schedule a follow-up in this conversation. Choose one page- or task-related "
-          "condition, a time, or an interval with a deadline. Use this before promising to report back.",
+          "condition evaluated when its source changes, a time, or an interval with a deadline. "
+          "Use this before promising to report back.",
           INPUT, ("title", "instruction"))
     def create_tool(session, _ctx, ident, args):
         return svc.save(session, active_chat(session, ident), ident, args)

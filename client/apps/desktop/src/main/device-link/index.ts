@@ -59,6 +59,7 @@ import {
   rememberLastKnownDeviceName,
   updateDeviceLinkSetting,
   writeDeviceLinkSetting,
+  watchDeviceLinkSettings,
 } from './settings-store';
 import { keepAwakeController } from './power-blocker';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
@@ -509,6 +510,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status });
     handleContactsDeviceLinkStatusChanged(status === 'online');
     if (status === 'online') {
+      notifyDeviceLinkBusyChanged();
       // 断线前攒的 maker:event 批最先出去:它在时间上早于离线积压与重连后的
       // 一切新推送,晚发会让控制端在终态之后又收到旧文本(见 dispatch 注释)。
       flushMakerEventBatchesOnReconnect();
@@ -607,8 +609,11 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   // outbox flush 的 presence 显式离线门禁(运行期接线,模块顶层会撞 import 环 TDZ)
   setDispatchPresenceOfflineCheck(isPresenceExplicitlyOffline);
 
-  // busy presence:每 5s 探一次本机是否有 turn 在跑,变化才上报(dedupe by value)
-  startBusyReporting();
+  const unwatchSettings = watchDeviceLinkSettings(reconcileSharedSettings);
+  reconcileSharedSettings();
+  // 通讯录状态租约及旧实例写入仍需跨进程定期对账。
+  const contactsReconcileTimer = setInterval(reconcileSharedContacts, 5_000);
+  contactsReconcileTimer.unref();
 
   // 控制端:被控端转发回来的 push 帧 → re-broadcast 给 renderer 远程视图,
   // 带上来源 deviceId(src),renderer 据此把事件路由到对应远程设备的 store
@@ -798,10 +803,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     unsubscribeAuthState?.();
     unsubscribeAuthState = null;
     observedAuthRealm = null;
-    if (busyTimer) {
-      clearInterval(busyTimer);
-      busyTimer = null;
-    }
+    unwatchSettings();
+    clearInterval(contactsReconcileTimer);
     if (responsivenessProbeTimer) {
       clearInterval(responsivenessProbeTimer);
       responsivenessProbeTimer = null;
@@ -1143,7 +1146,7 @@ export function isDeviceLinkStandby(): boolean {
 export async function setRemoteControlEnabled(enabled: boolean): Promise<void> {
   // 先消化并 enforce 盘上的外部变化(另一实例可能刚改过授权),再应用本地修改;
   // 否则随后的快照刷新会把未 enforce 的外部撤销当成"已生效",吞掉即时踢断。
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   await writeDeviceLinkSetting('remoteControlEnabled', enabled);
   client?.sendPresence({ remoteControlEnabled: enabled });
   if (!enabled && client) {
@@ -1153,7 +1156,7 @@ export async function setRemoteControlEnabled(enabled: boolean): Promise<void> {
   // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
   // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
   // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   log.info(`remote control ${enabled ? 'enabled' : 'disabled'}`);
 }
 
@@ -1180,7 +1183,7 @@ export function disconnectAllControllers(): void {
  */
 export async function revokeController(deviceId: string): Promise<void> {
   // 先消化并 enforce 盘上的外部变化,避免快照刷新吞掉别的实例刚写入的撤销(见 setRemoteControlEnabled)
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   // updater 在写锁内基于盘上最新名单追加,不能锁外算好整数组再整值写
   // (两个实例并发撤销不同控制端时,后写者的旧数组会覆盖掉先写者刚加的那条)
   await updateDeviceLinkSetting('revokedControllers', (latest) =>
@@ -1199,7 +1202,7 @@ export async function revokeController(deviceId: string): Promise<void> {
   // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
   // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
   // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   log.info(`access revoked for controller ${deviceId.slice(0, 8)}`);
 }
 
@@ -1209,7 +1212,7 @@ export async function revokeController(deviceId: string): Promise<void> {
  */
 export async function restoreController(deviceId: string): Promise<void> {
   // 先消化并 enforce 盘上的外部变化,避免快照刷新吞掉别的实例刚写入的撤销(见 setRemoteControlEnabled)
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   // 同 revokeController:锁内基于盘上最新名单移除,不锁外预计算整数组
   await updateDeviceLinkSetting('revokedControllers', (latest) =>
     latest.includes(deviceId) ? latest.filter((id) => id !== deviceId) : latest,
@@ -1219,28 +1222,28 @@ export async function restoreController(deviceId: string): Promise<void> {
   // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
   // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
   // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-  pollExternalSettingsChange();
+  reconcileDeviceLinkAuthorization();
   log.info(`access restored for controller ${deviceId.slice(0, 8)}`);
 }
 
-// ─── busy presence(被控端把「本机有 turn 在跑」上报,供控制端设备列表显示)──
-// 状态与 dedupe 逻辑在 ./busyReporter(纯逻辑、可单测);这里只持有定时器并驱动 client.sendPresence。
+// ─── busy presence ─────────────────────────────────────────────────
 
-let busyTimer: ReturnType<typeof setInterval> | null = null;
+export function notifyDeviceLinkBusyChanged(): void {
+  if (client?.getStatus() !== 'online') return;
+  const busy = pollBusyChange();
+  if (busy !== null) client.sendPresence({ busy });
+}
 
-function startBusyReporting(): void {
-  if (busyTimer) return;
-  busyTimer = setInterval(() => {
-    // keep-awake 与 relay 持有权无关,所有实例都跟随共享 settings:先于 client 守卫执行,
-    // 避免被动实例(client 恒 null)漏应用其它实例对 keepAwake 的改写。
-    pollExternalKeepAwakeChange();
-    if (!client) return;
-    pollExternalSettingsChange();
-    const busy = pollBusyChange(); // 只在 busy 与 dedupe 基线翻转时返回新值,否则 null
-    if (busy === null) return;
-    client.sendPresence({ busy });
-  }, 5_000);
-  busyTimer.unref();
+function reconcileSharedSettings(): void {
+  reconcileKeepAwakeSetting();
+  reconcileDeviceLinkAuthorization();
+}
+
+function reconcileSharedContacts(): void {
+  if (!client || !arbiter?.isOwner()) return;
+  pollContactsDeviceSyncSettingChange();
+  pollContactsDeviceSyncDataChange();
+  pollContactsDeviceSyncCrossProcessState();
 }
 
 // ─── 多实例授权同步(持有者响应其它实例改写的共享 settings)─────────────────────
@@ -1256,16 +1259,13 @@ function refreshAppliedSettingsSnapshot(): void {
 }
 
 /**
- * 持有者轮询共享 settings 文件的外部变化(被动实例的设置页改了授权):
+ * 持有者处理共享 settings 文件的外部变化(被动实例的设置页改了授权):
  * 开关翻转 → 补发 presence(关闭时踢断所有控制端);新增撤销 → 踢断对应控制端;
  * 移除撤销 → 补发一次 presence 让控制端重试订阅自动恢复(对齐 restoreController)。
  * 本实例自己的修改在各 mutator 里已即时生效并同步快照,不会走到这里重复应用。
  */
-function pollExternalSettingsChange(): void {
+function reconcileDeviceLinkAuthorization(): void {
   if (!client || !arbiter?.isOwner()) return;
-  pollContactsDeviceSyncSettingChange();
-  pollContactsDeviceSyncDataChange();
-  pollContactsDeviceSyncCrossProcessState();
   const prev = appliedSettingsSnapshot;
   const { remoteControlEnabled, revokedControllers } = readDeviceLinkSettings();
   appliedSettingsSnapshot = { remoteControlEnabled, revokedControllers: [...revokedControllers] };
@@ -1306,7 +1306,7 @@ function pollExternalSettingsChange(): void {
  * 共享 settings 里 keepAwake 翻转 → 本进程 start/stop 自己的 blocker。apply 幂等,
  * 基线相等时直接短路。本实例自己的修改在 setKeepAwakeEnabled 里已即时应用并同步基线。
  */
-function pollExternalKeepAwakeChange(): void {
+function reconcileKeepAwakeSetting(): void {
   const { keepAwake } = readDeviceLinkSettings();
   if (keepAwake === appliedKeepAwake) return;
   appliedKeepAwake = keepAwake;

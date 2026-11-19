@@ -309,23 +309,28 @@ class UsageMeter:
         self._last_full = 0.0
         #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
         self.charged: list[Operator] = []
+        self.changed_user_ids: set[str] = set()
         #: 上一轮各会话（``sess_*``）新入账的 token 分项：数字员工运行的那几个转给控制面，记进那次运行的用量、
         #: 算到叫它干活的人头上（见 ``TeamRunner.relay_payer_usage``）
         self.charged_sessions: dict[str, dict[str, int]] = {}
 
     # -- 入口 --------------------------------------------------------------
 
-    def scan_once(self) -> dict[str, int]:
+    def scan_once(self, operator_ids: set[str] | None = None) -> dict[str, int]:
         totals = {"recorded": 0, "pending": 0}
         self.charged = []
+        self.changed_user_ids.clear()
         self.charged_sessions = {}
         now = time.time()
         try:
-            operators = self._store.list_operators()
-            full = now - self._last_full >= FULL_SCAN_SEC
+            if operator_ids is None:
+                operators = self._store.list_operators()
+            else:
+                operators = [op for operator_id in operator_ids if (op := self._store.get_operator(operator_id))]
+            full = operator_ids is None and now - self._last_full >= FULL_SCAN_SEC
             if full:
                 self._last_full = now
-            else:
+            elif operator_ids is None:
                 live = set(self._live_operator_ids()) | set(self._pending)
                 operators = [op for op in operators if op.id in live]
         except Exception:  # noqa: BLE001 — 库读不到就本轮不动
@@ -437,6 +442,8 @@ class UsageMeter:
         if tokens:
             self._record_quota(op, tokens)
             self.charged.append(op)
+        if recorded and op.kind == "human":
+            self.changed_user_ids.add(op.name)
         self._checkpoint(checkpoint, keep, offsets)
         if keep:
             self._pending.add(op.id)
