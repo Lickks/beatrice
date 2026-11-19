@@ -2,6 +2,8 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Switch } from '@/components/ui/switch';
+import { SelectField } from '@/components/ui/select';
+import { useComposerFollowUpPreference, type ComposerFollowUpBehavior } from '@/hooks/useComposerFollowUpPreference';
 import {
   getComposerModifierShortcutLabel,
   useComposerSendShortcutPreference,
@@ -12,6 +14,7 @@ import { DefaultOverrideControls } from './DefaultOverrideControls';
 export function ComposerSendShortcutSection() {
   const { t } = useTranslation();
   const { preference, isCustomized, setPreference } = useComposerSendShortcutPreference();
+  const { preference: followUpBehavior, setPreference: setFollowUpBehavior } = useComposerFollowUpPreference();
   const shortcut = getComposerModifierShortcutLabel(window.electronAPI?.platform);
 
   const onReset = useCallback(() => {
@@ -52,6 +55,21 @@ export function ComposerSendShortcutSection() {
             />
           </div>
         </div>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-14 font-medium text-[var(--text-primary)]">{t('settings.composer.followUp.label')}</p>
+          <p className="mt-1 text-12 leading-[1.5] text-[var(--text-secondary)]">{t('settings.composer.followUp.hint')}</p>
+        </div>
+        <SelectField<ComposerFollowUpBehavior>
+          ariaLabel={t('settings.composer.followUp.label')}
+          value={followUpBehavior}
+          onValueChange={setFollowUpBehavior}
+          options={[
+            { value: 'queue', label: t('settings.composer.followUp.queue') },
+            { value: 'steer', label: t('settings.composer.followUp.steer') },
+          ]}
+        />
       </div>
     </div>
   );

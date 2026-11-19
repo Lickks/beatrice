@@ -47,7 +47,11 @@ function parsePreference(raw: string | null): ComposerSendShortcutPreference | n
 export function resolveComposerEnterIntent(
   event: ComposerEnterEvent,
   preference: ComposerSendShortcutPreference,
-  options: { turnRunning: boolean; platform: string | undefined },
+  options: {
+    turnRunning: boolean;
+    platform: string | undefined;
+    followUpBehavior?: 'queue' | 'steer';
+  },
 ): ComposerEnterIntent {
   if (event.key !== 'Enter' || event.shiftKey || event.altKey) return null;
   if (event.isComposing) return 'native';
@@ -58,11 +62,9 @@ export function resolveComposerEnterIntent(
     return isSendShortcut ? 'ignore' : 'native';
   }
 
-  if (preference === 'modifier-enter') {
-    return hasModifier ? 'queue' : 'native';
-  }
-
-  if (!hasModifier) return 'queue';
+  const normalSend = options.turnRunning ? (options.followUpBehavior ?? 'queue') : 'queue';
+  if (preference === 'modifier-enter') return hasModifier ? normalSend : 'native';
+  if (!hasModifier) return normalSend;
   return options.turnRunning ? 'steer' : 'queue';
 }
 

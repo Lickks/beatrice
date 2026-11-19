@@ -2552,6 +2552,12 @@
     },
     "composer": {
       "title": "メッセージ入力",
+      "followUp": {
+        "label": "Solo 実行中の送信方法",
+        "hint": "実行中の Solo セッションに適用されます。",
+        "queue": "次のターンに送信",
+        "steer": "現在のターンに追加"
+      },
       "sendShortcut": {
         "label": "{{shortcut}}で送信",
         "hint": "オンにすると{{shortcut}}でメッセージを送信します。オフにするとEnterで送信し、Shift+Enterで改行します。チームスペースのコメント・返信・チャットにも適用されます。",
@@ -5843,6 +5849,8 @@
       "sendBlocked": "ソースが切断されているため送信できません。ソースを切り替えるか再接続してください"
     },
     "sendButton": {
+      "steer": "割り込み",
+      "steerTooltip": "クリックして割り込むか、{{shortcut}} で送信します。",
       "send": "メッセージを送信",
       "queue": "キューに追加",
       "queueTooltip": "クリックでキューに追加。{{shortcut}} でタスクを中断せずに割り込み送信",

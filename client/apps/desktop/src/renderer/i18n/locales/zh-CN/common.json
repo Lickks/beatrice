@@ -2517,6 +2517,12 @@
     },
     "composer": {
       "title": "消息输入",
+      "followUp": {
+        "label": "Solo 运行中的发送方式",
+        "hint": "适用于正在运行的 Solo 会话。",
+        "queue": "等本轮结束",
+        "steer": "现在插话"
+      },
       "sendShortcut": {
         "label": "使用 {{shortcut}} 发送",
         "hint": "开启后按 {{shortcut}} 发送消息；关闭后按 Enter 发送消息，按 Shift+Enter 换行。团队空间里的评论、回复和对话也一样。",
@@ -5845,6 +5851,8 @@
       "sendBlocked": "来源已断开，无法发送 — 请切换或重新连接来源"
     },
     "sendButton": {
+      "steer": "插话",
+      "steerTooltip": "点击插话，或按 {{shortcut}} 发送。",
       "send": "发送消息",
       "queue": "排队发送",
       "queueTooltip": "点击排队发送；按 {{shortcut}} 插话，不打断当前任务",
