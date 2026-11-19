@@ -468,6 +468,10 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       issueDetail.handle(event);
       chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
+      if (spaceId && event.user_id && (event.type === 'member:removed' || event.type === 'space:deleted')) {
+        cancelInboxGroups(spaceId);
+        void qc.resetQueries({ queryKey: inboxListKeys.all(spaceId) });
+      }
       if (spaceId && changesProjectActivity(event)) {
         scheduleState(`project-activity|${spaceId}`, [
           projectKeys.list(spaceId),

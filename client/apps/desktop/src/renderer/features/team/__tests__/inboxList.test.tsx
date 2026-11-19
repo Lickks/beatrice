@@ -12,7 +12,7 @@ import { TeamQueryProvider, TeamRealtimeSync } from '../query/TeamQueryProvider'
 import { inboxListKeys } from '../query/queries';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-type TeamEvent = { type: string; space_id?: string; payload?: unknown };
+type TeamEvent = { type: string; space_id?: string; user_id?: string; payload?: unknown };
 const events = vi.hoisted(() => {
   const hs = new Set<(e: TeamEvent) => void>();
   return { hs, handler: ((e: TeamEvent) => hs.forEach((h) => h(e))) as (e: TeamEvent) => void };
@@ -23,7 +23,10 @@ vi.mock('react-i18next', async (orig) => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
-vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
+vi.mock('../useTeamMe', () => ({
+  useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }),
+  loadTeamMe: async () => ({ id: 'u-alice' }),
+}));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: ReactNode }) => children,
@@ -185,6 +188,34 @@ describe('收件箱列表', () => {
     await act(async () => resolveOld(reply(old)));
     expect(screen.getByText('Latest reply')).toBeTruthy();
     expect(screen.queryByText('Late reply')).toBeNull();
+  });
+
+  it('本人被移出空间时取消这份通知读取并清掉已有通知', async () => {
+    const update = item(2, { issue_id: 'i1', issue_title: 'Late row', created_at: '2026-10-24T10:01:00Z' });
+    const groupUrl = '/team/v1/spaces/s1/inbox?group_id=i1';
+    let resolveOld!: (rows: InboxItem[]) => void;
+    const oldResponse = new Promise<InboxItem[]>((resolve) => { resolveOld = resolve; });
+    let signal: AbortSignal | undefined;
+    let removed = false;
+    api.get.mockImplementation((path: string, requestSignal?: AbortSignal) => {
+      if (path === groupUrl) {
+        signal = requestSignal;
+        return oldResponse;
+      }
+      return !removed && path.endsWith('/inbox') ? [item(1)] : [];
+    });
+    renderPage();
+    await screen.findByText('Issue 1');
+    events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: update } });
+    await waitFor(() => expect(signal).toBeInstanceOf(AbortSignal));
+    events.handler({ type: 'member:removed', space_id: 's1', payload: { user_id: 'another-user' } });
+    expect(signal?.aborted).toBe(false);
+    removed = true;
+    events.handler({ type: 'member:removed', space_id: 's1', user_id: 'u-alice', payload: { user_id: 'u-alice' } });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => resolveOld([update]));
+    expect(screen.queryByText('Issue 1')).toBeNull();
+    expect(screen.queryByText('Late row')).toBeNull();
   });
 
   it('任务 / 目标事件也重取（行上的标题、状态跟着任务走）', async () => {
