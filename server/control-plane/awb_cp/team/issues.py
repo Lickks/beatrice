@@ -1968,20 +1968,6 @@ def _batch_ids(issue_ids: Any) -> list[str]:
     return list(dict.fromkeys(map(str, issue_ids)))
 
 
-def _batch_each(session: Session, space_id: str, issue_ids: list[str], fn: Any) -> int:
-    """逐条执行，每条一个保存点：一条失败只回滚它自己（连同它的动态、事件）、静默跳过（照 Multica），返回成功条数。"""
-    done = 0
-    for issue_id in issue_ids:
-        try:
-            with session.begin_nested():
-                get_issue(session, issue_id, space_id)
-                fn(issue_id)
-            done += 1
-        except TeamError:
-            continue
-    return done
-
-
 def batch_update(
     session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, fields: Any, *, actor_type: str,
     actor_id: str, suppress_run: bool = False, run_id: str | None = None, validate_only: bool = False,
@@ -2012,6 +1998,8 @@ def batch_update(
                 issue = get_issue(session, issue_id, space_id)
                 patch = dict(plain)
                 if label_delta:
+    if set(add).intersection(remove):
+        raise _bad("the same label cannot be added and removed in one edit")
                     current = session.scalars(select(tm.TeamIssueLabel.label_id)
                                               .where(tm.TeamIssueLabel.issue_id == issue_id)).all()
                     removed = set(remove)
@@ -2045,14 +2033,23 @@ def batch_update(
 
 
 def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, *, actor_type: str,
-                 actor_id: str) -> int:
+                 actor_id: str) -> dict[str, Any]:
     ids = _batch_ids(issue_ids)
-    # 整批先验：有一条不许删就整批拒绝，不删其中任何一条（_batch_each 会把单条错误静默跳过，这里不能靠它）
+    # 整批校验权限，避免已删除其中一部分后才发现调用者缺少权限。
     for issue in (session.get(tm.TeamIssue, issue_id) for issue_id in ids):
         if issue is not None and issue.space_id == space_id:
             _forbid_delete(session, issue, actor_type, actor_id)
-    return _batch_each(session, space_id, ids,
-                       lambda issue_id: delete_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id))
+    results = []
+    for issue_id in ids:
+        try:
+            with session.begin_nested():
+                get_issue(session, issue_id, space_id)
+                delete_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id)
+        except TeamError as error:
+            results.append({"issue_id": issue_id, "outcome": "skipped", "code": error.code, "message": error.message})
+        else:
+            results.append({"issue_id": issue_id, "outcome": "deleted"})
+    return {"deleted": sum(row["outcome"] == "deleted" for row in results), "results": results}
 
 
 # ---------------------------------------------------------------------------
@@ -2331,8 +2328,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok({"deleted": batch_delete(session, ctx, space_id, body.get("issue_ids"), actor_type=ACTOR_MEMBER,
-                                               actor_id=user["id"])})
+            return ok(batch_delete(session, ctx, space_id, body.get("issue_ids"), actor_type=ACTOR_MEMBER,
+                                   actor_id=user["id"]))
 
     @router.get("/v1/issues/{issue_id}")
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):

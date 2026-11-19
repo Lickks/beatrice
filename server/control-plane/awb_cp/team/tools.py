@@ -630,7 +630,7 @@ def issue_batch_update(session: Session, ctx: TeamContext, ident: RunIdentity, a
 
 @_tool("issue_delete", "issue",
        "Check deletion eligibility with dry_run, or permanently delete the exact issues the user confirmed. "
-       "Current creator, owner and admin permissions apply to every issue.",
+       "Current creator, owner and admin permissions apply to every issue; results report which issues were deleted or skipped.",
        {"issue_ids": _p("array", "Exact issue IDs or identifiers", items={"type": "string"}, minItems=1, maxItems=100),
         "dry_run": _p("boolean", "Validate each reference and its deletion permission without deleting"),
         "confirmed": _p("boolean", "The user has confirmed these exact issues should be deleted")},
@@ -657,8 +657,7 @@ def issue_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     if args.get("confirmed") is not True:
         raise TeamForbidden("issue deletion requires explicit confirmation from the user", "team_issue_delete_forbidden")
     ids = [_issue(session, ctx, ident, ref).id for ref in refs]
-    count = _svc(ctx, "issues", "batch_delete")(session, ctx, ident.space_id, ids, **_actor(ident))
-    return {"deleted": count}
+    return _svc(ctx, "issues", "batch_delete")(session, ctx, ident.space_id, ids, **_actor(ident))
 
 
 def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any) -> Any:

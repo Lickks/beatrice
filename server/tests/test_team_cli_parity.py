@@ -104,6 +104,8 @@ def test_issue_delete_dry_run_checks_all_refs_without_deleting() -> None:
     assert [row["can_delete"] for row in result["results"]] == [True, False]
     assert e.ok(token, "issue_get", {"issue_id": issue["id"]})["id"] == issue["id"]
     e.fail(token, "issue_delete", {"issue_ids": [issue["id"]]}, 403, "team_issue_delete_forbidden")
+    result = e.ok(token, "issue_delete", {"issue_ids": [issue["identifier"]], "confirmed": True})
+    assert result == {"deleted": 1, "results": [{"issue_id": issue["id"], "outcome": "deleted"}]}
 
 
 def test_share_link_tools_for_people_only() -> None:
