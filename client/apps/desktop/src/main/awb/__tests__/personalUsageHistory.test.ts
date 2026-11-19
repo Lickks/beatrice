@@ -21,7 +21,7 @@ vi.mock('../httpClient.js', async (importOriginal) => ({
     requestJson = state.request;
   },
 }));
-import { getPersonalUsageHistory, getPersonalUsageTaskRanking, getPersonalUsageTaskTotal, getNodeUsage } from '../controlPlane';
+import { getPersonalUsageHistory, getPersonalUsageTaskRanking, getPersonalUsageTaskTotals, getNodeUsage } from '../controlPlane';
 afterEach(() => { state.request.mockReset(); state.scoped = false; });
 
 describe('personal usage control-plane client', () => {
@@ -47,13 +47,13 @@ describe('personal usage control-plane client', () => {
   });
 
   it('queries a single task on the control plane without requesting ranking metadata', async () => {
-    state.request.mockResolvedValue({ result: { total_tokens: 953_700_000, errors: [] } });
-    await expect(getPersonalUsageTaskTotal('sess_shared', '2026-11-01', '2026-11-17')).resolves.toEqual({
-      total_tokens: 953_700_000, errors: [],
+    state.request.mockResolvedValue({ result: { totals: { sess_shared: 953_700_000 }, errors: [] } });
+    await expect(getPersonalUsageTaskTotals(['sess_shared'], '2026-11-01', '2026-11-17')).resolves.toEqual({
+      totals: { sess_shared: 953_700_000 }, errors: [],
     });
-    expect(state.request).toHaveBeenCalledWith('/me/usage-task-total', {
+    expect(state.request).toHaveBeenCalledWith('/me/usage-task-totals', {
       method: 'POST', authenticated: true,
-      body: { session_id: 'sess_shared', start_date: '2026-11-01', end_date: '2026-11-17' },
+      body: { session_ids: ['sess_shared'], start_date: '2026-11-01', end_date: '2026-11-17' },
       timeoutMs: 20_000,
     });
   });
@@ -61,7 +61,7 @@ describe('personal usage control-plane client', () => {
   it('rejects employee scope instead of querying the desktop owner on its behalf', async () => {
     state.scoped = true;
     await expect(getPersonalUsageHistory(30)).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(getPersonalUsageTaskTotal('sess_shared', '2026-11-01', '2026-11-17')).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(getPersonalUsageTaskTotals(['sess_shared'], '2026-11-01', '2026-11-17')).rejects.toMatchObject({ code: 'forbidden' });
     await expect(getPersonalUsageTaskRanking('2026-11-01', '2026-11-17')).rejects.toMatchObject({ code: 'forbidden' });
     expect(state.request).not.toHaveBeenCalled();
   });

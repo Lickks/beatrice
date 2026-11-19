@@ -50,7 +50,7 @@ import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { usePrActions, usePrRefsForSession } from '@/contexts/PrRefsContext';
-import { buildSessionInfoPieces, SessionInfoMeta, type SessionInfoPiece } from './SessionInfoMeta';
+import { buildSessionInfoPieces, SessionInfoMeta, useSessionInfoTokens, type SessionInfoPiece } from './SessionInfoMeta';
 import { TaskTagEditorPopover, TaskTagMenuSection } from '@/features/task-tags/TaskTagMenuSection';
 import { useTaskInfoWorktree, type SessionWorktreeInfo } from './sessionWorktreeInfo';
 import type { SessionPrRef } from '@/lib/gitContext.types';
@@ -206,6 +206,7 @@ export const SessionCard = memo(function SessionCard({
   const cardPreviewLineClamp = session.summary ? 3 : isRunning ? 2 : isAutomationGenerated ? 1 : 2;
   // 任务信息复选(C / C' 期):卡片右下角信息槽内容,与整理菜单同源共享状态。
   const { fields: taskInfoFields } = useTaskInfoFields();
+  const infoTokens = useSessionInfoTokens(session, taskInfoFields.includes('tokens'));
   const cardPrRefs = usePrRefsForSession(session.id);
   const cardInfoPrRef = taskInfoFields.includes('pr') ? cardPrRefs[0] : undefined;
   const cardInfoWorktree = useTaskInfoWorktree(session, taskInfoFields.includes('worktree'));
@@ -217,6 +218,7 @@ export const SessionCard = memo(function SessionCard({
     t,
     cardInfoPrRef != null,
     cardInfoWorktree != null,
+    infoTokens,
   );
   // 勾选 pr 且行渲染时注册为 PR 消费者:注册即拉取(远程会话含引用补拉),
   // 此后 Provider 周期/聚焦统一刷新,失败自愈(与 SessionItem 同一条路径)。

@@ -1127,10 +1127,10 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     const now = Math.floor(Date.now() / 1000);
     let status = { limit: 1000, used: 240, resetsAt: now + 60 };
     const quotaRpc = vi.fn(async (_method: string, _params: unknown) => ({ result: status }));
-    const taskRpc = vi.fn(async (_params: unknown) => ({ result: { total_tokens: 953_700_000, errors: [] } }));
+    const taskRpc = vi.fn(async (_params: unknown) => ({ result: { totals: { session: 953_700_000 }, errors: [] } }));
     const rpc = (method: string, params: unknown) => {
       if (method === 'quota_status') return quotaRpc(method, params);
-      expect(method).toBe('personal_usage_task_total');
+      expect(method).toBe('personal_usage_task_totals');
       return taskRpc(params);
     };
     let makerEvent!: (payload: unknown) => void;
@@ -1162,6 +1162,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     );
     const view = render(scene('codex', 'awb://default'));
     await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(25));
     const sidebar = screen.getByTestId('sidebar-quota-entry');
     const bottom = () => screen.getByRole('button', { name: '用量明细' });
     expect(quotaRpc).toHaveBeenCalledExactlyOnceWith('quota_status', {});
@@ -1169,7 +1170,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(bottom().textContent).toContain('剩余 76%');
     expect(bottom().textContent).toContain('953.7M');
     expect(bottom().textContent).not.toContain('368.3M');
-    expect(taskRpc).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'session' }));
+    expect(taskRpc).toHaveBeenCalledWith(expect.objectContaining({ session_ids: ['session'] }));
 
     // 设置页卸载两个入口，期间收到的回合结束通知在返回时兑现。
     view.rerender(<></>);
@@ -1187,7 +1188,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(bottom().textContent).toContain('剩余 72%');
 
     view.rerender(scene('cc', 'ssh://lab/project'));
-    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(25));
     expect(bottom().textContent).toContain('剩余 72%');
     expect(bottom().textContent).toContain('953.7M');
     status = { ...status, used: 0, resetsAt: now + 18_060 };

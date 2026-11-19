@@ -51,7 +51,7 @@ import { MENU_ITEM_CLASS } from './menuStyles';
 import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
-import { buildSessionInfoPieces, SessionInfoMeta } from './SessionInfoMeta';
+import { buildSessionInfoPieces, SessionInfoMeta, useSessionInfoTokens } from './SessionInfoMeta';
 import { TaskTagEditorPopover, TaskTagMenuSection } from '@/features/task-tags/TaskTagMenuSection';
 import { TaskTagDots } from '@/features/task-tags/TaskTagDots';
 import { useTaskInfoWorktree } from './sessionWorktreeInfo';
@@ -318,6 +318,7 @@ export const SessionItem = memo(function SessionItem({
   const prRefs = usePrRefsForSession(session.id);
   // 任务信息复选(C 期):行右侧信息槽内容,与整理菜单同源共享状态。
   const { fields: taskInfoFields } = useTaskInfoFields();
+  const infoTokens = useSessionInfoTokens(session, taskInfoFields.includes('tokens'));
   // 勾选 pr 且行渲染时注册为 PR 消费者:注册即拉取(远程会话含引用补拉),
   // 此后 Provider 周期/聚焦统一刷新,失败自愈(usePrActions 的 value 恒定)。
   const { registerPrConsumer } = usePrActions();
@@ -349,6 +350,7 @@ export const SessionItem = memo(function SessionItem({
     t,
     infoPrRef != null,
     infoWorktree != null,
+    infoTokens,
   );
   // 右侧状态指示器五档优先级(高→低),色表全端统一(侧栏 / 卡片 / 灵动岛同一张表):
   //   1. error(出错终止 / 定时任务失败未读)→ 红点   —— 红专职表示"坏了"

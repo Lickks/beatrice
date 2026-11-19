@@ -124,6 +124,23 @@ def test_lost_reply_resends_the_same_total_not_a_bigger_delta() -> None:
     assert len(cp.calls) == 3
 
 
+def test_meter_pass_retries_payer_usage_without_new_calls() -> None:
+    from awb_node.app import _meter_usage_pass
+
+    cp = FakeCP(PASSED, TimeoutError("read timed out"), PASSED)
+    runner = _runner(cp)
+    runner.admit_payer("trn_1", "sess_1")
+    scans = iter([{"sess_1": U(100)}, {}, {}])
+    meter = SimpleNamespace(charged=[])
+    meter.scan_once = lambda: setattr(meter, "charged_sessions", next(scans))
+    refresher = SimpleNamespace(tick=lambda _: None)
+    for _ in range(3):
+        _meter_usage_pass(meter, refresher, None, runner)
+
+    request = ("/node/v1/runs/trn_1/payer-quota", {"total": U(100)})
+    assert cp.calls[1:] == [request, request]
+
+
 def test_provider_balance_stays_provider_quota_limit() -> None:
     assert classify_error("API Error: 403 Insufficient account balance") == "agent_error.provider_quota_limit"
     assert classify_error("402 Payment Required") == "agent_error.provider_quota_limit"

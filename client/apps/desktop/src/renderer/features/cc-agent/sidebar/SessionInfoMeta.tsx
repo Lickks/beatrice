@@ -17,7 +17,7 @@
  *     review thread 时 icon 右上角打 `--status-bar-accent` 静点。状态未加载 /
  *     no-token / 查询失败时 icon 降级 GitPullRequest + tertiary 灰(号码本地
  *     就有)。文字状态与未解决条数放 hover。
- *   - tokens:session.totalTokenUsage,formatCompactTokens 缩写(1.4M / 320k),
+ *   - tokens:服务端会话用最近 30 天账本，本机任务用本地累计。
  *     无单位后缀(与费用的货币前缀天然区分);0 视为无数据不显示。
  *   - cost:优先 totalMoney(区域币种 $/¥),回退 legacy totalCostUsd;
  *     两者都为 0 / 缺失(如订阅模式)不显示。
@@ -38,6 +38,8 @@ import { useEffect, useState } from 'react';
 import { Folders, GitPullRequest } from 'lucide-react';
 import { formatCompactTokens } from '@cindy/maker-shared/usage-format';
 import { useTranslation } from 'react-i18next';
+import { useAwbSessionTokens } from '@/hooks/useAwbSessionTokens';
+import { isAwbBackedSession } from '../../../../shared/awbProfile';
 
 import { useIsDarkMode } from '@/components/markdown/useIsDarkMode';
 import { Tip } from '@/components/ui/tooltip';
@@ -72,6 +74,12 @@ export interface SessionInfoPiece {
   dateTime?: string;
 }
 
+export function useSessionInfoTokens(session: Session, enabled: boolean) {
+  const recent = isAwbBackedSession(session.workingDir, session.remoteHostId, session.deviceLinkDeviceId);
+  const usage = useAwbSessionTokens(recent && enabled ? session.id : undefined);
+  return { total: recent ? usage?.tokens ?? 0 : session.totalTokenUsage, recent };
+}
+
 /**
  * 按复选拼装该会话应显示的信息片段(pr 由 SessionInfoMeta 单独渲染,不在此列)。
  * **顺序 = 用户勾选顺序**(2026-08-12 用户裁决):fields 数组本身就按勾选先后
@@ -88,15 +96,16 @@ export function buildSessionInfoPieces(
   hasPrRef = false,
   /** 该会话是否有可显示的 worktree;有才为 'worktree' 排一个占位。 */
   hasWorktree = false,
+  tokens = { total: session.totalTokenUsage, recent: false },
 ): SessionInfoPiece[] {
   const pieces: SessionInfoPiece[] = [];
   for (const field of fields) {
     if (field === 'tokens') {
-      if (session.totalTokenUsage > 0) {
+      if (tokens.total > 0) {
         pieces.push({
           key: 'tokens',
-          text: formatCompactTokens(session.totalTokenUsage),
-          title: t('ccAgent.sidebar.taskInfoTip.tokens'),
+          text: formatCompactTokens(tokens.total),
+          title: t(tokens.recent ? 'todaySpend.codex.taskTokensCoverage' : 'ccAgent.sidebar.taskInfoTip.tokens'),
         });
       }
       continue;

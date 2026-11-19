@@ -460,6 +460,16 @@ def warn_if_init_missing(pid: int) -> bool:
     return True
 
 
+def _meter_usage_pass(usage_meter: Any, window_refresher: Any, quota_enforcer: Any, runner: Any) -> None:
+    usage_meter.scan_once()
+    window_refresher.tick(usage_meter.charged)
+    if usage_meter.charged:
+        quota_enforcer.enforce(usage_meter.charged)
+    if runner is not None:
+        # 每次扫描都补发控制面尚未确认的累计，包括本轮没有新增用量时。
+        runner.relay_payer_usage(usage_meter.charged_sessions)
+
+
 def create_execution_node_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     harden_data_dir(settings)
@@ -750,16 +760,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         quota_enforcer = QuotaEnforcer(store, ccmgr, codex_host)
         window_refresher = WindowRefresher()
 
-        def meter_and_enforce() -> None:
-            usage_meter.scan_once()
-            window_refresher.tick(usage_meter.charged)
-            if usage_meter.charged:
-                quota_enforcer.enforce(usage_meter.charged)
-            runner = getattr(app.state, "team_runner", None)
-            if runner is not None and usage_meter.charged_sessions:
-                # 数字员工的用量另外记到叫它干活的人头上（经控制面转到那个人的节点）
-                runner.relay_payer_usage(usage_meter.charged_sessions)
-
         async def usage_meter_loop() -> None:
             """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``），
             入账后额度用完的账号叫停（见 ``quota_stop.py``）。"""
@@ -767,7 +767,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             while True:
                 await asyncio.sleep(SCAN_INTERVAL_SEC)
                 try:
-                    await asyncio.to_thread(meter_and_enforce)
+                    await asyncio.to_thread(
+                        _meter_usage_pass, usage_meter, window_refresher, quota_enforcer,
+                        getattr(app.state, "team_runner", None),
+                    )
                 except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
                     log.exception("usage meter pass failed")
 

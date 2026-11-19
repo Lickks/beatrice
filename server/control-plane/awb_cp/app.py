@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from threading import RLock
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote, unquote, urlencode
 
 import anyio.to_thread
@@ -322,8 +322,8 @@ class PersonalUsageTasksBody(BaseModel):
     end_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
-class PersonalUsageTaskTotalBody(PersonalUsageTasksBody):
-    session_id: str = Field(min_length=1, max_length=64, pattern=r"^\S+$")
+class PersonalUsageTaskTotalsBody(PersonalUsageTasksBody):
+    session_ids: list[Annotated[str, Field(min_length=1, max_length=64, pattern=r"^\S+$")]] = Field(min_length=1, max_length=100)
 
 
 class NodeUsageBody(BaseModel):
@@ -538,10 +538,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         return _result(read)
 
-    @app.post("/me/usage-task-total")
-    def personal_usage_task_total(body: PersonalUsageTaskTotalBody, authorization: str | None = Header(default=None)) -> Any:
+    @app.post("/me/usage-task-totals")
+    def personal_usage_task_totals(body: PersonalUsageTaskTotalsBody, authorization: str | None = Header(default=None)) -> Any:
         from awb_common.store.usage import parse_usage_task_range
-        from awb_cp.personal_usage import authenticated_user, usage_task_total
+        from awb_cp.personal_usage import authenticated_user, usage_task_totals
 
         def read() -> Any:
             user = authenticated_user(service, _bearer(authorization))
@@ -549,10 +549,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 start, end = parse_usage_task_range(body.start_date, body.end_date)
             except ValueError as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
-            return usage_task_total(
-                service, user, body.session_id, start, end,
+            return usage_task_totals(
+                service, user, body.session_ids, start, end,
                 lambda nid, uid, a, b: _node_admin_call(nid, "user_usage_task_totals",
-                    {"user_id": uid, "start_date": a, "end_date": b, "session_id": body.session_id},
+                    {"user_id": uid, "start_date": a, "end_date": b, "session_ids": body.session_ids},
                     timeout=5.0),
             )
         return _result(read)

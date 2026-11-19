@@ -10,7 +10,7 @@ vi.mock('../awbUsageIdentity', () => ({
 }));
 
 const rpc = vi.fn();
-const fullUsage = (tokens: number) => ({ result: { total_tokens: tokens, errors: [] } });
+const fullUsage = (totals: Record<string, number>) => ({ result: { totals, errors: [] } });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -28,16 +28,24 @@ afterEach(() => {
 });
 
 describe('useAwbSessionTokens', () => {
-  it('reads the same date range as the 30-day ranking and refreshes only the current task', async () => {
-    rpc.mockResolvedValueOnce(fullUsage(368_300_000)).mockResolvedValueOnce(fullUsage(953_700_000));
-    const { result, unmount } = renderHook(() => useAwbSessionTokens('desktop-a'));
-    await act(async () => {});
-    expect(rpc).toHaveBeenCalledWith('personal_usage_task_total', {
-      session_id: 'desktop-a', start_date: '2026-10-21', end_date: '2026-11-19',
+  it('coalesces footer and task rows in the 30-day range and stops without subscribers', async () => {
+    rpc.mockResolvedValueOnce(fullUsage({ a: 368_300_000, b: 7 }))
+      .mockResolvedValueOnce(fullUsage({ a: 953_700_000, b: 7 }));
+    const { result, unmount } = renderHook(() => ({
+      footer: useAwbSessionTokens('a'),
+      activeRow: useAwbSessionTokens('a'),
+      otherRow: useAwbSessionTokens('b'),
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(25));
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('personal_usage_task_totals', {
+      session_ids: ['a', 'b'], start_date: '2026-10-21', end_date: '2026-11-19',
     });
-    expect(result.current?.tokens).toBe(368_300_000);
+    expect(result.current.footer?.tokens).toBe(368_300_000);
+    expect(result.current.activeRow?.tokens).toBe(368_300_000);
+    expect(result.current.otherRow?.tokens).toBe(7);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(result.current?.tokens).toBe(953_700_000);
+    expect(result.current.footer?.tokens).toBe(953_700_000);
+    expect(result.current.activeRow?.tokens).toBe(953_700_000);
     unmount();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(rpc).toHaveBeenCalledTimes(2);
@@ -46,15 +54,18 @@ describe('useAwbSessionTokens', () => {
   it('hides partial counts and ignores a late response from the previously open task', async () => {
     let finishOld: (response: ReturnType<typeof fullUsage>) => void = () => {};
     rpc.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
-      .mockResolvedValueOnce({ result: { total_tokens: 368_300_000, errors: [{ node_id: 'old' }] } })
-      .mockResolvedValueOnce(fullUsage(953_700_000));
+      .mockResolvedValueOnce({ result: { totals: { b: 368_300_000 }, errors: [{ node_id: 'old' }] } })
+      .mockResolvedValueOnce(fullUsage({ b: 953_700_000 }));
     const { result, rerender } = renderHook(({ id }) => useAwbSessionTokens(id), {
-      initialProps: { id: 'desktop-a' },
+      initialProps: { id: 'a' },
     });
-    rerender({ id: 'desktop-b' });
-    await act(async () => { finishOld(fullUsage(10)); });
-    expect(result.current).toMatchObject({ sessionId: 'desktop-b', failed: true, tokens: null });
-    await act(async () => { window.dispatchEvent(new Event('online')); });
-    expect(result.current).toMatchObject({ sessionId: 'desktop-b', failed: false, tokens: 953_700_000 });
+    await act(() => vi.advanceTimersByTimeAsync(25));
+    rerender({ id: 'b' });
+    await act(async () => { finishOld(fullUsage({ a: 10 })); });
+    await act(() => vi.advanceTimersByTimeAsync(25));
+    expect(result.current).toMatchObject({ sessionId: 'b', failed: true, tokens: null });
+    window.dispatchEvent(new Event('online'));
+    await act(() => vi.advanceTimersByTimeAsync(25));
+    expect(result.current).toMatchObject({ sessionId: 'b', failed: false, tokens: 953_700_000 });
   });
 });

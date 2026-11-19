@@ -10,8 +10,8 @@ import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionS
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { createAwbNodeClient, getPersonalUsageHistory, getPersonalUsageTaskRanking, getPersonalUsageTaskTotal, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
-import { readAwbSessionIdBinding } from './chatTransport.js';
+import { createAwbNodeClient, getPersonalUsageHistory, getPersonalUsageTaskRanking, getPersonalUsageTaskTotals, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { readAwbSessionIdBindings } from './chatTransport.js';
 import { InvalidAwbControlPlaneUrlError, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
@@ -278,7 +278,7 @@ export function registerAwbIpc(
       'model_list',
       'personal_usage_history',
       'personal_usage_task_ranking',
-      'personal_usage_task_total',
+      'personal_usage_task_totals',
       'node_usage',
       'quota_status',
       'claude_subscription_usage',
@@ -305,22 +305,28 @@ export function registerAwbIpc(
     if (!allowedMethods.has(method)) {
       throwIpcError('INVALID_PARAMS', `AWB RPC method is not exposed to renderer: ${method}`);
     }
-    if (method === 'personal_usage_task_total') {
-      const sessionId = params.session_id;
-      if (typeof sessionId !== 'string' || !/^\S{1,64}$/.test(sessionId)) {
-        throwIpcError('INVALID_PARAMS', 'session_id required');
+    if (method === 'personal_usage_task_totals') {
+      const ids = params.session_ids;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 ||
+          ids.some(id => typeof id !== 'string' || !/^\S{1,64}$/.test(id))) {
+        throwIpcError('INVALID_PARAMS', 'invalid session_ids');
       }
-      const boundId = await readAwbSessionIdBinding(sessionId);
+      const bindings = await readAwbSessionIdBindings([...new Set<string>(ids)]);
+      const boundIds = [...new Set(bindings.values())];
       if (scope !== getActiveAppSession().generation || !readAwbSessionCredentials()) {
         throwIpcError('INTERNAL', 'Beatrice 账号已切换，请重试');
       }
-      const result = boundId
-        ? await getPersonalUsageTaskTotal(boundId, params.start_date, params.end_date)
-        : null;
+      const { totals, errors } = boundIds.length
+        ? await getPersonalUsageTaskTotals(boundIds, params.start_date, params.end_date)
+        : { totals: {}, errors: [] };
       if (scope !== getActiveAppSession().generation || !readAwbSessionCredentials()) {
         throwIpcError('INTERNAL', 'Beatrice 账号已切换，请重试');
       }
-      return { result };
+      return { result: {
+        totals: Object.fromEntries([...bindings].flatMap(([desktopId, boundId]) =>
+          Object.hasOwn(totals, boundId) ? [[desktopId, totals[boundId]]] : [])),
+        errors,
+      } };
     }
     try {
       const client = createAwbNodeClient();
