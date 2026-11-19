@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html
 import json
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -125,6 +127,7 @@ def list_comments(session: Session, issue_id: str) -> list[tm.TeamComment]:
 
 
 TIMELINE_PAGE_SIZE = 80
+_MARKDOWN_ESCAPE = re.compile(r"\\([!-/:-@\x5b-\x60{-~])")
 
 
 def _timeline_cursor(cursor: str | None) -> tuple[str, str] | None:
@@ -608,7 +611,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
             C = tm.TeamComment
-            if not q.strip():
+            needle = q.strip().casefold()
+            if not needle:
                 return ok([])
             root = aliased(C)
             rows = session.execute(select(
@@ -619,13 +623,23 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     C.issue_id == issue.id, C.deleted_at.is_(None),
                     C.quick_action_id.is_(None),
                     or_(C.type != "system", C.author_type == "system"),
-                    func.lower(C.content).contains(q.casefold(), autoescape=True)).order_by(
-                        func.coalesce(root.created_at, C.created_at), C.thread_root_id, C.created_at, C.id).limit(2000))
-            return ok([{
-                "id": ident, "content": content, "thread_root_id": thread_id,
-                "thread_created_at": thread_created_at, "thread_resolved": resolved_at is not None,
-                "conclusion_comment_id": conclusion_id, "thread_is_quick_action": quick_action_id is not None,
-            } for ident, content, thread_id, thread_created_at, resolved_at, conclusion_id, quick_action_id in rows])
+                    or_(func.lower(C.content).contains(needle, autoescape=True),
+                        C.content.contains("\\", autoescape=True), C.content.like("%&%;%"))).order_by(
+                        func.coalesce(root.created_at, C.created_at), C.thread_root_id, C.created_at, C.id)
+                                   .execution_options(yield_per=100))
+            hits = []
+            for ident, content, thread_id, thread_created_at, resolved_at, conclusion_id, quick_action_id in rows:
+                if needle not in content.casefold() and needle not in html.unescape(_MARKDOWN_ESCAPE.sub(r"\1", content)).casefold():
+                    continue
+                hits.append({
+                    "id": ident, "content": content, "thread_root_id": thread_id,
+                    "thread_created_at": thread_created_at, "thread_resolved": resolved_at is not None,
+                    "conclusion_comment_id": conclusion_id, "thread_is_quick_action": quick_action_id is not None,
+                })
+                if len(hits) == 2000:
+                    break
+            rows.close()
+            return ok(hits)
 
     @router.get("/v1/issues/{issue_id}/timeline/attachments")
     def timeline_attachments(issue_id: str, user: dict = Depends(current_user)):

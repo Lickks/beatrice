@@ -271,6 +271,15 @@ def test_timeline_pages_mix_activity_and_comments_with_context(monkeypatch) -> N
     assert hits[0]["conclusion_comment_id"] == reply["id"]
 
 
+def test_timeline_search_includes_escaped_punctuation_and_entities() -> None:
+    e = Env()
+    comment = e.post(content=r"First a\*b, then Chips &amp; Salsa")
+    for query in ("a*b", "Chips & Salsa"):
+        result = e.req("GET", f"/issues/{e.issue['id']}/timeline/search", params={"q": query})
+        assert result.status_code == 200, result.text
+        assert [hit["id"] for hit in result.json()["result"]] == [comment["id"]]
+
+
 def test_quoted_mentions_escaped_by_client_do_not_parse() -> None:
     # 客户端批注把引用里的标点转成实体（reply-annotation.ts quoteText）
     quoted = "> &#91;@Eve&#93;&#40;mention&#58;//employee/e1&#41;\n\nok [@Bob](mention://member/u2)"

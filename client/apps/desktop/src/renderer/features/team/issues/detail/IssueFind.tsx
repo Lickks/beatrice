@@ -86,10 +86,34 @@ function markdownTextNodes(content: string): string[] {
   const cached = MARKDOWN_TEXT_CACHE.get(content);
   if (cached) return cached;
   const texts: string[] = [];
+  let entityDecoder: HTMLTextAreaElement | undefined;
+  const decodeEntities = (text: string) => text.replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/gi, (entity) => {
+    entityDecoder ??= document.createElement('textarea');
+    entityDecoder.innerHTML = entity;
+    return entityDecoder.value;
+  });
   const visit = (node: JSONContent) => {
-    const source = node.text ?? node.attrs?.label;
-    if (typeof source === 'string' && source) texts.push(source.toLowerCase());
-    node.content?.forEach(visit);
+    if (typeof node.attrs?.label === 'string') texts.push(decodeEntities(node.attrs.label).toLowerCase());
+    let text = '';
+    let lastMarks = '';
+    const flush = () => {
+      if (text) texts.push(text.toLowerCase());
+      text = '';
+      lastMarks = '';
+    };
+    for (const child of node.content ?? []) {
+      if (typeof child.text !== 'string') {
+        flush();
+        visit(child);
+        continue;
+      }
+      const marks = JSON.stringify(child.marks ?? []);
+      if (marks !== lastMarks) flush();
+      const code = node.type === 'codeBlock' || child.marks?.some((mark) => mark.type === 'code');
+      text += code ? child.text : decodeEntities(child.text);
+      lastMarks = marks;
+    }
+    flush();
   };
   visit(markdownToDoc(content, true));
   if (content.length <= 2000) {
@@ -150,7 +174,7 @@ export function timelineMatches(
     });
   }
   for (const run of runs) {
-    if (!run.timeline_output || sourceRuns.has(run.id) || !run.timeline_output.toLowerCase().includes(needle)) continue;
+    if (!run.timeline_output || sourceRuns.has(run.id)) continue;
     const trigger = run.trigger_comment_id && loadedComments.get(run.trigger_comment_id);
     const root = trigger && loadedComments.get(trigger.thread_root_id);
     if (root) {
