@@ -3927,9 +3927,7 @@ function CollapsedView({
   // 折叠视图会把失败误传成"完成了")。
   const urgentSet = useSessionAttentionUrgencySet();
   // delayed-create:与 ExpandedView 同——单按钮 navigate transient draft 单例。
-  // 与展开态 SidebarTopNav 的通用「新建」同口径:只 navigate,不清空 newMakerDraft,
-  // 保留用户上次在草稿页选好的「对话或选择项目」(切走再回来不重置);清空语义只属于
-  // 「新建对话」等显式入口(handleCreateDialogue)。
+  // 与展开态 SidebarTopNav 采用同一个通用新建意图，由草稿页解析项目。
   const handleNewCCS = useCallback(() => {
     navigate('/cc-agent/new', { state: makeNewMakerRouteState('generic') });
   }, [navigate]);

@@ -4708,6 +4708,17 @@
       "fullAccessDisabled": "遠端 IM 不支援完全訪問，避免無法安全確認的操作被直接執行。",
       "permissionModeDisabled": "遠端 IM 使用 Beatrice 桌面端確認策略，因此該權限模式不可用。"
     },
+    "soloTasks": {
+      "title": "Solo 任務",
+      "defaultProject": "預設專案",
+      "defaultProjectHint": "適用於從「新增」開啟的空白任務。",
+      "lastProject": "沿用上次選擇",
+      "idleArchive": "自動封存閒置任務",
+      "idleArchiveHint": "封存後可從側邊欄復原。",
+      "off": "關閉",
+      "idleDays_other": "閒置 {{count}} 天",
+      "saveFailed": "無法儲存 Solo 偏好設定。"
+    },
     "composer": {
       "followUp": {
         "label": "Solo 執行中的傳送方式",

@@ -43,6 +43,7 @@ vi.mock('../WindowBehaviorSection', () => ({
 }));
 vi.mock('../AwbModelCatalogSection', () => ({ AwbModelCatalogSection: Stub }));
 vi.mock('../ComposerSendShortcutSection', () => ({ ComposerSendShortcutSection: Stub }));
+vi.mock('../SoloTaskPreferencesSection', () => ({ SoloTaskPreferencesSection: Stub }));
 vi.mock('../KeyboardShortcutsSection', () => ({ KeyboardShortcutsSection: Stub }));
 vi.mock('../AgentIslandSection', () => ({ AgentIslandSection: Stub }));
 vi.mock('../LanguageSection', () => ({ LanguageSection: Stub }));

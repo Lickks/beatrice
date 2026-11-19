@@ -2551,6 +2551,18 @@
         "selectAria": "Select default terminal shell"
       }
     },
+    "soloTasks": {
+      "title": "Solo tasks",
+      "defaultProject": "Default project",
+      "defaultProjectHint": "Applies to a blank task opened from New.",
+      "lastProject": "Use the last selection",
+      "idleArchive": "Archive idle tasks",
+      "idleArchiveHint": "Archived tasks can be restored from the sidebar.",
+      "off": "Off",
+      "idleDays_other": "After {{count}} days",
+      "idleDays_one": "After {{count}} day",
+      "saveFailed": "Could not save the Solo preference."
+    },
     "composer": {
       "title": "Message input",
       "followUp": {

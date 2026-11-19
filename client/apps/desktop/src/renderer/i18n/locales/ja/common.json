@@ -2550,6 +2550,17 @@
         "selectAria": "デフォルトターミナルシェルを選択"
       }
     },
+    "soloTasks": {
+      "title": "Solo タスク",
+      "defaultProject": "既定のプロジェクト",
+      "defaultProjectHint": "「新規」で開いた空のタスクに適用します。",
+      "lastProject": "前回の選択を使う",
+      "idleArchive": "未使用タスクを自動でアーカイブ",
+      "idleArchiveHint": "サイドバーから復元できます。",
+      "off": "オフ",
+      "idleDays_other": "未使用が {{count}} 日間",
+      "saveFailed": "Solo の設定を保存できませんでした。"
+    },
     "composer": {
       "title": "メッセージ入力",
       "followUp": {

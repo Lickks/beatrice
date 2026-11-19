@@ -26,6 +26,7 @@ import { RemoteControlSection } from './RemoteControlSection';
 import { NotificationSection } from './NotificationSection';
 import { WindowBehaviorSection, showsWindowBehaviorSection } from './WindowBehaviorSection';
 import { ComposerSendShortcutSection } from './ComposerSendShortcutSection';
+import { SoloTaskPreferencesSection } from './SoloTaskPreferencesSection';
 import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
 import { LanguageSection } from './LanguageSection';
 import { LogoutSection } from './LogoutSection';
@@ -425,6 +426,11 @@ export function SettingsView() {
                 >
                   <ComposerSendShortcutSection />
                 </section>
+                {isAwbProductModeEnabled() && (
+                  <section id="settings-solo-tasks" className="py-[18px]" aria-label={t('settings.soloTasks.title')}>
+                    <SoloTaskPreferencesSection />
+                  </section>
+                )}
 
                 {/* Section — Experimental (py 18)
                     内部按 EXPERIMENTAL_FEATURES 注册表渲染; admin-only 项对非 admin 用户

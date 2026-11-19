@@ -149,11 +149,13 @@ import {
 } from '@/state/pendingFirstMessage';
 import {
   clearDraftAndNotify as clearComposerDraftAndNotify,
+  getDraftPresence,
   getDraft as getComposerDraft,
   plainTextToTiptapDoc,
   restoreRemoteOptimisticDraft,
   saveDraft as saveComposerDraft,
 } from '@/lib/composerDraftStore';
+import { useSoloTaskPreferences } from '@/hooks/useSoloTaskPreferences';
 import type { JSONContent } from '@tiptap/core';
 import { base64ToUint8Array } from '@/lib/fileTypeInference';
 import {
@@ -630,6 +632,7 @@ interface DraftTargetRequest {
 export function NewMakerDraftRoute() {
   const { t } = useTranslation();
   const { dataOwnerId } = useAuth();
+  const { defaultProject } = useSoloTaskPreferences(dataOwnerId);
   const draft = useNewMakerDraft();
   const location = useLocation();
   const navigate = useNavigate();
@@ -639,6 +642,7 @@ export function NewMakerDraftRoute() {
   );
   const handledDialogueTargetRequestRef = useRef<string | null>(null);
   const modePickerSelectionSeqRef = useRef(0);
+  const defaultProjectRequest = useRef<{ key: string; previous: string | null; seq: number; applied: boolean } | null>(null);
   // 首参 914=内容封顶宽(→ inputWidth 封顶 934):大屏留出左右呼吸空间,不再顶满全宽;
   // 与进行中对话页(CCAgentSessionView 同传 914)一致,发送首条消息时输入框宽度不跳变。
   // minWidth=640:小屏兜一个体面下限(与对话页对称);窄于下限时 hook 自动回落成
@@ -2909,6 +2913,29 @@ export function NewMakerDraftRoute() {
     sendInFlightRef.current = value;
     setSendInFlight(value);
   }, []);
+
+  useLayoutEffect(() => {
+    if (location.state?.workspacePrompt !== 'generic' || !defaultProject || !awbRequireRemoteWorkspace()) return;
+    const current = getDraft();
+    if (defaultProjectRequest.current?.key !== location.key) {
+      defaultProjectRequest.current = {
+        key: location.key, previous: current.workingDir, seq: modePickerSelectionSeqRef.current, applied: false,
+      };
+    }
+    const request = defaultProjectRequest.current;
+    if (request.applied) return;
+    if (current.deviceLinkDeviceId || current.workingDir !== request.previous ||
+      modePickerSelectionSeqRef.current !== request.seq || getDraftPresence(NEW_MAKER_DRAFT_KEY) ||
+      sendInFlightRef.current) {
+      request.applied = true;
+      return;
+    }
+    if (!projectPickerOptions.some(({ path }) => path === defaultProject)) return;
+    request.applied = true;
+    if (current.workingDir !== defaultProject) {
+      applyDraftTarget({ deviceId: null, deviceName: null, workingDir: defaultProject });
+    }
+  }, [applyDraftTarget, defaultProject, location.key, location.state, projectPickerOptions]);
 
   /**
    * 换设备(#807)。**一并清掉 workingDir 与 extraDirs** —— 上一台机器的路径在新机器上

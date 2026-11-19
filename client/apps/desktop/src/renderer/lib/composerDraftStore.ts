@@ -364,6 +364,12 @@ export function getDraftPresence(sessionId: string): boolean {
   return draftHasContent(drafts.get(draftKey(sessionId)));
 }
 
+export function getDraftSessionIds(): string[] {
+  const prefix = ownerPrefix();
+  return [...drafts].flatMap(([key, draft]) =>
+    key.startsWith(prefix) && draftHasContent(draft) ? [key.slice(prefix.length)] : []);
+}
+
 /**
  * Subscribe to has-content flips for `sessionId`. Returns an unsubscribe fn.
  * The sidebar's SessionItem uses this (via `useComposerDraftPresence`) to show

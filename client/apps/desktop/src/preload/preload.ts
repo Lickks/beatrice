@@ -5113,6 +5113,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         }),
     },
     sessions: {
+      archiveIdleSolo: (days: number, protectedIds: string[]): Promise<number> =>
+        ipcRenderer.invoke('local-db:sessions:archive-idle-solo', days, protectedIds),
       list: (
         limit?: number,
         status?: string,

@@ -999,6 +999,8 @@ import {
   type InterruptedTurnErrorSignals,
 } from './interruptedTurnAutoResume.js';
 import { readInterruptedTurnAutoResumeSettings } from '../maker-host/interrupted-turn-auto-resume-store.js';
+import { archiveIdleSoloTasks } from '../localDb/soloIdleArchive.js';
+import { IDLE_ARCHIVE_DAYS } from '../../shared/soloTaskPreferences.js';
 import {
   broadcastGhostMessageBlocked,
   broadcastGhostMessageRewritten,
@@ -11439,6 +11441,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       inputCoordinator.hasQueuedItemWhere(sessionId, () => true, { includeRecovery: true })
     );
   };
+
+  ipcMain.handle('local-db:sessions:archive-idle-solo', async (event, days: unknown, protectedIds: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (isDeviceLinkInvoke()) throwIpcError('INVALID_PARAMS', 'Solo maintenance is local to the account');
+    const preference = IDLE_ARCHIVE_DAYS.find((allowed) => allowed === days);
+    if (!preference || !Array.isArray(protectedIds) || protectedIds.length > 10_000 ||
+      !protectedIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) {
+      throwIpcError('INVALID_PARAMS', 'Invalid Solo archive preference or protected sessions');
+    }
+    return archiveIdleSoloTasks(preference, new Set<string>(protectedIds), (id) =>
+      Boolean(maker.getSession(id) || worktreeStore.get(id) || getPendingInteractionsForSession(id).length) ||
+      sessionTurnActivityTracker.isSessionInTurn(id) ||
+      inputCoordinator.hasPendingQueuedWork(id) ||
+      inputCoordinator.hasQueuedItemWhere(id, () => true, { includeRecovery: true }));
+  });
 
   const orcaTeamService = createOrcaTeamService({
     captureControlAuthority: captureOrcaTaskAuthority,

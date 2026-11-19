@@ -49,6 +49,7 @@ vi.mock('../McpServersSection', () => ({ McpServersSection: () => null }));
 vi.mock('../NotificationSection', () => ({ NotificationSection: () => null }));
 vi.mock('../AwbModelCatalogSection', () => ({ AwbModelCatalogSection: () => null }));
 vi.mock('../ComposerSendShortcutSection', () => ({ ComposerSendShortcutSection: () => null }));
+vi.mock('../SoloTaskPreferencesSection', () => ({ SoloTaskPreferencesSection: () => null }));
 vi.mock('../KeyboardShortcutsSection', () => ({ KeyboardShortcutsSection: () => null }));
 vi.mock('../AgentIslandSection', () => ({ AgentIslandSection: () => null }));
 vi.mock('../LanguageSection', () => ({ LanguageSection: () => null }));

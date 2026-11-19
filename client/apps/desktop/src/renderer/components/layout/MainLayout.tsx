@@ -81,6 +81,7 @@ import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useSidebarCardMode } from '@/hooks/useSidebarCardMode';
 import { useSidebarPeek } from '@/hooks/useSidebarPeek';
+import { useSoloIdleArchive } from '@/hooks/useSoloIdleArchive';
 import { useRetainedRightSidebarMount } from '@/hooks/useRetainedRightSidebarMount';
 import {
   useRightSidebarResize,
@@ -483,6 +484,7 @@ export function MainLayout() {
     },
     [routeSessionId, splitGroup.root],
   );
+  useSoloIdleArchive(splitVisibleSessionIds.length ? splitVisibleSessionIds : routeSessionId ? [routeSessionId] : []);
 
   const syncAgentIslandVisibleSession = useCallback(() => {
     // 上报平台无关:非 mac 没有岛面,但主进程的状态机照旧运行,侧栏完成绿点的
@@ -1111,7 +1113,7 @@ export function MainLayout() {
           return;
         }
         applicationMenuLog.info('new-maker shortcut invoked, navigating to /cc-agent/new');
-        navigate('/cc-agent/new');
+        navigate('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
       })
       .catch((err: unknown) => {
         applicationMenuLog.warn('new-maker shortcut routing failed', err);
@@ -1149,9 +1151,9 @@ export function MainLayout() {
         case 'new-maker':
           // 等价于 CCAgentSidebarUpper.handleNewCCS (sidebar 顶部 "+ New Maker" 按钮):
           // 单步 navigate 到 /cc-agent/new, draft 状态由 NewMakerDraftRoute 自己读取。
-          // 不重置 workingDir —— sidebar 按钮也不重置, 保留用户上次的目录上下文。
+          // 草稿页负责应用通用新建的项目偏好，继续保留已有草稿。
           applicationMenuLog.info('new-maker invoked, navigating to /cc-agent/new');
-          navigate('/cc-agent/new');
+          navigate('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
           break;
         case 'new-maker-shortcut':
           handleNewMakerShortcut();

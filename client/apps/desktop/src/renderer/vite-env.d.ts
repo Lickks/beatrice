@@ -4379,6 +4379,7 @@ interface ElectronAPI {
       ) => () => void;
     };
     sessions: {
+      archiveIdleSolo: (days: number, protectedIds: string[]) => Promise<number>;
       list: (
         limit?: number,
         status?: 'active' | 'archived' | 'all',

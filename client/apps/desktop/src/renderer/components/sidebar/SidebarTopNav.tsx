@@ -71,11 +71,7 @@ export function SidebarTopNav({
   // 呼吸留给单条卡片;见 AttentionDot 头部的形态规范)。
   const hasGhostUnread = useAnyGhostUnread();
 
-  // 通用「新建」入口:只 navigate 到草稿页,不清空 newMakerDraft。
-  // 之前这里会把 workingDir / remoteHostId / extraDirs 清成默认,导致用户在草稿页
-  // 选好「对话或选择项目」后,切到别的会话再点「新建」回来时选择被重置为默认、需要
-  // 重新选。草稿页的选择由 newMakerDraft store 持久化(见 state/newMakerDraft.ts),
-  // 通用新建应保留上次选择;「新建对话」等显式入口才负责清空(见 CCAgentSidebarUpper)。
+  // 由草稿页按现有草稿、默认项目和最近选择的顺序解析通用新建目标。
   const handleNew = useCallback(() => {
     navigate('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
   }, [navigate]);
