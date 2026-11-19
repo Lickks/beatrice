@@ -11,6 +11,7 @@
  * - `offerBeatrice`：团队空间还没有内置助手 Amadeus 时在顶部出「启用」条（浮动对话用），启用后切到它开新对话
  */
 import { Bot, Maximize2, Minus, SquarePen, X } from 'lucide-react';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -56,6 +57,7 @@ export function DockChatPanel({
   minimize?: boolean;
 }) {
   const { t } = useTranslation('teamChat');
+  const newChatKeys = useAppShortcutDisplay('team-new-floating-chat');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const { chats, setChats, employees, employeesLoaded, running, awaiting, projects, loaded, loadChats } = useChatData(spaceId);
@@ -184,7 +186,7 @@ export function DockChatPanel({
         newDraftId={newDraftId}
         windowChrome={windowChrome}
         headerStart={
-          <TeamTip text={t('dock.new')}>
+          <TeamTip text={t('dock.new')} keys={minimize ? newChatKeys : undefined}>
             <button type="button" aria-label={t('dock.new')} className={DOCK_ICON_BUTTON} onClick={startNew}>
               <SquarePen size={15} />
             </button>

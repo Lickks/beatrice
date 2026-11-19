@@ -61,6 +61,12 @@ if SOLO:
         "and title, so do not write the title again next to the link. These links notify nobody."
     )
 
+else:
+    LIST_TOOLS_DESC += (
+        ' In a team conversation, category "chat" includes chat_wakeup_create and related tools. '
+        "Use them to return to the same conversation after a deadline, an observed condition, or a check."
+    )
+
 TOOLS = [
     {
         "name": "list_tools",

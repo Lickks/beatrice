@@ -478,6 +478,10 @@ def _workflow_chat() -> str:
         "- If asked about issues, use `issue_list {}` or `issue_get {issue_id}`\n"
         "- If asked about the team space, use `space_get {}`\n"
         "- If asked to perform actions (create issues, update status, etc.), use the appropriate tools\n"
+        "- When you contact someone or delegate work for the user, use chat_wakeup_create before replying if the "
+        "user needs a decision, an answer, a review or completed work. Tell the user what you will "
+        "wait for and until when. Also create a wakeup if you promise to report back. For a one-way notice, skip the "
+        "wakeup. If it is unclear whether they want the outcome, ask in your reply. For recurring work use an automation.\n"
         "- If the task requires code changes, use `repo_checkout {url}` to get the code first. Pass `ref` when you need "
         "an exact revision\n"
         "- Keep responses concise and direct\n\n"
@@ -1035,6 +1039,8 @@ def _chat_prompt(f: _Facts) -> str:
         out += "Audience: direct room.\n\n"
     if channel is not None:
         out += _channel_awareness(channel)
+    if system_input := f.ctx.get("chat_system_input"):
+        return out + "Beatrice scheduled this turn:\n" + system_input
     # 连发几条时每轮各答各的：先找挂在这次运行（或它重跑的那次）上的用户消息，找不到才用最新一条
     def _user_msg(run_id: str | None) -> tm.TeamChatMessage | None:
         q = select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == f.run.chat_id,
@@ -1055,6 +1061,13 @@ def _chat_prompt(f: _Facts) -> str:
     content = msg.content if msg else f.run.handoff_note
     rendered = normalize_selected_skill_links(content, f.installed_skill_names) if direct is not None else content
     out += f"User message:\n{rendered}\n"
+    guidance = f.session.scalars(select(tm.TeamChatMessage).join(
+        tm.TeamChatGuidance, tm.TeamChatGuidance.message_id == tm.TeamChatMessage.id,
+    ).where(tm.TeamChatMessage.run_id == f.run.id, tm.TeamChatGuidance.status == "retry_input")
+        .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id))
+    for line in guidance:
+        if msg is None or line.id != msg.id:
+            out += f"\nAdditional guidance from the user:\n{line.content}\n"
     out += _referenced_issue(f, content)
     attachments = list(f.session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id).order_by(tm.TeamAttachment.created_at)

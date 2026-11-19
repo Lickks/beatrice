@@ -3481,6 +3481,10 @@
           "label": "新建任务",
           "description": "打开新建任务窗口"
         },
+        "team-new-floating-chat": {
+          "label": "新建浮动对话",
+          "description": "打开浮窗并新建对话"
+        },
         "team-toggle-chat": {
           "label": "打开或关闭对话",
           "description": "开关右下角的对话；「私聊」开着时关掉它"

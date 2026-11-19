@@ -48,6 +48,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   run_id: string | null;
+  wakeup_id?: string | null;
   failure_reason: string | null;
   /** 用户已在对话里忽略这条失败回复：失败卡片与列表红点都不再显示 */
   failure_dismissed?: boolean;
@@ -78,6 +79,7 @@ export interface ChatQueued {
   status: string;
   created_at: string;
   message_id: string | null;
+  wakeup_id?: string | null;
   content: string;
 }
 
@@ -88,6 +90,20 @@ export interface ChatPending {
   started_at?: string | null;
   wait_reason?: string | null;
   queued: ChatQueued[];
+  can_supplement?: boolean;
+}
+
+export interface ChatWakeup {
+  id: string;
+  title: string;
+  kind: 'time' | 'condition' | 'check';
+  status: 'active' | 'fired' | 'expired' | 'cancelled' | 'failed';
+  source_message_id: string | null;
+  last_run_id: string | null;
+  last_run_status: string | null;
+  next_eval_at: string;
+  expires_at: string;
+  end_reason: string | null;
 }
 
 export interface ChatReadReceipt {
@@ -120,11 +136,12 @@ export const chatApi = {
   messages: (id: string, before?: string) =>
     teamApi.get<MessagesPage>(`/team/v1/chats/${id}/messages${qs({ before, limit: 50 })}`),
   send: (id: string, content: string, attachmentIds: string[], requestId: string) =>
-    teamApi.post<{ message: ChatMessage | null; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/messages`, {
+    teamApi.post<{ message: ChatMessage | null; run_id: string; queued: boolean; steered: boolean }>(`/team/v1/chats/${id}/messages`, {
       content,
       attachment_ids: attachmentIds,
       locale: titleLocale(),
       request_id: requestId,
+      steer: true,
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
   readAll: (spaceId: string) => teamApi.post<ChatReadReceipt>(`/team/v1/spaces/${spaceId}/chats/read-all`),
@@ -136,6 +153,11 @@ export const chatApi = {
       locale: titleLocale(),
     }),
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
+  wakeups: (id: string) => teamApi.get<ChatWakeup[]>(`/team/v1/chats/${id}/wakeups`),
+  cancelWakeup: (id: string, wakeupId: string) =>
+    teamApi.post<ChatWakeup>(`/team/v1/chats/${id}/wakeups/${wakeupId}/cancel`),
+  retryWakeup: (id: string, wakeupId: string) =>
+    teamApi.post<ChatWakeup>(`/team/v1/chats/${id}/wakeups/${wakeupId}/retry`),
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string; attachments: UploadedBlob[] }[] }>(
       `/team/v1/chats/${id}/queued${qs({ run_id: runId })}`,

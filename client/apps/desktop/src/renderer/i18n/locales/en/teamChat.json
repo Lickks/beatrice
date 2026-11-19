@@ -125,7 +125,21 @@
     "label": "Choose a skill",
     "group": "Skills"
   },
+  "wakeups": {
+    "heading": "Follow-ups ({{count}} active)",
+    "cancel": "Cancel follow-up",
+    "retry": "Retry update",
+    "active": "Waiting",
+    "fired": "Triggered",
+    "expired": "Time limit reached",
+    "cancelled": "Cancelled",
+    "failed": "Could not start",
+    "reportFailed": "Update failed",
+    "reportPending": "Update queued"
+  },
   "input": {
+    "sendCurrentRun": "Sends to the current run",
+    "sendAfterRun": "Sends after the current run",
     "label": "Message",
     "placeholder": "Message {{name}}…",
     "disabled": "Sending is not available",
@@ -156,6 +170,8 @@
     "othersUnread": "{{count}} other chats with new replies"
   },
   "floating": {
+    "quickEmployee": "Quick chat employee",
+    "autoEmployee": "Choose automatically",
     "title": "Chat",
     "default": "Open chat",
     "unread": "{{count}} unread, open chat",

@@ -433,3 +433,56 @@ def test_renaming_a_chat_does_not_move_it_in_the_list(cp: Cp, me: Node) -> None:
         assert renamed["title"] == "acc-改名后"
         assert renamed["updated_at"] == before, "改名不该刷新排序时间"
         assert order() == [newer["id"], older["id"]], "改名把对话顶到了列表最上面"
+
+
+@pytest.mark.case("W-1181")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_running_chat_receives_guidance_and_ineligible_input_stays_queued(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, fake({"bash": "sleep 12"}, {"text": "first turn never received guidance"}))
+        pending = wait_head_status(me, cid, "running", timeout=40)
+        assert pending["can_supplement"]
+        # Let the real engine enter the tool call before injecting the additional input.
+        time.sleep(2)
+        marker = acc_name("guidance")
+        submission = {"content": fake({"text": marker}), "steer": True, "locale": "zh-CN"}
+        guidance = must(team("POST", f"/chats/{cid}/messages", me, submission), "发送当前轮插话")
+        assert guidance["steered"] and guidance["run_id"] == first["run_id"] and not guidance["queued"]
+        fallback_text = acc_name("queued")
+        fallback = must(team("POST", f"/chats/{cid}/messages", me, {
+            "content": "[chosen](slash://skill/tsk_unknown)\n" + fake({"text": fallback_text}),
+            "steer": True, "locale": "zh-CN",
+        }), "带技能的输入回落排队")
+        assert fallback["queued"] and not fallback["steered"]
+        reply = wait_reply(me, cid, 1, timeout=70)
+        assert reply["run_id"] == first["run_id"] and marker in reply["content"], reply
+        later = wait_reply(me, cid, 2, timeout=45)
+        assert later["run_id"] == fallback["run_id"] and fallback_text in later["content"], later
+        assert sum(row["id"] == guidance["message"]["id"] for row in messages(me, cid)) == 1
+
+
+@pytest.mark.case("W-1182")
+def test_chat_reminder_resumes_the_same_conversation_and_archive_stops_future_checks(cp: Cp, me: Node) -> None:
+    with team_space(cp, me, "claude") as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        marker = acc_name("wakeup")
+        send(me, cid, fake(
+            {"tool": "chat_wakeup_create", "input": {
+                "title": "acc-汇报", "instruction": fake({"text": marker}), "after_seconds": 5,
+            }},
+            {"tool": "chat_wakeup_create", "input": {
+                "title": "acc-晚一点", "instruction": "Report back later", "after_seconds": 120,
+            }},
+            {"text": "acc-等待汇报"},
+        ))
+        first = wait_reply(me, cid, 1, timeout=45)
+        update = wait_reply(me, cid, 2, timeout=85)
+        assert first["run_id"] != update["run_id"] and marker in update["content"], update
+        wakeups = must(team("GET", f"/chats/{cid}/wakeups", me), "读对话跟进")
+        rows = {row["title"]: row for row in wakeups}
+        assert rows["acc-汇报"]["id"] == update["wakeup_id"] and rows["acc-汇报"]["status"] == "fired"
+        assert rows["acc-晚一点"]["status"] == "active"
+        must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": True}), "归档原对话")
+        updated = must(team("GET", f"/chats/{cid}/wakeups", me), "读归档后的跟进")
+        assert {row["title"]: row["status"] for row in updated} == {"acc-汇报": "fired", "acc-晚一点": "cancelled"}

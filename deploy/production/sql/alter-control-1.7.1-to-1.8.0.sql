@@ -575,6 +575,48 @@ WHERE requester_user_id IS NULL AND creator_type = 'employee' AND origin_type IN
 -- 个人固定常用团队空间，原有成员的 pinned_at 保持 NULL。
 SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_members' AND COLUMN_NAME = 'pinned_at'), 'DO 0', 'ALTER TABLE team_members ADD COLUMN pinned_at VARCHAR(40) NULL');
 PREPARE schema_stmt FROM @stmt; EXECUTE schema_stmt; DEALLOCATE PREPARE schema_stmt;
+CREATE TABLE IF NOT EXISTS team_chat_guidance (
+	message_id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	author_id VARCHAR(64) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (message_id),
+	KEY idx_team_chat_guidance_chat (chat_id, status),
+	KEY idx_team_chat_guidance_due (status, updated_at),
+	KEY idx_team_chat_guidance_run (run_id, status)
+)CHARSET=utf8mb4 ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS team_chat_wakeups (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	requester_id VARCHAR(64) NOT NULL,
+	employee_id VARCHAR(64) NOT NULL,
+	source_run_id VARCHAR(64) NOT NULL,
+	source_message_id VARCHAR(64),
+	last_run_id VARCHAR(64),
+	generation VARCHAR(64) NOT NULL,
+	kind VARCHAR(16) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	title VARCHAR(120) NOT NULL,
+	instruction TEXT NOT NULL,
+	condition_json JSON,
+	expires_at VARCHAR(40) NOT NULL,
+	next_eval_at VARCHAR(40) NOT NULL,
+	interval_seconds INTEGER,
+	check_count INTEGER NOT NULL DEFAULT 0,
+	end_reason VARCHAR(48),
+	last_note VARCHAR(500),
+	created_at VARCHAR(40) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_chat_wakeups_chat (chat_id, status),
+	KEY idx_team_chat_wakeups_due (status, next_eval_at),
+	KEY idx_team_chat_wakeups_requester (space_id, requester_id, status)
+)CHARSET=utf8mb4 ENGINE=InnoDB;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

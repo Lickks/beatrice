@@ -256,6 +256,7 @@ describe('ChatPage', () => {
         attachment_ids: [],
         locale: 'zh-CN',
         request_id: expect.any(String),
+        steer: true,
       }),
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e1', project_id: null });
@@ -351,7 +352,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String) }),
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String), steer: true }),
     );
   });
 
@@ -707,7 +708,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.getByText('pasted-text.txt')).toBeTruthy());
     // 只有附件也能发（照 Solo 的判空）
     fireEvent.click(await screen.findByRole('button', { name: 'input.send' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '', attachment_ids: ['b1'], locale: 'zh-CN', request_id: expect.any(String) }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '', attachment_ids: ['b1'], locale: 'zh-CN', request_id: expect.any(String), steer: true }));
   });
 
   it('sends with Enter in an existing chat', async () => {
@@ -723,7 +724,7 @@ describe('ChatPage', () => {
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(input, 'hi');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String) }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String), steer: true }));
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
@@ -1014,7 +1015,7 @@ describe('ChatPage', () => {
 
     api.post.mockResolvedValue({ message: msg('m3', 'user', 'half-written', 'r1'), run_id: 'r1', queued: false });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String) }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String), steer: true }));
     await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe(''));
   });
 
@@ -1306,11 +1307,11 @@ describe('ChatPage', () => {
     expect(container.querySelector('[data-role="user"] .bg-\\[var\\(--msg-user-bg\\)\\]')).toBeTruthy();
   });
 
-  it('while a turn runs the send button turns into stop, and back to send once there is text (queued follow-up)', async () => {
+  it('shows which run will receive the input when sending during a turn', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
-      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', queued: [] },
+      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', can_supplement: true, queued: [] },
     });
     renderAt('/team/s1/chat?session=c1');
     expect(await screen.findByRole('button', { name: 'input.stop' })).toBeTruthy();
@@ -1318,6 +1319,7 @@ describe('ChatPage', () => {
     typeIn(screen.getByRole('textbox', { name: 'input.label' }) as Box, 'more');
     expect(await screen.findByRole('button', { name: 'input.send' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'input.stop' })).toBeNull();
+    expect(await screen.findByText('input.sendCurrentRun')).toBeTruthy();
   });
 
   it('narrow windows show one pane: the list, or the chat with a back button', async () => {
@@ -1619,6 +1621,7 @@ describe('ChatPage', () => {
         attachment_ids: [],
         locale: 'zh-CN',
         request_id: expect.any(String),
+        steer: true,
       }),
     );
     await waitFor(() => expect(boxText(input())).toBe(''));
@@ -1842,6 +1845,7 @@ describe('IssueChatDock', () => {
         attachment_ids: [],
         locale: 'zh-CN',
         request_id: expect.any(String),
+        steer: true,
       }),
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e2', project_id: null });
@@ -1869,6 +1873,7 @@ describe('IssueChatDock', () => {
         attachment_ids: ['b1'],
         locale: 'zh-CN',
         request_id: expect.any(String),
+        steer: true,
       }),
     );
   });

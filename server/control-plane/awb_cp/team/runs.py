@@ -932,6 +932,14 @@ class RunService:
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
                         tm.TeamChatCommand.type != "reply")):
                     continue
+                if run.chat_id:
+                    wakeups = self.ctx.services.get("chat_wakeups")
+                    if wakeups is not None and not wakeups.can_claim(session, run):
+                        self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+                        continue
+                    from awb_cp.team.chat import has_open_guidance
+                    if has_open_guidance(session, run.chat_id):
+                        continue
                 spec = self._workspace_spec(session, run)
                 why = self._claimable(session, run, spec.get("lock"))
                 if why == "lock":
@@ -1585,7 +1593,11 @@ class RunService:
         with self.ctx.session() as session:
             sup = session.get(tm.TeamRunSupplement, supplement_id)
             if sup is None:
-                raise TeamNotFound("supplement not found", "team_supplement_not_found")
+                chat = self.ctx.services.get("chat")
+                receipt = chat.ack_guidance(session, node_id, supplement_id, bool(body.get("delivered"))) if chat else None
+                if receipt is None:
+                    raise TeamNotFound("supplement not found", "team_supplement_not_found")
+                return receipt
             run = self._node_run(session, node_id, sup.run_id)
             if sup.status in ("delivered", "failed"):
                 return supplement_view(sup)
@@ -1642,6 +1654,9 @@ class RunService:
                     "text": format_supplement(sup.author_name, sup.content,
                                               by_employee=session.get(tm.TeamEmployee, sup.author_id) is not None),
                 })
+            chat = self.ctx.services.get("chat")
+            if chat is not None and reported:
+                commands.extend(chat.guidance_commands(session, node_id, reported))
         for payload in self.claim_for_node(node_id, resources):
             commands.append({"type": "run", "run": payload})
         return commands

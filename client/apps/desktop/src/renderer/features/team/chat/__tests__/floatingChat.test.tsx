@@ -4,6 +4,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { useTeamGlobalShortcuts } from '../../useTeamShortcut';
+import { getAppShortcutPlatform } from '@/lib/appShortcutStore';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
@@ -33,6 +35,7 @@ import {
   isFloatingChatRouteSuppressed,
   resetFloatingChatForTest,
   setAskDockOpen,
+  setFloatingChatEmployee,
   setFloatingChatEnabled,
   setFloatingChatOpen,
   useFloatingChatState,
@@ -87,13 +90,18 @@ function serve(extra: Record<string, unknown> = {}) {
   });
 }
 
+function FloatingChatWithShortcuts() {
+  useTeamGlobalShortcuts('s1');
+  return <FloatingChat />;
+}
+
 function renderAt(url: string) {
   // 应用根上有 Tooltip.Provider；发送中出现的按钮提示要它
   return render(
     <Tooltip.Provider>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
-          <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><FloatingChat /></SpaceCatalogProvider>} />
+          <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><FloatingChatWithShortcuts /></SpaceCatalogProvider>} />
         </Routes>
       </MemoryRouter>
     </Tooltip.Provider>,
@@ -336,6 +344,30 @@ describe('floating chat panel', () => {
     fireEvent.click(fab()!);
     await screen.findByRole('textbox', { name: 'input.label' });
     expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+  });
+
+  it('the new chat chord opens the configured employee and focuses the input', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('existing')],
+      '/team/v1/chats/existing/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/existing/pending': { run_id: null, status: null, queued: [] },
+    });
+    localStorage.setItem(LAST_CHAT, 'existing');
+    localStorage.setItem(LAST_EMPLOYEE, 'e1');
+    setFloatingChatEmployee('s1', 'e2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(document.querySelector('[data-chat-title]')?.textContent).toBe('Chat existing'));
+
+    const mac = getAppShortcutPlatform() === 'darwin';
+    const chord = { key: 'J', code: 'KeyJ', shiftKey: true, ctrlKey: !mac, metaKey: mac };
+    fireEvent.keyDown(window, chord);
+    await waitFor(() => expect(document.querySelector('[data-chat-title]')?.textContent).toBe('window.newChat'));
+    const textbox = await screen.findByRole('textbox', { name: 'input.label' });
+    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+    await waitFor(() => expect(document.activeElement).toBe(textbox));
+    fireEvent.keyDown(window, chord);
+    await waitFor(() => expect(fab()).toBeTruthy());
   });
 
   const twoChats = () => {

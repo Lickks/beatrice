@@ -403,6 +403,9 @@ describe('Team shortcuts', () => {
     const effective = getEffectiveAppShortcuts({}, 'win32');
     expect(effective.get('team-search')).toEqual([combo('KeyK', { ctrl: true })]);
     expect(effective.get('team-toggle-chat')).toEqual([combo('KeyJ', { ctrl: true })]);
+    expect(effective.get('team-new-floating-chat')).toEqual([combo('KeyJ', { ctrl: true, shift: true })]);
+    expect(getEffectiveAppShortcuts({}, 'darwin').get('team-new-floating-chat'))
+      .toEqual([combo('KeyJ', { meta: true, shift: true })]);
     expect(effective.get('team-toggle-right-sidebar')).toEqual([combo('Slash', { ctrl: true })]);
     expect(effective.get('team-go-back')).toEqual([combo('BracketLeft', { ctrl: true })]);
     expect(effective.get('team-go-forward')).toEqual([combo('BracketRight', { ctrl: true })]);
@@ -438,7 +441,8 @@ describe('Team shortcuts', () => {
     expect(effective.get('toggle-sidebar')).toEqual([combo('KeyJ', { ctrl: true })]);
     expect(effective.get('team-toggle-chat')).toEqual([]);
     expect(findAppShortcutConflict('toggle-sidebar', combo('KeyK', { ctrl: true }), {}, 'win32')).toBeNull();
-    expect(getEffectiveAppShortcuts({ 'team-toggle-chat': combo('KeyJ', { ctrl: true, shift: true }) }, 'win32').get('team-toggle-chat'))
-      .toEqual([combo('KeyJ', { ctrl: true, shift: true })]);
+    const overridden = getEffectiveAppShortcuts({ 'team-toggle-chat': combo('KeyJ', { ctrl: true, shift: true }) }, 'win32');
+    expect(overridden.get('team-toggle-chat')).toEqual([combo('KeyJ', { ctrl: true, shift: true })]);
+    expect(overridden.get('team-new-floating-chat')).toEqual([]);
   });
 });

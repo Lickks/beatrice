@@ -5,6 +5,7 @@ export const chatDetailKeys = {
   messages: (chatId: string) => ['chat', 'messages', chatId] as const,
   pending: (chatId: string) => ['chat', 'pending', chatId] as const,
   restores: (chatId: string) => ['chat', 'restores', chatId] as const,
+  wakeups: (chatId: string) => ['chat', 'wakeups', chatId] as const,
 };
 
 export interface ChatMessagesData {

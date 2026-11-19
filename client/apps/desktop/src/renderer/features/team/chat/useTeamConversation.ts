@@ -126,7 +126,7 @@ export function isConversationMetadataReply(message: NativeMessage): boolean {
 export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean } = { hasMore: false }): NativeMessage[] {
   const raw = native.state?.messages ?? [];
   const rawRuns = new Set(native.events.map((entry) => entry.runId));
-  const coveredRuns = new Set(metadata.flatMap((message) => message.role === 'user' && message.run_id ? [message.run_id] : []));
+  const coveredRuns = new Set(metadata.flatMap((message) => (message.role === 'user' || message.wakeup_id) && message.run_id ? [message.run_id] : []));
   const pendingRuns = new Set(pendingRunIds);
   // Replay still owns full runtime state and anchors. Only prose follows CP pagination;
   // execution order cannot identify this window because queued inputs may be prioritized.

@@ -125,7 +125,21 @@
     "label": "選擇技能",
     "group": "技能"
   },
+  "wakeups": {
+    "heading": "對話跟進（{{count}} 項進行中）",
+    "cancel": "取消跟進",
+    "retry": "重試回報",
+    "active": "等待中",
+    "fired": "已觸發",
+    "expired": "已到期限",
+    "cancelled": "已取消",
+    "failed": "啟動失敗",
+    "reportFailed": "回報失敗",
+    "reportPending": "回報已排程"
+  },
   "input": {
+    "sendCurrentRun": "交給正在執行的這一輪",
+    "sendAfterRun": "這一輪結束後傳送",
     "label": "消息",
     "placeholder": "給 {{name}} 發消息…",
     "disabled": "當前不能發送",
@@ -156,6 +170,8 @@
     "othersUnread": "另有 {{count}} 個對話有新回覆"
   },
   "floating": {
+    "quickEmployee": "快速對話助手",
+    "autoEmployee": "自動選擇",
     "title": "對話",
     "default": "開啟對話",
     "unread": "{{count}} 則未讀，開啟對話",

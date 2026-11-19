@@ -3482,6 +3482,10 @@
           "label": "New issue",
           "description": "Open the new issue dialog"
         },
+        "team-new-floating-chat": {
+          "label": "New floating conversation",
+          "description": "Start a new floating conversation"
+        },
         "team-toggle-chat": {
           "label": "Toggle chat",
           "description": "Open or close the chat at the bottom right; closes “Private chat” when it is open"

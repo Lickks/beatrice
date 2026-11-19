@@ -3284,6 +3284,10 @@
           "description": "跳轉到側邊欄第 8 個可見任務",
           "label": "切換到第 8 個任務"
         },
+        "team-new-floating-chat": {
+          "label": "新增浮動對話",
+          "description": "開啟浮窗並新增對話"
+        },
         "team-toggle-chat": {
           "label": "開啟或關閉對話",
           "description": "開關右下角的對話；「私聊」開著時關掉它"

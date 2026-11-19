@@ -10,7 +10,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { getAppShortcutDefinition, type AppShortcutId } from '../../../shared/appShortcuts';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 
-import { canToggleFloatingChat, isAskDockOpen, toggleFloatingChat } from './chat/floatingChatStore';
+import { canToggleFloatingChat, isAskDockOpen, startNewFloatingChat, toggleFloatingChat, useFloatingChatState } from './chat/floatingChatStore';
 import { pickerOwnsKey } from './components/pickerKeys';
 import { teamPath, teamSettingsPath } from './nav';
 
@@ -55,6 +55,7 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const chatPath = teamPath(spaceId, 'chat');
+  const { enabled: floatingChatEnabled } = useFloatingChatState();
 
   useTeamShortcut('team-go-back', () => navigate(-1));
   useTeamShortcut('team-go-forward', () => navigate(1));
@@ -62,6 +63,10 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
     if (isAskDockOpen()) document.querySelector<HTMLButtonElement>('[data-team-ask-employee]')?.click();
     else if (canToggleFloatingChat(pathname, chatPath)) toggleFloatingChat();
   });
+  useTeamShortcut('team-new-floating-chat', floatingChatEnabled && canToggleFloatingChat(pathname, chatPath) ? () => {
+    if (isAskDockOpen()) document.querySelector<HTMLButtonElement>('[data-team-ask-employee]')?.click();
+    startNewFloatingChat(spaceId);
+  } : null);
   for (const page of GO_PAGES) {
     // GO_PAGES 是常量，每次渲染调用顺序不变
     // eslint-disable-next-line react-hooks/rules-of-hooks

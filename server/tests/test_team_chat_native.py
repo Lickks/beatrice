@@ -24,7 +24,14 @@ def native_setup(engine="claude"):
 
 
 def report(h, run_id, suffix, body, status=200):
-    r = h.client.post(f"/team/node/v1/runs/{run_id}/{suffix}", json=body, headers=h.default_node["headers"])
+    path = f"/team/node/v1/runs/{run_id}"
+    headers = h.default_node["headers"]
+    if suffix == "start":
+        token = h.chat_dispatches[run_id]["run_token"]
+        claim = h.client.post(f"{path}/claim", json={"run_token": token}, headers=headers)
+        assert claim.status_code == 200 and claim.json()["result"]["accepted"], claim.text
+        body = {**body, "run_token": token}
+    r = h.client.post(f"{path}/{suffix}", json=body, headers=headers)
     assert r.status_code == status, r.text
     return r.json().get("result")
 
@@ -542,11 +549,11 @@ def test_native_boundary_old_multi_turn_never_uses_run_start_end():
 @pytest.mark.parametrize("source_engine", ["claude", "codex"])
 def test_native_boundary_prior_never_crosses_engine_or_thread(source_engine):
     h, x, chat, rid, dispatch = native_setup(source_engine)
-    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "foreign"})
     if source_engine == "codex":
         multi_turn_history(h, chat, rid, dispatch)
         prior_turn = "t3"
     else:
+        report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "foreign"})
         frames = [("outbound", {"type": "user", "uuid": "foreign-user"}),
                   ("inbound", {"type": "team_native_turn_started", "native_turn_id": "foreign-user", "file_snapshot": None}),
                   ("inbound", {"type": "assistant", "uuid": "foreign-assistant", "session_id": "foreign"}),

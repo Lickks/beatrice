@@ -27,6 +27,7 @@ import { useNavigate } from 'react-router-dom';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { applyConversationRunMetadata, chatMetadataIndex, messagesByIdMap, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
+import { ChatWakeupsPanel } from './ChatWakeupsPanel';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
 import { conversationCommand } from './conversationCommands';
@@ -405,7 +406,7 @@ export function ChatWindow({
     setInput('');
     setAttachments([]);
     setError(null);
-    // 有一轮在跑时这条会进「排队中的消息」，不放气泡
+    // 活跃轮次等服务端确认是否能接收补充消息后再显示。
     if (!headRun) setOptimistic(body);
     try {
       if (createdChat.current && createdChat.current.employee_id !== employee?.id) createdChat.current = null;
@@ -797,6 +798,7 @@ export function ChatWindow({
         ) : undefined
       }
       running={Boolean(headRun)}
+      canSupplement={pending?.can_supplement}
       sending={sending}
       error={error ?? loadError}
       projects={projects}
@@ -1045,6 +1047,7 @@ export function ChatWindow({
 
           <div className="shrink-0 px-4 pb-4">
             <div className="mx-auto" style={{ width: COMPOSER_WIDTH }}>
+              {chatId && <ChatWakeupsPanel chatId={chatId} archived={chat?.status === 'archived'} />}
               {pending && pending.queued.length > 0 && (
                 <div
                   className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]"
@@ -1075,11 +1078,13 @@ export function ChatWindow({
                           </button>
                         </span>
                       </TeamTip>
-                      <TeamTip text={t('queue.edit')}>
-                        <button type="button" aria-label={t('queue.edit')} onClick={() => void unqueue(q.run_id, true)}>
-                          <Pencil size={13} />
-                        </button>
-                      </TeamTip>
+                      {!q.wakeup_id && (
+                        <TeamTip text={t('queue.edit')}>
+                          <button type="button" aria-label={t('queue.edit')} onClick={() => void unqueue(q.run_id, true)}>
+                            <Pencil size={13} />
+                          </button>
+                        </TeamTip>
+                      )}
                       <TeamTip text={t('queue.remove')}>
                         <button type="button" aria-label={t('queue.remove')} onClick={() => void unqueue(q.run_id, false)}>
                           <X size={13} />

@@ -122,6 +122,8 @@ _CHILD_TABLES = (
     (tm.TeamSquadMember, "squad_id", tm.TeamSquad, "id"),
     (tm.TeamChatMessage, "chat_id", tm.TeamChat, "id"),
     (tm.TeamChatSubmission, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamChatGuidance, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamChatWakeup, "chat_id", tm.TeamChat, "id"),
     (tm.TeamAutopilotTrigger, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamAutopilotRun, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamWakeupReceipt, "wakeup_id", tm.TeamWakeup, "id"),

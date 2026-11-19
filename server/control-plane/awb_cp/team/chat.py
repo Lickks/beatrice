@@ -12,7 +12,7 @@
 - ``DELETE /team/v1/chats/{id}``                        永久删除，取消未结束的运行
 - ``PATCH  /team/v1/chats/{id}/pin``                    ``{pinned}``
 - ``PATCH  /team/v1/chats/{id}/archive``                ``{archived}``（归档后只读）
-- ``POST   /team/v1/chats/{id}/messages``               ``{content, attachment_ids?, request_id?}`` → ``{message, run_id, queued}``
+- ``POST   /team/v1/chats/{id}/messages``               ``{content, attachment_ids?, request_id?, steer?}`` → ``{message, run_id, queued, steered}``
 - ``GET    /team/v1/chats/{id}/messages?before&limit``  分页（旧→新），``{messages, has_more, next_cursor}``
 - ``POST   /team/v1/chats/{id}/read``                   标已读
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
@@ -49,6 +49,7 @@ import json
 import logging
 import re
 import threading
+from datetime import timedelta
 from typing import Any
 
 from awb_cp import models as cm
@@ -71,9 +72,11 @@ from awb_cp.team.core import (
     can_invoke_employee,
     can_view_employee,
     check_len,
+    display_name,
     insert_if_absent,
     iso,
     new_id,
+    now_dt,
     ok,
     parse_iso,
     publish,
@@ -83,7 +86,7 @@ from awb_cp.team.core import (
 from awb_cp.team.delegation import redact
 from awb_cp.team.issues import attachment_view
 from awb_cp.team.skill_selection import SLASH_SKILL_RE
-from awb_cp.team.runs import will_retry
+from awb_cp.team.runs import SUPPLEMENT_ACK_TIMEOUT_SEC, format_supplement, will_retry
 from awb_cp.team.titles import (
     AUTO_TITLE_MESSAGE_SLICE,
     REGENERATE_ASSISTANT_SLICE,
@@ -104,6 +107,8 @@ ACTIVE = ("dispatched", "running", "waiting_local_directory")
 TERMINAL = ("completed", "failed", "cancelled")
 #: 「引导」提上来的排队消息的优先级（聊天运行默认 2）
 STEER_PRIORITY = 4
+GUIDANCE_REQUEUE_PRIORITY = 3
+OPEN_GUIDANCE = ("pending", "delivering", "rejected")
 
 TITLE_MAX = 256
 MAX_CONTENT = LONG_TEXT_MAX
@@ -315,6 +320,7 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
             "failure_reason": r.failure_reason, "failure_dismissed": r.failure_dismissed_at is not None,
             "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
             "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
+            "wakeup_id": context.get("chat_wakeup_id"),
             "file_snapshot": context.get("file_snapshot"),
             "file_snapshot_end": context.get("file_snapshot_end"),
             "native_output": bool(r.run_id and r.run_id in native),
@@ -514,19 +520,36 @@ def _user_messages_of(session: Session, run_id: str) -> list[tm.TeamChatMessage]
         tm.TeamChatMessage.run_id == run_id, tm.TeamChatMessage.role == "user").order_by(tm.TeamChatMessage.created_at)))
 
 
+def _can_supplement(session: Session, chat: tm.TeamChat, run: tm.TeamRun) -> bool:
+    if (run.status != "running" or chat.status != "active" or
+            (run.context_json or {}).get("generation") != chat.generation or _channel_binding(session, chat) is not None):
+        return False
+    employee = session.get(tm.TeamEmployee, chat.employee_id)
+    return bool(employee and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=chat.user_id))
+
+
+def has_open_guidance(session: Session, chat_id: str) -> bool:
+    return session.scalar(select(tm.TeamChatGuidance.message_id).where(
+        tm.TeamChatGuidance.chat_id == chat_id, tm.TeamChatGuidance.status.in_(OPEN_GUIDANCE),
+    ).limit(1)) is not None
+
+
 def pending_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
     """Multica GetPendingChatTask：最早一条未结束的是当前一轮，后面排队的带上各自的用户消息。"""
     runs = chat_runs(session, chat.id, PENDING + ACTIVE)
     if not runs:
-        return {"run_id": None, "status": None, "queued": []}
+        return {"run_id": None, "status": None, "queued": [], "can_supplement": False}
     head = runs[0]
     queued = []
     for run in runs[1:]:
         msgs = _user_messages_of(session, run.id)
+        wakeup_id = (run.context_json or {}).get("chat_wakeup_id")
         queued.append({"run_id": run.id, "status": run.status, "created_at": run.created_at,
-                       "message_id": msgs[0].id if msgs else None, "content": "\n\n".join(m.content for m in msgs)})
+                       "message_id": msgs[0].id if msgs else None, "wakeup_id": wakeup_id,
+                       "content": run.trigger_summary if wakeup_id else "\n\n".join(m.content for m in msgs)})
     return {"run_id": head.id, "status": head.status, "created_at": head.created_at,
-            "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued}
+            "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued,
+            "can_supplement": _can_supplement(session, chat, head)}
 
 
 def history_page(session: Session, chat_id: str, *, before: str | None, limit: int,
@@ -624,14 +647,20 @@ class ChatService:
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
-             attachment_ids: Any = None, *, force_fresh: bool = False, member_input: bool = False) -> dict[str, Any]:
+             attachment_ids: Any = None, *, force_fresh: bool = False, member_input: bool = False,
+             steer: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         check_len(content, "content", MAX_CONTENT)  # 重新编辑后发送、IM 转进来的消息也走这里
         employee = require_chat_writable(session, chat, user_id)
         runs = self.ctx.services.get("runs")
         if runs is None:
             raise TeamError("runs are not available", "team_runs_unavailable", status=503)
-        queued = bool(chat_runs(session, chat.id, PENDING + ACTIVE))
+        current = chat_runs(session, chat.id, PENDING + ACTIVE)
+        guidance_run = current[0] if (
+            steer and member_input and current and not attachment_ids and "](slash://skill/" not in content
+            and _can_supplement(session, chat, current[0])
+        ) else None
+        queued = guidance_run is None and (bool(current) or has_open_guidance(session, chat.id))
         prior_user = int(session.scalar(select(func.count()).select_from(tm.TeamChatMessage).where(
             tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")) or 0)
         had_user_message = prior_user > 0
@@ -639,13 +668,20 @@ class ChatService:
         session.add(message)
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
         session.flush()
-        result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                              trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh,
-                              context={"member_chat_message_id": message.id} if member_input else None)
-        if not result.get("run_id"):
-            raise TeamConflict("this digital employee cannot take the message right now",
-                               result.get("reason") or "team_chat_blocked")
-        message.run_id = result["run_id"]
+        if guidance_run is not None:
+            message.run_id = guidance_run.id
+            session.add(tm.TeamChatGuidance(
+                message_id=message.id, chat_id=chat.id, run_id=guidance_run.id, author_id=user_id,
+                status="pending", created_at=message.created_at, updated_at=message.created_at,
+            ))
+        else:
+            result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
+                                  trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh,
+                                  context={"member_chat_message_id": message.id} if member_input else None)
+            if not result.get("run_id"):
+                raise TeamConflict("this digital employee cannot take the message right now",
+                                   result.get("reason") or "team_chat_blocked")
+            message.run_id = result["run_id"]
         title_seed = None
         if not had_user_message and not chat.title:
             # 占位标题是 CAS 的期望值；AI 起名只在它仍是占位时覆盖（和 Solo 一样，失败就留占位，不再重试）。
@@ -656,10 +692,11 @@ class ChatService:
         view = message_views(session, [message])[0]
         _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _publish_chat(session, chat, "chat:session_updated")
-        return {"message": view, "run_id": result["run_id"], "queued": queued, "title_seed": title_seed}
+        return {"message": view, "run_id": message.run_id, "queued": queued,
+                "steered": guidance_run is not None, "title_seed": title_seed}
 
     def submit(self, session: Session, chat: tm.TeamChat, user_id: str, content: str, attachment_ids: list[str],
-               request_id: str | None) -> dict[str, Any]:
+               request_id: str | None, *, steer: bool = False) -> dict[str, Any]:
         """调用方先锁定这段对话，回执和入队一起提交。重试只回原来的接收结果。"""
         if request_id is not None:
             employee = session.get(tm.TeamEmployee, chat.employee_id)
@@ -670,6 +707,9 @@ class ChatService:
             snapshot = receipt.message_json if receipt is not None else None
             legacy_receipt = receipt is not None and (snapshot is None or snapshot.get("legacy_request_hash") is True)
             payload = [content.strip(), attachment_ids] if legacy_receipt else [content, sorted(set(attachment_ids))]
+            # Old receipts and pending local retries predate the steer flag.
+            if steer and (receipt is None or (snapshot and "steered" in snapshot)):
+                payload.append(True)
             request_hash = hashlib.sha256(json.dumps(payload).encode("utf-8")).hexdigest()
             if receipt is not None:
                 if receipt.request_hash != request_hash:
@@ -677,16 +717,112 @@ class ChatService:
                 if snapshot is None:
                     _snapshot_legacy_submissions(session, [receipt])
                     snapshot = receipt.message_json
-                view = snapshot.get("message") if legacy_receipt else snapshot
-                return {"message": view, "run_id": receipt.run_id, "queued": receipt.queued, "title_seed": None}
+                view = snapshot.get("message") if legacy_receipt or snapshot.get("message") else snapshot
+                return {"message": view, "run_id": receipt.run_id, "queued": receipt.queued,
+                        "steered": bool(snapshot.get("steered")), "title_seed": None}
         if not content.strip() and not attachment_ids:
             raise TeamError("content or attachment_ids is required", "team_invalid")
-        result = self.send(session, chat, user_id, content, attachment_ids, member_input=True)
+        result = self.send(session, chat, user_id, content, attachment_ids, member_input=True, steer=steer)
         if request_id is not None:
             session.add(tm.TeamChatSubmission(chat_id=chat.id, request_id=request_id, request_hash=request_hash,
                                               message_id=result["message"]["id"], run_id=result["run_id"],
-                                              queued=result["queued"], message_json=result["message"]))
+                                              queued=result["queued"], message_json={"message": result["message"], "steered": result["steered"]}))
         return result
+
+    def guidance_commands(self, session: Session, node_id: str, reported: dict[str, str]) -> list[dict[str, Any]]:
+        rows = session.execute(select(tm.TeamChatGuidance, tm.TeamChatMessage).join(
+            tm.TeamRun, tm.TeamRun.id == tm.TeamChatGuidance.run_id,
+        ).join(tm.TeamChatMessage, tm.TeamChatMessage.id == tm.TeamChatGuidance.message_id).where(
+            tm.TeamRun.node_id == node_id, tm.TeamRun.status == "running",
+            tm.TeamChatGuidance.run_id.in_(reported), tm.TeamChatGuidance.status.in_(OPEN_GUIDANCE),
+        ).order_by(tm.TeamChatGuidance.created_at, tm.TeamChatGuidance.message_id))
+        commands = []
+        seen = set()
+        for row, message in rows:
+            if row.run_id in seen:
+                continue
+            seen.add(row.run_id)
+            row = session.get(tm.TeamChatGuidance, row.message_id, with_for_update={"skip_locked": True},
+                              populate_existing=True)
+            if row is None or row.status != "pending":
+                continue
+            chat = session.get(tm.TeamChat, row.chat_id)
+            run = session.get(tm.TeamRun, row.run_id)
+            if chat is None or run is None or not _can_supplement(session, chat, run):
+                row.status, row.updated_at = "rejected", iso()
+                continue
+            row.status, row.updated_at = "delivering", iso()
+            commands.append({"type": "steer", "run_id": row.run_id, "supplement_id": row.message_id,
+                             "text": format_supplement(display_name(session, row.author_id), message.content)})
+        return commands
+
+    def ack_guidance(self, session: Session, node_id: str, message_id: str, delivered: bool) -> dict[str, str] | None:
+        row = session.get(tm.TeamChatGuidance, message_id, with_for_update=True, populate_existing=True)
+        if row is None:
+            return None
+        run = session.get(tm.TeamRun, row.run_id)
+        if run is None or run.node_id != node_id:
+            raise TeamNotFound("supplement not found", "team_supplement_not_found")
+        if row.status == "delivering":
+            row.status, row.updated_at = ("delivered" if delivered else "rejected"), iso()
+            chat = session.get(tm.TeamChat, row.chat_id)
+            if chat is not None:
+                _publish_chat(session, chat, "chat:guidance", {"chat_id": chat.id, "message_id": message_id,
+                                                               "status": row.status, "run_id": row.run_id})
+        return {"id": message_id, "status": row.status}
+
+    def settle_guidance(self) -> None:
+        with self.ctx.session() as session:
+            cutoff = iso(now_dt() - timedelta(seconds=SUPPLEMENT_ACK_TIMEOUT_SEC))
+            ids = list(session.scalars(select(tm.TeamChatGuidance.chat_id).join(
+                tm.TeamRun, tm.TeamRun.id == tm.TeamChatGuidance.run_id,
+            ).where(or_(
+                tm.TeamChatGuidance.status == "rejected",
+                (tm.TeamChatGuidance.status == "pending") & tm.TeamRun.status.in_(TERMINAL),
+                (tm.TeamChatGuidance.status == "delivering") & (tm.TeamChatGuidance.updated_at < cutoff),
+            )).distinct().limit(100)))
+        for chat_id in ids:
+            with self.ctx.session() as session:
+                chat = session.get(tm.TeamChat, chat_id, with_for_update=True, populate_existing=True)
+                if chat is not None:
+                    self._requeue_guidance(session, chat, cutoff)
+
+    def _requeue_guidance(self, session: Session, chat: tm.TeamChat, cutoff: str) -> None:
+        rows = session.execute(select(tm.TeamChatGuidance, tm.TeamRun).join(
+            tm.TeamRun, tm.TeamRun.id == tm.TeamChatGuidance.run_id,
+        ).where(tm.TeamChatGuidance.chat_id == chat.id, tm.TeamChatGuidance.status.in_(OPEN_GUIDANCE))
+            .order_by(tm.TeamChatGuidance.created_at, tm.TeamChatGuidance.message_id))
+        for row, run in rows:
+            row = session.get(tm.TeamChatGuidance, row.message_id, with_for_update=True, populate_existing=True)
+            if row is None or row.status not in OPEN_GUIDANCE:
+                continue
+            if ((row.status == "pending" and run.status not in TERMINAL) or
+                    (row.status == "delivering" and row.updated_at >= cutoff)):
+                break
+            message = session.get(tm.TeamChatMessage, row.message_id)
+            try:
+                require_member(session, chat.space_id, row.author_id)
+                require_chat_writable(session, chat, row.author_id)
+                if (message is None or row.author_id != chat.user_id or
+                        (run.context_json or {}).get("generation") != chat.generation):
+                    raise TeamConflict("chat changed", "team_chat_stale_generation")
+                result = self.ctx.services["runs"].enqueue(
+                    session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
+                    trigger_source="chat", originator_user_id=row.author_id, priority=GUIDANCE_REQUEUE_PRIORITY,
+                    context={"member_chat_message_id": message.id},
+                )
+            except TeamConflict as error:
+                if error.code == "team_chat_command_pending":
+                    break
+                result = {}
+            except (TeamForbidden, TeamNotFound):
+                result = {}
+            next_run_id = result.get("run_id")
+            row.status, row.updated_at = ("requeued" if next_run_id else "failed"), iso()
+            if next_run_id:
+                message.run_id = next_run_id
+            _publish_chat(session, chat, "chat:guidance", {"chat_id": chat.id, "message_id": row.message_id,
+                                                           "status": row.status, "run_id": next_run_id})
 
     # ---------------- 标题 ----------------
 
@@ -886,6 +1022,9 @@ class ChatService:
             if run.retry_of_run_id:  # 自动重试：这一轮的输入挪给重试那次（每轮说明读自己那几条用户消息）
                 for msg in _user_messages_of(session, run.retry_of_run_id):
                     msg.run_id = run.id
+                    guidance = session.get(tm.TeamChatGuidance, msg.id, with_for_update=True)
+                    if guidance is not None and guidance.status in OPEN_GUIDANCE:
+                        guidance.status, guidance.updated_at = "retry_input", iso()
             return
         if run.status not in TERMINAL or prev_status in TERMINAL:
             return
@@ -903,7 +1042,9 @@ class ChatService:
         restored: list[dict[str, Any]] = []
         reply: tm.TeamChatMessage | None = None
         elapsed = self._elapsed_ms(run)
-        if run.status == "completed":
+        if run.status == "completed" and (run.context_json or {}).get("silent_chat_wakeup") and not (run.result_output or "").strip():
+            pass
+        elif run.status == "completed":
             reply = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="assistant",
                                        content=run.result_output or "", run_id=run.id, elapsed_ms=elapsed,
                                        created_at=iso())
@@ -915,6 +1056,9 @@ class ChatService:
         elif self._restorable(session, run, chat):
             # 发起人停掉一轮还没产出内容的：输入还给输入框（Multica draft restore），附件一起还
             for msg in _user_messages_of(session, run.id):
+                guidance = session.get(tm.TeamChatGuidance, msg.id)
+                if guidance is not None and guidance.run_id == run.id:
+                    continue
                 attachments = [attachment_view(att) for att in session.scalars(
                     select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)
                     .order_by(tm.TeamAttachment.created_at))]
@@ -926,6 +1070,8 @@ class ChatService:
                                  "attachments": attachments})
                 for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)):
                     session.delete(att)
+                if guidance is not None:
+                    session.delete(guidance)
                 session.delete(msg)
         else:
             reply = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="assistant", content=STOPPED,
@@ -1031,6 +1177,8 @@ class ChatService:
         from awb_cp.team.chat_native import cleanup_chat
         cleanup_chat(self.ctx, session, chat.id)
         session.execute(delete(tm.TeamChatSubmission).where(tm.TeamChatSubmission.chat_id == chat.id))
+        session.execute(delete(tm.TeamChatGuidance).where(tm.TeamChatGuidance.chat_id == chat.id))
+        session.execute(delete(tm.TeamChatWakeup).where(tm.TeamChatWakeup.chat_id == chat.id))
         message_ids = list(session.scalars(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id)))
         for row in session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.chat_id == chat.id)):
             session.delete(row)
@@ -1171,6 +1319,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     service = ChatService(ctx)
     ctx.services["chat"] = service
     ctx.bus.on("run.status_changed", service.on_run_status_changed)
+    ctx.jobs.add("chat-guidance", 2, service.settle_guidance, threaded=True)
     _register_tools(ctx)
     current_user = user_dependency(ctx)
 
@@ -1310,8 +1459,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def archive_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
+            chat = own_chat(session, chat_id, user["id"], for_update=True)
             chat.status = "archived" if body.get("archived") else "active"
+            if chat.status == "archived":
+                wakeups = ctx.services.get("chat_wakeups")
+                if wakeups is not None:
+                    wakeups.archive(session, chat)
             _touch(chat)
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))
@@ -1339,10 +1492,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if not isinstance(attachment_ids, list) or any(
                 not isinstance(blob_id, str) or not blob_id or len(blob_id) > 64 for blob_id in attachment_ids):
             raise TeamError("attachment_ids must be an array of blob ids", "team_invalid")
+        steer = body.get("steer", False)
+        if not isinstance(steer, bool):
+            raise TeamError("steer must be a boolean", "team_invalid")
         locale = title_locale(body)
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"], for_update=True)
-            result = service.submit(session, chat, user["id"], content, attachment_ids, request_id)
+            result = service.submit(session, chat, user["id"], content, attachment_ids, request_id, steer=steer)
         seed = result.pop("title_seed")
         if seed:
             title, employee_id, engine, text = seed

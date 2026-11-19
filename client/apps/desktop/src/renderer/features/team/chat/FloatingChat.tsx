@@ -34,6 +34,7 @@ import {
   setFloatingChatExpanded,
   setFloatingChatOpen,
   setFloatingChatSize,
+  useFloatingChatEmployee,
   useFloatingChatState,
   useFloatingChatVisible,
 } from './floatingChatStore';
@@ -145,6 +146,8 @@ function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: Retur
   const close = () => setFloatingChatOpen(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const enter = useEntered();
+  const { newChatRequest } = useFloatingChatState();
+  const preferredEmployee = useFloatingChatEmployee(spaceId);
   const resize = usePanelSize(narrow ? null : panel);
   const expandLabel = resize.expanded ? t('floating.restore') : t('floating.expand');
   return (
@@ -184,6 +187,8 @@ function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: Retur
         </>
       )}
       {enter.entered && <DockChatPanel
+        key={newChatRequest}
+        preferredEmployee={preferredEmployee}
         pickChat={(chats) => {
           const last = lastFloatingChat(spaceId);
           return chats.find((c) => c.id === last && c.status === 'active')?.id ?? null;

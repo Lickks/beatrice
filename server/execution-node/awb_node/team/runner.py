@@ -200,6 +200,21 @@ def retryable_cp_error(error: "CPError") -> bool:
     """连不上、限流、服务端出错才重发；其余 4xx 是控制面明确拒收（运行已停 / 已删），重发也没用。"""
     return error.code == "cp_unreachable" or error.status in (0, 408, 429) or error.status >= 500
 
+def _ack_supplement(cp: CPClient, supplement_id: str, delivered: bool, error: str | None) -> None:
+    for delay in (0, 1, 2):
+        if delay:
+            time.sleep(delay)
+        try:
+            cp.post(f"/node/v1/supplements/{supplement_id}/ack", {"delivered": delivered, "error": error}, timeout=5)
+            return
+        except CPError as exc:
+            if not retryable_cp_error(exc):
+                break
+        except Exception:  # noqa: BLE001 - the next attempt can deliver the same receipt safely
+            continue
+    log.warning("team supplement ack failed: %s", supplement_id)
+
+
 
 class CPError(RuntimeError):
     def __init__(self, message: str, code: str = "", status: int = 0, data: Any = None) -> None:
@@ -868,10 +883,7 @@ class RunExecution(threading.Thread):
             time.sleep(1.0)
 
     def _ack(self, supplement_id: str, delivered: bool, error: str | None) -> None:
-        try:
-            self.runner.cp.post(f"/node/v1/supplements/{supplement_id}/ack", {"delivered": delivered, "error": error})
-        except Exception:  # noqa: BLE001
-            log.warning("team supplement ack failed: %s", supplement_id)
+        _ack_supplement(self.runner.cp, supplement_id, delivered, error)
 
     # -- 收尾补发 --
 
@@ -1313,14 +1325,16 @@ class TeamRunner:
                 # interrupt 要等引擎回话：放到线程里，别让 poll 停下来（停久了控制面会判节点离线）
                 threading.Thread(target=execution.cancel, daemon=True, name=f"team-cancel-{execution.run_id[-8:]}").start()
         elif kind == "steer":
+            run_id = str(command["run_id"])
+            supplement_id = str(command["supplement_id"])
             with self._lock:
-                execution = self.executions.get(str(command.get("run_id")))
+                execution = self.executions.get(run_id)
             if execution is None:
-                return
-            # 投递要等引擎回话（最长几十秒）：放到线程里，别让 poll 停下来
-            threading.Thread(target=execution.steer, daemon=True, name=f"team-steer-{execution.run_id[-8:]}",
-                             args=(str(command.get("supplement_id")),
-                                   str(command.get("text") or command.get("content") or ""))).start()
+                target, args = _ack_supplement, (self.cp, supplement_id, False, "turn_ended")
+            else:
+                target, args = execution.steer, (supplement_id, str(command.get("text") or command.get("content") or ""))
+            # 补充消息送引擎和回执都走后台，节点持续长轮询。
+            threading.Thread(target=target, daemon=True, name=f"team-steer-{run_id[-8:]}", args=args).start()
 
     def _save_command_results(self) -> None:
         self._command_path.parent.mkdir(parents=True, exist_ok=True)

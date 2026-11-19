@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react';
 
 const ENABLED_KEY = 'beatrice.team.floatingChat.enabled';
+const QUICK_EMPLOYEE_KEY = (spaceId: string) => `beatrice.team.floatingChat.employee:${spaceId}`;
 const LAST_CHAT_KEY = (spaceId: string) => `beatrice.team.floatingChat.last:${spaceId}`;
 const SIZE_KEY = 'beatrice.team.floatingChat.size';
 const EXPANDED_KEY = 'beatrice.team.floatingChat.expanded';
@@ -27,6 +28,7 @@ interface FloatingChatState {
   enabled: boolean;
   open: boolean;
   askDockOpen: boolean;
+  newChatRequest: number;
   size: FloatingChatSize;
   expanded: boolean;
 }
@@ -60,7 +62,7 @@ function readEnabled(): boolean {
 let state: FloatingChatState | null = null;
 const listeners = new Set<() => void>();
 const current = () =>
-  (state ??= { enabled: readEnabled(), open: false, askDockOpen: false, size: readSize(), expanded: readExpanded() });
+  (state ??= { enabled: readEnabled(), open: false, askDockOpen: false, newChatRequest: 0, size: readSize(), expanded: readExpanded() });
 function patch(next: Partial<FloatingChatState>) {
   state = { ...current(), ...next };
   listeners.forEach((l) => l());
@@ -97,6 +99,14 @@ export function setFloatingChatExpanded(expanded: boolean) {
   patch({ expanded });
 }
 export const toggleFloatingChat = () => patch({ open: !current().open });
+export function startNewFloatingChat(spaceId: string): void {
+  if (current().open && !lastFloatingChat(spaceId)) {
+    patch({ open: false });
+    return;
+  }
+  rememberFloatingChat(spaceId, null);
+  patch({ open: true, newChatRequest: current().newChatRequest + 1 });
+}
 export const setAskDockOpen = (askDockOpen: boolean) => patch(askDockOpen ? { askDockOpen, open: false } : { askDockOpen });
 
 export function useFloatingChatState(): FloatingChatState {
@@ -126,6 +136,32 @@ export const isAskDockOpen = () => current().askDockOpen;
 export function useFloatingChatVisible(pathname: string, chatPath: string): boolean {
   const { enabled, askDockOpen } = useFloatingChatState();
   return enabled && !askDockOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
+}
+
+export function setFloatingChatEmployee(spaceId: string, employeeId: string | null): void {
+  try {
+    if (employeeId) localStorage.setItem(QUICK_EMPLOYEE_KEY(spaceId), employeeId);
+    else localStorage.removeItem(QUICK_EMPLOYEE_KEY(spaceId));
+  } catch {
+    return;
+  }
+  listeners.forEach((listener) => listener());
+}
+
+export function useFloatingChatEmployee(spaceId: string): string | null {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => {
+      try {
+        return localStorage.getItem(QUICK_EMPLOYEE_KEY(spaceId));
+      } catch {
+        return null;
+      }
+    },
+  );
 }
 
 export function lastFloatingChat(spaceId: string): string | null {

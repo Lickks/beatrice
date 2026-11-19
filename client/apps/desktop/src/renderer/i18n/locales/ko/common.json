@@ -3481,6 +3481,10 @@
           "label": "새 이슈",
           "description": "새 이슈 창을 엽니다"
         },
+        "team-new-floating-chat": {
+          "label": "새 플로팅 대화",
+          "description": "플로팅 대화 열기"
+        },
         "team-toggle-chat": {
           "label": "대화 전환",
           "description": "오른쪽 아래 대화를 열고 닫습니다. 「비공개 채팅」이 열려 있으면 그것을 닫습니다"

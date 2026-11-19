@@ -40,7 +40,7 @@ export function createChatSync(qc: QueryClient): ChatSync {
     // employee query must not cancel another chat's already scheduled reconciliation.
     const prefix = `[${JSON.stringify(chatId)},`;
     for (const id of rawFirstRuns) if (id.startsWith(prefix)) rawFirstRuns.delete(id);
-    for (const key of [chatDetailKeys.messages(chatId), chatDetailKeys.pending(chatId), chatDetailKeys.restores(chatId)]) {
+    for (const key of [chatDetailKeys.messages(chatId), chatDetailKeys.pending(chatId), chatDetailKeys.restores(chatId), chatDetailKeys.wakeups(chatId)]) {
       const id = JSON.stringify(key);
       clearTimeout(timers.get(id));
       timers.delete(id);
@@ -82,6 +82,11 @@ export function createChatSync(qc: QueryClient): ChatSync {
         if (cached && message?.id) qc.setQueryData<ChatMessagesData>(key, appendMessage(cached, message));
         else soon(key);
         soon(chatDetailKeys.pending(chatId));
+      } else if (type === 'chat:wakeup') {
+        soon(chatDetailKeys.wakeups(chatId));
+      } else if (type === 'chat:guidance') {
+        soon(chatDetailKeys.messages(chatId));
+        soon(chatDetailKeys.pending(chatId));
       } else if (type === 'chat:quick_actions') {
         const key = chatDetailKeys.messages(chatId);
         const cached = qc.getQueryData<ChatMessagesData>(key);
@@ -92,6 +97,7 @@ export function createChatSync(qc: QueryClient): ChatSync {
         soon(chatDetailKeys.messages(chatId));
         soon(chatDetailKeys.pending(chatId));
         soon(chatDetailKeys.restores(chatId));
+        soon(chatDetailKeys.wakeups(chatId));
       } else if (type.startsWith('run:')) soon(chatDetailKeys.pending(chatId));
     },
     dispose() {

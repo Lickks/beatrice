@@ -3481,6 +3481,10 @@
           "label": "新しい Issue",
           "description": "Issue 作成ダイアログを開きます"
         },
+        "team-new-floating-chat": {
+          "label": "新しいフローティング会話",
+          "description": "フローティング会話を新規作成"
+        },
         "team-toggle-chat": {
           "label": "チャットを切り替え",
           "description": "右下のチャットを開閉します。「個別チャット」が開いているときはそれを閉じます"

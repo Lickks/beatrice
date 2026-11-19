@@ -1116,6 +1116,59 @@ class TeamChatMessage(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamChatWakeup(ControlBase):
+    __tablename__ = "team_chat_wakeups"
+    __table_args__ = (
+        Index("idx_team_chat_wakeups_due", "status", "next_eval_at"),
+        Index("idx_team_chat_wakeups_chat", "chat_id", "status"),
+        Index("idx_team_chat_wakeups_requester", "space_id", "requester_id", "status"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    chat_id: Mapped[str] = _id()
+    requester_id: Mapped[str] = _id()
+    employee_id: Mapped[str] = _id()
+    source_run_id: Mapped[str] = _id()
+    source_message_id: Mapped[str | None] = _id(nullable=True)
+    last_run_id: Mapped[str | None] = _id(nullable=True)
+    generation: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    instruction: Mapped[str] = mapped_column(Text, nullable=False)
+    condition_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    expires_at: Mapped[str] = mapped_column(TS, nullable=False)
+    next_eval_at: Mapped[str] = mapped_column(TS, nullable=False)
+    interval_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    check_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    end_reason: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    last_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatGuidance(ControlBase):
+    """Delivery of a member's message into the current chat run."""
+
+    __tablename__ = "team_chat_guidance"
+    __table_args__ = (
+        Index("idx_team_chat_guidance_run", "run_id", "status"),
+        Index("idx_team_chat_guidance_due", "status", "updated_at"),
+        Index("idx_team_chat_guidance_chat", "chat_id", "status"),
+        {**_TABLE_ARGS},
+    )
+
+    message_id: Mapped[str] = _id(primary=True)
+    chat_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    author_id: Mapped[str] = _id()
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamChatDraftRestore(ControlBase):
     """被取消的那轮还没产出内容时，退回输入框的那条输入（照 Multica 的 chat draft restore）：
     桌面应用到输入框后删除；离线 / 切走对话时先留在这，下次打开对话再还。"""

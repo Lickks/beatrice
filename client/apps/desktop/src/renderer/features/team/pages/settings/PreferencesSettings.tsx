@@ -5,6 +5,7 @@
  * - 「评论与对话」：评论栏吸底、回复正在运行的员工时的默认方式，以及浮动对话开关。
  * Multica 这页的主题、语言等在 Beatrice 的「应用设置」里，这里只放 Team 自己的。
  */
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_CLASS } from '@/components/settings/settingsRowClasses';
@@ -13,8 +14,12 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
-import { setFloatingChatEnabled, useFloatingChatState } from '../../chat/floatingChatStore';
+import { ActorFace } from '../../avatar/ActorAvatar';
+import { setFloatingChatEmployee, setFloatingChatEnabled, useFloatingChatEmployee, useFloatingChatState } from '../../chat/floatingChatStore';
+import { usableEmployees } from '../../chat/useChatData';
 import { setComposerPrefs, useComposerPrefs, type RunningReply } from '../../comments/composerPrefs';
+import { teamQueryClient } from '../../query/client';
+import { employeeListOptions } from '../../query/queries';
 
 import {
   MANUAL_CREATE_FIELDS,
@@ -95,6 +100,11 @@ function CommentsAndChatSection() {
     { value: 'steer', label: commentT('prefs.runningReply.steer') },
     { value: 'after_run', label: commentT('prefs.runningReply.after_run') },
   ];
+  const spaceId = useTeamSpaceId();
+  const configured = useFloatingChatEmployee(spaceId);
+  const employees = useQuery(employeeListOptions(spaceId), teamQueryClient).data ?? [];
+  const available = usableEmployees(employees);
+  const selected = available.find((employee) => employee.id === configured)?.id ?? '';
   return (
     <SettingsSection title={commentT('prefs.title')}>
       <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
@@ -116,6 +126,24 @@ function CommentsAndChatSection() {
         <div className={SETTINGS_ROW_CLASS} data-settings-anchor="floating-chat">
           <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.setting')}</div>
           <Switch checked={enabled} aria-label={t('floating.setting')} onCheckedChange={setFloatingChatEnabled} />
+        </div>
+        <div className={SETTINGS_ROW_CLASS} data-settings-anchor="quick-chat-employee">
+          <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.quickEmployee')}</div>
+          <SelectField
+            ariaLabel={t('floating.quickEmployee')}
+            value={selected}
+            options={[
+              { value: '', label: t('floating.autoEmployee') },
+              ...available.map((employee) => ({
+                value: employee.id,
+                label: employee.name,
+                icon: <ActorFace type="employee" id={employee.id} name={employee.name} size="xs" />,
+              })),
+            ]}
+            disabled={!enabled || !available.length}
+            className="w-44"
+            onValueChange={(id) => setFloatingChatEmployee(spaceId, id || null)}
+          />
         </div>
       </div>
     </SettingsSection>

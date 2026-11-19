@@ -126,6 +126,7 @@ export function ChatComposer({
   disabledText,
   action,
   running,
+  canSupplement,
   sending,
   error,
   projects,
@@ -168,6 +169,7 @@ export function ChatComposer({
   action?: ReactNode;
   /** 有一轮正在跑 */
   running: boolean;
+  canSupplement?: boolean;
   sending: boolean;
   error: string | null;
   projects: ChatProject[];
@@ -221,8 +223,9 @@ export function ChatComposer({
   // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）。长粘贴折成
   // pasted-text.txt 后正文是空的，靠附件这一半才算有内容。
   const empty = !value.trim() && attachments.length === 0 && !hasAnnotations;
-  // 运行中输入框空着 = 停止；有字或附件 = 发出去排队（照 Multica SubmitButton）
+  // 运行中输入框空着显示停止，输入非空可以继续发送。
   const stopMode = running && empty;
+  const steerCurrent = canSupplement && attachments.length === 0 && !value.includes('](slash://skill/');
   // 发送钮禁用时说明原因：只读（归档、没权限）用占位那句，附件上传中等传完；空输入是常态的灰，不说
   const sendBlockedReason = stopMode || sending ? undefined : disabled ? (disabledText ?? t('input.disabled')) : uploading ? t('input.sendWaitUpload') : undefined;
   const shownPrediction = prediction && !value && !disabled && !hasAnnotations ? prediction : null;
@@ -297,6 +300,11 @@ export function ChatComposer({
     >
       {drop.isDragOver && <FileDropOverlay />}
       {annotationHeader}
+      {running && !empty && !disabled && !uploading && canSupplement !== undefined && (
+        <p role="status" className="mb-2 text-12 text-[var(--text-secondary)]">
+          {t(steerCurrent ? 'input.sendCurrentRun' : 'input.sendAfterRun')}
+        </p>
+      )}
       {attachments.length > 0 && (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
           {attachments.map((b) => (

@@ -42,6 +42,7 @@ MODULES = (
     "quick_actions",
     "chat",
     "chat_native",
+    "chat_wakeups",
     "autopilots",
     "wakeups",
     "inbox",

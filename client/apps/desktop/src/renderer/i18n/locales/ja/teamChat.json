@@ -125,7 +125,21 @@
     "label": "スキルを選択",
     "group": "スキル"
   },
+  "wakeups": {
+    "heading": "フォローアップ（{{count}} 件進行中）",
+    "cancel": "フォローアップを取り消す",
+    "retry": "報告を再試行",
+    "active": "待機中",
+    "fired": "実行済み",
+    "expired": "期限に到達",
+    "cancelled": "取り消し済み",
+    "failed": "開始できませんでした",
+    "reportFailed": "報告失敗",
+    "reportPending": "報告は実行待ち"
+  },
   "input": {
+    "sendCurrentRun": "実行中のターンに送信",
+    "sendAfterRun": "現在のターンが終了してから送信",
     "label": "メッセージ",
     "placeholder": "{{name}} にメッセージ…",
     "disabled": "現在は送信できません",
@@ -156,6 +170,8 @@
     "othersUnread": "ほかに {{count}} 件のチャットに新しい返信"
   },
   "floating": {
+    "quickEmployee": "クイック会話のデジタル社員",
+    "autoEmployee": "自動選択",
     "title": "チャット",
     "default": "チャットを開く",
     "unread": "未読 {{count}} 件、チャットを開く",
