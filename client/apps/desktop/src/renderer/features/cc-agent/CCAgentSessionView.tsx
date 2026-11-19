@@ -2928,52 +2928,38 @@ export function CCAgentSessionView({
     const begun = compactRequestGuard.tryBegin(sourceSessionId);
     if (!begun) return;
     try {
-      const { contextWindow, percentage } = resolveSessionContextUsage({
-        contextTokens: agentStatus.contextTokens,
-        sdkContextWindow: agentStatus.contextWindow,
-        model: sourceSession.model,
-        // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
-        vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
-        deviceId: remoteDeviceId,
-        awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
-        verifiedContextWindow: resolveSessionContextWindow({ providers }, sourceSession),
-      });
-      const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
-      const pct = Math.round(percentage);
-      const ok = await confirmDialog({
-        title: t('ccAgent.layout.contextRing.confirmTitle'),
-        description: t('ccAgent.layout.contextRing.confirmDescription', {
-          used: formatTokenCount(used),
-          total: formatTokenCount(contextWindow),
-          pct,
-        }),
-        confirmText: t('ccAgent.layout.contextRing.confirmAction'),
-        cancelText: t('ccAgent.layout.contextRing.confirmCancel'),
-      });
-      // 代校验:sessionId 当前 + 请求代一致——切走再切回(换代)后旧请求不再生效
-      // (greptile P1:否则旧确认结果/迟到 toast 会在重新进入的视图里弹)。
-      if (!ok || !compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+      if (!fromCodexCommand) {
+        const { contextWindow, percentage } = resolveSessionContextUsage({
+          contextTokens: agentStatus.contextTokens,
+          sdkContextWindow: agentStatus.contextWindow,
+          model: sourceSession.model,
+          // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
+          vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
+          deviceId: remoteDeviceId,
+          awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
+          verifiedContextWindow: resolveSessionContextWindow({ providers }, sourceSession),
+        });
+        const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
+        const pct = Math.round(percentage);
+        const ok = await confirmDialog({
+          title: t('ccAgent.layout.contextRing.confirmTitle'),
+          description: t('ccAgent.layout.contextRing.confirmDescription', {
+            used: formatTokenCount(used),
+            total: formatTokenCount(contextWindow),
+            pct,
+          }),
+          confirmText: t('ccAgent.layout.contextRing.confirmAction'),
+          cancelText: t('ccAgent.layout.contextRing.confirmCancel'),
+        });
+        if (!ok) return;
+      }
+      if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
       // 确认框打开期间，同一会话可能已在其它窗口 / 远程控制器被切换 agent(sessionId
       // 不变):捕获的 sourceCompactChannel 已过期。必须读**最新** channel —— 从
       // compactChannelRef.current 取(useCallback 闭包固定捕获旧值,重新 render 也不影响
       // 正在 await 的旧 async 函数;ref 每次 render 同步,这里拿到的是切换后的通道)。
       // 否则 Pi→Claude 会静默 null、Claude→Pi 会误走 claude 专用通道(codex P1 / greptile)。
       const channelNow = compactChannelRef.current;
-      if (fromCodexCommand) {
-        // 命令绑定 Codex。确认期间切换引擎时，不能改去压缩另一个引擎的上下文。
-        if (
-          channelNow !== 'compact-session' ||
-          sessionRef.current?.agentKind !== 'codex' ||
-          sessionRef.current.status === 'archived'
-        ) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.compactUnavailable'));
-          return;
-        }
-        if (isRunningRef.current) {
-          toast.info(t('ccAgent.sidebar.sessionMenu.compactBusy'));
-          return;
-        }
-      }
       if (channelNow === null) return;
       // 确认框期间 turn 可能已从其它窗口 / 远程启动:render 时的 isRunning 守卫已失效,
       // 重读最新 running——活跃 turn 的 pi 会拒绝压缩,直接放弃,避免 confirm 后吃
@@ -3014,7 +3000,7 @@ export function CCAgentSessionView({
         } catch (err) {
           if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
           // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
-          log.warn('context ring compact-session failed', err);
+          log.warn('context compact-session failed', err);
           toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
         }
         return;

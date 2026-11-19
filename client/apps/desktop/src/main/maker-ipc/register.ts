@@ -15917,18 +15917,29 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .where(eq(sessions.id, sessionId)).limit(1);
     assertCurrent();
     if (!row || row.status !== 'active') throwIpcError('NOT_FOUND', 'Active task not found');
-    if (!row.workingDir || !row.sdkSessionId || row.sdkSessionId.startsWith('<'))
-      throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
+    if (!row.workingDir) throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const agentKind = dbToMakerAgentKind(row.agentKind);
     if (agentKind !== 'claude-code' && agentKind !== 'codex')
       throwIpcError('PRECONDITION_FAILED', 'History action is unavailable for this engine');
+    let resumeSessionId = claudeResumeSessionId(row.sdkSessionId);
+    if (isAwbBackedSession(row.workingDir, row.remoteHostId)) {
+      const { readAwbNativeHistoryResumeId } = await import('../awb/chatTransport.js');
+      assertCurrent();
+      resumeSessionId = await readAwbNativeHistoryResumeId(
+        agentKind === 'codex' ? 'codex' : 'claude',
+        { ...row, workingDir: row.workingDir },
+      );
+      assertCurrent();
+    }
+    if (!resumeSessionId || resumeSessionId.startsWith('<'))
+      throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const createOpts = buildCreateOptsWithStderr({
       id: sessionId, agentKind, workingDir: row.workingDir,
       model: row.model ?? undefined, providerId: row.providerId,
       permissionMode: permissionModeOrAsk(row.permissionMode), planMode: row.planModeEnabled === true,
       effort: row.effort as CreateOpts['effort'], fastMode: row.fastMode === true,
       title: row.title ?? undefined, remoteHostId: row.remoteHostId ?? undefined,
-      resumeSessionId: row.sdkSessionId, requireNativeResume: true,
+      resumeSessionId, requireNativeResume: true,
       orcaRole: row.orcaRole as CreateOpts['orcaRole'],
     });
     if (!await checkWorkDirExists(sessionId, createOpts.workingDir, createOpts.agentKind, createOpts.remoteHostId))

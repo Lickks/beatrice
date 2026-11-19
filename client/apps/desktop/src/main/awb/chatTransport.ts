@@ -470,6 +470,31 @@ async function resolveAwbServerResumeId(
   return claudeResumeSessionId(sess?.resume_id);
 }
 
+/** Read history from the existing binding without creating or rebinding a Server session. */
+export async function readAwbNativeHistoryResumeId(
+  engine: AwbSessionEngine,
+  row: {
+    awbSessionId: string | null;
+    sdkSessionId: string | null;
+    workingDir: string;
+    remoteHostId: string | null;
+  },
+): Promise<string | undefined> {
+  const awbSessionId = row.awbSessionId?.trim() || decodeAwbSdkSessionId(row.sdkSessionId);
+  if (!awbSessionId) return claudeResumeSessionId(row.sdkSessionId);
+
+  const sess = await client().rpc<{
+    engine: AwbSessionEngine;
+    workspace_name: string;
+    resume_id: string | null;
+  }>('session_get', { session_id: awbSessionId });
+  const workspace = parseAwbWorkdir(
+    awbAttachmentWorkdir(row.workingDir, row.remoteHostId) ?? row.workingDir,
+  );
+  if (sess.engine !== engine || sess.workspace_name !== workspace) return undefined;
+  return claudeResumeSessionId(sess.resume_id);
+}
+
 /**
  * Claude `--resume` uuid for an AWB desktop session.
  * Never returns the `awb:<serverId>` binding marker.

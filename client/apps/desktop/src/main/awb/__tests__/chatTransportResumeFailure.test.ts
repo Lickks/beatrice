@@ -35,7 +35,7 @@ vi.mock('../../localDb/schema.js', () => ({ sessions: {} }));
 vi.mock('drizzle-orm', () => ({ eq: () => ({}) }));
 vi.mock('../../localDb/ipc/sessions.js', () => ({ broadcastSessionPatched: vi.fn() }));
 
-const { clearAwbSessionMap, resolveAwbClaudeResumeId, resolveAwbCodexResumeId } = await import(
+const { clearAwbSessionMap, readAwbNativeHistoryResumeId, resolveAwbClaudeResumeId, resolveAwbCodexResumeId } = await import(
   '../chatTransport.js'
 );
 
@@ -74,5 +74,41 @@ describe.each([
       serverAnswers(() => ({ resume_id: UUID }));
       await expect(resolve('d1', workdir, 'awb:sess_abc')).resolves.toBe(UUID);
     });
+  });
+});
+
+describe('readAwbNativeHistoryResumeId', () => {
+  beforeEach(() => rpc.mockReset());
+
+  it.each([
+    ['awb://acc-ws', 'awb', 'acc-ws'],
+    ['ssh://web-1/srv/app', 'web-1', 'ssh-web-1-srv-app'],
+    ['/srv/app', 'web-1', 'ssh-web-1-srv-app'],
+  ])('reads the existing native history in %s', async (workingDir, remoteHostId, workspace) => {
+    rpc.mockResolvedValue({ engine: 'codex', workspace_name: workspace, resume_id: UUID });
+    await expect(readAwbNativeHistoryResumeId('codex', {
+      workingDir, remoteHostId, sdkSessionId: 'awb:sess_bound', awbSessionId: null,
+    })).resolves.toBe(UUID);
+    expect(rpc.mock.calls).toEqual([['session_get', { session_id: 'sess_bound' }]]);
+  });
+
+  it.each([
+    { engine: 'claude', workspace_name: 'acc-ws', resume_id: UUID },
+    { engine: 'codex', workspace_name: 'other', resume_id: UUID },
+    { engine: 'codex', workspace_name: 'acc-ws', resume_id: null },
+  ])('refuses to restore missing or mismatched history (%j)', async (response) => {
+    rpc.mockResolvedValue(response);
+    await expect(readAwbNativeHistoryResumeId('codex', {
+      workingDir: 'awb://acc-ws', remoteHostId: 'awb', sdkSessionId: UUID, awbSessionId: 'sess_bound',
+    })).resolves.toBeUndefined();
+    expect(rpc.mock.calls).toEqual([['session_get', { session_id: 'sess_bound' }]]);
+  });
+
+  it('supports Claude history and uses the dedicated binding when present', async () => {
+    rpc.mockResolvedValue({ engine: 'claude', workspace_name: 'acc-ws', resume_id: UUID });
+    await expect(readAwbNativeHistoryResumeId('claude', {
+      workingDir: 'awb://acc-ws', remoteHostId: 'awb', sdkSessionId: 'awb:sess_old', awbSessionId: 'sess_bound',
+    })).resolves.toBe(UUID);
+    expect(rpc.mock.calls).toEqual([['session_get', { session_id: 'sess_bound' }]]);
   });
 });
