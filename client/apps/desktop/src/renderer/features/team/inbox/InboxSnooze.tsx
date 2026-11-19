@@ -23,39 +23,52 @@ const PRESETS = [
 ] as const;
 const MAX_DELAY_MS = 366 * 24 * 60 * 60 * 1000;
 
-function presetTime(hours: number, days: number): string {
-  const time = new Date();
+export function presetSnoozeTime(now: Date, hours: number, days: number): string {
+  const time = new Date(now);
   if (hours) return new Date(time.getTime() + hours * 60 * 60 * 1000).toISOString();
+  const hour = time.getHours();
   time.setDate(time.getDate() + days);
-  if (time.getHours() >= 22 || time.getHours() < 6) {
-    if (time.getHours() >= 22) time.setDate(time.getDate() + 1);
+  if (hour >= 22 || hour < 6) {
     time.setHours(9, 0, 0, 0);
   }
   return time.toISOString();
 }
 
-export function InboxSnoozeMenu({ onSelect, onCustom, snoozed }: {
+export function InboxSnoozeMenu({ onSelect, onCustom, snoozed, nested = false }: {
   onSelect: (until: string | null) => void;
   onCustom: () => void;
   snoozed: boolean;
+  nested?: boolean;
 }) {
-  const { t } = useTranslation('teamInbox');
+  const { t, i18n } = useTranslation('teamInbox');
+  const now = new Date();
+  const options = (
+    <>
+      {PRESETS.map(([key, hours, days]) => {
+        const until = presetSnoozeTime(now, hours, days);
+        return (
+          <DropdownMenuItem key={key} onSelect={() => onSelect(until)}>
+            <span className="shrink-0">{t(`snooze.${key}`)}</span>
+            <span className="ml-auto shrink-0 pl-4 text-xs text-muted-foreground" aria-hidden>
+              {new Date(until).toLocaleString(i18n?.language, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+            </span>
+          </DropdownMenuItem>
+        );
+      })}
+      <DropdownMenuItem onSelect={onCustom}>{t('snooze.custom')}</DropdownMenuItem>
+    </>
+  );
   return (
     <>
-      <DropdownMenuSub>
+      {nested ? <DropdownMenuSub>
         <DropdownMenuSubTrigger>
           <Clock3 size={14} className="mr-2 shrink-0" />
           {t(snoozed ? 'snooze.change' : 'snooze.action')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>
-          {PRESETS.map(([key, hours, days]) => (
-            <DropdownMenuItem key={key} onSelect={() => onSelect(presetTime(hours, days))}>
-              {t(`snooze.${key}`)}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuItem onSelect={onCustom}>{t('snooze.custom')}</DropdownMenuItem>
+          {options}
         </DropdownMenuSubContent>
-      </DropdownMenuSub>
+      </DropdownMenuSub> : options}
       {snoozed && <DropdownMenuItem onSelect={() => onSelect(null)}>{t('snooze.return_now')}</DropdownMenuItem>}
     </>
   );

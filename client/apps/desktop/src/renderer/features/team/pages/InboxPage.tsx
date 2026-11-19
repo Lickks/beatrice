@@ -269,7 +269,7 @@ function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: Inbox
           </DropdownMenuItem>
         ))}
       {item.issue_id && view !== 'archived' && (
-        <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(item, until)} onCustom={() => actions.onSnoozeCustom(item)} />
+        <InboxSnoozeMenu nested snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(item, until)} onCustom={() => actions.onSnoozeCustom(item)} />
       )}
       <DropdownMenuItem onSelect={() => actions.onToggleArchive(item)}>
         {view === 'archived' ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
