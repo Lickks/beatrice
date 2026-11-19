@@ -45,6 +45,19 @@ after(async () => {
 
 const dialog = (title) => page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
+test(acc.case('D-2293', '新建项目弹窗可用鼠标选私有并看见成员选择'), async () => {
+  await go(page, `#/team/${space.id}/projects`);
+  await press(page.getByRole('button', { name: '新建项目', exact: true }).first());
+  await press(dialog('新建项目').getByRole('button', { name: '访问权限', exact: true }));
+  const privateChoice = page.getByRole('radio', { name: '仅项目成员', exact: true });
+  // Playwright 按实际命中区域点击。弹层在弹窗遮罩后面时这里会失败。
+  await privateChoice.check({ timeout: 8000 });
+  await page.getByRole('combobox', { name: '添加成员', exact: true }).waitFor();
+  await page.getByText('数字员工的所有者和运行发起人都在名单里，员工才能在这个项目中运行。').waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+});
+
 async function openProject(project) {
   await go(page, `#/team/${space.id}/projects/${project.id}`);
   await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();

@@ -106,7 +106,7 @@ export function ProjectAccessDraft({ spaceId, value, onChange, memberIds, onMemb
         <PropertyButton aria-label={t('access.label')} icon={value === 'private' ? <Lock size={14} /> : <Globe size={14} />}
           label={t(`access.${value}`)} />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 space-y-2">
+      <PopoverContent align="start" className="z-[10001] w-72 space-y-2">
         <AccessFields spaceId={spaceId} value={value} setValue={onChange} canManage
           memberIds={[...requiredIds, ...memberIds]} changeMembers={onMembersChange} immutable={requiredIds} />
       </PopoverContent>
