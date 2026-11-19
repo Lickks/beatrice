@@ -25,6 +25,7 @@ import { HoverCard } from '../components/HoverCard';
 import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
+import type { CardProp } from '../issue-views/viewConfig';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
@@ -72,7 +73,7 @@ const HIGHLIGHT = 'bg-[color-mix(in_srgb,var(--remote-status-ready)_18%,transpar
 
 /** 卡片 / 行上显示哪些属性（照 Multica CardProperties）；不给按默认。 */
 export interface CardDisplay {
-  card: Partial<Record<'priority' | 'description' | 'assignee' | 'startDate' | 'dueDate' | 'project' | 'labels' | 'childProgress', boolean>>;
+  card: Partial<Record<CardProp, boolean>>;
   /** 显示值的自定义属性 */
   propertyIds?: string[];
 }
@@ -761,6 +762,7 @@ export const IssueRow = memo(function IssueRow({
           {issue.title}
         </span>
         <WakeupCardCue issue={issue} />
+        {card.pullRequests && <IssueMergeRequests issue={issue} max={2} embedded className="max-w-[40%]" />}
         {card.project && !hideProject && (
           <ProjectBadge id={issue.project_id} className="max-[1100px]:max-w-[8em] max-[860px]:hidden" />
         )}
@@ -801,7 +803,6 @@ export const IssueRow = memo(function IssueRow({
           </span>
         )}
       </button>
-      <IssueMergeRequests issue={issue} />
       <IssueActionsMenu issue={issue} ctx={ctx} />
     </div>
   );
@@ -1565,6 +1566,7 @@ const IssueCard = memo(function IssueCard({
   const updated = Date.parse(issue.updated_at);
   const project = card.project && showProject && issue.project_id;
   const labels = card.labels && issue.labels.length > 0;
+  const pullRequests = !overlay && card.pullRequests && !!issue.merge_requests?.length;
   const ctx = useContextMenu();
   return (
     <>
@@ -1627,10 +1629,11 @@ const IssueCard = memo(function IssueCard({
           {progress && <ChildProgress issue={issue} />}
         </span>
       )}
-      {(project || labels || (display.propertyIds?.length ?? 0) > 0) && (
+      {(project || labels || pullRequests || (display.propertyIds?.length ?? 0) > 0) && (
         <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
           {project && <ProjectBadge id={issue.project_id} className="max-w-full" />}
           {labels && <LabelChips labels={issue.labels} max={2} />}
+          {pullRequests && <IssueMergeRequests issue={issue} max={2} embedded />}
           <CustomProps issue={issue} display={display} />
         </span>
       )}
@@ -1664,7 +1667,6 @@ const IssueCard = memo(function IssueCard({
         )}
       </span>
     </button>
-      {!overlay && <IssueMergeRequests issue={issue} />}
     {!overlay && <IssueActionsMenu issue={issue} ctx={ctx} />}
     </>
   );

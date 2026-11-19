@@ -18,7 +18,8 @@ export type CardProp =
   | 'dueDate'
   | 'project'
   | 'labels'
-  | 'childProgress';
+  | 'childProgress'
+  | 'pullRequests';
 export type SystemColumn =
   | 'title'
   | 'identifier'
@@ -32,6 +33,7 @@ export type SystemColumn =
   | 'created_at'
   | 'updated_at'
   | 'child_progress'
+  | 'pull_requests'
   | 'creator';
 export type TableColumn = SystemColumn | `property:${string}`;
 /** 表格分组（照 Multica TableGrouping）：属性只能是单选或勾选 */
@@ -49,6 +51,7 @@ export const CARD_PROPS: CardProp[] = [
   'project',
   'labels',
   'childProgress',
+  'pullRequests',
 ];
 export const SYSTEM_COLUMNS: SystemColumn[] = [
   'title',
@@ -63,6 +66,7 @@ export const SYSTEM_COLUMNS: SystemColumn[] = [
   'created_at',
   'updated_at',
   'child_progress',
+  'pull_requests',
   'creator',
 ];
 /** 表头点按能排序的列（其余列服务端没有对应排序） */
@@ -156,6 +160,7 @@ export const DEFAULT_CONFIG: ViewConfig = {
     project: false,
     labels: false,
     childProgress: true,
+    pullRequests: false,
   },
   card_version: 4,
   card_property_ids: [],

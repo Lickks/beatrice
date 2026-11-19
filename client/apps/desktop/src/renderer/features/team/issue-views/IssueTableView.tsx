@@ -40,6 +40,7 @@ const DEFAULT_WIDTH: Partial<Record<string, number>> = {
   assignee: 180,
   due_date: 140,
   labels: 220,
+  pull_requests: 200,
 };
 export const columnWidth = (c: ViewConfig, col: TableColumn) =>
   c.column_widths[col] ?? DEFAULT_WIDTH[col] ?? 150;
@@ -160,11 +161,14 @@ export function hierarchyRows(issues: TeamIssue[], collapsed: ReadonlySet<string
 
 export function useColumnLabel(): (col: TableColumn) => string {
   const { t } = useTranslation('teamIssueViews');
+  const tvcs = useTranslation('teamVcs').t;
   const catalog = useIssueCatalog();
-  return (col) =>
-    col.startsWith('property:')
+  return (col) => {
+    if (col === 'pull_requests') return tvcs('pr.title');
+    return col.startsWith('property:')
       ? (catalog.properties.find((p) => p.id === col.slice('property:'.length))?.name ?? col)
       : t(`column.${col}`);
+  };
 }
 
 /** Shift+点击勾选框：从锚点到这一条（含两端）在可见顺序里的一整段；没有锚点或不在可见行里返回 null（照 Multica getIssueTableSelectionRange） */
@@ -233,7 +237,6 @@ function InlineTitle({
       >
         {issue.title}
       </button>
-      <IssueMergeRequests issue={issue} />
       {/* 叠在标题格右端、不占位（照 Multica）：渐变底盖住底下的标题字，颜色跟随行的悬停底色（--row-bg）；键盘聚焦时也显示 */}
       <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 pl-8 pr-1 opacity-0 transition-opacity [background-image:linear-gradient(to_left,var(--row-bg)_70%,transparent),linear-gradient(to_left,var(--surface)_70%,transparent)] focus-within:pointer-events-auto focus-within:opacity-100 group-hover/title:pointer-events-auto group-hover/title:opacity-100">
         {onAddChild && (
@@ -570,6 +573,10 @@ export function IssueTableView({
         );
       case 'child_progress':
         return <ChildProgress issue={issue} />;
+      case 'pull_requests':
+        return issue.merge_requests?.length
+          ? <IssueMergeRequests issue={issue} max={3} />
+          : <span className="text-xs text-[var(--text-tertiary)]">—</span>;
       case 'creator': {
         const name = catalog.actorName(issue.creator_type, issue.creator_id);
         return (

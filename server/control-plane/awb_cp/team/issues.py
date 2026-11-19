@@ -206,17 +206,25 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
     requesters = {(space_id, run_id): user_id for space_id, run_id, user_id in session.execute(
         select(tm.TeamRun.space_id, tm.TeamRun.id, tm.TeamRun.originator_user_id).where(tm.TeamRun.id.in_(request_runs))
     )} if request_runs else {}
-    merge_requests: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    mr_summaries: dict[str, dict[str, Any]] = {}
     links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
-    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url,
-                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.updated_at.desc(), pr.id)).label("rank"))
+    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url, pr.repo,
+                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.created_at.desc(), pr.id)).label("rank"),
+                  func.count().over(partition_by=links.issue_id).label("total"),
+                  func.min(pr.repo).over(partition_by=links.issue_id).label("first_repo"),
+                  func.max(pr.repo).over(partition_by=links.issue_id).label("last_repo"))
            .join(pr, pr.id == links.pull_request_id)
-           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False)).subquery())
-    for issue_id, pr_id, number, state, title, url in session.execute(
-        select(prs.c.issue_id, prs.c.id, prs.c.number, prs.c.state, prs.c.title, prs.c.html_url)
-        .where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
+           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False),
+                  func.lower(pr.html_url).like("http://%") | func.lower(pr.html_url).like("https://%")).subquery())
+    for mr in session.execute(
+        select(prs).where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
     ):
-        merge_requests[issue_id].append({"id": pr_id, "number": number, "state": state, "title": title, "html_url": url})
+        summary = mr_summaries.setdefault(mr.issue_id, {
+            "merge_requests": [], "merge_request_count": mr.total, "merge_requests_span_repos": mr.first_repo != mr.last_repo,
+        })
+        summary["merge_requests"].append({
+            "id": mr.id, "number": mr.number, "state": mr.state, "title": mr.title, "html_url": mr.html_url, "repo": mr.repo,
+        })
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:
@@ -250,7 +258,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "properties": issue.properties_json or {},
             "metadata": issue.metadata_json or {},
             "labels": labels.get(issue.id, []),
-            "merge_requests": merge_requests.get(issue.id, []),
+            **mr_summaries.get(issue.id, {"merge_requests": [], "merge_request_count": 0, "merge_requests_span_repos": False}),
             "requester_id": requesters.get((issue.space_id, issue.origin_id)),
             "origin_type": issue.origin_type,
             "origin_id": issue.origin_id,
