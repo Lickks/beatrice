@@ -117,21 +117,23 @@ function newInboxItem(event: TeamEvent): InboxItem | undefined {
   return event.type === 'inbox:new' && typeof item?.id === 'string' ? item : undefined;
 }
 
-function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem): void {
+async function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem, signal: AbortSignal): Promise<void> {
   const group = groupKey(item);
   const base = `/team/v1/spaces/${encodeURIComponent(space)}/inbox`;
-  for (const query of qc.getQueryCache().findAll({ queryKey: inboxListKeys.mainPrefix(space) })) {
+  const queries = qc.getQueryCache().findAll({ queryKey: inboxListKeys.mainPrefix(space) });
+  await Promise.all(queries.map(async (query) => {
     const key = query.queryKey;
     if (!query.isActive() || !query.state.data) {
       void qc.invalidateQueries({ queryKey: key, exact: true });
-      continue;
+      return;
     }
-    const fallback = () => qc.invalidateQueries({ queryKey: key, exact: true });
-    void getInboxPage(base, String(key[3] ?? ''), null, group).then(async (page) => {
-      // 切账号会清缓存；晚到的上一账号请求不能写进新缓存。
-      if (qc.getQueryCache().find({ queryKey: key, exact: true }) !== query) return;
+    // 旧请求可能在切账号、撤权或收到更新的通知后才返回。
+    const isCurrent = () => !signal.aborted && qc.getQueryCache().find({ queryKey: key, exact: true }) === query;
+    try {
+      const page = await getInboxPage(base, String(key[3] ?? ''), null, group, signal);
+      if (!isCurrent()) return;
       await qc.cancelQueries({ queryKey: key, exact: true });
-      if (qc.getQueryCache().find({ queryKey: key, exact: true }) !== query) return;
+      if (!isCurrent()) return;
       qc.setQueryData<InfiniteData<ArchivedPage>>(key, (old) => {
         if (!old?.pages.length) return old;
         const fresh = page.items[0];
@@ -148,10 +150,10 @@ function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem): voi
           return { ...p, items: [...rest.slice(0, index), fresh, ...rest.slice(index)] };
         }) };
       });
-    }).catch(() => {
-      if (qc.getQueryCache().find({ queryKey: key, exact: true }) === query) void fallback();
-    });
-  }
+    } catch {
+      if (isCurrent()) void qc.invalidateQueries({ queryKey: key, exact: true });
+    }
+  }));
 }
 
 /**
@@ -366,6 +368,39 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   const issueDetail = createIssueDetailSync(qc);
   const chatDetail = createChatSync(qc);
 
+  const inboxGroups = new Map<string, {
+    spaceId: string; item: InboxItem; controller: AbortController; timer?: ReturnType<typeof setTimeout>;
+  }>();
+  const scheduleInboxGroup = (spaceId: string, item: InboxItem) => {
+    const key = JSON.stringify([spaceId, groupKey(item)]);
+    const previous = inboxGroups.get(key);
+    if (previous && (previous.item.created_at > item.created_at ||
+        (previous.item.created_at === item.created_at && previous.item.id >= item.id))) return;
+    if (previous?.timer) {
+      previous.item = item;
+      return;
+    }
+    previous?.controller.abort();
+    const entry = { spaceId, item, controller: new AbortController(), timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    entry.timer = setTimeout(async () => {
+      entry.timer = undefined;
+      try {
+        await updateActiveInbox(qc, spaceId, entry.item, entry.controller.signal);
+      } finally {
+        if (inboxGroups.get(key) === entry) inboxGroups.delete(key);
+      }
+    }, DEBOUNCE_MS);
+    inboxGroups.set(key, entry);
+  };
+  const cancelInboxGroups = (spaceId?: string) => {
+    for (const [key, entry] of inboxGroups) {
+      if (spaceId && entry.spaceId !== spaceId) continue;
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.controller.abort();
+      inboxGroups.delete(key);
+    }
+  };
+
   // 每个请求范围从首条事件起 1s 合并刷新。在途时来的事件刷完再补一次。
   const state = new Map<string, { timer?: ReturnType<typeof setTimeout>; inFlight: boolean; dirty: Map<string, QueryKey> }>();
   const scheduleState = (scope: string, keys: QueryKey[]) => {
@@ -412,6 +447,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (disposed) return;
       if (event.type === 'reset') {
         // 重连：断档期间错过的事件无从得知，全部标过期，在看的立刻重取
+        cancelInboxGroups();
         void qc.invalidateQueries();
         return;
       }
@@ -422,6 +458,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       }
       if (event.type === 'project_access:changed') {
         // 查询数据已经不再有权限，包含本地搜索和仍开着的详情。
+        cancelInboxGroups();
         void qc.resetQueries({ predicate: (query) => query.queryKey[0] !== 'project-list-preferences' });
         return;
       }
@@ -439,7 +476,8 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       }
       // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
       const item = newInboxItem(event);
-      if (spaceId && item) updateActiveInbox(qc, spaceId, item);
+      if (spaceId && item) scheduleInboxGroup(spaceId, item);
+      else if (spaceId && event.type.startsWith('inbox:')) cancelInboxGroups(spaceId);
       const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       // 对话事件只改那一行，不重拉整张对话列表
@@ -459,6 +497,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       runMessages.dispose();
       issueDetail.dispose();
       chatDetail.dispose();
+      cancelInboxGroups();
       timers.forEach(clearTimeout);
       timers.clear();
       pending.clear();

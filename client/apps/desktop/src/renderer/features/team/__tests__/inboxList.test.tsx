@@ -2,7 +2,7 @@
 /**
  * 收件箱列表的取数与窗口化：缓存形状上的本地改动、实时事件 100ms 合并重取、几百条通知只画窗口内的行（真 Virtuoso）。
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,8 +45,8 @@ vi.mock('../api', async (orig) => ({
   ...(await orig<typeof import('../api')>()),
   teamApi: {
     ...api,
-    get: async (path: string) => {
-      const value = await api.get(path);
+    get: async (path: string, signal?: AbortSignal) => {
+      const value = await api.get(path, signal);
       // 只为列表测试里的方便写法补分页外壳，active runs 和延后通知照旧用数组。
       return Array.isArray(value) && /\/inbox(?:\/archived\/page)?(?:\?|$)/.test(path)
         ? { items: value, next_cursor: null, has_more: false } : value;
@@ -138,8 +138,9 @@ describe('收件箱列表', () => {
     expect(listCalls()).toBe(2);
   });
 
-  it('新通知只读取它的组，更新原行并保留下一页游标', async () => {
-    const newItem = item(2, { issue_id: 'i1', issue_title: 'New reply', created_at: '2026-10-24T10:01:00Z' });
+  it('同一组连续来两条通知只读取一次，更新原行并保留下一页游标', async () => {
+    const first = item(2, { issue_id: 'i1', created_at: '2026-10-24T10:01:00Z' });
+    const newItem = item(3, { issue_id: 'i1', issue_title: 'New reply', created_at: '2026-10-24T10:02:00Z' });
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/inbox?group_id=i1')) return { items: [newItem], next_cursor: null, has_more: false };
       if (path.endsWith('/inbox')) return { items: [item(1)], next_cursor: 'c1', has_more: true };
@@ -147,12 +148,43 @@ describe('收件箱列表', () => {
     });
     renderPage();
     await screen.findByText('Issue 1');
+    events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: first } });
     events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: newItem } });
     await screen.findByText('New reply');
     expect(screen.queryByText('Issue 1')).toBeNull();
     expect(api.get.mock.calls.filter(([p]) => p === '/team/v1/spaces/s1/inbox')).toHaveLength(1);
-    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/inbox?group_id=i1');
+    expect(api.get.mock.calls.filter(([p]) => p.endsWith('/inbox?group_id=i1'))).toEqual([
+      ['/team/v1/spaces/s1/inbox?group_id=i1', expect.any(AbortSignal)],
+    ]);
     expect(teamQueryClient.getQueryData(inboxListKeys.main('s1'))).toMatchObject({ pages: [{ next_cursor: 'c1' }] });
+  });
+
+  it('同一组收到更新的通知后取消旧读取，迟到的旧结果也不会写回', async () => {
+    const old = item(2, { issue_id: 'i1', issue_title: 'Late reply', created_at: '2026-10-24T10:01:00Z' });
+    const latest = item(3, { issue_id: 'i1', issue_title: 'Latest reply', created_at: '2026-10-24T10:02:00Z' });
+    const groupUrl = '/team/v1/spaces/s1/inbox?group_id=i1';
+    const reply = (row: InboxItem) => ({ items: [row], next_cursor: null, has_more: false });
+    let resolveOld!: (page: ReturnType<typeof reply>) => void;
+    const oldResponse = new Promise<ReturnType<typeof reply>>((resolve) => { resolveOld = resolve; });
+    let signal: AbortSignal | undefined;
+    api.get.mockImplementation((path: string, requestSignal?: AbortSignal) => {
+      if (path === groupUrl) {
+        if (signal) return reply(latest);
+        signal = requestSignal;
+        return oldResponse;
+      }
+      return path.endsWith('/inbox') ? reply(item(1)) : [];
+    });
+    renderPage();
+    await screen.findByText('Issue 1');
+    events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: old } });
+    await waitFor(() => expect(signal).toBeInstanceOf(AbortSignal));
+    events.handler({ type: 'inbox:new', space_id: 's1', payload: { item: latest } });
+    expect(signal?.aborted).toBe(true);
+    await screen.findByText('Latest reply');
+    await act(async () => resolveOld(reply(old)));
+    expect(screen.getByText('Latest reply')).toBeTruthy();
+    expect(screen.queryByText('Late reply')).toBeNull();
   });
 
   it('任务 / 目标事件也重取（行上的标题、状态跟着任务走）', async () => {
