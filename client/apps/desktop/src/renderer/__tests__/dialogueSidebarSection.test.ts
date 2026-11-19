@@ -86,7 +86,7 @@ describe('Mixed main list (sidebar-redesign D 期)', () => {
   it('offers the dialogue group as an opt-in toggle, not a fixed section', () => {
     expect(mainListModelSource).toContain('groupDialogue');
     expect(projectsSectionSource).toContain('DialogueGroupNode');
-    expect(projectsSectionSource).toContain("t('ccAgent.sidebar.dialogues')");
+    expect(projectsSectionSource).toContain("t(automation ? 'ccAgent.layout.automations' : 'ccAgent.sidebar.dialogues')");
   });
 
   it('loads archived sessions on demand for the selected connected remote devices', () => {

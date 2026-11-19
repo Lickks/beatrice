@@ -22,7 +22,7 @@ describe('SessionContentHeader window drag region', () => {
       /aria-label=\{t\('ccAgent\.sessionHeader\.moreActions'\)\}[\s\S]{0,120}style=\{WINDOW_NO_DRAG_STYLE\}/,
     );
     expect(gitContextBadgeSource).toMatch(
-      /onClick=\{\(\) => void window\.electronAPI\.openExternal\(prRef\.url\)\}[\s\S]{0,180}style=\{WINDOW_NO_DRAG_STYLE\}/,
+      /aria-label=\{t\('ccAgent\.gitContext\.pr\.detailsAria', \{ number: numberLabel \}\)\}[\s\S]{0,180}style=\{WINDOW_NO_DRAG_STYLE\}/,
     );
   });
 
