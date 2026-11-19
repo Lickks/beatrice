@@ -59,6 +59,7 @@ vi.mock('../../workflows/useIssueStatuses', () => ({
     statuses: [],
     workflow: null,
     handlerLabel: () => '',
+    isAllowed: () => true,
     handlerLabelFor: () => '', handoffFor: () => null,
   }),
 }));

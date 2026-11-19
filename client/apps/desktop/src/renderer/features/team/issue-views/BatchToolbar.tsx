@@ -545,7 +545,7 @@ export function BatchToolbar({
       {contextMenu ? (
         <Popover open onOpenChange={(open) => !open && contextMenu.close()}>
           <PopoverAnchor asChild><PointAnchor at={contextMenu.point} /></PopoverAnchor>
-          <PopoverContent align="start" aria-label={t('batch.label')} className="z-[10001] w-48 p-1"
+          <PopoverContent align="start" aria-label={t('batch.label')} className="w-48 p-1"
             onCloseAutoFocus={(event) => event.preventDefault()}
             onContextMenu={(event) => event.preventDefault()}>
             {bar}
