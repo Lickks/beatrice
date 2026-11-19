@@ -20,7 +20,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import matter from 'gray-matter';
 
@@ -43,6 +43,8 @@ const INDEX_FILENAME = 'MEMORY.md';
 const META_FILENAME = 'meta.json';
 const SHARD_EXT = '.md';
 const SLUG_REGEX = /^[a-z0-9_-]+$/;
+const SHARD_OPEN_FLAGS = process.platform === 'win32' ? 0
+  : (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 
 /**
  * 把 workdir 绝对路径转成 sanitize 后的目录名 (Claude Code 风格)。
@@ -318,11 +320,23 @@ export class MemoryStorage {
     // Codex 8th P1): 边界不得把 shard 写入旧 owner 根。
     this.beforeFileWrite?.();
     try {
-      await fs.writeFile(fullPath, fileText, { encoding: 'utf8', flag: mode === 'create' ? 'wx' : 'w' });
+      if (mode === 'create') {
+        await fs.writeFile(fullPath, fileText, { encoding: 'utf8', flag: 'wx' });
+      } else {
+        const file = await openExistingShard(fullPath, fsConstants.O_WRONLY);
+        try {
+          this.beforeFileWrite?.();
+          await file.truncate(0);
+          await file.writeFile(fileText, 'utf8');
+        } finally {
+          await file.close();
+        }
+      }
     } catch (error) {
       if (mode === 'create' && (error as NodeJS.ErrnoException).code === 'EEXIST') {
         throw new MemoryError('already-exists', `${filename} 已存在; 用 mode:'update' 覆盖或 mode:'append' 追加`);
       }
+      if (isENOENT(error)) throw new MemoryError('not-found', `${filename} 不存在`);
       throw error;
     }
     // shard write 后、索引重建前复核 (review #2388 Codex 12th P1): writeFile
@@ -573,9 +587,15 @@ export class MemoryStorage {
 
   private async tryReadRaw(fullPath: string): Promise<string | null> {
     try {
-      return await fs.readFile(fullPath, 'utf8');
+      const file = await openExistingShard(fullPath, fsConstants.O_RDONLY);
+      try {
+        return await file.readFile('utf8');
+      } finally {
+        await file.close();
+      }
     } catch (e) {
       if (isENOENT(e)) return null;
+      if (e instanceof MemoryError) throw e;
       throw new MemoryError('io-error', `read failed: ${(e as Error).message}`);
     }
   }
@@ -617,6 +637,25 @@ export class MemoryStorage {
 }
 
 // ── 模块级工具 ─────────────────────────────────────────────────────────────
+
+async function openExistingShard(fullPath: string, flags: number) {
+  const expected = await fs.lstat(fullPath, { bigint: true });
+  const invalidFile = () => new MemoryError(
+    'invalid-filename', `分片必须是普通文件: "${path.basename(fullPath)}"`,
+  );
+  if (!expected.isFile()) throw invalidFile();
+  const file = await fs.open(fullPath, flags | SHARD_OPEN_FLAGS);
+  try {
+    const actual = await file.stat({ bigint: true });
+    if (!actual.isFile() || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+      throw invalidFile();
+    }
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
 
 interface ParsedShard {
   frontmatter: MemoryFrontmatter;

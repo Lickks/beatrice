@@ -4,7 +4,7 @@
  * 让调用方判断超了多少, 而不是盲目瘦身。
  */
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -32,6 +32,26 @@ function writeOpts(body: string, name = 'warn-case'): WriteOptions {
     body,
   };
 }
+
+it.skipIf(process.platform === 'win32')('refuses to read or update a linked memory shard', async () => {
+  const storage = new MemoryStorage(path.join(dir, 'memory'));
+  await storage.init(dir);
+  const { filename } = await storage.write(writeOpts('original body'));
+  const shardPath = path.join(storage.dir, filename);
+  const initial = await readFile(shardPath, 'utf8');
+  const otherFile = path.join(dir, 'other.md');
+  await writeFile(otherFile, initial);
+  await rm(shardPath);
+  await symlink(otherFile, shardPath);
+
+  await expect(storage.read(filename)).rejects.toMatchObject({ code: 'invalid-filename' });
+  await expect(storage.write({ ...writeOpts('updated body', filename), mode: 'update' }))
+    .rejects.toMatchObject({ code: 'invalid-filename' });
+  await expect(storage.write({ ...writeOpts('extra'), mode: 'append' }))
+    .rejects.toMatchObject({ code: 'invalid-filename' });
+  expect(await readFile(otherFile, 'utf8')).toBe(initial);
+  expect(await storage.list()).toEqual([]);
+});
 
 describe('MemoryStorage · size 软警告数值明细', () => {
   it('分片超软上限: warning 不变, warningDetail 带 sizeBytes/软上限/硬上限', async () => {
