@@ -17125,7 +17125,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
     if (mcpApp) return {
       clientId: m.clientId, role: 'assistant' as const, content: '', isStreaming: false,
       systemCardType: 'mcp-app' as const,
-      systemCardData: { title: mcpApp.title, fallbackText: mcpApp.text },
+      systemCardData: { title: mcpApp.title, fallbackText: mcpApp.text, customMcpName: mcpApp.customMcpName },
       mcpAppClientId: m.clientId,
     };
     if (m.role === 'tool_use' && m.content && typeof m.content === 'object') {

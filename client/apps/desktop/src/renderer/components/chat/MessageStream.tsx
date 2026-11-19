@@ -6420,6 +6420,8 @@ const MessageItem = memo(function MessageItem({
         return sessionId ? (
           <McpAppCard sessionId={sessionId} clientId={message.clientId}
             title={String(message.systemCardData?.title ?? '')}
+            customMcpName={typeof message.systemCardData?.customMcpName === 'string'
+              ? message.systemCardData.customMcpName : undefined}
             fallbackText={String(message.systemCardData?.fallbackText ?? '')} />
         ) : null;
       }

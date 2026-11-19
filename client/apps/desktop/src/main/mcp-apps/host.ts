@@ -431,6 +431,15 @@ export class McpAppsHost {
       bridge.oninitialized = () => {
         if (view.initialized || !bridge.getAppCapabilities()) return;
         view.initialized = true;
+        const appModes = bridge.getAppCapabilities()?.availableDisplayModes;
+        view.context = {
+          ...view.context,
+          'cindy/host-controls': {
+            fullscreenButton: resource.hostFullscreenButton &&
+              view.context.availableDisplayModes?.includes('fullscreen') === true &&
+              (!appModes || appModes.includes('fullscreen')),
+          },
+        };
         bridge.setHostContext(view.context);
         void assertCurrent()
           .then(() => bridge.sendToolInput({ arguments: record.arguments }))
@@ -614,7 +623,7 @@ export class McpAppsHost {
         const modes = bridge.getAppCapabilities()?.availableDisplayModes ??
           context.availableDisplayModes ?? ['inline'];
         const mode =
-          modes.includes(params.mode) && view.context.availableDisplayModes?.includes(params.mode)
+          params.mode === 'inline' || (modes.includes(params.mode) && view.context.availableDisplayModes?.includes(params.mode))
             ? params.mode
             : (view.context.displayMode ?? 'inline');
         view.context = { ...view.context, displayMode: mode };
@@ -864,10 +873,8 @@ export class McpAppsHost {
   ): void {
     const view = this.view(caller, sessionId, id);
     const appModes = view.bridge.getAppCapabilities()?.availableDisplayModes;
-    if (
-      !view.context.availableDisplayModes?.includes(mode) ||
-      (mode !== 'inline' && appModes && !appModes.includes(mode))
-    )
+    if (mode !== 'inline' && (!view.context.availableDisplayModes?.includes(mode) ||
+      (appModes && !appModes.includes(mode))))
       return;
     view.context = { ...view.context, displayMode: mode };
     if (view.initialized) view.bridge.setHostContext(view.context);

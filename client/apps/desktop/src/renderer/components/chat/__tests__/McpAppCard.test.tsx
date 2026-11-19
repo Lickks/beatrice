@@ -24,7 +24,8 @@ vi.mock('@/components/ui/button', () => ({
   ),
 }));
 vi.mock('@/components/ui/spinner', () => ({ Spinner: () => null }));
-vi.mock('@cindy/maker-shared/mcp-app-controller', () => ({
+vi.mock('@cindy/maker-shared/mcp-app-controller', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/maker-shared/mcp-app-controller')>(),
   mcpAppFailureKey: () => 'mcpApps.loadFailed',
   McpAppController: class {
     open = vi.fn(async () => {
@@ -82,7 +83,7 @@ it('releases offscreen history and opens visible cards', async () => {
         if (i) callbacks[i - 1]([{ isIntersecting: false }]);
         callbacks[i]([{ isIntersecting: true }]);
       });
-      if (i) await act(async () => { vi.advanceTimersByTime(2_000); });
+      if (i) await act(async () => { vi.advanceTimersByTime(5_000); });
       expect(state.controllers).toHaveLength(i + 1);
       expect(state.controllers.filter((controller) => controller.close.mock.calls.length === 0)).toHaveLength(1);
       expect(container.querySelectorAll('iframe')).toHaveLength(1);
@@ -156,24 +157,54 @@ it.each(['light', 'dark'])('keeps the live App mounted while entering and leavin
   const root = createRoot(container);
   try {
     await act(async () => root.render(<><button>Opener</button>
-      <McpAppCard sessionId="task" clientId="card" title="Live form" /></>));
+      <McpAppCard sessionId="task" clientId="card" title="Live form" customMcpName="Draft server" /></>));
     await act(async () => [...state.intersections.values()][0]([{ isIntersecting: true }]));
     const opener = container.querySelector('button')!;
     opener.focus();
     const dialog = container.querySelector('dialog')!;
     const frame = dialog.querySelector('iframe')!;
     const appWindow = frame.contentWindow;
+    const message = state.controllers[0].message;
+    await act(async () => {
+      message({ method: 'ui/notifications/initialized' });
+      message({ method: 'ui/notifications/host-context-changed', params: {
+        'cindy/host-controls': { fullscreenButton: false },
+      } });
+      message({ method: 'ui/notifications/size-changed', params: { height: 160 } });
+    });
+    expect(dialog.textContent).toContain('Draft server');
+    expect(dialog.textContent).toContain('mcpApps.customMcp');
+    expect(frame.parentElement?.style.visibility).toBe('');
+    expect(frame.parentElement?.getAttribute('aria-busy')).toBe('true');
+    expect(frame.style.opacity).toBe('0');
+    expect(frame.style.pointerEvents).toBe('none');
+    await act(async () => {
+      message({ method: 'ui/notifications/sandbox-result-delivered' });
+      message({ method: 'ui/notifications/size-changed', params: { height: 200 } });
+    });
+    expect(frame.parentElement?.hasAttribute('aria-busy')).toBe(false);
+    expect(frame.parentElement?.style.height).toBe('200px');
+    expect(frame.style.opacity).toBe('1');
+    expect(frame.style.pointerEvents).toBe('auto');
+    expect(dialog.querySelector('[aria-label="mcpApps.openFullscreen"]')).toBeNull();
+    await act(async () => {
+      message({ method: 'ui/notifications/host-context-changed', params: {
+        'cindy/host-controls': { fullscreenButton: true },
+      } });
+    });
+    expect(dialog.querySelector('[aria-label="mcpApps.openFullscreen"]')).not.toBeNull();
     // JSDOM has no native modal/top-layer implementation; this suite covers
     // the retained document and controller lifecycle, not browser Tab traversal.
     const close = vi.fn(() => dialog.removeAttribute('open'));
     const showModal = vi.fn(() => dialog.setAttribute('open', ''));
     Object.defineProperties(dialog, { close: { value: close }, showModal: { value: showModal } });
-    await act(async () => state.controllers[0].message({
-      method: 'ui/notifications/host-context-changed', params: { displayMode: 'fullscreen' },
-    }));
+    const fullscreen = dialog.querySelector<HTMLButtonElement>('[aria-label="mcpApps.openFullscreen"]')!;
+    fullscreen.focus();
+    await act(async () => fullscreen.click());
+    expect(state.controllers[0].displayMode).toHaveBeenCalledWith('fullscreen');
     expect(dialog.getAttribute('role')).toBe('dialog');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(dialog.getAttribute('aria-label')).toBe('Live form');
+    expect(dialog.getAttribute('aria-label')).toBe('Draft server');
     expect(showModal).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(dialog.querySelector('[data-exit-fullscreen]'));
     const cancel = new Event('cancel', { cancelable: true });
@@ -182,11 +213,12 @@ it.each(['light', 'dark'])('keeps the live App mounted while entering and leavin
     expect(state.controllers[0].displayMode).toHaveBeenCalledWith('inline');
     expect(dialog.getAttribute('role')).toBe('region');
     expect(dialog.hasAttribute('aria-modal')).toBe(false);
-    expect(document.activeElement).toBe(opener);
+    expect(document.activeElement).toBe(fullscreen);
     expect(dialog.querySelector('iframe')).toBe(frame);
     expect(frame.contentWindow).toBe(appWindow);
     expect(state.controllers).toHaveLength(1);
     expect(state.controllers[0].close).not.toHaveBeenCalled();
+    opener.focus();
     await act(async () => state.controllers[0].message({
       method: 'ui/notifications/host-context-changed', params: { displayMode: 'fullscreen' },
     }));

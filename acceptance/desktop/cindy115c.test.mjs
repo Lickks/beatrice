@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
+import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, fileRow, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 /** lab 网关的 Claude 通道上能出字、能看图的另一个模型（deepseek-flash 不出字）。 */
@@ -155,7 +155,7 @@ await createMockAppServer().connect(new StdioServerTransport());
 `;
 }
 
-test(acc.case('D-118', '加一个返回 ui:// 资源的本机命令型 MCP，让 agent 调 draft_form → 聊天里出现 MCP App 卡片（Claude · AWB 项目）'), slow, async () => {
+test(acc.case('D-118', '本机 MCP 表单显示工具参数，进出全屏保留草稿（Claude · AWB 项目）'), async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acc-mcp-apps-'));
   const script = join(dir, 'server.mjs');
   writeFileSync(script, stdioMockScript());
@@ -173,14 +173,32 @@ test(acc.case('D-118', '加一个返回 ui:// 资源的本机命令型 MCP，让
     await dialog.getByRole('button', { name: '保存', exact: true }).click();
     await mcpRow().waitFor();
 
-    const id = await startSession('Claude',
-      `请调用 MCP 服务器「${mcpName}」里的 draft_form 工具，title 填 acc-标题，body 填 acc-内容。调用完成后只回复 DONE。`);
-    const card = stream().locator('dialog').filter({ hasText: 'MCP App' }).first();
-    await card.waitFor({ timeout: 180_000 });
-    await card.locator('iframe').first().waitFor({ state: 'attached', timeout: 30_000 });
-    await page.waitForTimeout(5000);
+    const id = await startSession('Claude', fake(
+      { tool: `custom_${mcpName}__draft_form`, input: { title: 'acc-标题', body: 'acc-内容' } },
+      { text: 'DONE' },
+    ));
+    const card = page.locator(`dialog[aria-label="${mcpName}"]`);
+    const fullscreen = card.getByRole('button', { name: '全屏', exact: true });
+    await fullscreen.waitFor({ timeout: 65_000 });
+    assert.equal(await card.getByText('自定义 MCP', { exact: true }).count(), 1);
+    const sandbox = card.locator('iframe');
+    assert.equal(await sandbox.evaluate((frame) => getComputedStyle(frame).opacity), '1');
+    const form = card.frameLocator('iframe').frameLocator('iframe');
+    const title = form.getByRole('textbox', { name: '标题', exact: true });
+    const body = form.getByRole('textbox', { name: '内容', exact: true });
+    await form.getByRole('button', { name: '创建模拟申请', exact: true }).waitFor({ timeout: 15_000 });
+    await form.getByText('核对并修改后可创建模拟申请', { exact: true }).waitFor({ timeout: 15_000 });
+    assert.equal(await title.inputValue(), 'acc-标题');
+    assert.equal(await body.inputValue(), 'acc-内容');
     assert.equal(await card.getByRole('alert').count(), 0, `MCP App 卡片不应加载失败：${await card.innerText()}`);
-    await waitTurnDone(id);
+    await body.fill('acc-草稿');
+    await fullscreen.click();
+    await card.getByRole('button', { name: '退出全屏', exact: true }).waitFor();
+    assert.equal(await body.inputValue(), 'acc-草稿');
+    await body.press('Escape');
+    await fullscreen.waitFor();
+    assert.equal(await body.inputValue(), 'acc-草稿');
+    await waitSessionIdle(page, id, 20_000);
   } finally {
     await closeMenus(page);
     await go(page, TOOLS);

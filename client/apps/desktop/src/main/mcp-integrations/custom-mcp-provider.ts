@@ -117,6 +117,7 @@ export class CustomMcpProvider implements McpProvider {
     return {
       id: this.config.id,
       transport: 'stdio',
+      displayName: this.config.name,
       command: this.config.command ?? '',
       ...(this.config.args?.length ? { args: this.config.args } : {}),
       ...(this.config.env && Object.keys(this.config.env).length > 0 ? { env: this.config.env } : {}),

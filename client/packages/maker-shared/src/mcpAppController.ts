@@ -259,4 +259,35 @@ export function mcpAppFailureKey(error: unknown): 'mcpApps.updateRequired' | 'mc
     ? 'mcpApps.updateRequired'
     : 'mcpApps.loadFailed';
 }
+
+export const MCP_APP_MAX_HEIGHT = 5_000;
+
+/** Bound alternating App heights until a width change starts a new layout. */
+export class McpAppHeightGuard {
+  private samples: Array<{ height: number; at: number }> = [];
+  private locked?: number;
+  private width?: number;
+
+  resize(width: number): void {
+    if (this.width === width) return;
+    this.width = width;
+    this.samples = [];
+    this.locked = undefined;
+  }
+
+  accept(value: number, now = Date.now()): number {
+    if (this.locked !== undefined) return this.locked;
+    const height = Math.max(80, Math.min(MCP_APP_MAX_HEIGHT, Math.ceil(value)));
+    this.samples = this.samples.filter((sample) => now - sample.at < 2_000);
+    if (this.samples.at(-1)?.height !== height) this.samples.push({ height, at: now });
+    if (this.samples.length >= 8) {
+      const recent = this.samples.slice(-8).map((sample) => sample.height);
+      const oscillating = recent.slice(2).every((value, index) =>
+        (value - recent[index + 1]) * (recent[index + 1] - recent[index]) < 0,
+      );
+      if (oscillating) this.locked = recent[0];
+    }
+    return this.locked ?? height;
+  }
+}
 export { MCP_APPS_INVOKE };

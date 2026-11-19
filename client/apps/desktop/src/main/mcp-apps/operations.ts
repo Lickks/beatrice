@@ -25,7 +25,7 @@ export const mcpAppOperationSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('open-link'), viewId: id, url: z.string().max(8192) }),
 ]);
 interface LocalViewDeps {
-  supply(document: McpAppDocument, caller: string): void;
+  supply(document: McpAppDocument, caller: string, context: Record<string, unknown>): void;
 }
 /** Called only by the protocol's frame-verified channel, with Host-bound task and View IDs. */
 export async function handleMcpAppFrameOperation(
@@ -72,7 +72,7 @@ export async function handleMcpAppOperation(
     case 'open': {
       const document = await host.open(caller, sessionId, input.clientId, input.context, input.openId);
       if (!local) return document;
-      local.supply(document, caller);
+      local.supply(document, caller, input.context);
       // Main supplies the private document directly to the isolated frame.
       return { viewId: document.viewId, transport: 'sandbox',
         prefersBorder: document.prefersBorder } satisfies McpAppSandboxView;

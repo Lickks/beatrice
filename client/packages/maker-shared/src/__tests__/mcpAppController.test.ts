@@ -197,12 +197,12 @@ describe('MCP App transport lifecycle', () => {
     expect(f.invoke).toHaveBeenLastCalledWith('task', { op: 'cancel-open', openId: open.openId });
     expect(f.invoke.mock.calls.filter(([, input]) => input.op === 'open')).toHaveLength(1);
   });
-  it('handles trusted sandbox Escape through the display-mode operation', async () => {
+  it('exits fullscreen locally on trusted sandbox Escape and synchronizes the Host', async () => {
     const f = fixture();
     await f.controller.open({});
     f.controller.receive({ jsonrpc: '2.0', method: 'ui/notifications/sandbox-escape' });
     expect(f.invoke).toHaveBeenLastCalledWith('task', { op: 'display-mode', viewId: 'view', mode: 'inline' });
-    expect(f.state).not.toHaveBeenCalled();
+    expect(f.state).toHaveBeenCalledWith({ jsonrpc: '2.0', method: 'ui/notifications/sandbox-escape' });
     await f.controller.close();
   });
   it('times out initialization and releases the View without restarting a write', async () => {

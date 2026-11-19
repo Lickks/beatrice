@@ -806,6 +806,7 @@ describe('official MCP Apps interoperability', () => {
   });
   it('revokes a View when its configured server is removed', async () => {
     const f = await fixture();
+    await vi.waitFor(() => expect(f.messages).toEqual(['input', 'result']));
     f.revoke();
     await expect(
       f.app.callServerTool({ name: 'create_application', arguments: { title: 'x', body: '' } }),

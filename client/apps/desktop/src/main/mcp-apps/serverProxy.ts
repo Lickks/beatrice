@@ -269,6 +269,7 @@ export function createAppServerProxy(
           serverRevision: host.serverRevision(config),
           resourceUri: uri,
           tool,
+          ...(config.transport === 'stdio' && config.displayName ? { customMcpName: config.displayName } : {}),
           arguments: request.params.arguments ?? {},
           connectionId,
         } as McpAppRecord;

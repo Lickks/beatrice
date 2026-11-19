@@ -10758,6 +10758,7 @@
     "updateRequired": "这台电脑暂不支持 MCP Apps，请更新电脑上的 Beatrice 后再试。",
     "appName": "MCP App",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
+    "customMcp": "自定义 MCP",
     "openFullscreen": "全屏",
     "exitFullscreen": "退出全屏"
   },

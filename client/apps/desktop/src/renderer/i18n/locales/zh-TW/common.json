@@ -10405,6 +10405,7 @@
   },
   "mcpApps": {
     "updateRequired": "這台電腦尚不支援 MCP Apps，請更新電腦上的 Beatrice 後再試。",
+    "customMcp": "自訂 MCP",
     "openFullscreen": "全螢幕",
     "exitFullscreen": "離開全螢幕",
     "appName": "MCP 應用程式",
