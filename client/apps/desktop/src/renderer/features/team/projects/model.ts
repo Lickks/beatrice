@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { teamApi } from '../api';
+import type { IssueCatalog } from '../issues/catalog';
 import type { TeamRun } from '../issues/types';
 import { useFailedRuns, useWorkingRuns } from '../issues/useIssues';
 import { teamQueryClient } from '../query/client';
@@ -43,6 +44,14 @@ export interface TeamProject {
   issue_count: number;
   done_count: number;
   resource_count: number;
+}
+
+/** 已有任务保留归档项目关系，选择新项目只用字典中的活动列表。 */
+export function catalogProject(
+  catalog: Pick<IssueCatalog, 'projects' | 'archivedProjects'>,
+  id: string | null | undefined,
+) {
+  return id ? catalog.projects.find((project) => project.id === id) ?? catalog.archivedProjects?.get(id) : undefined;
 }
 
 export type ResourceRef =

@@ -22,7 +22,8 @@ import { useWorkflowData } from './useWorkflowData';
 export function useIssueStatuses(spaceId: string, projectId: string | null | undefined) {
   const { t } = useTranslation('teamWorkflows');
   const data = useWorkflowData(spaceId);
-  const project = projectId ? data.projects.find((p) => p.id === projectId) ?? null : null;
+  const project = data.projectById(projectId);
+  const loadingProject = Boolean(projectId && !project && data.archivedProjectsPending);
   const workflow = projectWorkflow(data.workflows, project);
 
   const statuses = useMemo<TeamStatus[]>(() => {
@@ -49,7 +50,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
   /** 任意项目里的任务进入 key 交给谁（看板跨项目时逐张卡判断）；不交接为空。 */
   const handlerLabelFor = useCallback(
     (pid: string | null | undefined, key: string): string => {
-      const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
+      const proj = data.projectById(pid);
       const step = projectWorkflow(data.workflows, proj)?.steps.find((s) => s.status_key === key);
       if (!proj || !handsOff(step)) return '';
       const actor = stepHandlerActor(step, proj);
@@ -63,7 +64,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     (pid: string | null | undefined, key: string): { name: string; run: boolean } | null => {
       const name = handlerLabelFor(pid, key);
       if (!name) return null;
-      const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
+      const proj = data.projectById(pid);
       const step = projectWorkflow(data.workflows, proj)?.steps.find((s) => s.status_key === key);
       return { name, run: isAgentAssignee(stepHandlerActor(step, proj)?.type) };
     },
@@ -72,7 +73,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
   /** 任意项目里的任务不能进入 key（命名工作流里没有这个状态）时，返回那个工作流的名字；能进入为 null。 */
   const blockedFor = useCallback(
     (pid: string | null | undefined, key: string): string | null => {
-      const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
+      const proj = data.projectById(pid);
       const wf = projectWorkflow(data.workflows, proj);
       return wf && !wf.is_default && !wf.steps.some((s) => s.status_key === key) ? wf.name : null;
     },
@@ -82,7 +83,8 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
 
   return {
     data,
-    loaded: data.loaded,
+    loaded: data.loaded && !loadingProject,
+    loadingProject,
     workflow,
     project,
     statuses,

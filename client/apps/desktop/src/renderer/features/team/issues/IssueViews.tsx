@@ -26,6 +26,7 @@ import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollPar
 import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import type { CardProp } from '../issue-views/viewConfig';
+import { catalogProject } from '../projects/model';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
@@ -120,7 +121,7 @@ export function DueDate({
 }
 
 function ProjectBadge({ id, className }: { id: string | null; className?: string }) {
-  const project = useIssueCatalog().projects.find((p) => p.id === id);
+  const project = catalogProject(useIssueCatalog(), id);
   if (!project) return null;
   return (
     <span
@@ -956,7 +957,7 @@ function useGroups(
           }))
         : groupColumns(issues, effective, {
             actorName: catalog.actorName,
-            projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+            projectTitle: (id) => catalogProject(catalog, id)?.title,
             property,
             labels: {
               noAssignee: t('assignee.none'),
@@ -966,7 +967,7 @@ function useGroups(
           }),
     // label 每次渲染都是新函数，它只随 t（语言）变
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [issues, ordered, effective, property, catalog.statuses, catalog.projects, catalog.actorName, t, tv],
+    [issues, ordered, effective, property, catalog.statuses, catalog.projects, catalog.archivedProjects, catalog.actorName, t, tv],
   );
   return { columns, effective };
 }

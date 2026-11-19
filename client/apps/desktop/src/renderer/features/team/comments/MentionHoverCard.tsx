@@ -27,6 +27,7 @@ import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
 import { MemberProfileCard } from '../members/MemberBits';
+import { catalogProject } from '../projects/model';
 import { ProjectIcon } from '../projects/pickers';
 import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
@@ -78,7 +79,7 @@ function IssueCard({ id, label }: { id: string; label: string }) {
     issue.assignee_type && issue.assignee_id
       ? catalog.actorName(issue.assignee_type, issue.assignee_id)
       : '';
-  const project = catalog.projects.find((p) => p.id === issue.project_id);
+  const project = catalogProject(catalog, issue.project_id);
   const preview = plain(issue.description || '');
   return (
     <div className="flex flex-col gap-2" data-hover-card="issue">

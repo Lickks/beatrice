@@ -56,6 +56,7 @@ import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { useConditionNames } from '../../wakeups/useConditionNames';
 import { AttachmentCards, useAttachmentRemoval } from '../attachments';
 import { useIssueCatalog } from '../catalog';
+import { catalogProject } from '../../projects/model';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
@@ -193,7 +194,7 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
       case 'due_date_changed':
         return t('activity.dueDate', { who, to: val(d.to) });
       case 'project_changed':
-        return t('activity.project', { who, to: catalog.projects.find((p) => p.id === d.to)?.title ?? val(d.to && '…') });
+        return t('activity.project', { who, to: catalogProject(catalog, d.to)?.title ?? val(d.to && '…') });
       case 'parent_changed':
         return d.to ? t('activity.parent', { who }) : t('activity.parentRemoved', { who });
       case 'run_cancelled':

@@ -47,7 +47,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
 import { TeamApiError } from '../api';
 import { IssueCatalogProvider } from '../issues/catalog';
-import { StatusPicker } from '../issues/pickers';
+import { ProjectPicker, StatusPicker } from '../issues/pickers';
 import { WorkflowsSettings } from '../pages/settings/WorkflowsSettings';
 import { nextStatus, type TeamStatus, type Workflow } from '../workflows/model';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
@@ -101,6 +101,7 @@ function serve() {
     if (path === '/team/v1/spaces/s1/statuses') return STATUSES;
     if (path === '/team/v1/spaces/s1/workflows') return { workflows: [DEFAULT, DELIVERY], total: 2 };
     if (path === '/team/v1/spaces/s1/projects') return PROJECTS;
+    if (path === '/team/v1/spaces/s1/projects?archived=true') return [];
     if (path.startsWith('/team/v1/spaces/s1/employees?include_archived=true')) return [{ id: 'e1', name: 'Sentinel' }];
     if (path.startsWith('/team/v1/spaces/s1/squads')) return [{ id: 'squad1', name: 'Response Team' }];
     if (['labels', 'properties', 'assignee-frequency'].some((kind) => path === `/team/v1/spaces/s1/${kind}`)) return [];
@@ -500,6 +501,54 @@ function Catalog({ children }: { children: ReactNode }) {
   return <IssueCatalogProvider spaceId="s1">{children}</IssueCatalogProvider>;
 }
 
+it('keeps an existing task linked to its archived project and workflow while offering active projects for new work', async () => {
+  const archiveDate = '2026-11-18T08:00:00Z';
+  let loadArchive: (value: unknown) => void = () => {};
+  const archiveResponse = new Promise((resolve) => { loadArchive = resolve; });
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/team/v1/spaces/s1/projects') return [PROJECTS[1]];
+    if (path === '/team/v1/spaces/s1/projects?archived=true') return archiveResponse;
+    return get(path);
+  });
+  const setProject = vi.fn();
+  const setStatus = vi.fn();
+  const { rerender } = render(
+    <>
+      <ProjectPicker value="p1" onChange={setProject} showCurrentArchived />
+      <StatusPicker value="todo" projectId="p1" onChange={setStatus} />
+    </>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'field.status' }));
+  expect(await screen.findByText('state.loading')).toBeTruthy();
+  expect(screen.queryByText('statusName.backlog')).toBeNull();
+  await act(async () => loadArchive([
+    { ...PROJECTS[0], archived_at: archiveDate },
+    { ...PROJECTS[0], id: 'p3', title: 'Other archived project', archived_at: archiveDate },
+  ]));
+  expect(await screen.findByText('Delivery')).toBeTruthy();
+  const review = screen.getByText('statusName.in_review').closest('[role="option"]');
+  expect(review?.textContent).toContain('Sentinel');
+  expect(screen.queryByText('statusName.backlog')).toBeNull();
+  fireEvent.click(document.querySelector('[role="option"][data-value="todo"]')!);
+
+  const projectPicker = screen.getByRole('button', { name: 'field.project' });
+  expect(projectPicker.textContent).toBe('Chip');
+  fireEvent.click(projectPicker);
+  const current = (await screen.findByText('page.archived')).closest('[role="option"]')!;
+  expect(current.textContent).toContain('Chip');
+  expect(current.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByText('Docs')).toBeTruthy();
+  expect(screen.queryByText('Other archived project')).toBeNull();
+  fireEvent.click(current);
+  expect(setProject).not.toHaveBeenCalled();
+
+  rerender(<ProjectPicker key="new-project-choice" value={null} onChange={setProject} />);
+  fireEvent.click(screen.getByRole('button', { name: 'field.project' }));
+  expect(await screen.findByText('Docs')).toBeTruthy();
+  expect(screen.queryByText(/Chip|Other archived project/)).toBeNull();
+});
+
 /** 项目看板的列头 / 工作流菜单：和 IssuesView 一样从 useIssueStatuses 拿数据 */
 function Board({ projectId, status, admin = true, manage = admin }: { projectId: string; status: string; admin?: boolean; manage?: boolean }) {
   const flow = useIssueStatuses('s1', projectId);
@@ -515,12 +564,18 @@ function Board({ projectId, status, admin = true, manage = admin }: { projectId:
 }
 
 describe('ColumnHandoff', () => {
-  it('shows who a column hands to, and lets an admin keep a change of a shared workflow to this project', async () => {
+  it.each([false, true])('shows the scope of a shared workflow when the other project archived=%s', async (archived) => {
     // Delivery 同时给 Chip、Docs 用
     const shared = { ...DELIVERY, project_ids: ['p1', 'p2'] };
     const get = api.get.getMockImplementation()!;
-    api.get.mockImplementation(async (path: string) =>
-      (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, shared], total: 2 } : get(path)));
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/workflows') return { workflows: [DEFAULT, shared], total: 2 };
+      if (archived && path === '/team/v1/spaces/s1/projects') return [PROJECTS[0]];
+      if (archived && path === '/team/v1/spaces/s1/projects?archived=true') {
+        return [{ ...PROJECTS[1], archived_at: '2026-11-18T08:00:00Z' }];
+      }
+      return get(path);
+    });
     api.put.mockResolvedValue({ ...shared, id: 'wf-2', name: 'Delivery (Chip)', project_ids: ['p1'] });
     render(<Board projectId="p1" status="in_review" />);
     fireEvent.click(await screen.findByRole('button', { name: 'handsOffTo:Sentinel' }));

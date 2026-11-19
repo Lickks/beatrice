@@ -290,7 +290,7 @@ export function BatchToolbar({
           }}>{ti('action.save')}</button>
         </PopoverContent>
       </Popover>
-      <ProjectPicker value={common.projectId} onChange={(project_id) => void update({ project_id })}
+      <ProjectPicker value={common.projectId} showCurrentArchived onChange={(project_id) => void update({ project_id })}
         trigger={<button type="button" className={BTN} disabled={busy}>{ti('field.project')}</button>} />
       <DateChip value={sharedDate('due_date')} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />
       <DropdownMenu modal={false}>
