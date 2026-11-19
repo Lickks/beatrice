@@ -176,19 +176,29 @@ export async function getPersonalUsageHistory(days: number): Promise<unknown> {
 }
 
 export async function getPersonalUsageTaskRanking(startDate: unknown, endDate: unknown): Promise<unknown> {
+  return requestPersonalUsage('/me/usage-task-ranking', usageTaskRange(startDate, endDate));
+}
+
+export async function getPersonalUsageTaskTotal(sessionId: string, startDate: unknown, endDate: unknown): Promise<unknown> {
+  return requestPersonalUsage('/me/usage-task-total', {
+    ...usageTaskRange(startDate, endDate), session_id: sessionId,
+  }, 20_000);
+}
+
+function usageTaskRange(startDate: unknown, endDate: unknown) {
   const day = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
   if (typeof startDate !== 'string' || !day.test(startDate) ||
       typeof endDate !== 'string' || !day.test(endDate)) {
     throw new AwbHttpError('start_date and end_date must be YYYY-MM-DD', 'bad_params', 400);
   }
-  return requestPersonalUsage('/me/usage-task-ranking', { start_date: startDate, end_date: endDate });
+  return { start_date: startDate, end_date: endDate };
 }
 
-async function requestPersonalUsage(path: string, body: Record<string, unknown>): Promise<unknown> {
+async function requestPersonalUsage(path: string, body: Record<string, unknown>, timeoutMs = 120_000): Promise<unknown> {
   if (scopedEmployeeTicket()) throw new AwbHttpError('个人历史仅供登录用户本人查询', 'forbidden', 403);
   const client = createAccountClient((current) => resolveAwbControlPlaneUrl(current));
   const response = await client.requestJson<{ result: unknown }>(path, {
-    method: 'POST', authenticated: true, body, timeoutMs: 120_000,
+    method: 'POST', authenticated: true, body, timeoutMs,
   });
   if (!response.result) throw new AwbHttpError('empty usage history', 'empty_result');
   return response.result;

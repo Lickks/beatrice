@@ -36,6 +36,7 @@ import { useApiKey } from '@/hooks/useApiKey';
 import { useClaudeOAuthConnected } from '@/hooks/useClaudeOAuthConnected';
 import { useClaudeSessionRoute } from '@/hooks/useClaudeSessionRoute';
 import { useSessionUsageMoney, type SessionUsageMoney } from '@/hooks/useSessionUsageMoney';
+import { useAwbSessionTokens } from '@/hooks/useAwbSessionTokens';
 import { useSessionTokens } from '@/hooks/useSessionTokens';
 import { useChatDisplaySnapshot } from '@/components/chat/ChatDisplaySnapshotContext';
 import {
@@ -980,16 +981,15 @@ export function TodaySpendChip({
   // 会话金额只由已发生的 turn 决定，不由当前选中的 provider/模型决定。实际费用从
   // session ledger 读取，订阅价值从消息明细重建，再统一汇总成“本对话”投影。
   const sessionUsage = useSessionUsageMoney(sessionId, sessionInitialMoney, sessionInitialCostUsd);
-  const sessionTokens = useSessionTokens(
-    vendorKey === 'pi' ||
-      isCodexApi ||
-      isCodexSubscription ||
-      isSubscriptionBridge ||
-      isDeviceLinkRemote
-      ? sessionId
-      : undefined,
-    sessionInitialTokens,
+  const usesAwbTaskUsage = isAwbClaudeSession || isAwbCodexSession;
+  const awbTaskUsage = useAwbSessionTokens(usesAwbTaskUsage ? sessionId : undefined);
+  const localSessionTokens = useSessionTokens(
+    !usesAwbTaskUsage && (
+      vendorKey === 'pi' || isCodexApi || isCodexSubscription || isSubscriptionBridge || isDeviceLinkRemote
+    ) ? sessionId : undefined,
+    usesAwbTaskUsage ? null : sessionInitialTokens,
   );
+  const sessionTokens = usesAwbTaskUsage ? awbTaskUsage?.tokens ?? null : localSessionTokens;
   // 按会话形态选配额槽: chatgpt/ bridge 消耗 WHAM(openai-web)报告的配额,
   // Codex CLI 会话消耗 app-server 报告的配额 —— 不跨槽回退, 绝不显示不是这个
   // 会话在消耗的配额(账号多限额桶会互相污染, 见 useAccountUsage 头注释)。
@@ -1029,6 +1029,11 @@ export function TodaySpendChip({
   );
   const personalStatus = useAwbPersonalQuotaStatus(isAwbCodexSession);
   const quotaCardSessionUsage = toQuotaHoverCardSessionUsage(sessionUsage, sessionTokens);
+  const taskUsageNote = awbTaskUsage?.failed
+    ? t('todaySpend.codex.taskTokensUnavailable')
+    : awbTaskUsage && awbTaskUsage.tokens !== null
+      ? t('todaySpend.codex.taskTokensCoverage')
+      : null;
   const quotaCardTurnUsage = toQuotaHoverCardTurnUsage(latestTurnUsage, t);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = React.useState(false);
   // 浮层宿主：紧跟触发器之后（见 popover.tsx 的 portalContainer 注释）。portal 到 body
@@ -1588,6 +1593,7 @@ export function TodaySpendChip({
     !account.emptyText &&
     !account.windows.length &&
     !quotaCardSessionUsage &&
+    !taskUsageNote &&
     !quotaCardTurnUsage
   ) {
     account.emptyText = t('todaySpend.codex.noUsageDetail');
@@ -1724,6 +1730,7 @@ export function TodaySpendChip({
             account={account}
             nowMs={windowLabelNowMs}
             sessionUsage={quotaCardSessionUsage}
+            taskUsageNote={taskUsageNote}
             turnUsage={quotaCardTurnUsage}
             dashboardLabel={usageDashboardLabel}
             onOpenDashboard={handleClick}

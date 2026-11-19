@@ -50,6 +50,7 @@ export interface QuotaHoverCardProps {
   /** 同一张卡里接着画的其它账号段（侧栏全局额度卡按引擎分段）。 */
   extraAccounts?: ReadonlyArray<UsageCardAccount>;
   sessionUsage?: QuotaHoverCardSessionUsage | null;
+  taskUsageNote?: string | null;
   turnUsage?: QuotaHoverCardTurnUsage | null;
   dashboardLabel?: string | null;
   onOpenDashboard?: () => void;
@@ -484,6 +485,7 @@ export function QuotaHoverCard({
   account,
   extraAccounts = [],
   sessionUsage = null,
+  taskUsageNote = null,
   turnUsage = null,
   dashboardLabel = null,
   onOpenDashboard,
@@ -522,10 +524,13 @@ export function QuotaHoverCard({
           </section>
         ))}
 
-        {sessionUsage ? (
+        {sessionUsage || taskUsageNote ? (
           <>
             <CardDivider />
-            <SessionUsageSection sessionUsage={sessionUsage} t={t} />
+            {sessionUsage && <SessionUsageSection sessionUsage={sessionUsage} t={t} />}
+            {taskUsageNote && (
+              <p className="px-4 py-1 text-xs text-[var(--text-secondary)]">{taskUsageNote}</p>
+            )}
           </>
         ) : null}
 

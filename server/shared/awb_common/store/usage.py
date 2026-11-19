@@ -995,26 +995,35 @@ class UsageMixin:
         return {"operator": user_id, "days": days, "since": since,
                 **_history_block(engine_model_rows, task_rows)}
 
-    def operator_usage_task_totals(self, user_id: str, start: date, end: date) -> dict[str, Any]:
+    def operator_usage_task_totals(
+        self, user_id: str, start: date, end: date, *, session_id: str | None = None,
+    ) -> dict[str, Any]:
         frontier = datetime.now(_TZ).date() - timedelta(days=USAGE_RETENTION_DAYS)
         if end < frontier:
             return {"totals": [], "first_day": None}
         owners = self._usage_owner_ids(user_id)
         # Session totals are merged across nodes before ranking, so all nonzero totals are needed.
         source = " FROM turns WHERE operator_id IN :owners" + _USER_TURNS_ONLY
+        session_filter = " AND session_id = :session_id" if session_id is not None else ""
         tokens = text(
-            "SELECT session_id, " + _SQL_TOKEN_TOTAL + source
+            "SELECT session_id, " + _SQL_TOKEN_TOTAL + source + session_filter
             + " AND created_at >= :since AND created_at < :until GROUP BY session_id HAVING total <> 0"
         ).bindparams(bindparam("owners", expanding=True))
         first = text(
             "SELECT created_at" + source + " AND created_at >= :frontier ORDER BY created_at LIMIT 1"
         ).bindparams(bindparam("owners", expanding=True))
         with self._session() as s:
-            totals = s.execute(tokens, {
+            params = {
                 "owners": owners, "since": max(start, frontier).isoformat(),
                 "until": (end + timedelta(days=1)).isoformat(),
-            }).all()
-            first_at = s.execute(first, {"owners": owners, "frontier": frontier.isoformat()}).scalar()
+            }
+            if session_id is not None:
+                params["session_id"] = session_id
+            totals = s.execute(tokens, params).all()
+            first_at = (
+                s.execute(first, {"owners": owners, "frontier": frontier.isoformat()}).scalar()
+                if session_id is None else None
+            )
         return {"totals": [[sid, _as_int(total)] for sid, total in totals if sid],
                 "first_day": first_at[:10] if first_at else None}
 

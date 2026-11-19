@@ -4653,6 +4653,8 @@
       "unavailableDetail": "用量数据暂时不可用。",
       "waitingDetail": "Codex 用量会在下一轮完成后更新。",
       "sessionTokensLine": "本任务已用 {{tokens}} token",
+      "taskTokensCoverage": "本任务 Token 统计最近 30 天已入账的用量。",
+      "taskTokensUnavailable": "本任务 Token 暂不可用，稍后自动重试。",
       "sessionValueLabel": "本任务价值 {{cost}}",
       "planCreditsLine": "{{plan}} · 剩余 {{credits}} credits",
       "planLine": "套餐 {{plan}}",

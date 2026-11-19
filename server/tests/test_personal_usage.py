@@ -97,6 +97,10 @@ def test_stable_owner_history_survives_cleanup_and_return_migration(history_stor
     totals = store.operator_usage_task_totals(user, today, today)
     assert dict(totals["totals"]) == {sessions[0]: 30, sessions[1]: 50, sess["id"]: 7}
     assert totals["first_day"] == today.isoformat()
+    assert store.operator_usage_task_totals(user, today, today, session_id=sessions[1]) == {
+        "totals": [[sessions[1], 50]], "first_day": None,
+    }
+    assert store.operator_usage_task_totals(user, today, today, session_id=other_sess["id"])["totals"] == []
     yesterday = today - timedelta(days=1)
     assert store.operator_usage_task_totals(user, yesterday, yesterday)["totals"] == []
     metadata = store.operator_usage_task_metadata(user, [sessions[0], sess["id"], other_sess["id"]])
@@ -168,6 +172,33 @@ def test_task_ranking_merges_before_cutoff_and_fetches_metadata_for_only_eight(p
     assert seen == [["sess_shared", *[f"a{i}" for i in range(7)]]] * 2
 
 
+@pytest.mark.parametrize("old_available", [True, False])
+def test_task_total_queries_only_that_session_cross_node(personal_app, monkeypatch, old_available):
+    client, service, user, old_node, _, token = personal_app
+    service.store.update_node(old_node, status="disabled")
+
+    def request(req, *, timeout):
+        payload = json.loads(req.data)
+        assert payload == {"method": "user_usage_task_totals", "params": {
+            "user_id": user["id"], "start_date": "2026-11-16", "end_date": "2026-11-18",
+            "session_id": "sess_shared",
+        }}
+        old = "old" in req.full_url
+        if old and not old_available:
+            raise TimeoutError("unreachable")
+        tokens = 30 if old else 40
+        return io.BytesIO(json.dumps({"result": {"totals": [["sess_shared", tokens]]}}).encode())
+
+    monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", request)
+    response = client.post("/me/usage-task-total", headers={"Authorization": "Bearer " + token},
+                           json={"session_id": "sess_shared", "start_date": "2026-11-16", "end_date": "2026-11-18"})
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {
+        "total_tokens": 70 if old_available else 40,
+        "errors": [] if old_available else [{"node_id": old_node, "code": "history_unavailable"}],
+    }
+
+
 @pytest.mark.parametrize("mode", ["one_offline", "all_offline", "metadata_offline"])
 def test_partial_history_never_claims_completeness(personal_app, mode):
     _, service, user, a, b, _ = personal_app
@@ -224,6 +255,9 @@ def test_personal_history_rejects_invalid_login(personal_app, monkeypatch, kind)
     ranking = client.post("/me/usage-task-ranking", headers=headers,
                           json={"start_date": "2026-11-17", "end_date": "2026-11-17"})
     assert ranking.status_code == 401, ranking.text
+    total = client.post("/me/usage-task-total", headers=headers,
+                        json={"session_id": "sess_shared", "start_date": "2026-11-17", "end_date": "2026-11-17"})
+    assert total.status_code == 401, total.text
 
 
 @pytest.mark.parametrize("body", [{"days": 0}, {"days": 281}, {}, {"days": 30, "user_id": "another"}])

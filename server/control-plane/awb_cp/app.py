@@ -322,6 +322,10 @@ class PersonalUsageTasksBody(BaseModel):
     end_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
+class PersonalUsageTaskTotalBody(PersonalUsageTasksBody):
+    session_id: str = Field(min_length=1, max_length=64, pattern=r"^\S+$")
+
+
 class NodeUsageBody(BaseModel):
     model_config = {"extra": "forbid"}
     view: str = Field(pattern="^(quota|history)$")
@@ -531,6 +535,25 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     {"user_id": uid, "start_date": a, "end_date": b}, timeout=AGGREGATE_TIMEOUT),
                 lambda nid, uid, ids: _node_admin_call(nid, "user_usage_task_metadata",
                     {"user_id": uid, "session_ids": ids}, timeout=10.0),
+            )
+        return _result(read)
+
+    @app.post("/me/usage-task-total")
+    def personal_usage_task_total(body: PersonalUsageTaskTotalBody, authorization: str | None = Header(default=None)) -> Any:
+        from awb_common.store.usage import parse_usage_task_range
+        from awb_cp.personal_usage import authenticated_user, usage_task_total
+
+        def read() -> Any:
+            user = authenticated_user(service, _bearer(authorization))
+            try:
+                start, end = parse_usage_task_range(body.start_date, body.end_date)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            return usage_task_total(
+                service, user, body.session_id, start, end,
+                lambda nid, uid, a, b: _node_admin_call(nid, "user_usage_task_totals",
+                    {"user_id": uid, "start_date": a, "end_date": b, "session_id": body.session_id},
+                    timeout=5.0),
             )
         return _result(read)
 

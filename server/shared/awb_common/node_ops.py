@@ -1188,7 +1188,12 @@ class NodeOperations:
             start, end = parse_usage_task_range(params.get("start_date"), params.get("end_date"))
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
-        return self.store.operator_usage_task_totals(user_id, start, end)
+        session_id = params.get("session_id")
+        if session_id is not None and (
+            not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 64
+        ):
+            raise NodeOpsError("invalid session_id", "bad_params")
+        return self.store.operator_usage_task_totals(user_id, start, end, session_id=session_id)
 
     def user_usage_task_metadata(self, params: dict[str, Any]) -> dict[str, Any]:
         user_id, ids = str(params.get("user_id") or "").strip(), params.get("session_ids")

@@ -4651,6 +4651,8 @@
       "unavailableDetail": "使用量データは一時的に利用できません。",
       "waitingDetail": "Codex の使用量は次回のターン完了後に更新されます。",
       "sessionTokensLine": "このセッションで {{tokens}} token 使用",
+      "taskTokensCoverage": "タスクのトークン数は過去 30 日間に記録された使用量です。",
+      "taskTokensUnavailable": "タスクのトークン数を取得できません。しばらくすると自動で再試行します。",
       "sessionValueLabel": "このセッションの価値 {{cost}}",
       "planCreditsLine": "{{plan}} · 残り {{credits}} credits",
       "planLine": "プラン {{plan}}",

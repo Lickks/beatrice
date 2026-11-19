@@ -4655,6 +4655,8 @@
       "unavailableDetail": "Usage data is temporarily unavailable.",
       "waitingDetail": "Codex usage will update after the next turn completes.",
       "sessionTokensLine": "Session used {{tokens}} tokens",
+      "taskTokensCoverage": "Task tokens cover usage recorded in the last 30 days.",
+      "taskTokensUnavailable": "Task tokens are unavailable. Retrying shortly.",
       "sessionValueLabel": "Session value {{cost}}",
       "planCreditsLine": "{{plan}} · {{credits}} credits remaining",
       "planLine": "Plan {{plan}}",

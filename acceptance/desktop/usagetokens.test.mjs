@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
-  ensureFixtureProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
+  ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
 /** 两个引擎的模型目录里都有、出字快的模型。 */
@@ -55,7 +55,20 @@ for (const engine of ['Claude', 'Codex']) {
     assert.equal(await page.locator('.msg-stream-items').getByText(/^[¥$]\d/).count(), 0, '回复底栏还在显示金额');
 
     const chip = page.getByRole('button', { name: /^(打开 .+|用量明细)$/ }).last();
-    await chip.getByText(/本任务 \d+(\.\d)?[kMB]? tokens/).waitFor({ timeout: 30_000 });
-    assert.doesNotMatch(await chip.innerText(), /本任务 [¥$]/, 'chip 的本任务段还在显示金额');
+    const taskUsage = chip.getByText(/本任务 \d+(\.\d)?[kMB]? tokens/);
+    await taskUsage.waitFor({ timeout: 60_000 });
+    const server = await node();
+    const history = await server.must('operator_usage', { days: 30, slim: true, history: true });
+    const serverSession = history.tasks.find(row => row.title === id);
+    assert.ok(serverSession, '服务端用量历史里缺该会话');
+    const expected = history.task_daily.filter(row => row.session_id === serverSession.session_id)
+      .reduce((total, row) => total + row.total_tokens, 0);
+    assert.ok(expected > 0, '服务端尚未为该会话入账');
+    const [, number, suffix] = (await taskUsage.innerText()).match(/本任务 (\d+(?:\.\d)?)([kMB]?) tokens/);
+    const unit = { '': 1, k: 1e3, M: 1e6, B: 1e9 }[suffix];
+    assert.ok(Math.abs(Number(number) * unit - expected) <= (suffix ? 0.05 * unit : 0),
+      `底栏显示 ${number}${suffix} tokens，服务端记账 ${expected} tokens`);
+    await chip.hover();
+    await page.getByText('本任务 Token 统计最近 30 天已入账的用量。', { exact: true }).waitFor();
   });
 }

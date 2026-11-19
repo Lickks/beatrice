@@ -50,7 +50,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'personal-usage-history', title: '个人用量历史',
     oneLiner: '个人历史跨节点连续展示；平台额度按管理员统一时刻重置，与上游订阅独立。',
-    detail: '用 beatrice_helper 的 get_usage_history({days: 280}) 查询当前登录者本人跨节点历史，不接受其他账号。每天按引擎、模型汇总，最长 280 天。用 get_usage_task_ranking({start_date, end_date}) 查所选日期的跨节点前 8 个任务，明细覆盖近 30 天；源账号清理后保留的历史也参与统计。同一会话跨节点合并，不复制记账。errors 非空表示部分历史暂不可用，必须明确告知用户并可重试。该历史不等于 Beatrice 单档额度。额度窗口由管理员在额度管理中统一配置每日起始时间和时区，默认北京时间 09:00，依次 09–14、14–19、19–00、00–05、05–09，最后一档四小时但额度相同；所有用户到点重置，各自上限独立，Solo / Team、Claude / Codex、AWB / SSH 共用；上游订阅余量按上游时间重置。侧栏「额度」和会话底栏共用个人额度，回合结束和本档重置时同步。用量历史可在 Team 和 Solo 的个人设置中打开。',
+    detail: '用 beatrice_helper 的 get_usage_history({days: 280}) 查询当前登录者本人跨节点历史，不接受其他账号。每天按引擎、模型汇总，最长 280 天。用 get_usage_task_ranking({start_date, end_date}) 查所选日期的跨节点前 8 个任务，明细覆盖近 30 天；源账号清理后保留的历史也参与统计。同一会话跨节点合并，不复制记账。errors 非空表示部分历史暂不可用，必须明确告知用户并可重试。个人会话底栏「本任务」也读取同一账本，显示最近 30 天已入账的 Token。该历史不等于 Beatrice 单档额度。额度窗口由管理员在额度管理中统一配置每日起始时间和时区，默认北京时间 09:00，依次 09–14、14–19、19–00、00–05、05–09，最后一档四小时但额度相同；所有用户到点重置，各自上限独立，Solo / Team、Claude / Codex、AWB / SSH 共用；上游订阅余量按上游时间重置。侧栏「额度」和会话底栏共用个人额度，回合结束和本档重置时同步。用量历史可在 Team 和 Solo 的个人设置中打开。',
   },
   {
     key: 'rich-answers',

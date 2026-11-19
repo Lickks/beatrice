@@ -254,13 +254,17 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
         assert set(result) == {"days", "daily_by_engine_model", "errors"}
 
         now = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        window = {"start_date": (now - timedelta(days=29)).isoformat(), "end_date": now.isoformat()}
         ranking = http("POST", f"{CP_URL}/me/usage-task-ranking", token=moved.token,
-                       json_body={"start_date": (now - timedelta(days=29)).isoformat(), "end_date": now.isoformat()},
-                       timeout=120)
+                       json_body=window, timeout=120)
         assert ranking.ok, ranking.body
         assert ranking.result["errors"] == [], ranking.result
         tasks = [task for task in ranking.result["tasks"] if task["session_id"] == sess["id"]]
         assert len(tasks) == 1 and tasks[0]["total_tokens"] == original + new_usage
+        task_total = http("POST", f"{CP_URL}/me/usage-task-total", token=moved.token,
+                          json_body={**window, "session_id": sess["id"]}, timeout=30)
+        assert task_total.ok, task_total.body
+        assert task_total.result == {"total_tokens": original + new_usage, "errors": []}
         return {"overview": result, "ranking": ranking.result}
 
     before_cleanup = personal_history()

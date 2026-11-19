@@ -72,16 +72,27 @@ def usage_history(service: Any, user: dict[str, Any], days: int, fetch: Callable
             "errors": list(errors.values())}
 
 
-def usage_task_ranking(service: Any, user: dict[str, Any], start: date, end: date,
-                       fetch_totals: Callable, fetch_metadata: Callable) -> dict[str, Any]:
+def _task_totals(service: Any, user_id: str, start: date, end: date, fetch: Callable) -> tuple[dict, dict, dict]:
     nodes = [node["id"] for node in service.store.list_nodes()]
-    user_id = user["id"]
-    data, errors = _fetch(nodes, fetch_totals, user_id, start.isoformat(), end.isoformat(), lists=("totals",))
+    data, errors = _fetch(nodes, fetch, user_id, start.isoformat(), end.isoformat(), lists=("totals",))
     _require_data(data)
     totals: dict[str, int] = {}
     for payload in data.values():
         for sid, count in payload["totals"]:
             totals[sid] = totals.get(sid, 0) + int(count)
+    return totals, data, errors
+
+
+def usage_task_total(service: Any, user: dict[str, Any], session_id: str, start: date, end: date,
+                     fetch_totals: Callable) -> dict[str, Any]:
+    totals, _, errors = _task_totals(service, user["id"], start, end, fetch_totals)
+    return {"total_tokens": totals.get(session_id, 0), "errors": list(errors.values())}
+
+
+def usage_task_ranking(service: Any, user: dict[str, Any], start: date, end: date,
+                       fetch_totals: Callable, fetch_metadata: Callable) -> dict[str, Any]:
+    user_id = user["id"]
+    totals, data, errors = _task_totals(service, user_id, start, end, fetch_totals)
 
     # A session may rank below eighth on every node and still win after merging.
     ids = sorted((sid for sid, total in totals.items() if total > 0),

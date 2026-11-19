@@ -48,6 +48,7 @@ vi.mock('react-i18next', () => ({
       const templates: Record<string, string> = {
         'quotaCard.usageTitle': '用量明细',
         'todaySpend.openXaiUsage': '打开 Grok 用量页面',
+        'todaySpend.sessionTokensLabel': '本任务 {{tokens}} tokens',
         'todaySpend.codex.sessionTokensLine': '本任务 Token {{tokens}}',
         'quotaCard.speedLabel': '速度',
         'quotaCard.rateValue': '{{rate}} tokens/秒',
@@ -1125,7 +1126,13 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     mocks.useRealPersonalQuota = true;
     const now = Math.floor(Date.now() / 1000);
     let status = { limit: 1000, used: 240, resetsAt: now + 60 };
-    const rpc = vi.fn(async () => ({ result: status }));
+    const quotaRpc = vi.fn(async (_method: string, _params: unknown) => ({ result: status }));
+    const taskRpc = vi.fn(async (_params: unknown) => ({ result: { total_tokens: 953_700_000, errors: [] } }));
+    const rpc = (method: string, params: unknown) => {
+      if (method === 'quota_status') return quotaRpc(method, params);
+      expect(method).toBe('personal_usage_task_total');
+      return taskRpc(params);
+    };
     let makerEvent!: (payload: unknown) => void;
     let teamEvent!: (payload: unknown) => void;
     Object.defineProperty(window, 'electronAPI', {
@@ -1149,6 +1156,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
           providerId={null}
           modelId={null}
           workingDir={workingDir}
+          sessionInitialTokens={368_300_000}
         />}
       </>
     );
@@ -1156,17 +1164,20 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     await act(async () => {});
     const sidebar = screen.getByTestId('sidebar-quota-entry');
     const bottom = () => screen.getByRole('button', { name: '用量明细' });
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('quota_status', {});
+    expect(quotaRpc).toHaveBeenCalledExactlyOnceWith('quota_status', {});
     expect(sidebar.textContent).toContain('5h 76%');
     expect(bottom().textContent).toContain('剩余 76%');
+    expect(bottom().textContent).toContain('953.7M');
+    expect(bottom().textContent).not.toContain('368.3M');
+    expect(taskRpc).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'session' }));
 
     // 设置页卸载两个入口，期间收到的回合结束通知在返回时兑现。
     view.rerender(<></>);
     await act(async () => { makerEvent({ refreshAwbPersonalQuota: true }); });
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(quotaRpc).toHaveBeenCalledTimes(1);
     view.rerender(scene());
     await act(async () => {});
-    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(quotaRpc).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 76%');
     status = { ...status, used: 278 };
@@ -1176,23 +1187,25 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(bottom().textContent).toContain('剩余 72%');
 
     view.rerender(scene('cc', 'ssh://lab/project'));
+    await act(async () => {});
     expect(bottom().textContent).toContain('剩余 72%');
+    expect(bottom().textContent).toContain('953.7M');
     status = { ...status, used: 0, resetsAt: now + 18_060 };
-    rpc.mockRejectedValueOnce(new Error('temporary failure'));
+    quotaRpc.mockRejectedValueOnce(new Error('temporary failure'));
     await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 72%');
     expect(bottom().textContent).toContain('剩余 72%');
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(rpc).toHaveBeenCalledTimes(6);
+    expect(quotaRpc).toHaveBeenCalledTimes(6);
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 100%');
     expect(bottom().textContent).toContain('5小时 剩余 100%');
 
     view.rerender(scene());
     await act(async () => { teamEvent({ type: 'run:completed', payload: { issue_id: 'issue' } }); });
-    expect(rpc).toHaveBeenCalledTimes(6);
+    expect(quotaRpc).toHaveBeenCalledTimes(6);
     status = { ...status, used: 100 };
     await act(async () => { teamEvent({ type: 'run:completed', payload: { chat_id: 'chat' } }); });
-    expect(rpc).toHaveBeenCalledTimes(7);
+    expect(quotaRpc).toHaveBeenCalledTimes(7);
     expect(screen.getByTestId('sidebar-quota-entry').textContent).toContain('5h 90%');
   });
 

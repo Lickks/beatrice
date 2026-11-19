@@ -99,7 +99,7 @@ const D_LIST_TOOLS =
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 beatrice_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
-  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。当前个人额度在桌面侧栏「额度」或会话底栏查看。' +
+  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。当前个人额度在桌面侧栏「额度」或会话底栏查看；会话底栏的「本任务」读取同一账本，显示最近 30 天已入账的 Token。' +
   '获取工具名后用 call_tool({name, args}) 执行。' +
   '(协同 team 工具 start_team / create_worker 等在 beatrice_orca server 直接顶层注册, 不在本入口下。)';
 
@@ -342,7 +342,7 @@ export function createXdtHelperMcpServer(
     const day = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
     registry.register({
       name: 'get_usage_task_ranking', category: 'beatrice',
-      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。',
+      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。会话底栏「本任务」与本工具使用同一账本，底栏统计最近 30 天已入账的 Token。',
       inputShape: { start_date: day, end_date: day },
       handler: ({ start_date, end_date }) => usageResult(() => deps.usageTaskRanking!(start_date, end_date)),
     });

@@ -8046,6 +8046,8 @@
     "codex": {
       "weekWindow": "週",
       "sessionTokensLine": "本任務已用 {{tokens}} token",
+      "taskTokensCoverage": "本任務 Token 統計最近 30 天已入帳的用量。",
+      "taskTokensUnavailable": "本任務 Token 暫時無法取得，稍後會自動重試。",
       "balanceDepleted": "餘額已耗盡",
       "balanceUnlimited": "餘額不限",
       "windowSegment": "{{label}} 剩餘 {{remaining}}",

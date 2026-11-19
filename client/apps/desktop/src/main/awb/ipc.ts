@@ -10,7 +10,8 @@ import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionS
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { createAwbNodeClient, getPersonalUsageHistory, getPersonalUsageTaskRanking, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { createAwbNodeClient, getPersonalUsageHistory, getPersonalUsageTaskRanking, getPersonalUsageTaskTotal, getNodeUsage, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { readAwbSessionIdBinding } from './chatTransport.js';
 import { InvalidAwbControlPlaneUrlError, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
@@ -277,6 +278,7 @@ export function registerAwbIpc(
       'model_list',
       'personal_usage_history',
       'personal_usage_task_ranking',
+      'personal_usage_task_total',
       'node_usage',
       'quota_status',
       'claude_subscription_usage',
@@ -302,6 +304,23 @@ export function registerAwbIpc(
     ]);
     if (!allowedMethods.has(method)) {
       throwIpcError('INVALID_PARAMS', `AWB RPC method is not exposed to renderer: ${method}`);
+    }
+    if (method === 'personal_usage_task_total') {
+      const sessionId = params.session_id;
+      if (typeof sessionId !== 'string' || !/^\S{1,64}$/.test(sessionId)) {
+        throwIpcError('INVALID_PARAMS', 'session_id required');
+      }
+      const boundId = await readAwbSessionIdBinding(sessionId);
+      if (scope !== getActiveAppSession().generation || !readAwbSessionCredentials()) {
+        throwIpcError('INTERNAL', 'Beatrice 账号已切换，请重试');
+      }
+      const result = boundId
+        ? await getPersonalUsageTaskTotal(boundId, params.start_date, params.end_date)
+        : null;
+      if (scope !== getActiveAppSession().generation || !readAwbSessionCredentials()) {
+        throwIpcError('INTERNAL', 'Beatrice 账号已切换，请重试');
+      }
+      return { result };
     }
     try {
       const client = createAwbNodeClient();
