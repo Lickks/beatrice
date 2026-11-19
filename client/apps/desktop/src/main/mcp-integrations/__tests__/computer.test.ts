@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { powerMonitor } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { COMPUTER_TOOLS } from '@cindy/mcps/computer';
@@ -78,6 +79,7 @@ vi.mock('electron', () => ({
   app: {
     getPath: vi.fn((name: string) => (name === 'temp' ? '/tmp' : '/Users/tester')),
   },
+  powerMonitor: { getSystemIdleTime: vi.fn(() => 60) },
 }));
 
 import {
@@ -1472,6 +1474,44 @@ describe('computer mcp integration', () => {
       });
     },
   );
+
+  it('yields foreground input while active, keeps background and reads available, and resumes when idle', async () => {
+    setPlatform('win32');
+    const idle = vi.mocked(powerMonitor.getSystemIdleTime);
+    idle.mockReturnValue(0);
+    const context = { sessionId: 'native-idle' };
+    const target = { pid: 1, window_id: 2 };
+    try {
+      mcpListToolsMock.mockResolvedValue({
+        tools: ['click', 'type_text', 'get_screen_size'].map((name) => ({
+          name,
+          inputSchema: { type: 'object', properties: { delivery_mode: {} } },
+        })),
+      });
+      mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { effect: 'confirmed' } });
+      await expect(callComputerDriverTool('type_text', {
+        ...target, delivery_mode: 'foreground', text: 'a'.repeat(850),
+      }, context)).rejects.toMatchObject({
+        code: 'USER_INPUT_ACTIVE', outcomeUnknown: false,
+        inputProgress: { completed_chars: 0, attempted_chars: 0, remaining_chars: 850 },
+      });
+      await expect(callComputerDriverTool('click', { ...target, x: 2, y: 2 }, context))
+        .rejects.toMatchObject({ code: 'USER_INPUT_ACTIVE' });
+      expect(mcpCallToolMock.mock.calls.some(([call]) => ['type_text', 'click'].includes(call.name))).toBe(false);
+      await callComputerDriverTool('get_screen_size', {}, context);
+      await callComputerDriverTool('click', { ...target, x: 2, y: 2, delivery_mode: 'background' }, context);
+      idle.mockImplementationOnce(() => { throw new Error('idle unavailable'); });
+      await expect(callComputerDriverTool('click', {
+        ...target, x: 2, y: 2, delivery_mode: 'foreground',
+      }, context)).rejects.toMatchObject({ code: 'USER_INPUT_ACTIVE' });
+      idle.mockReturnValue(3);
+      await callComputerDriverTool('click', { ...target, x: 2, y: 2, delivery_mode: 'foreground' }, context);
+      expect(mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'click')
+        .map(([call]) => call.arguments.delivery_mode)).toEqual(['background', 'foreground']);
+    } finally {
+      idle.mockReturnValue(60);
+    }
+  });
 
   it('does not inject a delivery mode into a legacy driver that does not advertise it', async () => {
     setPlatform('darwin');

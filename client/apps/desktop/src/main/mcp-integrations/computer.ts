@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import type { Stream } from 'node:stream';
-import { app } from 'electron';
+import { app, powerMonitor } from 'electron';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -82,6 +82,10 @@ const CUA_DRIVER_RELEASE_TAG_PREFIX = 'cua-driver-rs-v';
 const UPDATE_CHECK_TIMEOUT_MS = 10_000;
 const LOG_OUTPUT_PREVIEW_CHARS = 2_000;
 const TYPE_TEXT_CHUNK_CHARS = 400;
+const FOREGROUND_IDLE_SECONDS = 3;
+const POINTER_OR_KEY_INPUT = new Set([
+  'click', 'double_click', 'right_click', 'drag', 'type_text', 'press_key', 'hotkey', 'scroll',
+]);
 const CUA_DRIVER_SESSION_PROCESS_NONCE = randomUUID().replace(/-/g, '').slice(0, 12);
 // 0.12.2 changed `permissions status` into a strictly read-only daemon query.
 // Older builds may touch ScreenCaptureKit while checking capturability.
@@ -2193,6 +2197,7 @@ async function callCuaMcpTool(
   args: Record<string, unknown>,
   timeoutMs: number,
   signal?: AbortSignal,
+  onDispatch?: () => void,
 ): Promise<unknown> {
   signal?.throwIfAborted();
   if (
@@ -2205,6 +2210,22 @@ async function callCuaMcpTool(
     args = { ...args, delivery_mode: 'foreground' };
   }
   const driverArgs = adaptComputerDriverArgs(name, args, entry.toolSchemas);
+  if (POINTER_OR_KEY_INPUT.has(name)
+    && (process.platform === 'win32' || process.platform === 'darwin')) {
+    const background = driverArgs.delivery_mode === 'background'
+      && Object.hasOwn(entry.toolSchemas.get(name)?.properties ?? {}, 'delivery_mode');
+    if (!background) {
+      let idle = Number.NaN;
+      try { idle = powerMonitor.getSystemIdleTime(); } catch { /* activity is unknown */ }
+      if (!Number.isFinite(idle) || idle < FOREGROUND_IDLE_SECONDS) {
+        throw new ComputerDriverError(
+          'The keyboard or pointer may be in use. Foreground input paused before dispatch. Use a supported background action, or wait until the desktop is idle and observe the target again.',
+          'USER_INPUT_ACTIVE',
+        );
+      }
+    }
+  }
+  onDispatch?.();
   const result = await withTimeout(
     callComputerToolWithOutputValidation(
       entry.client,
@@ -2272,8 +2293,9 @@ async function callCuaMcpToolWithTypeTextChunks(
     try {
       signal?.throwIfAborted();
       assertActive();
-      attempted = true;
-      lastResult = await callCuaMcpTool(entry, name, { ...args, text: chunk }, timeoutMs, signal);
+      lastResult = await callCuaMcpTool(entry, name, { ...args, text: chunk }, timeoutMs, signal, () => {
+        attempted = true;
+      });
     } catch (error) {
       // A completed prefix must survive cancellation/yield/transport errors.
       // Never encourage replay of the whole string or guess the in-flight chunk.

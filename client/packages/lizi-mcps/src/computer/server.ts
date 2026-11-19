@@ -43,6 +43,7 @@ const DESCRIPTION_LIST =
   'Discover local desktop computer-use tools. These tools operate on the user desktop through the installed driver. ' +
   "For iOS work, cindy_ios_simulator is the default embedded-simulator route; use this server for macOS Simulator.app only after the user explicitly requests an external window. " +
   'Pass names to retrieve only the needed schemas; reuse them instead of guessing CLI flags. Use read-only status/list_windows/get_window_state before input. ' +
+  'Show a returned settings_link as a Markdown link so the user can make installation or permission changes themselves. When USER_INPUT_ACTIVE is returned, use an explicitly supported background action or wait for idle and observe again. ' +
   'For shell commands, files, or processes on the same machine, use beatrice_host instead. ' +
   'For interacting with web page DOM/JS/site content, use beatrice_browser instead — this server is for OS-level GUI (launching apps, clicking/typing on windows, screenshots).';
 

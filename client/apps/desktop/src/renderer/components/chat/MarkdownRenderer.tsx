@@ -25,6 +25,8 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { CHAT_CODE_CLASS, CHAT_CODE_SURFACE_CLASS, CHAT_ICON_BUTTON_CLASS } from './chatChrome';
 import { createElement, memo, useId, useCallback, useEffect, useRef, useState, useMemo, isValidElement, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import { COMPUTER_CONTROL_SETTINGS_LINK } from '@cindy/maker-shared/desktop-settings-links';
+import { SettingsLinkChip } from './SettingsLinkChip';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkMath from 'remark-math';
@@ -2056,6 +2058,11 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         delete safeProps[RAW_LOCAL_LINK_HREF_PROP];
         const targetHref =
           allowPrivilegedLinks && typeof rawLocalHref === 'string' ? rawLocalHref : href;
+        if (allowPrivilegedLinks && href && hasDeepLinkPathPrefix(href, 'settings-link/')) {
+          if (href !== COMPUTER_CONTROL_SETTINGS_LINK) return <span>{children}</span>;
+          const label = nodeToText(children).trim();
+          return <SettingsLinkChip label={label !== href ? label : undefined} />;
+        }
         if (allowPrivilegedLinks && href != null && hasDeepLinkPathPrefix(href, 'session-card/')) {
           const parsed = parseSessionCardHref(href);
           if (parsed) {

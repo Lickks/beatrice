@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COMPUTER_CONTROL_SETTINGS_LINK } from '@cindy/maker-shared/desktop-settings-links';
 import type { ComputerMcpCallContext, ComputerMcpDeps, ComputerMcpToolName } from '../types.js';
 
 export interface ComputerToolDef {
@@ -445,16 +446,18 @@ export async function callComputerTool(
   args: Record<string, unknown>,
   context?: ComputerMcpCallContext,
 ): Promise<unknown> {
-  if (name === 'status') {
-    return deps.getStatus();
-  }
-  if (name === 'check_permissions') {
+  if (name === 'status' || name === 'check_permissions') {
     const status = await deps.getStatus();
+    const setup = !status.installed || status.permissionState?.status === 'missing'
+      ? { settings_link: COMPUTER_CONTROL_SETTINGS_LINK }
+      : {};
+    if (name === 'status') return { ...status, ...setup };
     return {
       ok: true,
       permissionState: status.permissionState,
       permissions: status.permissions,
       daemonRunning: status.daemonRunning,
+      ...setup,
     };
   }
   return context ? deps.callTool(name, args, context) : deps.callTool(name, args);
