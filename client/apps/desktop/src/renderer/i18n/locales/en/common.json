@@ -3494,6 +3494,10 @@
           "label": "Search issues",
           "description": "Open the search box on the issue list"
         },
+        "team-snooze-inbox": {
+          "label": "Snooze notification",
+          "description": "Open the notification snooze menu from issue details"
+        },
         "team-archive-inbox": {
           "label": "Archive notification",
           "description": "Archive the selected inbox notification (restore it in Archived)"

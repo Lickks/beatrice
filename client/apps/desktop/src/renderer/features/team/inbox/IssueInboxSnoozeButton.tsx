@@ -1,0 +1,62 @@
+import { useQuery } from '@tanstack/react-query';
+import { Clock3 } from 'lucide-react';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { toast } from '@/lib/toast';
+import { teamApi } from '../api';
+import { TeamTip } from '../components/TeamTip';
+import { teamQueryClient } from '../query/client';
+import { inboxKeys, inboxListKeys } from '../query/queries';
+import { useTeamShortcut } from '../useTeamShortcut';
+import { InboxSnoozeDialog, InboxSnoozeMenu } from './InboxSnooze';
+
+type Snooze = { eligible: boolean; until: string | null };
+
+export function IssueInboxSnoozeButton({ issueId, spaceId }: { issueId: string; spaceId: string }) {
+  const { t } = useTranslation('teamInbox');
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState(false);
+  const path = `/team/v1/issues/${encodeURIComponent(issueId)}/inbox/snooze`;
+  const state = useQuery({
+    queryKey: [...inboxListKeys.all(spaceId), 'issue-snooze', issueId],
+    queryFn: () => teamApi.get<Snooze>(path),
+  }, teamQueryClient).data;
+  useTeamShortcut('team-snooze-inbox', state?.eligible && !custom ? () => setOpen(true) : null);
+
+  if (!state?.eligible) return null;
+  const label = t(state.until ? 'snooze.change' : 'snooze.action');
+  const save = async (until: string | null) => {
+    try {
+      await teamApi.put(path, { until });
+      toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'));
+    } catch {
+      toast.error(t('snooze.failed'));
+    } finally {
+      void teamQueryClient.invalidateQueries({ queryKey: inboxListKeys.all(spaceId) });
+      void teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
+    }
+  };
+  return (
+    <>
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <TeamTip text={label}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-sidebar-item-hover"
+              aria-label={label}>
+              <Clock3 size={14} />
+            </button>
+          </DropdownMenuTrigger>
+        </TeamTip>
+        <DropdownMenuContent align="end">
+          <InboxSnoozeMenu snoozed={!!state.until} onSelect={(until) => void save(until)} onCustom={() => setCustom(true)} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {custom && <InboxSnoozeDialog initial={state.until} onCancel={() => setCustom(false)} onSave={(until) => {
+        setCustom(false);
+        void save(until);
+      }} />}
+    </>
+  );
+}

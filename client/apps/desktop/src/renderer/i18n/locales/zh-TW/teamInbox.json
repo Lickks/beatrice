@@ -10,6 +10,23 @@
     "archive_completed": "歸檔已完成任務的通知"
   },
   "filters": {
+    "received_dates": "收到時間",
+    "received": {
+      "today": "今天",
+      "last_7_days": "最近 7 天",
+      "last_30_days": "最近 30 天"
+    },
+    "agents_working": "有數位員工在工作",
+    "excludeSelected": "排除選取的值",
+    "typeGroups": {
+      "mention": "提及",
+      "comment": "留言",
+      "assign": "指派",
+      "review": "審核",
+      "change": "任務變更",
+      "run": "執行",
+      "system": "系統"
+    },
     "tooltip": "篩選收件箱",
     "unread_only": "只看未讀",
     "no_agents_working": "沒有數位員工在工作",
@@ -161,6 +178,8 @@
     "load_failed": "通知載入失敗"
   },
   "subscribe": {
+    "viaProject": "透過專案訂閱",
+    "projectUnsubscribeHint": "取消只影響目前的任務，仍會訂閱整個專案。",
     "subscribe": "訂閱",
     "unsubscribe": "取消訂閱",
     "unsubscribe_this": "取消訂閱此任務",
@@ -236,6 +255,7 @@
     "window_soon": "Beatrice 5 小時額度已用完，稍後恢復"
   },
   "snooze": {
+    "updatesWhileAway": "延後期間有 {{count}} 則新動態",
     "action": "延後",
     "change": "更改延後時間",
     "return_now": "現在返回收件匣",

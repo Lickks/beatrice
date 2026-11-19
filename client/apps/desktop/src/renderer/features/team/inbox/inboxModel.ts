@@ -62,6 +62,8 @@ export interface InboxFilters {
   unreadOnly: boolean;
   /** 只看没有数字员工在跑（运行中或排队中）的任务的通知；已归档视图不看这一项 */
   idleOnly: boolean;
+  runningOnly?: boolean;
+  negated?: string[];
   statuses: string[];
   priorities: string[];
   /** `actor_type:actor_id` */
@@ -71,9 +73,10 @@ export interface InboxFilters {
   assignees?: string[];
   labels?: string[];
   due_dates?: string[];
+  received_dates?: string[];
 }
 
-export const EXTRA_INBOX_FILTERS = ['types', 'projects', 'assignees', 'labels', 'due_dates'] as const;
+export const EXTRA_INBOX_FILTERS = ['types', 'received_dates', 'projects', 'assignees', 'labels', 'due_dates'] as const;
 type ExtraFilter = (typeof EXTRA_INBOX_FILTERS)[number];
 
 export const EMPTY_FILTERS: InboxFilters = { unreadOnly: false, idleOnly: false, statuses: [], priorities: [], actors: [] };
@@ -82,21 +85,38 @@ export const actorKey = (item: InboxItem): string | null =>
   item.actor_id ? `${item.actor_type ?? 'member'}:${item.actor_id}` : null;
 
 export function filterCount(f: InboxFilters): number {
-  return (f.unreadOnly ? 1 : 0) + (f.idleOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length +
+  return (f.unreadOnly ? 1 : 0) + (f.idleOnly ? 1 : 0) + (f.runningOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length +
     EXTRA_INBOX_FILTERS.reduce((count, key) => count + (f[key]?.length ?? 0), 0);
 }
 
 /** 已归档在服务端筛选，没有「没人在跑」这一维：选择先留着，不生效 */
-export const archiveFilters = (f: InboxFilters): InboxFilters => (f.idleOnly ? { ...f, idleOnly: false } : f);
+export const archiveFilters = (f: InboxFilters): InboxFilters => (f.idleOnly || f.runningOnly ? { ...f, idleOnly: false, runningOnly: false } : f);
 
 export function localDateKey(date: Date): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
 }
 
+const TYPE_GROUP: Record<string, string> = {
+  mentioned: 'mention', new_comment: 'comment', reaction_added: 'comment',
+  issue_assigned: 'assign', unassigned: 'assign', assignee_changed: 'assign', issue_subscribed: 'assign',
+  review_requested: 'review', issue_created: 'change', status_changed: 'change', priority_changed: 'change',
+  start_date_changed: 'change', due_date_changed: 'change', children_done: 'change',
+  task_completed: 'run', task_failed: 'run', agent_blocked: 'run', agent_completed: 'run',
+};
+const RECEIVED = { today: 1, last_7_days: 7, last_30_days: 30 };
+
 export function inboxFilterValues(item: InboxItem, key: ExtraFilter, now = new Date()): string[] {
-  if (key === 'types') return [item.type];
-  if (key === 'projects') return item.issue_project ? [item.issue_project] : [];
-  if (key === 'assignees') return item.issue_assignee ? [item.issue_assignee] : [];
+  if (key === 'types') return [item.type, `group:${TYPE_GROUP[item.type] ?? 'system'}`];
+  if (key === 'received_dates') {
+    const received = new Date(item.created_at);
+    received.setHours(0, 0, 0, 0);
+    return Object.entries(RECEIVED).flatMap(([name, days]) => {
+      const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
+      return received >= from && received <= now ? [name] : [];
+    });
+  }
+  if (key === 'projects') return item.issue_id ? [item.issue_project ?? 'none'] : [];
+  if (key === 'assignees') return item.issue_id ? [item.issue_assignee ?? 'none'] : [];
   if (key === 'labels') return item.issue_label_ids ?? [];
   if (!item.issue_id) return [];
   const due = item.issue_due_date;
@@ -119,16 +139,19 @@ export function filterItems(
   { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null } = {},
 ): InboxItem[] {
   const now = new Date();
+  const matches = (key: string, selected: string[] | undefined, values: string[]) =>
+    !selected?.length || values.some((value) => selected.includes(value)) !== !!f.negated?.includes(key);
   return items.filter(
     (i) =>
       (!f.unreadOnly || !i.read) &&
       (!f.idleOnly ||
         (i.issue_id != null && !activeIssueIds?.has(i.issue_id)) ||
         (pinnedIdleKey != null && groupKey(i) === pinnedIdleKey)) &&
-      (f.statuses.length === 0 || (i.issue_status != null && f.statuses.includes(i.issue_status))) &&
-      (f.priorities.length === 0 || (i.issue_priority != null && f.priorities.includes(i.issue_priority))) &&
-      (f.actors.length === 0 || f.actors.includes(actorKey(i) ?? '')) &&
-      EXTRA_INBOX_FILTERS.every((key) => !f[key]?.length || inboxFilterValues(i, key, now).some((value) => f[key]?.includes(value))),
+      (!f.runningOnly || (i.issue_id != null && activeIssueIds?.has(i.issue_id))) &&
+      matches('statuses', f.statuses, i.issue_status ? [i.issue_status] : []) &&
+      matches('priorities', f.priorities, i.issue_priority ? [i.issue_priority] : []) &&
+      matches('actors', f.actors, [actorKey(i) ?? '']) &&
+      EXTRA_INBOX_FILTERS.every((key) => matches(key, f[key], inboxFilterValues(i, key, now))),
   );
 }
 

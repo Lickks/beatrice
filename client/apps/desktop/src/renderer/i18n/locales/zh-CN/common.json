@@ -3493,6 +3493,10 @@
           "label": "搜索任务",
           "description": "任务列表里打开搜索框"
         },
+        "team-snooze-inbox": {
+          "label": "延后通知",
+          "description": "在任务详情中打开通知延后菜单"
+        },
         "team-archive-inbox": {
           "label": "归档通知",
           "description": "归档收件箱里选中的通知（在「已归档」里是恢复）"

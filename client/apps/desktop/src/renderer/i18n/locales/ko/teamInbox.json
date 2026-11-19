@@ -10,6 +10,23 @@
     "archive_completed": "완료된 작업 알림 보관"
   },
   "filters": {
+    "received_dates": "받은 시간",
+    "received": {
+      "today": "오늘",
+      "last_7_days": "최근 7일",
+      "last_30_days": "최근 30일"
+    },
+    "agents_working": "디지털 직원이 작업 중",
+    "excludeSelected": "선택한 값 제외",
+    "typeGroups": {
+      "mention": "멘션",
+      "comment": "댓글",
+      "assign": "할당",
+      "review": "검토",
+      "change": "작업 변경",
+      "run": "실행",
+      "system": "시스템"
+    },
     "tooltip": "받은편지함 필터",
     "unread_only": "읽지 않은 항목만",
     "no_agents_working": "작업 중인 디지털 직원 없음",
@@ -161,6 +178,8 @@
     "load_failed": "알림을 불러오지 못했습니다"
   },
   "subscribe": {
+    "viaProject": "프로젝트를 통해 구독 중",
+    "projectUnsubscribeHint": "구독 취소는 현재 작업에만 적용됩니다.",
     "subscribe": "구독",
     "unsubscribe": "구독 취소",
     "unsubscribe_this": "이 작업 구독 취소",
@@ -236,6 +255,7 @@
     "window_soon": "Beatrice 5시간 할당량 소진, 곧 초기화"
   },
   "snooze": {
+    "updatesWhileAway": "미룬 동안 새 업데이트 {{count}}건",
     "action": "나중에 알림",
     "change": "알림 시간 변경",
     "return_now": "지금 받은 편지함에 표시",

@@ -32,6 +32,7 @@ import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import and_, case, delete, exists, func, or_, select
@@ -91,9 +92,19 @@ DELEGATED_ALWAYS = {"mentioned", "new_comment", "task_failed", "agent_blocked"}
 LIST_BODY_PREVIEW = 200
 SNOOZE_MAX = timedelta(days=366)
 SNOOZE_INTERRUPT = frozenset({"issue_assigned", "task_failed", "children_done", "unblock_request"})
+INBOX_TYPE_GROUP = {
+    "mentioned": "mention", "new_comment": "comment", "reaction_added": "comment",
+    "issue_assigned": "assign", "unassigned": "assign", "assignee_changed": "assign", "issue_subscribed": "assign",
+    "review_requested": "review", "issue_created": "change", "status_changed": "change", "priority_changed": "change",
+    "start_date_changed": "change", "due_date_changed": "change", "children_done": "change",
+    "task_completed": "run", "task_failed": "run", "agent_blocked": "run", "agent_completed": "run",
+}
+RECEIVED_DAYS = {"today": 1, "last_7_days": 7, "last_30_days": 30}
+
 INBOX_DIMENSIONS = {
     "statuses": "status", "priorities": "priority", "actors": "actor", "types": "type",
     "projects": "project", "assignees": "assignee", "labels": "labels", "due_dates": "due_dates",
+    "received_dates": "received_dates",
 }
 
 
@@ -470,9 +481,18 @@ def _opted_out_of_tree(session: Session, issue: tm.TeamIssue, user_id: str) -> b
 def _subscribe_delegated(session: Session, issue: tm.TeamIssue, run_id: str | None) -> str | None:
     """数字员工替某人建的任务：让那个人（运行的发起人）也看得到。快速创建算创建者，其余是「代理人」。"""
     run = session.get(tm.TeamRun, run_id) if run_id else None
+    seen: set[str] = set()
+    while run is not None:
+        if (run.space_id != issue.space_id or run.id in seen or len(seen) >= 64
+                or run.kind == "autopilot" or run.trigger_source == "autopilot"):
+            return None
+        seen.add(run.id)
+        upstream = run.delegated_from_run_id or run.parent_run_id
+        if not upstream:
+            break
+        run = session.get(tm.TeamRun, upstream)
     human = run.originator_user_id if run else None
-    # ponytail: 只排除自动化发起的运行，不沿 parent_run_id 追根；要更细就照 Multica GetDelegatedSubscriptionFacts 追链
-    if run is None or not human or run.kind == "autopilot" or run.trigger_source == "autopilot":
+    if not human:
         return None
     if member_role(session, issue.space_id, human) is None or _opted_out_of_tree(session, issue, human):
         return None
@@ -780,6 +800,12 @@ def _snooze_view(session: Session, user_id: str, space_id: str) -> list[dict[str
     return sorted(views, key=lambda v: v["snoozed_until"] or "")
 
 
+def _can_snooze_issue(session: Session, issue: tm.TeamIssue, user_id: str) -> bool:
+    return session.scalar(select(tm.TeamInboxItem.id).where(
+        tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.space_id == issue.space_id,
+        tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.archived.is_(False)).limit(1)) is not None
+
+
 def _set_snooze(session: Session, issue: tm.TeamIssue, user_id: str, until: str | None) -> dict[str, Any]:
     key = (issue.id, user_id)
     row = session.get(tm.TeamInboxSnooze, key)
@@ -788,17 +814,15 @@ def _set_snooze(session: Session, issue: tm.TeamIssue, user_id: str, until: str 
         if row is not None:
             session.delete(row)
     else:
-        active = session.scalar(select(tm.TeamInboxItem.id).where(
-            tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.space_id == issue.space_id,
-            tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.archived.is_(False)).limit(1))
-        if not active:
+        if not _can_snooze_issue(session, issue, user_id):
             raise TeamNotFound("inbox issue not found", "team_inbox_not_found")
         if row is None and not insert_if_absent(session, tm.TeamInboxSnooze(
-                issue_id=issue.id, recipient_id=user_id, space_id=issue.space_id, until=until)):
+                issue_id=issue.id, recipient_id=user_id, space_id=issue.space_id, until=until, snoozed_at=iso())):
             row = session.get(tm.TeamInboxSnooze, key, with_for_update=True, populate_existing=True)
             previous = row.until if row is not None else None
         if row is not None:
             row.until = until
+            row.snoozed_at = row.snoozed_at or iso()
     publish(session, "inbox:batch", {"action": "snooze", "issue_id": issue.id}, space_id=issue.space_id,
             user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
     return {"until": until, "previous_until": previous}
@@ -816,8 +840,11 @@ def _expire_snoozes(ctx: TeamContext) -> None:
             issue = session.get(tm.TeamIssue, row.issue_id)
             if issue is not None and session.scalar(select(T.id).where(
                     T.issue_id == row.issue_id, T.recipient_id == row.recipient_id, T.archived.is_(False)).limit(1)):
+                count = session.scalar(select(func.count()).select_from(T).where(
+                    T.issue_id == row.issue_id, T.recipient_id == row.recipient_id, T.space_id == row.space_id,
+                    T.archived.is_(False), T.created_at > row.snoozed_at)) if row.snoozed_at else 0
                 notify(session, space_id=row.space_id, recipient_id=row.recipient_id, issue_id=row.issue_id,
-                       type="snooze_due", title=issue.title)
+                       type="snooze_due", title=issue.title, details={"updates": count})
 
 
 def _validate_snooze(body: dict[str, Any]) -> str | None:
@@ -875,7 +902,19 @@ def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
         if len(raw) > 8192 or len(values) > 100 or any(not v or len(v) > 96 for v in values):
             raise TeamError(f"invalid {name} filter", "team_inbox_filter_invalid")
         out[name] = values
-    out["today"] = query.get("today") or now_dt().date().isoformat()
+    raw_negated = query.get("negated", "")
+    negated = sorted(set(raw_negated.split(","))) if raw_negated else []
+    time_zone = query.get("time_zone") or "UTC"
+    if set(negated) - (set(INBOX_DIMENSIONS) - {"received_dates"}) or len(time_zone) > 96:
+        raise TeamError("invalid exclusion or timezone filter", "team_inbox_filter_invalid")
+    try:
+        zone = ZoneInfo(time_zone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise TeamError("invalid inbox timezone", "team_inbox_filter_invalid") from exc
+    if set(out["received_dates"]) - RECEIVED_DAYS.keys():
+        raise TeamError("invalid received date filter", "team_inbox_filter_invalid")
+    out["negated"], out["time_zone"] = negated, time_zone
+    out["today"] = query.get("today") or now_dt().astimezone(zone).date().isoformat()
     try:
         day = date.fromisoformat(out["today"])
         if day.isoformat() != out["today"] or set(out["due_dates"]) - {"none", "overdue", "today", "next_week"}:
@@ -893,10 +932,11 @@ def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
 def _active_filters(query: dict[str, str]) -> dict[str, Any]:
     f = _archive_filters(query)
     idle = query.get("idle_only", "false")
+    running = query.get("running_only", "false")
     pinned = query.get("pinned_group_id", "")
-    if idle not in ("true", "false") or len(pinned) > 96:
+    if idle not in ("true", "false") or running not in ("true", "false") or idle == running == "true" or len(pinned) > 96:
         raise TeamError("invalid idle filter", "team_inbox_filter_invalid")
-    return {**f, "idle_only": idle == "true", "pinned_group_id": pinned}
+    return {**f, "idle_only": idle == "true", "running_only": running == "true", "pinned_group_id": pinned}
 
 
 def _active_scope(user_id: str, space_id: str) -> tuple[Any, ...]:
@@ -940,7 +980,7 @@ def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, An
                 newest[key] = r
     issue_ids = {r.issue_id for r in newest.values() if r.issue_id}
     busy: set[str] = set()
-    if active and (include_idle or f["idle_only"]):
+    if active and (include_idle or f["idle_only"] or f["running_only"]):
         employees = [e.user_id for e in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id))
                      if can_view_employee(session, e, user_id)]
         R = tm.TeamRun
@@ -954,7 +994,12 @@ def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, An
     labels = _issue_labels(session, issue_ids)
     groups = []
     categories: dict[str, str | None] = {}
+    zone = ZoneInfo(f["time_zone"])
+    today = date.fromisoformat(f["today"])
     for key, row in newest.items():
+        at = parse_iso(row.created_at)
+        age = (today - at.astimezone(zone).date()).days if at else -1
+        received = [name for name, days in RECEIVED_DAYS.items() if 0 <= age < days]
         issue = issues.get(row.issue_id or "")
         due_dates = []
         if issue is not None:
@@ -972,11 +1017,13 @@ def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, An
                 if d <= f["next_week"]:
                     due_dates.append("next_week")
         groups.append({
-            "key": key, "id": row.id, "created_at": row.created_at, "read": bool(row.read), "type": row.type,
+            "key": key, "id": row.id, "created_at": row.created_at, "read": bool(row.read),
+            "type": [row.type, "group:" + INBOX_TYPE_GROUP.get(row.type, "system")],
             "actor": f"{row.actor_type or ACTOR_MEMBER}:{row.actor_id}" if row.actor_id else None,
             "status": issue.status if issue else None, "priority": issue.priority if issue else None,
             "project": (issue.project_id or "none") if issue else None, "assignee": _assignee_key(issue),
-            "labels": labels.get(row.issue_id, []), "due_dates": due_dates,
+            "labels": labels.get(row.issue_id, []), "due_dates": due_dates, "received_dates": received,
+            "running": row.issue_id in busy,
             "idle": row.issue_id is not None and row.issue_id not in busy,
         })
     return sorted(groups, key=lambda g: (g["created_at"], g["id"]), reverse=True)
@@ -985,18 +1032,20 @@ def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, An
 def _archive_match(g: dict[str, Any], f: dict[str, Any], skip: str = "") -> bool:
     if skip != "idle" and f.get("idle_only") and not g["idle"] and g["key"] != f["pinned_group_id"]:
         return False
+    if skip != "idle" and f.get("running_only") and not g["running"]:
+        return False
     for dim, field in INBOX_DIMENSIONS.items():
         if skip == dim or not f[dim]:
             continue
         values = g[field] if isinstance(g[field], list) else [g[field]]
-        if not set(f[dim]).intersection(values):
+        if bool(set(f[dim]).intersection(values)) == (dim in f["negated"]):
             return False
     return skip == "unread" or not f["unread_only"] or not g["read"]
 
 
 def _archive_scope(user_id: str, space_id: str, f: dict[str, Any], group_id: str) -> str:
     """游标绑定收件人和筛选，换了筛选不能接着翻（照 Multica archivedInboxScope）。"""
-    filters = f if f["due_dates"] else {k: v for k, v in f.items() if k not in ("today", "next_week")}
+    filters = f if f["due_dates"] or f["received_dates"] else {k: v for k, v in f.items() if k not in ("today", "next_week", "time_zone")}
     return hashlib.sha256(json.dumps([user_id, space_id, filters, group_id], sort_keys=True).encode()).hexdigest()
 
 
@@ -1019,7 +1068,7 @@ def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, s
             before = (str(cur["time"]), str(cur["id"]))
         except Exception as exc:  # noqa: BLE001
             raise TeamError("invalid inbox cursor", "team_inbox_cursor_invalid") from exc
-    filtered = any(f[k] for k in (*INBOX_DIMENSIONS, "unread_only")) or f.get("idle_only")
+    filtered = any(f[k] for k in (*INBOX_DIMENSIONS, "unread_only")) or f.get("idle_only") or f.get("running_only")
     if active and not filtered:
         heads = _active_heads(user_id, space_id, group_id)
         q = select(heads.c.key, heads.c.created_at, heads.c.id).where(heads.c.rank == 1)
@@ -1065,6 +1114,7 @@ def inbox_facets(session: Session, user_id: str, space_id: str, query: dict[str,
     out["unread_count"] = sum(1 for g in groups if not g["read"] and _archive_match(g, f, skip="unread"))
     if active:
         out["idle_count"] = sum(1 for g in groups if g["idle"] and _archive_match(g, f, skip="idle"))
+        out["running_count"] = sum(1 for g in groups if g["running"] and _archive_match(g, f, skip="idle"))
     # 演员名字（Multica 客户端从成员缓存取；我们的列表只拿到已翻到的页，菜单里没翻到的演员也要有名字）
     out["actor_names"] = {key: _actor_name(session, *key.split(":", 1)) for key in out["actors"]}
     return out
@@ -1329,6 +1379,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamNotFound("issue not found", "team_issue_not_found")
         require_member(session, issue.space_id, user_id)
         return issue
+
+    @router.get("/v1/issues/{issue_id}/inbox/snooze")
+    def get_snooze(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue = _issue_for(session, issue_id, user["id"])
+            row = session.get(tm.TeamInboxSnooze, (issue.id, user["id"]))
+            return ok({"eligible": _can_snooze_issue(session, issue, user["id"]),
+                       "until": row.until if row is not None else None})
 
     @router.put("/v1/issues/{issue_id}/inbox/snooze")
     def snooze_issue(issue_id: str, body: dict[str, Any] = Body(...), user: dict = Depends(current_user)):

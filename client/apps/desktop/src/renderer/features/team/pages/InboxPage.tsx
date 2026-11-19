@@ -168,6 +168,8 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
   const d = item.details ?? {};
   const to = d.to != null ? String(d.to) : '';
   switch (item.type) {
+    case 'snooze_due':
+      return typeof d.updates === 'number' && d.updates > 0 ? t('snooze.updatesWhileAway', { count: d.updates }) : t('types.snooze_due');
     case 'status_changed':
       return to ? `${t('labels.set_status_to')} ${statusName(to)}` : t(`types.${item.type}`);
     case 'priority_changed':
@@ -467,7 +469,8 @@ function FilterMenu({
   const priorityCount = (p: string) => (facets ? facets.priorities[p] ?? 0 : countOf((i) => i.issue_priority === p));
   const actorCount = (key: string) => (facets ? facets.actors[key] ?? 0 : countOf((x) => actorKey(x) === key));
   const filterLabel = (dim: (typeof EXTRA_INBOX_FILTERS)[number], key: string) => {
-    if (dim === 'types') return t(`types.${key}`, { defaultValue: key });
+    if (dim === 'types') return key.startsWith('group:') ? t(`filters.typeGroups.${key.slice(6)}`) : t(`types.${key}`, { defaultValue: key });
+    if (dim === 'received_dates') return t(`filters.received.${key}`);
     if (dim === 'due_dates') return t(`filters.dates.${key}`);
     if (key === 'none') return t('filters.none');
     if (dim === 'projects') return catalog.projects.find((p) => p.id === key)?.title || key;
@@ -475,6 +478,13 @@ function FilterMenu({
     const [type, id] = key.split(':');
     return catalog.actorName(type, id) || key;
   };
+  const negate = (dimension: string) => (
+    <DropdownMenuCheckboxItem checked={filters.negated?.includes(dimension) ?? false}
+      onCheckedChange={() => setFilters({ ...filters, negated: toggle(filters.negated ?? [], dimension) })}
+      onSelect={(event) => event.preventDefault()}>
+      {t('filters.excludeSelected')}
+    </DropdownMenuCheckboxItem>
+  );
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
       <TeamTip text={t('filters.tooltip')}>
@@ -506,7 +516,7 @@ function FilterMenu({
         {!archived && (
           <DropdownMenuCheckboxItem
             checked={filters.idleOnly}
-            onCheckedChange={() => setFilters({ ...filters, idleOnly: !filters.idleOnly })}
+            onCheckedChange={() => setFilters({ ...filters, idleOnly: !filters.idleOnly, runningOnly: false })}
             onSelect={(e) => e.preventDefault()}
           >
             <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
@@ -516,10 +526,21 @@ function FilterMenu({
             </span>
           </DropdownMenuCheckboxItem>
         )}
+        {!archived && (
+          <DropdownMenuCheckboxItem checked={filters.runningOnly ?? false}
+            onCheckedChange={() => setFilters({ ...filters, runningOnly: !filters.runningOnly, idleOnly: false })}
+            onSelect={(event) => event.preventDefault()}>
+            <span className="flex-1">{t('filters.agents_working')}</span>
+            <span className="ml-3 text-12 text-muted-foreground">
+              {facets?.running_count ?? filterItems(items, { ...filters, idleOnly: false, runningOnly: true }, { activeIssueIds }).length}
+            </span>
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={statuses.length === 0}>{t('filters.status')}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
+            {negate('statuses')}
             {statuses.map((s) => (
               <DropdownMenuCheckboxItem
                 key={s}
@@ -536,6 +557,7 @@ function FilterMenu({
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={priorities.length === 0}>{t('filters.priority')}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
+            {negate('priorities')}
             {priorities.map((p) => (
               <DropdownMenuCheckboxItem
                 key={p}
@@ -565,6 +587,7 @@ function FilterMenu({
                 }}
               />
             )}
+            {negate('actors')}
             {[...actors].filter(([, i]) => !actorQuery.trim() || matches(i.actor_name || t('list.system'), actorQuery.trim().toLowerCase())).map(([key, i]) => (
               <DropdownMenuCheckboxItem
                 key={key}
@@ -589,12 +612,13 @@ function FilterMenu({
               }
             }
           }
-          const keys = [...new Set([...(filters[dim] ?? []), ...Object.keys(choices)])];
+          const keys = [...new Set([...(filters[dim] ?? []), ...Object.keys(choices).filter((key) => dim !== 'types' || key.startsWith('group:'))])];
           const options = keys.map((key) => ({ key, label: filterLabel(dim, key) })).sort((a, b) => a.label.localeCompare(b.label));
           return (
             <DropdownMenuSub key={dim}>
               <DropdownMenuSubTrigger disabled={!options.length}>{t(`filters.${dim}`)}</DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-96 max-w-64 overflow-y-auto">
+                {dim !== 'received_dates' && negate(dim)}
                 {options.map(({ key, label }) => (
                   <DropdownMenuCheckboxItem
                     key={key}
@@ -642,6 +666,9 @@ function inboxFilterQuery(f: InboxFilters, pinnedIdleKey: string, archived: bool
     if (values?.length) q.set(dim, [...values].sort().join(','));
   }
   q.set('today', localDateKey(new Date()));
+  q.set('time_zone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  if (f.negated?.length) q.set('negated', [...f.negated].sort().join(','));
+  if (!archived && f.runningOnly) q.set('running_only', 'true');
   if (f.unreadOnly) q.set('unread_only', 'true');
   if (f.idleOnly) {
     q.set('idle_only', 'true');

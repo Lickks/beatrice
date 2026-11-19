@@ -1368,6 +1368,7 @@ class TeamInboxSnooze(ControlBase):
     recipient_id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     until: Mapped[str] = mapped_column(TS, nullable=False)
+    snoozed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
 class TeamProjectSubscriber(ControlBase):

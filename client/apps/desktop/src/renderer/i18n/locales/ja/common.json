@@ -3493,6 +3493,10 @@
           "label": "Issue を検索",
           "description": "Issue 一覧の検索欄を開きます"
         },
+        "team-snooze-inbox": {
+          "label": "通知をスヌーズ",
+          "description": "タスク詳細で通知のスヌーズメニューを開く"
+        },
         "team-archive-inbox": {
           "label": "通知をアーカイブ",
           "description": "受信箱で選択中の通知をアーカイブします（アーカイブ済みでは元に戻します）"

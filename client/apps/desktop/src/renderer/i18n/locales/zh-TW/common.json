@@ -3426,6 +3426,10 @@
           "label": "聚焦位址列",
           "description": "在內建瀏覽器中聚焦位址列"
         },
+        "team-snooze-inbox": {
+          "label": "延後通知",
+          "description": "在任務詳情開啟延後通知選單"
+        },
         "team-archive-inbox": {
           "description": "歸檔收件匣裡選取的通知（在「已歸檔」裡是復原）",
           "label": "歸檔通知"
