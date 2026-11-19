@@ -15,6 +15,8 @@ vi.mock('electron', () => ({
 }));
 
 import { Scheduler } from '../scheduler';
+import { partPath } from '../resume';
+import type { DownloadOptions } from '../types';
 
 const content = Buffer.from('the signed upgrade fixture');
 const hash = createHash('sha256').update(content).digest('hex');
@@ -56,7 +58,7 @@ function installResponses(acceptRanges: boolean, slowAttempts: number) {
           });
           request.emit('response', response);
           if (ranges.length <= slowAttempts) {
-            vi.setSystemTime(Date.now() + 50);
+            vi.setSystemTime(Date.now() + 500);
             response.emit('data', content.subarray(offset, offset + 1));
             response.emit('data', content.subarray(offset + 1));
           } else {
@@ -70,7 +72,7 @@ function installResponses(acceptRanges: boolean, slowAttempts: number) {
   return ranges;
 }
 
-function enqueue(targetPath: string) {
+function enqueue(targetPath: string, overrides: Partial<DownloadOptions> = {}) {
   return new Scheduler({ maxConcurrent: 1 }).enqueue({
     url: 'https://upgrade.example.test/setup',
     targetPath,
@@ -80,6 +82,7 @@ function enqueue(targetPath: string) {
     timeout: { slowWindowMs: 25, slowBytesPerSecond: 4096 },
     retry: { maxAttempts: 1 },
     logger: {},
+    ...overrides,
   });
 }
 
@@ -108,5 +111,20 @@ describe('upgrade download recovery', () => {
     await expect(enqueue(targetPath)).resolves.toMatchObject({ resumedFromBytes: 0 });
     expect(ranges).toEqual([undefined]);
     expect(electron.closeAllConnections).not.toHaveBeenCalled();
+  });
+
+  it('finishes writing the partial file on cancellation from a progress update', async () => {
+    installResponses(true, 1);
+    const targetPath = path.join(dir, 'setup');
+    const controller = new AbortController();
+    await expect(enqueue(targetPath, {
+      signal: controller.signal,
+      onProgress: ({ loaded }) => { if (loaded === 1) controller.abort(); },
+    })).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(await readFile(partPath(targetPath))).toEqual(content.subarray(0, 1));
+    const ranges = installResponses(true, 0);
+    await expect(enqueue(targetPath)).resolves.toMatchObject({ resumedFromBytes: 1 });
+    expect(ranges).toEqual(['bytes=1-']);
+    expect(await readFile(targetPath)).toEqual(content);
   });
 });

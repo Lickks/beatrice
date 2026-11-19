@@ -154,7 +154,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     let connectTimer: ReturnType<typeof setTimeout> | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
-    let closingForReconnect = false;
+    let stopping = false;
 
     const cleanupTimers = (): void => {
       if (connectTimer !== null) { clearTimeout(connectTimer); connectTimer = null; }
@@ -177,13 +177,11 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       resolve(r);
     };
 
-    const onAbort = (): void => {
-      if (closingForReconnect) return;
-      // Settle first so a synchronous request abort event cannot replace the reason.
-      safeReject(new DownloadError('ABORTED', 'download aborted by caller'));
+    let stopTransfer = (error: DownloadError): void => {
+      safeReject(error);
       try { request.abort(); } catch { /* ignore */ }
-      // Keep .part + .meta — caller asked to pause.
     };
+    const onAbort = (): void => stopTransfer(new DownloadError('ABORTED', 'download aborted by caller'));
 
     if (opts.signal !== undefined) {
       if (opts.signal.aborted) {
@@ -194,15 +192,13 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     }
 
     connectTimer = setTimeout(() => {
-      try { request.abort(); } catch { /* ignore */ }
-      safeReject(new DownloadError('NETWORK', `connect timeout after ${timeout.connectMs}ms`));
+      stopTransfer(new DownloadError('NETWORK', `connect timeout after ${timeout.connectMs}ms`));
     }, timeout.connectMs);
 
     const resetIdleTimer = (): void => {
       if (idleTimer !== null) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        try { request.abort(); } catch { /* ignore */ }
-        safeReject(new DownloadError('NETWORK', `idle timeout after ${timeout.idleMs}ms`));
+        stopTransfer(new DownloadError('NETWORK', `idle timeout after ${timeout.idleMs}ms`));
       }, timeout.idleMs);
     };
 
@@ -215,23 +211,20 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
 
       // 4xx → permanent failure for this URL (not retried).
       if (status >= 400 && status < 500) {
-        try { request.abort(); } catch { /* ignore */ }
-        safeReject(new DownloadError('HTTP_4XX', `HTTP ${status}`, undefined, status));
+        stopTransfer(new DownloadError('HTTP_4XX', `HTTP ${status}`, undefined, status));
         return;
       }
       // 5xx → transient; retry layer decides.
       if (status >= 500) {
-        try { request.abort(); } catch { /* ignore */ }
-        safeReject(new DownloadError('HTTP_5XX', `HTTP ${status}`, undefined, status));
+        stopTransfer(new DownloadError('HTTP_5XX', `HTTP ${status}`, undefined, status));
         return;
       }
 
       // We asked for Range but server returned full body → restart fresh next attempt.
       if (resumeOffset !== null && status === 200) {
-        try { request.abort(); } catch { /* ignore */ }
         deletePart(opts.targetPath);
         deleteMeta(opts.targetPath);
-        safeReject(new DownloadError('NETWORK', 'server does not support Range, restarting'));
+        stopTransfer(new DownloadError('NETWORK', 'server does not support Range, restarting'));
         return;
       }
 
@@ -246,10 +239,9 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         totalBytes !== null &&
         totalBytes !== opts.expectedSize
       ) {
-        try { request.abort(); } catch { /* ignore */ }
         deletePart(opts.targetPath);
         deleteMeta(opts.targetPath);
-        safeReject(
+        stopTransfer(
           new DownloadError(
             'NETWORK',
             `Content-Length ${totalBytes} != expectedSize ${opts.expectedSize}`,
@@ -264,10 +256,11 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         flags: isResume ? 'a' : 'w',
       });
 
+      let progressReady = false;
       const tracker = new ProgressTracker({
         initialLoaded: isResume ? resumeOffset : 0,
         total: totalBytes,
-        onProgress: opts.onProgress,
+        onProgress: (event) => { if (progressReady) opts.onProgress?.(event); },
       });
 
       const hasher = createStreamingHasher(isResume ? partPath(opts.targetPath) : null);
@@ -303,32 +296,36 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         updatedAt: new Date().toISOString(),
       });
 
-      const reconnect = () => {
-        closingForReconnect = true;
+      stopTransfer = (error) => {
+        if (settled || stopping) return;
+        stopping = true;
         cleanupTimers();
-        writeStream.once('close', () => {
-          if (settled) return;
-          try {
-            saveOffset();
-          } catch (err) {
-            safeReject(new DownloadError('DISK', 'could not save the upgrade resume position', err as Error));
-            return;
+        const finish = () => {
+          if (error.code !== 'DISK') {
+            try {
+              saveOffset();
+            } catch (err) {
+              safeReject(new DownloadError('DISK', 'could not save the resume position', err as Error));
+              return;
+            }
           }
-          safeReject(opts.signal?.aborted
-            ? new DownloadError('ABORTED', 'download aborted by caller')
-            : new DownloadError('SLOW_CONNECTION', 'upgrade connection remained slow'));
-        });
-        writeStream.end();
+          safeReject(opts.signal?.aborted ? new DownloadError('ABORTED', 'download aborted by caller') : error);
+        };
         try { request.abort(); } catch { /* ignore */ }
+        if (writeStream.closed) {
+          finish();
+        } else {
+          writeStream.once('close', finish);
+          if (!writeStream.writableEnded && !writeStream.destroyed) writeStream.end();
+        }
       };
 
       writeStream.on('error', (err) => {
-        safeReject(new DownloadError('DISK', `write stream failed: ${err.message}`, err));
-        try { request.abort(); } catch { /* ignore */ }
+        stopTransfer(new DownloadError('DISK', `write stream failed: ${err.message}`, err));
       });
 
       response.on('data', (chunk: Buffer) => {
-        if (settled || closingForReconnect) return;
+        if (settled || stopping) return;
         resetIdleTimer();
         // 1. Persist to disk. Electron's IncomingMessage isn't a Node Readable
         //    stream (no pause/resume/destroy on it directly), so we can't apply
@@ -340,12 +337,11 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         // 2. Feed hasher (async because of priming, but we don't await here —
         //    the write order is preserved by hasher's internal `await primed`).
         void hasher.update(chunk).catch((err: Error) => {
-          try { request.abort(); } catch { /* ignore */ }
-          try { writeStream.destroy(); } catch { /* ignore */ }
-          safeReject(new DownloadError('DISK', `hash update failed: ${err.message}`, err));
+          stopTransfer(new DownloadError('DISK', `hash update failed: ${err.message}`, err));
         });
         // 3. Advance progress.
         tracker.advance(chunk.length);
+        if (settled || stopping) return;
         // 4. Throttled meta update.
         const now = Date.now();
         const received = tracker.getLoaded();
@@ -353,7 +349,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         if (monitorSpeed && elapsed >= slowWindow) {
           const speed = (received - speedWindowBytes) * 1000 / elapsed;
           if (speed < slowRate && received < (totalBytes ?? opts.expectedSize ?? Infinity)) {
-            reconnect();
+            stopTransfer(new DownloadError('SLOW_CONNECTION', 'upgrade connection remained slow'));
             return;
           }
           speedWindowStart = now;
@@ -370,12 +366,15 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       });
 
       response.on('end', () => {
-        if (settled || closingForReconnect) return;
+        if (settled || stopping) return;
+        cleanupTimers();
         // close the stream and finalize
-        writeStream.end(() => {
+        writeStream.once('close', () => {
           (async () => {
             try {
+              if (settled || stopping) return;
               const finalHash = await hasher.digest();
+              if (settled || stopping) return;
               const finalSize = tracker.getLoaded();
 
               if (finalHash !== opts.sha256) {
@@ -407,8 +406,8 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
                 return;
               }
               deleteMeta(opts.targetPath);
-              tracker.flush();
               safeResolve({ size: finalSize, sha256: finalHash });
+              tracker.flush();
             } catch (err) {
               safeReject(
                 new DownloadError(
@@ -420,35 +419,34 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
             }
           })();
         });
+        writeStream.end();
       });
 
       response.on('error', (err: Error) => {
-        if (settled || closingForReconnect) return;
-        try { writeStream.destroy(); } catch { /* ignore */ }
-        safeReject(new DownloadError('NETWORK', `stream error: ${err.message}`, err));
+        stopTransfer(new DownloadError('NETWORK', `stream error: ${err.message}`, err));
       });
 
       // Net response sometimes emits 'aborted' on socket reset rather than 'error'.
       // Cast: Electron typings don't list 'aborted' but it's a real event.
       (response as unknown as { on(ev: string, cb: () => void): void }).on('aborted', () => {
-        if (settled || closingForReconnect) return;
-        try { writeStream.destroy(); } catch { /* ignore */ }
-        safeReject(new DownloadError('NETWORK', 'response aborted mid-stream'));
+        stopTransfer(new DownloadError('NETWORK', 'response aborted mid-stream'));
       });
 
-      // Kick off the idle timer once the response stream begins.
-      resetIdleTimer();
+      // A progress callback can synchronously cancel, including the initial
+      // notification. Publish it only after the writer's shutdown path is ready.
+      progressReady = true;
+      tracker.flush();
+      if (!stopping) resetIdleTimer();
     });
 
     request.on('error', (err: Error) => {
-      if (closingForReconnect) return;
-      safeReject(new DownloadError('NETWORK', `request error: ${err.message}`, err));
+      stopTransfer(new DownloadError('NETWORK', `request error: ${err.message}`, err));
     });
 
     // Guard: an abort that sneaks in before request.end() finished.
     request.on('abort' as 'error', () => {
-      if (settled || closingForReconnect) return;
-      safeReject(new DownloadError('ABORTED', 'request aborted'));
+      if (settled || stopping) return;
+      stopTransfer(new DownloadError('ABORTED', 'request aborted'));
     });
 
     request.end();
