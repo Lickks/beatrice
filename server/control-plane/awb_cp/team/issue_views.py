@@ -45,6 +45,8 @@ NAME_MAX = 80
 CONFIG_MAX_BYTES = 128 * 1024
 VIEWS_PER_OWNER_MAX = 100
 CODE = "team_issue_view_invalid"
+#: 任务页保存的视图；没有 scope 的旧记录属于任务页。
+ISSUES_SCOPE = "issues"
 
 
 def view_view(row: tm.TeamIssueView) -> dict[str, Any]:
@@ -54,7 +56,7 @@ def view_view(row: tm.TeamIssueView) -> dict[str, Any]:
 
 
 def visible_to(row: tm.TeamIssueView, user_id: str) -> bool:
-    return row.user_id == user_id or bool(row.shared)
+    return row.user_id == user_id or (bool(row.shared) and (row.config_json or {}).get("scope") != "my")
 
 
 def load_view(session: Session, view_id: str, user_id: str) -> tuple[tm.TeamIssueView, str]:
@@ -72,11 +74,20 @@ def _name(value: Any) -> str:
     return name
 
 
-def _config(value: Any) -> dict[str, Any]:
+def _config(value: Any, *, stored_scope: str | None = None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise TeamError("config must be an object", "team_issue_view_invalid")
     if len(json.dumps(value)) > CONFIG_MAX_BYTES:
         raise TeamError("config is too large", "team_issue_view_invalid")
+    scope = value.get("scope", stored_scope or ISSUES_SCOPE)
+    if scope not in (ISSUES_SCOPE, "my"):
+        raise TeamError("view scope must be issues or my", CODE)
+    if stored_scope is not None and scope != stored_scope:
+        raise TeamError("view scope cannot be changed", CODE)
+    if "my_scope" in value and (scope != "my" or value["my_scope"] not in ("all", "assigned", "created", "involved")):
+        raise TeamError("invalid personal view tab", CODE)
+    if scope == "my" and "scope" not in value:
+        return {**value, "scope": scope}
     return value
 
 
@@ -86,10 +97,6 @@ def _publish(session: Session, event: str, row: tm.TeamIssueView, payload: dict[
             actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
-#: 任务页保存的视图（桌面 SavedViews 存的 config.scope）；别的页面的视图不在这里
-ISSUES_SCOPE = "issues"
-
-
 def issue_views_for(session: Session, space_id: str, user_id: str) -> list[tm.TeamIssueView]:
     """调用者可见的任务和我的任务视图，按排列顺序。"""
     rows = session.scalars(
@@ -97,7 +104,7 @@ def issue_views_for(session: Session, space_id: str, user_id: str) -> list[tm.Te
         .where(tm.TeamIssueView.space_id == space_id,
                or_(tm.TeamIssueView.user_id == user_id, tm.TeamIssueView.shared.is_(True)))
         .order_by(tm.TeamIssueView.position, tm.TeamIssueView.created_at))
-    return [r for r in rows if (r.config_json or {}).get("scope", ISSUES_SCOPE) in (ISSUES_SCOPE, "my")]
+    return [r for r in rows if visible_to(r, user_id) and (r.config_json or {}).get("scope", ISSUES_SCOPE) in (ISSUES_SCOPE, "my")]
 
 
 def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]:
@@ -199,7 +206,7 @@ def update_saved_view(session: Session, view_id: str, body: dict[str, Any], user
     if "name" in body:
         row.name = _name(body["name"])
     if "config" in body:
-        row.config_json = _config(body["config"])
+        row.config_json = _config(body["config"], stored_scope=(row.config_json or {}).get("scope", ISSUES_SCOPE))
     if "shared" in body:
         shared = parse_bool(body["shared"], "shared", CODE)
         if shared and (row.config_json or {}).get("scope") == "my":
@@ -236,12 +243,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_views(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            rows = session.scalars(
-                select(tm.TeamIssueView)
-                .where(tm.TeamIssueView.space_id == space_id,
-                       or_(tm.TeamIssueView.user_id == user["id"], tm.TeamIssueView.shared.is_(True)))
-                .order_by(tm.TeamIssueView.position, tm.TeamIssueView.created_at))
-            return ok([view_view(r) for r in rows])
+            return ok([view_view(row) for row in issue_views_for(session, space_id, user["id"])])
 
     @router.post("/v1/spaces/{space_id}/issue-views")
     def create_view(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

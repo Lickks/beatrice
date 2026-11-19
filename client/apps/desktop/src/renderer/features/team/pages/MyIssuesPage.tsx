@@ -14,6 +14,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 
 import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
+import { useSavedViews } from '../issue-views/SavedViews';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
@@ -23,13 +24,19 @@ import { useTeamMe } from '../useTeamMe';
 
 const SCOPES: MyIssuesScope[] = ['all', 'assigned', 'created', 'involved'];
 
+function parseScope(value: string | null | undefined): MyIssuesScope | undefined {
+  return SCOPES.find((scope) => scope === value);
+}
+
 export function MyIssuesPage() {
   const { t } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const me = useTeamMe();
   const [params, setParams] = useSearchParams();
-  const raw = params.get('scope') as MyIssuesScope | null;
-  const scope: MyIssuesScope = raw && SCOPES.includes(raw) ? raw : 'assigned';
+  const saved = useSavedViews(spaceId, 'my');
+  const viewId = params.get('view');
+  const active = saved.views.find((view) => view.id === viewId);
+  const scope = active ? parseScope(active.config.my_scope) ?? 'all' : parseScope(params.get('scope')) ?? 'assigned';
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const mine: Partial<IssueDraft> = scope === 'assigned' && me ? { assignee_type: 'member', assignee_id: me.id } : {};
   const onCreated = useIssueCreatedToast(spaceId);
@@ -39,6 +46,7 @@ export function MyIssuesPage() {
   const setScope = (s: MyIssuesScope) =>
     setParams(
       (p) => {
+        p.delete('view');
         if (s === 'assigned') p.delete('scope');
         else p.set('scope', s);
         return p;
@@ -62,9 +70,9 @@ export function MyIssuesPage() {
     <>
       <TeamPage headerVariant="list" title={t('page.myIssues')} icon={ListTodo}
         count={total !== null ? t('list.count', { count: total }) : undefined}
-        refreshing={refreshing} actions={scopePicker}>
+        refreshing={refreshing || (!!viewId && !saved.loaded)} actions={scopePicker}>
         <div className="h-full">
-          <IssuesView
+          {(!viewId || saved.loaded) && <IssuesView
             key={`${spaceId}.${scope}`}
             spaceId={spaceId}
             scope={scope}
@@ -86,7 +94,7 @@ export function MyIssuesPage() {
                 }
               />
             }
-          />
+          />}
         </div>
       </TeamPage>
       <CreateIssueDialog

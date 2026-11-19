@@ -29,6 +29,7 @@ import { usePinList } from '../query/pins';
 import { useIssueCatalog } from '../issues/catalog';
 import { DialogHeader } from '../issues/DialogHeader';
 import { positionAt } from '../issues/issueDnd';
+import type { MyIssuesScope } from '../issues/useIssues';
 import type { ViewConfig } from './viewConfig';
 
 export interface SavedView {
@@ -37,7 +38,7 @@ export interface SavedView {
   user_id: string;
   name: string;
   shared: boolean;
-  config: Partial<ViewConfig> & { scope?: string };
+  config: Partial<ViewConfig> & { scope?: string; my_scope?: MyIssuesScope };
   position: number;
   revision: number;
 }
@@ -157,7 +158,8 @@ export function ViewActions({
   const update = async () => {
     if (!active) return;
     try {
-      onSaved(await patchView(active, { config: { ...config, scope: active.config.scope ?? ISSUES_SCOPE } }));
+      const { scope = ISSUES_SCOPE, my_scope } = active.config;
+      onSaved(await patchView(active, { config: { ...config, scope, ...(my_scope ? { my_scope } : {}) } }));
       setError(null);
     } catch (e) {
       setError(viewError(e));
@@ -217,6 +219,7 @@ export function SaveViewDialog({
   onOpenChange,
   config,
   scope = ISSUES_SCOPE,
+  myScope,
   onSaved,
 }: {
   spaceId: string;
@@ -224,6 +227,7 @@ export function SaveViewDialog({
   onOpenChange: (v: boolean) => void;
   config: ViewConfig;
   scope?: 'issues' | 'my';
+  myScope?: MyIssuesScope;
   onSaved: (view: SavedView) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
@@ -245,7 +249,7 @@ export function SaveViewDialog({
       const view = await teamApi.post<SavedView>(`/team/v1/spaces/${spaceId}/issue-views`, {
         name: name.trim(),
         shared: scope === ISSUES_SCOPE && shared,
-        config: { ...config, scope },
+        config: { ...config, scope, ...(scope === 'my' && myScope ? { my_scope: myScope } : {}) },
       });
       onSaved(view);
       onOpenChange(false);

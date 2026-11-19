@@ -292,12 +292,15 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
             titles[project_id] = title
             extra[project_id] = {"icon": icon}
     if view_ids:
-        for view_id, name, config in session.execute(
-            select(tm.TeamIssueView.id, tm.TeamIssueView.name, tm.TeamIssueView.config_json)
-            .where(tm.TeamIssueView.id.in_(view_ids))
-        ):
-            titles[view_id] = name
-            extra[view_id] = {"view_scope": "my" if (config or {}).get("scope") == "my" else "issues"}
+        from awb_cp.team.issue_views import visible_to
+
+        saved = {view.id: view for view in session.scalars(
+            select(tm.TeamIssueView).where(tm.TeamIssueView.id.in_(view_ids)))}
+        rows = [pin for pin in rows if pin.item_type != "view"
+                or ((view := saved.get(pin.item_id)) is not None and visible_to(view, pin.user_id))]
+        for view in saved.values():
+            titles[view.id] = view.name
+            extra[view.id] = {"view_scope": "my" if (view.config_json or {}).get("scope") == "my" else "issues"}
     unread = set(session.execute(
         select(tm.TeamIssueUnread.user_id, tm.TeamIssueUnread.issue_id)
         .where(tm.TeamIssueUnread.user_id.in_({r.user_id for r in rows}), tm.TeamIssueUnread.issue_id.in_(issue_ids))
@@ -693,6 +696,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_pin(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                    user: dict = Depends(current_user)):
         item_type, item_id = str(body.get("item_type") or ""), str(body.get("item_id") or "")
+        from awb_cp.team.issue_views import visible_to
+
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             if item_type not in PIN_TYPES:
@@ -700,7 +705,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             model = {"issue": tm.TeamIssue, "project": tm.TeamProject, "view": tm.TeamIssueView}[item_type]
             item = session.get(model, item_id) if item_id else None
             if item is None or item.space_id != space_id or (
-                    item_type == "view" and not (item.shared or item.user_id == user["id"])):
+                    item_type == "view" and not visible_to(item, user["id"])):
                 raise TeamNotFound(f"{item_type} not found", f"team_{item_type}_not_found")
             top = session.scalar(select(func.max(tm.TeamPin.position)).where(
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"]))
