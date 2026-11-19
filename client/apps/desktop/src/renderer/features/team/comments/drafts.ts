@@ -19,7 +19,17 @@ export interface CommentDraft {
   replyTarget?: { commentId: string; actorName: string };
   /** 已上传、还没随评论发出的附件；上传中的不进草稿，刷新时就没了（照 Multica 丢掉刷新前没传完的） */
   attachments: UploadedBlob[];
+  /** 网络结果不明确的对话提交，切走再回来重试同一份输入时沿用。 */
+  chatSubmission?: ChatSubmission;
   updatedAt: number;
+}
+
+export interface ChatSubmission {
+  chatId: string;
+  employeeId: string;
+  draftSignature: string;
+  body: string;
+  requestId: string;
 }
 
 export const draftKeys = {
@@ -40,8 +50,14 @@ const EMPTY: CommentDraft = { content: '', annotations: [], attachments: [], upd
 
 const isBlob = (b: unknown): b is UploadedBlob =>
   typeof b === 'object' && b !== null && typeof (b as UploadedBlob).id === 'string' && typeof (b as UploadedBlob).filename === 'string';
-const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments'>) =>
-  !d.content.trim() && !d.annotations.length && !d.attachments.length;
+const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments' | 'chatSubmission'>) =>
+  !d.content.trim() && !d.annotations.length && !d.attachments.length && !d.chatSubmission;
+
+function readChatSubmission(value: Partial<ChatSubmission> | undefined): ChatSubmission | undefined {
+  if (!value || typeof value.chatId !== 'string' || typeof value.employeeId !== 'string' ||
+      typeof value.draftSignature !== 'string' || typeof value.body !== 'string' || typeof value.requestId !== 'string') return;
+  return { chatId: value.chatId, employeeId: value.employeeId, draftSignature: value.draftSignature, body: value.body, requestId: value.requestId };
+}
 
 function load(): Record<string, CommentDraft> {
   if (!ownerId) return {};
@@ -53,8 +69,10 @@ function load(): Record<string, CommentDraft> {
       const annotations = normalizeReplyAnnotations(v?.annotations);
       const content = typeof v?.content === 'string' ? v.content : '';
       const attachments = Array.isArray(v?.attachments) ? v.attachments.filter(isBlob) : [];
-      if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || isEmpty({ content, annotations, attachments })) continue;
-      out[k] = { content, annotations, replyTarget: annotations.length ? v.replyTarget : undefined, attachments, updatedAt: v.updatedAt };
+      const chatSubmission = readChatSubmission(v?.chatSubmission);
+      const draft = { content, annotations, attachments, chatSubmission };
+      if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || isEmpty(draft)) continue;
+      out[k] = { ...draft, replyTarget: annotations.length ? v.replyTarget : undefined, updatedAt: v.updatedAt };
     }
     return out;
   } catch {
@@ -102,6 +120,13 @@ export const commentDrafts = {
   setContent(key: string, content: string) {
     const cur = this.get(key);
     if (cur.content !== content) write(key, { ...cur, content });
+  },
+  setChatSubmission(key: string, chatSubmission: ChatSubmission) {
+    write(key, { ...this.get(key), chatSubmission });
+  },
+  clearChatSubmission(key: string, requestId: string) {
+    const cur = this.get(key);
+    if (cur.chatSubmission?.requestId === requestId) write(key, { ...cur, chatSubmission: undefined });
   },
   /** 超过 20 条返回 false；同一处引用再加一次就是改意见 */
   addAnnotation(key: string, annotation: ReplyAnnotation): boolean {

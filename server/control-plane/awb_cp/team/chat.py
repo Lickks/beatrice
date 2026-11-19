@@ -322,6 +322,28 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
     return out
 
 
+def _snapshot_legacy_submissions(session: Session, receipts: list[tm.TeamChatSubmission]) -> None:
+    messages = list(session.scalars(select(tm.TeamChatMessage).where(
+        tm.TeamChatMessage.id.in_({receipt.message_id for receipt in receipts}))))
+    views = {(view["chat_id"], view["id"]): view for view in message_views(session, messages)}
+    for receipt in receipts:
+        receipt.message_json = {"legacy_request_hash": True, "message": views.get((receipt.chat_id, receipt.message_id))}
+
+
+def backfill_chat_submissions(session: Session) -> None:
+    """冻结升级时还可恢复的旧回执，保留旧提交键的校验方式。"""
+    S = tm.TeamChatSubmission
+    page = select(S).where(S.message_json.is_(None)).order_by(S.chat_id, S.request_id).limit(200)
+    cursor: tuple[str, str] | None = None
+    while True:
+        query = page if cursor is None else page.where(tuple_(S.chat_id, S.request_id) > cursor)
+        receipts = list(session.scalars(query))
+        if not receipts:
+            return
+        _snapshot_legacy_submissions(session, receipts)
+        cursor = receipts[-1].chat_id, receipts[-1].request_id
+
+
 def _employee_map(session: Session, chats: list[tm.TeamChat]) -> dict[str, tm.TeamEmployee]:
     employee_ids = {chat.employee_id for chat in chats}
     if not employee_ids:
@@ -625,17 +647,17 @@ class ChatService:
                                                            actor_id=user_id, allow_archived=True):
                 raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
             receipt = session.get(tm.TeamChatSubmission, (chat.id, request_id))
-            legacy_receipt = receipt is not None and receipt.message_json is None
+            snapshot = receipt.message_json if receipt is not None else None
+            legacy_receipt = receipt is not None and (snapshot is None or snapshot.get("legacy_request_hash") is True)
             payload = [content.strip(), attachment_ids] if legacy_receipt else [content, sorted(set(attachment_ids))]
             request_hash = hashlib.sha256(json.dumps(payload).encode("utf-8")).hexdigest()
             if receipt is not None:
                 if receipt.request_hash != request_hash:
                     raise TeamConflict("request_id was already used for a different message", "team_chat_submission_conflict")
-                view = receipt.message_json
-                if legacy_receipt:
-                    # 存量回执没有首发快照，沿用原消息仍在时才能返回消息的语义。
-                    message = session.get(tm.TeamChatMessage, receipt.message_id)
-                    view = message_views(session, [message])[0] if message else None
+                if snapshot is None:
+                    _snapshot_legacy_submissions(session, [receipt])
+                    snapshot = receipt.message_json
+                view = snapshot.get("message") if legacy_receipt else snapshot
                 return {"message": view, "run_id": receipt.run_id, "queued": receipt.queued, "title_seed": None}
         if not content.strip() and not attachment_ids:
             raise TeamError("content or attachment_ids is required", "team_invalid")

@@ -401,6 +401,11 @@ class ControlStore:
 
             with self._session() as session:
                 session.execute(text(issue_requester_backfill()))
+        if "team_chat_submissions" in existing_tables:
+            from awb_cp.team.chat import backfill_chat_submissions
+
+            with self._session() as session:
+                backfill_chat_submissions(session)
         if workflow_owner_missing:
             self._backfill_workflow_owners()
         if employee_number_missing:

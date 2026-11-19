@@ -725,7 +725,7 @@ describe('ChatPage', () => {
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
-  it('keeps the submission key without restoring a withdrawn message from its acceptance receipt', async () => {
+  it('keeps the submission key after reopening without restoring a withdrawn message from its receipt', async () => {
     const path = '/team/v1/chats/c1/messages?limit=50';
     const emptyHistory = { messages: [], has_more: false, next_cursor: null };
     serve({
@@ -739,13 +739,17 @@ describe('ChatPage', () => {
       if (path.endsWith('/messages') && times++ === 0) throw new Error('Lost connection');
       return accepted;
     });
-    const { container } = renderAt('/team/s1/chat?session=c1');
+    const firstView = renderAt('/team/s1/chat?session=c1');
     await screen.findByRole('textbox', { name: 'input.label' });
     await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull());
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(input, 'retry me');
     fireEvent.keyDown(input, { key: 'Enter' });
     await screen.findByText('Lost connection');
+    await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('retry me'));
+    firstView.unmount();
+    resetCommentDraftsForTest();
+    const { container } = renderAt('/team/s1/chat?session=c1');
     await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('retry me'));
     const originalGet = api.get.getMockImplementation()!;
     let completeHistory!: (result: typeof emptyHistory) => void;

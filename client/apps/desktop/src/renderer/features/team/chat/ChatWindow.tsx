@@ -240,7 +240,6 @@ export function ChatWindow({
   }, []);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const submission = useRef<{ chatId: string; draft: string; body: string; requestId: string } | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const [insertRequest, setInsertRequest] = useState<ComposerInsert | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -286,13 +285,14 @@ export function ChatWindow({
 
   const restores = restoresQuery.data;
   /** 把退回的输入放回输入框；附件也一起回来（照 Multica draft restore 的 attachments） */
-  const restore = useCallback((items: { content: string; attachments?: UploadedBlob[] }[]) => {
+  const restore = useCallback((items: { content: string; attachments?: UploadedBlob[] }[], key = draftKeyRef.current) => {
     const text = items.map((item) => item.content).filter(Boolean).join('\n\n');
-    if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
+    const draft = commentDrafts.get(key);
+    if (text) commentDrafts.setContent(key, draft.content.trim() ? `${text}\n\n${draft.content}` : text);
     const files = items.flatMap((item) => item.attachments ?? []);
-    if (files.length) setAttachments((prev) => [...files, ...prev]);
-    if (text || files.length) setFocusRequest((n) => n + 1);
-  }, [setInput, setAttachments]);
+    if (files.length) commentDrafts.setAttachments(key, [...files, ...draft.attachments]);
+    if ((text || files.length) && mounted.current && key === draftKeyRef.current) setFocusRequest((n) => n + 1);
+  }, []);
   useEffect(() => {
     if (!chatId || !restores) return;
     for (const r of restores) {
@@ -392,6 +392,11 @@ export function ChatWindow({
     // 只发附件时也带上任务引用：员工看的是第一条消息开头的引用，丢了就不知道是哪个任务
     const body = firstRef ? withIssueRef(firstRef, annotated) : annotated;
     const sentFrom = draftKeyRef.current;
+    const draftGeneration = commentDrafts.generation(sentFrom);
+    const attachmentIds = files.map((file) => file.id);
+    const draftSignature = JSON.stringify([annotated, [...new Set(attachmentIds)].sort(), ref?.id]);
+    const prior = draft.chatSubmission;
+    const matchingSubmission = prior?.draftSignature === draftSignature ? prior : undefined;
     sendingRef.current = true;
     setSending(true);
     setInput('');
@@ -401,21 +406,27 @@ export function ChatWindow({
     if (!headRun) setOptimistic(body);
     try {
       if (createdChat.current && createdChat.current.employee_id !== employee?.id) createdChat.current = null;
-      const target = chat ?? createdChat.current ?? (createdChat.current = await onCreate(draftProject));
-      const attachmentIds = files.map((file) => file.id);
-      // 请求已经到服务端时，新消息事件可能先回来、让 firstRef 消失。重试仍发最初的正文和提交键。
-      const draftSignature = JSON.stringify([annotated, [...new Set(attachmentIds)].sort(), ref?.id]);
-      let attempt = submission.current;
-      const retrying = attempt?.chatId === target.id && attempt.draft === draftSignature;
-      if (!retrying || !attempt) {
-        attempt = { chatId: target.id, draft: draftSignature, body, requestId: crypto.randomUUID() };
-        submission.current = attempt;
+      let target = chat ?? createdChat.current;
+      if (!target && matchingSubmission && matchingSubmission.employeeId === employee?.id) {
+        try {
+          target = await chatApi.get(matchingSubmission.chatId);
+        } catch (e) {
+          if (decodeTeamError(e).status !== 404) throw e;
+          commentDrafts.clearChatSubmission(sentFrom, matchingSubmission.requestId);
+        }
       }
+      target ??= (createdChat.current = await onCreate(draftProject));
+      if (commentDrafts.generation(sentFrom) !== draftGeneration) return;
+      // 请求已经到服务端时，新消息事件可能先回来、让 firstRef 消失。重试仍发最初的正文和提交键。
+      const retry = matchingSubmission?.chatId === target.id ? matchingSubmission : undefined;
+      const attempt = retry ?? { chatId: target.id, employeeId: target.employee_id, draftSignature, body, requestId: crypto.randomUUID() };
+      commentDrafts.setChatSubmission(sentFrom, attempt);
       const res = await chatApi.send(target.id, attempt.body, attachmentIds, attempt.requestId);
-      submission.current = null;
+      if (commentDrafts.generation(sentFrom) !== draftGeneration) return;
+      commentDrafts.clearChatSubmission(sentFrom, attempt.requestId);
       for (const annotation of draft.annotations) commentDrafts.removeAnnotation(sentFrom, annotation.id);
       // 重试回执是首发时的快照。消息可能已撤销，重试后从历史读取当前状态。
-      if (!retrying && !res.queued && res.message) appendLocal(target.id, res.message);
+      if (!retry && !res.queued && res.message) appendLocal(target.id, res.message);
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
       createdChat.current = null;
@@ -425,8 +436,10 @@ export function ChatWindow({
       if (!chat) moveDraft(sentFrom, draftKeys.chat(spaceId, target.id));
       onSent(target);
     } catch (e) {
-      setError(decodeTeamError(e).message);
-      restore([{ content, attachments: files }]);
+      if (commentDrafts.generation(sentFrom) === draftGeneration) {
+        if (mounted.current && draftKeyRef.current === sentFrom) setError(decodeTeamError(e).message);
+        restore([{ content, attachments: files }], sentFrom);
+      }
     } finally {
       sendingRef.current = false;
       setOptimistic(null);
