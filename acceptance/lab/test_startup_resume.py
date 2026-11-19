@@ -79,8 +79,13 @@ def test_t25_startup_resume_uses_engine_state(me: Node, workspace: str, engine: 
             b.turn_start(fake({"text": "FIRST TURN COMPLETE"}))
             assert b.drain_turn(timeout=45)["status"] == "completed"
             assert _candidates(me, sid) == []
-            b.turn_start(unfinished)
-            _wait_for_started_turn(me, workspace)
+            previous_turn = b.turn_id
+            b.turn_start(fake({"sleep": 45, "text": "NOT COMPLETED"}))
+            deadline = time.monotonic() + 15
+            while not b.turn_id or b.turn_id == previous_turn:
+                b.next_notification(timeout=max(0.1, deadline - time.monotonic()))
+                if time.monotonic() >= deadline:
+                    pytest.fail("等待 Codex 第二轮启动事件超时")
             assert _candidates(me, sid) == []
             b.turn_interrupt()
             assert b.drain_turn(timeout=30)["status"] == "interrupted"
