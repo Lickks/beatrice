@@ -484,9 +484,6 @@
   "deliverables": {
     "linkMissing": "Deliverable not found",
     "linkLoadFailed": "Could not load the latest version",
-    "copyLatestLink": "Copy latest version link",
-    "linkCopied": "Link copied",
-    "copyFailed": "Could not copy link",
     "title": "Outputs",
     "version": "v{{n}}"
   },

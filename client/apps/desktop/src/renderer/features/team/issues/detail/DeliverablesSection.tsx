@@ -7,7 +7,6 @@
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Copy } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
 
@@ -107,7 +106,7 @@ function FileRow({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }
   );
 }
 
-export function DeliverablesSection({ issueId, spaceId, requested }: { issueId: string; spaceId?: string; requested?: string | null }) {
+export function DeliverablesSection({ issueId, requested }: { issueId: string; requested?: string | null }) {
   const { t } = useTranslation('teamIssues');
   const { data = EMPTY } = useQuery(issueDeliverablesOptions(issueId), teamQueryClient);
   const [preview, setPreview] = useState<TeamAttachment | null>(null);
@@ -127,15 +126,6 @@ export function DeliverablesSection({ issueId, spaceId, requested }: { issueId: 
     });
     return () => { cancelled = true; };
   }, [issueId, requested, t]);
-  const copyButton = (file: DeliverableFile) => spaceId && (
-    <button type="button" className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
-      aria-label={t('deliverables.copyLatestLink')} title={t('deliverables.copyLatestLink')}
-      onClick={() => void navigator.clipboard.writeText(
-        `beatrice://team/${encodeURIComponent(spaceId)}/issues/${encodeURIComponent(issueId)}?deliverable=${encodeURIComponent(file.latest.filename.trim())}`
-      ).then(() => toast.success(t('deliverables.linkCopied')), () => toast.error(t('deliverables.copyFailed')))}>
-      <Copy size={13} />
-    </button>
-  );
   if (!files.length) return null;
   const images = files.filter((f) => isThumbnailable(f.latest));
   const others = files.filter((f) => !isThumbnailable(f.latest));
@@ -149,16 +139,12 @@ export function DeliverablesSection({ issueId, spaceId, requested }: { issueId: 
               {images.map((f) => (
                 <div key={f.key} className="min-w-0">
                   <ImageCell file={f} onOpen={() => setPreview(f.latest)} />
-                  {copyButton(f)}
                 </div>
               ))}
             </div>
           )}
           {others.map((f) => (
-            <div key={f.key} className="flex items-center gap-2">
-              <div className="min-w-0 flex-1"><FileRow file={f} onOpen={() => setPreview(f.latest)} /></div>
-              {copyButton(f)}
-            </div>
+            <FileRow key={f.key} file={f} onOpen={() => setPreview(f.latest)} />
           ))}
         </div>
       )}

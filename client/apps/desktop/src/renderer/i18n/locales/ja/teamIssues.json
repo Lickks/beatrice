@@ -478,9 +478,6 @@
   "deliverables": {
     "linkMissing": "成果物が見つかりません",
     "linkLoadFailed": "最新版を読み込めませんでした",
-    "copyLatestLink": "最新版のリンクをコピー",
-    "linkCopied": "リンクをコピーしました",
-    "copyFailed": "リンクをコピーできませんでした",
     "title": "成果物",
     "version": "第{{n}}版"
   },

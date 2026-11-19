@@ -478,9 +478,6 @@
   "deliverables": {
     "linkMissing": "找不到這份交付物",
     "linkLoadFailed": "無法載入交付物的最新版本",
-    "copyLatestLink": "複製最新版本連結",
-    "linkCopied": "已複製連結",
-    "copyFailed": "複製失敗",
     "title": "产物",
     "version": "第 {{n}} 版"
   },

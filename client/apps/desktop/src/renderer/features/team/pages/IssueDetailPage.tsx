@@ -501,7 +501,7 @@ export function IssueDetailBody({
       <DuplicatesSection issue={issue} onChange={change} />
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <SvnCommitsSection issueId={issue.id} />
-      <DeliverablesSection issueId={issue.id} spaceId={spaceId} requested={params.get('deliverable')} />
+      <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} />
       <ExecutionLog key={issue.id} issueId={issue.id} hasChildren={detail.children.groups.some((g) => g.total > 0)}
         runs={detail.runs} onChanged={detail.loadRuns} />
       <DetailsSection issue={issue} locale={i18n.language} />
