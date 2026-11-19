@@ -26,7 +26,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type 
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
 
@@ -51,7 +51,7 @@ import { isThumbnailable, type PreviewFile } from '../issues/previewKind';
 import { StatusIcon } from '../issues/icons';
 import { isImeComposing } from '../issues/detail/mentionOptions';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
-import { closeSubmenu, OptionsPicker } from '../issues/pickers';
+import { OptionsPicker } from '../issues/pickers';
 import type { ChatProject, IssueRef } from './model';
 import { useSkillSlash } from './useSkillSlash';
 
@@ -394,8 +394,8 @@ export function ChatComposer({
             void pickFiles(files);
           }}
         />
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-          <PopoverTrigger asChild>
+        <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
             <TeamTip text={t('input.add')}>
               <button
                 type="button"
@@ -406,24 +406,22 @@ export function ChatComposer({
                 <Plus size={14} />
               </button>
             </TeamTip>
-          </PopoverTrigger>
-          <PopoverContent side={menuSide} align="start" className="z-[10001] w-56 p-1">
-            <button
-              type="button"
+          </DropdownMenuTrigger>
+          <DropdownMenuContent loop side={menuSide} align="start" className="z-[10001] w-56 p-1">
+            <DropdownMenuItem
               className={MENU_ROW}
               disabled={uploading}
-              onMouseEnter={closeSubmenu}
-              onClick={() => {
+              onSelect={() => {
                 setMenuOpen(false);
                 fileInput.current?.click();
               }}
             >
               <Paperclip size={14} className="shrink-0 text-[var(--text-secondary)]" />
               <span className="min-w-0 flex-1 truncate">{uploading ? t('input.uploading') : t('input.attach')}</span>
-            </button>
+            </DropdownMenuItem>
             <OptionsPicker
               ariaLabel={t('project.label')}
-              side="right"
+              submenu
               wrapLabels
               options={[{ value: 'none', label: t('project.none') }, ...projects.map((p) => ({ value: p.id, label: p.title }))]}
               selected={[projectId ?? 'none']}
@@ -439,8 +437,8 @@ export function ChatComposer({
                 </button>
               }
             />
-          </PopoverContent>
-        </Popover>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {name && <EmployeePill {...{ name, employeeId, employees, onPickEmployee }} />}
         {issueRef && (
           // 只放状态图标 + 编号（窄了也不会只剩「UX-16 示…」），完整标题在悬停提示里

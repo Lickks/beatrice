@@ -264,6 +264,24 @@ describe('ProjectsPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
   });
 
+  it('manages existing folders from the project page', async () => {
+    const folder = { id: 'f1', name: 'Release', space_id: 's1' };
+    respond('owner', { '/team/v1/spaces/s1/project-folders': [folder] });
+    api.patch.mockResolvedValue({ ...folder, name: 'Next release' });
+    renderAt('/team/s1/projects');
+
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'folder.label' }), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Release' }), { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'folder.rename' }));
+
+    const input = await screen.findByRole('textbox', { name: 'folder.name' });
+    fireEvent.change(input, { target: { value: 'Next release' } });
+    fireEvent.click(screen.getByRole('button', { name: 'access.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith(
+      '/team/v1/spaces/s1/project-folders/f1', { name: 'Next release' },
+    ));
+  });
+
   it('right-clicking a project row opens the same menu as 「⋮」', async () => {
     respond('owner');
     renderAt('/team/s1/projects');
@@ -295,15 +313,15 @@ describe('ProjectsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'field.title' }));
     expect(titles()).toEqual(['Tapeout', 'Alpha']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
-    const filterPanel = await screen.findByRole('dialog', { name: 'list.filter' });
-    fireEvent.click(within(filterPanel).getByRole('button', { name: 'field.status' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
+    const filterPanel = await screen.findByRole('menu', { name: 'list.filter' });
+    fireEvent.click(within(filterPanel).getByRole('menuitem', { name: 'field.status' }));
     fireEvent.click(await screen.findByRole('option', { name: /status\.planned/ }));
     await waitFor(() => expect(screen.queryByText('Tapeout')).toBeNull());
     expect(screen.getByText('Alpha')).toBeTruthy();
     expect(screen.getByText('list.resultCount')).toBeTruthy();
     // 负责人一维只列有人负责的那一个
-    fireEvent.click(within(filterPanel).getByRole('button', { name: 'field.lead' }));
+    fireEvent.click(within(filterPanel).getByRole('menuitem', { name: 'field.lead' }));
     expect((await screen.findAllByRole('option', { name: /Eve/ })).length).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
     await screen.findByText('Tapeout');

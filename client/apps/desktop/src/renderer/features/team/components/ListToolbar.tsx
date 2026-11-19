@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -150,8 +151,8 @@ export function ListFilterMenu({
   const active = dims.filter((d) => (filters[d.key] ?? []).length).length;
   return (
     <span className="flex items-center">
-      <Popover>
-        <PopoverTrigger asChild>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
           <Button
             variant="secondary"
             size="sm"
@@ -162,15 +163,15 @@ export function ListFilterMenu({
             <Filter size={13} />
             {active > 0 ? t('list.filterCount', { count: active }) : t('list.filter')}
           </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="z-[10001] flex w-56 flex-col p-1" aria-label={t('list.filter')}>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent loop align="start" className="z-[10001] flex w-56 flex-col p-1" aria-label={t('list.filter')}>
           {dims.map((d) => {
             const value = filters[d.key] ?? [];
             return (
               <OptionsPicker
                 key={d.key}
                 multiple
-                side="right"
+                submenu
                 searchable={d.options.length > 8}
                 ariaLabel={d.label}
                 options={d.options}
@@ -184,8 +185,8 @@ export function ListFilterMenu({
               />
             );
           })}
-        </PopoverContent>
-      </Popover>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {active > 0 && (
         <TeamTip text={t('list.clearFilters')}>
           <button

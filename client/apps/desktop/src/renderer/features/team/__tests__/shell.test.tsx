@@ -330,7 +330,7 @@ describe('TeamLayout', () => {
     );
   }
 
-  it('renders the Multica-style navigation for the current space', async () => {
+  it('renders the team navigation in its fixed order', async () => {
     respond({
       '/team/v1/spaces': SPACES,
       '/team/v1/inbox/unread-summary': { s1: 2 },
@@ -349,11 +349,6 @@ describe('TeamLayout', () => {
       ['nav.issues', '/team/s1/issues'],
       ['nav.projects', '/team/s1/projects'],
       ['nav.autopilots', '/team/s1/autopilots'],
-      ['search.builtinViews.all_issues', '/team/s1/issues'],
-      ['search.builtinViews.my_work', '/team/s1/issues?view=my_work'],
-      ['search.builtinViews.working', '/team/s1/issues?view=working'],
-      ['search.builtinViews.subscribed', '/team/s1/issues?view=subscribed'],
-      ['search.builtinViews.snoozed', '/team/s1/inbox?view=snoozed'],
       ['nav.employees', '/team/s1/employees'],
       ['nav.squads', '/team/s1/squads'],
       ['nav.skills', '/team/s1/skills'],
@@ -362,6 +357,7 @@ describe('TeamLayout', () => {
     for (const label of ['nav.groups.pinned', 'nav.groups.work', 'nav.groups.aiTeam']) {
       expect(screen.getByText(label)).toBeTruthy();
     }
+    expect(screen.queryByText('folder.projects')).toBeNull();
     expect(nav.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/team/s1/issues');
     expect(loadMode('u1')).toBe('team:s1');
   });

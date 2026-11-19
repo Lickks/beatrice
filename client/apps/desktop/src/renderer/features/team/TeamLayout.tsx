@@ -70,7 +70,6 @@ import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
-import { SidebarViews } from './issue-views/SidebarViews';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
@@ -82,7 +81,6 @@ import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
 import { useScrollFade } from './useScrollFade';
 import { TeamDeepLinkHost } from './TeamDeepLinkHost';
-import { ProjectFoldersNav } from './projects/folders';
 
 interface NavItem {
   page: string;
@@ -489,15 +487,8 @@ function TeamShell() {
                       <PinnedList spaceId={spaceId} pins={pins} onReorder={reorderPins} onUnpin={unpinPin} />
                     </NavGroup>
                   )}
-                  {group === 'work' && (
-                    <NavGroup label={t('search.groups.views')} closed={closedGroups.has('views')}
-                      onToggle={() => toggleGroup('views')}>
-                      <SidebarViews spaceId={spaceId} visible={!collapsed && !closedGroups.has('views')} />
-                    </NavGroup>
-                  )}
                 </div>
               ))}
-              {spaceId && <ProjectFoldersNav spaceId={spaceId} />}
             </nav>
 
             <div className="space-y-0.5 border-t border-sidebar-border px-3 pt-2">{navRows(TEAM_NAV_FOOTER)}</div>

@@ -148,7 +148,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Solo 项目菜单和会话顶栏的「项目资料」可以保存本账号下的项目显示名和图标。设置 → 通用 → Solo 任务可设默认项目和闲置任务自动归档。默认项目用于空白的新建任务。闲置归档保留原活动时间，任务可从已归档列表恢复。',
       '桌面端可在 Claude Code 和 Codex 会话输入 /compact 手动压缩上下文。Codex 等当前回复结束后单独发送 /compact 即可执行。',
       '桌面设置的「任务导入」可导入本机 Claude Code / Codex 会话。有本机改名记录时，候选列表和新导入的任务都会显示最后一次手动设置的标题。',
-      'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
+      'Fork:从历史提问或 AI 回复开新会话。选提问时保留它之前的上文，选回复时保留该回复所在的一轮。在 AWB / SSH 项目里，新会话首次发送时分叉原生对话。',
       'Rewind:在当前会话回到历史点,改写发送内容后重新运行,原分支被替换。',
       'agent 批量整理:control 类工具 rename_sessions(批量改名)、archive_sessions / unarchive_sessions(批量归档/取消归档,把 status 在 active↔archived 间切换)。',
       '归档可逆、不删数据,经统一权威出口写库并广播 sessions:patched,侧栏即时收敛;不能归档当前正在运行的会话。',

@@ -95,8 +95,8 @@ describe('任务页筛选：项目状态维度', () => {
     serveIssues();
     render(<MemoryRouter><IssuesView spaceId="s1" /></MemoryRouter>);
     await screen.findByText('read one');
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
-    fireEvent.mouseEnter(await screen.findByRole('button', { name: /field\.projectStatus/ }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
+    fireEvent(await screen.findByRole('menuitem', { name: /field\.projectStatus/ }), Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }));
     const options = await waitFor(() => {
       const el = listOf('field.projectStatus');
       if (!el) throw new Error('悬停后没有展开「项目状态」');
@@ -123,8 +123,8 @@ describe('任务页筛选：我订阅的', () => {
     serveIssues();
     render(<MemoryRouter><IssuesView spaceId="s1" /></MemoryRouter>);
     await screen.findByText('read one');
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'filter.subscribed' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'filter.subscribed' }));
     await waitFor(() => expect(lastRequests('subscribed=true').length).toBeGreaterThan(0));
     expect(document.querySelector('[data-filter-chip="subscribed"]')).not.toBeNull();
 
@@ -139,8 +139,8 @@ describe('任务页筛选：已读状态与保存的视图', () => {
     serveIssues();
     render(<MemoryRouter><IssuesView spaceId="s1" savedViews /></MemoryRouter>);
     await screen.findByText('read one');
-    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
-    fireEvent.mouseEnter(await screen.findByRole('button', { name: /field\.readState/ }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'filter.label' }), { key: 'Enter' });
+    fireEvent(await screen.findByRole('menuitem', { name: /field\.readState/ }), Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }));
     fireEvent.click(await waitFor(() => {
       const el = listOf('field.readState');
       if (!el) throw new Error('没有展开「已读状态」');

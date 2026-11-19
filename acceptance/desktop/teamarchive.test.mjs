@@ -76,7 +76,7 @@ test(acc.case('D-2116', '已完成的任务在详情「…」里归档：标题�
   await page.locator(`[data-issue-id="${open.id}"]`).waitFor();
   assert.equal(await page.locator(`[data-issue-id="${done.id}"]`).count(), 0, '已归档的任务还在默认列表里');
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '含已归档', exact: true }));
+  await press(page.getByRole('menuitemcheckbox', { name: '含已归档', exact: true }));
   await page.keyboard.press('Escape');
   await page.locator(`[data-issue-id="${done.id}"]`).waitFor();
   await page.locator('[data-filter-chip="archived"]').waitFor();

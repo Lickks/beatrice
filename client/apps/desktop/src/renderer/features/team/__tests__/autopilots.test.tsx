@@ -341,10 +341,10 @@ describe('AutopilotsPage', () => {
     await waitFor(() => expect(titles()).toEqual(['Audit']));
     fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.all/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
-    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
-    expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual(['table.assignee', 'table.creator', 'table.mode', 'table.trigger']);
-    fireEvent.click(within(panel).getByRole('button', { name: 'table.trigger' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
+    const panel = await screen.findByRole('menu', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['table.assignee', 'table.creator', 'table.mode', 'table.trigger']);
+    fireEvent.click(within(panel).getByRole('menuitem', { name: 'table.trigger' }));
     fireEvent.click(await screen.findByRole('option', { name: /triggerKind\.webhook/ }));
     await waitFor(() => expect(titles()).toEqual(['Audit']));
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
@@ -566,6 +566,10 @@ describe('AutopilotDetailPage repair entry and links', () => {
 
   it('without a project offers to link one: opens edit with the project picker open', async () => {
     serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [failed] });
+    // The project picker opens on mount, so give its anchor a viewport before rendering.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 120, 30));
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1000);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800);
     renderDetail();
     expect(await screen.findByText('detail.noProject')).toBeTruthy();
     fireEvent.click((await screen.findByText(/UX-18/)).closest('tr')!);
@@ -1202,9 +1206,9 @@ describe('自动化列表筛选与触发器描述（desk 迁移）', () => {
     serve({ '/team/v1/spaces/s1/autopilots': LIST });
     render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Audit');
-    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
-    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
-    fireEvent.click(within(panel).getByRole('button', { name: 'table.mode' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
+    const panel = await screen.findByRole('menu', { name: 'list.filter' });
+    fireEvent.click(within(panel).getByRole('menuitem', { name: 'table.mode' }));
     fireEvent.click(await screen.findByRole('option', { name: /mode\.run_only/ }));
     await waitFor(() => expect(titles()).toEqual(['Locked', 'Digest']));
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));

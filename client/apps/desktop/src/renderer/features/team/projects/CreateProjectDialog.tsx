@@ -36,14 +36,12 @@ export function CreateProjectDialog({
   onOpenChange,
   spaceId,
   actors,
-  initialFolderId = null,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
   actors: Actor[];
-  initialFolderId?: string | null;
   onCreated: (project: TeamProject) => void;
 }) {
   const { t } = useTranslation('teamProjects');
@@ -58,7 +56,7 @@ export function CreateProjectDialog({
   const [lead, setLead] = useState('');
   const [visibility, setVisibility] = useState<ProjectVisibility>('workspace');
   const [members, setMembers] = useState<string[]>([]);
-  const [folderId, setFolderId] = useState(initialFolderId);
+  const [folderId, setFolderId] = useState<string | null>(null);
   const [extra, setExtra] = useState<'lead' | 'start' | 'due' | null>(null);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
@@ -80,14 +78,14 @@ export function CreateProjectDialog({
     setLead('');
     setVisibility('workspace');
     setMembers([]);
-    setFolderId(initialFolderId);
+    setFolderId(null);
     setExtra(null);
     setStartDate(null);
     setDueDate(null);
     setResources([]);
     setAddingResource(false);
     setError('');
-  }, [open, initialFolderId]);
+  }, [open]);
   const pending = addingResource ? draft : { input: null, invalid: false };
   // SSH 机器按「将要建的项目」的负责人判（服务端建项目时也是这么判的）
   const { space, myId } = useSpace(spaceId);

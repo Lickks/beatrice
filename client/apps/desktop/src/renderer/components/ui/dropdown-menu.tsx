@@ -62,11 +62,12 @@ const DropdownMenuSubTrigger = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger> & {
     inset?: boolean;
   }
->(({ className, inset, children, ...props }, ref) => {
+>(({ className, inset, asChild, children, ...props }, ref) => {
   const row = useRowHighlight(className);
   return (
     <DropdownMenuPrimitive.SubTrigger
       ref={ref}
+      asChild={asChild}
       {...row.attrs}
       className={cn(
         ROW_BASE,
@@ -78,7 +79,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
       )}
       {...props}
     >
-      {withMenuLabels(children)}
+      {asChild ? children : withMenuLabels(children)}
     </DropdownMenuPrimitive.SubTrigger>
   );
 });

@@ -72,8 +72,8 @@ const row = (text) => page.getByRole('row').filter({ hasText: text });
 
 async function openFilter(dimension, option) {
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  const panel = page.getByRole('dialog', { name: '筛选', exact: true });
-  await press(panel.getByRole('button', { name: dimension, exact: true }));
+  const panel = page.getByRole('menu', { name: '筛选', exact: true });
+  await press(panel.getByRole('menuitem', { name: dimension, exact: true }));
   await press(page.getByRole('listbox', { name: dimension, exact: true }).getByRole('option', { name: new RegExp(option) }));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');

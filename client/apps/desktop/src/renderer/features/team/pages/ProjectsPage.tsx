@@ -53,7 +53,7 @@ import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker, projectStatusTint } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { PrivateProjectLock } from '../projects/ProjectAccess';
-import { PROJECT_DRAG_TYPE, useProjectFolders } from '../projects/folders';
+import { PROJECT_DRAG_TYPE, ProjectFoldersMenu, useProjectFolders } from '../projects/folders';
 import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import {
   type ProjectRunSignal,
@@ -479,6 +479,7 @@ export function ProjectsPage() {
           <Button variant="secondary" size="md" compact onClick={() => { sel.clear(); setShowArchived((shown) => !shown); }}>
             {t(showArchived ? 'page.title' : 'page.archived')}
           </Button>
+          {!showArchived && <ProjectFoldersMenu key={spaceId} spaceId={spaceId} folders={folders} />}
           {!showArchived && loaded && !empty && (
             <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
               <Plus className="h-3.5 w-3.5" />

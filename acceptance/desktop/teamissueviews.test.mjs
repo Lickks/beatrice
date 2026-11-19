@@ -143,7 +143,7 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await page.locator(`[data-issue-id="${low.id}"]`).waitFor();
 
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '优先级', exact: true }));
+  await press(page.getByRole('menuitem', { name: '优先级', exact: true }));
   await press(page.getByRole('option', { name: '高', exact: true }));
   await page.keyboard.press('Escape');
   await page.locator(`[data-issue-id="${low.id}"]`).waitFor({ state: 'detached' });
@@ -246,7 +246,7 @@ test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → �
   await go(page, `#/team/${space.id}/issues`);
   await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '属性', exact: true }));
+  await press(page.getByRole('menuitem', { name: '属性', exact: true }));
   await press(page.getByRole('radiogroup', { name: '匹配方式' }).getByRole('radio', { name: '>', exact: true }));
   const input = page.getByRole('spinbutton', { name: `${prop.name} 的值` });
   await input.fill('3');

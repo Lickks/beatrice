@@ -23,7 +23,6 @@
   "folder": {
     "label": "資料夾",
     "root": "頂層",
-    "projects": "專案",
     "new": "新增資料夾",
     "rename": "重新命名資料夾",
     "delete": "刪除資料夾",

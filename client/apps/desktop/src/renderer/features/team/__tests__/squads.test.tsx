@@ -193,9 +193,9 @@ describe('SquadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'table.members' }));
     expect(names()).toEqual(['Beta', 'Alpha']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
-    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
-    fireEvent.click(within(panel).getByRole('button', { name: 'table.leader' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
+    const panel = await screen.findByRole('menu', { name: 'list.filter' });
+    fireEvent.click(within(panel).getByRole('menuitem', { name: 'table.leader' }));
     fireEvent.click(await screen.findByRole('option', { name: /Zed/ }));
     await waitFor(() => expect(names()).toEqual(['Alpha']));
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));

@@ -23,7 +23,6 @@
   "folder": {
     "label": "文件夹",
     "root": "顶层",
-    "projects": "项目",
     "new": "新建文件夹",
     "rename": "重命名文件夹",
     "delete": "删除文件夹",

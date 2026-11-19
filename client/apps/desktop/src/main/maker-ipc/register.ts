@@ -775,7 +775,7 @@ import {
 } from './orcaManualInterrupt.js';
 import { tryInjectProjectContext } from './projectContextInject.js';
 import { registerMakerSessionCreateHandler } from './sessionCreateHandler.js';
-import { applySideChatForkOrigin } from './sideChatForkOrigin.js';
+import { applySideChatForkOrigin, CodexMessageForkPreparationError } from './sideChatForkOrigin.js';
 import {
   applyPendingAgentSwitchIfIdle,
   applySetModelThenCancelAgentSwitchIntent,
@@ -9157,13 +9157,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             return { clientId: m.clientId, role: m.role as string, uuid };
           });
         },
-        // Codex 宿主:把"在哪条消息分叉"换算成要 rollback 掉的尾部 turn 数。
-        // 复用 forkSessionAtMessage 同一套前缀计算(见 maker-orchestration/fork.ts)。
-        resolveCodexForkTailTurns: async (hostSessionId, forkAtMessageClientId) => {
-          const { resolveCodexForkTailTurnsForMessage } = await import(
+        resolveCodexForkBoundary: async (hostSessionId, forkAtMessageClientId, nativeThreadId) => {
+          const { resolveCodexForkBoundaryForMessage } = await import(
             '../maker-orchestration/fork.js'
           );
-          return resolveCodexForkTailTurnsForMessage(hostSessionId, forkAtMessageClientId);
+          return resolveCodexForkBoundaryForMessage(hostSessionId, forkAtMessageClientId, nativeThreadId);
         },
       });
       log.info('side-chat fork origin applied', {
@@ -9177,6 +9175,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         vendorOptions: co.vendorOptions ? Object.keys(co.vendorOptions) : null,
       });
     } catch (error) {
+      if (error instanceof CodexMessageForkPreparationError) {
+        log.warn('Codex message fork preparation failed', { sessionId, error: error.cause });
+        throw error;
+      }
       // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。但**必须留日志** ——
       // 这里静默会把「辅助对话分叉来源没写进去」这类故障一起吞掉,表现为分叉后
       // 拿不到宿主上下文且没有任何线索。

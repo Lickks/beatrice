@@ -27,7 +27,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -211,7 +210,7 @@ function MultiFilter({
   return (
     <OptionsPicker
       multiple
-      side="right"
+      submenu
       wrapLabels={wrapLabels}
       ariaLabel={label}
       options={counts ? options.map((o) => ({ ...o, trailing: <FacetCount n={counts[o.value] ?? 0} title={tv('filter.issueCount', { count: counts[o.value] ?? 0 })} /> })) : options}
@@ -417,13 +416,6 @@ export function IssuesView({
   const workingRuns = useWorkingRuns(spaceId);
   // 筛选菜单打开时才去取每项的任务数
   const [filterOpen, setFilterOpen] = useState(false);
-  const handledViewEdit = useRef<string | null>(null);
-  useEffect(() => {
-    if (activeView && location.state?.editSavedView === activeView.id && handledViewEdit.current !== location.key) {
-      handledViewEdit.current = location.key;
-      setFilterOpen(true);
-    }
-  }, [activeView, location.key, location.state]);
   const facets = useIssueFacets(spaceId, effective, scope, filterOpen);
   const failedRuns = useFailedRuns(spaceId);
 
@@ -856,8 +848,8 @@ export function IssuesView({
             <ViewActions views={saved.views} activeId={activeView?.id ?? null} dirty={dirty} config={config} onSaved={onSaved} />
           )}
           {toolbarExtra}
-          <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-            <PopoverTrigger asChild>
+          <DropdownMenu modal={false} open={filterOpen} onOpenChange={setFilterOpen}>
+            <DropdownMenuTrigger asChild>
               <TeamTip text={compact ? tv('filter.label') : undefined}>
                 <button
                   type="button"
@@ -872,11 +864,11 @@ export function IssuesView({
                   {filterCount > 0 && <span className="tabular-nums">{filterCount}</span>}
                 </button>
               </TeamTip>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="z-[10001] flex w-56 flex-col p-1" aria-label={tv('filter.label')}>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent loop align="end" className="z-[10001] flex w-56 flex-col p-1" aria-label={tv('filter.label')}>
               {filterMenu}
-            </PopoverContent>
-          </Popover>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <DisplayMenu config={{ ...config, collapse_empty: collapseEmpty }} onConfig={patch} columns={allColumns} compact={compact} />
           {!listOnly && (
             <ViewMenu

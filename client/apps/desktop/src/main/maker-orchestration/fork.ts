@@ -292,6 +292,80 @@ function beforePosition(position: MessagePosition) {
       );
 }
 
+/** user 不含自身，assistant 保留整轮，且不能跨过目标片段的离场边界。 */
+async function resolveForkCopyBoundary(
+  sourceSessionId: string,
+  target: { role: string; createdAt: number; rowid: number },
+  nextSwitch: MessagePosition | null,
+): Promise<MessagePosition> {
+  const db = getDbClient().drizzle;
+  let copyBoundary: MessagePosition;
+  if (target.role === 'user') {
+    copyBoundary = { createdAt: target.createdAt, rowid: target.rowid };
+  } else {
+    const [nextUser] = await db
+      .select({ createdAt: messages.createdAt, rowid: messageRowid })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, sourceSessionId),
+          eq(messages.role, 'user'),
+          or(
+            gt(messages.createdAt, target.createdAt),
+            and(eq(messages.createdAt, target.createdAt), gt(messageRowid, target.rowid)),
+          ),
+          isNull(messages.rewindAt),
+        ),
+      )
+      .orderBy(asc(messages.createdAt), asc(messageRowid))
+      .limit(1);
+    copyBoundary = nextUser
+      ? { createdAt: nextUser.createdAt, rowid: nextUser.rowid }
+      : { createdAt: Number.MAX_SAFE_INTEGER, rowid: null };
+  }
+  if (nextSwitch && isBefore(nextSwitch, copyBoundary)) {
+    copyBoundary = nextSwitch;
+  }
+
+  return copyBoundary;
+}
+
+function forkPrefixPosition(sessionId: string, clearedAt: number | null, boundary: MessagePosition) {
+  return and(
+    eq(messages.sessionId, sessionId),
+    clearedAt === null ? undefined : gt(messages.createdAt, clearedAt),
+    beforePosition(boundary),
+  );
+}
+
+/** 只读取复制边界前的可见消息，保留同毫秒消息的写入顺序。 */
+async function loadForkPrefix(
+  sourceSessionId: string,
+  clearedAt: number | null,
+  copyBoundary: MessagePosition,
+): Promise<ForkTimelineMessage[]> {
+  return getDbClient().drizzle
+    .select({
+      id: messages.id,
+      clientId: messages.clientId,
+      role: messages.role,
+      content: messages.content,
+      toolUseId: messages.toolUseId,
+      agentMeta: messages.agentMeta,
+      agentKind: messages.agentKind,
+      createdAt: messages.createdAt,
+      rowid: messageRowid,
+    })
+    .from(messages)
+    .where(
+      and(
+        forkPrefixPosition(sourceSessionId, clearedAt, copyBoundary),
+        isNull(messages.rewindAt),
+      ),
+    )
+    .orderBy(asc(messages.createdAt), asc(messageRowid));
+}
+
 function findFirstUserAfterSwitchBoundary(
   rows: ForkTimelineMessage[],
   targetRole: string,
@@ -343,6 +417,7 @@ export type CodexNativeBoundaryRow = Pick<ForkTimelineMessage, 'role' | 'content
 export function resolveCodexTurnAnchor(
   rows: CodexNativeBoundaryRow[],
   sourceSdkSessionId: string,
+  nativeThreadId = sourceSdkSessionId,
 ): string | undefined {
   let timelineSdkSessionId: string | null = sourceSdkSessionId;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -363,7 +438,7 @@ export function resolveCodexTurnAnchor(
     // The newest assistant in this native segment is the requested boundary.
     // If that row predates anchors, belongs to a failed turn, or is malformed,
     // fall back for the whole fork instead of silently truncating at an older turn.
-    return anchor?.sdkSessionId === sourceSdkSessionId ? anchor.turnId : undefined;
+    return anchor?.sdkSessionId === nativeThreadId ? anchor.turnId : undefined;
   }
   return undefined;
 }
@@ -617,60 +692,8 @@ export async function forkSessionAtMessage(
 
   const forkSource = await resolveForkNativeSource(sourceSessionId, source, target);
 
-  // 2.5 复制边界(exclusive)：user 不含自身；assistant 带完整 turn，到下一条 user
-  // 为止。若目标片段先离场，则在 agent_switch 之前截断，不能把未来切换带进子分支。
-  let copyBoundary: MessagePosition;
-  if (target.role === 'user') {
-    copyBoundary = { createdAt: target.createdAt, rowid: target.rowid };
-  } else {
-    const [nextUser] = await db
-      .select({ createdAt: messages.createdAt, rowid: messageRowid })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.sessionId, sourceSessionId),
-          eq(messages.role, 'user'),
-          or(
-            gt(messages.createdAt, target.createdAt),
-            and(eq(messages.createdAt, target.createdAt), gt(messageRowid, target.rowid)),
-          ),
-          isNull(messages.rewindAt),
-        ),
-      )
-      .orderBy(asc(messages.createdAt), asc(messageRowid))
-      .limit(1);
-    copyBoundary = nextUser
-      ? { createdAt: nextUser.createdAt, rowid: nextUser.rowid }
-      : { createdAt: Number.MAX_SAFE_INTEGER, rowid: null };
-  }
-  if (forkSource.nextSwitch && isBefore(forkSource.nextSwitch, copyBoundary)) {
-    copyBoundary = forkSource.nextSwitch;
-  }
-
-  // SQLite 可见历史与 vendor transcript 分层：UI 仍复制完整可见前缀；agent 侧只
-  // fork 目标所属的原生 session。/clear 前缀不属于当前上下文，不能在子会话复活。
-  const sourceMessages = await db
-    .select({
-      id: messages.id,
-      clientId: messages.clientId,
-      role: messages.role,
-      content: messages.content,
-      toolUseId: messages.toolUseId,
-      agentMeta: messages.agentMeta,
-      agentKind: messages.agentKind,
-      createdAt: messages.createdAt,
-      rowid: messageRowid,
-    })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.sessionId, sourceSessionId),
-        source.clearedAt === null ? undefined : gt(messages.createdAt, source.clearedAt),
-        beforePosition(copyBoundary),
-        isNull(messages.rewindAt),
-      ),
-    )
-    .orderBy(asc(messages.createdAt), asc(messageRowid));
+  const copyBoundary = await resolveForkCopyBoundary(sourceSessionId, target, forkSource.nextSwitch);
+  const sourceMessages = await loadForkPrefix(sourceSessionId, source.clearedAt, copyBoundary);
 
   // 3. 计算 agent 侧截断信息。
   //
@@ -717,7 +740,7 @@ export async function forkSessionAtMessage(
     }
   } else if (!awbBacked) {
     // AWB / SSH 的 codex 不算 tail-turn:结果没人消费(SDK fork 被跳过),首启
-    // 分叉时 sideChatForkOrigin 会用 resolveCodexForkTailTurnsForMessage 重算。
+    // 分叉时 sideChatForkOrigin 会按目标消息重新解析原生边界。
     if (isCodex) {
       lastTurnId = resolveCodexTurnAnchor(sourceMessages, forkSource.sdkSessionId);
       if (!lastTurnId) forkAtTimestampMs = resolveCodexForkEventTimestamp(sourceMessages);
@@ -856,22 +879,18 @@ export async function forkSessionAtMessage(
   return sessionToCamel({ ...row, messageCount: sourceMessages.length });
 }
 
-/**
- * 辅助对话（Codex 宿主）首启时用：算出「从宿主哪条消息分叉、要裁掉尾部多少个完整
- * turn」。
- *
- * 与 `forkSessionAtMessage` 共用同一套前缀计算口径：定位目标消息真正所属的原生
- * thread（跨 agent_switch 用 from*），算 copyBoundary（user 不含自身 / assistant 带到
- * 下一条 user），再 countCodexTailTurns 数出 copy boundary 之后的 user turn 数。
- *
- * 只是把这段纯计算抽出来给「辅助对话分叉」复用 —— 真正的 fork 由 agent.startSession
- * 在第一次发送时执行（见 codex agent 的 resolveCodexSideChatFork）。抛错时调用方丢弃
- * 整个分叉（不写 vendorOptions），宁可空白辅助对话也不 resume 宿主污染主任务。
- */
-export async function resolveCodexForkTailTurnsForMessage(
+export interface CodexForkBoundary {
+  tailTurnsToDrop: number;
+  lastTurnId?: string;
+  forkAtTimestampMs?: number;
+}
+
+/** 在首次发送时从宿主消息解析分叉边界。AWB / SSH 的原生 thread ID 由 Server 提供。 */
+export async function resolveCodexForkBoundaryForMessage(
   sourceSessionId: string,
   messageClientId: string,
-): Promise<number> {
+  nativeThreadId: string,
+): Promise<CodexForkBoundary> {
   const db = getDbClient().drizzle;
   const [source] = await db
     .select()
@@ -891,7 +910,11 @@ export async function resolveCodexForkTailTurnsForMessage(
     })
     .from(messages)
     .where(
-      and(eq(messages.sessionId, sourceSessionId), eq(messages.clientId, messageClientId)),
+      and(
+        eq(messages.sessionId, sourceSessionId),
+        eq(messages.clientId, messageClientId),
+        isNull(messages.rewindAt),
+      ),
     )
     .limit(1);
   if (!target) {
@@ -901,46 +924,38 @@ export async function resolveCodexForkTailTurnsForMessage(
     throw forkError('NOT_USER_MESSAGE', 'fork 只能在 user 或 assistant 消息上发起');
   }
   const forkSource = await resolveForkNativeSource(sourceSessionId, source, target);
-  if (forkSource.agentKind !== 'codex') {
-    // 宿主是 codex，但目标消息属于切换前的另一段引擎（agent_switch 的 from*）。
-    // 那段不是 codex thread，没有 tail-turn 语义 —— 交回调用方按「不支持」处理。
+  if (forkSource.agentKind !== 'codex' || (forkSource.nextSwitch && forkSource.sdkSessionId !== nativeThreadId)) {
     throw forkError('UNSUPPORTED_HISTORY', '目标消息不属于当前 Codex 会话片段');
   }
 
-  let copyBoundary: MessagePosition;
-  if (target.role === 'user') {
-    copyBoundary = { createdAt: target.createdAt, rowid: target.rowid };
-  } else {
-    const [nextUser] = await db
-      .select({ createdAt: messages.createdAt, rowid: messageRowid })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.sessionId, sourceSessionId),
-          eq(messages.role, 'user'),
-          or(
-            gt(messages.createdAt, target.createdAt),
-            and(eq(messages.createdAt, target.createdAt), gt(messageRowid, target.rowid)),
-          ),
-          isNull(messages.rewindAt),
-        ),
-      )
-      .orderBy(asc(messages.createdAt), asc(messageRowid))
-      .limit(1);
-    copyBoundary = nextUser
-      ? { createdAt: nextUser.createdAt, rowid: nextUser.rowid }
-      : { createdAt: Number.MAX_SAFE_INTEGER, rowid: null };
+  const copyBoundary = await resolveForkCopyBoundary(sourceSessionId, target, forkSource.nextSwitch);
+  const prefix = await db
+    .select({
+      role: messages.role,
+      content: sql<string>`CASE WHEN ${messages.role} = 'agent_switch' THEN ${messages.content} ELSE '' END`,
+      agentMeta: messages.agentMeta,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(and(
+      forkPrefixPosition(sourceSessionId, source.clearedAt, copyBoundary),
+      // 上下文重建标记的 rewind_at 固定非空，仍必须用它阻止回查旧线程。
+      or(isNull(messages.rewindAt), eq(messages.role, 'context_rebuild')),
+    ))
+    .orderBy(asc(messages.createdAt), asc(messageRowid));
+  const lastTurnId = resolveCodexTurnAnchor(prefix, forkSource.sdkSessionId, nativeThreadId);
+  const forkAtTimestampMs = lastTurnId ? undefined : resolveCodexForkEventTimestamp(prefix);
+  if (!lastTurnId && forkAtTimestampMs === undefined) {
+    throw forkError('CODEX_FORK_STATE_UNAVAILABLE', '目标消息没有可确认的原生轮次边界');
   }
-  if (forkSource.nextSwitch && isBefore(forkSource.nextSwitch, copyBoundary)) {
-    copyBoundary = forkSource.nextSwitch;
-  }
-  return countCodexTailTurns(
+  const tailTurnsToDrop = await countCodexTailTurns(
     sourceSessionId,
     source.sdkSessionId,
     forkSource.sdkSessionId,
     source.clearedAt,
     copyBoundary,
   );
+  return { tailTurnsToDrop, lastTurnId, forkAtTimestampMs };
 }
 
 export async function forkSessionStripEncrypted(sourceSessionId: string): Promise<Session> {

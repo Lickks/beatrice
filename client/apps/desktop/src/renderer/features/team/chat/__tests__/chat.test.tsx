@@ -141,6 +141,14 @@ function renderAt(url: string) {
   );
 }
 
+function openAnchoredPicker(trigger: HTMLElement) {
+  // jsdom has no viewport geometry. These standalone pickers hide detached anchors.
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 120, 30));
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1000);
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800);
+  fireEvent.click(trigger);
+}
+
 /** 对话缓存靠实时同步更新：emit 的事件也送给它 */
 let sync: RealtimeSync;
 beforeEach(() => {
@@ -1270,15 +1278,20 @@ describe('ChatPage', () => {
     expect(pill.className).not.toContain('border');
     // 输入框的自动聚焦落定以后再操作（它晚到会把刚开的菜单 / 改名框顶掉）
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
-    fireEvent.click(screen.getByRole('button', { name: 'input.add' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'project.label' }));
-    fireEvent.click(within(await screen.findByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'input.add' }), { key: 'Enter' });
+    const projectTrigger = await screen.findByRole('menuitem', { name: 'project.label' });
+    fireEvent.keyDown(projectTrigger, { key: 'ArrowRight' });
+    const search = within(await screen.findByRole('menu', { name: 'project.label' })).getByPlaceholderText('picker.search');
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: 'Chip' } });
+    expect(within(screen.getByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' })).toBeTruthy();
+    fireEvent.keyDown(search, { key: 'Enter' });
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1', { project_id: 'p1' }));
     // 已有对话里也能换员工：选同一个员工不动，选别人 = 开这个员工的新对话
-    fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
+    openAnchoredPicker(screen.getByRole('button', { name: 'input.switchEmployee' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Eve/ }));
     expect(location).toBe('/team/s1/chat?session=c1');
-    fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
+    openAnchoredPicker(screen.getByRole('button', { name: 'input.switchEmployee' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
     await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('window.newChat'));
@@ -1360,7 +1373,7 @@ describe('ChatPage', () => {
     // 输入框是富文本编辑器，挂上后会自动聚焦；等它聚焦完再打字、开选择器，否则焦点被抢走、浮层被收起
     await waitFor(() => expect(document.activeElement).toBe(textbox()));
     typeIn(textbox(), 'keep me');
-    fireEvent.click(pill);
+    openAnchoredPicker(pill);
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
     expect(boxText(textbox())).toBe('keep me');
@@ -1784,7 +1797,7 @@ describe('chat next-prompt prediction & quick employee bar', () => {
     // 新对话的输入框是富文本编辑器，挂上后会自动聚焦；等它聚焦完再开选择器，否则焦点被抢走、浮层被收起
     const box = await screen.findByRole('textbox', { name: 'input.label' });
     await waitFor(() => expect(document.activeElement).toBe(box));
-    fireEvent.click(within(bar).getByRole('button', { name: 'list.addPinned' }));
+    openAnchoredPicker(within(bar).getByRole('button', { name: 'list.addPinned' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'list.addPinned' })).getByRole('option', { name: /Eve/ }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees', { employee_id: 'e1' }));
     fireEvent.contextMenu(within(bar).getByRole('button', { name: 'Max' }));

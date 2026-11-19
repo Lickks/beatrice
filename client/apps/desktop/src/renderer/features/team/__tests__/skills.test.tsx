@@ -121,16 +121,16 @@ describe('SkillsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'table.name' }));
     expect(names()).toEqual(['review', 'lint']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
-    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
-    expect(within(panel).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(
+    fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
+    const panel = await screen.findByRole('menu', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(
       ['filter.usage', 'table.source', 'table.usedBy', 'table.createdBy', 'filter.labels']);
-    fireEvent.click(within(panel).getByRole('button', { name: 'filter.usage' }));
+    fireEvent.click(within(panel).getByRole('menuitem', { name: 'filter.usage' }));
     fireEvent.click(await screen.findByRole('option', { name: /filter\.unused/ }));
     await waitFor(() => expect(names()).toEqual(['lint']));
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
     await waitFor(() => expect(names()).toHaveLength(2));
-    fireEvent.click(within(panel).getByRole('button', { name: 'filter.labels' }));
+    fireEvent.click(within(panel).getByRole('menuitem', { name: 'filter.labels' }));
     fireEvent.click(await screen.findByRole('option', { name: /infra/ }));
     await waitFor(() => expect(names()).toEqual(['review']));
   });

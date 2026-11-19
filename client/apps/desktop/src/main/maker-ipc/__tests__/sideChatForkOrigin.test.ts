@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   applySideChatForkOrigin,
+  CodexMessageForkPreparationError,
   resolveForkAnchorUuid,
   shouldForkFromHostSession,
   withSideChatForkOrigin,
@@ -117,7 +118,7 @@ describe('applySideChatForkOrigin', () => {
         {
           resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind }),
           loadHostMessages,
-          resolveCodexForkTailTurns: async () => 1,
+          resolveCodexForkBoundary: async () => ({ tailTurnsToDrop: 1 }),
         },
       );
 
@@ -165,10 +166,13 @@ describe('applySideChatForkOrigin', () => {
     expect(loadHostMessages).not.toHaveBeenCalled();
   });
 
-  describe('Codex 宿主：走 tail-turn 锚点，不是 uuid 锚点', () => {
+  describe('Codex 宿主：传递原生轮次边界', () => {
     const codexRow = { ...row, agentKind: 'codex' };
 
-    it('写 forkFromSdkSessionId + forkTailTurnsToDrop，不写 resumeSessionAt', async () => {
+    it.each([
+      { lastTurnId: 'prior-turn', option: { forkLastTurnId: 'prior-turn' } },
+      { forkAtTimestampMs: 2500, option: { forkAtTimestampMs: 2500 } },
+    ])('把指定消息的边界传给引擎（$option）', async ({ option, ...boundary }) => {
       const co: { vendorOptions?: Record<string, unknown> } = {};
       await applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm3' }, co, {
         resolveHostResumeId: async () => ({ resumeId: 'host-thread-id', agentKind: 'codex' }),
@@ -176,36 +180,48 @@ describe('applySideChatForkOrigin', () => {
         loadHostMessages: async () => {
           throw new Error('codex 分支不应读宿主消息算 uuid 锚点');
         },
-        resolveCodexForkTailTurns: async (hostSessionId, clientId) => {
+        resolveCodexForkBoundary: async (hostSessionId, clientId, nativeThreadId) => {
           expect(hostSessionId).toBe('host-1');
           expect(clientId).toBe('m3');
-          return 2;
+          expect(nativeThreadId).toBe('host-thread-id');
+          return { tailTurnsToDrop: 2, ...boundary };
         },
       });
 
       expect(co.vendorOptions).toEqual({
         forkFromSdkSessionId: 'host-thread-id',
         forkTailTurnsToDrop: 2,
+        ...option,
       });
     });
 
     it('没指定分叉点（从最新处）：只带 forkFrom，不带 turn 数', async () => {
-      const resolveCodexForkTailTurns = vi.fn(async () => 5);
+      const resolveCodexForkBoundary = vi.fn(async () => ({ tailTurnsToDrop: 5 }));
       const co: { vendorOptions?: Record<string, unknown> } = {};
       await applySideChatForkOrigin(codexRow, co, {
         resolveHostResumeId: async () => ({ resumeId: 'host-thread-id', agentKind: 'codex' }),
-        resolveCodexForkTailTurns,
+        resolveCodexForkBoundary,
       });
 
       expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-thread-id' });
-      expect(resolveCodexForkTailTurns).not.toHaveBeenCalled();
+      expect(resolveCodexForkBoundary).not.toHaveBeenCalled();
+    });
+
+    it('边界不可用时保留错误，且不设置任何分叉选项', async () => {
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      const cause = new Error('boundary missing');
+      await expect(applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm1' }, co, {
+        resolveHostResumeId: async () => ({ resumeId: 'host-thread-id', agentKind: 'codex' }),
+        resolveCodexForkBoundary: async () => { throw cause; },
+      })).rejects.toMatchObject({ cause, constructor: CodexMessageForkPreparationError });
+      expect(co.vendorOptions).toBeUndefined();
     });
 
     it('宿主没跑过：什么都不做', async () => {
       const co: { vendorOptions?: Record<string, unknown> } = {};
       await applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm3' }, co, {
         resolveHostResumeId: async () => undefined,
-        resolveCodexForkTailTurns: async () => 1,
+        resolveCodexForkBoundary: async () => ({ tailTurnsToDrop: 1 }),
       });
 
       expect(co.vendorOptions).toBeUndefined();
@@ -218,7 +234,7 @@ describe('applySideChatForkOrigin', () => {
     // LAZY_CREATE_FAILED: codex app-server thread/fork error -32600: no rollout found。
     // 切换事务已经生成交接文本，此时再分叉还会把同一段上下文叠一遍。
     it('Claude 宿主 + Codex 辅助对话：不写 vendorOptions，也不去算 tail-turn', async () => {
-      const resolveCodexForkTailTurns = vi.fn(async () => 2);
+      const resolveCodexForkBoundary = vi.fn(async () => ({ tailTurnsToDrop: 2 }));
       const loadHostMessages = vi.fn(async () => []);
       const co: { vendorOptions?: Record<string, unknown> } = {};
       const outcome = await applySideChatForkOrigin(
@@ -227,12 +243,12 @@ describe('applySideChatForkOrigin', () => {
         {
           resolveHostResumeId: async () => ({ resumeId: 'claude-uuid', agentKind: 'cc' }),
           loadHostMessages,
-          resolveCodexForkTailTurns,
+          resolveCodexForkBoundary,
         },
       );
 
       expect(co.vendorOptions).toBeUndefined();
-      expect(resolveCodexForkTailTurns).not.toHaveBeenCalled();
+      expect(resolveCodexForkBoundary).not.toHaveBeenCalled();
       expect(loadHostMessages).not.toHaveBeenCalled();
       expect(outcome).toEqual({ skipped: 'engine-mismatch', hostAgentKind: 'cc' });
     });

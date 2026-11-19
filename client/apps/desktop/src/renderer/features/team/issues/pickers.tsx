@@ -26,6 +26,7 @@ import { toast } from '@/lib/toast';
 import { decodeTeamError, teamApi } from '../api';
 import { DeferredPopup } from '../components/DeferredPopup';
 import { TeamTip } from '../components/TeamTip';
+import { InteractiveSubmenu } from '../components/InteractiveSubmenu';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { catalogProject } from '../projects/model';
@@ -83,81 +84,6 @@ const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.key
 export const matches = (label: string, q: string) =>
   label.toLowerCase().includes(q) || matchesPinyin(label, q);
 
-/** 悬停多久才展开二级菜单：斜着划过上下相邻的行去够二级时，不会中途换成别的行的二级 */
-const SUBMENU_HOVER_MS = 80;
-/** 当前展开的二级菜单；同一时刻只开一个 */
-let activeSubmenu: { close: () => void } | null = null;
-
-/** 菜单里的普通行（非二级）悬停时调它，收起已展开的二级菜单 */
-export function closeSubmenu() {
-  activeSubmenu?.close();
-}
-
-/**
- * 嵌在菜单里的二级菜单（筛选里一维一行、对话「+」里的项目上下文）：悬停即展开，点击 / → 也能开，
- * ↑↓ 在同一菜单的二级项之间移动，← 或 Esc 收起回到这一行（照 Multica DropdownMenuSub）。
- * 点击只展开不收起，所以悬停已经展开后再点不会合上。
- */
-export function useSubmenu(open: boolean, setOpen: (v: boolean) => void, close: () => void) {
-  const timer = useRef<number | undefined>(undefined);
-  const me = useRef({ close });
-  me.current.close = close;
-  useEffect(() => {
-    if (!open && activeSubmenu === me.current) activeSubmenu = null;
-  }, [open]);
-  useEffect(
-    () => () => {
-      window.clearTimeout(timer.current);
-      if (activeSubmenu === me.current) activeSubmenu = null;
-    },
-    [],
-  );
-  const show = () => {
-    window.clearTimeout(timer.current);
-    if (activeSubmenu && activeSubmenu !== me.current) activeSubmenu.close();
-    activeSubmenu = me.current;
-    setOpen(true);
-  };
-  return {
-    trigger: {
-      'data-submenu-trigger': '',
-      onMouseEnter: () => {
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(show, SUBMENU_HOVER_MS);
-      },
-      onMouseLeave: () => window.clearTimeout(timer.current),
-      onClick: (e: React.MouseEvent) => {
-        e.preventDefault(); // 不走 Popover 触发器的开合切换
-        show();
-      },
-      onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
-        if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          show();
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          const menu = e.currentTarget.closest('[role="dialog"],[role="menu"]');
-          const rows = Array.from(menu?.querySelectorAll<HTMLElement>('[data-submenu-trigger]') ?? []);
-          const at = rows.indexOf(e.currentTarget);
-          if (at < 0 || rows.length < 2) return;
-          e.preventDefault();
-          activeSubmenu?.close();
-          rows[(at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length].focus();
-        }
-      },
-    },
-    content: {
-      onKeyDown: (e: React.KeyboardEvent) => {
-        if (e.key !== 'ArrowLeft' || composing(e)) return;
-        const el = e.target as HTMLElement;
-        // 输入框里 ← 先管光标；日期框里 ← 管年月日切换
-        if (el instanceof HTMLInputElement && (el.type !== 'text' || (el.selectionStart ?? 0) > 0)) return;
-        e.preventDefault();
-        close();
-      },
-    },
-  };
-}
-
 export function OptionsPicker({
   trigger,
   options,
@@ -170,7 +96,7 @@ export function OptionsPicker({
   onSearchChange,
   onCommit,
   align = 'start',
-  side,
+  submenu = false,
   width = 'w-64',
   open: openProp,
   onOpenChange,
@@ -191,8 +117,8 @@ export function OptionsPicker({
   /** 搜索框有字、却没有可选的高亮行时按回车（如「新建标签」） */
   onCommit?: (query: string) => void;
   align?: 'start' | 'end' | 'center';
-  /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单，悬停即展开（见 useSubmenu；多选照 Multica 选完不关，方便连选） */
-  side?: 'right' | 'bottom';
+  /** 在共享下拉菜单中作为二级菜单使用。 */
+  submenu?: boolean;
   /** 浮层宽度（Tailwind 宽度类），长名字列表（如挂载员工）给宽一点 */
   width?: string;
   /** 受控打开（右键菜单里选「负责人」后由外面打开）；不给就自己管 */
@@ -233,11 +159,9 @@ export function OptionsPicker({
     onSelect(o.value);
     if (!multiple) close();
   };
-  const sub = useSubmenu(open, setOpen, close);
   // 照 Multica PropertyPicker：↑↓ 循环移动高亮，回车选高亮项；没高亮但只剩一项时回车直接选它
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (composing(e)) return;
-    if (side === 'right') sub.content.onKeyDown(e);
     if (e.key === 'Enter' && onCommit && query.trim() && hi < 0 && !(live.length === 1 && !live[0].empty)) {
       e.preventDefault();
       return onCommit(query);
@@ -254,95 +178,116 @@ export function OptionsPicker({
     }
   };
   let lastGroup: string | undefined;
+  const body = (
+    <>
+      {searchable && (
+        <input
+          autoFocus={!submenu}
+          className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+          placeholder={t('picker.search')}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            onSearchChange?.(e.target.value);
+            // 打字后高亮第一个真正命中的行（清空值那行不算）
+            const q = e.target.value.trim().toLowerCase();
+            const next = (q ? options.filter((o) => matches(o.label, q)) : options).filter(
+              (o) => !o.disabled,
+            );
+            setHi(q ? next.findIndex((o) => !o.empty) : -1);
+          }}
+        />
+      )}
+      {header && <div className="truncate px-2 pb-1 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>}
+      <div
+        ref={listRef}
+        role="listbox"
+        data-picker-keys=""
+        aria-label={ariaLabel}
+        className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,var(--radix-dropdown-menu-content-available-height,100vh))-3rem))] overflow-auto"
+      >
+        {shown.map((o) => {
+          const header = o.group && o.group !== lastGroup ? o.group : null;
+          lastGroup = o.group;
+          const isOn = selected.includes(o.value);
+          const lit = !o.disabled && live[hi] === o;
+          return (
+            <div key={`${o.group ?? ''}:${o.value}`}>
+              {header && (
+                <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">
+                  {header}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={isOn}
+                data-value={o.value}
+                disabled={o.disabled}
+                title={o.hint}
+                data-highlighted={lit ? '' : undefined}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm',
+                  o.disabled
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:bg-[var(--surface-hover)]',
+                  lit && 'bg-[var(--surface-hover)]',
+                )}
+                onMouseEnter={() => !o.disabled && setHi(live.indexOf(o))}
+                onFocus={submenu ? () => setHi(live.indexOf(o)) : undefined}
+                onClick={() => choose(o)}
+              >
+                {o.icon}
+                <span className={cn('min-w-0 flex-1', wrapLabels ? 'break-words' : 'truncate')}>{o.label}</span>
+                {o.hint && o.disabled && (
+                  <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>
+                )}
+                {o.trailing}
+                {isOn && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            </div>
+          );
+        })}
+        {shown.length === 0 && (
+          <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">
+            {t('picker.empty')}
+          </div>
+        )}
+      </div>
+      {footer?.(query, close)}
+    </>
+  );
+  const handleOpenChange = (next: boolean) => (next ? setOpen(true) : close());
+
+  if (submenu) {
+    return (
+      <InteractiveSubmenu
+        trigger={trigger}
+        label={ariaLabel}
+        className={cn('p-1', width)}
+        open={open}
+        onOpenChange={handleOpenChange}
+        onKeyDown={onKeyDown}
+        focusSearch={searchable}
+      >
+        {body}
+      </InteractiveSubmenu>
+    );
+  }
+
   return (
-    <Popover open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
-      <PopoverTrigger asChild aria-label={ariaLabel} {...(side === 'right' ? sub.trigger : {})}>
-        {trigger}
-      </PopoverTrigger>
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild aria-label={ariaLabel}>{trigger}</PopoverTrigger>
       <PopoverContent
         align={align}
-        side={side}
         collisionPadding={8}
-        // 触发器滚出裁剪它的祖先（预览面板、看板列）时收起浮层，滚回来再显示，不让它悬在面板外
+        // 触发器滚出裁剪它的祖先（预览面板、看板列）时把浮层隐藏。
         hideWhenDetached
         className={cn('z-[10001] p-1', width)}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
       >
-        {searchable && (
-          <input
-            autoFocus
-            className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
-            placeholder={t('picker.search')}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              onSearchChange?.(e.target.value);
-              // 打字后高亮第一个真正命中的行（清空值那行不算）
-              const q = e.target.value.trim().toLowerCase();
-              const next = (q ? options.filter((o) => matches(o.label, q)) : options).filter(
-                (o) => !o.disabled,
-              );
-              setHi(q ? next.findIndex((o) => !o.empty) : -1);
-            }}
-          />
-        )}
-        {header && <div className="truncate px-2 pb-1 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>}
-        <div
-          ref={listRef}
-          role="listbox"
-          data-picker-keys=""
-          aria-label={ariaLabel}
-          className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,100vh)-3rem))] overflow-auto"
-        >
-          {shown.map((o) => {
-            const header = o.group && o.group !== lastGroup ? o.group : null;
-            lastGroup = o.group;
-            const isOn = selected.includes(o.value);
-            const lit = !o.disabled && live[hi] === o;
-            return (
-              <div key={`${o.group ?? ''}:${o.value}`}>
-                {header && (
-                  <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">
-                    {header}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={isOn}
-                  data-value={o.value}
-                  disabled={o.disabled}
-                  title={o.hint}
-                  data-highlighted={lit ? '' : undefined}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm',
-                    o.disabled
-                      ? 'cursor-not-allowed opacity-50'
-                      : 'hover:bg-[var(--surface-hover)]',
-                    lit && 'bg-[var(--surface-hover)]',
-                  )}
-                  onMouseEnter={() => !o.disabled && setHi(live.indexOf(o))}
-                  onClick={() => choose(o)}
-                >
-                  {o.icon}
-                  <span className={cn('min-w-0 flex-1', wrapLabels ? 'break-words' : 'truncate')}>{o.label}</span>
-                  {o.hint && o.disabled && (
-                    <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>
-                  )}
-                  {o.trailing}
-                  {isOn && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              </div>
-            );
-          })}
-          {shown.length === 0 && (
-            <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">
-              {t('picker.empty')}
-            </div>
-          )}
-        </div>
-        {footer?.(query, close)}
+        {body}
       </PopoverContent>
     </Popover>
   );
