@@ -3,8 +3,8 @@ import { DEEP_LINK_URL_PREFIX } from '../../../../shared/deepLinkSchemes';
 const HTML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => HTML[char]);
 
-export function teamTitleLink(kind: 'issues' | 'projects', spaceId: string, id: string): string {
-  return `${DEEP_LINK_URL_PREFIX}team/${encodeURIComponent(spaceId)}/${kind}/${encodeURIComponent(id)}`;
+export function issueTitleLink(spaceId: string, id: string): string {
+  return `${DEEP_LINK_URL_PREFIX}team/${encodeURIComponent(spaceId)}/issues/${encodeURIComponent(id)}`;
 }
 
 export function titleLinkFormats(label: string, url: string) {

@@ -20,16 +20,6 @@
     "join": "参加",
     "joined": "参加済み"
   },
-  "folder": {
-    "label": "フォルダー",
-    "root": "トップレベル",
-    "new": "新しいフォルダー",
-    "rename": "フォルダー名を変更",
-    "delete": "フォルダーを削除",
-    "deleteHint": "このフォルダーのプロジェクトはトップレベルに移動します。",
-    "name": "フォルダー名",
-    "move": "フォルダーに移動"
-  },
   "view": {
     "board": "ボード",
     "groupBy": "グループ化",
@@ -111,9 +101,6 @@
     "insteadHint": "アーカイブするとプロジェクト、タスク、履歴が保存され、後から復元できます。"
   },
   "action": {
-    "copyTitleLink": "タイトル付きリンクをコピー",
-    "titleLinkCopied": "タイトル付きリンクをコピーしました",
-    "titleLinkFailed": "タイトル付きリンクをコピーできませんでした",
     "archiveProject": "プロジェクトをアーカイブ",
     "restoreProject": "プロジェクトを復元",
     "deletingProject": "削除中…",

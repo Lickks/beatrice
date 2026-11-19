@@ -239,6 +239,11 @@ def test_preview_suggests_names_on_conflict(env: Env) -> None:
 def test_install_creates_everything_owned_by_installer(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
+    with env.h.ctx.session() as s:
+        row = s.get(tm.TeamTemplate, tpl["id"])
+        content = row.content_json
+        assert "stall_threshold" not in content["goals"][0]
+        row.content_json = {**content, "goals": [{**content["goals"][0], "stall_threshold": 5}]}
     items = env.items(tpl["id"], env.carol, engine="codex", model="gpt-x", effort="low")
     items["q1"]["name"] = "Core team"
     body = {"space_id": env.dst, "items": items}
@@ -277,6 +282,7 @@ def test_install_creates_everything_owned_by_installer(env: Env) -> None:
             "running", env.carol["id"], made["squads"]["q1"], env.dst, 50000)
         assert (goal.scope, goal.constraints, goal.done_when, goal.stop_if) == (
             "src/**", "no new deps", "make cov prints TOTAL >= 80%", "a schema change")
+        assert goal.stall_threshold == 3
         assert goal.pause_reason == "installed" and goal.pending_reasons_json == []  # 等安装人看过再恢复
         assert s.get(tm.TeamTemplate, tpl["id"]).install_count == 1
         record = s.scalars(select(tm.TeamTemplateInstall)).one()

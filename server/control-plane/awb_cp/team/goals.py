@@ -61,8 +61,6 @@ from awb_cp.team.core import (
 STATUSES = ("running", "achieved", "cancelled")
 OPEN = ("running",)
 CLOSED = ("achieved", "cancelled")
-DEFAULT_STALL_THRESHOLD = 3
-MAX_STALL_THRESHOLD = 50
 #: 目标额度上限：BIGINT 装得下，桌面端 Number 也不丢精度（< 2^53）
 MAX_TOKEN_BUDGET = 10**15
 #: 连续这么多次评估没通过就暂停找人
@@ -83,7 +81,7 @@ ATTEMPT_RESULTS = ("worked", "failed", "partial", "regressed")
 HUMAN_REASONS = frozenset({"created", "comment", "reopened", "resumed", "goal_changed", "merged"})
 #: 人改了这些，时间线记一条、负责人下一轮按新的干
 NOTED_FIELDS = ("title", *SECTIONS, "due_date", "token_budget")
-PATCHABLE = ("title", *SECTIONS, "due_date", "stall_threshold", "owner_type", "owner_id", "token_budget")
+PATCHABLE = ("title", *SECTIONS, "due_date", "owner_type", "owner_id", "token_budget")
 
 
 def _bad(message: str, code: str = "team_goal_invalid") -> TeamError:
@@ -126,7 +124,7 @@ def goal_views(session: Session, goals: list[tm.TeamGoal], principals: access.Pr
             "done_when": g.done_when, "stop_if": g.stop_if, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
             "owner_name": tl._actor_name(session, g.owner_type, g.owner_id),  # noqa: SLF001
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
-            "due_date": g.due_date, "stall_threshold": int(g.stall_threshold),
+            "due_date": g.due_date,
             "ladder_level": int(g.ladder_level or 0), "no_progress": int(g.no_progress or 0),
             "evaluation_streak": int(g.evaluation_streak or 0), "next_iteration_at": g.next_iteration_at,
             "pending_reasons": list(g.pending_reasons_json or []), "iteration_count": int(iterations.get(g.id, 0)),
@@ -469,13 +467,6 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
             raise _bad("invalid due_date format, expected YYYY-MM-DD") from error
     elif "due_date" in body or create:
         out["due_date"] = None
-    if "stall_threshold" in body:
-        value = body["stall_threshold"]
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STALL_THRESHOLD:
-            raise _bad(f"stall_threshold must be an integer between 1 and {MAX_STALL_THRESHOLD}")
-        out["stall_threshold"] = value
-    elif create:
-        out["stall_threshold"] = DEFAULT_STALL_THRESHOLD
     if "token_budget" in body or create:
         value = body.get("token_budget")
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)
@@ -1155,7 +1146,8 @@ def register_tools(ctx: TeamContext) -> None:
 
     @tool("goal_get", "One goal: its five sections (objective, scope, constraints, done conditions, stop conditions), "
           "the latest evaluation, iterations, the work ledger, what the goal is waiting for, usage, the issue tree "
-          "and the timeline.", {"goal_id": goal_ref})
+          "and the timeline. Three consecutive rounds without progress trigger a fresh session; three more "
+          "trigger escalation to the proposer.", {"goal_id": goal_ref})
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False),
                            access.for_identity(session, ident))

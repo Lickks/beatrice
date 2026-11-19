@@ -25,7 +25,6 @@ import { type Actor, type ProjectPriority, type ProjectStatus, type ProjectVisib
 import { ResourceForm } from './ResourceDialog';
 import { ResourceRow } from './ResourcesSection';
 import { ProjectAccessDraft } from './ProjectAccess';
-import { ProjectFolderPicker } from './folders';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
@@ -56,7 +55,6 @@ export function CreateProjectDialog({
   const [lead, setLead] = useState('');
   const [visibility, setVisibility] = useState<ProjectVisibility>('workspace');
   const [members, setMembers] = useState<string[]>([]);
-  const [folderId, setFolderId] = useState<string | null>(null);
   const [extra, setExtra] = useState<'lead' | 'start' | 'due' | null>(null);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
@@ -78,7 +76,6 @@ export function CreateProjectDialog({
     setLead('');
     setVisibility('workspace');
     setMembers([]);
-    setFolderId(null);
     setExtra(null);
     setStartDate(null);
     setDueDate(null);
@@ -113,7 +110,6 @@ export function CreateProjectDialog({
         due_date: dueDate,
         visibility,
         ...(visibility === 'private' ? { member_ids: members } : {}),
-        folder_id: folderId,
         resources: pending.input ? [...resources, pending.input] : resources,
       });
       onOpenChange(false);
@@ -223,7 +219,6 @@ export function CreateProjectDialog({
               memberIds={members} onMembersChange={setMembers}
               requiredIds={[myId, parseLeadKey(lead).lead_type === 'member' ? parseLeadKey(lead).lead_id : null]
                 .filter((id): id is string => Boolean(id))} />
-            <ProjectFolderPicker spaceId={spaceId} value={folderId} onChange={setFolderId} />
             {(lead || extra === 'lead') && <LeadPicker actors={actors} value={lead} defaultOpen={extra === 'lead'}
               onChange={(value) => { setLead(value); setExtra(null); }} />}
             {(startDate || extra === 'start') && <DateChip start label={t('field.startDate')} value={startDate}

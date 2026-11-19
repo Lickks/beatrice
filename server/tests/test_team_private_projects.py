@@ -233,22 +233,18 @@ def test_chat_keeps_history_and_rechecks_project_for_native_commands():
     assert [message["content"] for message in messages if message["role"] == "user"] == [request["content"]]
 
 
-def test_project_folder_and_display_preferences():
+def test_project_display_preferences_and_retired_folder_routes():
     e = setup()
     p = project(e)
-    folder_path = "/spaces/space/project-folders"
-    folder = api(e, e.member, "POST", folder_path, {"name": "Build", "project_id": p["id"]})
-    assert api(e, e.admin, "GET", folder_path) == [folder]
-    assert api(e, e.member, "GET", f"/projects/{p['id']}")["folder_id"] == folder["id"]
-    api(e, e.admin, "POST", folder_path, {"name": "build"}, status=409)
-    api(e, e.admin, "DELETE", folder_path + "/" + folder["id"])
-    assert api(e, e.member, "GET", f"/projects/{p['id']}")["folder_id"] is None
+    assert "folder_id" not in api(e, e.member, "GET", f"/projects/{p['id']}")
+    api(e, e.member, "GET", "/spaces/space/project-folders", status=404)
     prefs = "/spaces/space/projects/preferences"
-    view = {"mode": "board", "group": "folder", "sort": "last_activity_at", "dir": "desc",
+    view = {"mode": "board", "group": "status", "sort": "last_activity_at", "dir": "desc",
             "hidden": ["start_date"], "filters": {"status": ["planned"]}}
     assert api(e, e.member, "PUT", prefs, view) == view
     assert api(e, e.member, "GET", prefs) == view
     assert api(e, e.admin, "GET", prefs) is None
+    api(e, e.member, "PUT", prefs, {**view, "group": "folder"}, status=400)
 
 
 def test_workspace_ticket_issuance_and_node_revalidation_follow_private_project_membership():

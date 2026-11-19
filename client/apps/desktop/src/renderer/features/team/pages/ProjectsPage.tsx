@@ -53,7 +53,6 @@ import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker, projectStatusTint } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { PrivateProjectLock } from '../projects/ProjectAccess';
-import { PROJECT_DRAG_TYPE, ProjectFoldersMenu, useProjectFolders } from '../projects/folders';
 import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import {
   type ProjectRunSignal,
@@ -101,7 +100,10 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
 type SortField = 'name' | 'priority' | 'status' | 'progress' | 'created_at' | 'start_date' | 'due_date' | 'last_activity_at';
 type Column = Exclude<SortField, 'name' | 'status'> | 'lead' | 'issues';
 type Mode = 'table' | 'board';
-type Group = 'none' | 'status' | 'priority' | 'lead' | 'folder';
+type Group = 'none' | 'status' | 'priority' | 'lead';
+
+const GROUPS: Group[] = ['status', 'priority', 'lead'];
+const PROJECT_DRAG_TYPE = 'application/beatrice-team-project';
 type ProjectView = ListView<SortField, Column> & { mode: Mode; group: Group };
 
 const SORTS: SortField[] = ['name', 'priority', 'status', 'progress', 'start_date', 'due_date', 'created_at', 'last_activity_at'];
@@ -115,11 +117,12 @@ const DEFAULT_VIEW: ProjectView = { sort: 'created_at', dir: 'desc', hidden: ['s
   filters: {}, mode: 'table', group: 'none' };
 
 function normalizeView(view: ProjectView): ProjectView {
-  const raw = view as Omit<ProjectView, 'sort' | 'mode' | 'hidden'> & {
-    sort: SortField | 'created'; mode: Mode | 'cards'; hidden: (Column | 'created')[];
+  const raw = view as Omit<ProjectView, 'sort' | 'mode' | 'hidden' | 'group'> & {
+    sort: SortField | 'created'; mode: Mode | 'cards'; hidden: (Column | 'created')[]; group: Group | 'folder';
   };
   return { ...view, sort: raw.sort === 'created' ? 'created_at' : raw.sort,
     mode: raw.mode === 'cards' ? 'board' : raw.mode,
+    group: raw.group === 'folder' ? 'none' : raw.group,
     hidden: raw.hidden.map((column) => column === 'created' ? 'created_at' : column) };
 }
 
@@ -252,7 +255,6 @@ export function ProjectsPage() {
       if (preferences.isSuccess) savePreference.mutate(value);
     },
   });
-  const { data: folders = [] } = useProjectFolders(spaceId);
   const { view } = list;
   const cards = view.mode === 'board';
   const boardRef = useRef<HTMLDivElement>(null);
@@ -402,8 +404,6 @@ export function ProjectsPage() {
   const rowMenu = (p: TeamProject, ctxMenu?: typeof ctx) => (
     <ProjectMenu
       ctx={ctxMenu}
-      project={p}
-      spaceId={spaceId}
       pinned={pinned.has(p.id)}
       onRename={() => setRenaming(p.id)}
       onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
@@ -442,28 +442,24 @@ export function ProjectsPage() {
   };
   const sortLabel = (field: SortField) => field === 'name' ? t('field.title')
     : field === 'status' ? t('field.status') : columnLabel[field];
-  const groupLabel = (group: Group) => group === 'none' ? t('view.noGrouping')
-    : group === 'folder' ? t('folder.label') : t(`field.${group}`);
+  const groupLabel = (group: Group) => group === 'none' ? t('view.noGrouping') : t(`field.${group}`);
   const keyOf = (project: TeamProject) => grouping === 'status' ? project.status
     : grouping === 'priority' ? project.priority
-    : grouping === 'lead' ? leadKey(project.lead_type, project.lead_id)
-    : grouping === 'folder' ? project.folder_id ?? '' : '';
+    : grouping === 'lead' ? leadKey(project.lead_type, project.lead_id) : '';
   const groupKeys = grouping === 'status' ? PROJECT_STATUSES
     : grouping === 'priority' ? PROJECT_PRIORITIES
-    : grouping === 'lead' ? [...new Set([...rows.map(keyOf), ''])]
-    : grouping === 'folder' ? ['', ...folders.map((folder) => folder.id)] : [''];
+    : grouping === 'lead' ? [...new Set([...rows.map(keyOf), ''])] : [''];
   const groups = groupKeys.map((key) => ({
     key, rows: rows.filter((project) => keyOf(project) === key),
     label: grouping === 'status' ? t(`status.${key}`)
       : grouping === 'priority' ? t(`priority.${key}`)
-      : grouping === 'lead' ? actorName(actors, parseLeadKey(key).lead_type, parseLeadKey(key).lead_id) || t('lead.none')
-      : grouping === 'folder' ? folders.find((folder) => folder.id === key)?.name ?? t('folder.root') : '',
+      : grouping === 'lead' ? actorName(actors, parseLeadKey(key).lead_type, parseLeadKey(key).lead_id) || t('lead.none') : '',
   }));
   const activeGroup = (id: string, key: string) => {
     const project = rows.find((row) => row.id === id);
-    if (!project || keyOf(project) === key) return;
+    if (grouping === 'none' || !project || keyOf(project) === key) return;
     const patch = grouping === 'status' ? { status: key } : grouping === 'priority' ? { priority: key }
-      : grouping === 'lead' ? parseLeadKey(key) : { folder_id: key || null };
+      : parseLeadKey(key);
     void patchProject(project, patch);
   };
   const formatDate = (date: string | null) => date ?? '—';
@@ -479,7 +475,6 @@ export function ProjectsPage() {
           <Button variant="secondary" size="md" compact onClick={() => { sel.clear(); setShowArchived((shown) => !shown); }}>
             {t(showArchived ? 'page.title' : 'page.archived')}
           </Button>
-          {!showArchived && <ProjectFoldersMenu key={spaceId} spaceId={spaceId} folders={folders} />}
           {!showArchived && loaded && !empty && (
             <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
               <Plus className="h-3.5 w-3.5" />
@@ -535,8 +530,8 @@ export function ProjectsPage() {
                   onToggleColumn={list.toggleColumn}
                 />
                 <OptionsPicker searchable={false} align="end" width="w-48" ariaLabel={t('view.groupBy')}
-                  options={(cards ? ['status', 'priority', 'lead', 'folder'] : ['none', 'status', 'priority', 'lead', 'folder'])
-                    .map((group) => ({ value: group, label: groupLabel(group as Group) }))}
+                  options={(cards ? GROUPS : ['none' as const, ...GROUPS])
+                    .map((group) => ({ value: group, label: groupLabel(group) }))}
                   selected={[grouping]} onSelect={(group) => list.update((current) => ({ ...current, group: group as Group }))}
                   trigger={<Button variant="secondary" size="sm" compact aria-label={t('view.groupBy')}>
                     {grouping === 'none' ? t('view.groupBy') : groupLabel(grouping)}

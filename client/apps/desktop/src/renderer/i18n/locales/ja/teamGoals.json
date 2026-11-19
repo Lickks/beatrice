@@ -27,15 +27,11 @@
     "status": "ステータス",
     "proposer": "提案者",
     "ladder": "進め方の段階",
-    "tokenBudget": "トークン上限",
-    "stallThreshold": "停滞しきい値",
-    "stallThresholdRange": "{{min}} から {{max}} までの整数を入力してください。",
-    "stallUnit": "回"
+    "tokenBudget": "トークン上限"
   },
   "create": {
     "title": "新規目標",
-    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。",
-    "stallHint": "この回数連続で進展がなければ、別の進め方に切り替えます。既定値は 3。"
+    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。"
   },
   "action": {
     "cancel": "キャンセル",
@@ -134,7 +130,7 @@
     "team_goal_next_not_owner": "この回の担当者本人の実行だけが次のステップを設定できます。",
     "team_goal_next_invalid": "次のステップの設定が正しくありません。操作と時刻を確認してください。",
     "team_goal_engine_unavailable": "目標エンジンが現在利用できません。しばらくしてから再試行してください。",
-    "team_goal_invalid": "目標の内容が正しくありません。タイトル、期限、停滞しきい値を確認して再試行してください。"
+    "team_goal_invalid": "目標の内容が正しくありません。タイトルと期限を確認して再試行してください。"
   },
   "pause": {
     "reason": {

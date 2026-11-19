@@ -177,7 +177,7 @@ describe('项目最近活动', () => {
     ['comment:deleted', { issue_id: 'i1', comment_id: 'c1', issue_revision: 2 }],
   ] as const)('%s 刷新事件所在空间的项目列表和归档列表', async (type, payload) => {
     const lists = listKeys('OTHER');
-    const untouched = [...listKeys('S'), projectKeys.folders('OTHER'), projectKeys.members('OTHER', 'p1'), projectKeys.preferences('OTHER')];
+    const untouched = [...listKeys('S'), projectKeys.members('OTHER', 'p1'), projectKeys.preferences('OTHER')];
     for (const key of [...lists, ...untouched]) qc.setQueryData(key, []);
 
     sync.handle(ev(type, 'OTHER', payload));

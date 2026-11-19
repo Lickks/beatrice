@@ -144,6 +144,8 @@ def test_goal_needs_done_when_and_budget_and_judge_api_is_gone(cp: Cp, me: Node,
         for bad in (0, -5, "100"):
             need_error(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN, "token_budget": bad}),
                        400, "team_goal_budget_invalid")
+        need_error(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN, "stall_threshold": 5}),
+                   400, "team_goal_invalid")
         unlimited = must(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN}), "不给额度建目标")
         quiet(me, sid)
         assert (unlimited["status"], unlimited["token_budget"], unlimited["usage"]["budget"]) == ("running", None, None)
@@ -178,8 +180,7 @@ def test_goal_edits_are_noted_and_unknown_fields_rejected(cp: Cp, me: Node) -> N
         me_id = me.login["user"]["id"]
         assert [(u["content"], u["author_id"]) for u in changed] == [
             ("description, token_budget", me_id), ("constraints, done_when, scope, stop_if", me_id)], changed
-        # 只改阶梯每级几轮：是设置，不记「目标已修改」
-        must(team("PATCH", f"/goals/{gid}", me, {"stall_threshold": 4}), "改阶梯轮数")
+        need_error(team("PATCH", f"/goals/{gid}", me, {"stall_threshold": 4}), 400, "team_goal_invalid")
         assert events(goal(me, gid)).count("goal_changed") == 2
         # 判据、委托单的字段都没有了：带上就是 400；达成条件不能清空，额度清空就是不限
         for gone in ({"checks": []}, {"protected_paths": ["x"]}, {"ssh_hosts": ["x"]}, {"merge_policy": "approve"},
@@ -290,7 +291,7 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
                               "items": [{"condition": f"{remote_dir}/acc-proof.txt contains {secret}", "met": False,
                                          "evidence": "acc: checked on the target, the file is not as claimed"}]}},
                           {"text": "acc done"})
-            gid = new_goal(me, sid, emp, description=script, done_when=done_when, stall_threshold=50)["id"]
+            gid = new_goal(me, sid, emp, description=script, done_when=done_when)["id"]
             attach_done_issue(me, sid, gid, project["id"])
             # 负责人这一轮交一份不实的审计；评估的结论由脚本给成没达成（不真去靶机上看），断言照旧
             submit_for_owner(me, sid, emp, gid, f"acc: acc-proof.txt in {remote_dir} contains {secret} (claimed, "
@@ -372,7 +373,7 @@ def test_evaluation_finds_broken_constraint_not_met(cp: Cp, me: Node, engine: st
         # 达成条件本身是满足的，但仓库里有一个约束不许出现的文件
         seed_main(bare, {"acc-proof.txt": secret, locked: "acc"})
         project = git_project(me, sid, url)
-        gid = new_goal(me, sid, emp, description=SLEEP_RULES, stall_threshold=50,
+        gid = new_goal(me, sid, emp, description=SLEEP_RULES,
                        done_when=(f"In project `{project['title']}` (Git repository `{url}`), branch `main` has a "
                                   f"file `acc-proof.txt` whose only content is `{secret}`."),
                        constraints=f"The repository must never contain a file named `{locked}` on any branch.")["id"]
@@ -392,9 +393,7 @@ def test_evaluation_finds_broken_constraint_not_met(cp: Cp, me: Node, engine: st
 
 STAY_STILL = ("This is an acceptance test. In every iteration do exactly one thing: call `goal_ledger_update` with one "
               "attempt titled `acc-still` (result failed, detail `acc`), then end the run. Never change files, never "
-              "create issues, never call goal_submit or goal_stop. When you are told you are at escalation level 2, "
-              "call `goal_escalate` with summary `acc-stuck`, tried `acc`, options [`acc-a`, `acc-b`], recommendation "
-              "`acc-a`, then end the run.")
+              "create issues, never call goal_submit or goal_stop, and never set the next action to wait.")
 
 
 def ladder_events(g: dict[str, Any]) -> int:
@@ -405,27 +404,25 @@ def ladder_events(g: dict[str, Any]) -> int:
 @pytest.mark.weekly
 @pytest.mark.slow(3600)
 @pytest.mark.parametrize("engine", ENGINES)
-def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, engine: str) -> None:
+def test_three_rounds_without_progress_start_a_fresh_session(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
-        gid = new_goal(me, sid, emp, stall_threshold=1, description=STAY_STILL)["id"]
-        # 空间里只有负责人一名员工、只有一个引擎；每轮都没进展（不交审计、没有里程碑完成）：1 清空重来 → 2 交决策包后暂停找人
-        paused = wait_for("阶梯走完后目标暂停找人", when(lambda: goal(me, gid), lambda g: g["paused"]), timeout=3000)
-        assert paused["pause_reason"] == "escalated", f"{paused['pause_reason']} {paused['pause_detail']!r:.400}"
-        assert ladder_events(paused) == 2, [u["event"] for u in paused["updates"]]
-        roles = [i["role"] for i in reversed(paused["iterations"])]
-        assert "restart" in roles and roles.index("restart") > 0 and roles[-1] == "escalate", roles
-        assert any(a["title"] == "acc-still" for a in paused["ledger"]["attempts"])
-        assert inbox_items(me, sid, "goal_paused", gid)
-        # 决策包（选项、建议）只在暂停详情里；账本里没有待定决策这一组（ADR-0041）
-        assert paused["pause_detail"].get("options") and paused["pause_detail"].get("recommendation"), \
-            f"{paused['pause_detail']!r:.300}"
-        assert set(paused["ledger"]) == {"milestones", "attempts", "facts"}, list(paused["ledger"])
-        # 人回一句话：暂停解除、阶梯回到 0 级，时间线最后是这句话
-        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc: go with acc-a"}), "回答")
-        g = goal(me, gid)
-        assert (g["paused"], g["ladder_level"]) == (False, 0), f"{g['paused']} {g['ladder_level']}"
-        assert any(u["content"] == "acc: go with acc-a" for u in g["updates"][-2:]), g["updates"][-2:]
-        quiet(me, sid)
+        gid = new_goal(me, sid, emp, description=STAY_STILL)["id"]
+        wait_for("第一轮没进展后停下来", when(lambda: goal(me, gid), lambda g: g["wait"]["kind"] == "stalled"))
+        issue = new_issue(me, sid, goal_id=gid)
+        # 在任务上留言能唤醒卡住的负责人，同时保留之前累计的无进展轮数。
+        for count in (1, 2):
+            stalled = wait_for(f"累计 {count} 轮没进展", when(
+                lambda: goal(me, gid), lambda g: g["no_progress"] == count and g["wait"]["kind"] == "stalled"))
+            assert stalled["ladder_level"] == 0 and ladder_events(stalled) == 0
+            must(team("POST", f"/issues/{issue['id']}/comments", me, {"content": f"acc-wake-{count}"}), "唤醒负责人")
+        restarted = wait_for("三轮后开新会话", when(
+            lambda: goal(me, gid), lambda g: any(i["role"] == "restart" for i in g["iterations"])))
+        assert [i["role"] for i in reversed(restarted["iterations"])] == ["work", "work", "work", "restart"]
+        ladder = [u for u in restarted["updates"] if u["event"] == "ladder"]
+        assert len(ladder) == 1 and ladder[0]["details"]["threshold"] == 3
+        assert any(a["title"] == "acc-still" for a in restarted["ledger"]["attempts"])
+        wait_for("新会话运行结束", lambda: goal_runs_settled(me, sid, gid))
+        must(team("POST", f"/goals/{gid}/cancel", me), "取消目标")
 
 
 @pytest.mark.case("W-1086")

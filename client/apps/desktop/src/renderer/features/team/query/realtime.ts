@@ -267,7 +267,6 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'member:added', keys: (s) => inSpace(s, workspaceKeys.shareLinks) },
   { prefix: 'squad:', keys: (s, _e, qc) => [...inSpace(s, workspaceKeys.squads), ...listsFilteredBy(s, qc, 'my_work=true')] },
   { prefix: 'pull_request:', keys: (s) => inSpace(s, issueListKeys.all) },
-  { prefix: 'project_folder:', keys: (s) => inSpace(s, projectKeys.all) },
   { prefix: 'project_preferences:', keys: (s) => inSpace(s, projectKeys.preferences) },
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
   { prefix: 'project:subscription_changed', keys: (s, _e, qc) => [

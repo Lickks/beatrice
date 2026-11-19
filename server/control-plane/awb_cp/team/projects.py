@@ -111,7 +111,6 @@ def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int, last
         "start_date": row.start_date,
         "due_date": row.due_date,
         "workflow_id": row.workflow_id,
-        "folder_id": row.folder_id,
         "visibility": row.visibility,
         "archived_at": row.archived_at,
         "created_by": row.created_by,
@@ -577,15 +576,6 @@ def remove_member(session: Session, project_id: str, member_id: str, actor_id: s
     return {"deleted": True}
 
 
-def _folder(session: Session, space_id: str, folder_id: Any) -> str | None:
-    if folder_id is None:
-        return None
-    row = session.get(tm.TeamProjectFolder, folder_id, with_for_update=True, populate_existing=True) if isinstance(folder_id, str) else None
-    if row is None or row.space_id != space_id:
-        raise TeamNotFound("project folder not found", "team_project_folder_not_found")
-    return row.id
-
-
 def _locked_project(session: Session, project_id: str) -> tm.TeamProject:
     row = session.get(tm.TeamProject, project_id, with_for_update=True, populate_existing=True)
     if row is None:
@@ -620,7 +610,6 @@ def create_project(
         priority=_enum(_str(fields, "priority") or "none", "priority", PRIORITIES),
         lead_type=lead_type,
         lead_id=lead_id,
-        folder_id=_folder(session, space_id, fields.get("folder_id")),
         visibility=visibility,
         start_date=_date(fields, "start_date"),
         due_date=_date(fields, "due_date"),
@@ -667,8 +656,6 @@ def update_project(
     session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProject:
     """只改传了的字段；description / icon / lead / 日期传 null 即清空。"""
-    if "folder_id" in fields:
-        session.get(tm.TeamSpace, _get_project(session, project_id).space_id, with_for_update=True, populate_existing=True)
     row = _locked_project(session, project_id)
     old_visibility = row.visibility
     visibility = _enum(fields.get("visibility", old_visibility), "visibility", (access.WORKSPACE, access.PRIVATE))
@@ -690,8 +677,6 @@ def update_project(
     added = _add_members(session, row, requested, actor_id)
     row.visibility = visibility
     row.lead_type, row.lead_id = lead
-    if "folder_id" in fields:
-        row.folder_id = _folder(session, row.space_id, fields["folder_id"])
     if "title" in fields:
         title = _str(fields, "title")
         if not title:
@@ -984,58 +969,9 @@ def list_projects(session: Session, space_id: str, principals: access.Principals
     return (present + missing)[offset:offset + limit if limit is not None else None]
 
 
-def _folder_view(row: tm.TeamProjectFolder) -> dict[str, Any]:
-    return {"id": row.id, "name": row.name, "created_at": row.created_at}
-
-
-def list_folders(session: Session, space_id: str) -> list[dict[str, Any]]:
-    F = tm.TeamProjectFolder
-    return [_folder_view(row) for row in session.scalars(select(F).where(F.space_id == space_id)
-                                                       .order_by(F.created_at, F.id))]
-
-
-def save_folder(session: Session, ctx: TeamContext, space_id: str, user_id: str, *, name: Any,
-                folder_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
-    value = check_len(name.strip(), "name", 64) if isinstance(name, str) else ""
-    if not value:
-        raise TeamError("folder name is required", "team_project_folder_invalid")
-    session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
-    F = tm.TeamProjectFolder
-    row = session.get(F, folder_id, with_for_update=True, populate_existing=True) if folder_id else None
-    if folder_id and (row is None or row.space_id != space_id):
-        raise TeamNotFound("project folder not found", "team_project_folder_not_found")
-    names = select(F.id).where(F.space_id == space_id, func.lower(F.name) == value.lower())
-    if folder_id:
-        names = names.where(F.id != folder_id)
-    if session.scalar(names.limit(1)):
-        raise TeamConflict("a folder already has this name", "team_project_folder_duplicate")
-    if row is None:
-        row = F(id=new_id("tpf"), space_id=space_id, name=value, created_at=iso())
-        session.add(row)
-    else:
-        row.name = value
-    if project_id:
-        project = _load_project(session, project_id, user_id)
-        if project.space_id != space_id:
-            raise TeamNotFound("project not found", "team_project_not_found")
-        update_project(session, ctx, project.id, actor_type=ACTOR_MEMBER, actor_id=user_id, fields={"folder_id": row.id})
-    publish(session, "project_folder:changed", {}, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
-    return _folder_view(row)
-
-
-def delete_folder(session: Session, space_id: str, folder_id: str, user_id: str) -> dict[str, bool]:
-    session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
-    _folder(session, space_id, folder_id)
-    F, P = tm.TeamProjectFolder, tm.TeamProject
-    session.execute(update(P).where(P.space_id == space_id, P.folder_id == folder_id).values(folder_id=None))
-    session.execute(delete(F).where(F.id == folder_id, F.space_id == space_id))
-    publish(session, "project_folder:changed", {}, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
-    return {"deleted": True}
-
-
 def _preferences(body: dict[str, Any]) -> dict[str, Any]:
     enum_fields = {
-        "mode": ("table", "board"), "group": ("none", "status", "priority", "lead", "folder"),
+        "mode": ("table", "board"), "group": ("none", "status", "priority", "lead"),
         "dir": ("asc", "desc"), "sort": tuple(_PROJECT_SORT_DIRECTIONS),
     }
     values = {key: _enum(body.get(key), key, allowed) for key, allowed in enum_fields.items()}
@@ -1067,31 +1003,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(list_projects(session, space_id, access.member(user["id"]), request.query_params))
-
-    @router.get("/v1/spaces/{space_id}/project-folders")
-    def list_project_folders(space_id: str, user: dict = Depends(current_user)) -> Any:
-        with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            return ok(list_folders(session, space_id))
-
-    @router.post("/v1/spaces/{space_id}/project-folders")
-    def create_project_folder(space_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
-        with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            return ok(save_folder(session, ctx, space_id, user["id"], name=body.get("name"),
-                                  project_id=body.get("project_id")))
-
-    @router.patch("/v1/spaces/{space_id}/project-folders/{folder_id}")
-    def rename_project_folder(space_id: str, folder_id: str, body: dict = Body(...), user: dict = Depends(current_user)) -> Any:
-        with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            return ok(save_folder(session, ctx, space_id, user["id"], name=body.get("name"), folder_id=folder_id))
-
-    @router.delete("/v1/spaces/{space_id}/project-folders/{folder_id}")
-    def delete_project_folder(space_id: str, folder_id: str, user: dict = Depends(current_user)) -> Any:
-        with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            return ok(delete_folder(session, space_id, folder_id, user["id"]))
 
     @router.get("/v1/spaces/{space_id}/projects/preferences")
     def get_project_preferences(space_id: str, user: dict = Depends(current_user)) -> Any:

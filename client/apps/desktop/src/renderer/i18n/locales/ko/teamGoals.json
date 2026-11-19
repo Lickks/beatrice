@@ -27,15 +27,11 @@
     "status": "상태",
     "proposer": "제안자",
     "ladder": "진행 방식 단계",
-    "tokenBudget": "토큰 한도",
-    "stallThreshold": "정체 임계값",
-    "stallThresholdRange": "{{min}}에서 {{max}} 사이의 정수를 입력하세요.",
-    "stallUnit": "회"
+    "tokenBudget": "토큰 한도"
   },
   "create": {
     "title": "새 목표",
-    "budgetHint": "비워 두면 한도 없음. 한도를 정하면 다 쓰는 즉시 일시 중지됩니다.",
-    "stallHint": "이 횟수만큼 연속으로 진전이 없으면 다른 방법으로 전환합니다. 기본값은 3입니다."
+    "budgetHint": "비워 두면 한도 없음. 한도를 정하면 다 쓰는 즉시 일시 중지됩니다."
   },
   "action": {
     "cancel": "취소",
@@ -134,7 +130,7 @@
     "team_goal_next_not_owner": "이번 회차의 담당자 본인 실행만 다음 단계를 정할 수 있습니다.",
     "team_goal_next_invalid": "다음 단계 설정이 올바르지 않습니다. 작업과 시간을 확인하세요.",
     "team_goal_engine_unavailable": "목표 엔진을 지금 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
-    "team_goal_invalid": "목표 내용이 올바르지 않습니다. 제목, 마감일, 정체 임계값을 확인한 뒤 다시 시도하세요."
+    "team_goal_invalid": "목표 내용이 올바르지 않습니다. 제목과 마감일을 확인한 뒤 다시 시도하세요."
   },
   "pause": {
     "reason": {

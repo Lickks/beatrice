@@ -27,15 +27,11 @@
     "status": "狀態",
     "proposer": "提出人",
     "ladder": "換路階梯",
-    "tokenBudget": "額度上限（tokens）",
-    "stallThreshold": "階梯閾值",
-    "stallThresholdRange": "階梯閾值請填 {{min}} 到 {{max}} 的整數。",
-    "stallUnit": "輪"
+    "tokenBudget": "額度上限（tokens）"
   },
   "create": {
     "title": "新增目標",
-    "budgetHint": "留空就是不限；設了上限，用完就暫停。",
-    "stallHint": "連續這麼多輪沒有進展，就換一條路再試。預設 3。"
+    "budgetHint": "留空就是不限；設了上限，用完就暫停。"
   },
   "action": {
     "cancel": "取消",
@@ -134,7 +130,7 @@
     "team_goal_next_not_owner": "只有負責人本人的本輪執行能安排下一步",
     "team_goal_next_invalid": "下一步安排不對，檢查動作和時間",
     "team_goal_engine_unavailable": "目標引擎暫時不可用，稍後再試",
-    "team_goal_invalid": "目標內容有誤，檢查標題、截止日和階梯閾值後再試"
+    "team_goal_invalid": "目標內容有誤，檢查標題和截止日後再試"
   },
   "pause": {
     "reason": {

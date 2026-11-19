@@ -130,7 +130,9 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
         assert hidden not in names
         r = e.call(token, hidden)
         assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL", hidden
-    assert not {n for n in names if n.startswith("chat_")}
+    assert not {n for n in names if n.startswith(("chat_", "project_folder_"))}
+    for tool in e.list_tools(token, "project")["tools"]:
+        assert "folder_id" not in tool["input_schema"]["properties"]
     issue_tool = next(t for t in e.list_tools(token, "issue")["tools"] if t["name"] == "issue_get")
     assert "space" in issue_tool["input_schema"]["properties"]
     space_list = next(t for t in e.list_tools(token, "space")["tools"] if t["name"] == "space_list")

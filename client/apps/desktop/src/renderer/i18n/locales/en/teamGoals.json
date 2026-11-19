@@ -27,15 +27,11 @@
     "status": "Status",
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
-    "tokenBudget": "Token budget",
-    "stallThreshold": "Stall threshold",
-    "stallThresholdRange": "Enter a whole number from {{min}} to {{max}}.",
-    "stallUnit": "rounds"
+    "tokenBudget": "Token budget"
   },
   "create": {
     "title": "New goal",
-    "budgetHint": "Leave empty for no limit. With a limit, the goal pauses when it is used up.",
-    "stallHint": "After this many rounds with no progress, try another route. Default 3."
+    "budgetHint": "Leave empty for no limit. With a limit, the goal pauses when it is used up."
   },
   "action": {
     "cancel": "Cancel",
@@ -137,7 +133,7 @@
     "team_goal_next_not_owner": "Only the owner's own run for this round can schedule the next step.",
     "team_goal_next_invalid": "The next step isn't valid. Check the action and the time.",
     "team_goal_engine_unavailable": "The goal engine isn't available right now. Try again later.",
-    "team_goal_invalid": "The goal isn't valid. Check the title, due date and stall threshold, then try again."
+    "team_goal_invalid": "The goal isn't valid. Check the title and due date, then try again."
   },
   "pause": {
     "reason": {
