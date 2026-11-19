@@ -416,7 +416,28 @@ describe('mention chips', () => {
 });
 
 describe('timeline', () => {
+  it('keeps current activity visible and lets the reader retry a failed old discussion', async () => {
+    teamQueryClient.clear();
+    let fails = true;
+    get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/timeline')) return { entries: [comment({})], next_cursor: 'older' };
+      if (path.endsWith('/timeline/thread/old')) {
+        if (fails) throw new Error('offline');
+        return [comment({ id: 'old', thread_root_id: 'old', created_at: '2026-10-23T10:00:00Z' })];
+      }
+      return path.endsWith('/runs') ? [] : { id: 'i1' };
+    });
+    const { result } = renderHook(() => useIssueDetail('i1', 'old'));
+    await waitFor(() => expect(result.current.threadError).toBe(true), { timeout: 2500 });
+    expect(result.current.entries.map((entry) => entry.id)).toEqual(['c1']);
+    fails = false;
+    act(() => result.current.loadThread());
+    await waitFor(() => expect(result.current.threadError).toBe(false));
+    await waitFor(() => expect(result.current.entries.some((entry) => entry.id === 'old')).toBe(true));
+  });
+
   it('fetches earlier activity only on demand and deduplicates context roots', async () => {
+    teamQueryClient.clear();
     const root = comment({ id: 'root', thread_root_id: 'root', created_at: '2026-10-22T10:00:00Z' });
     get.mockImplementation(async (path: string) => {
       if (path.endsWith('/timeline')) return { entries: [root, comment({})], next_cursor: 'boundary' };

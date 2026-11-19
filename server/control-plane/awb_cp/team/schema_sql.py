@@ -43,7 +43,7 @@ def render() -> str:
         if keys:
             body = body.rstrip() + ", \n" + ", \n".join(keys)
         rendered = body.rstrip() + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
-        if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions",
+        if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
                           "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
         parts.append(rendered)
@@ -84,6 +84,44 @@ def native_upgrade() -> str:
     return "\n".join(line.rstrip() for line in "\n\n".join(parts).splitlines()) + "\n"
 
 
+def issue_requester_backfill() -> str:
+    """从可信的原运行回填存量代建任务，钉钉和泛微的对话归属人不算请求人。"""
+    originator = """SELECT r.originator_user_id
+    FROM team_runs r
+    WHERE r.id = team_issues.origin_id AND r.kind = team_issues.origin_type
+      AND r.space_id = team_issues.space_id AND r.employee_id = team_issues.creator_id
+      AND (r.kind = 'quick_create' OR EXISTS (
+          SELECT 1 FROM team_chats c
+          WHERE c.id = r.chat_id AND c.space_id = r.space_id AND c.user_id = r.originator_user_id
+            AND (EXISTS (SELECT 1 FROM team_chat_submissions s WHERE s.chat_id = c.id AND s.run_id = r.id)
+                 OR (NOT EXISTS (SELECT 1 FROM team_channel_chat_bindings b WHERE b.chat_id = c.id)
+                     AND NOT EXISTS (SELECT 1 FROM team_channel_run_deliveries d
+                                     WHERE d.run_id IN (r.id, r.retry_of_run_id))))
+      ))"""
+    return f"""UPDATE team_issues
+SET requester_user_id = ({originator})
+WHERE requester_user_id IS NULL AND creator_type = 'employee' AND origin_type IN ('quick_create', 'chat')
+  AND ({originator}) IS NOT NULL"""
+
+
+def issue_requester_upgrade() -> str:
+    """给生产升级 SQL 写入代建任务请求人的列、索引和回填。"""
+    parts = ["-- BEGIN TEAM ISSUE REQUESTERS"]
+    changes = [
+        ("COLUMNS", "COLUMN_NAME", "requester_user_id", "COLUMN requester_user_id VARCHAR(64) NULL"),
+        ("STATISTICS", "INDEX_NAME", "idx_team_issues_member_creator",
+         "INDEX idx_team_issues_member_creator (space_id, creator_type, creator_id)"),
+        ("STATISTICS", "INDEX_NAME", "idx_team_issues_requester", "INDEX idx_team_issues_requester (space_id, requester_user_id)"),
+    ]
+    for table, name_key, name, addition in changes:
+        parts.append(f"SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.{table} "
+                     f"WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issues' AND {name_key} = '{name}'), "
+                     f"'DO 0', 'ALTER TABLE team_issues ADD {addition}');\n"
+                     "PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;")
+    parts.extend([issue_requester_backfill() + ";", "-- END TEAM ISSUE REQUESTERS"])
+    return "\n\n".join(parts) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
@@ -97,14 +135,18 @@ def main(argv: list[str] | None = None) -> int:
         contents = splice(path.read_text(encoding="utf-8"), block)
         with path.open("w", encoding="utf-8", newline="\n") as output:
             output.write(contents)
-    upgrade = SQL_DIR / "alter-control-1.5.0-to-1.6.0.sql"
-    contents = upgrade.read_text(encoding="utf-8")
-    if "-- BEGIN NATIVE CHAT SCHEMA" in contents:
-        contents = re.sub(r"-- BEGIN NATIVE CHAT SCHEMA.*?-- END NATIVE CHAT SCHEMA\n?", native_upgrade(), contents, flags=re.S)
-    else:
-        contents += "\n" + native_upgrade()
-    with upgrade.open("w", encoding="utf-8", newline="\n") as output:
-        output.write(contents)
+    for name, tag, block in (
+        ("alter-control-1.5.0-to-1.6.0.sql", "NATIVE CHAT SCHEMA", native_upgrade()),
+        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
+    ):
+        upgrade = SQL_DIR / name
+        contents = upgrade.read_text(encoding="utf-8")
+        if f"-- BEGIN {tag}" in contents:
+            contents = re.sub(rf"-- BEGIN {tag}.*?-- END {tag}\n?", block, contents, flags=re.S)
+        else:
+            contents += "\n" + block
+        with upgrade.open("w", encoding="utf-8", newline="\n") as output:
+            output.write(contents)
     return 0
 
 

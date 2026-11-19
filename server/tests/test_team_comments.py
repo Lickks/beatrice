@@ -259,7 +259,16 @@ def test_timeline_pages_mix_activity_and_comments_with_context(monkeypatch) -> N
     thread = e.req("GET", f"{path}/thread/{reply['id']}").json()["result"]
     assert {x["id"] for x in thread} == {roots[0]["id"], reply["id"]}
     hits = e.req("GET", f"{path}/search", params={"q": "C1"}).json()["result"]
-    assert hits == [{"id": roots[1]["id"], "content": "c1"}]
+    assert hits == [{
+        "id": roots[1]["id"], "content": "c1", "thread_root_id": roots[1]["id"],
+        "thread_created_at": roots[1]["created_at"], "thread_resolved": False,
+        "conclusion_comment_id": None, "thread_is_quick_action": False,
+    }]
+    assert e.req("POST", f"/comments/{reply['id']}/resolve").status_code == 200
+    hits = e.req("GET", f"{path}/search", params={"q": "late reply"}).json()["result"]
+    assert hits[0]["thread_root_id"] == roots[0]["id"]
+    assert hits[0]["thread_resolved"] is True
+    assert hits[0]["conclusion_comment_id"] == reply["id"]
 
 
 def test_quoted_mentions_escaped_by_client_do_not_parse() -> None:
@@ -275,6 +284,7 @@ def test_outsider_gets_404() -> None:
         ("GET", f"/issues/{e.issue['id']}/comments", None),
         ("POST", f"/issues/{e.issue['id']}/comments", {"content": "x"}),
         ("GET", f"/issues/{e.issue['id']}/timeline", None),
+        ("GET", f"/issues/{e.issue['id']}/timeline/search?q=hello", None),
         ("PATCH", f"/comments/{c['id']}", {"content": "x"}),
         ("DELETE", f"/comments/{c['id']}", None),
         ("POST", f"/comments/{c['id']}/resolve", None),

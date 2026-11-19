@@ -73,6 +73,7 @@ def test_employee_creates_issue_and_requester_gets_done(engine: str) -> None:
                                                          "assignee_id": e.emp})
     assert made.status_code == 200, made.text
     issue = made.json()["result"]
+    assert issue["requester_id"] == e.bob["id"]
     # 只许建一个
     again = e.tool(payload["run_token"], "issue_create", {"title": "重复"})
     assert again.status_code == 400 and "already created" in again.text
@@ -84,7 +85,8 @@ def test_employee_creates_issue_and_requester_gets_done(engine: str) -> None:
     assert item["details"]["original_prompt"] == "修一下收件箱加载慢" and item["details"]["run_id"] == run_id
     with e.h.ctx.session() as s:
         row = s.get(tm.TeamIssue, issue["id"])
-        assert (row.origin_type, row.origin_id, row.creator_type) == ("quick_create", run_id, "employee")
+        assert (row.origin_type, row.origin_id, row.creator_type, row.requester_user_id) == (
+            "quick_create", run_id, "employee", e.bob["id"])
         sub = s.get(tm.TeamSubscriber, (issue["id"], e.bob["id"]))
         assert sub is not None and sub.reason == "creator"
     assert not [i for i in e.inbox(e.alice) if i["type"].startswith("quick_create")]

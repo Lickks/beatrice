@@ -79,6 +79,22 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const NO_IDS: readonly string[] = [];
+
+export function useTimelineSearchFolds(issueId: string) {
+  const collapsed = useSyncExternalStore(subscribe, () => current()[issueId] ?? NO_IDS);
+  const expandedResolved = useSyncExternalStore(subscribe, () => openResolved[issueId] ?? NO_IDS);
+  return { collapsed, expandedResolved };
+}
+
+/** 和线程的呈现共用规则：默认保留已解决讨论的首条和结论，没有结论时仅显示摘要行。 */
+export function resolveThreadVisibility(resolved: boolean, expanded: boolean, conclusionId: string | null, quickAction: boolean) {
+  return {
+    summaryOnly: resolved && !expanded && !conclusionId && !quickAction,
+    onlyReplyId: resolved && !expanded ? conclusionId : undefined,
+  };
+}
+
 export function useThreadFold(issueId: string, rootId: string): [boolean, () => void] {
   const isFolded = useSyncExternalStore(subscribe, () => current()[issueId]?.includes(rootId) ?? false);
   return [isFolded, useCallback(() => toggleThreadFold(issueId, rootId), [issueId, rootId])];

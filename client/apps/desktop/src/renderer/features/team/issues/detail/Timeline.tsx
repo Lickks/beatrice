@@ -7,9 +7,8 @@
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
  * 评论菜单有「从这条评论创建子任务」；从通知 / 来源快照定位到某条评论时展开它所在的折叠、高亮它（commentFocus）。
- * 时间线一次全取（照 Multica 不分页），用 Virtuoso 虚拟滚动（customScrollParent = 正文栏，视口上下各多画 800px）；
- * 要定位评论或页内查找开着时平铺全部（真实高度、全部在 DOM 里）。段（动态段 / 讨论）是列表项，key 取段 id，Thread / CommentCard 都是 memo。
- * 任务内查找（IssueFind）开着时，收起的长评论、已解决讨论里的回复、折起来的动态、运行报错原文里有查找词的跟着展开。
+ * Virtuoso 虚拟滚动以正文栏为容器，视口上下各多画 800px。深链接和查找都按索引挂载目标行。
+ * 动态段、讨论、未关联讨论的运行分别作为列表项。
  */
 import {
   AlarmClock,
@@ -64,6 +63,7 @@ import { useStatusLabel } from '../pickers';
 import { platformSentence } from '../../platformText';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
+import { DeferredTimelineReply } from './DeferredTimelineReply';
 import { LazyReplyComposer } from './LazyReplyComposer';
 import { revealThread } from './reveal';
 import { landOnRun, registerTimelineNav } from './timelineNav';
@@ -75,7 +75,7 @@ import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { NewRunIdsContext, useNewRunIds } from './runMotion';
 import { EmojiPicker, Reactions } from './Reactions';
-import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
+import { forgetResolvedExpanded, resolveThreadVisibility, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
 import { applyResolution, resolutionOf, type Resolution } from './timelineEdits';
 import { TeamTip } from '../../components/TeamTip';
 import { useTimeLabel } from '../../components/TimeLabel';
@@ -165,7 +165,7 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
     }
     switch (e.action) {
       case 'created': {
-        const requester = requesterId ? catalog.actorName('member', requesterId) : '';
+        const requester = e.actor_type === 'employee' && requesterId ? catalog.actorName('member', requesterId) : '';
         return requester ? t('activity.createdFor', { who, requester }) : t('activity.created', { who });
       }
       case 'status_changed':
@@ -460,12 +460,10 @@ const ActivityBlock = memo(function ActivityBlock({
 }) {
   const onToggle = () => toggle(id);
   const { t } = useTranslation('teamIssues');
-  const sentence = useActivitySentence(requesterId);
   const [showOlder, setShowOlder] = useState(false);
-  const found = useFindHit(() => rows.map((r) => sentence(r.entry)));
   const toggleClass = 'flex items-center gap-1.5 py-1 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
   if (rows.length === 1) return <ActivityLine row={rows[0]} requesterId={requesterId} />;
-  if (!expanded && !found) {
+  if (!expanded) {
     return (
       <button type="button" aria-expanded={false} className={toggleClass} onClick={onToggle} data-activity-block>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -473,7 +471,7 @@ const ActivityBlock = memo(function ActivityBlock({
       </button>
     );
   }
-  const hidden = trailing && !showOlder && !found ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
+  const hidden = trailing && !showOlder ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
   return (
     <div data-activity-block>
       {hidden > 0 ? (
@@ -899,6 +897,7 @@ const CommentCard = memo(function CommentCard({
                     type="button"
                     className="mt-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     data-comment-collapse={comment.id}
+                    data-find-ignore
                     onClick={() => setOpen(false)}
                   >
                     {t('comment.collapseComment')}
@@ -949,6 +948,7 @@ const Thread = memo(function Thread({
   repeat,
   liveRuns,
   onChanged,
+  scroller,
 }: {
   root: TeamComment;
   replies: TeamComment[];
@@ -960,6 +960,7 @@ const Thread = memo(function Thread({
   /** 首条是合并过的运行报错时，它一共出现了几次 */
   repeat?: number;
   onChanged: () => void;
+  scroller?: HTMLElement | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -968,10 +969,6 @@ const Thread = memo(function Thread({
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
   const { target } = useCommentFocus();
-  // 要定位的回复收在已解决的讨论里：展开
-  useEffect(() => {
-    if (root.resolved_at && target && (replies.some((r) => r.id === target) || (target === root.id && !root.conclusion_comment_id))) setExpanded(true);
-  }, [root.resolved_at, root.id, root.conclusion_comment_id, target, replies]);
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
   const focusReply = useCallback(() => setFocusToken((n) => n + 1), []);
@@ -985,15 +982,17 @@ const Thread = memo(function Thread({
   const annotate = useCommentAnnotations({ draftKey, sources, onAdded: focusReply });
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
-  const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
-  // 查找词在收起的回复里时整条讨论展开
-  const found = useFindHit(() => replies.filter((r) => !r.deleted_at).map((r) => displayMentions(r.content)));
-  // 要定位的评论 / 查找词在收起的串里：先按展开画（不改记住的状态）
+  const thread = resolveThreadVisibility(resolved, expanded, root.conclusion_comment_id, Boolean(root.quick_action_id));
+  // 直接打开某条历史评论时可以临时展开它所在的讨论。查找只在可见范围中选择。
   const targeted = Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
-  const folded = threadFolded && !found && !targeted;
-  // 已解决且没指定结论：整串收成一张卡片；指定了结论：串首 + 结论露出，其余回复收在后面
-  const barFolded = resolved && !conclusion && !expanded && !found && !targeted && !root.quick_action_id;
-  const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
+  const targetHidden = targeted && (thread.summaryOnly
+    || (target !== root.id && thread.onlyReplyId !== undefined && target !== thread.onlyReplyId));
+  const folded = threadFolded && !targeted;
+  const barFolded = thread.summaryOnly && !targetHidden;
+  const onlyReplyId = targetHidden ? undefined : thread.onlyReplyId;
+  const shown = onlyReplyId === undefined ? replies : replies.filter((r) => r.id === onlyReplyId);
+  const shownRuns = onlyReplyId === undefined ? liveRuns
+    : liveRuns.filter((r) => r.trigger_comment_id === root.id || r.trigger_comment_id === onlyReplyId);
   const hidden = replies.length - shown.length;
   const rootFold = useMemo(
     () => ({ folded, replyCount: replies.length, onToggle: toggleThread }),
@@ -1054,9 +1053,10 @@ const Thread = memo(function Thread({
               {shown.length > 0 && (
                 <div className="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
                   {shown.map((c) => (
-                    <div key={c.id} className={pad}>
+                    <DeferredTimelineReply key={c.id} id={c.id} className={pad}
+                      targeted={target === c.id} scroller={shown.length > 12 ? scroller : null}>
                       {card(c)}
-                    </div>
+                    </DeferredTimelineReply>
                   ))}
                 </div>
               )}
@@ -1080,10 +1080,10 @@ const Thread = memo(function Thread({
                   {t('comment.collapse')}
                 </button>
               )}
-              {liveRuns.length > 0 && (
+              {shownRuns.length > 0 && (
                 <div className={pad}>
-                  {liveRuns.map((r) => (
-                    <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+                  {shownRuns.map((r) => (
+                    <InlineRunBlock key={r.id} run={r} onChanged={onChanged} showFinalOutput />
                   ))}
                 </div>
               )}
@@ -1123,7 +1123,7 @@ const Thread = memo(function Thread({
 });
 
 type Block = { kind: 'activities'; id: string; rows: ActivityRow[] } | { kind: 'thread'; root: CommentEntry };
-type Item = Block | { kind: 'loose' };
+type Item = Block | { kind: 'loose'; run: TeamRun };
 
 /** 时间线 → 段：评论线程各自一段，两条评论之间的动态合成一段（回复在线程里，不打断动态段） */
 export function timelineBlocks(entries: TimelineEntry[]): Block[] {
@@ -1149,7 +1149,7 @@ const NO_COMMENTS: TeamComment[] = [];
 
 /** 视口上下各多画 800px（照 Multica）：快速滚动时不见空白 */
 const VIEWPORT_EXTRA = { top: 800, bottom: 800 };
-const itemKey = (_i: number, b: Item) => (b.kind === 'thread' ? `thread:${b.root.id}` : b.kind === 'activities' ? `activities:${b.id}` : 'loose');
+const itemKey = (_i: number, b: Item) => (b.kind === 'thread' ? `thread:${b.root.id}` : b.kind === 'activities' ? `activities:${b.id}` : `run:${b.run.id}`);
 /** Virtuoso 的列表容器：保留 role="feed"（模块级，引用稳定） */
 const FeedList = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function FeedList(props, ref) {
   return <div {...props} ref={ref} role="feed" />;
@@ -1175,7 +1175,6 @@ export const Timeline = memo(function Timeline({
   onComment,
   onUpdate,
   scroller,
-  flat = false,
   runsLoaded = true,
 }: {
   issue: TeamIssue;
@@ -1192,8 +1191,6 @@ export const Timeline = memo(function Timeline({
    * 不传（单测 / 没有滚动容器的地方）= 平铺全部
    */
   scroller?: HTMLElement | null;
-  /** 要定位评论或页内查找开着：平铺全部（真实高度 + 全部在 DOM 里），照 Multica 的两种渲染模式 */
-  flat?: boolean;
   /** 运行列表第一次取回来了：没取回来时不记「已知运行」，免得首批当成新到 */
   runsLoaded?: boolean;
 }) {
@@ -1255,7 +1252,7 @@ export const Timeline = memo(function Timeline({
     (id: string) => setToggled((m) => ({ ...m, [id]: !(m[id] ?? id === lastActivities) })),
     [lastActivities],
   );
-  const items = useMemo<Item[]>(() => (loose.length ? [...blocks, { kind: 'loose' as const }] : blocks), [blocks, loose.length]);
+  const items = useMemo<Item[]>(() => [...blocks, ...loose.map((run): Item => ({ kind: 'loose', run }))], [blocks, loose]);
   const renderItem = useCallback(
     (_index: number, b: Item) => {
       if (b.kind === 'activities') {
@@ -1272,10 +1269,8 @@ export const Timeline = memo(function Timeline({
       }
       if (b.kind === 'loose') {
         return (
-          <div className="my-3" data-inline-runs-loose>
-            {loose.map((r) => (
-              <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
-            ))}
+          <div className="py-1.5" data-inline-runs-loose>
+            <InlineRunBlock run={b.run} onChanged={onChanged} showFinalOutput />
           </div>
         );
       }
@@ -1290,14 +1285,15 @@ export const Timeline = memo(function Timeline({
             repeat={merged.repeats.get(b.root.id)}
             liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
             onChanged={onChanged}
+            scroller={scroller}
           />
         </div>
       );
     },
-    [toggled, lastActivities, toggleActivity, loose, onChanged, replies, issue, runs, supplements, merged, byThread],
+    [toggled, lastActivities, toggleActivity, onChanged, replies, issue, runs, supplements, merged, byThread, scroller],
   );
   const virtuoso = useRef<VirtuosoHandle>(null);
-  const virtual = Boolean(scroller) && !flat;
+  const virtual = Boolean(scroller);
   // 小地图跳到没挂在 DOM 里的评论：按索引让 Virtuoso 滚过去；回复要等它所在的讨论画出来再对齐到它自己
   useEffect(() => {
     if (!virtual || !scroller) return;
@@ -1323,21 +1319,24 @@ export const Timeline = memo(function Timeline({
           virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
           return;
         }
-        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')].find((x) => x.dataset.commentId === commentId),
+        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-reply-anchor], [data-comment-id]')]
+          .find((x) => (x.dataset.replyAnchor ?? x.dataset.commentId) === commentId),
           (el) => { scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16; });
       },
-      run: (runId) => {
+      run: (runId, flash = true) => {
         const rootId = [...byThread].find(([, rs]) => rs.some((r) => r.id === runId))?.[0];
         const index = rootId
           ? items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId)
-          : loose.some((r) => r.id === runId) ? items.findIndex((it) => it.kind === 'loose') : -1;
+          : items.findIndex((it) => it.kind === 'loose' && it.run.id === runId);
         if (index < 0) return false;
-        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-inline-run]')].find((x) => x.dataset.inlineRun === runId),
-          landOnRun);
+        if (flash) {
+          reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-inline-run]')].find((x) => x.dataset.inlineRun === runId),
+            landOnRun);
+        } else virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
         return true;
       },
     });
-  }, [virtual, scroller, entries, items, issue.id, byThread, loose]);
+  }, [virtual, scroller, entries, items, issue.id, byThread]);
   return (
     <TimelineEditsContext.Provider value={edits}>
       <NewRunIdsContext.Provider value={newRunIds}>

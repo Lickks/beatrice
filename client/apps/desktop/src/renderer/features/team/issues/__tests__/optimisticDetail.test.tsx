@@ -8,7 +8,7 @@ vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), wa
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
-  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+  useTranslation: () => ({ t: (k: string, args?: { name?: string }) => args?.name ? `${k}|${args.name}` : k, i18n: { language: 'en' } }),
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(async () => ({})), del: vi.fn(), patch } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
@@ -47,7 +47,8 @@ vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
     spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [], loaded: true,
-    me: null, refresh: () => {}, status: () => undefined, actorName: () => '',
+    me: null, refresh: () => {}, status: () => undefined, actorAvatar: () => '',
+    actorName: (type: string, id: string) => type === 'employee' && id === 'e1' ? 'Eve' : id === 'u1' ? 'Alice' : '',
   }),
 }));
 
@@ -57,9 +58,9 @@ import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'unstarted', priority: 'low', revision: 1 };
 
-function mount() {
+function mount(issue: Record<string, unknown> = ISSUE) {
   get.mockImplementation((path: string) => {
-    if (path === '/team/v1/issues/i1') return Promise.resolve(ISSUE);
+    if (path === '/team/v1/issues/i1') return Promise.resolve(issue);
     if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
     if (path.endsWith('/children')) return Promise.resolve({ issues: [], groups: [] });
     return Promise.resolve([]);
@@ -70,6 +71,13 @@ function mount() {
     </MemoryRouter>,
   );
 }
+
+it('links to the requesting member under the creator of a delegated issue', async () => {
+  mount({ ...ISSUE, creator_type: 'employee', creator_id: 'e1', requester_id: 'u1' });
+  const requester = await screen.findByRole('link', { name: 'field.requestedOnBehalfOf|Alice' });
+  expect(requester.getAttribute('href')).toBe('/team/s1/members/u1');
+  expect(requester.parentElement?.parentElement?.textContent).toContain('Eve');
+});
 
 afterEach(() => {
   cleanup();

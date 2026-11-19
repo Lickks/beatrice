@@ -202,10 +202,6 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
     originals = {o.id: o for o in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.id.in_({live_duplicate_of(i) for i in issues} - {None})))}
     goals = _goal_refs(session, issues)
-    request_runs = {i.origin_id for i in issues if i.origin_type in ("quick_create", "chat") and i.origin_id}
-    requesters = {(space_id, run_id): user_id for space_id, run_id, user_id in session.execute(
-        select(tm.TeamRun.space_id, tm.TeamRun.id, tm.TeamRun.originator_user_id).where(tm.TeamRun.id.in_(request_runs))
-    )} if request_runs else {}
     mr_summaries: dict[str, dict[str, Any]] = {}
     links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
     prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url, pr.repo,
@@ -259,7 +255,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "metadata": issue.metadata_json or {},
             "labels": labels.get(issue.id, []),
             **mr_summaries.get(issue.id, {"merge_requests": [], "merge_request_count": 0, "merge_requests_span_repos": False}),
-            "requester_id": requesters.get((issue.space_id, issue.origin_id)),
+            "requester_id": issue.requester_user_id,
             "origin_type": issue.origin_type,
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
@@ -985,6 +981,7 @@ def reject_active_duplicate(session: Session, space_id: str, project_id: str | N
 def create_issue(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
     allow_duplicate: bool, run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
+    requester_user_id: str | None = None,
 ) -> tm.TeamIssue:
     """新建任务。``fields`` 取 :data:`ISSUE_FIELDS`；状态默认 todo；子任务不给项目时继承父任务的项目。
     ``allow_duplicate`` 为假时先过同名检查（:func:`reject_active_duplicate`）。
@@ -1003,7 +1000,8 @@ def create_issue(
     now = iso()
     issue = tm.TeamIssue(
         id=new_id("tiss"), space_id=space_id, number=0, title="", description="", status="todo", priority="none",
-        creator_type=actor_type, creator_id=actor_id, properties_json={}, position=0.0, revision=1,
+        creator_type=actor_type, creator_id=actor_id, requester_user_id=requester_user_id,
+        properties_json={}, position=0.0, revision=1,
         pr_auto_complete_disabled=False, last_activity_at=now, created_at=now, updated_at=now,
     )
     _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
@@ -1446,6 +1444,11 @@ def _involved(space_id: str, user_id: str) -> Any:
                (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads))
 
 
+def _created_by_user(user_id: str) -> Any:
+    I = tm.TeamIssue
+    return or_((I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id), I.requester_user_id == user_id)
+
+
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
                   scope: str | None = None, skip: tuple[str, ...] = (),
                   matched: dict[str, list[str]] | None = None) -> list[Any]:
@@ -1463,23 +1466,17 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(I.archived_at.is_not(None))
     elif archived != "include":
         raise _bad("archived must be exclude, include or only")
-    if scope in ("created", "all"):
-        authored_runs = select(tm.TeamRun.id).where(
-            tm.TeamRun.space_id == space_id, tm.TeamRun.originator_user_id == user_id,
-        )
-        created_by_me = or_(
-            (I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id),
-            I.origin_type.in_(("quick_create", "chat")) & I.origin_id.in_(authored_runs),
-        )
+    if creator_user_id := params.get("created_by_user_id"):
+        conds.append(_created_by_user(creator_user_id))
     if scope == "assigned":
         conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
     elif scope == "created":
-        conds.append(created_by_me)
+        conds.append(_created_by_user(user_id or ""))
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
     elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
         conds.append(or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
-                         created_by_me,
+                         _created_by_user(user_id or ""),
                          _involved(space_id, user_id or "")))
     elif scope is not None:
         raise _bad("scope must be all, assigned, created or involved")

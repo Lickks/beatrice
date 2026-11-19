@@ -739,6 +739,36 @@ def test_chat_tools_only_read_current_chat() -> None:
     assert reply["role"] == "assistant" and [a["filename"] for a in reply["attachments"]] == ["r.txt"]
 
 
+def test_direct_chat_requester_stays_on_the_issue_after_run_history_is_removed() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x, x.bob, title="Request a new issue")
+    sent = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.bob, {"content": "Create an issue for me"})
+    token = poll(h)[0]["run"]["run_token"]
+
+    def tool(name, args):
+        response = h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args},
+                                 headers=h.default_node["headers"])
+        assert response.status_code == 200, response.text
+        return response.json()["result"]
+
+    created = tool("issue_create", {"title": "Requested in chat"})
+    assert (created["creator_id"], created["requester_id"]) == (x.emp, x.bob["id"])
+    assert [r["id"] for r in tool("issue_list", {"created_by_user_id": x.bob["id"]})["issues"]] == [created["id"]]
+    with h.ctx.session() as s:
+        source = s.get(tm.TeamRun, sent["run_id"])
+        source.context_json = {}
+    automatic = tool("issue_create", {"title": "No direct input evidence"})
+    assert automatic["requester_id"] is None
+    with h.ctx.session() as s:
+        s.delete(s.get(tm.TeamRun, sent["run_id"]))
+    detail = api(h, "GET", f"/v1/issues/{created['id']}", x.bob)
+    assert detail["requester_id"] == x.bob["id"]
+    mine = api(h, "GET", "/v1/spaces/tsp/my-issues?scope=created", x.bob)
+    assert [r["id"] for r in mine["issues"]] == [created["id"]]
+    assert api(h, "GET", "/v1/spaces/tsp/my-issues?scope=created", x.alice)["issues"] == []
+
+
 def test_reply_image_shown_inline_is_not_attached_again() -> None:
     h = TeamHarness()
     x = setup(h)

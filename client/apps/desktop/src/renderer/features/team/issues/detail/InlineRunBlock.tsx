@@ -5,12 +5,12 @@
  * 每步一行摘要、点开才看细节，连续 3 次以上调用同一个工具合成一行（见 inlineSteps.ts）。读全文去完整日志弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时，行下面给失败卡片
  * （原因、处理建议、重试 / 换模型分组；有系统评论的由它给入口，这里不重复）。
  * 目标详情「进展」里进行中的那一轮也用它画这一轮在跑的运行（见 goals/RoundItem.tsx），名字后面标「推进」、任务编号或「评估」。
- * 运行结束没留评论时的最终输出不在这里画：服务端在运行完成时已把它补成一条评论（`_fallback_comment`），运行列表里也没有输出字段。
+ * 运行输出写成评论时由评论卡片承接，未发出评论的最终输出由任务时间线单独呈现。
  *
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
  * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 行（合并行算一行），「显示更早」每次多 12 行。
  */
-import { AlertCircle, Brain, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
+import { AlertCircle, Brain, CheckCircle2, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -62,6 +62,7 @@ function stepSummary(items: TranscriptItem[], t: (key: string) => string): strin
 /**
  * 这个任务上该在评论串里画运行块的运行：进行中的（已延后的不算，它还没开始）；
  * 失败的只在时间线里没有对应「运行报错」系统评论、且是该数字员工最近一次运行时才画（要给重试）。
+ * 完成后没有发出评论、仍有最终输出的运行也出现在时间线。
  */
 export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>): TeamRun[] {
   const newest = new Map<string, string>();
@@ -70,18 +71,23 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>)
     if (!cur || r.created_at > cur) newest.set(r.employee_id, r.created_at);
   }
   return runs
-    .filter((r) =>
-      r.status === 'failed' ? !sourceRunIds.has(r.id) && newest.get(r.employee_id) === r.created_at : r.status !== 'deferred' && isActiveRun(r),
-    )
+    .filter((r) => {
+      if (r.status === 'completed') return Boolean(r.timeline_output) && !sourceRunIds.has(r.id);
+      if (r.status === 'failed') return !sourceRunIds.has(r.id) && newest.get(r.employee_id) === r.created_at;
+      return r.status !== 'deferred' && isActiveRun(r);
+    })
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 /** `tag` 画在名字后面（目标「进展」里标这次运行是推进、哪个任务的还是评估） */
-export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChanged: () => void; tag?: ReactNode }) {
+export function InlineRunBlock({ run, onChanged, tag, showFinalOutput }: {
+  run: TeamRun; onChanged: () => void; tag?: ReactNode; showFinalOutput?: boolean;
+}) {
   const { t } = useTranslation('teamRuns');
   const failure = useFailure();
   const actions = useRunActions(onChanged);
   const active = isActiveRun(run);
+  const finalOutput = showFinalOutput && run.status === 'completed' ? run.timeline_output : null;
   const [expanded, setExpanded] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -104,7 +110,8 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
         ? t('inline.starting')
         : run.status === 'waiting_local_directory'
           ? t('inline.waitingDirectory')
-          : (stepSummary(items, t as (key: string) => string) ?? t('inline.waitingResponse'));
+          : run.status === 'completed' ? t('status.completed')
+            : (stepSummary(items, t as (key: string) => string) ?? t('inline.waitingResponse'));
   const stepLabel = items.length > 0 ? t('inline.steps', { count: items.length }) : '';
   const rows = useMemo(() => groupInlineSteps(items), [items]);
   const shown = rows.slice(-limit);
@@ -130,6 +137,8 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
         >
           {failed ? (
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          ) : run.status === 'completed' ? (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           ) : run.status === 'running' || run.status === 'dispatched' ? (
             <Spinner size={14} />
           ) : (
@@ -176,6 +185,7 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
           onRetry={(fresh) => actions.retry(run, fresh)}
         />
       )}
+      {finalOutput && <div className="mt-1" data-run-output={run.id}><TeamMarkdown content={finalOutput} /></div>}
       <button
         type="button"
         className="mt-0.5 flex items-center gap-1 py-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

@@ -132,6 +132,28 @@ def test_fallback_comment_posted_when_employee_silent() -> None:
     node(h, f"runs/{run_id}/start", {})
     node(h, f"runs/{run_id}/complete", {"output": "final answer"})
     assert posted and posted[0]["content"] == "final answer" and posted[0]["actor_type"] == "employee"
+    runs = h.client.get("/team/v1/issues/tis/runs", headers=x.alice["headers"]).json()["result"]
+    assert next(run for run in runs if run["id"] == run_id)["timeline_output"] is None
+
+
+def test_failed_fallback_comment_preserves_redacted_output_in_the_issue_timeline() -> None:
+    h = TeamHarness()
+    x = setup(h)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("comment save failed")
+
+    h.ctx.services["comments"] = SimpleNamespace(create_comment=fail)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    assert node(h, f"runs/{run_id}/complete", {"output": "ready\nTOKEN=private-value"})["status"] == "completed"
+    runs = h.client.get("/team/v1/issues/tis/runs", headers=x.alice["headers"]).json()["result"]
+    output = next(run for run in runs if run["id"] == run_id)["timeline_output"]
+    assert output == "ready\n[REDACTED CREDENTIAL]"
+    events = [event for event in h.events_for(x.alice, type_="run:completed") if event["payload"]["id"] == run_id]
+    assert len(events) == 1
+    assert events[0]["payload"]["timeline_output"] == output
 
 
 def test_fallback_comment_survives_deleted_trigger_comment() -> None:

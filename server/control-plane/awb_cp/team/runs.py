@@ -287,6 +287,11 @@ def sync_record(raw: dict[str, Any]) -> dict[str, Any]:
 
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
+    timeline_output = None
+    if run.status == "completed" and (run.context_json or {}).get("show_timeline_output") is True:
+        from awb_cp.team.delegation import redact
+
+        timeline_output = redact(run.result_output)[:FALLBACK_COMMENT_MAX]
     return {
         "id": run.id,
         "space_id": run.space_id,
@@ -341,6 +346,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "dispatched_at": run.dispatched_at,
         "started_at": run.started_at,
         "completed_at": run.completed_at,
+        "timeline_output": timeline_output,
     }
 
 
@@ -611,7 +617,7 @@ class RunService:
     # 状态迁移
     # ------------------------------------------------------------------
 
-    def _set_status(self, session: Session, run: tm.TeamRun, status: str, **fields: Any) -> None:
+    def _set_status(self, session: Session, run: tm.TeamRun, status: str, *, publish_event: bool = True, **fields: Any) -> None:
         prev = run.status
         run.status = status
         for key, value in fields.items():
@@ -621,7 +627,8 @@ class RunService:
             "waiting_local_directory": "run:waiting", "completed": "run:completed",
             "failed": "run:failed", "cancelled": "run:cancelled",
         }.get(status, "run:queued")
-        _publish_run(session, event, run_view(session, run), run)
+        if publish_event:
+            _publish_run(session, event, run_view(session, run), run)
         if status in TERMINAL:
             self._revoke_tokens(session, run.id)
             replay: list[tm.TeamRunSupplement] = []
@@ -1364,8 +1371,13 @@ class RunService:
             if run.status in TERMINAL:  # 已被停止：只记会话，不再改状态
                 return {"status": run.status}
             output = str(body.get("output") or "")
-            self._set_status(session, run, "completed", result_output=output, completed_at=iso())
+            if "show_timeline_output" in (run.context_json or {}):
+                context = dict(run.context_json)
+                context.pop("show_timeline_output")
+                run.context_json = context
+            self._set_status(session, run, "completed", publish_event=False, result_output=output, completed_at=iso())
             self._fallback_comment(session, run, output)
+            _publish_run(session, "run:completed", run_view(session, run), run)
             self._replay_planned_comments(session, run)
             self._after_end(session, run)
             return {"status": run.status}
@@ -1496,12 +1508,16 @@ class RunService:
         body = output
         if len(body) > FALLBACK_COMMENT_MAX:
             body = body[:FALLBACK_COMMENT_MAX]
-        self._post_employee_comment(session, run, body, ctype="comment")
+        posted = self._post_employee_comment(session, run, body, ctype="comment")
+        if not posted and run.kind != "quick_create":
+            # 评论独立提交失败时，仍可在任务动态里看到这次完成的输出。
+            # 只记录明确没发布的结果，避免把用户删除过的历史评论再显示出来。
+            run.context_json = {**(run.context_json or {}), "show_timeline_output": True}
 
-    def _post_employee_comment(self, session: Session, run: tm.TeamRun, content: str, *, ctype: str) -> None:
+    def _post_employee_comment(self, session: Session, run: tm.TeamRun, content: str, *, ctype: str) -> bool:
         comments = self.ctx.services.get("comments")
         if comments is None or not run.issue_id:
-            return
+            return False
         parent_id = run.trigger_comment_id
         if parent_id:
             parent = session.get(tm.TeamComment, parent_id)
@@ -1520,6 +1536,8 @@ class RunService:
                 )
         except Exception:  # noqa: BLE001
             log.warning("fallback comment failed; run completion continues", exc_info=True)
+            return False
+        return True
 
     def _replay_planned_comments(self, session: Session, run: tm.TeamRun) -> None:
         """运行期间合并进来、但没织进这一轮的评论 → 结束后合成一次跟进运行（Multica completion reconcile）。"""
