@@ -107,6 +107,46 @@ def test_review_decides_the_merge(gitlab: Any) -> None:
         assert e.req("POST", f"/merge-requests/{out['id']}/{gone}").status_code in (404, 405)
 
 
+def test_merge_review_rechecks_project_access_at_enqueue_claim_and_tool(gitlab: Any) -> None:
+    from awb_cp.team.merge_requests import start_review
+
+    e = Env()
+    goal, project_id, token = mr_setup(e, gitlab, user=e.bob)
+    project_path = f"/projects/{project_id}"
+    members_path = project_path + "/members"
+    assert e.req("PATCH", project_path, {"visibility": "private"}).status_code == 200
+    mr = e.tool(token, "merge_request_create", {"source_branch": "agent/e1/review"})
+    assert mr["review_run_id"] is None
+    with e.h.ctx.session() as s:
+        source_run_id = s.get(tm.TeamMergeRequest, mr["id"]).run_id
+    finish(e, source_run_id)
+
+    def enqueue_review():
+        e.post(members_path, {"user_ids": [e.bob["id"]]})
+        with e.h.ctx.session() as s:
+            row = s.get(tm.TeamMergeRequest, mr["id"])
+            start_review(s, e.h.ctx, row)
+            assert row.review_run_id
+            return row.review_run_id
+
+    node_id = e.h.default_node["id"]
+    runs = e.h.ctx.services["runs"]
+    queued = enqueue_review()
+    assert e.req("DELETE", members_path + "/" + e.bob["id"]).status_code == 200
+    assert runs.claim_for_node(node_id, None) == []
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, queued).failure_reason == "project_access_blocked"
+
+    eligible = enqueue_review()
+    (dispatch,) = runs.claim_for_node(node_id, None)
+    assert dispatch["run_id"] == eligible and "agent/e1/review" in dispatch["prompt"]
+    assert runs.report_claim(node_id, eligible, dispatch["run_token"]) == {"accepted": True}
+    assert e.call(dispatch["run_token"], "goal_get", {"goal_id": goal["id"]}).status_code == 200
+    assert e.req("DELETE", members_path + "/" + e.bob["id"]).status_code == 200
+    denied = e.call(dispatch["run_token"], "goal_get", {"goal_id": goal["id"]})
+    assert denied.status_code == 403 and denied.json()["code"] == "team_project_access_blocked"
+
+
 def test_review_sweep_restarts_lost_reviews_and_closes_silent_ones(gitlab: Any) -> None:
     e = Env()
     g, _pid, token = mr_setup(e, gitlab)  # noqa: RUF059

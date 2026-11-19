@@ -29,7 +29,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm, project_access as access
@@ -595,7 +595,8 @@ class GoalEngine:
 
             row = session.get(tm.TeamMergeRequest, str(context.get("merge_request_id") or ""))
             waited = _follow(session, row.review_run_id) if row is not None else None
-            if row is None or waited is None or waited.id != run.id or row.state != "verifying":
+            if (row is None or row.space_id != run.space_id or row.goal_id != run.goal_id
+                    or waited is None or waited.id != run.id or row.state != "verifying"):
                 raise TeamConflict("this review is no longer waited for", "team_goal_not_evaluation")
             review_done(session, self.ctx, row, verdict)
             return {"recorded": True, "message": "Verdict recorded. End this run now."}
@@ -860,41 +861,70 @@ def boundary_lines(session: Session, goal: tm.TeamGoal) -> str:
     return "\n".join(out)
 
 
-def _ledger_lines(session: Session, goal: tm.TeamGoal) -> str:
+def _ledger_lines(session: Session, goal: tm.TeamGoal, principals: access.Principals,
+                  project_ids: set[str]) -> str:
     from awb_cp.team.goals import ledger_rows
 
+    entry_projects: dict[str, set[str]] = {}
+
+    def visible_rows(kind: str, *, newest_first: bool = False) -> list[tm.TeamGoalLedgerEntry]:
+        rows = []
+        for entry in ledger_rows(session, goal.id, kind, newest_first=newest_first):
+            it = session.get(tm.TeamGoalIteration, entry.iteration_id) if entry.iteration_id else None
+            if it is not None:
+                if it.goal_id != goal.id or it.space_id != goal.space_id:
+                    continue
+                source_id = it.evaluation_run_id if entry.author_type == ACTOR_SYSTEM else it.run_id
+                if source_id:
+                    source = _follow(session, source_id)
+                    if (scopes := _source_run_projects(session, goal.space_id, source, principals)) is None:
+                        continue
+                    entry_projects[entry.id] = scopes
+            rows.append(entry)
+        return rows
+
     out = []
-    milestones = ledger_rows(session, goal.id, "milestone")
+    milestones = visible_rows("milestone")
     if milestones:
         by_parent: dict[str | None, list[tm.TeamGoalLedgerEntry]] = {}
+        visible_ids = {m.id for m in milestones}
         for m in milestones:
-            by_parent.setdefault(m.parent_id, []).append(m)
+            by_parent.setdefault(m.parent_id if m.parent_id in visible_ids else None, []).append(m)
 
         def walk(parent: str | None, depth: int) -> None:
             for m in by_parent.get(parent, []):
                 out.append(f"{'  ' * depth}- [{m.status}] {m.title} (`{m.id}`)"
                            + (f": {m.detail.strip()[:300]}" if m.detail.strip() else ""))
+                project_ids.update(entry_projects.get(m.id, ()))
                 walk(m.id, depth + 1)
 
         out.append("Milestones:")
         walk(None, 0)
-    attempts = ledger_rows(session, goal.id, "attempt", limit=15, newest_first=True)
-    failed = [a for a in ledger_rows(session, goal.id, "attempt") if a.status in ("failed", "regressed")
-              and a not in attempts]
+    attempts = visible_rows("attempt", newest_first=True)[:15]
+    failed = [a for a in visible_rows("attempt") if a.status in ("failed", "regressed")
+              and a not in attempts][-30:]
     if attempts or failed:
         out.append("Attempts (newest first):")
         out += [f"- [{a.status}] {a.title}" + (f": {a.detail.strip()[:400]}" if a.detail.strip() else "")
                 for a in attempts]
         if failed:
-            out.append("Older failed attempts: " + "; ".join(a.title for a in failed[-30:]))
-    facts = ledger_rows(session, goal.id, "fact")
+            out.append("Older failed attempts: " + "; ".join(a.title for a in failed))
+        for a in (*attempts, *failed):
+            project_ids.update(entry_projects.get(a.id, ()))
+    facts = visible_rows("fact")
     if facts:
-        text = "\n".join(f"- {f.title} (`{f.id}`)" for f in facts)
+        text = ""
+        for f in facts:
+            if len(text) + bool(text) >= 4000:
+                break
+            text += ("\n" if text else "") + f"- {f.title} (`{f.id}`)"
+            project_ids.update(entry_projects.get(f.id, ()))
         out.append("Facts:\n" + text[:4000])
     return "\n".join(out) if out else "(empty — this is the first iteration)"
 
 
-def _since_last(session: Session, goal: tm.TeamGoal, run: tm.TeamRun) -> str:
+def _since_last(session: Session, goal: tm.TeamGoal, run: tm.TeamRun, principals: access.Principals,
+                project_ids: set[str]) -> str:
     """上一轮开始以来的时间线（人的留言、系统记录）。"""
     I = tm.TeamGoalIteration
     it_id = (run.context_json or {}).get("goal_iteration_id")
@@ -902,38 +932,114 @@ def _since_last(session: Session, goal: tm.TeamGoal, run: tm.TeamRun) -> str:
     prev = session.scalar(select(I).where(I.goal_id == goal.id, I.seq < (this.seq if this else 10 ** 9))
                           .order_by(I.seq.desc()).limit(1))
     since = prev.started_at if prev is not None else goal.created_at
-    rows = list(session.scalars(select(tm.TeamGoalUpdate).where(
-        tm.TeamGoalUpdate.goal_id == goal.id, tm.TeamGoalUpdate.created_at >= since)
-        .order_by(tm.TeamGoalUpdate.created_at).limit(40)))
-    return "\n".join(f"- {r.created_at[:16]} {'message from ' + display_name(session, r.author_id) if r.kind == 'comment' else r.event}: "
-                     f"{r.content.strip()[:1200]}" for r in rows)
-
-
-def _blocker_lines(session: Session, goal: tm.TeamGoal) -> str:
-    from awb_cp.team.goals import goal_blockers
-
+    updates = tm.TeamGoalUpdate
+    merge_events = ("merge_requested", "merge_review_failed", "merged", "merge_failed")
+    lines: list[tuple[str, str, set[str]]] = []
+    scoped_mrs: set[str] = set()
+    for row in session.scalars(select(updates).where(
+            updates.space_id == goal.space_id, updates.goal_id == goal.id, updates.created_at >= since)
+            .order_by(updates.created_at, updates.id)):
+        details = row.details_json or {}
+        source_id = row.run_id or details.get("run_id")
+        if row.event in merge_events and not details.get("scope_project_ids") and not source_id:
+            continue
+        if not access.activity_visible(session, goal.space_id, row.event, details, principals):
+            continue
+        scopes = access.activity_projects(session, row.event, details)
+        if source_id:
+            source = session.get(tm.TeamRun, source_id)
+            if (allowed := _source_run_projects(session, goal.space_id, source, principals)) is None:
+                continue
+            scopes.update(allowed)
+        if row.event in merge_events and (mr_id := details.get("merge_request_id")):
+            scoped_mrs.add(mr_id)
+        label = "message from " + display_name(session, row.author_id) if row.kind == "comment" else row.event
+        lines.append((row.created_at, f"{label}: {row.content.strip()[:1200]}", scopes))
+        if len(lines) == 40:
+            break
+    # 合并时间线旧记录没有项目关联，直接从仍可见的合并请求读目前状态和已授权的评审理由。
+    mr_query = _goal_merge_requests(goal, principals).where(tm.TeamMergeRequest.updated_at >= since)
+    if scoped_mrs:
+        mr_query = mr_query.where(tm.TeamMergeRequest.id.notin_(scoped_mrs))
+    for mr in session.scalars(mr_query.order_by(tm.TeamMergeRequest.updated_at, tm.TeamMergeRequest.id).limit(40)):
+        scopes = {mr.project_id}
+        line = f"merge request: {_merge_request_line(mr)}"
+        if mr.reason:
+            source = _follow(session, mr.review_run_id)
+            if (allowed := _source_run_projects(session, goal.space_id, source, principals)) is not None:
+                line += f"\n  {mr.reason[:1200]}"
+                scopes.update(allowed)
+        elif mr.error:
+            line += f"\n  {mr.error[:1200]}"
+        lines.append((mr.updated_at, line, scopes))
     out = []
-    for b in goal_blockers(session, goal):
-        who = display_name(session, b["owner_id"]) if b["owner_id"] else "nobody named"
-        waiting = f" ({len(b['waiting'])} other issue(s) wait on it)" if b["waiting"] else ""
-        out.append(f"- {b['identifier']} {b['title']}: waits on {who}: {b['ask'] or '(no ask given)'}{waiting}")
+    for stamp, line, scopes in sorted(lines, key=lambda entry: entry[0])[:40]:
+        project_ids.update(scopes)
+        out.append(f"- {stamp[:16]} {line}")
     return "\n".join(out)
 
 
-def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
+def _goal_issues(goal: tm.TeamGoal, principals: access.Principals) -> Select[tuple[tm.TeamIssue]]:
+    issue = tm.TeamIssue
+    return select(issue).where(issue.space_id == goal.space_id, issue.goal_id == goal.id,
+                               access.project_reference(goal.space_id, issue.project_id, principals))
+
+
+def _goal_merge_requests(goal: tm.TeamGoal, principals: access.Principals) -> Select[tuple[tm.TeamMergeRequest]]:
+    mr = tm.TeamMergeRequest
+    return select(mr).where(mr.space_id == goal.space_id, mr.goal_id == goal.id,
+                            access.project_reference(goal.space_id, mr.project_id, principals))
+
+
+def _merge_request_line(mr: tm.TeamMergeRequest) -> str:
+    return f"`{mr.state}` {mr.source_branch} → {mr.target_branch} ({mr.repo})" + (f" {mr.mr_url}" if mr.mr_url else "")
+
+
+def _source_run_projects(session: Session, space_id: str, source: tm.TeamRun | None,
+                         principals: access.Principals) -> set[str] | None:
+    if source is None or source.space_id != space_id or not access.allows_run(session, source, principals):
+        return None
+    return access.run_projects(session, source)
+
+
+def _blocker_lines(session: Session, goal: tm.TeamGoal, principals: access.Principals,
+                   project_ids: set[str]) -> str:
+    from awb_cp.team.goals import goal_blockers
+
+    out = []
+    issue_ids = set()
+    for b in goal_blockers(session, goal, principals):
+        who = display_name(session, b["owner_id"]) if b["owner_id"] else "nobody named"
+        waiting = f" ({len(b['waiting'])} other issue(s) wait on it)" if b["waiting"] else ""
+        out.append(f"- {b['identifier']} {b['title']}: waits on {who}: {b['ask'] or '(no ask given)'}{waiting}")
+        issue_ids.update((b["issue_id"], *b["waiting"]))
+    if issue_ids:
+        I = tm.TeamIssue
+        project_ids.update(session.scalars(select(I.project_id).where(
+            I.id.in_(issue_ids), I.space_id == goal.space_id, I.project_id.is_not(None)).distinct()))
+    return "\n".join(out)
+
+
+def _work_lines(session: Session, goal: tm.TeamGoal, principals: access.Principals, project_ids: set[str]) -> str:
     """目标下的任务：状态、负责人、所在项目、分支、最近一次运行改过的文件；加上合并请求。评估看这些去核对。"""
     from awb_cp.team.prompts import _format_resource  # noqa: PLC2701
     from awb_cp.team.projects import project_resources
 
     space = session.get(tm.TeamSpace, goal.space_id)
     prefix = space.issue_prefix if space else ""
-    issues = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
-                                  .order_by(tm.TeamIssue.number).limit(60)))
+    issues = list(session.scalars(_goal_issues(goal, principals).order_by(tm.TeamIssue.number).limit(60)))
     out: list[str] = []
     projects: dict[str, tm.TeamProject] = {}
     for i in issues:
-        run = session.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == i.id, tm.TeamRun.status == "completed")
-                             .order_by(tm.TeamRun.completed_at.desc()).limit(1))
+        run = None
+        source_projects = set()
+        R = tm.TeamRun
+        for completed in session.scalars(select(R).where(
+                R.space_id == goal.space_id, R.issue_id == i.id, R.status == "completed")
+                .order_by(R.completed_at.desc(), R.id.desc())):
+            if (scopes := _source_run_projects(session, goal.space_id, completed, principals)) is not None:
+                run, source_projects = completed, scopes
+                break
         project = session.get(tm.TeamProject, i.project_id) if i.project_id else None
         if project is not None:
             projects[project.id] = project
@@ -957,43 +1063,52 @@ def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
         files = list((run.changed_files_json or []) if run is not None else [])
         if files:
             line += f"\n  changed: {', '.join(files[:40])}" + (f" … (+{len(files) - 40})" if len(files) > 40 else "")
+        if run is not None and (run.branch_name or svn.get("revisions") or svn.get("uncommitted") or sync or files):
+            project_ids.update(source_projects)
         out.append(line)
-    mrs = list(session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal.id)
-                               .order_by(tm.TeamMergeRequest.created_at)))
+    mrs = list(session.scalars(_goal_merge_requests(goal, principals).order_by(tm.TeamMergeRequest.created_at)))
     for mr in mrs:
         if mr.project_id not in projects and (project := session.get(tm.TeamProject, mr.project_id)) is not None:
             projects[project.id] = project
     text = "Issues under this goal:\n" + ("\n".join(out) if out else "(none yet)")
     if mrs:
-        text += "\n\nMerge requests:\n" + "\n".join(
-            f"- `{mr.state}` {mr.source_branch} → {mr.target_branch} ({mr.repo})" + (f" {mr.mr_url}" if mr.mr_url else "")
-            for mr in mrs)
+        text += "\n\nMerge requests:\n" + "\n".join(f"- {_merge_request_line(mr)}" for mr in mrs)
     if projects:
         text += "\n\nProjects involved:\n" + "\n".join(
             f"- {p.title}: " + "; ".join(_format_resource(r) for r in project_resources(session, p.id))
             for p in projects.values())
+    project_ids.update(projects)
     return text
 
 
-def _evaluation_lines(session: Session, goal: tm.TeamGoal) -> str:
+def _evaluation_lines(session: Session, goal: tm.TeamGoal, principals: access.Principals,
+                      project_ids: set[str]) -> str:
     from awb_cp.team.goals import last_evaluation
 
     ev = last_evaluation(session, goal.id)
     if ev is None or ev.get("verdict") == "met":
         return ""
+    source = _follow(session, ev.get("run_id"))
+    scopes = _source_run_projects(session, goal.space_id, source, principals)
+    if scopes is None:
+        return ""
+    project_ids.update(scopes)
     missing = [i for i in ev.get("items") or [] if not i.get("met")]
     return (f"The last evaluation (iteration {ev['iteration']}) found the goal not achieved: {ev.get('summary') or ''}\n"
             + "\n".join(f"- {i.get('condition')}: {i.get('evidence')}" for i in missing))
 
 
-def evaluation_prompt(session: Session, run: tm.TeamRun, goal: tm.TeamGoal) -> str:
+def evaluation_prompt(session: Session, run: tm.TeamRun, goal: tm.TeamGoal, principals: access.Principals,
+                      project_ids: set[str]) -> str:
     context = run.context_json or {}
     out = (f"Evaluate goal **{goal.title}** (goal ID: `{goal.id}`).\n\n"
            f"The goal, as its proposer wrote it:\n\n{goal_sections(goal)}\n\n")
     if context.get("goal_role") == "review_merge":
         mr = session.get(tm.TeamMergeRequest, str(context.get("merge_request_id") or ""))
-        if mr is None:
+        if (mr is None or mr.space_id != goal.space_id or mr.goal_id != goal.id
+                or not access.allows(session, goal.space_id, mr.project_id, principals)):
             return out + "The merge request no longer exists. Report not_met and stop.\n"
+        project_ids.add(mr.project_id)
         project = session.get(tm.TeamProject, mr.project_id)
         out += (f"**Review this merge request, not the whole goal:** `{mr.source_branch}` → `{mr.target_branch}` in "
                 f"{mr.repo}" + (f" (project {project.title})" if project else "") + (f", {mr.mr_url}" if mr.mr_url
@@ -1006,12 +1121,26 @@ def evaluation_prompt(session: Session, run: tm.TeamRun, goal: tm.TeamGoal) -> s
                 "that held on the target branch fail (run the commands the done conditions name on both). It does "
                 "not have to finish the goal. Verdict met = safe to merge; not_met = do not merge (list why); stop = "
                 "it hits a stop condition.\n\n")
-        return out + _work_lines(session, goal) + "\n"
+        return out + _work_lines(session, goal, principals, project_ids) + "\n"
     it = session.get(tm.TeamGoalIteration, str(context.get("goal_iteration_id") or ""))
-    if it is not None and it.submission:
-        out += ("The owner believes the goal is achieved and submitted this audit. Treat it as claims to verify, not "
-                f"as evidence:\n\n{it.submission.strip()[:8000]}\n\n")
-    return out + _work_lines(session, goal) + "\n"
+    if it is not None and it.goal_id == goal.id and it.space_id == goal.space_id and it.submission:
+        U = tm.TeamGoalUpdate
+        submitted_by = session.scalar(select(U.run_id).where(U.goal_id == goal.id, U.event == "submitted",
+                                      U.created_at >= it.started_at, U.created_at <= run.created_at)
+                                      .order_by(U.created_at.desc(), U.id.desc()).limit(1))
+        source = session.get(tm.TeamRun, submitted_by) if submitted_by else _follow(session, it.run_id)
+        if (scopes := _source_run_projects(session, goal.space_id, source, principals)) is not None:
+            project_ids.update(scopes)
+            out += ("The owner believes the goal is achieved and submitted this audit. Treat it as claims to verify, not "
+                    f"as evidence:\n\n{it.submission.strip()[:8000]}\n\n")
+    return out + _work_lines(session, goal, principals, project_ids) + "\n"
+
+
+def _record_prompt_projects(run: tm.TeamRun, project_ids: set[str]) -> None:
+    if project_ids:
+        context = run.context_json or {}
+        projects = set(context.get("access_project_ids") or ()) | project_ids
+        run.context_json = {**context, "access_project_ids": sorted(projects)}
 
 
 def goal_prompt(session: Session, run: tm.TeamRun) -> str:
@@ -1019,11 +1148,15 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
     from awb_cp.team.issues import issue_views
 
     goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
-    if goal is None:
+    if goal is None or goal.space_id != run.space_id:
         return run.handoff_note or "The goal for this run no longer exists. Stop."
     role = (run.context_json or {}).get("goal_role") or "work"
+    principals = access.for_run(session, run)
+    project_ids: set[str] = set()
     if role in EVALUATION_ROLES:
-        return evaluation_prompt(session, run, goal)
+        prompt = evaluation_prompt(session, run, goal, principals, project_ids)
+        _record_prompt_projects(run, project_ids)
+        return prompt
     squad_line = ""
     if goal.owner_type == ACTOR_SQUAD:
         squad_line = f" You lead squad **{owner_name(session, goal)}**, which owns this goal; use your squad members."
@@ -1031,19 +1164,19 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
            f"Why this iteration started:\n{run.handoff_note or 'Scheduled iteration.'}\n\n")
     out += f"Status: `{goal.status}`. Proposer: {display_name(session, goal.proposer_id)}.\n\n"
     out += goal_sections(goal) + "\n\n" + boundary_lines(session, goal) + "\n\n"
-    evaluation = _evaluation_lines(session, goal)
+    evaluation = _evaluation_lines(session, goal, principals, project_ids)
     if evaluation:
         out += evaluation + "\n\n"
-    out += f"Work ledger:\n{_ledger_lines(session, goal)}\n\n"
-    since = _since_last(session, goal, run)
+    out += f"Work ledger:\n{_ledger_lines(session, goal, principals, project_ids)}\n\n"
+    since = _since_last(session, goal, run, principals, project_ids)
     if since:
         out += f"Since the last iteration:\n{since}\n\n"
-    blockers = _blocker_lines(session, goal)
+    blockers = _blocker_lines(session, goal, principals, project_ids)
     if blockers:
         out += f"The goal is blocked on (root causes; the other blocked issues wait on these):\n{blockers}\n\n"
-    issues = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
-                                  .order_by(tm.TeamIssue.created_at.desc()).limit(40)))
+    issues = list(session.scalars(_goal_issues(goal, principals).order_by(tm.TeamIssue.created_at.desc()).limit(40)))
     if issues:
+        project_ids.update(i.project_id for i in issues if i.project_id)
         space = session.get(tm.TeamSpace, goal.space_id)
         prefix = space.issue_prefix if space else ""
         views = {v["id"]: v for v in issue_views(session, issues)}
@@ -1065,6 +1198,7 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
                     "If this approach does not move the goal either, it goes to a human.\n")
         out += ("Take the next step now: plan and create issues, accept delivered ones, wait when only others or time "
                 "can move it, or — when your audit proves every done condition — submit with `goal_submit`.\n")
+    _record_prompt_projects(run, project_ids)
     return out
 
 

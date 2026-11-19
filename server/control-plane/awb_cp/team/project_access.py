@@ -132,6 +132,11 @@ def run_projects(session: Session, run: tm.TeamRun) -> set[str]:
         autopilot = session.get(tm.TeamAutopilot, record.autopilot_id) if record else None
         if autopilot and autopilot.project_id:
             projects.add(autopilot.project_id)
+    if run.kind == "goal" and context.get("goal_role") == "review_merge":
+        mr_id = context.get("merge_request_id")
+        mr = session.get(tm.TeamMergeRequest, mr_id) if isinstance(mr_id, str) and mr_id else None
+        if mr is not None and mr.space_id == run.space_id:
+            projects.add(mr.project_id)
     if run.kind == "quick_create":
         parent_id = context.get("parent_issue_id")
         parent = session.get(tm.TeamIssue, parent_id) if parent_id else None

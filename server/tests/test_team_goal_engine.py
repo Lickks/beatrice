@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import create_engine, inspect, select, text
 
 from awb_cp.control_store import ControlStore
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access
 from awb_cp.team.core import iso, iso_after, new_token, parse_iso, now_dt, sha256_hex
 from awb_cp.team.goal_engine import RETRY_SECONDS, goal_prompt
 from awb_cp.team.goals import ledger_update
@@ -728,10 +728,97 @@ def test_only_shared_state_counts_and_evaluation_sees_what_was_pushed() -> None:
                              delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
                              created_at=iso(), completed_at=iso(), branch_name=f"agent/e2/s-{n}", push_json=push))
     with e.h.ctx.session() as s:
-        lines = _work_lines(s, s.get(tm.TeamGoal, gid))
+        lines = _work_lines(s, s.get(tm.TeamGoal, gid), project_access.member(e.alice["id"]), set())
     assert "`agent/e2/s-1` (pushed `abcdef1234`)" in lines
     assert "`agent/e2/s-2` (NOT pushed: denied)" in lines
     assert "`agent/e2/s-3` (nothing pushed)" in lines
+
+
+def test_goal_prompt_uses_project_facts_visible_to_the_proposer_and_employee_owner() -> None:
+    e = Env()
+    gid = e.goal(e.bob)["id"]
+    projects = {}
+    issues = {}
+    for label, author, visibility, members in (
+        ("workspace", e.alice, "workspace", []),
+        ("shared-private", e.alice, "private", [e.bob["id"]]),
+        ("owner-only", e.alice, "private", []),
+        ("proposer-only", e.bob, "private", []),
+    ):
+        project = e.post(f"/spaces/{e.space}/projects", {
+            "title": f"project-{label}", "visibility": visibility, "member_ids": members,
+        }, author)
+        projects[label] = project["id"]
+        issues[label] = e.post(f"/spaces/{e.space}/issues", {
+            "title": f"issue-{label}", "goal_id": gid, "project_id": project["id"],
+        }, author)["id"]
+    with e.h.ctx.session() as s:
+        for label, project_id in projects.items():
+            s.add(tm.TeamMergeRequest(
+                id=f"mr-{label}", space_id=e.space, goal_id=gid, issue_id=issues[label], project_id=project_id,
+                employee_id=e.emp2, connection_id="connection", repo=f"example/{label}", source_branch=f"merge-{label}",
+                target_branch="main", state="verifying", created_at=iso(), updated_at=iso(),
+            ))
+        for suffix, context, completed_at in (
+            ("workspace", {}, iso_after(-60)),
+            ("previously-private", {"access_project_ids": [projects["owner-only"]]}, iso()),
+        ):
+            s.add(tm.TeamRun(
+                id=f"run-{suffix}", space_id=e.space, issue_id=issues["workspace"], goal_id=gid,
+                employee_id=e.emp2, kind="issue", status="completed", trigger_source="assign", engine="claude",
+                context_json=context, issue_snapshot_json={}, branch_name=f"branch-{suffix}",
+                changed_files_json=[f"{suffix}.py"], created_at=completed_at, completed_at=completed_at,
+            ))
+        s.add(tm.TeamGoalIteration(
+            id="previous", space_id=e.space, goal_id=gid, seq=1, phase="done",
+            run_id="run-workspace", evaluation_run_id="run-previously-private", started_at=iso_after(-120),
+        ))
+        s.add_all([
+            tm.TeamGoalLedgerEntry(
+                id="private-evidence", goal_id=gid, space_id=e.space, kind="attempt", iteration_id="previous",
+                author_type="system", title="previously-private ledger evidence", created_at=iso(), updated_at=iso(),
+            ),
+            tm.TeamGoalLedgerEntry(
+                id="shared-plan", goal_id=gid, space_id=e.space, kind="fact", author_type="member",
+                author_id=e.bob["id"], title="shared goal notes", created_at=iso(), updated_at=iso(),
+            ),
+        ])
+        for label, details in (
+            ("shared-private", {"scope_project_ids": [projects["shared-private"]], "merge_request_id": "mr-shared-private"}),
+            ("owner-only", {"scope_project_ids": [projects["owner-only"]], "merge_request_id": "mr-owner-only"}),
+            ("legacy", None),
+        ):
+            s.add(tm.TeamGoalUpdate(
+                id=f"update-{label}", goal_id=gid, space_id=e.space, kind="system", author_type="system",
+                event="merge_failed", content=f"activity-{label} merge-{label}", details_json=details, created_at=iso(),
+            ))
+        goal = s.get(tm.TeamGoal, gid)
+        run_id = e.engine.enqueue_evaluation(s, goal, "evaluate", {})
+        assert run_id is not None
+        work = tm.TeamRun(space_id=e.space, employee_id=e.emp, goal_id=gid, originator_user_id=e.bob["id"])
+        work_prompt = goal_prompt(s, work)
+    node_id = e.h.default_node["id"]
+    runs = e.h.ctx.services["runs"]
+    (payload,) = runs.claim_for_node(node_id, None)
+    assert payload["run_id"] == run_id
+    prompt = payload["prompt"]
+    for label in ("workspace", "shared-private"):
+        assert f"issue-{label}" in prompt and f"project-{label}" in prompt and f"merge-{label}" in prompt
+        assert f"issue-{label}" in work_prompt and f"merge-{label}" in work_prompt
+    for label in ("owner-only", "proposer-only", "previously-private"):
+        assert label not in prompt and label not in work_prompt
+    assert "activity-shared-private" in work_prompt and "activity-legacy" not in work_prompt
+    assert "shared goal notes" in work_prompt
+    assert work_prompt.count("merge-shared-private") == 1
+    assert "branch-workspace" in prompt and "workspace.py" in prompt
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).context_json["access_project_ids"] == sorted(
+            [projects["workspace"], projects["shared-private"]])
+    assert e.req("GET", f"/runs/{run_id}", user=e.bob).status_code == 200
+    removed = e.req("DELETE", f"/projects/{projects['shared-private']}/members/{e.bob['id']}")
+    assert removed.status_code == 200, removed.text
+    assert e.req("GET", f"/runs/{run_id}", user=e.bob).status_code == 404
+    assert runs.report_claim(node_id, run_id, payload["run_token"]) == {"accepted": False}
 
 
 # ---------------------------------------------------------------------------
