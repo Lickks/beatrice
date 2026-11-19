@@ -55,6 +55,7 @@
     "archiveProject": "归档项目",
     "restoreProject": "恢复项目",
     "deletingProject": "正在删除…",
+    "deleteOffline": "请恢复网络连接后再删除项目。",
     "cancel": "取消",
     "save": "保存",
     "create": "创建",

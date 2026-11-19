@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
@@ -42,6 +41,7 @@ import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { teamQueryClient } from '../query/client';
 import { projectKeys, projectListOptions } from '../query/queries';
+import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -196,12 +196,11 @@ export function ProjectsPage() {
   const common = useTranslation().t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
   const [showArchived, setShowArchived] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ projects: TeamProject[]; batch: boolean } | null>(null);
   const projectsQuery = useQuery(projectListOptions(spaceId, showArchived), teamQueryClient);
   const all: TeamProject[] = projectsQuery.data ?? NO_PROJECTS;
   const loaded = !projectsQuery.isPending;
@@ -283,54 +282,6 @@ export function ProjectsPage() {
   const sel = useSelection(cards ? [] : rows.map((p) => p.id));
   const picked = rows.filter((p) => sel.picked.includes(p.id));
 
-  const remove = async (project: TeamProject) => {
-    if (deleting) return;
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('action.deleteTitle', { name: project.title }),
-          description: t('action.deleteHint'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    setDeleting(true);
-    try {
-      await teamApi.del(`/team/v1/projects/${project.id}`);
-      refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  /** 批量删除：照 Multica 逐个调单个删除，单个失败不影响其余 */
-  const removePicked = async () => {
-    if (deleting) return;
-    const count = picked.length;
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('batch.deleteTitle', { count }),
-          description: t('action.deleteHint'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    setDeleting(true);
-    let failed = 0;
-    try {
-      for (const p of picked) await teamApi.del(`/team/v1/projects/${p.id}`).catch(() => failed++);
-    } finally {
-      setDeleting(false);
-    }
-    if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
-    else toast.success(t('batch.deleted', { count }));
-    sel.clear();
-    refresh();
-  };
-
   const pinPicked = async () => {
     for (const p of picked) if (!pinned.has(p.id)) await toggle(p.id).catch((e: Error) => setError(e.message));
     sel.clear();
@@ -409,9 +360,9 @@ export function ProjectsPage() {
       pinned={pinned.has(p.id)}
       onRename={() => setRenaming(p.id)}
       onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
-      onDelete={canDelete ? () => void remove(p) : undefined}
+      onDelete={canDelete ? () => setDeleteTarget({ projects: [p], batch: false }) : undefined}
       archived={!!p.archived_at}
-      deleting={deleting}
+      deleting={!!deleteTarget}
       onToggleArchive={() => void teamApi.put(`/team/v1/projects/${p.id}/archive`, { archived: !p.archived_at })
         .then(refresh, (e: Error) => setError(e.message))}
     />
@@ -671,7 +622,7 @@ export function ProjectsPage() {
             </Button>
           )}
           {canDelete && (
-            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" onClick={() => void removePicked()}>
+            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" onClick={() => setDeleteTarget({ projects: picked, batch: true })}>
               <Trash2 size={14} />
               {t('action.delete')}
             </Button>
@@ -682,6 +633,18 @@ export function ProjectsPage() {
         const p = menuId ? projects.find((x) => x.id === menuId) : undefined;
         return p && rowMenu(p, ctx);
       })()}
+      {deleteTarget && (
+        <ProjectDeleteDialog
+          spaceId={spaceId}
+          projects={deleteTarget.projects}
+          batch={deleteTarget.batch}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            if (deleteTarget.batch) sel.clear();
+            toast.success(t('batch.deleted', { count: deleteTarget.projects.length }));
+          }}
+        />
+      )}
       <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}

@@ -55,6 +55,7 @@
     "archiveProject": "Archive project",
     "restoreProject": "Restore project",
     "deletingProject": "Deleting…",
+    "deleteOffline": "Reconnect to the internet before deleting a project.",
     "cancel": "Cancel",
     "save": "Save",
     "create": "Create",

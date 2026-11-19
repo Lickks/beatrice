@@ -55,6 +55,7 @@
     "archiveProject": "封存專案",
     "restoreProject": "還原專案",
     "deletingProject": "正在刪除…",
+    "deleteOffline": "請恢復網路連線後再刪除專案。",
     "cancel": "取消",
     "save": "儲存",
     "create": "建立",
