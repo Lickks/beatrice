@@ -13,7 +13,6 @@ const spaceState = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock('../spaces/useSpace', () => ({ useSpace: () => spaceState.value }));
 // 各分区内容不在这里测，换成占位
 vi.mock('../pages/settings/CodeSettings', () => ({ CodeSettings: () => null }));
-vi.mock('../pages/settings/CommentsSettings', () => ({ CommentsSettings: () => null }));
 vi.mock('../pages/settings/GeneralSettings', () => ({
   GeneralSettings: () => <div data-settings-anchor="name">name row</div>,
 }));
@@ -29,6 +28,7 @@ vi.mock('../pages/settings/WakeupsSettings', () => ({ WakeupsSettings: () => nul
 vi.mock('../pages/settings/WorkflowsSettings', () => ({ WorkflowsSettings: () => null }));
 
 import { teamSettingsPath, useSettingsPath, useTeamSpaceId, TeamSpaceIdContext } from '../nav';
+import { buildSettingsDocs } from '../pages/settings/searchIndex';
 import { resolveTeamSettingsTab, TeamSettingsNav, TeamSettingsPanel } from '../pages/settings/TeamSettingsSection';
 
 const spaceOf = (role: string) => ({
@@ -53,6 +53,16 @@ afterEach(() => {
 });
 
 describe('团队空间设置的地址', () => {
+  it('评论和对话的设置搜索结果指向偏好设置中的各自位置', () => {
+    const docs = buildSettingsDocs((key) => key, ['preferences']);
+    expect(docs.slice(1).map(({ tab, anchor, label }) => [tab, anchor, label])).toEqual(expect.arrayContaining([
+      ['preferences', 'sticky-comment-bar', 'teamIssues:prefs.sticky'],
+      ['preferences', 'running-employee-reply', 'teamIssues:prefs.runningReply.title'],
+      ['preferences', 'floating-chat', 'teamChat:floating.setting'],
+    ]));
+    expect(resolveTeamSettingsTab('comments')).toBe('general');
+  });
+
   it('设置页带 space / team；分区自己的参数接在后面；认不出的分区落到第一个', () => {
     expect(teamSettingsPath('s1')).toBe('/settings?space=s1&team=general');
     expect(teamSettingsPath('s1', 'workflows', { workflow: 'w 1' })).toBe('/settings?space=s1&team=workflows&workflow=w+1');
