@@ -100,6 +100,11 @@ def test_batch_update_reports_each_issue_and_applies_extended_fields() -> None:
     foreign = e.req("POST", f"/spaces/{outsider_space.json()['result']['id']}/issues", e.bob,
                     json={"title": "x"}).json()["result"]
     url = f"/spaces/{e.space}/issues/batch"
+    for validate_only in (False, True):
+        conflict = e.req("POST", url, json={"issue_ids": [a["id"]], "validate_only": validate_only, "fields": {
+            "add_label_ids": [bug["id"]], "remove_label_ids": [bug["id"]],
+        }})
+        assert conflict.status_code == 400
     preflight = e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"priority": "high"}, "validate_only": True})
     assert preflight.json()["result"]["validated_only"] is True
     assert e.req("GET", f"/issues/{a['id']}").json()["result"]["priority"] != "high"
@@ -134,7 +139,11 @@ def test_batch_update_reports_each_issue_and_applies_extended_fields() -> None:
     # 外人 404
     assert e.req("POST", url, e.carol, json={"issue_ids": [a["id"]], "fields": {"priority": "low"}}).status_code == 404
     r = e.req("POST", f"/spaces/{e.space}/issues/batch-delete", json={"issue_ids": [a["id"], "tiss_missing"]})
-    assert r.json()["result"] == {"deleted": 1}
+    deleted = r.json()["result"]
+    assert deleted["deleted"] == 1
+    assert [(row["issue_id"], row["outcome"]) for row in deleted["results"]] == [
+        (a["id"], "deleted"), ("tiss_missing", "skipped"),
+    ]
     assert [i["id"] for i in e.list()["issues"]] == [b["id"]]
 
 

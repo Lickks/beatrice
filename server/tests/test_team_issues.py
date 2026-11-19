@@ -459,8 +459,13 @@ def test_delete_permission_creator_employee_owner_and_batch_all_or_nothing() -> 
     assert e.req("GET", f"/issues/{mine['id']}", e.bob).status_code == 200
     # 自己名下数字员工建的任务可删
     assert e.req("DELETE", f"/issues/{emp_issue['id']}", e.bob).status_code == 200
-    assert e.req("POST", f"/spaces/{e.space}/issues/batch-delete", e.bob,
-                 json={"issue_ids": [mine["id"]]}).json()["result"] == {"deleted": 1}
+    deleted = e.req("POST", f"/spaces/{e.space}/issues/batch-delete", e.bob,
+                    json={"issue_ids": [mine["id"], emp_issue["id"]]}).json()["result"]
+    assert deleted["deleted"] == 1
+    assert deleted["results"][0] == {"issue_id": mine["id"], "outcome": "deleted"}
+    assert deleted["results"][1]["issue_id"] == emp_issue["id"]
+    assert deleted["results"][1]["outcome"] == "skipped"
+    assert deleted["results"][1]["code"] == "team_issue_not_found"
     # 空间 owner 删任意任务
     assert e.req("DELETE", f"/issues/{theirs['id']}").status_code == 200
     with e.h.ctx.session() as s:
