@@ -231,7 +231,7 @@ test(acc.case('D-2060', '项目页只有右侧工作流入口；按钮只写名�
     await page.getByRole('menuitem', { name: '切换工作流', exact: true }).press('ArrowRight');
     const item = page.getByRole('menuitem').filter({ hasText: flow.name }).first();
     await item.waitFor();
-    assert.match(await item.innerText(), /2 个状态 · 1 步自动交接/, '工作流选项第二行没写交接数');
+    assert.equal((await item.innerText()).split('\n')[1], `${flow.steps.length} 个状态 · 1 步自动交接`, '工作流选项第二行的状态或交接数不正确');
   } finally {
     await page.keyboard.press('Escape');
     if (wasClosed) await properties.click();
