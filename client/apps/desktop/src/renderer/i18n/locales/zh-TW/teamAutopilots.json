@@ -407,6 +407,9 @@
     "deleted_other": "已刪除 {{count}} 條自動化"
   },
   "delivery": {
+    "payloadCondition": "未符合的酬載條件",
+    "payloadActual": "實際值",
+    "payloadMissing": "欄位不存在",
     "title": "投遞詳情",
     "open": "查看投遞詳情 {{event}}",
     "receivedAt": "接收時間",

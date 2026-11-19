@@ -133,7 +133,14 @@ export function DeliveryDetailDialog({ delivery, onOpenChange, canWrite, active,
           {contentType && <Meta label="Content-Type" value={contentType} mono />}
           {full.replayed_from && <Meta label={t('delivery.replayedFrom')} value={full.replayed_from} mono />}
         </dl>
-        {full.failure_reason && (
+        {detail?.payload_condition_failure && <div className="flex min-w-0 flex-col gap-2">
+          <CodeBlock label={t('delivery.payloadCondition')} value={JSON.stringify(detail.payload_condition_failure.condition, null, 2)} />
+          <CodeBlock label={t('delivery.payloadActual')} value={detail.payload_condition_failure.missing
+            ? t('delivery.payloadMissing')
+            : [...detail.payload_condition_failure.actual_values,
+                ...(detail.payload_condition_failure.truncated ? ['…'] : [])].join('\n') || '—'} />
+        </div>}
+        {full.failure_reason && !detail?.payload_condition_failure && (
           <div className="rounded-md border border-[var(--error-fg)] bg-[var(--error-bg)] px-3 py-2 text-[var(--error-fg)]">
             <div className="font-medium">{t('delivery.error')}</div>
             <div className="mt-0.5 break-all font-mono">{full.failure_reason}</div>

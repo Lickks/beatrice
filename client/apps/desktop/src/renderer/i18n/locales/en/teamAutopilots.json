@@ -410,6 +410,9 @@
     "deleted_other": "Deleted {{count}} autopilots"
   },
   "delivery": {
+    "payloadCondition": "Unmet payload condition",
+    "payloadActual": "Actual values",
+    "payloadMissing": "Field not found",
     "title": "Delivery",
     "open": "View delivery {{event}}",
     "receivedAt": "Received",

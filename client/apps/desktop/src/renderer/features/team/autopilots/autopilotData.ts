@@ -150,6 +150,14 @@ export interface AutopilotRun {
 /** 单条投递详情（GET /autopilots/{id}/runs/{run_id}）：再带上请求头、原始请求体、响应体；早先的投递没存，为空 */
 export interface AutopilotDelivery extends AutopilotRun {
   selected_headers: Record<string, string | boolean> | null;
+  payload_condition_failure?: {
+    filter_index: number;
+    condition_index: number;
+    condition: PayloadCondition;
+    actual_values: string[];
+    missing: boolean;
+    truncated: boolean;
+  } | null;
   raw_body: string | null;
   response_body: string | null;
 }

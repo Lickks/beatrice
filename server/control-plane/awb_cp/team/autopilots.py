@@ -264,40 +264,62 @@ def _payload_condition_holds(item: dict[str, Any], payload: Any) -> bool:
     return not matched if op == "not_equals" else matched
 
 
-def event_allowed(filters: Any, envelope: dict[str, Any]) -> bool:
+def _event_decision(filters: Any, envelope: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
     """任意一行命中即放行，全部留空接收所有事件；过滤配置坏了一律拒绝（Multica 的 fail closed）。"""
     if filters is None or filters == []:
-        return True
+        return None, None
     if not isinstance(filters, list):
-        return False
-    provider, name, action = _split_event(str(envelope.get("event") or ""))
+        return "event_filtered", None
+    _, name, action = _split_event(str(envelope.get("event") or ""))
     candidates = {action} if action else set()
     payload = envelope.get("eventPayload")
     if isinstance(payload, dict):
         candidates |= {payload[k].strip() for k in ("action", "state", "conclusion", "status")
                        if isinstance(payload.get(k), str) and payload[k].strip()}
-        if provider == "gitlab":
-            attrs = payload.get("object_attributes")
-            if isinstance(attrs, dict):
-                keys = ("action", "state", "status") if payload.get("object_kind") == "pipeline" else ("action", "state")
-                candidates.update(attrs[k].strip() for k in keys if isinstance(attrs.get(k), str) and attrs[k].strip())
-            build_status = payload.get("build_status")
-            if payload.get("object_kind") == "build" and isinstance(build_status, str) and build_status.strip():
-                candidates.add(build_status.strip())
-    for f in filters:
+        attrs = payload.get("object_attributes")
+        if isinstance(attrs, dict):
+            keys = ("action", "state", "status") if payload.get("object_kind") == "pipeline" else ("action", "state")
+            candidates.update(attrs[k].strip() for k in keys if isinstance(attrs.get(k), str) and attrs[k].strip())
+        build_status = payload.get("build_status")
+        if payload.get("object_kind") == "build" and isinstance(build_status, str) and build_status.strip():
+            candidates.add(build_status.strip())
+    reason = "event_filtered"
+    failure = None
+    for filter_index, f in enumerate(filters):
         if not isinstance(f, dict):
-            return False
+            return "event_filtered", None
         if f.get("event") != name:
             continue
         actions = f.get("actions", [])
         conditions = f.get("conditions", [])
         if not isinstance(actions, list) or not all(isinstance(x, str) for x in actions):
-            return False
-        if not isinstance(conditions, list) or len(conditions) > 20 or not all(map(_valid_payload_condition, conditions)):
-            return False
-        if (not actions or candidates.intersection(actions)) and all(_payload_condition_holds(c, payload) for c in conditions):
-            return True
-    return False
+            return "event_filtered", None
+        if actions and not candidates.intersection(actions):
+            continue
+        if not isinstance(conditions, list) or len(conditions) > 20:
+            reason = "payload_filtered"
+            continue
+        for condition_index, condition in enumerate(conditions):
+            if not _valid_payload_condition(condition):
+                reason = "payload_filtered"
+                break
+            if not _payload_condition_holds(condition, payload):
+                reason = "payload_filtered"
+                if failure is None:
+                    values, found = _payload_values(payload, condition["path"].split("."))
+                    previews = [json.dumps(value, ensure_ascii=False) for value in values[:10]]
+                    failure = {"filter_index": filter_index, "condition_index": condition_index, "condition": condition,
+                               "actual_values": [value if len(value) <= 256 else value[:255] + "…" for value in previews],
+                               "missing": not found,
+                               "truncated": len(values) > 10 or any(len(value) > 256 for value in previews)}
+                break
+        else:
+            return None, None
+    return reason, failure
+
+
+def event_allowed(filters: Any, envelope: dict[str, Any]) -> bool:
+    return _event_decision(filters, envelope)[0] is None
 
 
 def verify_signature(secret: str, header: str | None, body: bytes) -> str:
@@ -645,7 +667,10 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
 
 def delivery_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
     """单条详情（Multica GetAutopilotDelivery）：列表那份再加上请求头、原始请求体、响应体。"""
+    payload = row.trigger_payload_json
+    diagnostic = payload.get("payload_condition_failure") if isinstance(payload, dict) else None
     return {**run_view(session, ctx, row), "selected_headers": row.selected_headers_json,
+            "payload_condition_failure": diagnostic,
             "raw_body": row.raw_body, "response_body": row.response_body}
 
 
@@ -1454,11 +1479,12 @@ class AutopilotService:
                 row.attempt_count, row.last_received_at = 1, row.triggered_at
                 return status, resp
 
-            def record(status: str, reason: str) -> tm.TeamAutopilotRun:
+            def record(status: str, reason: str, failure: dict[str, Any] | None = None) -> tm.TeamAutopilotRun:
                 now = iso()
                 row = tm.TeamAutopilotRun(
                     id=new_id("tapr"), autopilot_id=ap.id, trigger_id=trigger.id, source="webhook", status=status,
-                    dedupe_key=dedupe_key, event=event[:256], trigger_payload_json=envelope, failure_reason=reason,
+                    dedupe_key=dedupe_key, event=event[:256], trigger_payload_json={**envelope, "payload_condition_failure": failure} if failure else envelope,
+                    failure_reason=reason,
                     triggered_at=now, completed_at=now, created_at=now)
                 session.add(row)
                 session.flush()
@@ -1470,12 +1496,14 @@ class AutopilotService:
                 row = record("rejected", reason)
                 return answer(row, 401, {"status": "rejected", "delivery_id": row.id, "reason": reason})
             ignored = ("trigger_disabled" if not trigger.enabled else "autopilot_archived" if ap.status == "archived"
-                       else "autopilot_paused" if ap.status != "active"
-                       else "event_filtered" if not event_allowed(trigger.event_filters_json, envelope) else "")
+                       else "autopilot_paused" if ap.status != "active" else None)
+            failure = None
+            if ignored is None:
+                ignored, failure = _event_decision(trigger.event_filters_json, envelope)
             if ignored:
-                row = record("ignored", ignored)
+                row = record("ignored", ignored, failure)
                 resp = {"status": "ignored", "delivery_id": row.id, "reason": ignored}
-                if ignored == "event_filtered":
+                if ignored in ("event_filtered", "payload_filtered"):
                     resp["event"] = event
                 return answer(row, 200, resp)
             # 每触发器的额度只算真要派发的投递（Multica 在派发 worker 里扣，被忽略 / 拒收 / 重复的不算）
@@ -1528,7 +1556,10 @@ class AutopilotService:
             raise TeamNotFound("trigger not found", "team_autopilot_trigger_not_found")
         if not trigger.enabled:
             raise _bad("trigger is disabled", "team_autopilot_trigger_disabled")
-        new = self.dispatch(session, ap, source="webhook", trigger=trigger, payload=row.trigger_payload_json,
+        payload = row.trigger_payload_json
+        if isinstance(payload, dict):
+            payload = {key: value for key, value in payload.items() if key != "payload_condition_failure"}
+        new = self.dispatch(session, ap, source="webhook", trigger=trigger, payload=payload,
                             event=row.event, replayed_from_id=row.id)
         # 照 Multica：重放沿用原投递的请求头和请求体，不再验签（not_required），没有回给谁的响应
         new.signature_status, new.selected_headers_json, new.raw_body = "not_required", row.selected_headers_json, row.raw_body

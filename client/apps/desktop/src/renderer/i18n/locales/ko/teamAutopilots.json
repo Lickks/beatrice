@@ -407,6 +407,9 @@
     "deleted_other": "자동화 {{count}}개를 삭제했습니다"
   },
   "delivery": {
+    "payloadCondition": "충족하지 않은 페이로드 조건",
+    "payloadActual": "실제 값",
+    "payloadMissing": "필드가 없습니다",
     "title": "전달",
     "open": "전달 상세 {{event}}",
     "receivedAt": "수신",

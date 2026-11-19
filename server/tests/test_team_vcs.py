@@ -177,6 +177,11 @@ def test_system_hook_limits_mirroring_to_a_connected_readable_repository(env: En
     request.assert_not_called()
     env.call("POST", f"/projects/{project['id']}/resources",
              json={"kind": "awb", "ref": {"source": "git", "git_url": f"https://gitlab.example.com/{repo}.git"}})
+    request.return_value = {"path_with_namespace": "different/project"}
+    assert env.hook("System Hook", event).status_code == 202
+    assert env.call("GET", f"/issues/{issue['id']}")["merge_requests"] == []
+    request.reset_mock()
+    request.return_value = {"path_with_namespace": repo}
     assert env.hook("System Hook", event).status_code == 202
     request.assert_called_once()
     assert env.call("GET", f"/issues/{issue['id']}")["merge_requests"][0]["number"] == 1

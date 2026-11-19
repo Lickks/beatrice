@@ -630,15 +630,23 @@ def _system_hook_repo_allowed(session: Session, conn: tm.TeamVcsConnection, payl
         raw = ref.get("git_url") if ref.get("source") == "git" else None
         if not raw or git_url_project(raw) != (instance.hostname, expected_path):
             continue
+        if "://" not in raw:
+            user, _, address = raw.partition("@")
+            host, _, path = address.partition(":")
+            raw = f"ssh://{user}@{host}/{path}"
         parsed = urlparse(raw)
-        if parsed.scheme in ("http", "https") and (parsed.scheme, parsed.netloc.lower()) != (instance.scheme, instance.netloc.lower()):
+        if parsed.query or parsed.fragment:
             continue
-        break
+        if parsed.scheme == "ssh" and parsed.username == "git" and parsed.password is None:
+            break
+        if parsed.scheme in ("https", "http") and parsed.username is None and \
+                (parsed.scheme, parsed.netloc.lower()) == (instance.scheme, instance.netloc.lower()):
+            break
     else:
         return False
     try:
-        return isinstance(gitlab_request(conn.instance_url, conn.access_token, "GET",
-                                         f"/projects/{quote(repo, safe='')}"), dict)
+        metadata = gitlab_request(conn.instance_url, conn.access_token, "GET", f"/projects/{quote(repo, safe='')}")
+        return isinstance(metadata, dict) and metadata.get("path_with_namespace") == repo
     except GitLabHTTPError as exc:
         if exc.http_status in (401, 403, 404):
             return False

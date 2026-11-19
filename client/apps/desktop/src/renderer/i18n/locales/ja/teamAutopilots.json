@@ -407,6 +407,9 @@
     "deleted_other": "{{count}} 件の自動化を削除しました"
   },
   "delivery": {
+    "payloadCondition": "一致しなかったペイロード条件",
+    "payloadActual": "実際の値",
+    "payloadMissing": "フィールドが存在しません",
     "title": "配信",
     "open": "配信の詳細 {{event}}",
     "receivedAt": "受信",

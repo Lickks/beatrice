@@ -655,7 +655,15 @@ def test_webhook_payload_conditions_gate_dispatch_and_validate() -> None:
     ]}]
     trg = e.webhook(ap["id"], event_filters=rules)
     path = trg["webhook_path"]
-    assert e.hook(path, {"type": "push", "ref": "main", "commits": [{"approved": 1}]}).json()["status"] == "ignored"
+    excluded = e.hook(path, {"type": "push", "ref": "main", "commits": [{"approved": 1}]}).json()
+    assert excluded["status"] == "ignored" and excluded["reason"] == "payload_filtered"
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trg['id']}", json={"event_filters": [{"event": "push"}]})
+    details = e.call("GET", f"/autopilots/{ap['id']}/runs/{excluded['delivery_id']}")
+    assert details["payload_condition_failure"] == {
+        "filter_index": 0, "condition_index": 1, "condition": rules[0]["conditions"][1],
+        "actual_values": ["1"], "missing": False, "truncated": False,
+    }
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trg['id']}", json={"event_filters": rules})
     assert e.hook(path, {"type": "push", "ref": "MAIN", "commits": [{"approved": True}]}).json()["status"] == "accepted"
     bad = {"event_filters": [{"event": "push", "conditions": [{"path": "x..y", "op": "exists"}]}]}
     assert e.raw("PATCH", f"/autopilots/{ap['id']}/triggers/{trg['id']}", json=bad).status_code == 400
