@@ -286,14 +286,15 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       }
 
       // ── Open .part for append (resume) or truncate (fresh) ──
-      const isResume = resumeOffset !== null && status === 206;
+      const writtenPrefix = status === 206 ? resumeOffset ?? 0 : 0;
+      const isResume = writtenPrefix > 0;
       const writeStream = fs.createWriteStream(partPath(opts.targetPath), {
         flags: isResume ? 'a' : 'w',
       });
 
       let progressReady = false;
       const tracker = new ProgressTracker({
-        initialLoaded: isResume ? resumeOffset : 0,
+        initialLoaded: writtenPrefix,
         total: totalBytes,
         onProgress: (event) => { if (progressReady) opts.onProgress?.(event); },
       });
