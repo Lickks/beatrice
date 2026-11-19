@@ -3186,6 +3186,8 @@
         },
         "testing": "연결 확인 중…",
         "test": "연결 테스트",
+        "retest": "다시 테스트",
+        "hostKeyChanged": "SSH 호스트 지문이 변경되어 연결이 거부되었습니다. 호스트 관리자에게 지문을 확인한 뒤 실행 노드의 해당 계정에 있는 ~/.ssh/known_hosts.json 기록을 수정하고 다시 테스트하세요.",
         "testOk": "연결되었습니다",
         "secretUnchanged": "비워 두면 기존 키 또는 비밀번호를 유지합니다",
         "secretSaved": "저장됨. 비워 두면 변경하지 않습니다",

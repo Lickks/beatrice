@@ -27,7 +27,7 @@ If you cannot write a one-line `description` hook for the index, the memory isn'
 
 ## How to save
 
-Call `memory_write` with `{type, name, title, description, body}`. The tool layer enforces schema (type enum, slug format, length limits, etc.) — if you get back `INVALID_ARGS` it returns the JSON schema, follow it.
+Call `memory_write` with `{type, name, title, description, body}`. Use a slug or copy the shard filename directly from `MEMORY.md` for `name`, including when setting a `memory_consolidate` target. If you receive `INVALID_ARGS`, follow the returned schema.
 
 Before creating a new entry, check `MEMORY.md` (already in your context below). If a related entry exists, read it via `memory_read` and use `mode: "update"` instead of creating a duplicate. Creating a duplicate name returns `ALREADY_EXISTS`.
 

@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AwbRemoteHostsSection } from '../AwbRemoteHostsSection';
+import { employeeSshCall } from '@/features/team/employees/types';
 
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 
@@ -67,4 +68,44 @@ it('删除一台主机后,没变的另一台不会被重新探测', async () => 
   await new Promise((resolve) => setTimeout(resolve, 0));
   const testCallsAfterRemove = rpc.mock.calls.filter(([method]) => method === 'ssh_host_test').length;
   expect(testCallsAfterRemove).toBe(testCallsBeforeRemove);
+});
+
+it.each(['Solo', 'Team'])('%s keeps the host key failure on its own row until a successful retest', async (surface) => {
+  const failure = new Error('host key changed');
+  let failing = true;
+  const rpc = vi.fn(async (method: string) => {
+    if (method === 'ssh_host_list') return { result: { hosts: [HOST_A] } };
+    if (failing) {
+      throw new Error('Error invoking remote method \'awb:rpc\': Error: [SSH_HOST_KEY_UNVERIFIED] host key changed');
+    }
+    return { result: { ok: true } };
+  });
+  const request = vi.fn(async (verb: string) => {
+    if (verb === 'GET') return { hosts: [HOST_A] };
+    if (failing) {
+      throw new Error('Error: ' + JSON.stringify({
+        team: true,
+        message: failure.message,
+        code: 'host_key_unverified',
+        status: 502,
+      }));
+    }
+    return { ok: true };
+  });
+  (window as unknown as { electronAPI: unknown }).electronAPI = { awb: { rpc }, team: { request } };
+  render(surface === 'Solo'
+    ? <AwbRemoteHostsSection />
+    : <AwbRemoteHostsSection call={employeeSshCall('employee-a')} allowBrowse={false} />);
+
+  const row = within(await screen.findByRole('listitem'));
+  expect((await row.findByRole('status')).textContent).toBe('settings.remoteControl.awbHosts.hostKeyChanged');
+  failing = false;
+  fireEvent.click(row.getByRole('button', { name: 'settings.remoteControl.awbHosts.retest' }));
+  await waitFor(() => expect(row.queryByRole('status')).toBeNull());
+  expect(row.getByText('settings.remoteControl.awbHosts.status.ready')).toBeTruthy();
+  if (surface === 'Solo') {
+    expect(rpc).toHaveBeenLastCalledWith('ssh_host_test', { id: HOST_A.id });
+  } else {
+    expect(request).toHaveBeenLastCalledWith('POST', '/team/v1/employees/employee-a/ssh-hosts/test', { id: HOST_A.id });
+  }
 });

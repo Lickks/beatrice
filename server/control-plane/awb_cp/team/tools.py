@@ -2398,7 +2398,8 @@ _tool("employee_ssh_host_add", "employee", "Register an SSH host for a digital e
       required=("employee_id", "host_id", "host", "user", "auth", "secret"))(_ssh_host("add", {"host_id": "id"}))
 _tool("employee_ssh_host_test", "employee", "Try logging in to an SSH host as a digital employee without saving "
       "anything: give host_id alone to re-check a registered host with its saved credentials, or the full "
-      "connection details to check before adding." + _SSH_NOTE,
+      "connection details to check before adding. A changed fingerprint returns host_key_unverified. "
+      "Verify it with the host administrator before retesting." + _SSH_NOTE,
       {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID, **_SSH_CONN,
        "secret": _p("string", "Password, or the private key text")},
       required=("employee_id",))(_ssh_host("test", {"host_id": "id"}))

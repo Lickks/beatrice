@@ -148,12 +148,16 @@ export function openClient(
     host.auth === 'password'
       ? { password: secret }
       : { privateKey: secret };
+  const verifyHost = makeHostVerifier(home, host.host, host.port || 22);
+  let verificationError: unknown;
   return new Promise<Client>((resolve, reject) => {
     client
       .on('ready', () => resolve(client))
       .on('error', (err: Error) => {
         const msg = String(err?.message ?? err);
-        if (/all configured authentication methods failed|Publickey/i.test(msg)) {
+        if (verificationError !== undefined) {
+          reject(verificationError);
+        } else if (/all configured authentication methods failed|Publickey/i.test(msg)) {
           reject(new SshDiagError('SSH_AUTH_FAILED', msg));
         } else {
           reject(new SshDiagError('SSH_CONNECT_FAILED', msg));
@@ -167,7 +171,16 @@ export function openClient(
         readyTimeout: connectTimeoutMs,
         keepaliveInterval: opts.keepaliveIntervalMs ?? KEEPALIVE_INTERVAL_MS,
         keepaliveCountMax: opts.keepaliveCountMax ?? KEEPALIVE_COUNT_MAX,
-        hostVerifier: makeHostVerifier(home, host.host, host.port || 22),
+        hostVerifier: (key: Buffer) => {
+          try {
+            return verifyHost(key);
+          } catch (error) {
+            // ssh2 runs the verifier during the handshake. Return a rejection
+            // to the protocol and report the original diagnostic to the caller.
+            verificationError = error;
+            return false;
+          }
+        },
       });
   });
 }

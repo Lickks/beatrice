@@ -6,8 +6,7 @@
  *    Lizi 已经熟。前缀决定文件名: <type>_<slug>.md。
  *  - frontmatter 用 yaml (gray-matter 解析), 字段尽量少 — title/description/type/updatedAt 四个,
  *    保持人手改 .md 时的可读性。
- *  - WriteOptions.name 是 filename slug ([a-z0-9_-]{1,64}), 不是显示文本; title 才是显示文本。
- *    分清楚避免 LLM 用中文当文件名。
+ *  - WriteOptions.name 接受分片 slug 或 MEMORY.md 索引里的分片文件名，title 用于显示。
  *  - WriteResult.warning 是软警告 (size 超软上限), 调用方按 prompt 引导 consolidate;
  *    硬错误 (schema / 撞名 / 路径非法) 走 throw MemoryError。
  */
@@ -16,6 +15,8 @@
  * Curated 类型:LLM 可写(memory_write 工具)+ 进 MEMORY.md 索引 + 进 system prompt。
  */
 export const CURATED_MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
+/** 分片文件名是 ASCII，限制单个路径组件的字节数。 */
+export const MAX_SHARD_FILENAME_LEN = 255;
 /**
  * 全部 storage 允许的类型 = curated + `digest`。
  *
@@ -71,7 +72,7 @@ export type WriteMode = 'create' | 'update' | 'append';
 
 export interface WriteOptions {
   type: MemoryType;
-  /** filename slug, 必须 [a-z0-9_-]{1,64} */
+  /** 分片 slug 或 MEMORY.md 索引里的分片文件名 */
   name: string;
   /** 显示标题, 1..maxTitleLen 字符 */
   title: string;
@@ -133,6 +134,7 @@ export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
 export type MemoryErrorCode =
   | 'invalid-type'
   | 'invalid-slug'
+  | 'ambiguous-address'
   | 'invalid-frontmatter'
   | 'invalid-filename'
   | 'shard-too-large'

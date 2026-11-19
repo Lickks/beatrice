@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
+from urllib.error import HTTPError
 
+from fastapi.testclient import TestClient
+from awb_common.config import Settings
 from awb_cp import models as cm
+from awb_cp.app import create_control_plane_app
 from awb_cp.team import employees
 from sqlalchemy import select
 from awb_cp.team import models as tm
@@ -663,6 +668,45 @@ def test_models_and_ssh_hosts_proxy_to_the_employee_node() -> None:
     assert h.client.get(base, headers=carol["headers"]).status_code == 403  # 看得见但不能管
     with h.ctx.session() as session:
         assert session.get(cm.User, emp["id"]).kind == "ai"
+
+
+def test_ssh_probe_keeps_the_node_host_key_diagnostic(monkeypatch, tmp_path) -> None:
+    h = TeamHarness()
+    owner = h.add_user("alice")
+    employee = _emp(h, owner, _space(h, owner))
+
+    def node_response(request, timeout=None):
+        payload = json.loads(request.data)
+        if payload["method"] == "team_ssh_host_test":
+            assert payload["params"] == {"id": "web", "user_id": employee["id"]}
+            raise HTTPError(
+                request.full_url,
+                400,
+                "SSH probe failed",
+                {},
+                io.BytesIO(b'{"error":"host key changed","code":"host_key_unverified"}'),
+            )
+        return io.BytesIO(b'{"result":{"ok":true}}')
+
+    monkeypatch.setattr("awb_cp.control_store.ControlStore", lambda *args, **kwargs: h.store)
+    monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", node_response)
+    client = TestClient(create_control_plane_app(Settings(
+        role="control-plane",
+        data_dir=tmp_path,
+        admin_token="admin-test",
+        control_signing_key_path=tmp_path / "signing.key",
+    )))
+    login = client.post("/auth/login", json={"username": "alice", "password": "pw-alice"})
+    assert login.status_code == 200, login.text
+    token = login.json()["result"]["node_token"]
+    response = client.post(
+        f"/team/v1/employees/{employee['id']}/ssh-hosts/test",
+        json={"id": "web"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "host_key_unverified"
+    assert response.json()["error"] == "host key changed"
 
 
 def test_admin_operator_list_carries_kind() -> None:

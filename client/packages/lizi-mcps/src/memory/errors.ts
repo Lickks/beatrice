@@ -36,6 +36,7 @@ export function classifyMemoryError(err: unknown): MemoryToolError {
     if (
       code === 'invalid-type' ||
       code === 'invalid-slug' ||
+      code === 'ambiguous-address' ||
       code === 'invalid-frontmatter' ||
       code === 'invalid-filename' ||
       code === 'description-too-long' ||

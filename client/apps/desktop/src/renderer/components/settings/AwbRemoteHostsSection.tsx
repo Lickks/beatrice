@@ -14,11 +14,26 @@ import { FolderSearch, Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
+import { extractIpcError } from '@/utils/ipcError';
 
 import { AwbSshBrowseDialog } from './AwbSshBrowseDialog';
 
 type AuthMethod = 'key' | 'password';
 type HostStatus = 'disconnected' | 'connecting' | 'ready' | 'failed';
+type HostProbe =
+  | { status: 'connecting' | 'ready' }
+  | { status: 'failed'; message: string; hostKeyChanged: boolean };
+
+function failedProbe(error: unknown): HostProbe {
+  const ipc = extractIpcError(error);
+  const code = ipc?.code ?? (error as { code?: unknown } | null)?.code;
+  const detail = ipc?.message ?? (error instanceof Error ? error.message : String(error));
+  return {
+    status: 'failed',
+    message: detail.trim().split(/\r?\n/, 1)[0],
+    hostKeyChanged: code === 'SSH_HOST_KEY_UNVERIFIED' || code === 'host_key_unverified',
+  };
+}
 
 function statusVariables(status: HostStatus): { dot: string; label: string } {
   switch (status) {
@@ -171,8 +186,7 @@ export function AwbRemoteHostsSection({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyRemove, setBusyRemove] = useState<string | null>(null);
-  const [busyTest, setBusyTest] = useState<Record<string, true>>({});
-  const [statusById, setStatusById] = useState<Record<string, HostStatus>>({});
+  const [probesById, setProbesById] = useState<Record<string, HostProbe>>({});
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [id, setId] = useState('');
@@ -184,6 +198,7 @@ export function AwbRemoteHostsSection({
   const [browseHostId, setBrowseHostId] = useState<string | null>(null);
   /** 已探测过(或不必再探测)的 host id 集合,只对新出现的 id 补测,增删其它主机不连带重测。 */
   const probedHostIdsRef = useRef(new Set<string>());
+  const activeProbeIdsRef = useRef(new Map<string, symbol>());
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     try {
@@ -254,12 +269,13 @@ export function AwbRemoteHostsSection({
   const onSubmit = async (ev: FormEvent) => {
     ev.preventDefault();
     if (!valid) return;
+    const savedId = id.trim();
     try {
       setSaving(true);
       if (isEditing && editingId) {
         await call('ssh_host_update', {
           id: editingId,
-          new_id: id.trim(),
+          new_id: savedId,
           host: remoteHost.trim(),
           port: Number(port) || 22,
           user: user.trim(),
@@ -269,7 +285,7 @@ export function AwbRemoteHostsSection({
         toast.success(t('settings.remoteControl.awbHosts.saved'));
       } else {
         await call('ssh_host_add', {
-          id: id.trim(),
+          id: savedId,
           host: remoteHost.trim(),
           port: Number(port) || 22,
           user: user.trim(),
@@ -278,6 +294,14 @@ export function AwbRemoteHostsSection({
         });
         toast.success(t('settings.remoteControl.awbHosts.saved'));
       }
+      // 添加和修改通过连接测试后才保存，清除同一主机的旧诊断。
+      if (editingId) activeProbeIdsRef.current.delete(editingId);
+      setProbesById((prev) => {
+        const next = { ...prev };
+        if (editingId && editingId !== savedId) delete next[editingId];
+        next[savedId] = { status: 'ready' };
+        return next;
+      });
       resetForm();
       setShowForm(false);
       await refresh();
@@ -289,21 +313,22 @@ export function AwbRemoteHostsSection({
   };
 
   const testSaved = useCallback(async (hostId: string, opts?: { silent?: boolean }) => {
-    setBusyTest((prev) => ({ ...prev, [hostId]: true }));
-    setStatusById((prev) => ({ ...prev, [hostId]: 'connecting' }));
+    const active = activeProbeIdsRef.current;
+    if (active.has(hostId)) return;
+    const probe = Symbol();
+    active.set(hostId, probe);
+    setProbesById((prev) => ({ ...prev, [hostId]: { status: 'connecting' } }));
     try {
       await call('ssh_host_test', { id: hostId });
-      setStatusById((prev) => ({ ...prev, [hostId]: 'ready' }));
+      if (active.get(hostId) !== probe) return;
+      setProbesById((prev) => ({ ...prev, [hostId]: { status: 'ready' } }));
       if (!opts?.silent) toast.success(t('settings.remoteControl.awbHosts.testOk'));
     } catch (e) {
-      setStatusById((prev) => ({ ...prev, [hostId]: 'failed' }));
-      if (!opts?.silent) toast.error(String(e instanceof Error ? e.message : e));
+      if (active.get(hostId) === probe) {
+        setProbesById((prev) => ({ ...prev, [hostId]: failedProbe(e) }));
+      }
     } finally {
-      setBusyTest((prev) => {
-        const next = { ...prev };
-        delete next[hostId];
-        return next;
-      });
+      if (active.get(hostId) === probe) active.delete(hostId);
     }
   }, [t, call]);
 
@@ -327,6 +352,12 @@ export function AwbRemoteHostsSection({
     try {
       setBusyRemove(hostId);
       await call('ssh_host_remove', { id: hostId });
+      activeProbeIdsRef.current.delete(hostId);
+      setProbesById((prev) => {
+        const next = { ...prev };
+        delete next[hostId];
+        return next;
+      });
       await refresh();
       toast.success(t('settings.remoteControl.awbHosts.removed'));
     } catch (e) {
@@ -381,7 +412,10 @@ export function AwbRemoteHostsSection({
         </div>
       ) : (
         <ul className="flex flex-col">
-          {hosts.map((h, index) => (
+          {hosts.map((h, index) => {
+            const probe = probesById[h.id];
+            const testing = probe?.status === 'connecting';
+            return (
             <li
               key={h.id}
               style={index === 0 ? undefined : { borderTop: '1px solid var(--settings-theme-card-border)' }}
@@ -408,7 +442,7 @@ export function AwbRemoteHostsSection({
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 {(() => {
-                  const status = busyTest[h.id] ? 'connecting' : (statusById[h.id] ?? 'disconnected');
+                  const status = probe?.status ?? 'disconnected';
                   const { dot, label } = statusVariables(status);
                   const authLabel = h.auth === 'password'
                     ? t('settings.remoteControl.awbHosts.auth.password')
@@ -441,14 +475,14 @@ export function AwbRemoteHostsSection({
                   );
                 })()}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {allowBrowse && <button
                   type="button"
                   onClick={() => setBrowseHostId(h.id)}
-                  disabled={Boolean(busyTest[h.id]) || busyRemove === h.id}
+                  disabled={testing || busyRemove === h.id}
                   className={cn(
                     'flex h-8 items-center justify-center gap-1 rounded-full px-[14px] text-13 leading-none font-medium border',
-                    (Boolean(busyTest[h.id]) || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                    (testing || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{
                     backgroundColor: 'var(--settings-btn-secondary-bg)',
@@ -464,10 +498,10 @@ export function AwbRemoteHostsSection({
                 <button
                   type="button"
                   onClick={() => void testSaved(h.id)}
-                  disabled={Boolean(busyTest[h.id]) || busyRemove === h.id}
+                  disabled={testing || busyRemove === h.id}
                   className={cn(
                     'flex h-8 items-center justify-center rounded-full px-[14px] text-13 leading-none font-medium border',
-                    (Boolean(busyTest[h.id]) || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                    (testing || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{
                     backgroundColor: 'var(--settings-btn-secondary-bg)',
@@ -476,19 +510,21 @@ export function AwbRemoteHostsSection({
                   }}
                 >
                   <span className="relative top-px">
-                    {busyTest[h.id]
+                    {testing
                       ? t('settings.remoteControl.awbHosts.testing')
-                      : t('settings.remoteControl.awbHosts.test')}
+                      : t(probe?.status === 'failed'
+                        ? 'settings.remoteControl.awbHosts.retest'
+                        : 'settings.remoteControl.awbHosts.test')}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void remove(h.id)}
-                  disabled={busyRemove === h.id || Boolean(busyTest[h.id])}
+                  disabled={busyRemove === h.id || testing}
                   aria-label={t('settings.remote.button.remove')}
                   className={cn(
                     'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
-                    (busyRemove === h.id || Boolean(busyTest[h.id])) && 'cursor-not-allowed opacity-60',
+                    (busyRemove === h.id || testing) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{ color: 'var(--settings-integration-subtitle)' }}
                 >
@@ -496,8 +532,20 @@ export function AwbRemoteHostsSection({
                 </button>
               </div>
               </div>
+              {probe?.status === 'failed' && (
+                <p
+                  role="status"
+                  className="whitespace-pre-wrap px-5 pb-4 text-12 [overflow-wrap:anywhere]"
+                  style={{ color: 'var(--remote-status-failed)' }}
+                >
+                  {probe.hostKeyChanged
+                    ? t('settings.remoteControl.awbHosts.hostKeyChanged')
+                    : probe.message || t('settings.remoteControl.awbHosts.status.failed')}
+                </p>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

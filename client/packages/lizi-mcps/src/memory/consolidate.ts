@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 
-import { withStore } from './_shared.js';
+import { shardNameSchema, withStore } from './_shared.js';
 import type { MemoryMcpDeps } from '../types.js';
 import type { MemoryToolRegistry } from '../beatrice_memoryToolRegistry.js';
 
@@ -21,7 +21,7 @@ export function registerMemoryConsolidateTool(registry: MemoryToolRegistry, deps
     description:
       '原子化合并多个 memory 分片 — 写一个新的 (或更新现有) + 删源 + 一次性重建索引/FTS。' +
       ' 用于 size warning 后的瘦身, 或 review 发现可合并冗余时。' +
-      ' target 字段同 memory_write (含 type/name/title/description/body); sources 是要删的源 filename 列表。',
+      ' target 字段同 memory_write (含 type/name/title/description/body)，name 接受纯 slug 或 MEMORY.md 里的分片文件名。sources 是要删的源文件名列表。',
     inputShape: {
       sources: z
         .array(z.string().min(1))
@@ -29,11 +29,7 @@ export function registerMemoryConsolidateTool(registry: MemoryToolRegistry, deps
         .describe('要删除的源分片 filename 列表 (target 自身会被自动跳过)'),
       target: z.object({
         type: z.enum(['user', 'feedback', 'project', 'reference']),
-        name: z
-          .string()
-          .min(1)
-          .max(64)
-          .regex(/^[a-z0-9_-]+$/),
+        name: shardNameSchema,
         title: z.string().min(1).max(100),
         description: z.string().min(1).max(200),
         body: z.string().min(1),
