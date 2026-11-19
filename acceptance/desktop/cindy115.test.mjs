@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
   choosePermission, closeMenus,
-  currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, go, newSession, node,
+  currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node,
   openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -459,28 +459,40 @@ test(acc.case('D-114', '设置 → 外观里终端字体改 Consolas、字号改
 // ── D-115 排队一条时 Ctrl+Enter 插话 ────────────────────────────────────────
 
 test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+Enter → 排队消息立刻作为插话发出'), slow, async () => {
-  const steer = accName('steer');
-  const id = await startSession('Claude',
-    '请用命令行执行 `sleep 40 && echo slept`，执行完只回复「第一轮完成」；如果期间收到补充消息，就照补充消息的要求回复。');
-  await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
-  const queued = `补充：sleep 结束后只回复 ${steer}`;
-  const editor = page.locator('[contenteditable="true"]').first();
-  await editor.click();
-  await page.keyboard.press('Control+A');
-  await page.keyboard.press('Delete');
-  await editor.type(queued);
-  await page.getByRole('button', { name: '排队发送' }).click();
-  const queue = page.getByRole('region', { name: '待发送消息队列' });
-  await queue.getByText(queued).first().waitFor({ timeout: 5_000 });
+  const preference = page.getByRole('combobox', { name: 'Solo 运行中的发送方式' });
+  const setMode = async (mode) => {
+    await go(page, '#/settings?tab=general');
+    await preference.click();
+    await press(page.getByRole('option', { name: mode, exact: true }));
+  };
+  await go(page, '#/settings?tab=general');
+  const previousMode = (await preference.textContent()).trim();
+  const changedMode = previousMode !== '等本轮结束';
+  try {
+    if (changedMode) await setMode('等本轮结束');
+    const steer = accName('steer');
+    const id = await startSession('Claude', fake({ bash: 'sleep 32' }, { text: steer }));
+    await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
+    const queued = `补充：sleep 结束后只回复 ${steer}`;
+    const editor = page.locator('[contenteditable="true"]').first();
+    await editor.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await editor.type(queued);
+    await page.getByRole('button', { name: '排队发送' }).click();
+    const queue = page.getByRole('region', { name: '待发送消息队列' });
+    await queue.getByText(queued).first().waitFor({ timeout: 5_000 });
 
-  await editor.click();
-  await page.keyboard.press('Control+A');
-  await page.keyboard.press('Delete');
-  await page.keyboard.press('Control+Enter');
-  // 改前空输入框按 Ctrl+Enter 什么都不发，排队消息要等这一轮结束才发出。
-  await queue.getByText(queued).first().waitFor({ state: 'detached', timeout: 5_000 });
-  await stream().getByText(queued).first().waitFor({ timeout: 10_000 });
-  assert.equal(await finishedTurns().count(), 0, '排队消息应在这一轮还在跑时作为插话发出');
-  await stream().getByText(steer, { exact: true }).first().waitFor({ timeout: 180_000 });
-  await waitTurnDone(id);
+    await editor.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Control+Enter');
+    await queue.getByText(queued).first().waitFor({ state: 'detached', timeout: 5_000 });
+    await stream().getByText(queued).first().waitFor({ timeout: 10_000 });
+    assert.equal(await finishedTurns().count(), 0, '排队消息应在这一轮还在跑时作为插话发出');
+    await stream().getByText(steer, { exact: true }).first().waitFor({ timeout: 180_000 });
+    await waitTurnDone(id);
+  } finally {
+    if (changedMode) await setMode(previousMode);
+  }
 });
