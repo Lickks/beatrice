@@ -113,7 +113,8 @@ function useSequenceKeys(sequence: PreviewSequence | undefined) {
   }, [on, prev, next]);
 }
 
-const readFile = (file: PreviewFile) => (file.url ? teamApi.readProjectFile(file.url) : teamApi.readBlob(file.blob_id));
+const readFile = (file: PreviewFile, signal?: AbortSignal) =>
+  file.url ? teamApi.readProjectFile(file.url, signal) : teamApi.readBlob(file.blob_id, signal);
 
 type Loaded = { state: 'loading' } | { state: 'ready'; bytes: Uint8Array } | { state: 'error'; reason: 'tooLarge' | 'failed' };
 
@@ -134,15 +135,14 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
 
   useEffect(() => {
     if (!fetchHere) return;
-    let gone = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoaded({ state: 'loading' });
-    readFile(file).then(
-      (bytes) => !gone && setLoaded({ state: 'ready', bytes }),
-      (e) => !gone && setLoaded({ state: 'error', reason: decodeTeamError(e).status === 413 ? 'tooLarge' : 'failed' }),
+    readFile(file, signal).then(
+      (bytes) => !signal.aborted && setLoaded({ state: 'ready', bytes }),
+      (e) => !signal.aborted && setLoaded({ state: 'error', reason: decodeTeamError(e).status === 413 ? 'tooLarge' : 'failed' }),
     );
-    return () => {
-      gone = true;
-    };
+    return () => controller.abort();
   }, [file.blob_id, file.url, fetchHere]);
 
   const bytes = loaded.state === 'ready' ? loaded.bytes : null;

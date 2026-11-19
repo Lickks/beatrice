@@ -96,6 +96,29 @@ def test_disconnected_upload_returns_cancellation_and_keeps_existing_blob(object
     assert h.client.get(f"/team/v1/blobs/{uploaded['id']}", headers=headers).content == b"existing"
 
 
+def test_download_cancellation_before_and_after_headers() -> None:
+    from awb_cp.team.blobs import _BlobDownload
+
+    async def check(before_headers: bool) -> list[int]:
+        statuses = []
+
+        async def receive():
+            return {"type": "http.disconnect"} if before_headers else {"type": "http.request", "body": b""}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                statuses.append(message["status"])
+            elif not before_headers:
+                raise BrokenPipeError()
+
+        scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}}
+        await _BlobDownload(iter([b"attachment bytes"]))(scope, receive, send)
+        return statuses
+
+    assert asyncio.run(check(True)) == [499]
+    assert asyncio.run(check(False)) == [200]
+
+
 def test_upload_checks_membership_and_declared_size_before_reading_and_truncates_content_type(
         object_store, monkeypatch) -> None:
     from awb_cp.team import blobs

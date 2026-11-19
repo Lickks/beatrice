@@ -1198,10 +1198,10 @@ interface ElectronAPI {
     /** 弹「另存为」把文件存到用户选的位置；用户取消返回 canceled: true */
     saveBlob: (blobId: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
     /** 文件字节，应用内预览附件用（超过 30 MB 报 413） */
-    readBlob: (blobId: string) => Promise<Uint8Array>;
+    readBlob: (blobId: string, readId?: string) => Promise<Uint8Array>;
     openProjectFile: (url: string, filename: string) => Promise<{ path: string }>;
     saveProjectFile: (url: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
-    readProjectFile: (url: string) => Promise<Uint8Array>;
+    readProjectFile: (url: string, readId?: string) => Promise<Uint8Array>;
     uploadToSharedFolder: (resourceId: string, destDir: string, paths: string[]) => Promise<{ uploaded: number; skippedDirs: string[] }>;
     /** 把 HTML 交给隔离页托管，返回 iframe 地址（cindy-mcp-app:，自带 CSP）；用完 unmountHtmlPreview */
     mountHtmlPreview: (html: string) => Promise<string>;

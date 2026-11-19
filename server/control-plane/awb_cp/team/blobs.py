@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from typing import Any
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
+from starlette.types import Message, Receive, Scope, Send
 
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
@@ -34,6 +36,8 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+
+log = logging.getLogger(__name__)
 
 #: 单个文件上限（项目 zip 也走这里）
 MAX_BLOB_BYTES = 512 * 1024 * 1024
@@ -80,6 +84,27 @@ def delete_blob_object(ctx: TeamContext, blob_id: str) -> None:
     ctx.objects.delete(blob_key(blob_id))
 
 
+class _DownloadPeerClosed(Exception):
+    pass
+
+
+class _BlobDownload(StreamingResponse):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_file(message: Message) -> None:
+            try:
+                await send(message)
+            except OSError:
+                raise _DownloadPeerClosed() from None
+
+        try:
+            if await Request(scope, receive).is_disconnected():
+                await Response(status_code=499)(scope, receive, send_file)
+            else:
+                await super().__call__(scope, receive, send_file)
+        except _DownloadPeerClosed:
+            log.debug("team blob download canceled by the client")
+
+
 def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: str, size: int) -> StreamingResponse:
     key = blob_key(blob_id)
     try:
@@ -89,8 +114,16 @@ def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: 
     quoted = quote(filename)
     disposition = (f"attachment; filename*=utf-8''{quoted}" if quoted != filename
                    else f'attachment; filename="{filename}"')
-    return StreamingResponse(ctx.objects.iter_bytes(key), media_type=content_type,
-                             headers={"Content-Length": str(int(size)), "Content-Disposition": disposition})
+    def content():
+        try:
+            yield from ctx.objects.iter_bytes(key)
+        except OSError as error:
+            # Starlette treats a socket OSError as a disconnect. A storage
+            # failure while reading the object must still be reported.
+            raise RuntimeError("team blob object could not be read") from error
+
+    return _BlobDownload(content(), media_type=content_type,
+                         headers={"Content-Length": str(int(size)), "Content-Disposition": disposition})
 
 
 def blob_view(row: tm.TeamBlob) -> dict[str, Any]:

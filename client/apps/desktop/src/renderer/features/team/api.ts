@@ -37,7 +37,7 @@ export function decodeTeamError(error: unknown): TeamApiError {
 
 const canceledRead = () => new DOMException('Request canceled', 'AbortError');
 
-async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function cancellable<T>(read: (readId?: string) => Promise<unknown>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw canceledRead();
   const readId = signal ? crypto.randomUUID() : null;
   const cancel = () => {
@@ -45,8 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   };
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const result = readId ? await window.electronAPI.team.request(method, path, body, readId) :
-      await window.electronAPI.team.request(method, path, body);
+    const result = await read(readId ?? undefined);
     if (signal?.aborted) throw canceledRead();
     return result as T;
   } catch (error) {
@@ -56,6 +55,12 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
+}
+
+function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return cancellable<T>((readId) =>
+    readId ? window.electronAPI.team.request(method, path, body, readId) : window.electronAPI.team.request(method, path, body),
+  signal);
 }
 
 export const teamApi = {
@@ -92,13 +97,8 @@ export const teamApi = {
     }
   },
   /** 应用内预览：文件字节（超过 30 MB 报 413 team_preview_too_large） */
-  readBlob: async (blobId: string): Promise<Uint8Array> => {
-    try {
-      return await window.electronAPI.team.readBlob(blobId);
-    } catch (error) {
-      throw decodeTeamError(error);
-    }
-  },
+  readBlob: (blobId: string, signal?: AbortSignal): Promise<Uint8Array> => cancellable((id) =>
+    id ? window.electronAPI.team.readBlob(blobId, id) : window.electronAPI.team.readBlob(blobId), signal),
   /** 项目文件（共享文件夹 / Git 只读浏览）：用系统程序打开、另存为、读字节预览、从本机上传 */
   openProjectFile: async (url: string, filename: string): Promise<void> => {
     try {
@@ -114,13 +114,8 @@ export const teamApi = {
       throw decodeTeamError(error);
     }
   },
-  readProjectFile: async (url: string): Promise<Uint8Array> => {
-    try {
-      return await window.electronAPI.team.readProjectFile(url);
-    } catch (error) {
-      throw decodeTeamError(error);
-    }
-  },
+  readProjectFile: (url: string, signal?: AbortSignal): Promise<Uint8Array> => cancellable((id) =>
+    id ? window.electronAPI.team.readProjectFile(url, id) : window.electronAPI.team.readProjectFile(url), signal),
   uploadToSharedFolder: async (resourceId: string, destDir: string, paths: string[]) => {
     try {
       return await window.electronAPI.team.uploadToSharedFolder(resourceId, destDir, paths);

@@ -1153,13 +1153,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('team:openBlob', blobId, filename),
     saveBlob: (blobId: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>
       ipcRenderer.invoke('team:saveBlob', blobId, filename),
-    readBlob: (blobId: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlob', blobId),
+    readBlob: (blobId: string, readId?: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlob', blobId, readId),
     /** 项目文件（共享文件夹 / Git 只读浏览）：url 只能是 /team/v1/project-resources/<id>/files|git/… */
     openProjectFile: (url: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:projectFile:open', url, filename),
     saveProjectFile: (url: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>
       ipcRenderer.invoke('team:projectFile:save', url, filename),
-    readProjectFile: (url: string): Promise<Uint8Array> => ipcRenderer.invoke('team:projectFile:read', url),
+    readProjectFile: (url: string, readId?: string): Promise<Uint8Array> => ipcRenderer.invoke('team:projectFile:read', url, readId),
     uploadToSharedFolder: (resourceId: string, destDir: string, paths: string[]): Promise<{ uploaded: number; skippedDirs: string[] }> =>
       ipcRenderer.invoke('team:projectFile:upload', resourceId, destDir, paths),
     mountHtmlPreview: (html: string): Promise<string> => ipcRenderer.invoke('team:htmlPreview:mount', html),

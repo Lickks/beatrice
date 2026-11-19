@@ -208,14 +208,14 @@ interface RawStreamResponse {
 
 function openRaw(
   url: string,
-  options: { method: string; headers?: Record<string, string>; timeoutMs?: number },
+  options: { method: string; headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<RawStreamResponse> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const lib = u.protocol === 'https:' ? https : http;
     const req = lib.request(
       u,
-      { method: options.method, headers: options.headers, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS },
+      { method: options.method, headers: options.headers, signal: options.signal, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS },
       (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res }),
     );
     req.on('timeout', () => req.destroy(new TeamHttpError('request timed out', 'timeout')));
@@ -369,14 +369,14 @@ export function teamDownloadToFile(
 }
 
 /** 读附件字节（应用内预览）：先看 Content-Length，超过上限直接拒绝，不把整份下下来。 */
-export function teamDownloadBlobLimited(blobId: string, maxBytes: number): Promise<Buffer> {
-  return teamDownloadLimited(`/team/v1/blobs/${encodeURIComponent(blobId)}`, maxBytes);
+export function teamDownloadBlobLimited(blobId: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  return teamDownloadLimited(`/team/v1/blobs/${encodeURIComponent(blobId)}`, maxBytes, signal);
 }
 
 /** 读团队接口 `urlPath` 的响应体（应用内预览），超过上限报 413 team_preview_too_large。 */
-export function teamDownloadLimited(urlPath: string, maxBytes: number): Promise<Buffer> {
+export function teamDownloadLimited(urlPath: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
   return withRefresh(async ({ baseUrl, token }) => {
-    const res = await openRaw(baseUrl + urlPath, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+    const res = await openRaw(baseUrl + urlPath, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, signal });
     if (res.status < 200 || res.status >= 300) {
       parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
     }
@@ -393,6 +393,9 @@ export function teamDownloadLimited(urlPath: string, maxBytes: number): Promise<
       }
       throw error;
     }
+  }).catch((error) => {
+    if (signal?.aborted) throw canceledRead();
+    throw error;
   });
 }
 

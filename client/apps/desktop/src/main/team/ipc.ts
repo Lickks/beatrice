@@ -76,6 +76,22 @@ function readsFor(sender: WebContents): Map<string, AbortController> {
   return reads;
 }
 
+async function withRead<T>(sender: WebContents, readId: unknown, read: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+  if (readId == null) return read();
+  if (typeof readId !== 'string' || !/^[0-9a-f-]{36}$/.test(readId)) {
+    throw new TeamHttpError('invalid read request id', 'invalid_params', 400);
+  }
+  const reads = readsFor(sender);
+  if (reads.has(readId)) throw new TeamHttpError('duplicate read request id', 'invalid_params', 400);
+  const controller = new AbortController();
+  reads.set(readId, controller);
+  try {
+    return await read(controller.signal);
+  } finally {
+    if (reads.get(readId) === controller) reads.delete(readId);
+  }
+}
+
 /** 应用内预览读文件的上限（PDF / 图片 / 文本）；更大的只能用系统程序打开 */
 export const TEAM_PREVIEW_MAX_BYTES = 30 * 1024 * 1024;
 
@@ -291,19 +307,12 @@ export function registerTeamIpc(): void {
       if (/^\/team\/v1\/chats\/[^/]+\/file-access$/.test(endpoint)) {
         return throwIpcError('INVALID_PARAMS', 'Use Team conversation image reader for file access');
       }
-      if (readId == null) return await teamRequest(method, target, body ?? undefined);
-      if (method !== 'GET' || typeof readId !== 'string' || !/^[0-9a-f-]{36}$/.test(readId)) {
+      if (readId != null && method !== 'GET') {
         throw new TeamHttpError('invalid read request id', 'invalid_params', 400);
       }
-      const reads = readsFor(event.sender);
-      if (reads.has(readId)) throw new TeamHttpError('duplicate read request id', 'invalid_params', 400);
-      const controller = new AbortController();
-      reads.set(readId, controller);
-      try {
-        return await teamRequest(method, target, body ?? undefined, controller.signal);
-      } finally {
-        if (reads.get(readId) === controller) reads.delete(readId);
-      }
+      return await withRead(event.sender, readId, (signal) => signal
+        ? teamRequest(method, target, body ?? undefined, signal)
+        : teamRequest(method, target, body ?? undefined));
     } catch (error) {
       rethrow(error);
     }
@@ -405,10 +414,11 @@ export function registerTeamIpc(): void {
     }
   });
 
-  ipcMain.handle('team:readBlob', async (event, blobIdRaw: unknown) => {
+  ipcMain.handle('team:readBlob', async (event, blobIdRaw: unknown, readId?: unknown) => {
     assertTrustedAppRendererEvent(event);
     try {
-      const data = await teamDownloadBlobLimited(typeof blobIdRaw === 'string' ? blobIdRaw : '', TEAM_PREVIEW_MAX_BYTES);
+      const blobId = typeof blobIdRaw === 'string' ? blobIdRaw : '';
+      const data = await withRead(event.sender, readId, (signal) => teamDownloadBlobLimited(blobId, TEAM_PREVIEW_MAX_BYTES, signal));
       return new Uint8Array(data);
     } catch (error) {
       rethrow(error);
@@ -446,10 +456,11 @@ export function registerTeamIpc(): void {
     }
   });
 
-  ipcMain.handle('team:projectFile:read', async (event, urlRaw: unknown) => {
+  ipcMain.handle('team:projectFile:read', async (event, urlRaw: unknown, readId?: unknown) => {
     assertTrustedAppRendererEvent(event);
     try {
-      return new Uint8Array(await teamDownloadLimited(projectFileUrl(urlRaw), TEAM_PREVIEW_MAX_BYTES));
+      const path = projectFileUrl(urlRaw);
+      return new Uint8Array(await withRead(event.sender, readId, (signal) => teamDownloadLimited(path, TEAM_PREVIEW_MAX_BYTES, signal)));
     } catch (error) {
       rethrow(error);
     }
