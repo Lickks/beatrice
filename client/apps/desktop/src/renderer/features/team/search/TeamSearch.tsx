@@ -307,7 +307,7 @@ export function TeamSearch({
   const employeeList = useQuery({ ...employeeListOptions(spaceId), enabled: open }, teamQueryClient).data;
   const squadList = useQuery({ ...squadListOptions(spaceId), enabled: open }, teamQueryClient).data;
   const autopilotList = useQuery({ ...autopilotListOptions(spaceId), enabled: open }, teamQueryClient).data;
-  const savedViews = useQuery({ ...savedViewsOptions(spaceId), enabled: open }, teamQueryClient).data;
+  const savedViews = useQuery({ ...savedViewsOptions(spaceId, 'all'), enabled: open }, teamQueryClient).data;
   const searchKey = useAppShortcutDisplay('team-search');
   const newIssueKey = useAppShortcutDisplay('team-new-issue');
   const chatKey = useAppShortcutDisplay('team-toggle-chat');
@@ -533,7 +533,7 @@ export function TeamSearch({
     return [
       ...pageRows,
       ...commandRows,
-      ...(savedViews ?? []).filter((view) => matchesRow(view.name, [], q)).slice(0, OBJECT_LIMIT)
+      ...(savedViews ?? []).filter((view) => matchesRow(view.name, ['view', 'views', '视图'], q)).slice(0, OBJECT_LIMIT)
         .map((view): Item => ({
           key: `view:${view.id}`, group: 'views', label: view.name, icon: <FileText className={ICON} />,
           run: go(`${view.config.scope === 'my' ? 'my-issues' : 'issues'}?view=${encodeURIComponent(view.id)}`),

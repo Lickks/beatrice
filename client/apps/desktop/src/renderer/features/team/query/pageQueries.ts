@@ -695,12 +695,14 @@ export const ISSUES_VIEW_SCOPE = 'issues';
 export const savedViewKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'issue-views'] as const,
 };
-export const savedViewsOptions = (spaceId: string) =>
+export const savedViewsOptions = (spaceId: string, scope: 'issues' | 'my' | 'all' = ISSUES_VIEW_SCOPE) =>
   queryOptions({
     queryKey: savedViewKeys.all(spaceId),
     queryFn: async () =>
-      array(await teamApi.get<SavedView[]>(`${base(spaceId)}/issue-views`)).filter(
-        (v) => (v.config?.scope ?? ISSUES_VIEW_SCOPE) === ISSUES_VIEW_SCOPE,
-      ),
+      array(await teamApi.get<SavedView[]>(`${base(spaceId)}/issue-views`)),
+    select: (views) => views.filter((view) => {
+      const viewScope = view.config?.scope ?? ISSUES_VIEW_SCOPE;
+      return scope === 'all' ? viewScope === ISSUES_VIEW_SCOPE || viewScope === 'my' : viewScope === scope;
+    }),
     enabled: !!spaceId,
   });

@@ -856,6 +856,8 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+    if "pr_auto_complete_disabled" in changes:
+        rec("pr_auto_complete_changed", {"disabled": bool(issue.pr_auto_complete_disabled)})
     if "archived_at" in changes:
         rec("archived" if issue.archived_at else "unarchived", {})
     if "unblock_json" in changes and issue.unblock_json:
@@ -1024,6 +1026,9 @@ def create_issue(
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id, embedded=True)
     record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                     action="created", details={})
+    if issue.pr_auto_complete_disabled:
+        record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
+                        action="pr_auto_complete_changed", details={"disabled": True})
     if issue.unblock_json:
         record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                         action="blocked_on", details=unblock_view(session, issue.unblock_json))

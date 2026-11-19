@@ -627,15 +627,34 @@ def issue_batch_update(session: Session, ctx: TeamContext, ident: RunIdentity, a
 
 
 @_tool("issue_delete", "issue",
-       "Permanently delete one or more explicitly named issues. Use only after the user has confirmed the exact issues. "
+       "Check deletion eligibility with dry_run, or permanently delete the exact issues the user confirmed. "
        "Current creator, owner and admin permissions apply to every issue.",
        {"issue_ids": _p("array", "Exact issue IDs or identifiers", items={"type": "string"}, minItems=1, maxItems=100),
+        "dry_run": _p("boolean", "Validate each reference and its deletion permission without deleting"),
         "confirmed": _p("boolean", "The user has confirmed these exact issues should be deleted")},
-       required=("issue_ids", "confirmed"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+       required=("issue_ids",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
 def issue_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    if ident.actor_type != ACTOR_MEMBER or args["confirmed"] is not True:
+    if ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("issue deletion is restricted to member accounts", "team_issue_delete_forbidden")
+    refs = args["issue_ids"]
+    if not 1 <= len(refs) <= 100:
+        raise _bad("issue_ids must contain 1 to 100 references")
+    if args.get("dry_run"):
+        allowed = _svc(ctx, "issues", "can_delete_issue")
+        results = []
+        for ref in dict.fromkeys(refs):
+            try:
+                issue = _issue(session, ctx, ident, ref)
+            except TeamError as error:
+                results.append({"reference": ref, "can_delete": False, "code": error.code})
+            else:
+                eligible = allowed(session, issue, **_actor(ident))
+                results.append({"reference": ref, "issue_id": issue.id, "can_delete": eligible,
+                                **({} if eligible else {"code": "team_issue_delete_forbidden"})})
+        return {"dry_run": True, "results": results}
+    if args.get("confirmed") is not True:
         raise TeamForbidden("issue deletion requires explicit confirmation from the user", "team_issue_delete_forbidden")
-    ids = [_issue(session, ctx, ident, ref).id for ref in args["issue_ids"]]
+    ids = [_issue(session, ctx, ident, ref).id for ref in refs]
     count = _svc(ctx, "issues", "batch_delete")(session, ctx, ident.space_id, ids, **_actor(ident))
     return {"deleted": count}
 

@@ -53,10 +53,10 @@ export const ISSUES_SCOPE = ISSUES_VIEW_SCOPE;
 
 const EMPTY_VIEWS: SavedView[] = [];
 
-export function useSavedViews(spaceId: string) {
+export function useSavedViews(spaceId: string, scope: 'issues' | 'my' = ISSUES_SCOPE) {
   // 置顶在共享缓存里（侧栏、任务菜单也用）；这里只取视图
   const pins = usePinList(spaceId).data;
-  const query = useQuery(savedViewsOptions(spaceId), teamQueryClient);
+  const query = useQuery(savedViewsOptions(spaceId, scope), teamQueryClient);
   const views = query.data ?? EMPTY_VIEWS;
   const loaded = !query.isPending || !spaceId;
   // 增删改之后让列表重取；别处改了由 `issue_view:` 事件规则失效
@@ -157,7 +157,7 @@ export function ViewActions({
   const update = async () => {
     if (!active) return;
     try {
-      onSaved(await patchView(active, { config: { ...config, scope: ISSUES_SCOPE } }));
+      onSaved(await patchView(active, { config: { ...config, scope: active.config.scope ?? ISSUES_SCOPE } }));
       setError(null);
     } catch (e) {
       setError(viewError(e));
@@ -216,12 +216,14 @@ export function SaveViewDialog({
   open,
   onOpenChange,
   config,
+  scope = ISSUES_SCOPE,
   onSaved,
 }: {
   spaceId: string;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   config: ViewConfig;
+  scope?: 'issues' | 'my';
   onSaved: (view: SavedView) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
@@ -242,8 +244,8 @@ export function SaveViewDialog({
     try {
       const view = await teamApi.post<SavedView>(`/team/v1/spaces/${spaceId}/issue-views`, {
         name: name.trim(),
-        shared,
-        config: { ...config, scope: ISSUES_SCOPE },
+        shared: scope === ISSUES_SCOPE && shared,
+        config: { ...config, scope },
       });
       onSaved(view);
       onOpenChange(false);
@@ -267,10 +269,10 @@ export function SaveViewDialog({
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit();
         }}
       />
-      <label className="flex items-center gap-2 text-sm">
+      {scope === ISSUES_SCOPE && <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
         {t('shareWithTeam')}
-      </label>
+      </label>}
       <div className="mt-2 flex items-center justify-end gap-2">
         {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
         <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
