@@ -645,9 +645,6 @@ SET @db := DATABASE();
 SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_projects' AND COLUMN_NAME = 'visibility'), 'DO 0', 'ALTER TABLE team_projects ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT ''workspace''');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
-SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_projects' AND COLUMN_NAME = 'folder_id'), 'DO 0', 'ALTER TABLE team_projects ADD COLUMN folder_id VARCHAR(64) NULL');
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_blobs' AND COLUMN_NAME = 'project_id'), 'DO 0', 'ALTER TABLE team_blobs ADD COLUMN project_id VARCHAR(64) NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
@@ -661,20 +658,15 @@ CREATE TABLE IF NOT EXISTS team_project_members (
 	KEY idx_team_project_members_user (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS team_project_folders (
-	id VARCHAR(64) NOT NULL,
-	space_id VARCHAR(64) NOT NULL,
-	name VARCHAR(64) NOT NULL,
-	created_at VARCHAR(40) NOT NULL,
-	PRIMARY KEY (id),
-	KEY idx_team_project_folders_space (space_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE IF NOT EXISTS team_project_preferences (
 	space_id VARCHAR(64) NOT NULL,
 	user_id VARCHAR(64) NOT NULL,
 	config_json JSON NOT NULL,
 	PRIMARY KEY (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+UPDATE team_project_preferences
+SET config_json = JSON_SET(config_json, '$.group', 'none')
+WHERE JSON_EXTRACT(config_json, '$.group') = JSON_EXTRACT('{"group":"folder"}', '$.group');
 
 -- END TEAM PROJECT ACCESS

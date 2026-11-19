@@ -428,8 +428,6 @@ export function ProjectDetailPage() {
             </TeamTip>
             <SubscribeProjectButton projectId={project.id} spaceId={spaceId} />
             <ProjectMenu
-              project={project}
-              spaceId={spaceId}
               className="flex h-7 w-7 items-center justify-center"
               pinned={isPinned}
               onRename={() => setTitleDraft(project.title)}

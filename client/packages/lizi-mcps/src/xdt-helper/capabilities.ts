@@ -417,7 +417,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '工作流步骤可交给小队，由队长接手。新建工作流状态时可指定图标。issue_status_list / issue_status_get 可读团队状态库，所有者和管理员可用 issue_status_create / issue_status_update / issue_status_archive 管理状态。图标填空字符串可恢复分类默认图标。任务或命名工作流仍在使用的状态暂不能归档。',
       'Team 工具：可使用 GitLab MR 链接或已同步 ID 为指定任务关联 MR，解除时也支持任务中唯一的 MR 编号。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。',
       '任务视图的「显示」可打开合并请求徽标或表格列，查看已关联 MR 的状态与剩余数量。',
-      '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。整个团队空间共享项目文件夹，项目列表的表格、看板和显示偏好按用户同步。',
+      '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。项目列表支持批量归档和恢复，归档时有影响提示及撤销入口。project_set_archived 返回本次暂停的 paused_autopilot_ids；恢复项目后自动化继续保持暂停，需手动恢复。批量任务更新可以改项目、父任务、标签、日期、子任务阶段和自定义属性，并返回逐条结果。Team 批量工具栏直接提供标签、项目和截止日期，其余操作在「更多操作」。工具 issue_batch_update 支持 validate_only 预检字段。',
       'Solo 可以在团队空间管理自己的保存视图。永久删除任务前，可用 issue_delete 的 dry_run 预检准确范围并取得用户确认，执行后逐条返回删除与跳过结果。',
       '任务时间线按页加载，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',

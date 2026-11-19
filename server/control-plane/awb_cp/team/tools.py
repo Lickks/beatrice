@@ -1410,7 +1410,6 @@ _PROJECT_REF = _p("string", "Project id or title")
 _PROJECT_PROPS = {
     "visibility": _p("string", "Project access (people can change it)", enum=["workspace", "private"]),
     "member_ids": _p("array", "Team member IDs to add to a private project", items={"type": "string", "maxLength": 64}),
-    "folder_id": _p(["string", "null"], "Project folder ID, or null to move to the top level"),
     "title": _p("string", "Project title"),
     "description": _p("string", "Description (included in the context of runs on its issues)"),
     "icon": _p("string", "Emoji icon"),
@@ -1453,35 +1452,6 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return {"projects": _svc(ctx, "projects", "list_projects")(session, ident.space_id,
                                                              access.for_identity(session, ident), args)}
-
-
-@_tool("project_folder_list", "project", "List shared project folders for this team space.")
-def project_folder_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return {"folders": _svc(ctx, "projects", "list_folders")(session, ident.space_id)}
-
-
-@_tool("project_folder_create", "project", "Create a project folder and optionally move a visible project into it.",
-       {"name": _p("string", "Folder name", minLength=1, maxLength=64), "project_id": _PROJECT_REF},
-       required=("name",), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
-def project_folder_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    target = _project(session, ident, args["project_id"]).id if args.get("project_id") else None
-    return _svc(ctx, "projects", "save_folder")(session, ctx, ident.space_id, ident.employee_id,
-                                               name=args["name"], project_id=target)
-
-
-@_tool("project_folder_rename", "project", "Rename a shared project folder.",
-       {"folder_id": _p("string", "Folder ID"), "name": _p("string", "New name", minLength=1, maxLength=64)},
-       required=("folder_id", "name"), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
-def project_folder_rename(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return _svc(ctx, "projects", "save_folder")(session, ctx, ident.space_id, ident.employee_id,
-                                               name=args["name"], folder_id=args["folder_id"])
-
-
-@_tool("project_folder_delete", "project", "Remove a shared project folder and move its projects to the top level.",
-       {"folder_id": _p("string", "Folder ID")}, required=("folder_id",),
-       visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
-def project_folder_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return _svc(ctx, "projects", "delete_folder")(session, ident.space_id, args["folder_id"], ident.employee_id)
 
 
 @_tool("project_get", "project", "One project with its resources (multica project get).", {"project_id": _PROJECT_REF},

@@ -28,12 +28,6 @@ export type ProjectPriority = (typeof PROJECT_PRIORITIES)[number];
 
 export type ProjectVisibility = 'workspace' | 'private';
 
-export interface ProjectFolder {
-  id: string;
-  name: string;
-  created_at: string;
-}
-
 export interface TeamProject {
   id: string;
   space_id: string;
@@ -45,7 +39,6 @@ export interface TeamProject {
   lead_type: 'member' | 'employee' | null;
   lead_id: string | null;
   workflow_id?: string | null;
-  folder_id?: string | null;
   visibility?: ProjectVisibility;
   last_activity_at?: string;
   archived_at?: string | null;

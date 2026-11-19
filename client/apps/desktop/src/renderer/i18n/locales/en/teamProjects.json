@@ -20,16 +20,6 @@
     "join": "Join",
     "joined": "Joined"
   },
-  "folder": {
-    "label": "Folder",
-    "root": "Top level",
-    "new": "New folder",
-    "rename": "Rename folder",
-    "delete": "Delete folder",
-    "deleteHint": "Projects in this folder move to the top level.",
-    "name": "Folder name",
-    "move": "Move to folder"
-  },
   "view": {
     "board": "Board",
     "groupBy": "Group by",
@@ -114,9 +104,6 @@
     "insteadHint": "Archiving keeps the project, its tasks, and its history so you can restore it later."
   },
   "action": {
-    "copyTitleLink": "Copy link with title",
-    "titleLinkCopied": "Title and link copied",
-    "titleLinkFailed": "Could not copy title and link",
     "archiveProject": "Archive project",
     "restoreProject": "Restore project",
     "deletingProject": "Deleting…",

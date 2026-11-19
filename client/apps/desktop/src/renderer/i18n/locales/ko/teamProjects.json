@@ -20,16 +20,6 @@
     "join": "참여",
     "joined": "참여함"
   },
-  "folder": {
-    "label": "폴더",
-    "root": "최상위",
-    "new": "새 폴더",
-    "rename": "폴더 이름 변경",
-    "delete": "폴더 삭제",
-    "deleteHint": "폴더의 프로젝트는 최상위로 이동합니다.",
-    "name": "폴더 이름",
-    "move": "폴더로 이동"
-  },
   "view": {
     "board": "보드",
     "groupBy": "그룹화",
@@ -111,9 +101,6 @@
     "insteadHint": "보관하면 프로젝트, 작업, 기록을 유지하고 나중에 복원할 수 있습니다."
   },
   "action": {
-    "copyTitleLink": "제목과 링크 복사",
-    "titleLinkCopied": "제목과 링크를 복사했습니다",
-    "titleLinkFailed": "제목과 링크를 복사할 수 없습니다",
     "archiveProject": "프로젝트 보관",
     "restoreProject": "프로젝트 복원",
     "deletingProject": "삭제 중…",

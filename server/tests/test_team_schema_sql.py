@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awb_cp.team.schema_sql import BEGIN, END, SQL_DIR, TARGETS, image_sizes_upgrade, issue_requester_upgrade, render
+from awb_cp.team.schema_sql import BEGIN, END, SQL_DIR, TARGETS, image_sizes_upgrade, issue_requester_upgrade, project_access_upgrade, render
 
 
 def test_generated_team_tables_match_orm() -> None:
@@ -15,6 +15,7 @@ def test_generated_team_tables_match_orm() -> None:
     upgrade = (SQL_DIR / "alter-control-1.7.1-to-1.8.0.sql").read_text(encoding="utf-8")
     assert issue_requester_upgrade() in upgrade
     assert image_sizes_upgrade() in upgrade
+    assert project_access_upgrade() in upgrade
 
 
 def test_startup_backfills_direct_issue_requesters_without_attributing_channels() -> None:
@@ -71,3 +72,23 @@ def test_startup_drops_retired_team_employee_custom_args_column() -> None:
         assert conn.execute(text("SELECT id FROM team_employee_revisions")).scalars().all() == ["r2"]
     ControlStore(engine=engine)  # 可重入
 
+
+
+def test_startup_migrates_folder_grouping_without_resetting_other_project_preferences() -> None:
+    from sqlalchemy import create_engine
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamProjectPreference
+
+    engine = create_engine("sqlite://", future=True)
+    store = ControlStore(engine=engine)
+    config = {"mode": "board", "group": "folder", "sort": "last_activity_at", "dir": "desc",
+              "hidden": ["start_date"], "filters": {"status": ["planned"]}}
+    with store._session() as session:
+        session.add(TeamProjectPreference(space_id="s", user_id="u", config_json=config))
+        session.add(TeamProjectPreference(space_id="s", user_id="v", config_json={**config, "group": "lead"}))
+
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        assert session.get(TeamProjectPreference, ("s", "u")).config_json == {**config, "group": "none"}
+        assert session.get(TeamProjectPreference, ("s", "v")).config_json == {**config, "group": "lead"}

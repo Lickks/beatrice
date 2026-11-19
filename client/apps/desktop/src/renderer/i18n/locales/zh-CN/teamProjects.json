@@ -20,16 +20,6 @@
     "join": "加入",
     "joined": "已加入"
   },
-  "folder": {
-    "label": "文件夹",
-    "root": "顶层",
-    "new": "新建文件夹",
-    "rename": "重命名文件夹",
-    "delete": "删除文件夹",
-    "deleteHint": "文件夹内的项目会回到顶层。",
-    "name": "文件夹名称",
-    "move": "移动到文件夹"
-  },
   "view": {
     "board": "看板",
     "groupBy": "分组",
@@ -111,9 +101,6 @@
     "insteadHint": "归档会保留项目、任务和历史，之后可以恢复。"
   },
   "action": {
-    "copyTitleLink": "复制带标题的链接",
-    "titleLinkCopied": "已复制标题和链接",
-    "titleLinkFailed": "复制标题和链接失败",
     "archiveProject": "归档项目",
     "restoreProject": "恢复项目",
     "deletingProject": "正在删除…",

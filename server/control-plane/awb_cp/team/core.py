@@ -429,8 +429,7 @@ class JobRunner:
 #: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只有运行中的员工才用得上的
 #: （唤醒的 checkin、聊天、squad_activity、目标负责人那一侧的账本 / 提问 / 上报 / 提交 / 停下、评估交结论）
 USER_TOOLS = frozenset({
-    "project_member_list", "project_member_add", "project_member_remove", "project_folder_list", "project_folder_create",
-    "project_folder_rename", "project_folder_delete",
+    "project_member_list", "project_member_add", "project_member_remove",
     "issue_batch_update", "issue_delete", "view_create", "view_update", "view_duplicate", "view_delete",
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",

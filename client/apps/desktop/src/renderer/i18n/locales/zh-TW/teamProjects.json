@@ -20,16 +20,6 @@
     "join": "加入",
     "joined": "已加入"
   },
-  "folder": {
-    "label": "資料夾",
-    "root": "頂層",
-    "new": "新增資料夾",
-    "rename": "重新命名資料夾",
-    "delete": "刪除資料夾",
-    "deleteHint": "資料夾中的專案會移回頂層。",
-    "name": "資料夾名稱",
-    "move": "移至資料夾"
-  },
   "view": {
     "board": "看板",
     "groupBy": "群組",
@@ -111,9 +101,6 @@
     "insteadHint": "封存會保留專案、任務和歷史，之後可以還原。"
   },
   "action": {
-    "copyTitleLink": "複製含標題的連結",
-    "titleLinkCopied": "已複製標題和連結",
-    "titleLinkFailed": "無法複製標題和連結",
     "archiveProject": "封存專案",
     "restoreProject": "還原專案",
     "deletingProject": "正在刪除…",

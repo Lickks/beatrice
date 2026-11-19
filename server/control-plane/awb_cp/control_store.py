@@ -401,6 +401,11 @@ class ControlStore:
 
             with self._session() as session:
                 session.execute(text(issue_requester_backfill()))
+        if "team_project_preferences" in existing_tables:
+            from awb_cp.team.schema_sql import project_group_backfill
+
+            with self._session() as session:
+                session.execute(text(project_group_backfill()))
         if "team_chat_submissions" in existing_tables:
             from awb_cp.team.chat import backfill_chat_submissions
 
