@@ -735,7 +735,11 @@ export function SessionContentHeader({
       )}
 
       {/* session-git-pr-context:当前分支 + 关联 PR 徽标(项目任务与对话一致;非 git 目录且无 PR 时自动隐藏) */}
-      <GitContextBadge session={session} />
+      <GitContextBadge
+        session={session}
+        onArchive={!isArchived && !remoteWritesBlocked && !session.deviceLinkDeviceId && session.source !== 'review'
+          ? handleArchive : undefined}
+      />
 
       {/* 导出 .cshare 弹窗:仅打开时挂载,与 SessionItem 同款。 */}
       {shareExportOpen && (

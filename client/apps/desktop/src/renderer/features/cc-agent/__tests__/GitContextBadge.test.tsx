@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Tooltip } from '@/components/ui/tooltip';
@@ -36,6 +36,7 @@ const dialogueSession = {
 afterEach(() => {
   cleanup();
   gitContextMock.mockReset();
+  vi.unstubAllGlobals();
 });
 
 describe('GitContextBadge', () => {
@@ -85,5 +86,33 @@ describe('GitContextBadge', () => {
     );
 
     expect(container.innerHTML).toBe('');
+  });
+
+  it.each(['merged', 'open'] as const)('archives only after both associated links are merged (%s)', async (mrStatus) => {
+    const github = { id: 'gh', sessionId: 'session-1', owner: 'example', repo: 'repo', prNumber: 7,
+      url: 'https://github.com/example/repo/pull/7', firstSeenAt: 1, lastSeenAt: 2 };
+    const gitlab = { ...github, id: 'gl', provider: 'gitlab' as const,
+      url: 'https://git.example.test/example/repo/-/merge_requests/7' };
+    const getGitLabMrDetails = vi.fn(async () => ({ ok: true, status: mrStatus }));
+    vi.stubGlobal('electronAPI', { gitContext: {
+      listPrRefs: vi.fn(async () => [github, gitlab]),
+      getPrStatuses: vi.fn(async () => [{ ...github, ok: true, status: 'merged' }]),
+      getGitLabMrDetails,
+    } });
+    gitContextMock.mockReturnValue({
+      head: null, branchSource: null, prRefs: [github, gitlab], prStatuses: new Map(), refreshHead: vi.fn(),
+    });
+    const onArchive = vi.fn(async () => {});
+    render(<Tooltip.Provider><GitContextBadge session={dialogueSession} onArchive={onArchive} /></Tooltip.Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /#7/ }));
+    await waitFor(() => expect(getGitLabMrDetails).toHaveBeenCalledOnce());
+    const name = 'ccAgent.sidebar.confirmArchive.confirm';
+    if (mrStatus === 'open') {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    } else {
+      fireEvent.click(await screen.findByRole('button', { name }));
+      await waitFor(() => expect(onArchive).toHaveBeenCalledOnce());
+      expect(getGitLabMrDetails).toHaveBeenCalledTimes(2);
+    }
   });
 });

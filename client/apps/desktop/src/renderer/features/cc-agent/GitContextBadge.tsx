@@ -16,7 +16,7 @@
  */
 
 import { isDialogueSession } from '@/lib/sessionKind';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GitBranch, GitPullRequest, MessageSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,8 +33,38 @@ import { prNumberLabel, prStatusKey, MAX_STATUS_QUERIES } from '@/lib/prStatus';
 import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
 import { PR_STATUS_COLOR, PR_STATUS_ICON, pickBranchLabel } from './gitContextPrVisuals';
 import { isTrustedGitHeadSource } from '@/features/git/gitBranchSwitcherLogic';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 
-export function GitContextBadge({ session }: { session: Session }) {
+async function allSessionPrsMerged(
+  sessionId: string,
+  isCurrent: () => boolean,
+  openMr?: { url: string; result: Promise<PrStatusResult | undefined> },
+): Promise<boolean> {
+  const api = window.electronAPI.gitContext;
+  try {
+    const refs = await api.listPrRefs(sessionId);
+    if (!refs.length) return false;
+    for (let start = 0; start < refs.length; start += MAX_STATUS_QUERIES) {
+      if (!isCurrent()) return false;
+      const batch = refs.slice(start, start + MAX_STATUS_QUERIES);
+      const result = await Promise.all(batch.map(async (ref) => {
+        if (ref.provider === 'gitlab') {
+          return openMr?.url === ref.url
+            ? openMr.result
+            : api.getGitLabMrDetails({ sessionId, url: ref.url });
+        }
+        const statuses = await api.getPrStatuses([{ owner: ref.owner, repo: ref.repo, prNumber: ref.prNumber }]);
+        return statuses.find((status) => prStatusKey(status) === prStatusKey(ref));
+      }));
+      if (result.some((status) => !status?.ok || status.status !== 'merged')) return false;
+    }
+    return isCurrent();
+  } catch {
+    return false;
+  }
+}
+
+export function GitContextBadge({ session, onArchive }: { session: Session; onArchive?: () => Promise<void> }) {
   const { t } = useTranslation();
   const { head, branchSource, prRefs, prStatuses, refreshHead } = useSessionGitContext(session);
 
@@ -96,33 +126,80 @@ export function GitContextBadge({ session }: { session: Session }) {
       )}
 
       {prRefs.slice(0, MAX_STATUS_QUERIES).map((ref) => (
-        <PrChip key={`${session.id}:${ref.id}`} prRef={ref} status={prStatuses.get(prStatusKey(ref))} />
+        <PrChip
+          key={`${session.id}:${ref.id}`}
+          prRef={ref}
+          status={prStatuses.get(prStatusKey(ref))}
+          refIdentity={prRefs.map(prStatusKey).join('\n')}
+          onArchive={onArchive}
+        />
       ))}
     </div>
   );
 }
 
-function PrChip({ prRef, status: githubStatus }: { prRef: SessionPrRef; status: PrStatusResult | undefined }) {
+function PrChip({ prRef, status: githubStatus, refIdentity, onArchive }: {
+  prRef: SessionPrRef;
+  status: PrStatusResult | undefined;
+  refIdentity: string;
+  onArchive?: () => Promise<void>;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [mrStatus, setMrStatus] = useState<PrStatusResult>();
   const [loading, setLoading] = useState(false);
+  const [archiveReady, setArchiveReady] = useState<string | null>(null);
+  const [checkingArchive, setCheckingArchive] = useState(false);
+  const currentRef = useRef<string | null>(null);
   const gitlab = prRef.provider === 'gitlab';
+  const canArchive = Boolean(onArchive);
+  currentRef.current = open && canArchive ? refIdentity : null;
+  useEffect(() => () => { currentRef.current = null; }, []);
   useEffect(() => {
-    if (!open || !gitlab) return;
+    setArchiveReady(null);
+    if (!open) return;
     let cancelled = false;
-    setLoading(true);
-    void window.electronAPI.gitContext.getGitLabMrDetails({
+    const owner = getDataOwnerGeneration();
+    const isCurrent = () => !cancelled && isDataOwnerGenerationCurrent(owner);
+    const details = gitlab ? window.electronAPI.gitContext.getGitLabMrDetails({
       sessionId: prRef.sessionId, url: prRef.url,
-    }).then((detail) => {
-      if (!cancelled) setMrStatus(detail);
-    }).catch(() => {
-      if (!cancelled) setMrStatus(undefined);
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
+    }).catch(() => undefined) : undefined;
+    if (details) {
+      setLoading(true);
+      void details.then((detail) => {
+        if (isCurrent()) {
+          setMrStatus(detail);
+          setLoading(false);
+        }
+      });
+    }
+    if (canArchive) {
+      void allSessionPrsMerged(prRef.sessionId, isCurrent,
+        details ? { url: prRef.url, result: details } : undefined).then((merged) => {
+        if (isCurrent()) setArchiveReady(merged ? refIdentity : null);
+      });
+    }
     return () => { cancelled = true; };
-  }, [gitlab, open, prRef.sessionId, prRef.url]);
+  }, [canArchive, gitlab, open, prRef.sessionId, prRef.url, refIdentity]);
+
+  async function archiveTask() {
+    if (!onArchive || checkingArchive || archiveReady !== refIdentity) return;
+    const owner = getDataOwnerGeneration();
+    setCheckingArchive(true);
+    try {
+      if (!await allSessionPrsMerged(prRef.sessionId,
+        () => isDataOwnerGenerationCurrent(owner) && currentRef.current === refIdentity)) {
+        setArchiveReady(null);
+        return;
+      }
+      setOpen(false);
+      await onArchive();
+    } catch {
+      toast.error(t('ccAgent.sidebar.archiveFailed'));
+    } finally {
+      setCheckingArchive(false);
+    }
+  }
 
   const status = gitlab ? mrStatus : githubStatus;
   const numberLabel = prNumberLabel(prRef);
@@ -210,6 +287,11 @@ function PrChip({ prRef, status: githubStatus }: { prRef: SessionPrRef; status: 
             <Button size="sm" variant="secondary" onClick={openLink}>{t('chat.markdownRenderer.openInDefaultBrowser')}</Button>
             <Button size="sm" variant="secondary" tone="quiet" onClick={copyLink}>{t('chat.markdownRenderer.copyLink')}</Button>
             {prRef.manual && <Button size="sm" variant="secondary" tone="quiet" onClick={remove}>{t('ccAgent.gitContext.pr.removeFromHeader')}</Button>}
+            {onArchive && archiveReady === refIdentity && (
+              <Button size="sm" variant="secondary" tone="quiet" disabled={checkingArchive} onClick={() => void archiveTask()}>
+                {t('ccAgent.sidebar.confirmArchive.confirm')}
+              </Button>
+            )}
           </div>
       </PopoverContent>
     </Popover>
