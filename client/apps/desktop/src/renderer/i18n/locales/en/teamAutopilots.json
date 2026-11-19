@@ -135,6 +135,7 @@
     "monthDay": "Day of month",
     "monthDayOption": "Day {{day}}",
     "time": "Time",
+    "hour": "Hour",
     "minute": "Minute",
     "cron": "Cron",
     "timezone": "Timezone",

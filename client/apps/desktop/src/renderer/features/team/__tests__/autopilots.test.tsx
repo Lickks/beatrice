@@ -211,7 +211,8 @@ describe('AutopilotsPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'schedule.repeat' }));
     fireEvent.click(await screen.findByRole('option', { name: 'schedule.modes.yearly' }));
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 1 1 *');
-    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.hour'), { target: { value: '18' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.minute'), { target: { value: '30' } });
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('30 18 1 1 *');
 
     // 没填名称和执行者时创建不提交，就地提示
@@ -581,7 +582,8 @@ describe('AutopilotDetailPage repair entry and links', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
-    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.hour'), { target: { value: '18' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.minute'), { target: { value: '30' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(api.patch.mock.calls.map(([p]) => p)).toEqual([
       '/team/v1/autopilots/a1/triggers/tr1', '/team/v1/autopilots/a1',
@@ -608,7 +610,8 @@ describe('AutopilotDetailPage repair entry and links', () => {
     renderDetail();
     fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.hour'), { target: { value: '18' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.minute'), { target: { value: '30' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe('dialog.scheduleSavedOnly');
     expect(api.patch.mock.calls[1][1].subscriber_ids).toEqual(['u-alice']);
@@ -1002,7 +1005,8 @@ describe('AutopilotDetailPage 详情（desk 迁移）', () => {
     renderDetail();
     fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.hour'), { target: { value: '18' } });
+    fireEvent.change(within(dialog).getByLabelText('schedule.minute'), { target: { value: '30' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'detail.triggers' })).getByText('30 18 * * *')).toBeTruthy());
   });
@@ -1086,15 +1090,23 @@ describe('自动化时间表编辑器（desk 迁移）', () => {
     return <ScheduleEditor spaceId="s1" value={v} onChange={setV} />;
   }
 
-  it('the time box steps by a minute with ↑ ↓ and wraps across midnight', () => {
+  it('steps each time segment with arrows and preserves system modifier shortcuts', () => {
     api.post.mockResolvedValue({ next_runs: [] });
     render(<Host cron="59 23 * * *" />);
-    const time = screen.getByLabelText('schedule.time') as HTMLInputElement;
-    expect(time.value).toBe('23:59');
-    fireEvent.keyDown(time, { key: 'ArrowUp' });
-    expect(time.value).toBe('00:00');
-    fireEvent.keyDown(time, { key: 'ArrowDown' });
-    expect(time.value).toBe('23:59');
+    const time = screen.getByRole('group', { name: 'schedule.time' });
+    const hours = within(time).getByLabelText('schedule.hour') as HTMLInputElement;
+    const minutes = within(time).getByLabelText('schedule.minute') as HTMLInputElement;
+    expect([hours.value, minutes.value]).toEqual(['23', '59']);
+    expect(fireEvent.keyDown(hours, { key: 'ArrowUp', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(hours, { key: 'ArrowDown', metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(minutes, { key: 'ArrowUp', altKey: true })).toBe(true);
+    expect([hours.value, minutes.value]).toEqual(['23', '59']);
+    fireEvent.keyDown(minutes, { key: 'ArrowUp', shiftKey: true });
+    expect([hours.value, minutes.value]).toEqual(['23', '00']);
+    fireEvent.keyDown(hours, { key: 'ArrowUp' });
+    expect([hours.value, minutes.value]).toEqual(['00', '00']);
+    fireEvent.keyDown(hours, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(minutes);
   });
 
   it('every-N-hours: the window starts 0 and ends 23, typed values follow into the cron, the number boxes wrap and clamp', async () => {
