@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   acc, after, app, before, chooseEngine, chooseModel, closeMenus, currentEngine, deleteSession, detach,
-  ensureFixtureProject, node, openNewDraftForProject, press, sendChatMessage, sessionRow, test, waitSessionIdle,
+  ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, sessionRow, test, waitSessionIdle,
 } from './desktop.mjs';
 
 /** 两个引擎的模型目录里都有、出字快的模型。 */
@@ -14,16 +14,32 @@ let originalEngine;
 let originalShowsTokens;
 
 async function showTaskTokens(enabled) {
-  await closeMenus(page);
-  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
   const submenu = page.getByRole('menuitem', { name: /^任务信息/ });
-  await submenu.hover();
   const option = page.getByRole('menuitem', { name: 'Token', exact: true });
-  await option.waitFor();
-  const selected = await option.locator('svg.lucide-check').count() > 0;
-  if (selected !== enabled) await press(option);
-  await closeMenus(page);
-  return selected;
+  let originallySelected;
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await closeMenus(page);
+    try {
+      await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+      await submenu.focus({ timeout: 3000 });
+      await page.keyboard.press('ArrowRight');
+      await option.waitFor({ timeout: 3000 });
+      const mark = option.locator('svg.lucide-check');
+      const selected = await mark.count() > 0;
+      originallySelected ??= selected;
+      if (selected !== enabled) {
+        await option.focus();
+        await page.keyboard.press('Enter');
+        await mark.waitFor({ state: enabled ? 'attached' : 'detached', timeout: 3000 });
+      }
+      await closeMenus(page);
+      return originallySelected;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 const created = [];
@@ -87,8 +103,11 @@ for (const engine of ['Claude', 'Codex']) {
       `底栏显示 ${number}${suffix} tokens，服务端记账 ${expected} tokens`);
     await chip.hover();
     await page.getByText('本任务 Token 统计最近 30 天已入账的用量。', { exact: true }).waitFor();
-    const sidebarTokens = sessionRow(page, id).getByTitle('本任务 Token 统计最近 30 天已入账的用量。');
+    const row = sessionRow(page, id);
+    // 完成未读提示会占用任务信息槽，点击会话后再查这一格。
+    await row.click();
+    const sidebarTokens = row.getByTitle('本任务 Token 统计最近 30 天已入账的用量。');
     await sidebarTokens.waitFor({ timeout: 30_000 });
-    assert.equal((await sidebarTokens.innerText()).trim(), number + suffix);
+    assert.equal((await sidebarTokens.innerText()).trim().replace(/^·\s*/, ''), number + suffix);
   });
 }
