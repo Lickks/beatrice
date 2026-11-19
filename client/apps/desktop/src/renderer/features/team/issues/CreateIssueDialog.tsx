@@ -21,12 +21,14 @@
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。大输入框和描述一样能 @、打任务编号变提及、粘贴图片原位（数字员工建任务时才挂到新任务上）。默认手动，记住上次切到的模式；
  * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
  * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
+ * 从父任务打开时预填其负责人。手动复制的标签、开始日期和自定义属性留在手动草稿。
  *
  * 从评论创建子任务（`anchorCommentId`，照 Multica 从评论菜单打开 quick-create）：默认「用数字员工创建」，父任务固定是来源任务；
  * 打开时取来源预览（detail/SourceContext 的预览卡片），两种模式都提交到 `comments/{id}/sub-issues`，带上预览的 token；
  * 来源在预览后变了服务端回 409，这里重取预览、提示再提交一次。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,13 +37,17 @@ import { useNavigate } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { propertyText } from '../issue-views/display';
 import { teamPath } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { issueDetailOptions } from '../query/issueDetail';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, useTrayUploads, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
@@ -54,7 +60,7 @@ import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
+import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
 import { useIssueDispatchNotice } from './runConfirm';
 import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -244,19 +250,21 @@ function ParentPicker({
 /** 409 ``active_duplicate_issue`` 带回的那条已有任务 */
 type DuplicateIssue = { id: string; identifier: string; title: string };
 
-function ParentFieldPicker({ parent, apply }: { parent: TeamIssue; apply: (update: (draft: IssueDraft) => IssueDraft) => void }) {
+function ParentFieldPicker({ parent, apply, disabled }: {
+  parent: TeamIssue;
+  apply: (update: (draft: IssueDraft) => IssueDraft) => void;
+  disabled: boolean;
+}) {
   const { t } = useTranslation('teamIssues');
-  const { properties } = useIssueCatalog();
+  const { actorName, members, properties } = useIssueCatalog();
+  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const fields: { key: string; label: string; value: string; update: (draft: IssueDraft) => IssueDraft }[] = [];
-  if (parent.priority !== 'none') fields.push({
-    key: 'priority', label: t('field.priority'), value: t(`priority.${parent.priority}`),
-    update: (draft) => ({ ...draft, priority: parent.priority }),
-  });
-  if (parent.labels.length) fields.push({
-    key: 'labels', label: t('field.labels'), value: parent.labels.map((label) => label.name).join('、'),
-    update: (draft) => ({ ...draft, label_ids: parent.labels.map((label) => label.id) }),
-  });
+  const fields: { key: string; label: string; value: string; update: (draft: IssueDraft) => IssueDraft }[] = [
+    { key: 'priority', label: t('field.priority'), value: t(`priority.${parent.priority}`),
+      update: (draft) => ({ ...draft, priority: parent.priority }) },
+    { key: 'labels', label: t('field.labels'), value: parent.labels.map((label) => label.name).join(', ') || t('label.none'),
+      update: (draft) => ({ ...draft, label_ids: parent.labels.map((label) => label.id) }) },
+  ];
   for (const field of ['start_date', 'due_date'] as const) {
     const value = parent[field];
     if (value) fields.push({
@@ -267,30 +275,55 @@ function ParentFieldPicker({ parent, apply }: { parent: TeamIssue; apply: (updat
   for (const property of properties) {
     const value = parent.properties?.[property.id];
     if (property.archived_at || value == null) continue;
+    if (property.type === 'actor' || property.type === 'multi_actor') {
+      const refs = Array.isArray(value) ? value : [value];
+      if (!refs.every((ref) => members.some((member) => ref === `member:${member.user_id}`))) continue;
+    }
     fields.push({
-      key: property.id, label: property.name, value: typeof value === 'string' ? value : JSON.stringify(value),
-      update: (draft) => ({ ...draft, properties: { ...draft.properties, [property.id]: value } }),
+      key: `property:${property.id}`, label: property.name, value: propertyText(property, value, actorName),
+      update: (draft) => ({ ...draft, properties: { ...draft.properties, [property.id]: Array.isArray(value) ? [...value] : value } }),
     });
   }
-  if (!fields.length) return null;
+  const chosen = fields.filter((field) => selected.includes(field.key));
   return (
-    <details className="mx-6 mb-2 shrink-0 rounded border border-[var(--border-default)] px-2 py-1.5 text-xs">
-      <summary className="cursor-pointer">{t('create.copyParentFields')}</summary>
-      <div className="mt-2 flex max-h-40 flex-col gap-1 overflow-y-auto">
-        {fields.map(({ key, label, value }) => (
-          <label key={key} className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-[var(--surface-hover)]">
-            <input type="checkbox" checked={selected.includes(key)} onChange={(e) =>
-              setSelected((old) => e.target.checked ? [...old, key] : old.filter((item) => item !== key))} />
-            <span className="max-w-[45%] truncate font-medium" title={label}>{label}</span>
-            <span className="min-w-0 truncate text-[var(--text-secondary)]" title={value}>{value}</span>
-          </label>
-        ))}
-      </div>
-      <Button type="button" size="xs" variant="secondary" className="mt-2" disabled={!selected.length} onClick={() => {
-        apply((draft) => fields.filter((field) => selected.includes(field.key)).reduce((next, field) => field.update(next), draft));
-        setSelected([]);
-      }}>{t('create.applyParentFields')}</Button>
-    </details>
+    <Popover open={open} onOpenChange={(next) => {
+      if (next) setSelected([]);
+      setOpen(next);
+    }}>
+      <PopoverTrigger asChild>
+        <Button type="button" size="xs" variant="secondary" compact tone="quiet" disabled={disabled}>
+          {t('create.copyParentFields')}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label={t('create.copyParentFields')}
+        className="z-[10001] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 p-3 text-xs"
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <p className="text-[var(--text-secondary)]">{t('create.copyParentDescription', { identifier: parent.identifier })}</p>
+        <div className="max-h-48 overflow-y-auto">
+          {fields.map(({ key, label, value }) => (
+            <label key={key} className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-1.5 hover:bg-[var(--surface-hover)]">
+              <input type="checkbox" aria-label={label} checked={selected.includes(key)} onChange={(e) =>
+                setSelected((old) => e.target.checked ? [...old, key] : old.filter((item) => item !== key))} />
+              <span className="min-w-0 flex-1 break-words">{label}</span>
+              <span className="min-w-0 max-w-[45%] break-words text-right text-[var(--text-secondary)]">{value}</span>
+            </label>
+          ))}
+        </div>
+        <p className="text-[var(--text-secondary)]">{t('create.copyParentManualOnly')}</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="xs" variant="secondary" compact tone="quiet" onClick={() => setOpen(false)}>
+            {t('action.cancel')}
+          </Button>
+          <Button type="button" size="xs" variant="primary" compact disabled={!chosen.length || disabled} onClick={() => {
+            apply((draft) => chosen.reduce((next, field) => field.update(next), draft));
+            setOpen(false);
+          }}>{t('create.applyParentFields', { count: chosen.length })}</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -317,7 +350,17 @@ export function CreateIssueDialog({
   const common = useTranslation().t;
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
-  const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
+  const seededAssignee = copyFromParent && copyFromParent.id === defaults?.parent_id && copyFromParent.assignee_id && copyFromParent.assignee_type
+    ? { assignee_type: copyFromParent.assignee_type, assignee_id: copyFromParent.assignee_id }
+    : {};
+  const initialDraft = { ...EMPTY, ...seededAssignee, ...defaults };
+  const [draft, setDraft] = useState<IssueDraft>(initialDraft);
+  const parentQuery = useQuery({
+    ...issueDetailOptions(draft.parent_id ?? ''),
+    enabled: open && !!draft.parent_id,
+  }, teamQueryClient);
+  const parent = parentQuery.isError ? undefined : [parentQuery.data, copyFromParent]
+    .find((candidate) => candidate && candidate.id === draft.parent_id && candidate.space_id === spaceId);
   const [files, setFilesState] = useState<UploadedBlob[]>([]);
   /** 增删附件：不带预填打开时同步进草稿（Esc 关掉再打开，正文里嵌的图和文件卡片都还在） */
   const setFiles = (update: (cur: UploadedBlob[]) => UploadedBlob[]) =>
@@ -464,7 +507,7 @@ export function CreateIssueDialog({
       // 字都写在另一种模式里：先不带过来，顶部问一句
       const elsewhere = !!restore && !(startMode === 'agent' ? restore.prompt.trim() : manualWords(saved));
       restoredRef.current = restore ?? null;
-      setDraft(saved ?? { ...EMPTY, ...defaults });
+      setDraft(saved ?? initialDraft);
       setRestoredAt(restore ? restore.savedAt : null);
       setPendingAt(restore && elsewhere ? restore.savedAt : null);
       setFilesState(restore?.files ?? []);
@@ -476,20 +519,20 @@ export function CreateIssueDialog({
       setRevealed(new Set());
       setOpening(null);
       setPrompt(restore?.prompt ?? '');
-      const a = (saved ?? defaults)?.assignee_type;
-      const aid = (saved ?? defaults)?.assignee_id;
+      const { assignee_type: a, assignee_id: aid } = saved ?? initialDraft;
       setActor((a === 'employee' || a === 'squad') && aid ? { type: a, id: aid } : null);
     }
     // defaults 只在打开时取一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const update = (patch: Partial<IssueDraft>) =>
+  const updateDraft = (change: (draft: IssueDraft) => IssueDraft) =>
     setDraft((d) => {
-      const next = { ...d, ...patch };
+      const next = change(d);
       if (keepDraft.current) issueDrafts.save(spaceId, { manual: next });
       return next;
     });
+  const update = (patch: Partial<IssueDraft>) => updateDraft((draft) => ({ ...draft, ...patch }));
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
   /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
@@ -497,7 +540,7 @@ export function CreateIssueDialog({
     restoredRef.current = null;
     setPrompt('');
     setFilesState([]);
-    setDraft({ ...EMPTY, ...defaults });
+    setDraft(initialDraft);
     setRestoredAt(null);
     setPendingAt(null);
     if (mode === 'manual') titleRef.current?.focus();
@@ -549,6 +592,7 @@ export function CreateIssueDialog({
    * 手动的负责人可以带去当「由谁创建」，反过来不带。
    */
   const switchMode = (next: CreateMode) => {
+    if (busy || uploading || picker.editor.current?.hasActiveUploads()) return;
     const snap = restoredRef.current;
     const untouched =
       !!snap &&
@@ -766,19 +810,21 @@ export function CreateIssueDialog({
           <DialogHeader
             title={agent ? t('quick.title') : t('create.title')}
             extra={
-              <TeamTip text={expanded ? t('create.collapse') : t('create.expand')}>
-                <button
-                  type="button"
-                  aria-label={expanded ? t('create.collapse') : t('create.expand')}
-                  className={DIALOG_ICON_BUTTON}
-                  onClick={() => setExpanded((v) => !v)}
-                >
-                  {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                </button>
-              </TeamTip>
+              <>
+                {!agent && parent && <ParentFieldPicker key={parent.id} parent={parent} apply={updateDraft} disabled={busy} />}
+                <TeamTip text={expanded ? t('create.collapse') : t('create.expand')}>
+                  <button
+                    type="button"
+                    aria-label={expanded ? t('create.collapse') : t('create.expand')}
+                    className={DIALOG_ICON_BUTTON}
+                    onClick={() => setExpanded((v) => !v)}
+                  >
+                    {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                  </button>
+                </TeamTip>
+              </>
             }
           />
-          {!agent && copyFromParent && <ParentFieldPicker parent={copyFromParent} apply={setDraft} />}
           {pendingAt !== null ? (
             <div
               className="mx-6 mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-hover-soft)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--text-primary)]"
@@ -870,6 +916,15 @@ export function CreateIssueDialog({
                   resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
                 />
               </Suspense>
+              {catalog.properties.filter((property) => !property.archived_at && Object.hasOwn(draft.properties ?? {}, property.id)).map((property) => (
+                <div key={property.id} className="flex min-h-7 items-center gap-2 text-xs">
+                  <span className="w-28 shrink-0 truncate text-[var(--text-secondary)]" title={property.name}>{property.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <PropertyEditor property={property} value={draft.properties?.[property.id]} onChange={(value) =>
+                      updateDraft((current) => ({ ...current, properties: { ...current.properties, [property.id]: value } }))} />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
           <div className="relative h-0">{picker.popup}</div>
@@ -894,8 +949,12 @@ export function CreateIssueDialog({
               {shown('due_date') && (
                 <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
               )}
-              {draft.parent_id && !anchorCommentId && (
-                <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              {draft.parent_id && (
+                <span className="flex max-w-full items-center gap-1 rounded-md bg-[var(--surface-hover-soft)] px-2 py-1 text-xs text-[var(--text-secondary)]" title={parent?.title}>
+                  <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('field.parent')}</span>
+                  {parent && <span className="min-w-0 truncate">{parent.identifier}</span>}
+                </span>
               )}
               {moreFields}
             </div>
@@ -942,6 +1001,7 @@ export function CreateIssueDialog({
             <TeamTip text={agent ? t('quick.toManualHint') : t('quick.toAgentHint')}>
               <button
                 type="button"
+                disabled={busy || uploading}
                 className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                 onClick={() => switchMode(agent ? 'manual' : 'agent')}
               >

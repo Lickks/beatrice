@@ -158,7 +158,9 @@
     "board": "보드"
   },
   "create": {
-    "applyParentFields": "선택한 필드 적용",
+    "applyParentFields": "선택한 필드 {{count}}개 복사",
+    "copyParentDescription": "{{identifier}}에서 선택한 필드의 현재 값을 복사해 입력값을 바꿉니다.",
+    "copyParentManualOnly": "라벨, 시작일 및 사용자 지정 필드는 수동 생성에 적용됩니다.",
     "copyParentFields": "상위 작업에서 필드 복사",
     "button": "새 이슈",
     "title": "새 이슈",

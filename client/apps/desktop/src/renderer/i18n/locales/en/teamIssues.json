@@ -158,7 +158,10 @@
     "board": "Board"
   },
   "create": {
-    "applyParentFields": "Apply selected fields",
+    "applyParentFields_one": "Copy {{count}} field",
+    "applyParentFields_other": "Copy {{count}} fields",
+    "copyParentDescription": "Copy selected fields from {{identifier}} to replace their current values with a snapshot.",
+    "copyParentManualOnly": "Labels, start date and custom fields apply to manual creation.",
     "copyParentFields": "Copy fields from parent",
     "button": "New issue",
     "title": "New issue",
