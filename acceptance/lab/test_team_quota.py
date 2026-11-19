@@ -13,10 +13,10 @@ from typing import Any, Callable
 
 import pytest
 
-from lab import Cp, Node
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_squads import runs, stop_all
-from test_team_usage import wait_ended
+from test_team_usage import settled_run_usage, wait_ended
 
 TAIL_RE = re.compile(r"\[quota\.window_exhausted(?: resets_at=([^\]\s]+))?(?: payer=([^\]\s]+))?\]")
 HUGE = 9_876_000_000_000  # 远大于任何用例的用量：只为让临时号的额度开始记账
@@ -82,13 +82,14 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
     issues: list[dict[str, Any]] = []
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        emp = new_employee(me, sid, made, access="space", engine=engine)
+        emp = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)
+        description = fake(HAND_IN, {"text": "OK"})
         try:
             set_limit(cp, acct.user_id, HUGE)
-            issues.append(assign(member, sid, emp["id"], "acc-quota-billed",
-                                 "Reply with a one-line comment saying OK on this issue, then stop."))
+            issues.append(assign(member, sid, emp["id"], "acc-quota-billed", description))
             run = wait_ended(me, issues[0]["id"])
             assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+            settled_run_usage(me, issues[0]["id"], run["id"])
             spent = used_tokens(me, emp["id"])
             assert spent > 0, "真跑完的运行没有记下用量"
             # 用量记在叫它干活的临时号头上（最后几轮在运行结束后才转过去，等一会儿）
@@ -98,7 +99,7 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
 
             # 用已经入账的用量把本档压满，让重置后留出足够额度给最后几轮延迟入账的用量。
             set_limit(cp, acct.user_id, spent)
-            issues.append(assign(member, sid, emp["id"], "acc-quota-exhausted"))
+            issues.append(assign(member, sid, emp["id"], "acc-quota-exhausted", description))
             run = first_ended(me, issues[1]["id"])
             assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"
             m = TAIL_RE.search(run["error"] or "")
@@ -124,7 +125,7 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
             assert "充值" not in body and "换模型" not in body, items[0]
             assert inbox_of(me, sid, "quota_exhausted") == [], "员工所有者不该收到别人额度用完的通知"
 
-            issues.append(assign(member, sid, emp["id"], "acc-quota-exhausted-2"))
+            issues.append(assign(member, sid, emp["id"], "acc-quota-exhausted-2", description))
             assert first_ended(me, issues[2]["id"])["failure_reason"] == "quota.window_exhausted"
             time.sleep(5)
             assert len(inbox_of(member, sid, "quota_exhausted")) == 1, "同一档额度用完只该通知一次"
