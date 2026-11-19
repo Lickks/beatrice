@@ -702,25 +702,48 @@ export function ChatWindow({
     },
   }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
 
+  const loadAroundRef = useRef(conversation.loadAround);
+  loadAroundRef.current = conversation.loadAround;
   useEffect(() => {
-    if (focusTarget) void conversation.loadAround(focusTarget).catch((error) => toast.error(decodeTeamError(error).message));
-  }, [focusTarget, chatId, native.loaded]);
+    if (focusTarget && !annotationJump) {
+      void loadAroundRef.current(focusTarget).catch((error) => toast.error(decodeTeamError(error).message));
+    }
+  }, [focusTarget, annotationJump, chatId, native.loaded]);
   useEffect(() => {
-    const scope = annotation.cardRef.current;
-    if (!annotationJump || !scope) return;
-    const observer = new MutationObserver(tryReveal);
-    const timeout = setTimeout(() => {
+    if (!annotationJump || !chatId || !native.loaded) return;
+    let cancelled = false;
+    let observer: MutationObserver | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const unavailable = () => {
       setAnnotationJump(null);
       toast.error(t('annotation.sourceChanged', { ns: 'teamIssues' }));
-    }, 5000);
-    function tryReveal() {
-      if (!annotationJump || !annotation.editAnnotation(annotationJump.id)) return;
-      setAnnotationJump(null);
-    }
-    observer.observe(scope, { childList: true, subtree: true });
-    tryReveal();
-    return () => { observer.disconnect(); clearTimeout(timeout); };
-  }, [annotationJump, annotation.cardRef, annotation.editAnnotation, t]);
+    };
+    void loadAroundRef.current(annotationJump.sourceCommentId).then((found) => {
+      if (cancelled) return;
+      const scope = annotation.cardRef.current;
+      if (!found || !scope) {
+        unavailable();
+        return;
+      }
+      const tryReveal = () => {
+        if (annotation.editAnnotation(annotationJump.id)) setAnnotationJump(null);
+      };
+      observer = new MutationObserver(tryReveal);
+      observer.observe(scope, { childList: true, subtree: true });
+      timeout = setTimeout(unavailable, 5000);
+      tryReveal();
+    }, (error) => {
+      if (!cancelled) {
+        setAnnotationJump(null);
+        toast.error(decodeTeamError(error).message);
+      }
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      clearTimeout(timeout);
+    };
+  }, [annotationJump, chatId, native.loaded, annotation.cardRef, annotation.editAnnotation, t]);
   useEffect(() => () => { if (shareSelectionStore.isActive(shareScope)) shareSelectionStore.exit(); }, [shareScope]);
 
   const composer = (
