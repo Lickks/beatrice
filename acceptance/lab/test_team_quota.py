@@ -62,7 +62,7 @@ def assign(node: Node, sid: str, emp_id: str, title: str, description: str = "")
 
 
 def wait_recovered_retry(node: Node, issue_id: str, retry: dict[str, Any]) -> None:
-    fire = datetime.fromisoformat(retry["fire_at"])
+    fire = datetime.fromisoformat(retry["fire_at"].replace("Z", "+00:00"))
     resumed = until(lambda: next(
         (r for r in runs(node, issue_id) if r["id"] == retry["id"] and r["started_at"]), None),
         "额度恢复后，之前排好的重跑没有开始", timeout=120)
@@ -109,7 +109,7 @@ def test_employee_usage_goes_to_the_caller_and_their_quota_stops_it(cp: Cp, me: 
             retry = until(lambda: [r for r in runs(me, issues[1]["id"]) if r.get("retry_of_run_id") == run["id"]],
                           "额度用完后没有排上重跑")[0]
             assert retry["status"] == "deferred" and retry["attempt"] == run["attempt"], f"{retry!r:.400}"
-            fire = datetime.fromisoformat(retry["fire_at"])
+            fire = datetime.fromisoformat(retry["fire_at"].replace("Z", "+00:00"))
             if m.group(1):
                 assert abs((fire - datetime.fromisoformat(m.group(1))).total_seconds()) < 5, (
                     f"重跑时刻和恢复时间不一致：{retry['fire_at']} vs {m.group(1)}")
