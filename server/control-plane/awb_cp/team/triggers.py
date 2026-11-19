@@ -539,12 +539,16 @@ class TriggerService:
 
     def on_comment_updated(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
-        actor_type: str, actor_id: str, outcomes: list[Any] | None = None, **_: Any,
+        actor_type: str, actor_id: str, run_id: str | None = None, outcomes: list[Any] | None = None, **_: Any,
     ) -> None:
         if self.platform_comment(comment):
             return
         parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
-        run_id = comment.source_run_id if actor_type == ACTOR_EMPLOYEE else None
+        # 新加的 @ 按这次编辑的运行判断权限和自提及。评论仍保留其首次发表的运行，供查看原执行记录。
+        editor_run = session.get(tm.TeamRun, run_id) if run_id and actor_type == ACTOR_EMPLOYEE else None
+        if (editor_run is None or (editor_run.space_id, editor_run.employee_id) != (issue.space_id, actor_id)
+                or (comment.author_type, comment.author_id) != (actor_type, actor_id)):
+            run_id = None
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
                                                 comment_id=comment.id, prev_content=prev_content, run_id=run_id)
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
