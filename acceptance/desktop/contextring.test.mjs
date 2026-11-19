@@ -65,7 +65,13 @@ for (const kind of ['AWB', 'SSH']) {
       await page.getByRole('button', { name: '停止生成', exact: true }).waitFor({ state: 'hidden' });
 
       await runHeaderAction('归档');
-      await page.waitForFunction(() => location.hash === '#/cc-agent/new');
+      const draft = page.getByTestId('create-agent-shell');
+      const archiveDialog = page.getByRole('alertdialog', { name: '归档任务' });
+      await draft.or(archiveDialog).first().waitFor();
+      if (await archiveDialog.isVisible()) {
+        await archiveDialog.getByRole('button', { name: '确认', exact: true }).click();
+      }
+      await draft.waitFor();
       await go(page, route);
       await stream.getByText(prompt, { exact: true }).waitFor();
       await runHeaderAction('取消归档');
@@ -77,18 +83,21 @@ for (const kind of ['AWB', 'SSH']) {
       await sendChatMessage(page, '/compact');
       const confirmation = page.getByRole('alertdialog', { name: '压缩上下文？' });
       const success = page.getByText('上下文已压缩', { exact: true });
-      const failure = page.getByText('压缩失败', { exact: true });
+      const failure = page.getByText(/^(压缩失败|暂无可压缩内容|此会话暂时无法压缩上下文。|请等当前回复结束后再发送 \/compact。)$/);
       await success.or(confirmation).or(failure).first().waitFor({ timeout: 120_000 });
       assert.equal(await confirmation.count(), 0, '/compact 应直接执行');
-      assert.equal(await failure.count(), 0, '冷会话应恢复原线程后压缩');
+      assert.equal(await failure.count(), 0, `冷会话应恢复原线程后压缩，实际为 ${await failure.allTextContents()}`);
       assert.equal(await success.count(), 1);
       await stream.getByText(prompt, { exact: true }).waitFor();
+    } catch (error) {
+      console.error(`D-2280 ${kind} 会话 ${id}：${error.message}`);
+      throw error;
     } finally {
       await closeMenus(page);
       await go(page, route);
       await runHeaderAction('删除');
-      const dialog = page.getByRole('alertdialog');
-      await dialog.getByRole('button', { name: '删除', exact: true }).click();
+      const dialog = page.getByRole('alertdialog', { name: '删除任务' });
+      await dialog.getByRole('button', { name: '确认', exact: true }).click();
       await dialog.waitFor({ state: 'hidden' });
       await stream.getByText(prompt, { exact: true }).waitFor({ state: 'hidden' });
     }
