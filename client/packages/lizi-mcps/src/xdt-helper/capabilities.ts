@@ -51,7 +51,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'personal-usage-history', title: '个人用量历史',
     oneLiner: '个人历史跨节点连续展示；平台额度按管理员统一时刻重置，与上游订阅独立。',
-    detail: '用 beatrice_helper 的 get_usage_history({days: 280}) 查询当前登录者本人跨节点历史，不接受其他账号。每天按引擎、模型汇总，最长 280 天。用 get_usage_task_ranking({start_date, end_date}) 查所选日期的跨节点前 8 个任务，明细覆盖近 30 天；源账号清理后保留的历史也参与统计。同一会话跨节点合并，不复制记账。errors 非空表示部分历史暂不可用，必须明确告知用户并可重试。个人会话底栏「本任务」和侧栏任务信息的「Token」也读取同一账本，显示最近 30 天已入账的 Token。该历史不等于 Beatrice 单档额度。额度窗口由管理员在额度管理中统一配置每日起始时间和时区，默认北京时间 09:00，依次 09–14、14–19、19–00、00–05、05–09，最后一档四小时但额度相同；所有用户到点重置，各自上限独立，Solo / Team、Claude / Codex、AWB / SSH 共用；上游订阅余量按上游时间重置。侧栏「额度」和会话底栏共用个人额度，回合结束和本档重置时同步。用量历史可在 Team 和 Solo 的个人设置中打开。',
+    detail: '用 beatrice_helper 的 get_usage_history({days: 280}) 查询当前登录者本人跨节点历史，不接受其他账号。每天按引擎、模型汇总，最长 280 天。用 get_usage_task_ranking({start_date, end_date}) 查所选日期的跨节点前 8 个任务，明细覆盖近 30 天；源账号清理后保留的历史也参与统计。同一会话跨节点合并，不复制记账。errors 非空表示部分历史暂不可用，必须明确告知用户并可重试。个人会话底栏「本任务」和侧栏任务信息的「Token」也读取同一账本，显示最近 30 天已入账的 Token。该历史不等于 Beatrice 单档额度。额度窗口由管理员在额度管理中统一配置每日起始时间和时区，默认北京时间 09:00，依次 09–14、14–19、19–00、00–05、05–09，最后一档四小时但额度相同；所有用户到点重置，各自上限独立，Solo / Team、Claude / Codex、AWB / SSH 共用；上游订阅余量按上游时间重置。侧栏「额度」和会话底栏共用个人额度，回合结束和本档重置时同步。用量历史可在 Team 和 Solo 的个人设置中打开。活跃热力图会按已有历史和窗口宽度调整格子和行数。',
   },
   {
     key: 'rich-answers',
@@ -78,6 +78,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       `${BRAND_NAME} 的核心入口, 两套 agent 在同一个对话界面里用:基于 Claude Agent SDK 接入 Claude Code, 基于自建 AppServer 桥接入 Codex。两者的 agent 进程都由 ${BRAND_NAME} Server 托管(Claude 走 cc-mgr, Codex 走 per-operator 的 codex app-server daemon), 桌面端只负责界面与交互。`,
       '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
+      '选中聊天里自己已发送的文字，可用浮条按钮把它引用到当前任务或对话的输入框。',
+      'Solo 的设置 → 通用 → 消息输入可选择运行中的默认发送方式：「等本轮结束」或「现在插话」。',
       '会话元数据与消息持久化在桌面本地 SQLite,可全文搜索历史消息;代码与工作区文件在 Server 上,不在本地。',
     ].join(' '),
   },
@@ -139,6 +141,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind);agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
+      'Solo 侧栏置顶区的「切换显示样式」菜单可选手动或最近活动排序。卡片标题过长时可悬停读全文。',
+      '右键 Solo 聊天里的 HTTPS GitHub PR 或 GitLab MR 链接，选择「添加到任务顶栏」。点徽标可查看、复制链接或移除关联。GitLab 的状态详情需要已在本机 glab 登录对应主机。',
       '桌面端可在 Claude Code 和 Codex 会话输入 /compact 手动压缩上下文。Codex 等当前回复结束后单独发送 /compact 即可执行。',
       '桌面设置的「任务导入」可导入本机 Claude Code / Codex 会话。有本机改名记录时，候选列表和新导入的任务都会显示最后一次手动设置的标题。',
       'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
@@ -180,6 +184,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
+      'Solo 侧栏的「整理侧边栏 → 分组 → 自动化归为一组」把自动化生成的运行任务集中到可折叠的「自动化」组。',
       'agent 也能通过 beatrice_scheduler 的 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
       '保存自动化时校验显式模型和绑定任务。脚本失败的运行详情保留标准错误末尾。',
       '任务用的项目从已有的 Server 工作区里选,引擎可以是 Claude Code 或 Codex;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
@@ -220,6 +225,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       `【模型从哪来】可选模型是 ${BRAND_NAME} Server 下发的 catalog(含各模型的上下文窗口与计费口径), 用户和 agent 都改不了这份清单; 客户端里没有"添加模型 / 连接供应商 / 填 API key"的入口, 别把用户支使去找。想要某个模型没在列表里, 那是管理员在 Server 侧配的, 让用户找管理员。`,
       '【能切什么】不用重开会话就能换模型、调推理强度 effort(快答 vs 深度思考)、切权限模式。修改对下一条消息生效。',
+      '模型名称与 ID 有区别时，模型列表会显示完整 ID。',
       '【订阅归属】不管是普通项目还是 SSH 项目, 跑的都是同一份 Server 侧订阅额度, 不存在"用用户自己的额度"这回事。',
     ].join(' '),
   },
@@ -237,7 +243,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     key: 'async-user-questions',
     title: '异步提问',
     oneLiner: '异步提问可跨轮保留，主代理可查看或撤回当前任务的待答问题。',
-    detail: 'Claude Code 用 ask_user_question_async 提问，Codex 用原生异步提问。两个引擎的主代理都可以用 manage_user_questions 查询待答问题，或给出原因撤回已经失效的问题。',
+    detail: 'Claude Code 用 ask_user_question_async 提问，Codex 用原生异步提问。两个引擎的主代理都可以用 manage_user_questions 查询待答问题，或给出原因撤回已经失效的问题。Solo 和 Team 的多选提问卡用复选框显示选中状态，支持键盘操作。',
   },
   {
     key: 'desktop-passthrough',
@@ -342,6 +348,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '应用设置(通用、外观、个性化、模型供应商、工具、关于等)跟本机和账号走; 团队空间设置(空间信息、成员、团队模板、状态与工作流、唤醒、标签、属性、快捷操作、偏好设置、通知、评论、代码、MCP 服务器)在同一页下面的"团队空间"一块, 只有从团队空间进设置时才有, 是当前那个空间的。顶部搜索框两部分一起搜。',
       '名字、头像、"关于你"(带给你名下数字员工的介绍)和时区跟人走、所有团队空间共用, 在应用设置 → 通用。',
+      'Windows 11 21H2 等不支持系统背景的版本会显示不透明的窗口底色。',
     ].join(' '),
   },
   {
