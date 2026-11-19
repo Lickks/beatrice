@@ -2014,6 +2014,8 @@ export function onInteractionResolved(
         questions: request.questions ?? [],
         status: cancelled ? 'cancelled' : 'answered',
         answers,
+        ...(cancelled && typeof decision.withdrawalReason === 'string'
+          ? { withdrawalReason: decision.withdrawalReason } : {}),
       }, { acceptedAt, text: cancelled ? '' : 'Clarifications:\n' + Object.entries(answers)
         .filter(([, answer]) => typeof answer === 'string' && answer.trim())
         .map(([question, answer]) => `- ${question} → ${answer}`).join('\n') }),

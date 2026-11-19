@@ -1,4 +1,4 @@
-import { isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
+import { ASYNC_QUESTION_REPLY_PREFIX, displayStoredAsyncQuestionReply, isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
 import { UI_ACTION_TRIGGER_PREFIX, type QueuedMessage } from '@/lib/makerChatStore';
 import { stripChatQuoteMarkerLines } from '@/lib/chatQuotes';
 import {
@@ -48,6 +48,9 @@ export function getPendingQueueRowPresentation(entry: QueuedMessage): PendingQue
   const isScheduler = origin?.kind === 'scheduler';
   const isSyntheticTrigger = entry.text.startsWith(UI_ACTION_TRIGGER_PREFIX);
   const isQuestionAnswer = isAnsweredAsyncQuestionClientId(entry.clientId);
+  const questionText = entry.clientId.startsWith(ASYNC_QUESTION_REPLY_PREFIX)
+    ? displayStoredAsyncQuestionReply(entry.clientId, entry.persistedContent || entry.text)
+    : undefined;
   const isContinueTrigger =
     entry.text === CONTINUE_AFTER_APP_EXIT_PROMPT || entry.text === CONTINUE_AFTER_ERROR_PROMPT;
   const isPendingEnqueue = entry.isPendingEnqueue === true;
@@ -56,13 +59,13 @@ export function getPendingQueueRowPresentation(entry: QueuedMessage): PendingQue
     isOrca,
     isScheduler,
     senderLabel: isOrca ? origin.senderLabel : isScheduler ? origin.scheduleName : null,
-    displayText: isOrca
+    displayText: questionText ?? (isOrca
       ? (origin.displayText ?? entry.text)
       : isScheduler
         ? entry.persistedContent || entry.text
         : entry.chatMessage.quotesEncoded === true
           ? stripChatQuoteMarkerLines(entry.text)
-          : entry.text,
+          : entry.text),
     canEdit: !isPendingEnqueue && !isOrca && !isScheduler && !isSyntheticTrigger && !isQuestionAnswer,
     // 协同消息可以转为插话:插话不改正文与来源,主进程在接受后结清协同回报。
     canSteer: !isPendingEnqueue && !isScheduler && !isSyntheticTrigger && !isQuestionAnswer,

@@ -1831,7 +1831,7 @@ export function buildRenderItems(
     // questions have no user selection to show. Only the answered state surfaces
     // in the stream — rendered by AskUserQuestionBubble so the choice the user
     // made stays visible after the agent moves on.
-    if (msg.role === 'ask_user' && msg.askUserStatus !== 'answered') {
+    if (msg.role === 'ask_user' && msg.askUserStatus !== 'answered' && msg.askUserWithdrawalReason === undefined) {
       i++;
       continue;
     }

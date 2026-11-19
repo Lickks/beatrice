@@ -56,7 +56,7 @@ export function toLegacyUsdModelPricing(
 /** usage handler 需要的 host-level 查询与刷新能力。 */
 export interface MakerUsageHandlerDeps {
   readAgentTodayUsage(agentKind: AgentKind): Promise<AgentTodayUsage>;
-  readCodexAccountUsageSnapshot(): Promise<RateLimitSnapshot | null>;
+  readCodexAccountUsageSnapshot(): Promise<RateLimitSnapshot | { appServer: RateLimitSnapshot | null; refreshFailed: boolean } | null>;
   readCodexRateLimits(): Promise<MobileCodexRateLimitsResult>;
   consumeCodexRateLimitReset(idempotencyKey: string): Promise<MobileCodexRateLimitResetResult>;
   readClaudeSubscriptionUsageSnapshot(): Promise<ClaudeSubscriptionUsageSnapshot | null>;

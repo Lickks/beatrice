@@ -159,6 +159,8 @@ export interface SessionOptions {
   agentKind: AgentKind;
   workDir: string;
   handle: AgentSessionHandle;
+  /** Whether the host has begun process-wide teardown. */
+  isHostShuttingDown?: () => boolean;
   capabilities: Capabilities;
   logger: Logger;
   /** Runtime permission mode used to create/resume the underlying handle. */
@@ -405,6 +407,7 @@ export class Session {
   readonly remoteHostId: string | null;
 
   private readonly handle: AgentSessionHandle;
+  private readonly isHostShuttingDown?: () => boolean;
   private readonly logger: Logger;
   private permissionModeStateValue: PermissionModeState;
   private permissionModeChangeChain: Promise<void> = Promise.resolve();
@@ -522,6 +525,7 @@ export class Session {
     this.agentKind = opts.agentKind;
     this.workDir = opts.workDir;
     this.handle = opts.handle;
+    this.isHostShuttingDown = opts.isHostShuttingDown;
     this.capabilities = opts.capabilities;
     this.remoteHostId = opts.remoteHostId ?? null;
     this.logger = opts.logger.child(`s:${this.id}`);
@@ -2563,6 +2567,10 @@ export class Session {
           observedGeneration = this.turnGeneration;
         }
         if (this.terminationStarted) continue;
+        if (this.isHostShuttingDown?.() && isTerminalAgentErrorEvent(event) &&
+          !this.isTurnRunning() && this.currentTurnAttemptToken === null) {
+          continue;
+        }
         // origin 打标与终态清理都收在 fanOutEvent 里（看门狗合成的事件共用同一语义，
         // 见那里的注释）。关闭门一旦占住，旧 handle 的迟到事件不得再改写业务状态。
         this.fanOutEvent(event, observedGeneration, awaitingGeneration, true);

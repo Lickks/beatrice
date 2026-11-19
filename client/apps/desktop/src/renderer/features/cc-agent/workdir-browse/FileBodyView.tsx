@@ -413,7 +413,6 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (dirty || savingRef.current) return;
     if (editMode && !alwaysEdit) return;
     if (content.kind !== 'text') return;
-    if (content.targetId !== editorTargetRef.current) return;
     const editor = editorRef.current;
     if (!editor) return;
     // setValue 内部已经做了"相同则跳过"检查, 这里再做一次是为了避免
@@ -425,10 +424,10 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     // 走 setValue 的同时, getValue 比对决定要不要真 dispatch。
     const normalize = (s: string) => s.replace(/\r\n/g, '\n');
     if (normalize(editor.getValue()) === normalize(content.content)) {
-      setBaseline(content.content);
+      setBaseline(content.content, content);
       return;
     }
-    setBaseline(content.content);
+    setBaseline(content.content, content);
     editor.setValue(content.content);
   }, [content, editMode, dirty, alwaysEdit, setBaseline]);
 

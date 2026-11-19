@@ -42,6 +42,11 @@ vi.mock('../../goal-host/index.js', () => ({
 
 vi.mock('../../device-link/broadcast-tap.js', () => ({
   captureDataOwnerBroadcastScope: () => mocks.ownerScope,
+  isDataOwnerBroadcastScopeCurrent: (scope: unknown) => scope === mocks.ownerScope,
+}));
+
+vi.mock('../../security/trustedAppRenderer.js', () => ({
+  assertTrustedAppRendererEvent: vi.fn(),
 }));
 
 vi.mock('../../localDb/ipc/subagentRuns.js', () => ({
@@ -103,6 +108,7 @@ describe('maker rewind IPC stop-then-rewind', () => {
     expect(mocks.withSessionInputStoppedForRewind).toHaveBeenCalledWith(
       'session-1',
       expect.any(Function),
+      expect.any(Function),
     );
     expect(mocks.drainPersistQueue).toHaveBeenCalledOnce();
     expect(mocks.drainPersistQueue.mock.invocationCallOrder[0]!).toBeLessThan(
@@ -110,6 +116,7 @@ describe('maker rewind IPC stop-then-rewind', () => {
     );
     expect(mocks.commitRewindAtMessage).toHaveBeenCalledWith('session-1', 'message-1', {
       requireLatestUser: false,
+      assertAccess: expect.any(Function),
     });
     expect(mocks.broadcastSubagentRunsInvalidated).toHaveBeenCalledWith(
       'session-1',
@@ -195,6 +202,7 @@ describe('maker rewind IPC stop-then-rewind', () => {
     );
     expect(mocks.commitRewindAtMessage).toHaveBeenCalledWith('session-1', 'message-1', {
       requireLatestUser: true,
+      assertAccess: expect.any(Function),
     });
   });
 

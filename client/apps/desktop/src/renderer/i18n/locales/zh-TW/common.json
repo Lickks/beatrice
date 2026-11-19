@@ -5667,6 +5667,7 @@
       "reapplyAria": "重新應用本條訊息的改動"
     },
     "askUserQuestion": {
+      "withdrawn": "問題已撤回",
       "cancel": "取消",
       "back": "返回",
       "close": "關閉",
@@ -6163,6 +6164,7 @@
       "label_one": "{{count}} 條新訊息"
     },
     "errorBanner": {
+      "chooseAvailableModel": "選擇可用模型",
       "syncAuthSuccess": "已同步，請點選「重試」重新傳送",
       "codexResumeNotReady": "Codex 暫時無法恢復這個任務，請稍後重試",
       "syncAuthDaemonRestartFailed": "憑證已推送到遠端，但舊 daemon 沒重啟 — 請重連遠端後再點重試",

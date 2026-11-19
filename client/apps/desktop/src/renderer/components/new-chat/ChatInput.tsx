@@ -421,6 +421,7 @@ function isPointInsideElement(
 }
 
 interface ChatInputProps {
+  modelPickerOpenRequest?: number;
   onSend: (
     message: string,
     model: string,
@@ -1004,6 +1005,7 @@ function deriveSyntheticAtQuery(editor: Editor, anchor: number, rangeEnd: number
 
 export function ChatInput({
   onSend,
+  modelPickerOpenRequest,
   sessionId,
   runtimeAgentKind,
   sessionOrcaRole,
@@ -7433,6 +7435,7 @@ export function ChatInput({
   const useCompactMiddleToolbar =
     isCreateAgentVariant && (toolbarWidth == null ? narrowToolbar : toolbarWidth < 600);
   const useUltraCompactToolbar = useNarrowToolbar && (toolbarWidth == null || toolbarWidth < 420);
+  const wrapToolbar = toolbarWidth != null && toolbarWidth < 320;
 
   return (
     <div className="relative flex w-full flex-col items-center gap-4" data-chat-input-root>
@@ -7885,7 +7888,9 @@ export function ChatInput({
                 // "在元素上起选",从相邻可选区起拖再划入时按钮文字仍会被刷蓝
                 // (同 sortable.css 侧栏行修过的 selection bleed),容器级禁选才挡得住。
                 'mt-[2px] flex select-none items-center',
-                useNarrowToolbar
+                wrapToolbar
+                  ? 'min-w-0 flex-wrap justify-between gap-x-2 gap-y-1'
+                  : useNarrowToolbar
                   ? 'min-w-0 flex-nowrap justify-between gap-2 overflow-hidden'
                   : effectiveCompactToolbar
                     ? isCreateAgentVariant
@@ -7896,7 +7901,9 @@ export function ChatInput({
             >
               <div
                 className={cn(
-                  useNarrowToolbar
+                  wrapToolbar
+                    ? 'flex min-w-0 max-w-full items-center gap-1 overflow-x-auto'
+                    : useNarrowToolbar
                     ? 'flex min-w-0 shrink-0 items-center gap-1'
                     : effectiveCompactToolbar
                       ? isCreateAgentVariant
@@ -7993,6 +8000,7 @@ export function ChatInput({
                 <div className="min-w-[64px] shrink">
                   {/* 已建任务的模型快照未到时不挂选择器:没有可信的标签,不能拿默认模型冒充。 */}
                   {!sessionModelLoading && <ModelSelector
+                    openRequest={modelPickerOpenRequest}
                     // 选中态一律是会话 / 草稿持有的 **wire model id**(sessions.model 或
                     // lastByVendor.model)。面板行的归一化 id 只活在面板内部 —— 从这里递进去
                     // 会让"当前选中的那一行"在合并行上错位,也会把归一化 id 顺着

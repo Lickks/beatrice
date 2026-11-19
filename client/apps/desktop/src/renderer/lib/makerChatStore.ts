@@ -1,5 +1,5 @@
 import { isComposerTypingRecently } from './composerTypingActivity';
-import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
+import { asyncQuestionNeedsSupplement, displayStoredAsyncQuestionReply, formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
 /**
  * makerChatStore — Module-level store for Maker chat (Claude / Codex), sharded by sessionId.
  * ---------------------------------------------------------------------------
@@ -474,6 +474,7 @@ export interface ChatMessage {
   goalBadge?: { updated: boolean };
   /** F7.2: ask_user message fields */
   askUserStatus?: 'pending' | 'answered' | 'expired';
+  askUserWithdrawalReason?: string;
   askUserRequestId?: string;
   askUserReply?: string | null;
   /** All questions in this AskUserQuestion call */
@@ -708,6 +709,7 @@ export interface PendingAskUser {
   delivery?: 'async';
   persistId?: string;
   resumeOnSubmit?: boolean;
+  withdrawalReason?: string;
 }
 
 export type PluginSetupAction = GhostSetupAllowedAction;
@@ -6255,7 +6257,7 @@ export function handleStreamEvent(
       // switched permissionMode mid-prompt, permission timed out, or session
       // closed). Drop the matching pending prompt so the input is no longer
       // gated and the UI cannot keep showing a stale interaction.
-      const data = event.data as { requestId: string; reason?: string; decision?: unknown };
+      const data = event.data as { requestId: string; reason?: string; decision?: unknown; withdrawalReason?: unknown };
       // reason==='resolved' 且带 decision:交互被某一端答了(本端乐观清 / 对端经此广播收敛)。
       // 据此把被点中的 ask/plan 卡片翻成「已回答」(与答题端、reload 后一致);其它 reason
       // (timeout / mode_changed / session_closed 等真·放弃)resolved 为 null,仍标 expired。
@@ -6312,9 +6314,16 @@ export function handleStreamEvent(
         const askUserReply = answers && !dismissed ? formatAskUserReply(answers) : '';
         const releasesProtectedAsk = data.reason === 'resolved' && !dismissed &&
           state.protectedAskUser?.pending.requestId === data.requestId;
+        const withdrawalReason = data.reason === 'question_withdrawn'
+          ? typeof data.withdrawalReason === 'string' ? data.withdrawalReason.trim().slice(0, 800) : ''
+          : undefined;
+        const protectedQuestion = state.protectedAskUser;
         return {
           ...state,
-          protectedAskUser: releasesProtectedAsk ? undefined : state.protectedAskUser,
+          protectedAskUser: releasesProtectedAsk ? undefined :
+            withdrawalReason !== undefined && protectedQuestion?.pending.requestId === data.requestId
+              ? { ...protectedQuestion, pending: { ...protectedQuestion.pending, withdrawalReason } }
+              : protectedQuestion,
           ...(releasesProtectedAsk ? { askUserViewerState: 'expanded' as const } : {}),
           ...removePendingQuestion(state, data.requestId),
           messages: state.messages.map((m) =>
@@ -6327,7 +6336,8 @@ export function handleStreamEvent(
                     askUserAnswers: answers,
                   }
                 : m.askUserStatus === 'pending'
-                  ? { ...m, askUserStatus: 'expired' as const }
+                  ? { ...m, askUserStatus: 'expired' as const,
+                    ...(withdrawalReason !== undefined ? { askUserWithdrawalReason: withdrawalReason } : {}) }
                   : m
               : m,
           ),
@@ -8188,6 +8198,7 @@ function initGlobalListeners(): void {
       reason?: string;
       resolvedAs?: 'allow' | 'deny';
       decision?: unknown;
+      withdrawalReason?: unknown;
     };
     // reason==='resolved' 时 main 会带上决策内容(ask 的 answers / plan 的 behavior+reason);
     // 透传给 permission_dismissed 处理,让被点中的 ask/plan 卡片翻成「已回答」而非 expired。
@@ -8197,6 +8208,7 @@ function initGlobalListeners(): void {
       reason: dismissPayload.reason ?? 'mode_changed_to_bypassPermissions',
       resolvedAs: dismissPayload.resolvedAs ?? 'deny',
       decision: dismissPayload.decision,
+      withdrawalReason: dismissPayload.withdrawalReason,
     };
     const sessionId = payload.sessionId;
     setState(sessionId, (s) =>
@@ -15298,9 +15310,12 @@ async function sendProtectedQuestionSupplement(sessionId: string, requestId: str
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     const answerId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     if (!current()) return;
-    const queued = buildQueuedMessage(sessionId, text, session.model, session.effort,
+    const displayText = formatAsyncQuestionReplyDisplay(protectedQuestion.pending.questions, answers);
+    const queued = buildQueuedMessage(sessionId, displayText, session.model, session.effort,
       session.permissionMode, session.workingDir, undefined, undefined, undefined,
       { clientId: `question-reply:${requestId}:${answerId}`, createdAt: new Date().toISOString() });
+    queued.text = text;
+    queued.persistedContent = displayText;
     // 与 sendUiTrigger 同口径：AWB 的 sdkSessionId 不是引擎可续接的 id，必须经 claudeResumeSessionId 过滤。
     const resumeSessionId = claudeResumeSessionId(session.sdkSessionId ?? state.sdkSessionId);
     queued.createOpts = { ...queued.createOpts, planMode: false,
@@ -17204,6 +17219,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
         content: displayContent,
         isStreaming: false,
         askUserStatus: resolvedStatus as 'answered' | 'expired',
+        askUserWithdrawalReason: typeof c.withdrawalReason === 'string' ? c.withdrawalReason : undefined,
         askUserRequestId: typeof c.requestId === 'string' ? c.requestId : undefined,
         askUserReply: replySummary,
         askUserQuestions: questions,
@@ -17408,7 +17424,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
       return {
         clientId: m.clientId,
         role: m.role,
-        content: parsed.text,
+        content: displayStoredAsyncQuestionReply(m.clientId, parsed.text),
         isStreaming: false,
         ...(parsed.images.length > 0 && { images: parsed.images }),
         ...(parsed.files.length > 0 && { files: parsed.files }),

@@ -17,6 +17,7 @@ import { getGoalController } from '../goal-host/index.js';
 import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
 import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
+import { noteSessionBackgroundCommands } from '../maker-host/claude-session-background-activity.js';
 import { broadcastSubagentRunsInvalidated } from '../localDb/ipc/subagentRuns.js';
 import {
   listVisibleSubagentObservationIdentities,
@@ -164,6 +165,7 @@ export function registerMakerRewindIpc(): void {
         // rollback path as any other rewind failure so buffered observations
         // are not discarded behind an empty survivor set.
         fenceCommitted = true;
+        noteSessionBackgroundCommands(sid, false);
         // 回滚后缓存的待注入交接 / fork 来源标记都是按截断前的历史算出来的,丢弃它,
         // 让下次 send 按回滚后的现状重新判定——被回滚掉的正是当初携带来源标记的那一轮时,
         // DB 侧判定会自动重新 arm(它按 rewind_at 过滤)。

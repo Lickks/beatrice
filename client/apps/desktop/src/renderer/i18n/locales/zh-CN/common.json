@@ -6512,6 +6512,7 @@
     "prevMessageJump": "跳到上一条提问：{{preview}}",
     "sessionLoading": "正在加载任务",
     "askUserQuestion": {
+      "withdrawn": "问题已撤回",
       "cancel": "取消",
       "skippedAnswer": "已跳过",
       "pendingTitle": "等待回答",
@@ -6666,6 +6667,7 @@
       "failed": "图片生成失败，请重试"
     },
     "errorBanner": {
+      "chooseAvailableModel": "选择可用模型",
       "replyFailed": "回复未完成",
       "retryTitle": "重新发送最后一条消息",
       "cancelTitle": "关闭错误提示",

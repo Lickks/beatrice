@@ -218,6 +218,7 @@ describe('CustomMcpProvider — stdio transport', () => {
     expect(makeStdio().appServerConfig()).toEqual({
       id: 'blender',
       transport: 'stdio',
+      displayName: 'Blender',
       command: 'uvx',
       args: ['blender-mcp'],
       env: { BLENDER_PORT: '9876' },

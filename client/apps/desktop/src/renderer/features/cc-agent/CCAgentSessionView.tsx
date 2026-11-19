@@ -822,6 +822,7 @@ export function CCAgentSessionView({
   // ---------------------------------------------------------------------------
   const [serverSession, setServerSession] = useState<Session | null>(null);
   const [, bumpSessionPatchVersion] = useState(0);
+  const [modelPickerOpenRequest, setModelPickerOpenRequest] = useState(0);
   const sessionRefreshSequenceRef = useRef(createSessionRefreshSequence());
   const sessionSnapshotPatchBufferRef = useRef(createSessionSnapshotPatchBuffer<Session>());
   // commit 阶段同步切 scope：中断 render 不得提前丢弃旧 session 的在途状态；layout effect
@@ -4295,6 +4296,9 @@ export function CCAgentSessionView({
   const renderLiveError = error && !hasInlineOverloadRetry({
     error, errorReason, isRecoverable: errorIsRecoverable, messages, continuationTurnClientId,
   });
+  const openAutoReviewModelRecovery = !remoteDeviceId && (awbBackedSession
+    ? () => setModelPickerOpenRequest((request) => request + 1)
+    : !session?.remoteHostId ? () => navigate('/settings?tab=providers') : undefined);
   const messageStreamEl = (
     <MessageStream
       key={sessionId}
@@ -4738,6 +4742,7 @@ export function CCAgentSessionView({
                   modelId={session?.model}
                   providerId={session?.providerId}
                   onViewBalance={canAccessBilling ? handleViewBalance : undefined}
+                  onOpenAutoReviewModelSettings={openAutoReviewModelRecovery || undefined}
                   errorSourceProviderId={errorTailMsg?.errorProviderId ?? null}
                   onSwitchToClaudeSubscription={
                     canSwitchToClaudeSubscription ? handleSwitchToClaudeSubscription : undefined
@@ -4820,8 +4825,7 @@ export function CCAgentSessionView({
                   canSwitchToClaudeSubscription ? handleSwitchToClaudeSubscription : undefined
                 }
                 onViewBalance={canAccessBilling ? handleViewBalance : undefined}
-                onOpenAutoReviewModelSettings={!awbBackedSession && !remoteDeviceId && !session?.remoteHostId
-                  ? () => navigate('/settings?tab=providers') : undefined}
+                onOpenAutoReviewModelSettings={openAutoReviewModelRecovery || undefined}
                 errorSourceProviderId={liveErrorSourceProviderId}
                 silentEncryptedRetryEnabled={silentEncryptedRetryEnabled}
                 onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
@@ -4931,6 +4935,12 @@ export function CCAgentSessionView({
                     onRespond={respondToPermission}
                   />
                 ) : pendingAskUser ? (
+                  <>
+                  {pendingAskUser.withdrawalReason !== undefined && (
+                    <p className="px-3 pt-2 text-12 text-[var(--text-secondary)]" role="status">
+                      {t('chat.askUserQuestion.withdrawn')}{pendingAskUser.withdrawalReason ? ` · ${pendingAskUser.withdrawalReason}` : ''}
+                    </p>
+                  )}
                   <AskUserQuestionPrompt
                     sessionId={sessionId}
                     workingDir={session?.workingDir ?? ''}
@@ -4942,6 +4952,7 @@ export function CCAgentSessionView({
                     draft={askUserDraft}
                     onDraftChange={setAskUserDraft}
                   />
+                  </>
                 ) : pendingPluginSetup ? (
                   <PluginSetupPrompt
                     pending={pendingPluginSetup}
@@ -5016,6 +5027,7 @@ export function CCAgentSessionView({
                 ) : null}
                 <ChatInput
                   onSend={handleSend}
+                  modelPickerOpenRequest={modelPickerOpenRequest}
                   sessionId={sessionId}
                   // session=null 是冷启动 / 直链 GET 尚未回流的合法首帧；显式传 null，
                   // 让 ChatInput 暂不显示 Agent 身份，不能跟随 displayAgentKind 的 cc 回退。

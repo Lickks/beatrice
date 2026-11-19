@@ -2982,8 +2982,6 @@ export class CodexAgent extends BaseAgent {
     const eventQueue: AsyncQueue<AgentEvent> = createAsyncQueue<AgentEvent>();
     const usageTracker = new UsageTracker();
     const translatorRt: CodexRuntimeState = newCodexRuntimeState();
-    const speedReasoningKinds = new Map<string, 'summary' | 'raw'>();
-    let speedReasoningTurn: string | undefined;
     const codexTokenSpeedSnapshot = () => {
       if (!translatorRt.generationTimingReliable) return null;
       const speed = translatorRt.generationSpeed.snapshot();
@@ -8991,14 +8989,17 @@ export class CodexAgent extends BaseAgent {
     // 由 renderer 显示最新一条, react batch 自然消化中间抖动。
     let lastStatusText = 'Working…';
     let lastUsageRefreshAt = 0;
+    let publishedLiveRate = false;
     const USAGE_REFRESH_MIN_MS = 500;
 
     function pushStatus(text: string): void {
       lastStatusText = text;
       lastUsageRefreshAt = Date.now();
+      const usage = liveUsageSnapshot();
+      publishedLiveRate = Boolean(usage.tokenSpeed?.streaming && usage.tokenSpeed.rate > 0);
       eventQueue.push({
         type: 'status',
-        data: { status: text, ...liveUsageSnapshot(), isRunning: true },
+        data: { status: text, ...usage, isRunning: true },
         source: 'codex',
       });
     }
@@ -9009,35 +9010,9 @@ export class CodexAgent extends BaseAgent {
       // next event from tests / terminal error sequences. Real turns always
       // pushStatus or send() first, which stamps lastUsageRefreshAt.
       if (lastUsageRefreshAt === 0) return;
-      if (now - lastUsageRefreshAt < USAGE_REFRESH_MIN_MS) return;
-      lastUsageRefreshAt = now;
-      eventQueue.push({
-        type: 'status',
-        data: { status: lastStatusText, ...liveUsageSnapshot(), isRunning: true },
-        source: 'codex',
-      });
-    }
-
-    function recordCodexSpeed(
-      params: { turnId: string; itemId: string; delta?: string },
-      reasoning?: 'summary' | 'raw',
-    ): void {
-      if (translatorRt.generationPendingToolIds.size || translatorRt.generationTurnId !== params.turnId) return;
-      if (speedReasoningTurn !== params.turnId) {
-        speedReasoningTurn = params.turnId;
-        speedReasoningKinds.clear();
-      }
-      if (reasoning) {
-        const seen = speedReasoningKinds.get(params.itemId);
-        if (seen && seen !== reasoning) return;
-        speedReasoningKinds.set(params.itemId, reasoning);
-        translatorRt.generationSpeed.setSummarizedThinking(reasoning === 'summary');
-      }
-      const speed = translatorRt.generationSpeed;
-      const hadLive = speed.hasLiveRate;
-      const refresh = speed.recordDelta(params.delta ?? '', Date.now(), reasoning ? 'thinking' : 'visible');
-      if (!hadLive && speed.hasLiveRate && lastUsageRefreshAt !== 0) pushStatus(lastStatusText);
-      else if (refresh) maybePushUsageRefresh();
+      const firstRate = !publishedLiveRate && translatorRt.generationTimingReliable &&
+        translatorRt.generationSpeed.hasLiveRate;
+      if (firstRate || now - lastUsageRefreshAt >= USAGE_REFRESH_MIN_MS) pushStatus(lastStatusText);
     }
 
     function pushItemStatus(item: { type?: string; command?: string; tool?: string }): void {
@@ -11361,11 +11336,11 @@ export class CodexAgent extends BaseAgent {
           params.turnId,
           'started',
         );
-        pushItemStatus(translatedItem);
         translateItemNotification('started', translatedParams, eventQueue, {
           rt: translatorRt,
           log,
           onCompactBoundary: handleCompactBoundary,
+          onItemBoundary: () => pushItemStatus(translatedItem),
         });
         // 重放帧后发:translator 刚推的 running 帧不得把已重放出的终态盖回去。
         if (replayedSubagentUpdate) emitSubagentCardUpdate(replayedSubagentUpdate);
@@ -11413,6 +11388,7 @@ export class CodexAgent extends BaseAgent {
           log,
           onCompactBoundary: handleCompactBoundary,
         });
+        if (translatedItem.type === 'agentMessage' || translatedItem.type === 'reasoning') maybePushUsageRefresh();
         if (replayedSubagentUpdateOnUpdated) {
           emitSubagentCardUpdate(replayedSubagentUpdateOnUpdated);
         }
@@ -11509,6 +11485,7 @@ export class CodexAgent extends BaseAgent {
           rt: translatorRt,
           log,
           approvalDenialReason,
+          background: isLateCollabTerminal,
           onCompactBoundary: handleCompactBoundary,
         });
         // A late V1 spawn completion is the spawn tool closing, not necessarily
@@ -11545,8 +11522,8 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params);
         translateAgentMessageDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       turnPlanUpdated: (params) => {
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.turnPlanUpdated?.(params))) return;
@@ -11561,8 +11538,8 @@ export class CodexAgent extends BaseAgent {
         // thinking 流也算产出：模型已经在这一轮里工作了，整体重放不再等价。
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params, 'summary');
         translateReasoningSummaryTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       reasoningSummaryPartAdded: (params) => {
         // thinking 流同样算产出(与非缓冲路径一致)。
@@ -11578,8 +11555,8 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params, 'raw');
         translateReasoningTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       accountRateLimitsUpdated: (params) =>
         translateAccountRateLimitsUpdated(params, eventQueue, { rt: translatorRt, log }),
@@ -12157,6 +12134,7 @@ export class CodexAgent extends BaseAgent {
         }
         lastStatusText = turnStartPick.text;
         lastUsageRefreshAt = Date.now();
+        publishedLiveRate = false;
         eventQueue.push({
           type: 'status',
           data: {

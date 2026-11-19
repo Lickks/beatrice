@@ -6510,6 +6510,7 @@
     "prevMessageJump": "前の質問へ移動：{{preview}}",
     "sessionLoading": "セッションを読み込み中",
     "askUserQuestion": {
+      "withdrawn": "質問は取り消されました",
       "cancel": "キャンセル",
       "skippedAnswer": "スキップ済み",
       "pendingTitle": "回答待ち",
@@ -6664,6 +6665,7 @@
       "failed": "画像を生成できませんでした。もう一度お試しください"
     },
     "errorBanner": {
+      "chooseAvailableModel": "利用可能なモデルを選択",
       "replyFailed": "返信を完了できませんでした",
       "retryTitle": "最後のメッセージを再送信",
       "cancelTitle": "エラーを閉じる",

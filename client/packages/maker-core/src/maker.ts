@@ -233,6 +233,7 @@ interface CodexThreadClaimLease {
 }
 
 export class Maker {
+  private shutdownStarted = false;
   protected readonly agents: Partial<Record<AgentKind, BaseAgent>>;
   protected readonly storage: SessionStorage;
   protected readonly logger: Logger;
@@ -554,27 +555,52 @@ export class Maker {
       throw error;
     }
 
-    const delivery = handle.codexProductPromptDelivery;
-    if (
-      opts.agentKind === 'codex' &&
-      delivery &&
-      handle.id !== '<pending>' &&
-      handle.id !== '<failed>' &&
-      this.lifecycleHooks.onCodexProductPromptDelivery
-    ) {
+    try {
+      assertStartCurrent?.();
+      const delivery = handle.codexProductPromptDelivery;
+      if (
+        opts.agentKind === 'codex' &&
+        delivery &&
+        handle.id !== '<pending>' &&
+        handle.id !== '<failed>' &&
+        this.lifecycleHooks.onCodexProductPromptDelivery
+      ) {
+        try {
+          await this.lifecycleHooks.onCodexProductPromptDelivery({
+            sessionId: id,
+            threadId: delivery.threadId,
+            historyHasProductPrompt: delivery.historyHasProductPrompt,
+          });
+        } catch (err) {
+          this.logger.warn('failed to persist codex prompt delivery state', {
+            sessionId: id,
+            threadId: delivery.threadId,
+            error: String(err),
+          });
+        }
+      }
+      assertStartCurrent?.();
+      if (this.lifecycleHooks.onStartSucceeded) {
+        try {
+          await this.lifecycleHooks.onStartSucceeded(id, startOpts);
+        } catch (err) {
+          this.logger.warn('lifecycleHooks.onStartSucceeded threw; continuing session publish', {
+            sessionId: id,
+            error: String(err),
+          });
+        }
+      }
+      assertStartCurrent?.();
+    } catch (error) {
       try {
-        await this.lifecycleHooks.onCodexProductPromptDelivery({
-          sessionId: id,
-          threadId: delivery.threadId,
-          historyHasProductPrompt: delivery.historyHasProductPrompt,
-        });
-      } catch (err) {
-        this.logger.warn('failed to persist codex prompt delivery state', {
-          sessionId: id,
-          threadId: delivery.threadId,
-          error: String(err),
+        await handle.close();
+      } catch (closeError) {
+        this.logger.warn('failed to close an agent whose startup scope expired', {
+          sessionId: id, error: String(closeError),
         });
       }
+      codexThreadClaim?.release();
+      throw error;
     }
 
     const session = new Session({
@@ -583,6 +609,7 @@ export class Maker {
       agentKind: meta.agentKind,
       workDir: meta.workDir,
       handle,
+      isHostShuttingDown: () => this.shutdownStarted,
       capabilities: capabilitiesForSession(meta.agentKind, agent.capabilities, meta.remoteHostId),
       logger: this.logger,
       permissionMode: startOpts.permissionMode,
@@ -649,17 +676,6 @@ export class Maker {
         }
       }
     });
-
-    if (this.lifecycleHooks.onStartSucceeded) {
-      try {
-        await this.lifecycleHooks.onStartSucceeded(id, startOpts);
-      } catch (err) {
-        this.logger.warn('lifecycleHooks.onStartSucceeded threw; continuing session publish', {
-          sessionId: id,
-          error: String(err),
-        });
-      }
-    }
 
     this.activeSessions.set(meta.id, session);
     this.emit({ type: 'session:created', session });
@@ -812,6 +828,7 @@ export class Maker {
    * 失败一律 swallow + 聚合日志, 不抛 (before-quit 阶段不能阻断退出流程)。
    */
   async shutdown(): Promise<void> {
+    this.shutdownStarted = true;
     // snapshot 必须先做 (status listener 在 close 完成后会从 activeSessions 删条目,
     // 不 snapshot 则迭代到一半 Map mutate)。
     const sessSnapshot = Array.from(this.activeSessions.values());

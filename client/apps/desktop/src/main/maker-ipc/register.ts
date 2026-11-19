@@ -4261,7 +4261,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       }
       const broadcastEvent = redactEventForRenderer(attributedEvent);
       if (event.type === 'interaction_dismissed') {
-        const data = event.data as { requestId?: unknown; reason?: unknown };
+        const data = event.data as { requestId?: unknown; reason?: unknown; withdrawalReason?: unknown };
         if (typeof data.requestId === 'string') {
           handleAgentIslandInteractionDismissed(session.id, data.requestId);
           const entry = clearPendingInteraction(data.requestId);
@@ -4276,7 +4276,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               entry.persistId,
               entry.kind,
               entry.request,
-              decision,
+              entry.kind === 'ask_user_question' && data.reason === 'question_withdrawn'
+                ? { ...decision, withdrawalReason: typeof data.withdrawalReason === 'string'
+                  ? data.withdrawalReason.trim().slice(0, 800) : '' }
+                : decision,
             );
           }
         }
@@ -7554,7 +7557,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return verdict.kind === 'reroute' ? verdict.providerId : undefined;
   }
 
-  async function bootstrapSession(o: CreateOpts, assertCurrent?: OrcaTaskActionGuard): Promise<{
+  async function bootstrapSession(o: CreateOpts, assertCurrent?: OrcaTaskActionGuard, assertStartCurrent?: () => void): Promise<{
     session: Awaited<ReturnType<typeof maker.createSession>>;
     didInjectOrcaInstructions: boolean;
     didInjectProjectContext: boolean;
@@ -7613,7 +7616,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
     markPhase('modelRoute');
     await assertCurrent?.();
-    const session = await maker.createSession(o);
+    const session = await maker.createSession({ ...o, ...(assertStartCurrent ? { assertStartCurrent } : {}) });
     try {
     await assertCurrent?.();
     markPhase('createSession');
@@ -15889,18 +15892,31 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .where(eq(sessions.id, sessionId)).limit(1);
     assertCurrent();
     if (!row || row.status !== 'active') throwIpcError('NOT_FOUND', 'Active task not found');
-    if (!row.workingDir || !row.sdkSessionId || row.sdkSessionId.startsWith('<'))
+    if (!row.workingDir)
       throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const agentKind = dbToMakerAgentKind(row.agentKind);
     if (agentKind !== 'claude-code' && agentKind !== 'codex')
       throwIpcError('PRECONDITION_FAILED', 'History action is unavailable for this engine');
+    const awbBacked = isAwbBackedSession(row.workingDir, row.remoteHostId);
+    const historyWorkdir = reconstructSshProjectWorkingDir(row.workingDir, row.remoteHostId) ?? row.workingDir;
+    let resumeSessionId = row.sdkSessionId ?? undefined;
+    if (awbBacked) {
+      const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } = await import('../awb/chatTransport.js');
+      assertCurrent();
+      resumeSessionId = agentKind === 'codex'
+        ? await resolveAwbCodexResumeId(sessionId, historyWorkdir, row.sdkSessionId, true)
+        : await resolveAwbClaudeResumeId(sessionId, historyWorkdir, row.sdkSessionId, true);
+    }
+    assertCurrent();
+    if (!resumeSessionId || resumeSessionId.startsWith('<') || resumeSessionId.startsWith('awb:'))
+      throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const createOpts = buildCreateOptsWithStderr({
-      id: sessionId, agentKind, workingDir: row.workingDir,
-      model: row.model ?? undefined, providerId: row.providerId,
+      id: sessionId, agentKind, workingDir: historyWorkdir,
+      model: row.model ?? undefined, providerId: row.providerId ?? (awbBacked ? AWB_PROVIDER_ID : null),
       permissionMode: permissionModeOrAsk(row.permissionMode), planMode: row.planModeEnabled === true,
       effort: row.effort as CreateOpts['effort'], fastMode: row.fastMode === true,
       title: row.title ?? undefined, remoteHostId: row.remoteHostId ?? undefined,
-      resumeSessionId: row.sdkSessionId, requireNativeResume: true,
+      resumeSessionId, requireNativeResume: true,
       orcaRole: row.orcaRole as CreateOpts['orcaRole'],
     });
     if (!await checkWorkDirExists(sessionId, createOpts.workingDir, createOpts.agentKind, createOpts.remoteHostId))
@@ -15911,7 +15927,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     assertCurrent();
     await ensureRemoteReadyForSessionStart({ createOpts });
     assertCurrent();
-    const { session } = await bootstrapSession(createOpts, async () => assertCurrent());
+    const { session } = await bootstrapSession(createOpts, async () => assertCurrent(), assertCurrent);
     let committed = false;
     try {
       assertCurrent();
