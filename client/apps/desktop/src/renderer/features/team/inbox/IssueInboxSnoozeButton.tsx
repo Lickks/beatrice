@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/lib/toast';
 import { teamApi } from '../api';
+import { TOAST_ACTION_MS } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { teamQueryClient } from '../query/client';
 import { inboxKeys, inboxListKeys } from '../query/queries';
@@ -27,10 +28,13 @@ export function IssueInboxSnoozeButton({ issueId, spaceId }: { issueId: string; 
 
   if (!state?.eligible) return null;
   const label = t(state.until ? 'snooze.change' : 'snooze.action');
-  const save = async (until: string | null) => {
+  const save = async (until: string | null, undo = false) => {
     try {
-      await teamApi.put(path, { until });
-      toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'));
+      const result = await teamApi.put<{ previous_until: string | null }>(path, { until });
+      if (!undo) toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'), {
+        duration: TOAST_ACTION_MS,
+        action: { label: t('toast.undo'), onClick: () => void save(result.previous_until, true) },
+      });
     } catch {
       toast.error(t('snooze.failed'));
     } finally {

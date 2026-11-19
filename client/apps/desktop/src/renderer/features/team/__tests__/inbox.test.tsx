@@ -99,6 +99,7 @@ vi.mock('../pages/GoalDetailPage', () => ({
 }));
 
 import { failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+import { presetSnoozeTime } from '../inbox/InboxSnooze';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { formatResetsAt } from '../employees/quotaError';
 import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
@@ -143,6 +144,12 @@ function openMenu(trigger: HTMLElement) {
 }
 
 describe('inbox model', () => {
+  it('returns a one-day snooze set late at night on the following morning', () => {
+    const now = new Date(2026, 10, 19, 23);
+    const tomorrowMorning = new Date(2026, 10, 20, 9);
+    expect(presetSnoozeTime(now, 0, 1)).toBe(tomorrowMorning.toISOString());
+    expect(presetSnoozeTime(now, 1, 0)).toBe(new Date(2026, 10, 20, 0).toISOString());
+  });
   it('filters rows by issue status and unread state', () => {
     const rows = [item({ id: 'b', type: 'status_changed' }), item({ id: 'c', issue_id: 'i2' })];
     expect(filterItems(rows, { ...EMPTY_FILTERS, statuses: ['done'] })).toEqual([]);
