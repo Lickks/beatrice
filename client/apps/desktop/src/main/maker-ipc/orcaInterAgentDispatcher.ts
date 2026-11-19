@@ -606,7 +606,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           return enqueueQueuedMessage('orca inter-agent message queued after SESSION_RUNNING race');
         }
         if (senderWorkerId && !acceptedDidRun && deps.getLiveSession(params.targetSessionId) !== live &&
-          result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'NOT_FOUND') {
+          result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_NOT_FOUND') {
           return enqueueQueuedMessage('orca report queued after Lead runtime changed before acceptance');
         }
         return failureResult(result.dispatchOutcome);

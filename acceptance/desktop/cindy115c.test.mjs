@@ -175,7 +175,7 @@ test(acc.case('D-118', '加一个返回 ui:// 资源的本机命令型 MCP，让
 
     const id = await startSession('Claude',
       `请调用 MCP 服务器「${mcpName}」里的 draft_form 工具，title 填 acc-标题，body 填 acc-内容。调用完成后只回复 DONE。`);
-    const card = stream().locator('dialog').filter({ hasText: 'MCP App' }).first();
+    const card = stream().getByRole('region', { name: mcpName, exact: true }).first();
     await card.waitFor({ timeout: 180_000 });
     await card.locator('iframe').first().waitFor({ state: 'attached', timeout: 30_000 });
     await page.waitForTimeout(5000);

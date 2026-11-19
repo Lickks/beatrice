@@ -453,7 +453,7 @@ export function translateOmittedItem(
     ctx.rt.samplingSegments.delete(segmentKey);
   for (const byItem of [
     ctx.rt.itemTextLen, ctx.rt.itemRawText, ctx.rt.itemDeltaText, ctx.rt.itemSnapshotText,
-    ctx.rt.itemMessagePhase, ctx.rt.reasoningStartedAt, ctx.rt.reasoningTextLen,
+    ctx.rt.reasoningStartedAt, ctx.rt.reasoningTextLen,
     ctx.rt.pendingWebSearchInput, ctx.rt.emittedWebSearchInput,
   ]) byItem.delete(id);
   if (!ctx.rt.emittedToolUse.delete(id)) return;
