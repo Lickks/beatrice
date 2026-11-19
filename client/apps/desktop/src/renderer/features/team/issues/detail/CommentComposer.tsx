@@ -6,7 +6,7 @@
  * 默认织进还是本轮结束后由个人偏好定（comments/composerPrefs）；新评论只默认织进没有讨论的运行（分配触发的），
  * 回复只默认织进这条讨论触发的运行（照 Multica steerTopLevelByDefault / steerThreadRunByDefault）。带附件时不能织进。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
- * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
+ * `/` 菜单列出快捷操作和 /note；键入搜索词时一起列出接收员工启用的技能。
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务；
  * 打完任务编号再敲空格或标点，编号就地变成任务 chip（issueAutolink），发送时再把剩下的纯文本编号转一遍。
  * 草稿（正文 + 批注 + 已传好的附件）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
@@ -16,7 +16,7 @@
  * `editing` 给了时是编辑已发的评论（照 Multica comments「编辑和删除」）：同一个编辑器和 @ 候选，触发预览只算新加的 @，
  * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
  */
-import { AlertTriangle, Check, ChevronDown, Sparkles, Zap } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, FileText, Sparkles, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -37,15 +37,15 @@ import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
-import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger } from '../../comments/CommentEditor';
+import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger, type RoutingMention } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { filterSkills } from '../../skills/skills';
 import { AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, useTrayUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { isNote, mentionMarkdown, SLASH_SKILL_RE } from '../mentions';
+import { isNote, mentionMarkdown, parseMentions, SLASH_SKILL_RE } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
-import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
+import type { TeamComment, TeamIssue, TeamRun, TeamSquadLite, TriggerOutcome } from '../types';
 import { isImeComposing } from './mentionOptions';
 import { useMentionPicker } from './useMentionPicker';
 
@@ -60,6 +60,44 @@ interface Preview {
   blocked: { target_type: string; target_id: string; reason_code: string }[];
   /** 这份预览是按哪段正文算的（还没跟上最新输入时不按它停运行，照 Multica isCurrent） */
   body?: string;
+  parentId?: string | null;
+}
+
+function slashRecipients({ issue, squads, mentions, replyParent, thread, runs, editing }: {
+  issue: TeamIssue; squads: readonly TeamSquadLite[]; mentions: RoutingMention[];
+  replyParent?: string; thread?: readonly TeamComment[]; runs: TeamRun[]; editing?: TeamComment;
+}): string[] {
+  const employeeFor = (type: string | null | undefined, id: string | null | undefined) => {
+    if (type === 'employee') return id ? [id] : [];
+    const squad = type === 'squad' && squads.find((s) => s.id === id && !s.archived_at);
+    return squad && squad.leader_id ? [squad.leader_id] : [];
+  };
+  const explicit = mentions.filter(({ kind }) => kind === 'employee' || kind === 'squad');
+  if (editing) {
+    const old = parseMentions(editing.content);
+    return explicit.filter((mention) => !old.some((m) => m.kind === mention.kind && m.id === mention.id))
+      .flatMap(({ kind, id }) => employeeFor(kind, id));
+  }
+  if (explicit.length) return explicit.flatMap(({ kind, id }) => employeeFor(kind, id));
+  if (mentions.some(({ kind }) => kind === 'member' || kind === 'all')) return [];
+  if (replyParent) {
+    const parent = thread?.find((comment) => comment.id === replyParent);
+    if (!parent || parent.deleted_at) return [];
+    if (parent.author_type === 'employee') return [parent.author_id];
+    const root = thread?.find((comment) => comment.id === (parent.thread_root_id || parent.id));
+    if (root?.author_type === 'member') {
+      const mention = parseMentions(root.content).find(({ kind }) => kind === 'employee' || kind === 'squad');
+      if (mention) return employeeFor(mention.kind, mention.id);
+      const owners = runs.filter((run) => run.trigger_comment_id === root.id || run.coalesced_comment_ids?.includes(root.id) ||
+        run.supplements?.some((supplement) => supplement.comment_id === root.id && supplement.status === 'delivered'))
+        .map((run) => run.employee_id);
+      if (owners.length) return owners;
+      const responders = thread?.filter((comment) => comment.author_type === 'employee' && !comment.deleted_at);
+      if (responders?.length) return responders.map((comment) => comment.author_id);
+    }
+    if (parent.author_type === 'member') return [];
+  }
+  return employeeFor(issue.assignee_type, issue.assignee_id);
 }
 
 /** 正在运行的数字员工收到这条评论时怎么处理（照 Multica RecipientAction 的 steer / after_run / restart） */
@@ -198,6 +236,7 @@ export function CommentComposer({
   issue,
   runs,
   parentId,
+  thread,
   editing,
   autoFocus,
   focusToken,
@@ -211,6 +250,8 @@ export function CommentComposer({
   runs: TeamRun[];
   /** 讨论根；草稿按它分键，批注可以把实际回复目标定到讨论里的某条回复 */
   parentId?: string;
+  /** 已经载入的讨论，供回复框本地判定首个斜杠查询的接收者。 */
+  thread?: readonly TeamComment[];
   /** 正在编辑的评论（见文件头） */
   editing?: TeamComment;
   autoFocus?: boolean;
@@ -291,19 +332,25 @@ export function CommentComposer({
   const quick = useQuickActionSlash(issue.space_id, issue.id);
   const slashAt = picker.trigger?.char === '/' ? picker.trigger : null;
   const previewBody = composeAnnotatedReply(markdown, annotations);
-  const slashQuery = slashAt?.query.trim();
-  const currentTargets = preview?.body === previewBody ? preview.employees : [];
-  const skills = slashQuery ? catalog.employees
-    .filter((employee) => !suppressed.has(employee.id) && currentTargets.some((target) => target.id === employee.id))
-    .flatMap((employee) => (employee.skills ?? []).filter((skill) => skill.enabled)) : [];
-  const slashItems = slashAt ? [
-    ...quick.candidates(slashAt.query).map((action) => ({
-      kind: 'action' as const, key: `action:${action.id}`, name: action.name, detail: action.target_name, action,
-    })),
-    ...filterSkills(Array.from(new Map(skills.map((skill) => [skill.id, skill])).values()), slashQuery ?? '').map((skill) => ({
-      kind: 'skill' as const, key: `skill:${skill.id}`, name: `/${skill.name}`, detail: skill.description, skill,
-    })),
+  const slashQuery = slashAt?.query.trim() ?? '';
+  const liveInput = slashQuery ? editor.current?.readCommentRouting() : undefined;
+  const previewParent = (editing ? editing.parent_id : replyParent) ?? null;
+  const currentPreview = preview && preview.body === previewBody && preview.parentId === previewParent;
+  const recipients = new Set(!liveInput || targetGone || liveInput.note ? [] :
+    currentPreview && !liveInput.pendingMarkdown ? preview.employees.map((target) => target.id) :
+      slashRecipients({ issue, squads: catalog.squads, mentions: liveInput.mentions, replyParent, thread, runs, editing }));
+  const skills = catalog.employees
+    .filter((employee) => !suppressed.has(employee.id) && recipients.has(employee.id) && !employee.archived_at && employee.can_invoke !== false)
+    .flatMap((employee) => (employee.skills ?? []).filter((skill) => skill.enabled));
+  const lowerQuery = slashQuery.toLowerCase();
+  const notes = slashAt && 'note'.startsWith(lowerQuery) ? [
+    { kind: 'note' as const, key: 'note', name: '/note', detail: t('quickAction.note') },
   ] : [];
+  const actionItems = slashAt ? quick.candidates(slashQuery).filter((action) => action.name.toLowerCase().startsWith(lowerQuery))
+    .map((action) => ({ kind: 'action' as const, key: `action:${action.id}`, name: action.name, detail: action.target_name, action })) : [];
+  const skillItems = filterSkills(Array.from(new Map(skills.map((skill) => [skill.id, skill])).values()), slashQuery)
+    .map((skill) => ({ kind: 'skill' as const, key: `skill:${skill.id}`, name: `/${skill.name}`, detail: skill.description, skill }));
+  const slashItems = [...[...actionItems, ...skillItems].slice(0, 20 - notes.length), ...notes];
   const slashListRef = useRef<HTMLDivElement>(null);
   useEffect(() => scrollPickerRowIntoView(slashListRef.current), [slashActive]);
   const prefix = issue.identifier.split('-')[0] ?? '';
@@ -327,10 +374,10 @@ export function CommentComposer({
       teamApi
         .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, {
           content: body,
-          parent_id: editing ? editing.parent_id : (replyParent ?? null),
+          parent_id: previewParent,
           ...(editing ? { editing_comment_id: editing.id } : {}),
         })
-        .then((p) => alive && setPreview({ ...p, body }))
+        .then((p) => alive && setPreview({ ...p, body, parentId: previewParent }))
         .catch((e) => {
           if (alive && decodeTeamError(e).status === 404) setPreviewOff(true);
         });
@@ -339,7 +386,7 @@ export function CommentComposer({
       alive = false;
       clearTimeout(h);
     };
-  }, [previewBody, issue.id, replyParent, previewOff, editing]);
+  }, [previewBody, issue.id, previewParent, previewOff, editing]);
 
   const onTrigger = (next: ComposerTrigger | null) => {
     picker.onTrigger(next);
@@ -353,6 +400,10 @@ export function CommentComposer({
     picker.setTrigger(null);
     if (item.kind === 'skill') {
       editor.current?.replace(match.from, match.to, `${mentionMarkdown('skill', item.skill.id, item.skill.name)} `);
+      return;
+    }
+    if (item.kind === 'note') {
+      editor.current?.replace(match.from, match.to, '/note ');
       return;
     }
     const next = await quick.pick(item.action, '', { query: match.query, from: 0, to: 0 });
@@ -573,7 +624,9 @@ export function CommentComposer({
                 void pickSlashItem(i);
               }}
             >
-              {item.kind === 'skill' ? <Sparkles className="h-3.5 w-3.5 shrink-0" /> : <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />}
+              {item.kind === 'skill' ? <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                : item.kind === 'note' ? <FileText className="h-3.5 w-3.5 shrink-0" />
+                : <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />}
               <span className="min-w-0 truncate">{item.name}</span>
               {item.detail && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]" title={item.detail}>{item.detail}</span>}
             </button>

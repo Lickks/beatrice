@@ -311,6 +311,7 @@ export interface TeamRun {
   status: RunStatus;
   trigger_source: string;
   trigger_comment_id: string | null;
+  coalesced_comment_ids?: string[];
   trigger_summary: string | null;
   attempt: number;
   failure_reason: string | null;

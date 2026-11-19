@@ -21,6 +21,7 @@ export function LazyReplyComposer({
   issue,
   runs,
   parentId,
+  thread,
   focusToken,
   canReplyTo,
   onSent,
@@ -28,6 +29,7 @@ export function LazyReplyComposer({
   issue: TeamIssue;
   runs: TeamRun[];
   parentId: string;
+  thread: readonly TeamComment[];
   /** 变大就唤醒并把光标送进去（点评论上的「回复」图标、加批注） */
   focusToken: number;
   canReplyTo?: (commentId: string) => boolean;
@@ -45,6 +47,7 @@ export function LazyReplyComposer({
         issue={issue}
         runs={runs}
         parentId={parentId}
+        thread={thread}
         typed={woken.typed}
         pickedFiles={woken.files}
         // 自己点进来的也要聚焦：挂载和聚焦在同一次点击的提交里完成，之后敲的字直接进编辑器

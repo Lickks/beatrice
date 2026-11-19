@@ -1103,6 +1103,7 @@ const Thread = memo(function Thread({
                       issue={issue}
                       runs={runs}
                       parentId={root.id}
+                      thread={[root, ...replies]}
                       focusToken={focusToken}
                       canReplyTo={canReplyTo}
                       onSent={(c) => {

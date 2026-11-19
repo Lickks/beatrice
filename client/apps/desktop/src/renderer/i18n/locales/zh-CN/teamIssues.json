@@ -462,6 +462,7 @@
     "restartFailed": "没能停止当前运行，评论还没有发送。"
   },
   "quickAction": {
+    "note": "添加备注，不唤醒数字员工",
     "label": "快捷操作"
   },
   "relations": {

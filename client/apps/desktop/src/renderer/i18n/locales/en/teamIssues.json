@@ -467,6 +467,7 @@
     "restartFailed": "Couldn’t stop the current run; the comment wasn’t sent."
   },
   "quickAction": {
+    "note": "Add a note without starting a digital employee",
     "label": "Quick actions"
   },
   "relations": {

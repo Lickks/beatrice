@@ -308,6 +308,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "status": run.status,
         "trigger_source": run.trigger_source,
         "trigger_comment_id": run.trigger_comment_id,
+        "coalesced_comment_ids": list(run.coalesced_comment_ids_json or []),
         "trigger_summary": run.trigger_summary,
         "is_leader": bool(run.is_leader),
         "squad_id": run.squad_id,
@@ -954,10 +955,14 @@ class RunService:
                 if not issue.first_executed_at:
                     issue.first_executed_at = iso()
         prompts = self.ctx.services.get("prompts")
-        built = prompts.build(session, run, resume=resume) if prompts is not None else self._default_prompt(session, run)
+        skills = self.ctx.services.get("skills")
+        skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
+        skill_names = {s["skill_id"]: "team-" + s["slug"] for s in skill_payload}
+        built = prompts.build(session, run, resume=resume, skill_names=skill_names) if prompts is not None else \
+            self._default_prompt(session, run)
         # 节点发现上次的会话在这次的目录里续不上时（Claude 的转录按目录存）改用这份：完整提示词，带「上下文没带过来」的说明
         fresh_built = (
-            prompts.build(session, run, resume=None)
+            prompts.build(session, run, resume=None, skill_names=skill_names)
             if prompts is not None and (resume or {}).get("session_id") else built
         )
         delivered = [c for c in [run.trigger_comment_id, *(run.coalesced_comment_ids_json or [])] if c]
@@ -968,9 +973,6 @@ class RunService:
         run.context_json = {**(run.context_json or {}), "dispatch_received": False}
         self._set_status(session, run, "dispatched", node_id=node_id, dispatched_at=iso(), last_seen_at=iso(),
                          wait_reason=None)
-        skills = self.ctx.services.get("skills")
-        skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
-        installed_skill_ids = {s["skill_id"] for s in skill_payload}
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.vcs import space_gitlab_hosts
 
@@ -995,7 +997,7 @@ class RunService:
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skill_payload,
-            "selected_skill_ids": [s for s in built.get("selected_skill_ids", []) if s in installed_skill_ids],
+            "selected_skill_ids": [s for s in built.get("selected_skill_ids", []) if s in skill_names],
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）

@@ -462,6 +462,7 @@
     "restartFailed": "현재 실행을 중지하지 못해 댓글을 전송하지 않았습니다."
   },
   "quickAction": {
+    "note": "디지털 직원을 호출하지 않고 메모 추가",
     "label": "빠른 작업"
   },
   "relations": {

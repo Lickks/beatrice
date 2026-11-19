@@ -33,7 +33,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import compose_instructions, is_beatrice
 from awb_cp.team.core import TeamContext
-from awb_cp.team.skill_selection import explicit_skill_ids
+from awb_cp.team.skill_selection import explicit_skill_ids, normalize_selected_skill_links
 from awb_cp.team.statuses import CATEGORIES
 
 Extension = Callable[[Session, tm.TeamRun], "str | None"]
@@ -75,10 +75,11 @@ def _clean_name(name: str | None) -> str:
 class _Facts:
     """一次 build 用到的行，只查一次。"""
 
-    def __init__(self, session: Session, run: tm.TeamRun) -> None:
+    def __init__(self, session: Session, run: tm.TeamRun, *, skill_names: dict[str, str] | None = None) -> None:
         self.session = session
         self.run = run
         self.selected_skill_ids: list[str] = []
+        self.installed_skill_names = skill_names or {}
         self.space = session.get(tm.TeamSpace, run.space_id)
         self.employee = session.get(tm.TeamEmployee, run.employee_id)
         self.issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
@@ -901,16 +902,15 @@ def _comment_prompt(f: _Facts, anchor: tm.TeamRun | None, resumed: bool, resume:
     out = AGENT_LEAD + f"Your assigned issue ID is: {f.ident}\n\n"
     trigger = _live_comment(f.session, run.trigger_comment_id)
     coalesced = [c for c in (_live_comment(f.session, i) for i in (run.coalesced_comment_ids_json or [])) if c]
-    f.selected_skill_ids = list(dict.fromkeys(
-        skill_id for c in [*coalesced, trigger]
-        if c is not None and c.issue_id == run.issue_id and c.author_type == "member" and c.type == "comment"
-        for skill_id in explicit_skill_ids(c.content)
-    ))
+    member_inputs = [c for c in [*coalesced, trigger] if c is not None and c.issue_id == run.issue_id
+                     and c.author_type == "member" and c.type == "comment" and not run.autopilot_run_id]
+    f.selected_skill_ids = list(dict.fromkeys(skill_id for c in member_inputs for skill_id in explicit_skill_ids(c.content)))
+    rendered = {c.id: normalize_selected_skill_links(c.content, f.installed_skill_names) for c in member_inputs}
     if trigger is not None or coalesced:
         edited = trigger is not None and _edited_after_session_started(trigger, _resumed_session_started(f, resume))
         if trigger is not None:
             label = _author_label(f, trigger, use_member_name=False)
-            body = trigger.content
+            body = rendered.get(trigger.id, trigger.content)
         else:
             label, body = "A user", "The newest triggering comment is no longer available. Address every earlier comment included below."
         if edited:
@@ -936,7 +936,7 @@ def _comment_prompt(f: _Facts, anchor: tm.TeamRun | None, resumed: bool, resume:
             for c in coalesced:
                 out += (
                     f"- comment {c.id} ({_author_label(f, c, use_member_name=True)}, {c.created_at}) "
-                    f"[thread {c.thread_root_id or c.id}]:\n{_quote(c.content, '  > ')}\n"
+                    f"[thread {c.thread_root_id or c.id}]:\n{_quote(rendered.get(c.id, c.content), '  > ')}\n"
                 )
             out += (
                 "\nIf you need the surrounding discussion for any of them, fetch its thread with "
@@ -1045,14 +1045,16 @@ def _chat_prompt(f: _Facts) -> str:
 
     direct_id = f.ctx.get("member_chat_message_id")
     direct = f.session.get(tm.TeamChatMessage, direct_id) if isinstance(direct_id, str) else None
-    if direct is not None and direct.chat_id == f.run.chat_id and direct.role == "user" and channel is None:
+    if (direct is not None and direct.chat_id == f.run.chat_id and direct.role == "user" and channel is None
+            and direct.run_id in (f.run.id, f.run.rerun_of_run_id) and not f.run.autopilot_run_id):
         f.selected_skill_ids = explicit_skill_ids(direct.content)
     else:
         direct = None
     msg = direct or _user_msg(f.run.id) or (_user_msg(f.run.rerun_of_run_id) if f.run.rerun_of_run_id else None) \
         or _user_msg(None)
     content = msg.content if msg else f.run.handoff_note
-    out += f"User message:\n{content}\n"
+    rendered = normalize_selected_skill_links(content, f.installed_skill_names) if direct is not None else content
+    out += f"User message:\n{rendered}\n"
     out += _referenced_issue(f, content)
     attachments = list(f.session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id).order_by(tm.TeamAttachment.created_at)
@@ -1405,8 +1407,9 @@ class PromptService:
     def _run_extensions(fns: list[Extension], session: Session, run: tm.TeamRun) -> list[str]:
         return [text for text in (fn(session, run) for fn in fns) if text and text.strip()]
 
-    def build(self, session: Session, run: tm.TeamRun, resume: dict[str, Any] | None = None) -> dict[str, Any]:
-        f = _Facts(session, run)
+    def build(self, session: Session, run: tm.TeamRun, resume: dict[str, Any] | None = None, *,
+              skill_names: dict[str, str] | None = None) -> dict[str, Any]:
+        f = _Facts(session, run, skill_names=skill_names)
         if f.issue is not None:
             # 记下正文哈希，下一轮据此告诉数字员工「标题 / 正文变没变」（Multica issue snapshot）
             run.issue_snapshot_json = {
