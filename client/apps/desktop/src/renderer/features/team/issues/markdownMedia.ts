@@ -196,7 +196,7 @@ export function collectTeamPreviewSequence(blocks: readonly PreviewBlock[]): Seq
       const known = blobId ? byBlob.get(blobId) : undefined;
       push(image ? bodyImageFile(url, label, known) : known);
     }
-    for (const file of block.attachments ?? []) {
+    for (const file of block.attachments ?? block.indexedAttachments ?? []) {
       if (!file.embedded) push(file);
     }
     for (const file of block.indexedAttachments ?? []) push(file);

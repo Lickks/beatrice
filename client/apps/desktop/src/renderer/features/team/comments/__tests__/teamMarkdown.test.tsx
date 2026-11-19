@@ -35,15 +35,19 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     const old = image('old', 'c1', '2026-11-19T11:00:00Z',
       '<img alt="first" src="attachment://old-second">\n\n![second][image]\n\n[image]: attachment://old');
     const oldSecond = image('old-second', 'c1', old.comment_created_at);
+    const removedFromBody = image('removed-from-body', 'c1', old.comment_created_at);
+    const attachmentCard = { ...image('attachment-card', 'c1', old.comment_created_at), embedded: false };
     const recent = image('recent', 'c2', '2026-11-19T12:00:00Z', '![Recent](attachment://recent)');
-    const inventory = [descriptionImage, old, oldSecond, recent];
+    const oldAttachments = [old, oldSecond, removedFromBody, attachmentCard];
+    const inventory = [descriptionImage, ...oldAttachments, recent];
     const entry = (first: TimelineAttachment, attachments: TimelineAttachment[]) => ({
       id: first.comment_id!, created_at: first.comment_created_at!, content: first.comment_content!, attachments,
     }) as TeamComment;
     const description = { content: '![Cover](attachment://description)', attachments: [descriptionImage] };
     const ids = (comments: TeamComment[]) => collectIssuePreviewSequence(description, comments, inventory).map((file) => file.blob_id);
-    expect(ids([entry(recent, [recent])])).toEqual(['description', 'old-second', 'old', 'recent']);
-    expect(ids([entry(old, [old, oldSecond]), entry(recent, [recent])])).toEqual(['description', 'old-second', 'old', 'recent']);
+    const expected = ['description', 'old-second', 'old', 'attachment-card', 'removed-from-body', 'recent'];
+    expect(ids([entry(recent, [recent])])).toEqual(expected);
+    expect(ids([entry(old, oldAttachments), entry(recent, [recent])])).toEqual(expected);
   });
 
   it('renders structured mentions as chips and leaves escaped annotation quotes as text', () => {

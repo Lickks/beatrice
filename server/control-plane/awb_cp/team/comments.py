@@ -88,7 +88,7 @@ def comment_views(session: Session, comments: list[tm.TeamComment]) -> list[dict
         reactions[r.target_id].append(reaction_view(r))
     attachments: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for a in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.comment_id.in_(ids))
-                             .order_by(tm.TeamAttachment.created_at)):
+                             .order_by(tm.TeamAttachment.created_at, tm.TeamAttachment.id)):
         attachments[a.comment_id].append(attachment_view(a))
     return [{
         "id": c.id,
