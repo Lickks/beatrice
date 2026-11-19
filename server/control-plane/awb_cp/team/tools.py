@@ -604,7 +604,7 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 _BATCH_ISSUE_PROPS = {name: _ISSUE_WRITE_PROPS[name] for name in (
-    "status", "priority", "assignee", "assignee_id", "parent", "project", "start_date", "due_date", "properties",
+    "status", "priority", "assignee", "assignee_id", "parent", "project", "start_date", "due_date", "stage", "properties",
 )}
 _BATCH_ISSUE_PROPS.update({
     "add_label_ids": _p("array", "Add these label IDs to each issue", items={"type": "string"}),

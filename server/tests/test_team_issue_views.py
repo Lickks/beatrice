@@ -135,6 +135,18 @@ def test_batch_update_reports_each_issue_and_applies_extended_fields() -> None:
     assert [i["id"] for i in e.list()["issues"]] == [b["id"]]
 
 
+def test_batch_updates_and_clears_sub_issue_stages() -> None:
+    e = Env()
+    parent = e.create(title="parent")
+    children = [e.create(title=f"child {i}", parent_id=parent["id"])["id"] for i in range(2)]
+    url = f"/spaces/{e.space}/issues/batch"
+    for stage in (2, None):
+        r = e.req("POST", url, json={"issue_ids": children, "fields": {"stage": stage}})
+        assert r.json()["result"]["updated"] == 2
+        for child in children:
+            assert e.req("GET", f"/issues/{child}").json()["result"]["stage"] == stage
+
+
 def test_saved_views_visibility_management_events_and_pins() -> None:
     e = Env()
     base = f"/spaces/{e.space}/issue-views"

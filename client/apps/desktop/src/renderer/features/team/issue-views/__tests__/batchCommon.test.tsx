@@ -65,34 +65,44 @@ describe('commonIssueFields', () => {
 });
 
 describe('BatchToolbar pre-selects the common value', () => {
-  const selectedOptions = () => screen.getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
+  const selectedOptions = async () => (await screen.findAllByRole('option')).filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
 
   it('ticks the shared priority and status', async () => {
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.priority'));
-    await screen.findAllByRole('option');
-    expect(selectedOptions()).toEqual(['priority.high']);
+    expect(await selectedOptions()).toEqual(['priority.high']);
     cleanup();
 
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.status'));
-    await screen.findAllByRole('option');
-    expect(selectedOptions()).toEqual(['statusName.todo']);
+    expect(await selectedOptions()).toEqual(['statusName.todo']);
   });
 
   it('ticks nothing when the values differ, and ticks the shared assignee', async () => {
     const rows = [issue('a', { priority: 'low', assignee_type: 'member', assignee_id: 'u2' }), issue('b', { assignee_type: 'member', assignee_id: 'u2' })];
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.priority'));
-    await screen.findAllByRole('option');
-    expect(selectedOptions()).toEqual([]);
+    expect(await selectedOptions()).toEqual([]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     cleanup();
 
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.assignee'));
-    await screen.findAllByRole('option');
-    expect(selectedOptions().join()).toContain('Bob');
+    expect((await selectedOptions()).join()).toContain('Bob');
+  });
+
+  it('keeps common fields on the toolbar and only offers removal for selected children', async () => {
+    const props = { spaceId: 's1', selected: ['a'], onClear: vi.fn(), onDone: vi.fn() };
+    const toolbar = render(<BatchToolbar {...props} issues={[issue('a', {})]} />);
+    for (const name of ['field.labels', 'field.project', 'field.dueDate']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
+    fireEvent.keyDown(screen.getByRole('button', { name: 'detail.more' }), { key: 'Enter' });
+    expect(await screen.findByRole('menuitem', { name: 'menu.setParent' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'menu.removeParent' })).toBeNull();
+    toolbar.rerender(<BatchToolbar {...props} issues={[issue('a', { parent_id: 'parent' })]} />);
+    expect(await screen.findByRole('menuitem', { name: 'menu.removeParent' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'field.stage' })).toBeTruthy();
   });
 
   it('can be embedded: inline placement is not absolutely positioned', () => {

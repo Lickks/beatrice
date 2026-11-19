@@ -1,16 +1,17 @@
 /**
- * 多选后的批量操作条（照 Multica batch-action-toolbar）：改状态 / 优先级 / 负责人、删除（二次确认）。
- * 走 `POST /issues/batch`、`/issues/batch-delete`，服务端只回改成的条数；少于选中数就显示「已更新 n/m 条」。
+ * 多选后的批量操作条：常用字段直接操作，其余字段和删除放在更多菜单。
+ * 走 `POST /issues/batch`、`/issues/batch-delete`，服务端回逐条结果和改成的条数；少于选中数就显示「已更新 n/m 条」。
  * 结果用 Solo 同一套提示条（lib/toast，和「已创建 UX-n · 查看」同一个位置和样子）；Esc 清除选择由 IssuesView 处理。
  * 派给数字员工 / 小队时照常问「确认指派 / 暂不开始」，选暂不开始整批带 suppress_run。
  * 选中的任务在状态 / 优先级 / 负责人上取值一致时，对应下拉里把这个值预先打勾（照 Multica commonIssueFields）；
  * 不一致、或有选中的任务不在 `issues` 里（别处加载的）就不打勾。
  */
-import { MoreHorizontal, Trash2, X } from 'lucide-react';
+import { MoreHorizontal, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -20,9 +21,10 @@ import { removeDeletedIssuesFromInbox } from '../inbox/useInboxList';
 import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { canDeleteIssue } from '../issues/deletePermission';
-import { AssigneePicker, DateChip, LabelPicker, PriorityPicker, ProjectPicker, PropertyEditor, StatusPicker } from '../issues/pickers';
+import { AssigneePicker, DateChip, PriorityPicker, ProjectPicker, PropertyEditor, StatusPicker } from '../issues/pickers';
 import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { useRunConfirm } from '../issues/runConfirm';
+import { localDate } from '../wakeups/model';
 import type { ActorType, IssuePriority, TeamIssue } from '../issues/types';
 
 const BTN =
@@ -91,18 +93,38 @@ export function BatchToolbar({
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
   const [pickingParent, setPickingParent] = useState(false);
-  const [validateOnly, setValidateOnly] = useState(false);
+  const [labelEdits, setLabelEdits] = useState<Record<string, boolean>>({});
+  const [labelQuery, setLabelQuery] = useState('');
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [failures, setFailures] = useState<{ issue_id: string; message?: string }[]>([]);
   // 取消选择后条先播完退场动画再卸，退场期间「已选 N 条」停在最后一次的数（照 Multica AnimatePresence）
   const presence = usePresence(selected.length || null);
   if (!presence.value) return null;
   const count = presence.value;
   const common = commonIssueFields(selected, issues ?? []);
+  const selectedIds = new Set(selected);
+  const rows = (issues ?? []).filter((issue) => selectedIds.has(issue.id));
+  const properties = catalog.properties.filter((property) => !property.archived_at);
+  const allChildren = rows.length > 0 && rows.length === selected.length && rows.every((issue) => !!issue.parent_id);
+  const existingStages = rows.flatMap((issue) => issue.stage == null ? [] : [issue.stage]);
+  const lastStage = Math.max(2, ...existingStages);
+  const stages = [...new Set([
+    ...Array.from({ length: Math.min(lastStage + 1, 20) }, (_, index) => index + 1),
+    ...existingStages, lastStage + 1,
+  ])].sort((a, b) => a - b);
+  const sharedDate = (field: 'start_date' | 'due_date') =>
+    rows.length === selected.length && rows.every((issue) => issue[field] === rows[0]?.[field]) ? rows[0]?.[field] ?? null : null;
+  const copyLinks = () => {
+    const links = selected.map((id) => `beatrice://team/${encodeURIComponent(spaceId)}/issues/${encodeURIComponent(id)}`);
+    void navigator.clipboard.writeText(links.join('\n')).then(
+      () => toast.success(ti('image.linkCopied')), () => toast.error(ti('image.copyLinkFailed')),
+    );
+  };
 
   const update = async (fields: Record<string, unknown>) => {
     if (busy) return;
     let suppress = false;
-    if (!validateOnly && isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
+    if (isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
       const choice = await ask(
         catalog.actorName(fields.assignee_type as string, fields.assignee_id as string),
         'assign',
@@ -116,19 +138,15 @@ export function BatchToolbar({
       const st = catalog.status(fields.status);
       if (st) Object.assign(local, { status_category: st.category, status_name: st.name });
     }
-    if (!validateOnly && !('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
+    if (!('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
     try {
       const { updated, results = [] } = await teamApi.post<{
         updated: number; results: { issue_id: string; updated: boolean; message?: string }[];
       }>(
         `/team/v1/spaces/${spaceId}/issues/batch`,
-        { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}), ...(validateOnly ? { validate_only: true } : {}) },
+        { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
       setFailures(results.filter((result) => !result.updated));
-      if (validateOnly) {
-        toast.info(t('batch.checked', { updated, count }));
-        return;
-      }
       if (updated < count) toast.warning(t('batch.partial', { updated, count }));
       else {
         if (clearSelectionOnApply) onClear();
@@ -224,41 +242,115 @@ export function BatchToolbar({
           </button>
         }
       />
-      <Popover>
+      <Popover open={labelsOpen} onOpenChange={(open) => {
+        setLabelsOpen(open);
+        if (open) {
+          setLabelEdits({});
+          setLabelQuery('');
+        }
+      }}>
         <PopoverTrigger asChild>
-          <button type="button" className={BTN} disabled={busy} aria-label={ti('detail.more')}>
-            <MoreHorizontal size={15} />
-          </button>
+          <button type="button" className={BTN} disabled={busy}>{ti('field.labels')}</button>
         </PopoverTrigger>
-        <PopoverContent align="center" className="max-h-[60vh] w-72 max-w-[calc(100vw-24px)] space-y-2 overflow-y-auto">
-          <ProjectPicker value={common.projectId} onChange={(project_id) => void update({ project_id })} />
-          <div className="flex flex-wrap gap-1">
-            <LabelPicker value={[]} onChange={(add_label_ids) => void update({ add_label_ids })}
-              trigger={<button className={BTN} type="button">{t('batch.addLabels')}</button>} />
-            <LabelPicker value={[]} onChange={(remove_label_ids) => void update({ remove_label_ids })}
-              trigger={<button className={BTN} type="button">{t('batch.removeLabels')}</button>} />
+        <PopoverContent side="top" className="w-64 max-w-[calc(100vw-24px)] space-y-2">
+          <input type="search" aria-label={ti('field.labels')} value={labelQuery}
+            onChange={(event) => setLabelQuery(event.target.value)}
+            className="w-full rounded border border-[var(--border-default)] bg-transparent px-2 py-1 text-xs" />
+          <div className="max-h-52 overflow-y-auto">
+            {catalog.labels.filter((label) => label.name.toLowerCase().includes(labelQuery.trim().toLowerCase())).map((label) => {
+              const occurrences = rows.filter((issue) => issue.labels.some((item) => item.id === label.id)).length;
+              const initial = occurrences > 0 && occurrences === selected.length;
+              const mixed = occurrences > 0 && !initial && !(label.id in labelEdits);
+              return (
+                <label key={label.id} className="flex min-w-0 items-center gap-2 rounded px-2 py-1 text-xs hover:bg-[var(--surface-hover)]">
+                  <input type="checkbox" checked={labelEdits[label.id] ?? initial}
+                    ref={(input) => { if (input) input.indeterminate = mixed; }}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setLabelEdits((previous) => ({ ...previous, [label.id]: checked }));
+                    }} />
+                  <span className="truncate" title={label.name}>{label.name}</span>
+                </label>
+              );
+            })}
           </div>
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={validateOnly} onChange={(e) => setValidateOnly(e.currentTarget.checked)} />
-            {t('batch.validateOnly')}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <DateChip value={null} label={ti('field.startDate')} start onChange={(start_date) => void update({ start_date })} />
-            <DateChip value={null} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" className={BTN} onClick={() => setPickingParent(true)}>{ti('field.parent')}</button>
-            <button type="button" className={BTN} onClick={() => void update({ parent_id: null })}>{ti('field.notSet')}</button>
-          </div>
-          {catalog.properties.filter((property) => !property.archived_at).map((property) => (
-            <div key={property.id} className="grid grid-cols-2 items-center gap-2">
-              <span className="truncate text-xs" title={property.name}>{property.name}</span>
-              <PropertyEditor property={property} value={null}
-                onChange={(value) => void update({ properties: { [property.id]: value ?? null } })} />
-            </div>
-          ))}
+          <button type="button" className={BTN} disabled={!Object.keys(labelEdits).length || busy} onClick={() => {
+            const entries = Object.entries(labelEdits);
+            setLabelsOpen(false);
+            void update({
+              add_label_ids: entries.filter(([, checked]) => checked).map(([id]) => id),
+              remove_label_ids: entries.filter(([, checked]) => !checked).map(([id]) => id),
+            });
+          }}>{ti('action.save')}</button>
         </PopoverContent>
       </Popover>
+      <ProjectPicker value={common.projectId} onChange={(project_id) => void update({ project_id })}
+        trigger={<button type="button" className={BTN} disabled={busy}>{ti('field.project')}</button>} />
+      <DateChip value={sharedDate('due_date')} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={BTN} disabled={busy} aria-label={ti('detail.more')}><MoreHorizontal size={15} /></button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="end" className="min-w-44">
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>{ti('field.startDate')}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="p-1">
+              {([['today', 0], ['tomorrow', 1], ['nextWeek', 7]] as const).map(([key, days]) => (
+                <DropdownMenuItem key={key} onSelect={() => {
+                  const date = new Date();
+                  date.setDate(date.getDate() + days);
+                  void update({ start_date: localDate(date) });
+                }}>{ti(`menu.${key}`)}</DropdownMenuItem>
+              ))}
+              {rows.some((issue) => issue.start_date) && (
+                <DropdownMenuItem onSelect={() => void update({ start_date: null })}>{ti('menu.clearDate')}</DropdownMenuItem>
+              )}
+              <DateChip value={sharedDate('start_date')} label={ti('field.startDate')} start onChange={(start_date) => void update({ start_date })} />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem onSelect={() => setPickingParent(true)}>{ti('menu.setParent')}</DropdownMenuItem>
+          {rows.some((issue) => issue.parent_id) && (
+            <DropdownMenuItem onSelect={() => void update({ parent_id: null })}>{ti('menu.removeParent')}</DropdownMenuItem>
+          )}
+          {allChildren && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>{ti('field.stage')}</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {rows.some((issue) => issue.stage != null) && (
+                  <DropdownMenuItem onSelect={() => void update({ stage: null })}>{ti('stage.unstaged')}</DropdownMenuItem>
+                )}
+                {stages.map((stage) => (
+                    <DropdownMenuItem key={stage} onSelect={() => void update({ stage })}>
+                      {ti('stage.label', { n: stage })}
+                    </DropdownMenuItem>
+                  ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          {properties.length > 0 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>{t('batch.customProperties')}</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-[60vh] w-64 overflow-y-auto p-2" onKeyDown={(event) => {
+                if (event.target instanceof HTMLInputElement && event.key !== 'Escape') event.stopPropagation();
+              }}>
+                {properties.map((property) => (
+                  <div key={property.id} className="grid grid-cols-2 items-center gap-2">
+                    <span className="truncate px-1 text-xs" title={property.name}>{property.name}</span>
+                    <PropertyEditor property={property} value={null}
+                      onChange={(value) => void update({ properties: { [property.id]: value ?? null } })} />
+                  </div>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={copyLinks}>{ti('image.copyLink')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!canDeleteSelection} title={canDeleteSelection ? undefined : t('batch.deleteRestricted')}
+            className="text-[var(--error-fg)]" onSelect={() => void remove()}>
+            {t('batch.delete')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <IssuePickDialog spaceId={spaceId} open={pickingParent} onOpenChange={setPickingParent}
         excludeIds={selected} title={ti('field.parent')} onPick={(issue) => void update({ parent_id: issue.id })} />
       {failures.length > 0 && (
@@ -280,17 +372,6 @@ export function BatchToolbar({
           </PopoverContent>
         </Popover>
       )}
-      <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
-      <button
-        type="button"
-        className={`${BTN} text-[var(--error-fg)]`}
-        disabled={busy || !canDeleteSelection}
-        title={canDeleteSelection ? undefined : t('batch.deleteRestricted')}
-        onClick={() => void remove()}
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-        {t('batch.delete')}
-      </button>
     </div>
   );
   // 浮动条的居中位移放在外层：动画的 transform 会盖掉元素自己的 translate

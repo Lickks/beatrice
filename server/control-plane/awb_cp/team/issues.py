@@ -1936,7 +1936,7 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id", "project_id", "parent_id",
-                "start_date", "due_date", "properties", "label_ids", "add_label_ids", "remove_label_ids")
+                "start_date", "due_date", "stage", "properties", "label_ids", "add_label_ids", "remove_label_ids")
 
 
 def _batch_ids(issue_ids: Any) -> list[str]:

@@ -153,10 +153,7 @@
     "archived": "含已歸檔"
   },
   "batch": {
-    "validateOnly": "只檢查欄位",
-    "checked": "{{updated}} / {{count}} 筆通過檢查",
-    "addLabels": "新增標籤",
-    "removeLabels": "移除標籤",
+    "customProperties": "自訂屬性",
     "label": "批次操作",
     "selected": "已選 {{count}} 條",
     "clear": "取消選擇",

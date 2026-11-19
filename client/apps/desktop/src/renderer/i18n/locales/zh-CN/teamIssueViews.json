@@ -153,10 +153,7 @@
     "archived": "含已归档"
   },
   "batch": {
-    "validateOnly": "只检查字段",
-    "checked": "{{updated}} / {{count}} 条通过检查",
-    "addLabels": "添加标签",
-    "removeLabels": "移除标签",
+    "customProperties": "自定义属性",
     "label": "批量操作",
     "selected": "已选 {{count}} 条",
     "clear": "取消选择",

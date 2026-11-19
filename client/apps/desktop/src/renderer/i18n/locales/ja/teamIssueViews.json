@@ -157,10 +157,7 @@
     "archived": "アーカイブ済みを含む"
   },
   "batch": {
-    "validateOnly": "フィールドの検証のみ",
-    "checked": "{{updated}} / {{count}} 件が検証に合格",
-    "addLabels": "ラベルを追加",
-    "removeLabels": "ラベルを削除",
+    "customProperties": "カスタムプロパティ",
     "label": "一括操作",
     "selected": "{{count}}件選択中",
     "clear": "選択を解除",

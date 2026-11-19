@@ -157,10 +157,7 @@
     "archived": "보관된 항목 포함"
   },
   "batch": {
-    "validateOnly": "필드 검증만 실행",
-    "checked": "{{updated}} / {{count}}개 검증 통과",
-    "addLabels": "라벨 추가",
-    "removeLabels": "라벨 제거",
+    "customProperties": "사용자 지정 속성",
     "label": "일괄 작업",
     "selected": "{{count}}개 선택됨",
     "clear": "선택 해제",
