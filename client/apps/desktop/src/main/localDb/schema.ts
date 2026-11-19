@@ -609,6 +609,20 @@ export const sessionPrRefs = sqliteTable(
   }),
 );
 
+/** Explicitly associated links survive the automatic message reference rebuild. */
+export const sessionManualPrRefs = sqliteTable(
+  'session_manual_pr_refs',
+  {
+    sessionId: text('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
+    identity: text('identity').notNull(),
+    url: text('url').notNull(),
+    addedAt: integer('added_at').notNull(),
+  },
+  (t) => ({
+    primary: primaryKey({ columns: [t.sessionId, t.identity] }),
+  }),
+);
+
 /**
  * 本地"控制面"键值表——存放 schema_version 等。
  * Key/value 都是字符串；调用方按需解析。

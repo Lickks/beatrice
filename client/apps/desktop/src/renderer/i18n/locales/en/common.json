@@ -8146,6 +8146,12 @@
       "branchAria": "Current branch {{branch}}",
       "branchTooltip": "Current branch: {{branch}}",
       "pr": {
+        "detailsAria": "View {{number}} details",
+        "loadingDetails": "Loading the merge request…",
+        "addToHeader": "Add to task header",
+        "addedToHeader": "Added to task header",
+        "removeFromHeader": "Remove from task header",
+        "updateFailed": "Could not update the pull request link",
         "status": {
           "open": "Open",
           "draft": "Draft",

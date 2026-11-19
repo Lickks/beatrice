@@ -8131,6 +8131,12 @@
       "branchAria": "当前分支 {{branch}}",
       "branchTooltip": "当前分支：{{branch}}",
       "pr": {
+        "detailsAria": "查看 {{number}} 详情",
+        "loadingDetails": "正在读取合并请求…",
+        "addToHeader": "添加到任务顶栏",
+        "addedToHeader": "已添加到任务顶栏",
+        "removeFromHeader": "从任务顶栏移除",
+        "updateFailed": "无法更新合并请求关联",
         "status": {
           "open": "开放中",
           "draft": "草稿",

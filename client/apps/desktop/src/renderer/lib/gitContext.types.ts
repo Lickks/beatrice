@@ -44,6 +44,8 @@ export interface SessionPrRef {
   url: string;
   firstSeenAt: number;
   lastSeenAt: number;
+  provider?: 'github' | 'gitlab';
+  manual?: boolean;
 }
 
 export type PrStatusKind = 'open' | 'draft' | 'merged' | 'closed';

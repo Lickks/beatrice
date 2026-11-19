@@ -225,6 +225,27 @@ test(acc.case('D-118', '本机 MCP 表单进出全屏和重开沙箱时保留草
   }
 });
 
+test(acc.case('D-2281', 'GitLab MR 从消息添加到任务顶栏并持久化'), async () => {
+  const mr = 'https://gitlab.example.invalid/acc/repository/-/merge_requests/42';
+  const id = await startSession('Claude', fake({ text: '[验收合并请求](' + mr + ')' }));
+  const link = stream().getByRole('link', { name: '验收合并请求', exact: true });
+  await link.waitFor({ timeout: 55_000 });
+  await link.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '添加到任务顶栏', exact: true }).click();
+  const badge = page.getByRole('button', { name: '查看 !42 详情', exact: true });
+  await badge.waitFor();
+  await go(page, '#/cc-agent/new');
+  await badge.waitFor({ state: 'hidden' });
+  await go(page, '#/cc-agent/' + id);
+  await badge.waitFor();
+  await badge.click();
+  const panel = page.getByRole('dialog');
+  await panel.getByRole('button', { name: '复制链接', exact: true }).waitFor();
+  await panel.getByRole('button', { name: '从任务顶栏移除', exact: true }).click();
+  await badge.waitFor({ state: 'hidden' });
+  await waitSessionIdle(page, id, 20_000);
+});
+
 // ── D-120 设置「外观」栏目 ───────────────────────────────────────────────────
 
 test(acc.case('D-120', '设置里有独立「外观」栏：主题、壁纸、字体（含终端字体）；壁纸 Beatrice 三张场景在最前，没有 Cindy 立绘'), async () => {

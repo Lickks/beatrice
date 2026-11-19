@@ -17,7 +17,7 @@
  */
 
 import { useRef, useState, type ReactElement, type MouseEvent } from 'react';
-import { Globe, Link2, PanelRight } from 'lucide-react';
+import { GitPullRequest, Globe, Link2, PanelRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -41,6 +41,14 @@ import {
 } from '@/hooks/useLinkOpenPreference';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { isSeparateLinkActivation, linkMenuPosition } from './linkInteraction';
+import { parsePullRequestLink, pullRequestLinkKey } from '../../../shared/pullRequestLink';
+import { usePrRefsForSession } from '@/contexts/PrRefsContext';
+import { sessionsStore } from '@/lib/sessionsStore';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  type DataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 
 /** 左键"按偏好直开"只对浏览器"作为页面渲染"有意义的 html 家族生效;其余本地
  *  文件保持原有"点击即预览"。右键菜单的 BROWSER_OPENABLE_EXTS 也收敛到
@@ -129,12 +137,19 @@ export interface UseOpenWithMenu {
 
 export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenWithMenu {
   const { t } = useTranslation();
-  const [state, setState] = useState<{ x: number; y: number; url: string } | null>(null);
+  const [state, setState] = useState<{
+    x: number; y: number; url: string; sessionId?: string; owner: DataOwnerGeneration;
+  } | null>(null);
   const sidebarTargetSessionId = useSidebarTargetSessionId(sessionId);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const task = sessionId ? sessionsStore.findById(sessionId) : null;
+  const refs = usePrRefsForSession(sessionId ?? '');
+  const pr = state && task && !task.deviceLinkDeviceId && task.source !== 'review'
+    ? parsePullRequestLink(state.url) : null;
+  const isPinned = Boolean(pr && refs.some((ref) => ref.manual && ref.id === pullRequestLinkKey(pr)));
 
   const openAt = (x: number, y: number, url: string): void => {
-    setState({ x, y, url });
+    setState({ x, y, url, sessionId, owner: getDataOwnerGeneration() });
   };
   const onContextMenu = (event: MouseEvent<HTMLElement>, url: string) => {
     event.preventDefault();
@@ -172,6 +187,19 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
       toast.success(t('chat.markdownRenderer.linkCopied'));
     } catch {
       toast.error(t('chat.media.copyFailed'));
+    }
+  }
+
+  async function handlePinPr(): Promise<void> {
+    if (!state || !sessionId || !pr || isPinned || state.sessionId !== sessionId ||
+      !isDataOwnerGenerationCurrent(state.owner)) return;
+    const owner = state.owner;
+    setState(null);
+    try {
+      await window.electronAPI.gitContext.setManualPrRef({ sessionId, url: pr.url, added: true });
+      if (isDataOwnerGenerationCurrent(owner)) toast.success(t('ccAgent.gitContext.pr.addedToHeader'));
+    } catch {
+      if (isDataOwnerGenerationCurrent(owner)) toast.error(t('ccAgent.gitContext.pr.updateFailed'));
     }
   }
 
@@ -225,6 +253,12 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
           <Link2 className="mr-2 h-4 w-4" />
           {t('chat.markdownRenderer.copyLink')}
         </DropdownMenuItem>
+        {pr && (
+          <DropdownMenuItem onClick={handlePinPr} disabled={isPinned}>
+            <GitPullRequest className="mr-2 h-4 w-4" />
+            {t(isPinned ? 'ccAgent.gitContext.pr.addedToHeader' : 'ccAgent.gitContext.pr.addToHeader')}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

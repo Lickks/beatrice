@@ -348,7 +348,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
   // ——被控端持有 gh token,且 main 侧按该会话已提取的引用过滤查询
   // (git-context/ipc.ts 的 fail-closed 逻辑),与聊天顶栏同一条安全路径。
   const fetchStatusesForRefs = useRef((sessionId: string, refsInput: readonly SessionPrRef[]) => {
-    const refs = refsInput.slice(0, MAX_STATUS_QUERIES);
+    const refs = refsInput.slice(0, MAX_STATUS_QUERIES).filter((ref) => ref.provider !== 'gitlab');
     if (refs.length === 0) return;
     const gen = ownerGenRef.current;
     // 同代在飞才挡;旧代尸体(等超时中)不能挡新 owner 的首查,直接覆盖标记。

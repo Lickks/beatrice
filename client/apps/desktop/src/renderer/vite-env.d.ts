@@ -4132,6 +4132,8 @@ interface ElectronAPI {
     listPrRefs: (sessionId: string) => Promise<import('@/lib/gitContext.types').SessionPrRef[]>;
     /** null = main 侧 db 尚未就绪(登录前/启动期),调用方应稍后重试。 */
     listAllPrRefs: () => Promise<import('@/lib/gitContext.types').SessionPrRef[] | null>;
+    setManualPrRef: (input: { sessionId: string; url: string; added: boolean }) => Promise<void>;
+    getGitLabMrDetails: (input: { sessionId: string; url: string }) => Promise<import('@/lib/gitContext.types').PrStatusResult>;
     getPrStatuses: (
       queries: Array<{ owner: string; repo: string; prNumber: number }>,
     ) => Promise<import('@/lib/gitContext.types').PrStatusResult[]>;
