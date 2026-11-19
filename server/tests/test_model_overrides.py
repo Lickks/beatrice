@@ -710,6 +710,9 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     assert modelsmod._efforts_from_gateway_entry(
         {"id": "m1", "capabilities": {"effort_levels": ["high", "max"]}}
     ) == ["high", "max"]
+    disabled = {"id": "m1", "capabilities": {"effort": {"supported": False}}}
+    assert modelsmod._effective_efforts("claude-opus-4-6", disabled) == []
+    assert modelsmod._effort_source("claude-opus-4-6", disabled) == {"source": "reported"}
     # 官方 /v1/models 的 capabilities.effort（单数对象，low/high/... 各带 supported）
     assert modelsmod._efforts_from_gateway_entry(
         {
