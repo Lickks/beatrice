@@ -1,4 +1,4 @@
-"""Beatrice 记忆存在 Server：R-01（快）、R-02（周，[双]）。
+"""Beatrice 记忆存在 Server：R-01（快）、R-02（快，[双]）。
 
 只经节点的 ``memory`` RPC 与引擎会话驱动，不 import 产品代码。都用临时号：重置会清掉
 账号名下的全部记忆，不能拿 marcus 跑。
@@ -95,6 +95,11 @@ def test_r02_agent_writes_memory_without_desktop(tmp_account, engine: str) -> No
             "type": "feedback", "name": slug, "title": sentinel,
             "description": f"{sentinel} code word", "body": f"The code word is {sentinel}.",
         }},
+        {"tool": "memory_write", "input": {
+            "type": "feedback", "name": f"feedback_{slug}.md", "mode": "update",
+            "title": sentinel, "description": f"{sentinel} updated by filename",
+            "body": f"The updated code word is {sentinel}.",
+        }},
         {"text": "DONE"},
     )
 
@@ -144,7 +149,8 @@ def test_r02_agent_writes_memory_without_desktop(tmp_account, engine: str) -> No
     turn = retry_on_disconnect(run)
     assert "DONE" in turn["text"], f"这一轮没有正常收尾：{turn['text']!r:.300}"
     partitions = {p["scope"]: p["records"] for p in _memory(node, op="export")["partitions"]}
-    bodies = [r["body"] for r in partitions.get(scope, [])]
-    assert any(sentinel in body for body in bodies), f"Server 上这个项目的记忆里没有 agent 写的那条：{partitions!r:.500}"
+    shards = partitions.get(scope, [])
+    assert [row["filename"] for row in shards] == [f"feedback_{slug}.md"]
+    assert f"The updated code word is {sentinel}." in shards[0]["body"]
     index = _memory(node, op="index", scope=scope)["index"]
-    assert sentinel in index, f"项目记忆索引里看不到 agent 写的那条：{index!r:.300}"
+    assert f"{sentinel} updated by filename" in index
