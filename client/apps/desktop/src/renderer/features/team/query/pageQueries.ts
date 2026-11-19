@@ -694,7 +694,6 @@ export const wakeupRunsOptions = (spaceId: string, issueId: string, wakeupId: st
 export const ISSUES_VIEW_SCOPE = 'issues';
 export const savedViewKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'issue-views'] as const,
-  counts: (spaceId: string) => ['workspaces', spaceId, 'issue-view-counts'] as const,
 };
 export const savedViewsOptions = (spaceId: string, scope: 'issues' | 'my' | 'all' = ISSUES_VIEW_SCOPE) =>
   queryOptions({

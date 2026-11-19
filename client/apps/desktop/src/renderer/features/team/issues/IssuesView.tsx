@@ -416,13 +416,6 @@ export function IssuesView({
   const workingRuns = useWorkingRuns(spaceId);
   // 筛选菜单打开时才去取每项的任务数
   const [filterOpen, setFilterOpen] = useState(false);
-  const handledViewEdit = useRef<string | null>(null);
-  useEffect(() => {
-    if (activeView && location.state?.editSavedView === activeView.id && handledViewEdit.current !== location.key) {
-      handledViewEdit.current = location.key;
-      setFilterOpen(true);
-    }
-  }, [activeView, location.key, location.state]);
   const facets = useIssueFacets(spaceId, effective, scope, filterOpen);
   const failedRuns = useFailedRuns(spaceId);
 

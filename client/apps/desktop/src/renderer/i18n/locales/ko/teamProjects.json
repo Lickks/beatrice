@@ -23,7 +23,6 @@
   "folder": {
     "label": "폴더",
     "root": "최상위",
-    "projects": "프로젝트",
     "new": "새 폴더",
     "rename": "폴더 이름 변경",
     "delete": "폴더 삭제",

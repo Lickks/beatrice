@@ -1,29 +1,29 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Folder, FolderKanban, FolderPlus, Plus } from 'lucide-react';
-import { useState, type DragEvent } from 'react';
+import { Folder, FolderKanban } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink, useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { toast } from '@/lib/toast';
-import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { useContextMenu } from '../components/contextMenu';
 import { DialogHeader } from '../issues/DialogHeader';
 import { OptionsPicker, PropertyButton } from '../issues/pickers';
-import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
-import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { projectKeys, projectListOptions } from '../query/queries';
-import { useSpace } from '../spaces/useSpace';
-import { CreateProjectDialog } from './CreateProjectDialog';
-import { type ProjectFolder, type TeamProject, useSpaceActors } from './model';
-import { PrivateProjectLock } from './ProjectAccess';
-import { ProjectIcon } from './pickers';
+import { projectKeys } from '../query/queries';
+import type { ProjectFolder } from './model';
 
 export const PROJECT_DRAG_TYPE = 'application/beatrice-team-project';
 
@@ -93,138 +93,50 @@ export function ProjectFolderDialog({ spaceId, folder, projectId, onClose }: {
   );
 }
 
-type Layout = { order: string[]; closed: string[] };
-const EMPTY_LAYOUT: Layout = { order: [], closed: [] };
-
-function readLayout(key: string): Layout {
-  try {
-    const value = localStorage.getItem(key);
-    const parsed = value ? JSON.parse(value) as Partial<Layout> : {};
-    return { order: Array.isArray(parsed.order) ? parsed.order : [], closed: Array.isArray(parsed.closed) ? parsed.closed : [] };
-  } catch {
-    return EMPTY_LAYOUT;
-  }
-}
-
-export function ProjectFoldersNav({ spaceId }: { spaceId: string }) {
-  const { myId } = useSpace(spaceId);
-  return <ProjectFoldersNavContent key={`${spaceId}:${myId ?? ''}`} spaceId={spaceId} userId={myId ?? ''} />;
-}
-
-function ProjectFoldersNavContent({ spaceId, userId }: { spaceId: string; userId: string }) {
+export function ProjectFoldersMenu({ spaceId, folders }: { spaceId: string; folders: ProjectFolder[] }) {
   const { t } = useTranslation('teamProjects');
-  const navigate = useNavigate();
   const confirmation = useOptionalConfirmDialog();
-  const { actors } = useSpaceActors(spaceId);
-  const { data: folders = [] } = useProjectFolders(spaceId);
-  const { data: projects = [] } = useQuery(projectListOptions(spaceId), teamQueryClient);
-  const key = `team.project-folders.${userId}.${spaceId}`;
-  const [layout, setLayout] = useState(() => readLayout(key));
-  const [rootClosed, setRootClosed] = useState(false);
-  const [editing, setEditing] = useState<ProjectFolder | true | null>(null);
-  const [creating, setCreating] = useState<string | null>(null);
-  const [menu, setMenu] = useState<ProjectFolder | null>(null);
-  const ctx = useContextMenu();
-  const rank = (id: string) => layout.order.includes(id) ? layout.order.indexOf(id) : Number.MAX_SAFE_INTEGER;
-  const sorted = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) => rank(a.id) - rank(b.id));
-  const set = (next: Layout) => {
-    setLayout(next);
-    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* 本次仍可使用。 */ }
-  };
-  const move = async (projectId: string, folderId: string | null) => {
+  const [editing, setEditing] = useState<ProjectFolder | 'new' | null>(null);
+
+  async function remove(folder: ProjectFolder) {
+    const description = t('folder.deleteHint');
     try {
-      await teamApi.patch(`/team/v1/projects/${projectId}`, { folder_id: folderId });
+      const confirmed = await (confirmation?.confirm({ title: t('folder.delete'), description }) ?? window.confirm(description));
+      if (!confirmed) return;
+      await teamApi.del(`/team/v1/spaces/${spaceId}/project-folders/${folder.id}`);
       await teamQueryClient.invalidateQueries({ queryKey: projectKeys.all(spaceId) });
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
-  };
-  const reorder = (id: string, before: string) => {
-    if (id === before) return;
-    const order = sorted([...folders, ...projects]).map((row) => row.id).filter((row) => row !== id);
-    order.splice(order.indexOf(before), 0, id);
-    set({ ...layout, order });
-  };
-  const allowDrop = (e: DragEvent) => {
-    if (e.dataTransfer.types.includes(PROJECT_DRAG_TYPE) || e.dataTransfer.types.includes('application/beatrice-project-folder')) e.preventDefault();
-  };
-  const drop = (e: DragEvent, folderId: string | null, before?: TeamProject) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const id = e.dataTransfer.getData(PROJECT_DRAG_TYPE);
-    const project = projects.find((item) => item.id === id);
-    if (!project) return;
-    if ((project.folder_id ?? null) !== folderId) void move(id, folderId);
-    if (before) reorder(id, before.id);
-  };
-  const row = (p: TeamProject) => (
-    <NavLink key={p.id} to={teamPath(spaceId, `projects/${p.id}`)} draggable
-      onDragStart={(e) => e.dataTransfer.setData(PROJECT_DRAG_TYPE, p.id)} onDragOver={allowDrop}
-      onDrop={(e) => drop(e, p.folder_id ?? null, p)}
-      className={({ isActive }) => cn(NAV_ROW_CLASS, 'ml-3 min-w-0', isActive && NAV_ROW_ACTIVE_CLASS)}>
-      <ProjectIcon value={p.icon} />
-      <span title={p.title} className="min-w-0 truncate">{p.title}</span>
-      {p.visibility === 'private' && <PrivateProjectLock />}
-    </NavLink>
-  );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (!folders.length) return null;
   return (
-    <div className="pr-2">
-      <div className="flex min-w-0 items-center gap-1 rounded px-2 py-0.5" onDragOver={allowDrop} onDrop={(e) => drop(e, null)}>
-        <button type="button" aria-expanded={!rootClosed} onClick={() => setRootClosed(!rootClosed)}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 text-left text-sm hover:bg-[var(--surface-hover)]">
-          {rootClosed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-          <span className="truncate">{t('folder.projects')}</span>
-        </button>
-        <Button aria-label={t('folder.new')} title={t('folder.new')} size="xs" variant="secondary" tone="quiet" compact
-          onClick={() => setEditing(true)}><FolderPlus size={14} /></Button>
-      </div>
-      {!rootClosed && (
-        <>
-          {sorted(projects.filter((p) => !p.folder_id)).map(row)}
-          {sorted(folders).map((folder) => {
-            const closed = layout.closed.includes(folder.id);
-            return (
-              <div key={folder.id} className="ml-2">
-                <div className="flex min-w-0 items-center gap-1 rounded px-2 py-0.5" draggable
-                  onDragStart={(e) => e.dataTransfer.setData('application/beatrice-project-folder', folder.id)} onDragOver={allowDrop}
-                  onDrop={(e) => {
-                    const from = e.dataTransfer.getData('application/beatrice-project-folder');
-                    if (from && folders.some((other) => other.id === from)) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      reorder(from, folder.id);
-                    } else drop(e, folder.id);
-                  }}
-                  onContextMenu={(e) => { setMenu(folder); ctx.onContextMenu(e); }}>
-                  <button type="button" aria-expanded={!closed} title={folder.name}
-                    onClick={() => set({ ...layout, closed: closed ? layout.closed.filter((id) => id !== folder.id) : [...layout.closed, folder.id] })}
-                    className="flex min-w-0 flex-1 items-center gap-1 rounded text-left text-sm hover:bg-[var(--surface-hover)]">
-                    {closed ? <ChevronRight size={13} className="shrink-0" /> : <ChevronDown size={13} className="shrink-0" />}
-                    <Folder size={14} className="shrink-0" />
-                    <span className="min-w-0 truncate">{folder.name}</span>
-                  </button>
-                  <Button aria-label={t('page.new')} title={t('page.new')} size="xs" variant="secondary" tone="quiet" compact
-                    onClick={() => setCreating(folder.id)}><Plus size={13} /></Button>
-                </div>
-                {!closed && sorted(projects.filter((p) => p.folder_id === folder.id)).map(row)}
-              </div>
-            );
-          })}
-        </>
-      )}
-      {menu && ctx.menu(<>
-        <DropdownMenuItem onSelect={() => setEditing(menu)}>{t('folder.rename')}</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => {
-          const description = t('folder.deleteHint');
-          void Promise.resolve(confirmation?.confirm({ title: t('folder.delete'), description }) ?? window.confirm(description))
-            .then(async (ok) => {
-              if (!ok) return;
-              await teamApi.del(`/team/v1/spaces/${spaceId}/project-folders/${menu.id}`);
-              await teamQueryClient.invalidateQueries({ queryKey: projectKeys.all(spaceId) });
-            }).catch((error: Error) => toast.error(error.message));
-        }}>{t('folder.delete')}</DropdownMenuItem>
-      </>)}
-      {editing && <ProjectFolderDialog spaceId={spaceId} folder={editing === true ? undefined : editing} onClose={() => setEditing(null)} />}
-      {creating && <CreateProjectDialog open spaceId={spaceId} actors={actors} initialFolderId={creating}
-        onOpenChange={(open) => { if (!open) setCreating(null); }} onCreated={(project) => navigate(teamPath(spaceId, `projects/${project.id}`))} />}
-    </div>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="secondary" size="md" compact>
+            <Folder size={14} />
+            {t('folder.label')}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="max-h-[60vh] min-w-40 max-w-72 overflow-y-auto">
+          {folders.map((folder) => (
+            <DropdownMenuSub key={folder.id}>
+              <DropdownMenuSubTrigger title={folder.name}>
+                <span className="min-w-0 truncate">{folder.name}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem onSelect={() => setTimeout(() => setEditing(folder))}>{t('folder.rename')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setTimeout(() => void remove(folder))}>{t('folder.delete')}</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setTimeout(() => setEditing('new'))}>{t('folder.new')}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {editing && <ProjectFolderDialog spaceId={spaceId} folder={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+    </>
   );
 }

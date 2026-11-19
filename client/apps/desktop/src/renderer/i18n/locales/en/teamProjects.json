@@ -23,7 +23,6 @@
   "folder": {
     "label": "Folder",
     "root": "Top level",
-    "projects": "Projects",
     "new": "New folder",
     "rename": "Rename folder",
     "delete": "Delete folder",
