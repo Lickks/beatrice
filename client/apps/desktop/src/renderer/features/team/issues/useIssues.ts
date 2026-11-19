@@ -191,6 +191,7 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
         return {
           issues: res.issues ?? NO_ISSUES,
           total: res.total ?? 0,
+          fetchVersion: Symbol(),
           groupBy: groupBy ?? null,
           totals: groupBy ? totals : {},
           loaded: groupBy ? Object.fromEntries(Object.entries(totals).map(([k, n]) => [k, Math.min(n, depths[k] ?? GROUP_PAGE)])) : {},
@@ -278,8 +279,8 @@ export function useIssues(
         .then((res) => {
           const page = res.issues ?? [];
           teamQueryClient.setQueryData<IssueListData>(queryKey, (d) => {
-            // 翻页期间列表被重取过、这一组的进度变了：这一页作废
-            if (!d || (d.loaded[key] ?? 0) !== offset) return d;
+            // 翻页可能跨过保存后的列表刷新，即使条数和 offset 巧合相同也要丢弃。
+            if (!d || d.fetchVersion !== cur.fetchVersion || (d.loaded[key] ?? 0) !== offset) return d;
             const seen = new Set(d.issues.map((i) => i.id));
             return {
               ...d,
@@ -290,7 +291,10 @@ export function useIssues(
             };
           });
         })
-        .catch(() => setFailedGroups((s) => new Set(s).add(failedId(key))))
+        .catch(() => {
+          const current = teamQueryClient.getQueryData<IssueListData>(queryKey);
+          if (current?.fetchVersion === cur.fetchVersion) setFailedGroups((s) => new Set(s).add(failedId(key)));
+        })
         .finally(() => {
           setLoadingGroups((s) => {
             const next = new Set(s);

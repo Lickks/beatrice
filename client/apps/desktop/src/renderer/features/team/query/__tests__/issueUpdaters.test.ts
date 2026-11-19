@@ -15,6 +15,7 @@ const mk = (id: string, over: Partial<TeamIssue> = {}): TeamIssue =>
 const data = (issues: TeamIssue[], over: Partial<IssueListData> = {}): IssueListData => ({
   issues,
   total: issues.length,
+  fetchVersion: Symbol(),
   groupBy: null,
   totals: {},
   loaded: {},

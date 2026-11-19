@@ -911,8 +911,10 @@ describe('SubscribeProjectButton', () => {
   it.each([false, true])('更新项目订阅后刷新订阅任务筛选（原状态 %s）', async (subscribed) => {
     const filtered = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?subscribed=true&group_by=status');
     const unfiltered = issueListKeys.list('s1', '/team/v1/spaces/s1/issues?group_by=status');
+    const facets = issueListKeys.facets('s1', '/team/v1/spaces/s1/issues/facets?subscribed=true');
     teamQueryClient.setQueryData(filtered, []);
     teamQueryClient.setQueryData(unfiltered, []);
+    teamQueryClient.setQueryData(facets, {});
     api.get.mockResolvedValue({ subscribed });
     api.put.mockResolvedValue({ subscribed: !subscribed });
     render(<SubscribeProjectButton projectId="p1" spaceId="s1" />);
@@ -920,7 +922,10 @@ describe('SubscribeProjectButton', () => {
     const button = await screen.findByRole('button', { name: label });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
-    await waitFor(() => expect(teamQueryClient.getQueryState(filtered)?.isInvalidated).toBe(true));
+    await waitFor(() => {
+      expect(teamQueryClient.getQueryState(filtered)?.isInvalidated).toBe(true);
+      expect(teamQueryClient.getQueryState(facets)?.isInvalidated).toBe(true);
+    });
     expect(teamQueryClient.getQueryState(unfiltered)?.isInvalidated).toBe(false);
   });
 });

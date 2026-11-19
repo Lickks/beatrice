@@ -30,6 +30,8 @@ export function refreshCreatedIssue(spaceId: string, issue: Pick<TeamIssue, 'pro
 export interface IssueListData {
   issues: TeamIssue[];
   total: number;
+  /** 每次列表重取都换一个标记，防止旧分页回包合进新快照。 */
+  fetchVersion: symbol;
   /** 按组分页的分组方式；没分组为 null */
   groupBy: string | null;
   /** 按组分页时每组的全量条数 / 已加载条数 */

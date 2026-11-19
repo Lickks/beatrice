@@ -6,9 +6,10 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 const get = vi.fn();
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get: (...a: unknown[]) => get(...a) } }));
 
-import { teamQueryClient } from '../../query/client';
+import { refreshTeamQueries, teamQueryClient } from '../../query/client';
+import { issueListKeys } from '../../query/queries';
 import { createRealtimeSync } from '../../query/realtime';
-import { useIssues } from '../useIssues';
+import { GROUP_PAGE, useIssues } from '../useIssues';
 
 const issue = (status: string, revision = 1) => ({ id: 'i1', title: 'a', status, position: 1, revision }) as never;
 const deferred = <T,>() => {
@@ -49,4 +50,24 @@ describe('useIssues.patchLocal（live-05：落下的卡片不闪回旧列）', (
     expect(get.mock.calls.length).toBe(calls);
     expect(result.current.issues[0]).toMatchObject({ status: 'done', revision: 2 });
   });
+});
+
+it('任务列表刷新后，迟到的旧分页不会把行加回来或修改组内计数', async () => {
+  const first = Array.from({ length: GROUP_PAGE }, (_, i) => ({ id: `i-${i}`, status: 'todo' }));
+  const page = deferred<{ issues: unknown[]; total: number }>();
+  const list = { issues: first, total: GROUP_PAGE + 1, groups: [{ key: 'todo', total: GROUP_PAGE + 1 }] };
+  get
+    .mockResolvedValueOnce(list)
+    .mockReturnValueOnce(page.promise)
+    .mockResolvedValueOnce(list)
+    .mockResolvedValueOnce({ issues: [{ id: 'new', status: 'todo' }], total: GROUP_PAGE + 1 });
+  const { result } = renderHook(() => useIssues('s1', {}, { groupBy: 'status' }));
+  await waitFor(() => expect(result.current.issues).toHaveLength(GROUP_PAGE));
+  act(() => result.current.paging?.loadMore('todo'));
+  await act(async () => refreshTeamQueries({ queryKey: issueListKeys.all('s1') }));
+  await act(async () => page.resolve({ issues: [{ id: 'deleted', status: 'todo' }], total: GROUP_PAGE + 2 }));
+  expect(result.current.issues).toHaveLength(GROUP_PAGE);
+  expect(result.current.paging?.total('todo')).toBe(GROUP_PAGE + 1);
+  act(() => result.current.paging?.loadMore('todo'));
+  await waitFor(() => expect(result.current.issues.at(-1)?.id).toBe('new'));
 });

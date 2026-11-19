@@ -8,7 +8,7 @@ import { toast } from '@/lib/toast';
 import { teamApi } from '../api';
 import { TeamTip } from '../components/TeamTip';
 import { refreshTeamQueries, teamQueryClient } from '../query/client';
-import { issueListKeys, projectKeys } from '../query/queries';
+import { issueKeys, projectKeys } from '../query/queries';
 
 export function SubscribeProjectButton({ projectId, spaceId }: { projectId: string; spaceId: string }) {
   const { t } = useTranslation('teamInbox');
@@ -23,8 +23,9 @@ export function SubscribeProjectButton({ projectId, spaceId }: { projectId: stri
     onSuccess: (next) => {
       teamQueryClient.setQueryData(key, next);
       void refreshTeamQueries({
-        queryKey: issueListKeys.all(spaceId),
-        predicate: ({ queryKey }) => new URLSearchParams(String(queryKey[3]).split('?')[1]).has('subscribed'),
+        queryKey: issueKeys.all(spaceId),
+        predicate: ({ queryKey }) => (queryKey[2] === 'list' || queryKey[2] === 'facets')
+          && new URLSearchParams(String(queryKey[3]).split('?')[1]).get('subscribed') === 'true',
       });
       void teamQueryClient.invalidateQueries({
         predicate: (q) => q.queryKey[0] === 'issue-detail' && q.queryKey.at(-1) === 'subscribers',
