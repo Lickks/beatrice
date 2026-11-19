@@ -560,24 +560,27 @@ def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamPro
     if project is None:
         raise TeamNotFound("project not found", "team_project_not_found")
     if bool(project.archived_at) == archived:
-        return project_view(session, project)
+        return {**project_view(session, project), "paused_autopilot_ids": []}
     project.archived_at = iso() if archived else None
     project.updated_at = iso()
+    paused_ids: list[str] = []
     if archived:
         service = ctx.services.get("autopilots")
         for ap in session.scalars(select(tm.TeamAutopilot).where(
             tm.TeamAutopilot.project_id == project.id, tm.TeamAutopilot.execution_mode == "create_issue",
             tm.TeamAutopilot.status == "active",
         ).with_for_update()):
+            paused_ids.append(ap.id)
             if service is not None:
                 service.pause_for_archived_project(session, ap)
             else:
                 ap.status = "paused"
+                ap.pause_reason = "project_archived"
                 ap.updated_at = iso()
     session.flush()
     view = project_view(session, project)
     _publish(session, "project:updated", {"project": view}, project.space_id, actor_type, actor_id)
-    return view
+    return {**view, "paused_autopilot_ids": paused_ids}
 
 
 def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:

@@ -6,14 +6,13 @@
  * 工具条照 Multica projects-page：按状态 / 优先级 / 负责人筛选，「显示」里排序和列开关（表头也能点着排），表格 / 卡片两种视图；
  * 表格行首勾选后底部浮条「置顶」（有没置顶的才出）和「删除」（owner/admin，和单个删除同一个权限）。视图偏好按团队空间记在本机。
  */
-import { AlertTriangle, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
@@ -42,6 +41,8 @@ import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { teamQueryClient } from '../query/client';
 import { projectKeys, projectListOptions } from '../query/queries';
+import { useProjectArchive } from '../projects/ProjectArchiveDialog';
+import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -196,12 +197,12 @@ export function ProjectsPage() {
   const common = useTranslation().t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
   const [showArchived, setShowArchived] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ projects: TeamProject[]; batch: boolean } | null>(null);
+  const { archive, restore, busy: changingArchive, offerAfterCompletion, dialog: archiveDialog } = useProjectArchive(spaceId);
   const projectsQuery = useQuery(projectListOptions(spaceId, showArchived), teamQueryClient);
   const all: TeamProject[] = projectsQuery.data ?? NO_PROJECTS;
   const loaded = !projectsQuery.isPending;
@@ -283,54 +284,6 @@ export function ProjectsPage() {
   const sel = useSelection(cards ? [] : rows.map((p) => p.id));
   const picked = rows.filter((p) => sel.picked.includes(p.id));
 
-  const remove = async (project: TeamProject) => {
-    if (deleting) return;
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('action.deleteTitle', { name: project.title }),
-          description: t('action.deleteHint'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    setDeleting(true);
-    try {
-      await teamApi.del(`/team/v1/projects/${project.id}`);
-      refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  /** 批量删除：照 Multica 逐个调单个删除，单个失败不影响其余 */
-  const removePicked = async () => {
-    if (deleting) return;
-    const count = picked.length;
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('batch.deleteTitle', { count }),
-          description: t('action.deleteHint'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    setDeleting(true);
-    let failed = 0;
-    try {
-      for (const p of picked) await teamApi.del(`/team/v1/projects/${p.id}`).catch(() => failed++);
-    } finally {
-      setDeleting(false);
-    }
-    if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
-    else toast.success(t('batch.deleted', { count }));
-    sel.clear();
-    refresh();
-  };
-
   const pinPicked = async () => {
     for (const p of picked) if (!pinned.has(p.id)) await toggle(p.id).catch((e: Error) => setError(e.message));
     sel.clear();
@@ -348,10 +301,18 @@ export function ProjectsPage() {
   /** 列表 / 卡片里直接改状态、优先级、负责人：先变，写失败就 toast 并按服务端重取回滚 */
   const patchProject = async (project: TeamProject, patch: Record<string, unknown>) => {
     setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, ...patch } : p)));
-    await teamApi.patch(`/team/v1/projects/${project.id}`, patch).catch((e: Error) => toast.error(e.message));
+    try {
+      await teamApi.patch(`/team/v1/projects/${project.id}`, patch);
+      if (patch.status === 'completed') offerAfterCompletion(project);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
     refresh();
   };
   const createdAgo = (p: TeamProject) => formatRelative(new Date(p.created_at).getTime(), Date.now(), common);
+  const archivedAgo = (p: TeamProject) => p.archived_at
+    ? formatRelative(Date.parse(p.archived_at), Date.now(), common)
+    : null;
   /** 选择器的点击和按键不当成「点了这一行」（Popover 是 portal，事件仍沿 React 树冒泡） */
   const inline = (node: ReactNode) => (
     <span className="flex min-w-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -409,11 +370,10 @@ export function ProjectsPage() {
       pinned={pinned.has(p.id)}
       onRename={() => setRenaming(p.id)}
       onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
-      onDelete={canDelete ? () => void remove(p) : undefined}
+      onDelete={canDelete ? () => setDeleteTarget({ projects: [p], batch: false }) : undefined}
       archived={!!p.archived_at}
-      deleting={deleting}
-      onToggleArchive={() => void teamApi.put(`/team/v1/projects/${p.id}/archive`, { archived: !p.archived_at })
-        .then(refresh, (e: Error) => setError(e.message))}
+      deleting={!!deleteTarget}
+      onToggleArchive={() => void (p.archived_at ? restore([p]) : archive([p]))}
     />
   );
   const title = (p: TeamProject) =>
@@ -575,7 +535,12 @@ export function ProjectsPage() {
                       <span className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-secondary)]">
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">{inline(leadPicker(p, lead))}</span>
                         {inline(priorityPicker(p, true))}
-                        <span>{createdAgo(p)}</span>
+                        {p.archived_at ? inline(
+                          <Button variant="secondary" size="xs" compact disabled={changingArchive} onClick={() => void restore([p])}>
+                            <ArchiveRestore size={13} />
+                            {t('action.restoreProject')}
+                          </Button>,
+                        ) : <span>{createdAgo(p)}</span>}
                       </span>
                     </div>
                   );
@@ -596,6 +561,7 @@ export function ProjectsPage() {
                       {show('lead') && <th className={th}>{t('field.lead')}</th>}
                       {show('issues') && <th className={th}>{t('field.issues')}</th>}
                       {show('created') && sortTh('created', t('field.createdAt'))}
+                      {showArchived && <th className={th}>{t('archive.archivedAt')}</th>}
                       <th className="w-10" />
                     </tr>
                   </thead>
@@ -651,6 +617,19 @@ export function ProjectsPage() {
                           )}
                           {show('issues') && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
                           {show('created') && <td className={`${td} whitespace-nowrap text-[var(--text-secondary)]`}>{createdAgo(p)}</td>}
+                          {showArchived && (
+                            <td className={td}>
+                              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                                <span>{archivedAgo(p)}</span>
+                                {inline(
+                                  <Button variant="secondary" size="xs" compact disabled={changingArchive} onClick={() => void restore([p])}>
+                                    <ArchiveRestore size={13} />
+                                    {t('action.restoreProject')}
+                                  </Button>,
+                                )}
+                              </div>
+                            </td>
+                          )}
                           <td className="pr-2" onClick={(e) => e.stopPropagation()}>
                             {rowMenu(p)}
                           </td>
@@ -670,8 +649,18 @@ export function ProjectsPage() {
               {t('batch.pin')}
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="secondary"
+            tone="quiet"
+            disabled={changingArchive}
+            onClick={() => void (showArchived ? restore(picked, sel.clear) : archive(picked, { onChanged: sel.clear }))}
+          >
+            {showArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+            {t(showArchived ? 'archive.restore' : 'archive.confirm')}
+          </Button>
           {canDelete && (
-            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" onClick={() => void removePicked()}>
+            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" onClick={() => setDeleteTarget({ projects: picked, batch: true })}>
               <Trash2 size={14} />
               {t('action.delete')}
             </Button>
@@ -682,6 +671,23 @@ export function ProjectsPage() {
         const p = menuId ? projects.find((x) => x.id === menuId) : undefined;
         return p && rowMenu(p, ctx);
       })()}
+      {archiveDialog}
+      {deleteTarget && (
+        <ProjectDeleteDialog
+          spaceId={spaceId}
+          projects={deleteTarget.projects}
+          batch={deleteTarget.batch}
+          onClose={() => setDeleteTarget(null)}
+          onArchiveInstead={(projects) => void archive(projects, {
+            confirmed: true,
+            onChanged: deleteTarget.batch ? sel.clear : undefined,
+          })}
+          onDeleted={() => {
+            if (deleteTarget.batch) sel.clear();
+            toast.success(t('batch.deleted', { count: deleteTarget.projects.length }));
+          }}
+        />
+      )}
       <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}

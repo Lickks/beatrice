@@ -68,6 +68,7 @@ export function MyIssuesPage() {
             key={`${spaceId}.${scope}`}
             spaceId={spaceId}
             scope={scope}
+            savedViews
             storageKey={`team.issues.view.${spaceId}.my`}
             defaultMode="board"
             onTotal={onTotal}

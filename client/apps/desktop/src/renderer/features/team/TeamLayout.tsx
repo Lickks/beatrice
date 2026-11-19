@@ -38,6 +38,7 @@ import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeomet
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 import { UpdateNoticeDialog } from '@/components/UpdateNoticeDialog';
+import { InterruptedTasksResumeDialog } from '@/features/cc-agent/InterruptedTasksResumeDialog';
 import { UpdateBanner } from '@/components/sidebar/UpdateBanner';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
@@ -538,6 +539,7 @@ function TeamShell() {
       )}
 
       {creatingIssue && <NewIssueDialog spaceId={spaceId} onClose={() => setCreatingIssue(false)} />}
+      <InterruptedTasksResumeDialog suspended={Boolean(releaseNotes && noticeOpen)} />
       {releaseNotes && (
         <UpdateNoticeDialog
           open={noticeOpen}

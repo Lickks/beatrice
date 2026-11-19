@@ -5500,6 +5500,7 @@ interface ElectronAPI {
     ) => Promise<import('@cindy/maker-core').ContextUsageData>;
 
     /** main 侧权威运行态回填(#4513):该会话是否真的在 turn 中(tracker + live isTurnRunning)。 */
+    interruptedResumeCandidates: () => Promise<import('../shared/interruptedTurn').InterruptedResumeCandidate[]>;
     getSessionTurnActive: (sessionId: string) => Promise<{ inTurn: boolean }>;
 
     abortSession: (sessionId: string) => Promise<void>;
@@ -5528,7 +5529,7 @@ interface ElectronAPI {
       enqueue: (
         sessionId: string,
         item: import('../shared/agentInputQueue').AgentInputQueuedMessage,
-        opts?: { sendAtMs?: number; expectedClearBoundaryMs?: number | null },
+        opts?: { sendAtMs?: number; expectedClearBoundaryMs?: number | null; startupInterruptedAt?: number },
       ) => Promise<import('../shared/agentInputQueue').AgentInputProjection>;
       compact: (
         sessionId: string,

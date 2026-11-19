@@ -13,7 +13,7 @@
 - ``POST|DELETE /team/v1/comments/{id}/reactions`` ``{emoji}``；任务本身的表情 ``POST|DELETE /team/v1/issues/{id}/reactions``
 - ``GET    /team/v1/issues/{id}/timeline``       最新一页评论与动态 ``{entries, next_cursor}``，用 cursor 取更早的记录
 - ``GET    /team/v1/issues/{id}/timeline/thread/{comment_id}``  评论定位所需讨论上下文
-- ``GET    /team/v1/issues/{id}/timeline/search``  页内查找，返回匹配的评论正文
+- ``GET    /team/v1/issues/{id}/timeline/search``  页内查找，返回匹配的评论正文和讨论折叠所需字段
 - ``GET    /team/v1/issues/{id}/timeline/attachments``  描述及所有评论的附件顺序
 
 线程状态都记在线程根上：``resolved_at`` / ``resolved_by_*`` / ``conclusion_comment_id``。
@@ -611,12 +611,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not q.strip():
                 return ok([])
             root = aliased(C)
-            rows = session.execute(select(C.id, C.content).outerjoin(
+            rows = session.execute(select(
+                C.id, C.content, C.thread_root_id, root.created_at, root.resolved_at,
+                root.conclusion_comment_id, root.quick_action_id,
+            ).outerjoin(
                 root, and_(root.id == C.thread_root_id, root.issue_id == issue.id)).where(
                     C.issue_id == issue.id, C.deleted_at.is_(None),
+                    C.quick_action_id.is_(None),
+                    or_(C.type != "system", C.author_type == "system"),
                     func.lower(C.content).contains(q.casefold(), autoescape=True)).order_by(
                         func.coalesce(root.created_at, C.created_at), C.thread_root_id, C.created_at, C.id).limit(2000))
-            return ok([{"id": ident, "content": content} for ident, content in rows])
+            return ok([{
+                "id": ident, "content": content, "thread_root_id": thread_id,
+                "thread_created_at": thread_created_at, "thread_resolved": resolved_at is not None,
+                "conclusion_comment_id": conclusion_id, "thread_is_quick_action": quick_action_id is not None,
+            } for ident, content, thread_id, thread_created_at, resolved_at, conclusion_id, quick_action_id in rows])
 
     @router.get("/v1/issues/{issue_id}/timeline/attachments")
     def timeline_attachments(issue_id: str, user: dict = Depends(current_user)):

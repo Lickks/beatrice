@@ -74,10 +74,20 @@ export const issueTimelineThreadOptions = (issueId: string, commentId: string) =
     retry: retryUnlessNotFound,
   });
 
+export interface TimelineCommentMatch {
+  id: string;
+  content: string;
+  thread_root_id: string;
+  thread_created_at: string | null;
+  thread_resolved: boolean;
+  conclusion_comment_id: string | null;
+  thread_is_quick_action: boolean;
+}
+
 export const issueTimelineSearchOptions = (issueId: string, query: string) =>
   queryOptions({
     queryKey: issueDetailKeys.timelineSearch(issueId, query),
-    queryFn: () => teamApi.get<{ id: string; content: string }[]>(`${issuePath(issueId)}/timeline/search?q=${encodeURIComponent(query)}`),
+    queryFn: () => teamApi.get<TimelineCommentMatch[]>(`${issuePath(issueId)}/timeline/search?q=${encodeURIComponent(query)}`),
     enabled: !!issueId && !!query && query.length <= 256,
   });
 

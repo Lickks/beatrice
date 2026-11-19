@@ -494,12 +494,17 @@ CREATE TABLE IF NOT EXISTS team_chat_submissions (
 	message_id VARCHAR(64) NOT NULL,
 	run_id VARCHAR(64) NOT NULL,
 	queued BOOL NOT NULL,
+	message_json JSON,
 	PRIMARY KEY (chat_id, request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 14, UTC_TIMESTAMP())
-ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
+-- 保留首发回执里的消息和附件。已有回执继续关联原消息。
+SET @stmt := IF(
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chat_submissions' AND COLUMN_NAME = 'message_json'),
+    'DO 0', 'ALTER TABLE team_chat_submissions ADD COLUMN message_json JSON'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	issue_id VARCHAR(64) NOT NULL,
@@ -510,6 +515,14 @@ CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	KEY idx_team_inbox_snoozes_until (until)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 保留通知延后开始时间，供到期回收时统计新增动态。
+SET @stmt := IF(
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_inbox_snoozes' AND COLUMN_NAME = 'snoozed_at'),
+    'DO 0', 'ALTER TABLE team_inbox_snoozes ADD COLUMN snoozed_at VARCHAR(40) NULL'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 CREATE TABLE IF NOT EXISTS team_project_subscribers (
 	project_id VARCHAR(64) NOT NULL,
 	user_id VARCHAR(64) NOT NULL,
@@ -518,3 +531,47 @@ CREATE TABLE IF NOT EXISTS team_project_subscribers (
 	PRIMARY KEY (project_id, user_id),
 	KEY idx_team_project_subscribers_member (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- BEGIN TEAM ISSUE REQUESTERS
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issues' AND COLUMN_NAME = 'requester_user_id'), 'DO 0', 'ALTER TABLE team_issues ADD COLUMN requester_user_id VARCHAR(64) NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issues' AND INDEX_NAME = 'idx_team_issues_member_creator'), 'DO 0', 'ALTER TABLE team_issues ADD INDEX idx_team_issues_member_creator (space_id, creator_type, creator_id)');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issues' AND INDEX_NAME = 'idx_team_issues_requester'), 'DO 0', 'ALTER TABLE team_issues ADD INDEX idx_team_issues_requester (space_id, requester_user_id)');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+UPDATE team_issues
+SET requester_user_id = (SELECT r.originator_user_id
+    FROM team_runs r
+    WHERE r.id = team_issues.origin_id AND r.kind = team_issues.origin_type
+      AND r.space_id = team_issues.space_id AND r.employee_id = team_issues.creator_id
+      AND (r.kind = 'quick_create' OR EXISTS (
+          SELECT 1 FROM team_chats c
+          WHERE c.id = r.chat_id AND c.space_id = r.space_id AND c.user_id = r.originator_user_id
+            AND (EXISTS (SELECT 1 FROM team_chat_submissions s WHERE s.chat_id = c.id AND s.run_id = r.id)
+                 OR (NOT EXISTS (SELECT 1 FROM team_channel_chat_bindings b WHERE b.chat_id = c.id)
+                     AND NOT EXISTS (SELECT 1 FROM team_channel_run_deliveries d
+                                     WHERE d.run_id IN (r.id, r.retry_of_run_id))))
+      )))
+WHERE requester_user_id IS NULL AND creator_type = 'employee' AND origin_type IN ('quick_create', 'chat')
+  AND (SELECT r.originator_user_id
+    FROM team_runs r
+    WHERE r.id = team_issues.origin_id AND r.kind = team_issues.origin_type
+      AND r.space_id = team_issues.space_id AND r.employee_id = team_issues.creator_id
+      AND (r.kind = 'quick_create' OR EXISTS (
+          SELECT 1 FROM team_chats c
+          WHERE c.id = r.chat_id AND c.space_id = r.space_id AND c.user_id = r.originator_user_id
+            AND (EXISTS (SELECT 1 FROM team_chat_submissions s WHERE s.chat_id = c.id AND s.run_id = r.id)
+                 OR (NOT EXISTS (SELECT 1 FROM team_channel_chat_bindings b WHERE b.chat_id = c.id)
+                     AND NOT EXISTS (SELECT 1 FROM team_channel_run_deliveries d
+                                     WHERE d.run_id IN (r.id, r.retry_of_run_id))))
+      ))) IS NOT NULL;
+
+-- END TEAM ISSUE REQUESTERS
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('control-plane', 14, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

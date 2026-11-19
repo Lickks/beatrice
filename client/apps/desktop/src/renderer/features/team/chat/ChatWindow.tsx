@@ -404,16 +404,18 @@ export function ChatWindow({
       const target = chat ?? createdChat.current ?? (createdChat.current = await onCreate(draftProject));
       const attachmentIds = files.map((file) => file.id);
       // 请求已经到服务端时，新消息事件可能先回来、让 firstRef 消失。重试仍发最初的正文和提交键。
-      const draftSignature = JSON.stringify([annotated, attachmentIds, ref?.id]);
+      const draftSignature = JSON.stringify([annotated, [...new Set(attachmentIds)].sort(), ref?.id]);
       let attempt = submission.current;
-      if (attempt?.chatId !== target.id || attempt.draft !== draftSignature) {
+      const retrying = attempt?.chatId === target.id && attempt.draft === draftSignature;
+      if (!retrying || !attempt) {
         attempt = { chatId: target.id, draft: draftSignature, body, requestId: crypto.randomUUID() };
         submission.current = attempt;
       }
       const res = await chatApi.send(target.id, attempt.body, attachmentIds, attempt.requestId);
       submission.current = null;
       for (const annotation of draft.annotations) commentDrafts.removeAnnotation(sentFrom, annotation.id);
-      if (!res.queued && res.message) appendLocal(target.id, res.message);
+      // 重试回执是首发时的快照。消息可能已撤销，重试后从历史读取当前状态。
+      if (!retrying && !res.queued && res.message) appendLocal(target.id, res.message);
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
       createdChat.current = null;
@@ -702,25 +704,48 @@ export function ChatWindow({
     },
   }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
 
+  const loadAroundRef = useRef(conversation.loadAround);
+  loadAroundRef.current = conversation.loadAround;
   useEffect(() => {
-    if (focusTarget) void conversation.loadAround(focusTarget).catch((error) => toast.error(decodeTeamError(error).message));
-  }, [focusTarget, chatId, native.loaded]);
+    if (focusTarget && !annotationJump) {
+      void loadAroundRef.current(focusTarget).catch((error) => toast.error(decodeTeamError(error).message));
+    }
+  }, [focusTarget, annotationJump, chatId, native.loaded]);
   useEffect(() => {
-    const scope = annotation.cardRef.current;
-    if (!annotationJump || !scope) return;
-    const observer = new MutationObserver(tryReveal);
-    const timeout = setTimeout(() => {
+    if (!annotationJump || !chatId || !native.loaded) return;
+    let cancelled = false;
+    let observer: MutationObserver | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const unavailable = () => {
       setAnnotationJump(null);
       toast.error(t('annotation.sourceChanged', { ns: 'teamIssues' }));
-    }, 5000);
-    function tryReveal() {
-      if (!annotationJump || !annotation.editAnnotation(annotationJump.id)) return;
-      setAnnotationJump(null);
-    }
-    observer.observe(scope, { childList: true, subtree: true });
-    tryReveal();
-    return () => { observer.disconnect(); clearTimeout(timeout); };
-  }, [annotationJump, annotation.cardRef, annotation.editAnnotation, t]);
+    };
+    void loadAroundRef.current(annotationJump.sourceCommentId).then((found) => {
+      if (cancelled) return;
+      const scope = annotation.cardRef.current;
+      if (!found || !scope) {
+        unavailable();
+        return;
+      }
+      const tryReveal = () => {
+        if (annotation.editAnnotation(annotationJump.id)) setAnnotationJump(null);
+      };
+      observer = new MutationObserver(tryReveal);
+      observer.observe(scope, { childList: true, subtree: true });
+      timeout = setTimeout(unavailable, 5000);
+      tryReveal();
+    }, (error) => {
+      if (!cancelled) {
+        setAnnotationJump(null);
+        toast.error(decodeTeamError(error).message);
+      }
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      clearTimeout(timeout);
+    };
+  }, [annotationJump, chatId, native.loaded, annotation.cardRef, annotation.editAnnotation, t]);
   useEffect(() => () => { if (shareSelectionStore.isActive(shareScope)) shareSelectionStore.exit(); }, [shareScope]);
 
   const composer = (

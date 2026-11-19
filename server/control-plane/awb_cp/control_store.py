@@ -396,6 +396,11 @@ class ControlStore:
         self._add_missing_team_indexes()
         self._recolor_builtin_statuses()
         self._backfill_platform_details()
+        if "team_issues" in existing_tables:
+            from awb_cp.team.schema_sql import issue_requester_backfill
+
+            with self._session() as session:
+                session.execute(text(issue_requester_backfill()))
         if workflow_owner_missing:
             self._backfill_workflow_owners()
         if employee_number_missing:

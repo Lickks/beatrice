@@ -1147,7 +1147,11 @@ class CodexHost:
             proc = self._procs.get(op_id)
         sock = self.control_socket(op_id)
         if proc is None or proc.poll() is not None:
-            raise CodexError("codex daemon not running", "codex_not_running")
+            if isinstance(operator, str) or not (
+                (sock is not None and self._daemon_socket_alive(sock))
+                or self._daemon_process_alive(op_id, self.socket_path(op_id, operator))
+            ):
+                raise CodexError("codex daemon not running", "codex_not_running")
         if sock is None:
             raise CodexError("codex socket unavailable", "codex_socket_unavailable")
 

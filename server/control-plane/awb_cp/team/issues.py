@@ -202,21 +202,25 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
     originals = {o.id: o for o in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.id.in_({live_duplicate_of(i) for i in issues} - {None})))}
     goals = _goal_refs(session, issues)
-    request_runs = {i.origin_id for i in issues if i.origin_type in ("quick_create", "chat") and i.origin_id}
-    requesters = {(space_id, run_id): user_id for space_id, run_id, user_id in session.execute(
-        select(tm.TeamRun.space_id, tm.TeamRun.id, tm.TeamRun.originator_user_id).where(tm.TeamRun.id.in_(request_runs))
-    )} if request_runs else {}
-    merge_requests: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    mr_summaries: dict[str, dict[str, Any]] = {}
     links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
-    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url,
-                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.updated_at.desc(), pr.id)).label("rank"))
+    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url, pr.repo,
+                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.created_at.desc(), pr.id)).label("rank"),
+                  func.count().over(partition_by=links.issue_id).label("total"),
+                  func.min(pr.repo).over(partition_by=links.issue_id).label("first_repo"),
+                  func.max(pr.repo).over(partition_by=links.issue_id).label("last_repo"))
            .join(pr, pr.id == links.pull_request_id)
-           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False)).subquery())
-    for issue_id, pr_id, number, state, title, url in session.execute(
-        select(prs.c.issue_id, prs.c.id, prs.c.number, prs.c.state, prs.c.title, prs.c.html_url)
-        .where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
+           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False),
+                  func.lower(pr.html_url).like("http://%") | func.lower(pr.html_url).like("https://%")).subquery())
+    for mr in session.execute(
+        select(prs).where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
     ):
-        merge_requests[issue_id].append({"id": pr_id, "number": number, "state": state, "title": title, "html_url": url})
+        summary = mr_summaries.setdefault(mr.issue_id, {
+            "merge_requests": [], "merge_request_count": mr.total, "merge_requests_span_repos": mr.first_repo != mr.last_repo,
+        })
+        summary["merge_requests"].append({
+            "id": mr.id, "number": mr.number, "state": mr.state, "title": mr.title, "html_url": mr.html_url, "repo": mr.repo,
+        })
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:
@@ -250,8 +254,8 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "properties": issue.properties_json or {},
             "metadata": issue.metadata_json or {},
             "labels": labels.get(issue.id, []),
-            "merge_requests": merge_requests.get(issue.id, []),
-            "requester_id": requesters.get((issue.space_id, issue.origin_id)),
+            **mr_summaries.get(issue.id, {"merge_requests": [], "merge_request_count": 0, "merge_requests_span_repos": False}),
+            "requester_id": issue.requester_user_id,
             "origin_type": issue.origin_type,
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
@@ -856,6 +860,8 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+    if "pr_auto_complete_disabled" in changes:
+        rec("pr_auto_complete_changed", {"disabled": bool(issue.pr_auto_complete_disabled)})
     if "archived_at" in changes:
         rec("archived" if issue.archived_at else "unarchived", {})
     if "unblock_json" in changes and issue.unblock_json:
@@ -975,6 +981,7 @@ def reject_active_duplicate(session: Session, space_id: str, project_id: str | N
 def create_issue(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
     allow_duplicate: bool, run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
+    requester_user_id: str | None = None,
 ) -> tm.TeamIssue:
     """新建任务。``fields`` 取 :data:`ISSUE_FIELDS`；状态默认 todo；子任务不给项目时继承父任务的项目。
     ``allow_duplicate`` 为假时先过同名检查（:func:`reject_active_duplicate`）。
@@ -993,7 +1000,8 @@ def create_issue(
     now = iso()
     issue = tm.TeamIssue(
         id=new_id("tiss"), space_id=space_id, number=0, title="", description="", status="todo", priority="none",
-        creator_type=actor_type, creator_id=actor_id, properties_json={}, position=0.0, revision=1,
+        creator_type=actor_type, creator_id=actor_id, requester_user_id=requester_user_id,
+        properties_json={}, position=0.0, revision=1,
         pr_auto_complete_disabled=False, last_activity_at=now, created_at=now, updated_at=now,
     )
     _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
@@ -1024,6 +1032,9 @@ def create_issue(
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id, embedded=True)
     record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                     action="created", details={})
+    if issue.pr_auto_complete_disabled:
+        record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
+                        action="pr_auto_complete_changed", details={"disabled": True})
     if issue.unblock_json:
         record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                         action="blocked_on", details=unblock_view(session, issue.unblock_json))
@@ -1433,6 +1444,11 @@ def _involved(space_id: str, user_id: str) -> Any:
                (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads))
 
 
+def _created_by_user(user_id: str) -> Any:
+    I = tm.TeamIssue
+    return or_((I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id), I.requester_user_id == user_id)
+
+
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
                   scope: str | None = None, skip: tuple[str, ...] = (),
                   matched: dict[str, list[str]] | None = None) -> list[Any]:
@@ -1450,23 +1466,17 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(I.archived_at.is_not(None))
     elif archived != "include":
         raise _bad("archived must be exclude, include or only")
-    if scope in ("created", "all"):
-        authored_runs = select(tm.TeamRun.id).where(
-            tm.TeamRun.space_id == space_id, tm.TeamRun.originator_user_id == user_id,
-        )
-        created_by_me = or_(
-            (I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id),
-            I.origin_type.in_(("quick_create", "chat")) & I.origin_id.in_(authored_runs),
-        )
+    if creator_user_id := params.get("created_by_user_id"):
+        conds.append(_created_by_user(creator_user_id))
     if scope == "assigned":
         conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
     elif scope == "created":
-        conds.append(created_by_me)
+        conds.append(_created_by_user(user_id or ""))
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
     elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
         conds.append(or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
-                         created_by_me,
+                         _created_by_user(user_id or ""),
                          _involved(space_id, user_id or "")))
     elif scope is not None:
         raise _bad("scope must be all, assigned, created or involved")

@@ -725,10 +725,12 @@ describe('ChatPage', () => {
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
-  it('keeps the submission key when retrying the same restored message', async () => {
+  it('keeps the submission key without restoring a withdrawn message from its acceptance receipt', async () => {
+    const path = '/team/v1/chats/c1/messages?limit=50';
+    const emptyHistory = { messages: [], has_more: false, next_cursor: null };
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
-      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      [path]: emptyHistory,
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
     const accepted = { message: msg('m1', 'user', 'retry me', 'r1'), run_id: 'r1', queued: false };
@@ -737,7 +739,7 @@ describe('ChatPage', () => {
       if (path.endsWith('/messages') && times++ === 0) throw new Error('Lost connection');
       return accepted;
     });
-    renderAt('/team/s1/chat?session=c1');
+    const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByRole('textbox', { name: 'input.label' });
     await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull());
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
@@ -745,10 +747,21 @@ describe('ChatPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await screen.findByText('Lost connection');
     await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('retry me'));
+    const originalGet = api.get.getMockImplementation()!;
+    let completeHistory!: (result: typeof emptyHistory) => void;
+    const pendingHistory = new Promise<typeof emptyHistory>((resolve) => { completeHistory = resolve; });
+    const loadHistory = vi.fn(() => pendingHistory);
+    api.get.mockImplementation((url: string) => url === path ? loadHistory() : originalGet(url));
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
     const sends = () => api.post.mock.calls.filter(([path]) => String(path).endsWith('/messages'));
-    await waitFor(() => expect(sends()).toHaveLength(2));
-    expect(sends()[0][1]).toEqual(sends()[1][1]);
+    try {
+      await waitFor(() => expect(loadHistory).toHaveBeenCalled());
+      expect(sends()).toHaveLength(2);
+      expect(sends()[0][1]).toEqual(sends()[1][1]);
+      expect(container.querySelector('[data-message-id="m1"]')).toBeNull();
+    } finally {
+      await act(async () => completeHistory(emptyHistory));
+    }
   });
 
   it('adds a note to a selected completed reply and sends it as the next message', async () => {

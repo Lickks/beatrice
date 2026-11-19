@@ -135,6 +135,7 @@
     "monthDay": "일",
     "monthDayOption": "{{day}}일",
     "time": "시각",
+    "hour": "시간",
     "minute": "분",
     "cron": "Cron",
     "timezone": "시간대",

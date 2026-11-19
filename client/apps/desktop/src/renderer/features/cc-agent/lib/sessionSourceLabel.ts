@@ -16,7 +16,7 @@ import { normalizeWorkingDir, projectIdentityKeyForSession, type ProjectNode } f
  * (主列表传散排会话,置顶视图传 visibleSessions),memo 依赖各自维护。
  */
 export function buildSessionSourceLabelMap(
-  sessions: readonly Session[],
+  sessions: readonly Pick<Session, 'id' | 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId' | 'sidebarAsDialogue'>[],
   allKnownProjects: readonly ProjectNode[],
 ): Map<string, string> {
   const nameByKey = new Map(allKnownProjects.map((p) => [p.projectKey, p.displayName]));

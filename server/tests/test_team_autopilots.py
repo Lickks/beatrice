@@ -673,11 +673,16 @@ def test_project_archive_pauses_autopilot_and_blocks_resume() -> None:
     e = Env()
     project = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Launch"})["id"]
     ap = e.autopilot(project_id=project)
-    e.call("PUT", f"/projects/{project}/archive", json={"archived": True})
+    unchanged = e.autopilot(project_id=project)
+    e.call("PATCH", f"/autopilots/{unchanged['id']}", json={"status": "paused"})
+    archive_path = f"/projects/{project}/archive"
+    assert e.call("PUT", archive_path, json={"archived": True})["paused_autopilot_ids"] == [ap["id"]]
+    assert e.call("PUT", archive_path, json={"archived": True})["paused_autopilot_ids"] == []
     path = f"/autopilots/{ap['id']}"
     assert e.call("GET", path)["pause_reason"] == "project_archived"
+    assert e.call("GET", f"/autopilots/{unchanged['id']}")["pause_reason"] != "project_archived"
     assert e.raw("PATCH", path, json={"status": "active"}).status_code == 400
-    e.call("PUT", f"/projects/{project}/archive", json={"archived": False})
+    assert e.call("PUT", archive_path, json={"archived": False})["paused_autopilot_ids"] == []
     assert e.call("GET", path)["status"] == "paused"
     assert e.call("PATCH", path, json={"status": "active"})["status"] == "active"
 

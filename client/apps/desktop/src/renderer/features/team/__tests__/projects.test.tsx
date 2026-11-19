@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
 import { projectKeys } from '../query/queries';
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -23,12 +23,10 @@ type TeamEvent = { type: string; payload?: unknown };
 /** 订阅了 Team 事件的回调（每次渲染一份，全记下来一起发；每条用例前清空） */
 const teamEvents = vi.hoisted(() => new Set<(e: { type: string; payload?: unknown }) => void>());
 vi.mock('../events', () => ({ useTeamEvents: (h: (e: TeamEvent) => void) => { teamEvents.add(h); } }));
-const toastError = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+const { toastError, toastSuccess } = vi.hoisted(() => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
+vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: toastSuccess, warning: vi.fn(), info: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
-const confirmFn = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: confirmFn }) }));
 // 任务区就是任务页的 IssuesView（它自己的用例在 issue-views/__tests__），这里只看项目详情怎么接它
 const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
 vi.mock('../issues/IssuesView', () => ({
@@ -125,8 +123,7 @@ beforeEach(() => {
   localStorage.clear();
   teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();
-  confirmFn.mockReset();
-  confirmFn.mockResolvedValue(true);
+  toastSuccess.mockClear();
   issuesViewProps.current = null;
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'linux',
@@ -315,12 +312,9 @@ describe('ProjectsPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
   });
 
-  it('batch: select rows, pin the unpinned, delete one by one (owner/admin only)', async () => {
+  it('batch: pin the unpinned, then keep unconfirmed project deletions available to retry', async () => {
     respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
-    api.del.mockImplementation(async (path: string) => {
-      if (path.endsWith('/p2')) throw new Error('boom');
-      return {};
-    });
+    api.del.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
     renderAt('/team/s1/projects');
     await screen.findByText('Alpha');
     fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
@@ -332,10 +326,21 @@ describe('ProjectsPage', () => {
 
     for (const box of screen.getAllByRole('checkbox', { name: 'list.select' })) fireEvent.click(box);
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: /action\.delete/ }));
-    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
-    expect(confirmFn).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'batch.deleteTitle' });
+    const remove = within(dialog).getByRole('button', { name: 'action.delete' });
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    expect(await within(dialog).findByText('boom')).toBeTruthy();
+    expect(within(dialog).getByText('batch.deletePartial')).toBeTruthy();
+    expect(api.del).toHaveBeenCalledTimes(2);
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1');
     expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p2');
+    const last = api.del.mock.lastCall;
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.del).toHaveBeenCalledTimes(3);
+    expect(api.del.mock.lastCall).toEqual(last);
+    expect(screen.queryByRole('toolbar')).toBeNull();
   });
 
   it('batch: members can select but get no delete', async () => {
@@ -346,6 +351,94 @@ describe('ProjectsPage', () => {
     const bar = screen.getByRole('toolbar', { name: 'list.selected' });
     expect(within(bar).queryByRole('button', { name: /action\.delete/ })).toBeNull();
     expect(within(bar).getByRole('button', { name: /batch\.pin/ })).toBeTruthy();
+  });
+
+  it('opens a confirmation from the project row and only sends deletion once online', async () => {
+    respond('owner');
+    api.del.mockResolvedValue({ deleted: true });
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      renderAt('/team/s1/projects');
+      const row = (await screen.findByText('Tapeout')).closest('tr')!;
+      fireEvent.keyDown(within(row).getByLabelText('page.rowMenu'), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'action.deleteProject' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
+      const remove = within(dialog).getByRole('button', { name: 'action.delete' });
+      fireEvent.click(remove);
+      expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'action.deleteOffline');
+      expect(api.del).not.toHaveBeenCalled();
+      connection.mockReturnValue(true);
+      fireEvent.click(remove);
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(api.del).toHaveBeenCalledOnce();
+      expect(screen.queryByText('Tapeout')).toBeNull();
+    } finally {
+      connection.mockRestore();
+    }
+  });
+
+  it('archives and restores selected projects as a member and keeps archived projects on their own page', async () => {
+    const projects = [PROJECT, SECOND];
+    const archived = new Set<string>();
+    const date = '2026-11-18T09:00:00Z';
+    respond('member', { '/team/v1/spaces/s1/autopilots': [] });
+    const previousGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return projects.filter((project) => !archived.has(project.id));
+      if (path === '/team/v1/spaces/s1/projects?archived=true') return projects.filter((p) => archived.has(p.id)).map((p) => ({ ...p, archived_at: date }));
+      return previousGet(path);
+    });
+    api.put.mockImplementation(async (path: string, body: { archived: boolean }) => {
+      const project = projects.find((p) => path === `/team/v1/projects/${p.id}/archive`)!;
+      if (body.archived) archived.add(project.id);
+      else archived.delete(project.id);
+      return { ...project, archived_at: body.archived ? date : null, paused_autopilot_ids: [] };
+    });
+    renderAt('/team/s1/projects');
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: 'archive.confirm' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'archive.titleCount' });
+    expect(within(dialog).getByText('archive.openIssues')).toBeTruthy();
+    expect(within(dialog).getByText('archive.restoreHint')).toBeTruthy();
+    expect(api.put).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'archive.confirm' }));
+    await screen.findByText('page.empty');
+    expect(api.put).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'page.archived' }));
+    await screen.findByRole('columnheader', { name: 'archive.archivedAt' });
+    expect(screen.getByText('Alpha')).toBeTruthy();
+    expect(screen.getByText('Tapeout')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: 'archive.restore' }));
+    await screen.findByText('page.archivedEmpty');
+    expect(api.put.mock.calls.filter(([, body]) => !body.archived)).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'page.title' }));
+    await screen.findByText('Tapeout');
+    expect(screen.getByText('Alpha')).toBeTruthy();
+  });
+
+  it('archives an empty project with no active automations and exposes a working Undo', async () => {
+    const project = { ...PROJECT, issue_count: 0, done_count: 0 };
+    respond('member', {
+      '/team/v1/spaces/s1/projects': [project],
+      '/team/v1/spaces/s1/autopilots': [{ project_id: project.id, status: 'active', execution_mode: 'run_only' }],
+    });
+    api.put
+      .mockResolvedValueOnce({ ...project, archived_at: '2026-11-18T09:00:00Z', paused_autopilot_ids: [] })
+      .mockResolvedValueOnce({ ...project, archived_at: null, paused_autopilot_ids: [] });
+    renderAt('/team/s1/projects');
+    const row = (await screen.findByText('Tapeout')).closest('tr')!;
+    fireEvent.keyDown(within(row).getByLabelText('page.rowMenu'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'action.archiveProject' }));
+    await screen.findByText('page.empty');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.put).toHaveBeenCalledWith('/team/v1/projects/p1/archive', { archived: true });
+    const [, { action }] = toastSuccess.mock.lastCall!;
+    expect(action.label).toBe('archive.undo');
+    await act(async () => { action.onClick(); });
+    await screen.findByText('Tapeout');
+    expect(api.put).toHaveBeenLastCalledWith('/team/v1/projects/p1/archive', { archived: false });
   });
 });
 
@@ -624,7 +717,7 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r1'));
-    expect(confirmFn).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('folds the properties sidebar (remembered), keeping progress and failed runs under the title', async () => {
@@ -761,9 +854,12 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where-search').textContent).toBe('?fix=repo');
   });
 
-  it('lets owners delete after confirming', async () => {
+  it('holds the detail confirmation open until deletion is acknowledged and keeps failures visible', async () => {
     respond('owner');
-    api.del.mockResolvedValue({ deleted: true });
+    let rejectDeletion: (reason: Error) => void = () => {};
+    api.del
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectDeletion = reject; }))
+      .mockResolvedValueOnce({ deleted: true });
     renderAt('/team/s1/projects/p1');
     await screen.findByRole('heading', { name: 'Tapeout' });
     // 页头是「置顶 + ⋮」，⋮ 和列表行同一份菜单
@@ -775,8 +871,65 @@ describe('ProjectDetailPage', () => {
       'action.deleteProject',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.deleteProject' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
+    const remove = within(dialog).getByRole('button', { name: 'action.delete' }) as HTMLButtonElement;
+    const cancel = within(dialog).getByRole('button', { name: 'action.cancel' }) as HTMLButtonElement;
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(remove);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1'));
+    expect(remove.getAttribute('aria-busy')).toBe('true');
+    expect(remove.disabled && cancel.disabled).toBe(true);
+    fireEvent.click(remove);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBe(dialog);
+    expect(api.del).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
+    await act(async () => rejectDeletion(new Error('Deletion failed')));
+    expect(within(dialog).getByRole('alert').textContent).toBe('Deletion failed');
+    expect(remove.disabled).toBe(false);
+    fireEvent.click(remove);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('warns about active project automations, then keeps its tasks and shows a restore action after archiving', async () => {
+    respond('member', {
+      '/team/v1/spaces/s1/autopilots': [{ project_id: PROJECT.id, status: 'active', execution_mode: 'create_issue' }],
+    });
+    api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: '2026-11-18T09:00:00Z', paused_autopilot_ids: ['ap1'] });
+    api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: null, paused_autopilot_ids: [] });
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'action.archiveProject' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'archive.title' });
+    expect(within(dialog).getByText('archive.automations')).toBeTruthy();
+    expect(within(dialog).getByText('archive.openIssues')).toBeTruthy();
+    expect(api.put).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'archive.confirm' }));
+    await screen.findByText('archive.notice');
+    expect(toastSuccess.mock.lastCall?.[0]).toBe('archive.archived\narchive.paused');
+    expect(screen.getByTestId('issues-view')).toBeTruthy();
+    expect(screen.queryByText('detail.addExistingIssue')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'action.restoreProject' }));
+    await waitFor(() => expect(screen.queryByText('archive.notice')).toBeNull());
+    expect(await screen.findAllByText('detail.addExistingIssue')).toHaveLength(2);
+  });
+
+  it('archives instead of deleting when the archive action is chosen in confirmation', async () => {
+    respond('owner');
+    api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: '2026-11-18T09:00:00Z', paused_autopilot_ids: [] });
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'action.deleteProject' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
+    expect(within(dialog).getByText('archive.insteadHint')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'archive.instead' }));
+    await screen.findByText('archive.notice');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.del).not.toHaveBeenCalled();
+    expect(api.put).toHaveBeenCalledWith('/team/v1/projects/p1/archive', { archived: true });
   });
 });
 

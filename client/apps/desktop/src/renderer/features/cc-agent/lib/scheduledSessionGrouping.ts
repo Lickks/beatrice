@@ -20,7 +20,7 @@ import { extractDisplayName, normalizeWorkingDir } from './projectGrouping';
 export const SCHEDULE_TITLE_PREFIX = '[Schedule] ';
 const SCHED_PREFIX = SCHEDULE_TITLE_PREFIX;
 
-export function isScheduledSession(s: Session): boolean {
+export function isScheduledSession(s: Pick<Session, 'title'>): boolean {
   if (typeof s.title !== 'string') return false;
   return s.title.startsWith(SCHED_PREFIX);
 }
@@ -30,13 +30,13 @@ export function isAutomationGeneratedSession(s: Session): boolean {
 }
 
 /** 从 `[Schedule] my-cron-job` 切掉前缀；不匹配时返回原 title 保兜底显示。 */
-export function extractScheduleName(s: Session): string {
+export function extractScheduleName(s: Pick<Session, 'title'>): string {
   if (typeof s.title !== 'string') return s.title;
   if (s.title.startsWith(SCHED_PREFIX)) return s.title.slice(SCHED_PREFIX.length);
   return s.title;
 }
 
-export function getAutomationSessionDisplayTitle(s: Session): string {
+export function getAutomationSessionDisplayTitle(s: Pick<Session, 'title'>): string {
   return isScheduledSession(s) ? extractScheduleName(s) : s.title;
 }
 

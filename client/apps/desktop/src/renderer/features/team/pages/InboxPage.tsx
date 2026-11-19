@@ -168,6 +168,8 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
   const d = item.details ?? {};
   const to = d.to != null ? String(d.to) : '';
   switch (item.type) {
+    case 'snooze_due':
+      return typeof d.updates === 'number' && d.updates > 0 ? t('snooze.updatesWhileAway', { count: d.updates }) : t('types.snooze_due');
     case 'status_changed':
       return to ? `${t('labels.set_status_to')} ${statusName(to)}` : t(`types.${item.type}`);
     case 'priority_changed':
@@ -305,6 +307,8 @@ const InboxRow = memo(function InboxRow({
   const statusName = useStatusName();
   const unread = !item.read && view === 'inbox';
   const title = item.issue_title ?? item.goal_title ?? item.title;
+  const canSnooze = Boolean(item.issue_id) && view !== 'archived';
+  const snoozeLabel = t(view === 'snoozed' ? 'snooze.change' : 'snooze.action');
   return (
     <div
       role="button"
@@ -329,7 +333,7 @@ const InboxRow = memo(function InboxRow({
       </span>
       <div className="min-w-0 flex-1">
         {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
-        <div className="flex items-center gap-1.5">
+        <div className={cn('flex items-center gap-1.5', canSnooze && 'group-hover:pr-7 group-focus-within:pr-7 group-has-[[aria-expanded=true]]:pr-7')}>
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
           <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
             {unread && (
@@ -396,7 +400,24 @@ const InboxRow = memo(function InboxRow({
           </span>
         </div>
       </div>
-      {/* 行尾「…」菜单：与对话列表行同一位置（行尾独立一列，顶端对齐），不挤标题行 */}
+      {canSnooze && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={snoozeLabel}
+              title={snoozeLabel}
+              onClick={(e) => e.stopPropagation()}
+              className={cn(LIST_ROW_MENU_TRIGGER, 'right-9')}
+            >
+              <Clock3 size={14} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+            <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(item, until)} onCustom={() => actions.onSnoozeCustom(item)} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -467,7 +488,8 @@ function FilterMenu({
   const priorityCount = (p: string) => (facets ? facets.priorities[p] ?? 0 : countOf((i) => i.issue_priority === p));
   const actorCount = (key: string) => (facets ? facets.actors[key] ?? 0 : countOf((x) => actorKey(x) === key));
   const filterLabel = (dim: (typeof EXTRA_INBOX_FILTERS)[number], key: string) => {
-    if (dim === 'types') return t(`types.${key}`, { defaultValue: key });
+    if (dim === 'types') return key.startsWith('group:') ? t(`filters.typeGroups.${key.slice(6)}`) : t(`types.${key}`, { defaultValue: key });
+    if (dim === 'received_dates') return t(`filters.received.${key}`);
     if (dim === 'due_dates') return t(`filters.dates.${key}`);
     if (key === 'none') return t('filters.none');
     if (dim === 'projects') return catalog.projects.find((p) => p.id === key)?.title || key;
@@ -475,6 +497,13 @@ function FilterMenu({
     const [type, id] = key.split(':');
     return catalog.actorName(type, id) || key;
   };
+  const negate = (dimension: string) => (
+    <DropdownMenuCheckboxItem checked={filters.negated?.includes(dimension) ?? false}
+      onCheckedChange={() => setFilters({ ...filters, negated: toggle(filters.negated ?? [], dimension) })}
+      onSelect={(event) => event.preventDefault()}>
+      {t('filters.excludeSelected')}
+    </DropdownMenuCheckboxItem>
+  );
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
       <TeamTip text={t('filters.tooltip')}>
@@ -506,7 +535,7 @@ function FilterMenu({
         {!archived && (
           <DropdownMenuCheckboxItem
             checked={filters.idleOnly}
-            onCheckedChange={() => setFilters({ ...filters, idleOnly: !filters.idleOnly })}
+            onCheckedChange={() => setFilters({ ...filters, idleOnly: !filters.idleOnly, runningOnly: false })}
             onSelect={(e) => e.preventDefault()}
           >
             <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
@@ -516,10 +545,21 @@ function FilterMenu({
             </span>
           </DropdownMenuCheckboxItem>
         )}
+        {!archived && (
+          <DropdownMenuCheckboxItem checked={filters.runningOnly ?? false}
+            onCheckedChange={() => setFilters({ ...filters, runningOnly: !filters.runningOnly, idleOnly: false })}
+            onSelect={(event) => event.preventDefault()}>
+            <span className="flex-1">{t('filters.agents_working')}</span>
+            <span className="ml-3 text-12 text-muted-foreground">
+              {facets?.running_count ?? filterItems(items, { ...filters, idleOnly: false, runningOnly: true }, { activeIssueIds }).length}
+            </span>
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={statuses.length === 0}>{t('filters.status')}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
+            {negate('statuses')}
             {statuses.map((s) => (
               <DropdownMenuCheckboxItem
                 key={s}
@@ -536,6 +576,7 @@ function FilterMenu({
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={priorities.length === 0}>{t('filters.priority')}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
+            {negate('priorities')}
             {priorities.map((p) => (
               <DropdownMenuCheckboxItem
                 key={p}
@@ -565,6 +606,7 @@ function FilterMenu({
                 }}
               />
             )}
+            {negate('actors')}
             {[...actors].filter(([, i]) => !actorQuery.trim() || matches(i.actor_name || t('list.system'), actorQuery.trim().toLowerCase())).map(([key, i]) => (
               <DropdownMenuCheckboxItem
                 key={key}
@@ -589,12 +631,13 @@ function FilterMenu({
               }
             }
           }
-          const keys = [...new Set([...(filters[dim] ?? []), ...Object.keys(choices)])];
+          const keys = [...new Set([...(filters[dim] ?? []), ...Object.keys(choices).filter((key) => dim !== 'types' || key.startsWith('group:'))])];
           const options = keys.map((key) => ({ key, label: filterLabel(dim, key) })).sort((a, b) => a.label.localeCompare(b.label));
           return (
             <DropdownMenuSub key={dim}>
               <DropdownMenuSubTrigger disabled={!options.length}>{t(`filters.${dim}`)}</DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-96 max-w-64 overflow-y-auto">
+                {dim !== 'received_dates' && negate(dim)}
                 {options.map(({ key, label }) => (
                   <DropdownMenuCheckboxItem
                     key={key}
@@ -642,6 +685,9 @@ function inboxFilterQuery(f: InboxFilters, pinnedIdleKey: string, archived: bool
     if (values?.length) q.set(dim, [...values].sort().join(','));
   }
   q.set('today', localDateKey(new Date()));
+  q.set('time_zone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  if (f.negated?.length) q.set('negated', [...f.negated].sort().join(','));
+  if (!archived && f.runningOnly) q.set('running_only', 'true');
   if (f.unreadOnly) q.set('unread_only', 'true');
   if (f.idleOnly) {
     q.set('idle_only', 'true');
@@ -677,6 +723,7 @@ function InboxBody() {
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const [params, setParams] = useSearchParams();
@@ -863,6 +910,8 @@ function InboxBody() {
 
   // 选中的这条按 E 归档（已归档里是恢复，照 Multica archiveInboxItem）；焦点在输入框、有弹层时不抢
   useTeamShortcut('team-archive-inbox', selected ? () => actions.onToggleArchive(selected) : null);
+  useTeamShortcut('team-snooze-inbox', shown?.issue_id && view !== 'archived' && !customSnooze
+    ? () => setSnoozeMenuOpen(true) : null);
 
   /** 列表里上下选（默认 ↑ ↓，「应用设置 → 键盘快捷键」可改） */
   const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -876,6 +925,7 @@ function InboxBody() {
   };
 
   const switchView = (next: InboxView) => {
+    setSnoozeMenuOpen(false);
     setView(next);
     setSelectedKey('');
     resetExtra();
@@ -1127,10 +1177,10 @@ function InboxBody() {
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
             extraActions={view !== 'archived' && (
-              <DropdownMenu>
-                <TeamTip text={t('snooze.action')}>
+              <DropdownMenu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+                <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" aria-label={t('snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
+                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
                       <Clock3 size={14} />
                     </button>
                   </DropdownMenuTrigger>

@@ -24,7 +24,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
@@ -41,6 +41,7 @@ import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { LoadFailed } from '../components/LoadStates';
+import { IssueInboxSnoozeButton } from '../inbox/IssueInboxSnoozeButton';
 import { IssueInboxRestoreButton } from '../inbox/IssueInboxRestoreButton';
 import { useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
@@ -81,6 +82,7 @@ import { ActorAvatar } from '../avatar/ActorAvatar';
 import { type HandoffChoice } from '../issues/pickers';
 import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
+import { MemberHoverCard, memberPath } from '../members/MemberBits';
 import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from '../nav';
@@ -104,16 +106,18 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   const catalog = useIssueCatalog();
   const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
-  const requester = issue.requester_id ? catalog.actorName('member', issue.requester_id) : '';
+  const requesterId = issue.creator_type === 'employee' ? issue.requester_id : null;
+  const requester = requesterId ? catalog.actorName('member', requesterId) : '';
+  const requestedOnBehalfOf = requester ? t('field.requestedOnBehalfOf', { name: requester }) : '';
   const when = (iso: string) => (
     <TeamTip text={new Date(iso).toLocaleString(locale)}>
       <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
     </TeamTip>
   );
-  const row = (label: string, value: ReactNode) => (
-    <div className="col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid items-center rounded-md px-2">
+  const row = (label: string, value: ReactNode, multiline = false) => (
+    <div className={cn('col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid rounded-md px-2', multiline ? 'items-start py-1.5' : 'items-center')}>
       <span className="min-w-0 text-xs text-[var(--text-secondary)]">{label}</span>
-      <div className="flex min-w-0 items-center gap-1.5 truncate text-xs">{value}</div>
+      <div className={cn('flex min-w-0 gap-1.5 truncate text-xs', multiline ? 'items-start' : 'items-center')}>{value}</div>
     </div>
   );
   return (
@@ -125,15 +129,23 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
             t('field.creator'),
             <>
               <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard />
-              <span className="truncate">{creator}</span>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{creator}</span>
+                {requesterId && requestedOnBehalfOf && (
+                  <MemberHoverCard userId={requesterId}>
+                    <Link
+                      to={memberPath(issue.space_id, requesterId)}
+                      title={requestedOnBehalfOf}
+                      className="block truncate text-11 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {requestedOnBehalfOf}
+                    </Link>
+                  </MemberHoverCard>
+                )}
+              </div>
             </>,
+            !!requestedOnBehalfOf,
           )}
-          {requester && row(t('field.requester'), (
-            <>
-              <ActorAvatar name={requester} type="member" id={issue.requester_id ?? ''} hoverCard />
-              <span className="truncate">{requester}</span>
-            </>
-          ))}
           {row(t('field.createdAt'), when(issue.created_at))}
           {row(t('field.updatedAt'), when(issue.updated_at))}
         </div>
@@ -337,25 +349,26 @@ export function IssueDetailBody({
   const widths = useWidths();
   const [scroller, setScroller] = useScrollParent<HTMLDivElement>();
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
-  const find = useIssueFind(findRoot, scroller, issueId, selectSearchComment);
+  const find = useIssueFind(findRoot, scroller, issueId, selectSearchComment, detail.entries, detail.runs);
   const focusTarget = commentLandingTarget(requestedComment, detail.entries);
   const hasLandingComment = detail.entries.some((e) => e.id === focusTarget);
   const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open);
-  const hasSearchComment = detail.entries.some((e) => e.id === searchTarget);
+  const navigationTarget = searchTarget ?? (!find.open ? focusTarget : null);
+  const hasNavigationTarget = detail.entries.some((e) => e.id === navigationTarget);
   useEffect(() => {
-    if (!searchTarget || !hasSearchComment || !scroller) return;
+    if (!navigationTarget || !hasNavigationTarget || !scroller) return;
     let frame = requestAnimationFrame(() => {
-      const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-comment-content]')]
-        .some((node) => node.dataset.commentContent === searchTarget);
+      const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')]
+        .some((node) => node.dataset.commentId === navigationTarget);
       if (mounted) return;
       const timelineBox = scroller.querySelector('[data-timeline-find]')?.getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
       // 长描述把列表整个推到视口外时，先滚进列表，Virtuoso 得到可测量的那一行再定位。
       if (timelineBox && timelineBox.top >= view.bottom) scroller.scrollTop += timelineBox.top - view.top;
-      frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, searchTarget));
+      frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, navigationTarget));
     });
     return () => cancelAnimationFrame(frame);
-  }, [issueId, searchTarget, hasSearchComment, scroller]);
+  }, [issueId, navigationTarget, hasNavigationTarget, scroller]);
   // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
   useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
   /** 正在从这条评论创建子任务 */
@@ -595,6 +608,7 @@ export function IssueDetailBody({
           />
           {/* 收件箱里打开时（给了 onDone）归档 / 恢复由收件箱管 */}
           {!onDone && <IssueInboxRestoreButton spaceId={spaceId} issueId={issue.id} />}
+          {readsInbox && !peek && <IssueInboxSnoozeButton spaceId={spaceId} issueId={issue.id} />}
           {onDone &&
             (category === 'done' || category === 'closed' ? (
               <TeamTip text={t('detail.archiveNotification')} keys={archiveKey}>
@@ -648,7 +662,7 @@ export function IssueDetailBody({
             <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
-            <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end>
+            <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end data-timeline-find>
               {/* 照 Multica：订阅按钮和订阅者头像在「动态」标题右边 */}
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2 className="text-sm font-medium">{t('detail.activity')}</h2>
@@ -660,9 +674,9 @@ export function IssueDetailBody({
                   {t(detail.loadingOlder ? 'detail.loadingOlder' : 'detail.loadOlder')}
                 </Button>
               )}
+              {detail.threadError && <LoadFailed className="p-3" message={t('comment.loadThreadFailed')} onRetry={detail.loadThread} />}
               <CommentFocusContext.Provider value={commentFocus}>
                 {detail.timelineError ? <LoadFailed onRetry={detail.loadTimeline} /> : detail.timelineLoaded ? (
-                  <div data-timeline-find>
                   <Timeline
                     issue={issue}
                     entries={detail.entries}
@@ -673,9 +687,7 @@ export function IssueDetailBody({
                     onComment={detail.addComment}
                     onUpdate={detail.setEntries}
                     scroller={scroller}
-                    flat={Boolean(focusTarget) && !find.open}
                   />
-                  </div>
                 ) : (
                   <TimelineSkeleton />
                 )}

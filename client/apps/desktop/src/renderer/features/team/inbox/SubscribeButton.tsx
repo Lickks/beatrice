@@ -73,7 +73,9 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
   const issuePath = `/team/v1/issues/${encodeURIComponent(issueId)}`;
   const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: issueDetailKeys.subscribers(issueId) });
 
-  const isSubscribed = !!myId && !!subscribers?.some((s) => s.user_id === myId);
+  const mySubscription = myId ? subscribers?.find((subscriber) => subscriber.user_id === myId) : undefined;
+  const isSubscribed = !!mySubscription;
+  const subscribedViaProject = mySubscription?.reason === 'project';
 
   /** 照 Multica useToggleIssueSubscriber：先把订阅者列表改成点完的样子，失败退回并 toast，结束都重取对账 */
   const call = async (action: 'subscribe' | 'unsubscribe' | 'unsubscribe/subtree', userId?: string) => {
@@ -151,11 +153,11 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
             className={ACTION_CLASS}
             disabled={!myId}
             aria-label={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
-            title={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+            title={subscribedViaProject ? t('subscribe.projectUnsubscribeHint') : isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             onClick={() => void call(isSubscribed ? 'unsubscribe' : 'subscribe')}
           >
             <ActionLabel
-              text={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+              text={subscribedViaProject ? t('subscribe.viaProject') : isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
               subscribed={isSubscribed}
             />
           </button>
@@ -169,10 +171,11 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
                 aria-label={t('subscribe.unsubscribe')}
                 title={t('subscribe.unsubscribe')}
               >
-                <ActionLabel text={t('subscribe.unsubscribe')} subscribed />
+                <ActionLabel text={t(subscribedViaProject ? 'subscribe.viaProject' : 'subscribe.unsubscribe')} subscribed />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {subscribedViaProject && <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">{t('subscribe.projectUnsubscribeHint')}</p>}
               <DropdownMenuItem onSelect={() => void call('unsubscribe')}>{t('subscribe.unsubscribe_this')}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void call('unsubscribe/subtree')}>
                 {t('subscribe.unsubscribe_subtree')}

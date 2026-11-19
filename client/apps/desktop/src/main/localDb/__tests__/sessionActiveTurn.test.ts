@@ -17,6 +17,10 @@ import { clearCurrentDbClient, setCurrentDbClient } from '../client/current.js';
 import * as schema from '../schema.js';
 import { listErrorTailPendingRows } from '../sessionActiveTurn.js';
 
+const nodeRpc = vi.hoisted(() => vi.fn());
+vi.mock('../../awb/controlPlane.js', () => ({ createAwbNodeClient: () => ({ rpc: nodeRpc }) }));
+vi.mock('../../agent-island/toolWording.js', () => ({ createLocalizedToolRowWording: () => ({}) }));
+
 describe('sessionActiveTurn', () => {
   let currentClient: DbClient | null = null;
   let rawDb: Database.Database | null = null;
@@ -42,6 +46,12 @@ describe('sessionActiveTurn', () => {
         title TEXT NOT NULL DEFAULT 'New Maker',
         status TEXT NOT NULL DEFAULT 'active',
         source TEXT NOT NULL DEFAULT 'desktop',
+        working_dir TEXT,
+        remote_host_id TEXT,
+        agent_kind TEXT,
+        awb_session_id TEXT,
+        sdk_session_id TEXT,
+        hidden_at INTEGER,
         cleared_at INTEGER,
         active_turn_started_at INTEGER,
         active_turn_pid INTEGER,
@@ -484,6 +494,43 @@ describe('sessionActiveTurn', () => {
       's-pending',
       's-pending-2',
     ]);
+  });
+
+  it('checks old AWB and SSH turns with the node before offering startup recovery', async () => {
+    const { _setBootAtMsForTests } = await import('../sessionActiveTurn.js');
+    const { isStartupResumeCandidate, listInterruptedResumeCandidates } = await import('../interruptedResumeCandidates.js');
+    const client = createTestDbClient();
+    _setBootAtMsForTests(1_000);
+    for (const [id, workdir, engine, startedAt] of [
+      ['awb', 'awb://project', 'cc', 100],
+      ['ssh', 'ssh://web-1/srv/app', 'codex', 150],
+      ['active-at-node', 'awb://project', 'codex', 120],
+      ['active-in-desktop', 'awb://project', 'cc', 130],
+      ['new-turn', 'awb://project', 'cc', 1_001],
+      ['hidden', 'awb://project', 'cc', 140],
+    ] as const) {
+      await seedSession(client, id, { startedAt });
+      await client.exec(
+        'UPDATE sessions SET working_dir = ?, agent_kind = ?, awb_session_id = ?, hidden_at = ? WHERE id = ?',
+        [workdir, engine, `sess_${id}`, id === 'hidden' ? 200 : null, id],
+      );
+    }
+    await client.exec(
+      "INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES ('m1', 'c1', 'awb', 'assistant', 'partial', 300)",
+    );
+    nodeRpc.mockResolvedValueOnce({ session_ids: ['sess_awb', 'sess_ssh'] });
+    const rows = await listInterruptedResumeCandidates((id) => id === 'active-in-desktop', () => true);
+    expect(nodeRpc).toHaveBeenCalledWith(
+      'session_interrupted_resume_candidates',
+      { session_ids: ['sess_awb', 'sess_ssh', 'sess_active-at-node'] },
+      { timeoutMs: 8_000 },
+    );
+    expect(rows.map(({ session, startedAt, interruptedAt }) => [session.id, session.agentKind, startedAt, interruptedAt]))
+      .toEqual([['awb', 'cc', 100, 300], ['ssh', 'codex', 150, 150]]);
+    expect(await isStartupResumeCandidate('ssh', 150)).toBe(true);
+    expect(await isStartupResumeCandidate('ssh', 149)).toBe(false);
+    await client.exec("UPDATE sessions SET last_turn_ended_at = 400 WHERE id = 'ssh'");
+    expect(await isStartupResumeCandidate('ssh', 150)).toBe(false);
   });
 
   it('hasAssistantProgressAfterMessage detects agent output after the user row', async () => {

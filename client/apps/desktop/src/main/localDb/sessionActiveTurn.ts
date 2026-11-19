@@ -377,6 +377,16 @@ export function _setBootAtMsForTests(ms: number): void {
  * 启动首拉消费它(见下方两条腿消费周期的说明);但 startedAt < bootAt 的守卫让它
  * 在任何时刻调用都不会把运行中的会话算进来,批量处置因此也可以安全复用。
  */
+export function interruptedPendingSessionConditions() {
+  return [
+    eq(sessions.status, 'active'),
+    inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
+    gt(sessions.activeTurnStartedAt, sql`COALESCE(${sessions.lastTurnEndedAt}, 0)`),
+    gt(sessions.activeTurnStartedAt, sql`COALESCE(${sessions.clearedAt}, 0)`),
+    lt(sessions.activeTurnStartedAt, _bootAtMs),
+  ];
+}
+
 export async function listInterruptedPendingRows(): Promise<
   { sessionId: string; startedAt: number }[]
 > {
@@ -384,18 +394,7 @@ export async function listInterruptedPendingRows(): Promise<
   const rows = await db
     .select({ id: sessions.id, startedAt: sessions.activeTurnStartedAt })
     .from(sessions)
-    .where(
-      and(
-        eq(sessions.status, 'active'),
-        // 只统计桌面 sidebar 可见来源(含 feishu/slack 等 IM 渠道)——
-        // 不可见来源的红点无处展示也无法清除。
-        inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
-        gt(sessions.activeTurnStartedAt, sql`COALESCE(${sessions.lastTurnEndedAt}, 0)`),
-        gt(sessions.activeTurnStartedAt, sql`COALESCE(${sessions.clearedAt}, 0)`),
-        // 只认「开始于本进程启动之前」的 turn —— 排除正在跑的(见 _bootAtMs 注释)。
-        lt(sessions.activeTurnStartedAt, _bootAtMs),
-      ),
-    );
+    .where(and(...interruptedPendingSessionConditions()));
   // startedAt 必非 null(上面的 gt/lt 比较已排除),类型收窄用于批量处置的 CAS。
   return rows.flatMap((r) => (r.startedAt == null ? [] : [{ sessionId: r.id, startedAt: r.startedAt }]));
 }

@@ -333,7 +333,8 @@ export function IssuesView({
   // ---- 保存的视图 ----
   const [params, setParams] = useSearchParams();
   const activeId = savedViews ? params.get('view') : null;
-  const saved = useSavedViews(savedViews ? spaceId : '');
+  const savedViewScope = scope ? 'my' : 'issues';
+  const saved = useSavedViews(savedViews ? spaceId : '', savedViewScope);
   const activeView = saved.views.find((v) => v.id === activeId) ?? null;
   const applied = useRef<string | null>(null);
   /** 刚保存、列表还没刷新回来的视图：这段时间里找不到它不算被删 */
@@ -924,7 +925,7 @@ export function IssuesView({
         className={hiddenFooter ? 'bottom-11' : undefined}
       />
       {savedViews && (
-        <SaveViewDialog spaceId={spaceId} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
+        <SaveViewDialog spaceId={spaceId} scope={savedViewScope} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
       )}
       {savedViews && (
         <ManageViewsDialog

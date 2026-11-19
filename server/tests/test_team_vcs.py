@@ -205,6 +205,39 @@ def test_mr_open_links_then_merge_moves_issue_to_done(env: Env) -> None:
         assert s.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue["id"])).all() == []
 
 
+def test_issue_list_recounts_all_visible_merge_requests_beyond_the_preview(env: Env) -> None:
+    issue = env.issue()
+    repo, old_repo = "group/new", "group/old"
+    for number, project, state, draft in [
+        (1, old_repo, "opened", False),
+        (2, repo, "closed", False),
+        (3, repo, "opened", True),
+        (4, repo, "merged", False),
+        (5, repo, "opened", False),
+    ]:
+        env.mr(iid=number, project=project, title=f"{issue['identifier']} work", state=state, draft=draft)
+    with env.h.ctx.session() as session:
+        for row in session.scalars(select(tm.TeamPullRequest)):
+            row.created_at = f"2026-11-01T00:00:0{row.number}Z"
+
+    def listed() -> dict:
+        return next(row for row in env.call("GET", f"/spaces/{env.space}/issues", env.bob)["issues"] if row["id"] == issue["id"])
+
+    view = listed()
+    assert view["merge_request_count"] == 5
+    assert view["merge_requests_span_repos"] is True
+    assert [(row["number"], row["state"], row["repo"]) for row in view["merge_requests"]] == [
+        (5, "open", repo),
+        (4, "merged", repo),
+        (3, "draft", repo),
+    ]
+    oldest = next(row for row in env.prs(issue["id"])["pull_requests"] if row["repo"] == old_repo)
+    env.call("DELETE", f"/issues/{issue['id']}/pull-requests/{oldest['id']}")
+    view = listed()
+    assert view["merge_request_count"] == 4
+    assert view["merge_requests_span_repos"] is False
+
+
 def test_identifier_rules(env: Env) -> None:
     a, b, c, d = env.issue(), env.issue(), env.issue(), env.issue()
     env.mr(iid=1, title="Refactor", branch=f"acm-{a['number']}-fix")                    # 分支，大小写不敏感

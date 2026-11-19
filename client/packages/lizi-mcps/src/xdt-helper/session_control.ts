@@ -414,6 +414,7 @@ export function registerGetSessionRuntimeTool(
       '只读查询任意一条会话的统一状态(本客户端侧栏里的,含 AWB / SSH 项目会话)：记录生命周期、运行/等待/正常结束/出错结束、标题工作流语义、' +
       '开始时间、最后活动时间、动作摘要和优雅停止状态；同时返回 harness/model/provider/effort/Fast、待生效意图和 runtime_generation，' +
       '修改配置前必须先读取 runtime_generation。' +
+      '启动时的批量续跑由用户在桌面弹窗确认。' +
       '不返回提示词正文、工具参数或凭证。',
     inputShape: {
       session_id: z.string().min(1).describe('目标 session id。'),

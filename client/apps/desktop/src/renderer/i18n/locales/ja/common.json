@@ -3493,6 +3493,10 @@
           "label": "Issue を検索",
           "description": "Issue 一覧の検索欄を開きます"
         },
+        "team-snooze-inbox": {
+          "label": "通知をスヌーズ",
+          "description": "タスク詳細で通知のスヌーズメニューを開く"
+        },
         "team-archive-inbox": {
           "label": "通知をアーカイブ",
           "description": "受信箱で選択中の通知をアーカイブします（アーカイブ済みでは元に戻します）"
@@ -6749,6 +6753,20 @@
       "continuing": "再開中…",
       "continueTitle": "中断した箇所からタスクを続行します（完了済みのステップは繰り返しません）",
       "dismissTitle": "この中断通知を閉じる"
+    },
+    "interruptedResumeDialog": {
+      "title": "中断したセッションを再開",
+      "description_one": "前回の終了時に {{count}} 件のタスクが中断されました。選んだタスクは会話履歴をもとに再開します。",
+      "description_other": "前回の終了時に {{count}} 件のタスクが中断されました。選んだタスクは会話履歴をもとに再開します。",
+      "selectAll": "すべて選択",
+      "selectedCount": "{{selected}} / {{total}} 件を選択",
+      "interruptedAgo": "{{time}}前に中断",
+      "interruptedJustNow": "たった今中断",
+      "continueSelected_one": "{{count}} 件を再開",
+      "continueSelected_other": "{{count}} 件を再開",
+      "later": "後で",
+      "continueFailed_one": "{{count}} 件のセッションを再開できませんでした。セッションを開いて再試行してください。",
+      "continueFailed_other": "{{count}} 件のセッションを再開できませんでした。セッションを開いて再試行してください。"
     },
     "unreadFailedScheduleBanner": {
       "text": "一部の自動実行が完了しませんでした。実行履歴をご確認ください。",

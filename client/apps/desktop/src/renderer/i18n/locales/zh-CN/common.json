@@ -3493,6 +3493,10 @@
           "label": "搜索任务",
           "description": "任务列表里打开搜索框"
         },
+        "team-snooze-inbox": {
+          "label": "延后通知",
+          "description": "在任务详情中打开通知延后菜单"
+        },
         "team-archive-inbox": {
           "label": "归档通知",
           "description": "归档收件箱里选中的通知（在「已归档」里是恢复）"
@@ -6751,6 +6755,20 @@
       "continuing": "继续中…",
       "continueTitle": "从中断处继续完成任务（不会重复已完成的步骤）",
       "dismissTitle": "关闭此中断提示"
+    },
+    "interruptedResumeDialog": {
+      "title": "继续上次中断的任务",
+      "description_one": "有 {{count}} 个任务在上次退出前中断。选中的任务会根据已有对话接着做。",
+      "description_other": "有 {{count}} 个任务在上次退出前中断。选中的任务会根据已有对话接着做。",
+      "selectAll": "全选",
+      "selectedCount": "已选 {{selected}} / {{total}}",
+      "interruptedAgo": "{{time}}前中断",
+      "interruptedJustNow": "刚刚中断",
+      "continueSelected_one": "继续 {{count}} 个任务",
+      "continueSelected_other": "继续 {{count}} 个任务",
+      "later": "暂不继续",
+      "continueFailed_one": "有 {{count}} 个任务没能继续，可以打开任务后重试。",
+      "continueFailed_other": "有 {{count}} 个任务没能继续，可以打开任务后重试。"
     },
     "unreadFailedScheduleBanner": {
       "text": "此前有定时任务未完成，可查看运行记录。",

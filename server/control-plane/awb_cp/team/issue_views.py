@@ -91,13 +91,13 @@ ISSUES_SCOPE = "issues"
 
 
 def issue_views_for(session: Session, space_id: str, user_id: str) -> list[tm.TeamIssueView]:
-    """我能看到的任务页视图（自己的 + 共享的），按排列顺序。"""
+    """调用者可见的任务和我的任务视图，按排列顺序。"""
     rows = session.scalars(
         select(tm.TeamIssueView)
         .where(tm.TeamIssueView.space_id == space_id,
                or_(tm.TeamIssueView.user_id == user_id, tm.TeamIssueView.shared.is_(True)))
         .order_by(tm.TeamIssueView.position, tm.TeamIssueView.created_at))
-    return [r for r in rows if (r.config_json or {}).get("scope", ISSUES_SCOPE) == ISSUES_SCOPE]
+    return [r for r in rows if (r.config_json or {}).get("scope", ISSUES_SCOPE) in (ISSUES_SCOPE, "my")]
 
 
 def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]:
@@ -108,6 +108,9 @@ def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]
     c = row.config_json or {}
     f = c.get("filters") or {}
     params: dict[str, Any] = {}
+    if c.get("scope") == "my":
+        my_scope = c.get("my_scope")
+        params["scope"] = my_scope if my_scope in ("assigned", "created", "involved") else "all"
     for key in ("status", "priority", "assignee", "creator", "project", "project_status", "label"):
         if f.get(key):
             params[key] = ",".join(f[key])

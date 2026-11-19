@@ -6,8 +6,8 @@ import { LOCATE_FLASH_MS, motionEase } from '../../components/motion';
 
 interface TimelineNav {
   comment: (commentId: string) => void;
-  /** 跳到这次运行在时间线里的运行块；时间线里没有它（已成功结束的运行不出块）时回 false */
-  run: (runId: string) => boolean;
+  /** 跳到这次运行在时间线里的运行块；这次运行不显示在时间线时回 false。 */
+  run: (runId: string, flash?: boolean) => boolean;
 }
 
 const navs = new Map<string, TimelineNav>();
@@ -21,7 +21,8 @@ export function registerTimelineNav(issueId: string, nav: TimelineNav): () => vo
 
 export const jumpToTimelineComment = (issueId: string, commentId: string) => navs.get(issueId)?.comment(commentId);
 
-export const jumpToTimelineRun = (issueId: string, runId: string): boolean => navs.get(issueId)?.run(runId) ?? false;
+export const jumpToTimelineRun = (issueId: string, runId: string, flash = true): boolean =>
+  navs.get(issueId)?.run(runId, flash) ?? false;
 
 /** 落到一个运行块：滚到视口中间，描边闪一下（照 Multica jumpToRun 的高亮） */
 export function landOnRun(el: HTMLElement): void {

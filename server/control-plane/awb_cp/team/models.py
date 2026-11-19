@@ -334,6 +334,8 @@ class TeamIssue(ControlBase):
     __table_args__ = (
         UniqueConstraint("space_id", "number", name="uq_team_issues_number"),
         Index("idx_team_issues_assignee", "assignee_type", "assignee_id"),
+        Index("idx_team_issues_member_creator", "space_id", "creator_type", "creator_id"),
+        Index("idx_team_issues_requester", "space_id", "requester_user_id"),
         Index("idx_team_issues_parent", "parent_id"),
         Index("idx_team_issues_project", "project_id"),
         Index("idx_team_issues_goal", "goal_id"),
@@ -355,6 +357,8 @@ class TeamIssue(ControlBase):
     #: member / employee / system
     creator_type: Mapped[str] = mapped_column(String(16), nullable=False)
     creator_id: Mapped[str] = _id()
+    #: 数字员工应真人请求代建时写一次，与发起的运行独立保留。
+    requester_user_id: Mapped[str | None] = _id(nullable=True)
     parent_id: Mapped[str | None] = _id(nullable=True)
     #: 子任务阶段（>=1），同一父任务下按阶段分批
     stage: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1139,6 +1143,8 @@ class TeamChatSubmission(ControlBase):
     message_id: Mapped[str] = _id()
     run_id: Mapped[str] = _id()
     queued: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: 首发的消息视图与实际绑定附件。添加此列之前的存量回执没有快照。
+    message_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class TeamChatPinnedEmployee(ControlBase):
@@ -1368,6 +1374,7 @@ class TeamInboxSnooze(ControlBase):
     recipient_id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     until: Mapped[str] = mapped_column(TS, nullable=False)
+    snoozed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
 class TeamProjectSubscriber(ControlBase):

@@ -1951,6 +1951,56 @@ describe('泳道与显示', () => {
     await screen.findByText('acc-desc-preview');
   });
 
+  it.each([
+    ['list', 2],
+    ['board', 2],
+    ['table', 3],
+  ] as const)('%s independently shows linked merge requests with states and the full remainder', async (mode, shown) => {
+    const spaceId = 's-merge-requests';
+    const storageKey = `team.issues.view.${spaceId}`;
+    localStorage.setItem(storageKey, JSON.stringify({ mode }));
+    const requests: NonNullable<TeamIssue['merge_requests']> = [
+      { id: 'p5', number: 5, state: 'open', title: 'Open work', html_url: 'https://gitlab.dev/group/app/-/merge_requests/5', repo: 'group/app' },
+      { id: 'p4', number: 4, state: 'merged', title: 'Merged work', html_url: 'https://gitlab.dev/group/docs/-/merge_requests/4', repo: 'group/docs' },
+      { id: 'p3', number: 3, state: 'draft', title: 'Draft work', html_url: 'https://gitlab.dev/group/docs/-/merge_requests/3', repo: 'group/docs' },
+    ];
+    serveGrouped([issue('a', { merge_requests: requests, merge_request_count: 5, merge_requests_span_repos: true })]);
+    const openExternal = vi.fn();
+    vi.stubGlobal('electronAPI', { openExternal });
+    function Pathname() {
+      const { pathname } = useLocation();
+      return <span data-testid="request-route">{pathname}</span>;
+    }
+    try {
+      render(<MemoryRouter initialEntries={['/team/s-merge-requests/issues']}><IssuesView spaceId={spaceId} /><Pathname /></MemoryRouter>);
+      await screen.findByText('title a');
+      expect(screen.queryByTestId('issue-mr-chips')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+      const setting = await screen.findByRole('switch', { name: 'pr.title' });
+      expect(setting.getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(setting);
+      const chips = await screen.findByTestId('issue-mr-chips');
+      const links = within(chips).getAllByRole('link');
+      expect(links.map((link) => link.getAttribute('data-mr-state'))).toEqual(requests.slice(0, shown).map((request) => request.state));
+      expect(links[0].textContent).toBe('app!5');
+      expect(within(chips).getByTestId('issue-mr-overflow').textContent).toBe(`+${5 - shown}`);
+      if (mode === 'table') {
+        expect(screen.getByRole('columnheader', { name: /^pr\.title/ })).toBeTruthy();
+      } else {
+        expect(screen.queryByRole('columnheader', { name: /^pr\.title/ })).toBeNull();
+      }
+      fireEvent.click(links[0]);
+      expect(openExternal).toHaveBeenCalledWith(requests[0].html_url);
+      expect(screen.getByTestId('request-route').textContent).toBe('/team/s-merge-requests/issues');
+      await waitFor(() => {
+        const saved = JSON.parse(localStorage.getItem(storageKey)!);
+        expect(mode === 'table' ? saved.columns.includes('pull_requests') : saved.card.pullRequests).toBe(true);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('manual order shows under status grouping; grouping by assignee shows 「created」, drops 「manual」, and flips with the direction button', async () => {
     const onConfig = vi.fn();
     const { rerender } = render(<DisplayMenu config={DEFAULT_CONFIG} onConfig={onConfig} columns={[]} />);

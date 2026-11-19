@@ -15,7 +15,6 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -53,6 +52,8 @@ import {
   canManageSshMachine,
 } from '../projects/model';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
+import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
@@ -222,13 +223,14 @@ export function ProjectDetailPage() {
   const spaceId = useTeamSpaceId();
   const projectId = useParams<{ projectId: string }>().projectId ?? '';
   const navigate = useNavigate();
-  const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { space, myId } = useSpace(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
   const project = detail.data ?? null;
+  const [deleteTarget, setDeleteTarget] = useState<TeamProject | null>(null);
+  const { archive, restore, busy: changingArchive, offerAfterCompletion, dialog: archiveDialog } = useProjectArchive(spaceId);
   useEffect(() => {
     if (project) rememberRecent(spaceId, { type: 'project', id: project.id, title: project.title, icon: project.icon });
   }, [spaceId, project?.id, project?.title, project?.icon]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -305,6 +307,7 @@ export function ProjectDetailPage() {
         // 只合并本次改的字段：并发的几次 PATCH 乱序返回时，不会用旧响应盖掉别的字段的新值
         const mine = Object.fromEntries(Object.keys(patch).map((k) => [k, next[k as keyof TeamProject]]));
         setProject((cur) => (cur ? { ...cur, ...mine } : cur));
+        if (before && patch.status === 'completed') offerAfterCompletion(before);
         return true;
       } catch (e) {
         const back = Object.fromEntries(Object.keys(patch).map((k) => [k, before?.[k as keyof TeamProject]]));
@@ -313,31 +316,8 @@ export function ProjectDetailPage() {
         return false;
       }
     },
-    [projectId, setProject],
+    [projectId, setProject, offerAfterCompletion],
   );
-
-  const [deleting, setDeleting] = useState(false);
-  const remove = async () => {
-    if (!project || deleting) return;
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('action.deleteTitle', { name: project.title }),
-          description: t('action.deleteHint'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    setDeleting(true);
-    try {
-      await teamApi.del(`/team/v1/projects/${projectId}`);
-      navigate(teamPath(spaceId, 'projects'));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      setDeleting(false);
-    }
-  };
 
   const breadcrumb = (
     <TeamBreadcrumb
@@ -346,7 +326,7 @@ export function ProjectDetailPage() {
     />
   );
 
-  if (missing) {
+  if (missing && !deleteTarget) {
     return (
       <TeamPage title={breadcrumb}>
         <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>
@@ -445,12 +425,10 @@ export function ProjectDetailPage() {
               pinned={isPinned}
               onRename={() => setTitleDraft(project.title)}
               onTogglePin={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
-              onDelete={canDeleteProject(role) ? () => void remove() : undefined}
+              onDelete={canDeleteProject(role) ? () => setDeleteTarget(project) : undefined}
               archived={!!project.archived_at}
-              deleting={deleting}
-              onToggleArchive={() => void teamApi.put<TeamProject>(`/team/v1/projects/${projectId}/archive`, { archived: !project.archived_at })
-                .then((next) => setProject((old) => old ? { ...old, archived_at: next.archived_at } : old),
-                      (e: Error) => toast.error(e.message))}
+              deleting={!!deleteTarget}
+              onToggleArchive={() => void (project.archived_at ? restore([project]) : archive([project]))}
             />
           </>
         }
@@ -470,6 +448,9 @@ export function ProjectDetailPage() {
               <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
             </div>
           </div>
+          {project.archived_at && (
+            <ArchivedProjectNotice restoring={changingArchive} onRestore={() => void restore([project])} />
+          )}
           <WhenAsideHidden>
             <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
               <div className="w-48">
@@ -521,6 +502,19 @@ export function ProjectDetailPage() {
           </div>
         </div>
       </TeamPage>
+      {archiveDialog}
+      {deleteTarget && (
+        <ProjectDeleteDialog
+          spaceId={spaceId}
+          projects={[deleteTarget]}
+          onClose={() => setDeleteTarget(null)}
+          onArchiveInstead={(projects) => void archive(projects, { confirmed: true })}
+          onDeleted={() => {
+            toast.success(t('batch.deleted', { count: 1 }));
+            navigate(teamPath(spaceId, 'projects'));
+          }}
+        />
+      )}
       <IssuePickDialog
         spaceId={spaceId}
         excludeIds={[]}

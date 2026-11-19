@@ -10,6 +10,23 @@
     "archive_completed": "归档已完成任务的通知"
   },
   "filters": {
+    "received_dates": "收到时间",
+    "received": {
+      "today": "今天",
+      "last_7_days": "最近 7 天",
+      "last_30_days": "最近 30 天"
+    },
+    "agents_working": "有数字员工在工作",
+    "excludeSelected": "排除选中的值",
+    "typeGroups": {
+      "mention": "提及",
+      "comment": "评论",
+      "assign": "指派",
+      "review": "审核",
+      "change": "任务变更",
+      "run": "运行",
+      "system": "系统"
+    },
     "tooltip": "筛选收件箱",
     "unread_only": "只看未读",
     "no_agents_working": "没有数字员工在工作",
@@ -161,6 +178,8 @@
     "load_failed": "通知加载失败"
   },
   "subscribe": {
+    "viaProject": "通过项目订阅",
+    "projectUnsubscribeHint": "取消只影响当前任务，仍会订阅整个项目。",
     "subscribe": "订阅",
     "unsubscribe": "取消订阅",
     "unsubscribe_this": "取消订阅此任务",
@@ -236,6 +255,7 @@
     "window_soon": "Beatrice 5 小时额度已用完，稍后恢复"
   },
   "snooze": {
+    "updatesWhileAway": "延后期间有 {{count}} 条新动态",
     "action": "延后",
     "change": "更改延后时间",
     "return_now": "现在返回收件箱",

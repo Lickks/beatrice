@@ -433,6 +433,8 @@ import {
   ORCA_IDLE_RELEASE_STATUSES,
   type OrcaIdleReleaseWatcher,
 } from './orcaIdleReleaseWatcher.js';
+import { isStartupResumeCandidate, listInterruptedResumeCandidates } from '../localDb/interruptedResumeCandidates.js';
+import { CONTINUE_AFTER_APP_EXIT_PROMPT } from '../../shared/interruptedTurn.js';
 import {
   ackSessionTurnEndedDurable,
   hasAssistantProgressAfterMessage,
@@ -14670,16 +14672,49 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return inputCoordinator.getProjection(sid);
   });
 
+  const startupContinuationBusy = (sid: string): boolean => {
+    if (isSessionTurnDispatchBoundaryBusy(sessionTurnActivityTracker, sid, maker.getSession(sid))) return true;
+    const projection = inputCoordinator.getProjection(sid);
+    return Boolean(
+      projection.continuationInFlightClientId || projection.continuationTurnClientId ||
+      projection.autoResumePending || projection.queueAbortPending ||
+      projection.pendingQueue.some((entry) => entry.text === CONTINUE_AFTER_APP_EXIT_PROMPT),
+    );
+  };
+
+  // Startup recovery belongs to the current desktop account and is not a remote-control channel.
+  ipcMain.handle('maker:interrupted-resume-candidates', async (event) => {
+    assertTrustedAppRendererEvent(event);
+    const owner = captureDataOwnerBroadcastScope();
+    return listInterruptedResumeCandidates(
+      startupContinuationBusy,
+      () => isDataOwnerBroadcastScopeCurrent(owner),
+    );
+  });
+
   // device-link 出方向:远程入队消息的 OSS 引用(files[] + persistedContent)在入队前一次性物化成本地
   // 临时文件(共用下载、用后删 OSS),保证喂 agent 的 files[] 与落库的 persistedContent 都是本地路径。
   // 本机会话无 OSS 引用 → materializeQueuedOssAttachments 原样返回,零开销。
   ipcMain.handle(
     MAKER_INVOKE.INPUT_ENQUEUE,
-    async (_e, sessionId: unknown, item: unknown, opts?: unknown) => {
+    async (event, sessionId: unknown, item: unknown, opts?: unknown) => {
       const sid = requireSessionId(sessionId);
+      const startupExpected = opts && typeof opts === 'object'
+        ? (opts as { startupInterruptedAt?: unknown }).startupInterruptedAt
+        : undefined;
+      const startupOwner = startupExpected === undefined ? undefined : captureDataOwnerBroadcastScope();
       await assertReviewExternalInputAllowed(sid);
       const deviceLinkInvoke = isDeviceLinkInvoke();
       const parsed = requireQueuedMessage(item);
+      let startupResume: { startedAt: number; owner: ReturnType<typeof captureDataOwnerBroadcastScope> } | undefined;
+      if (startupOwner) {
+        if (deviceLinkInvoke || parsed.text !== CONTINUE_AFTER_APP_EXIT_PROMPT ||
+          typeof startupExpected !== 'number' || !Number.isSafeInteger(startupExpected) || startupExpected <= 0) {
+          throwIpcError('INVALID_PARAMS', '无效的启动续跑请求');
+        }
+        assertTrustedAppRendererEvent(event);
+        startupResume = { startedAt: startupExpected, owner: startupOwner };
+      }
       assertRemoteInputClearNotInFlight(sid, deviceLinkInvoke);
       const clearBoundaryPrecondition = readRemoteInputClearBoundaryPrecondition(opts);
       if (!deviceLinkInvoke) await observeLocalInputClearBoundary(sid);
@@ -14764,6 +14799,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         assertCurrentInputGeneration();
         assertRemoteInputClearNotInFlight(sid, deviceLinkInvoke);
+
+        // The list was rechecked before submitting. Fence the local turn, account
+        // and existing continuation again immediately before touching the queue.
+        if (startupResume) {
+          const stillInterrupted = await isStartupResumeCandidate(sid, startupResume.startedAt);
+          assertCurrentInputGeneration();
+          if (!isDataOwnerBroadcastScopeCurrent(startupResume.owner) || !stillInterrupted || startupContinuationBusy(sid)) {
+            throwIpcError('PRECONDITION_FAILED', '任务状态已变化，请打开会话查看');
+          }
+        }
 
         // 「继续任务」durable ack 延后到共享发送事务的 vendor dispatch 成功后：
         // 排队可取消时旧中断提示必须能恢复；accepted 但仍可能 cancelled-before-dispatch
