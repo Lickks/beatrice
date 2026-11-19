@@ -49,6 +49,24 @@ it('includes descendants only on request and links each run to its source', asyn
   expect(link.getAttribute('href')).toBe('/team/s1/issues/child');
 });
 
+it('lets the history dialog change scope without changing the sidebar setting', async () => {
+  const own = run({ id: 'scope-own', issue_id: 'scope' });
+  const child = run({ id: 'scope-child', issue_id: 'child', source_issue: { id: 'child', title: 'Child task', identifier: 'S-2' } });
+  vi.mocked(teamApi.get).mockImplementation(async (url) => url.endsWith('include_descendants=true') ? [own, child] : { unpriced_models: [] });
+  render(<MemoryRouter><ExecutionLog runs={[own]} issueId="scope" hasChildren onChanged={() => {}} /></MemoryRouter>);
+  const sidebar = screen.getByRole('region', { name: 'title' });
+  fireEvent.click(within(sidebar).getByRole('button', { name: /summaryRuns/ }));
+  const dialog = screen.getByRole('dialog', { name: 'timelineTitle' });
+  const selector = within(dialog).getByRole('checkbox', { name: 'includeChildren' }) as HTMLInputElement;
+  expect(selector.checked).toBe(false);
+  fireEvent.click(selector);
+  const source = await within(dialog).findByRole('link', { name: 'S-2' });
+  expect(source.getAttribute('href')).toBe('/team/s1/issues/child');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'close' }));
+  expect((within(sidebar).getByRole('checkbox', { name: 'includeChildren' }) as HTMLInputElement).checked).toBe(false);
+  expect(within(sidebar).queryByRole('link', { name: /S-2/ })).toBeNull();
+});
+
 describe('执行日志：已结束的运行一行', () => {
   it('每次运行只占一行：员工 · 触发来源 + token，用时、费用和模型放在悬停提示里，没有第二行字', () => {
     const { container } = renderLog([run({ id: 'a' })]);

@@ -154,6 +154,7 @@ export function RunsDialog({
   runs,
   unpriced,
   budget,
+  scope,
   onClose,
   onTranscript,
 }: {
@@ -163,6 +164,12 @@ export function RunsDialog({
   unpriced: string[];
   /** 目标的额度上限：「累计」里画一条虚线，Token 合计下写上限 */
   budget?: number | null;
+  scope?: {
+    includeChildren: boolean;
+    onChange: (includeChildren: boolean) => void;
+    loading: boolean;
+    retry?: () => void;
+  };
   onClose: () => void;
   onTranscript: (run: TeamRun) => void;
 }) {
@@ -219,11 +226,23 @@ export function RunsDialog({
           <div className="flex items-center gap-2">
             <Dialog.Title className="text-sm font-medium">{t('timelineTitle')}</Dialog.Title>
             <span className="flex-1" />
+            {scope && (
+              <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <input type="checkbox" checked={scope.includeChildren} onChange={(event) => scope.onChange(event.currentTarget.checked)} />
+                {t('includeChildren')}
+              </label>
+            )}
             <Dialog.Close aria-label={t('close')} className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>
-          <dl className="grid grid-cols-5 gap-3" data-run-stats>
+          {scope?.loading && <div aria-busy="true" className="flex justify-center"><Spinner size={16} /></div>}
+          {scope?.retry && (
+            <button type="button" className="self-start text-xs text-[var(--error-fg)] underline" onClick={scope.retry}>
+              {t('scopeRetry')}
+            </button>
+          )}
+          {!scope?.loading && !scope?.retry && <dl className="grid grid-cols-5 gap-3" data-run-stats>
             {stats.map((s) => (
               <div key={s.id} className="min-w-0" title={s.hint} data-stat={s.id}>
                 <dt className="truncate text-[11px] text-[var(--text-tertiary)]">{s.label}</dt>
@@ -231,7 +250,7 @@ export function RunsDialog({
                 {s.hint && <p className="truncate text-[11px] text-[var(--text-tertiary)]">{s.hint}</p>}
               </div>
             ))}
-          </dl>
+          </dl>}
           {timeline.runs.length > 0 && (
             <>
               <div className="flex items-center gap-1" role="group" aria-label={t('viewLabel')}>
