@@ -49,7 +49,7 @@ export function isEmptyDraftSession(session: Session): boolean {
  * 英文占位、且在意它逐字显示」这一种情形;而放宽条件换掉的是自动起名失败时英文哨兵
  * 直接漏给用户看 —— 那是本 PR 存在的理由。故按现状取舍(PR #1031 review,第 11 轮)。
  */
-export function getSessionDisplayTitle(session: Session, unnamedLabel: string): string {
+export function getSessionDisplayTitle(session: Pick<Session, 'title'>, unnamedLabel: string): string {
   if (isDefaultDraftSessionTitle(session.title)) return unnamedLabel;
   return getAutomationSessionDisplayTitle(session);
 }

@@ -30,6 +30,7 @@ import {
 import { BuiltinPanelBridgeProvider } from '@/panels/BuiltinPanelBridge';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { UpdateNoticeDialog } from '@/components/UpdateNoticeDialog';
+import { InterruptedTasksResumeDialog } from '@/features/cc-agent/InterruptedTasksResumeDialog';
 import { FeishuConflictDialogHost } from '@/components/feishuBot/FeishuConflictDialogHost';
 import { GlobalDropImportListener } from '@/components/layout/GlobalDropImportListener';
 import { SessionShareImportWizard } from '@/components/settings/SessionShareImportWizard';
@@ -1702,6 +1703,7 @@ export function MainLayout() {
         onOpenVersionNotice={openVersionNotice}
       />
       {/* Update notice dialog -- mounted inside FeatureSidebarSlotProvider (ThemeProvider scope) */}
+      {!isSecondaryWindow() && <InterruptedTasksResumeDialog suspended={Boolean(releaseNotes && noticeOpen)} />}
       {releaseNotes && (
         <UpdateNoticeDialog
           open={noticeOpen}

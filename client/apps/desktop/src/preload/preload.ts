@@ -1,3 +1,4 @@
+import type { InterruptedResumeCandidate } from '../shared/interruptedTurn';
 import type { TeamConversationFileInput, TeamConversationFileResult, TeamConversationReplayInput, TeamConversationReplayResult } from '../shared/teamConversation';
 import { TEAM_CONVERSATION_READ_FILE_CHANNEL, TEAM_CONVERSATION_REPLAY_CHANNEL } from '../shared/teamConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
@@ -6189,6 +6190,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<import('@cindy/maker-core').ContextUsageData> =>
       ipcRenderer.invoke('maker:get-context-usage', sessionId, createOpts),
 
+    interruptedResumeCandidates: (): Promise<InterruptedResumeCandidate[]> =>
+      ipcRenderer.invoke('maker:interrupted-resume-candidates'),
     getSessionTurnActive: (sessionId: string): Promise<{ inTurn: boolean }> =>
       ipcRenderer.invoke('maker:session:turn-active', sessionId),
 
@@ -6675,7 +6678,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       enqueue: (
         sessionId: string,
         item: import('../shared/agentInputQueue').AgentInputQueuedMessage,
-        opts?: { sendAtMs?: number; expectedClearBoundaryMs?: number | null },
+        opts?: { sendAtMs?: number; expectedClearBoundaryMs?: number | null; startupInterruptedAt?: number },
       ): Promise<import('../shared/agentInputQueue').AgentInputProjection> =>
         ipcRenderer.invoke('maker:input:enqueue', sessionId, item, opts),
       compact: (

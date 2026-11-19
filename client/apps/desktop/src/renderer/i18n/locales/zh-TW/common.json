@@ -6468,6 +6468,20 @@
       "continueTitle": "從中斷處繼續完成任務（不會重複已完成的步驟）",
       "text": "任務執行到一半時應用退出，已被中斷。"
     },
+    "interruptedResumeDialog": {
+      "title": "繼續上次中斷的任務",
+      "description_one": "有 {{count}} 個任務在上次結束前中斷。選取的任務會根據現有對話接著執行。",
+      "description_other": "有 {{count}} 個任務在上次結束前中斷。選取的任務會根據現有對話接著執行。",
+      "selectAll": "全選",
+      "selectedCount": "已選 {{selected}} / {{total}}",
+      "interruptedAgo": "{{time}}前中斷",
+      "interruptedJustNow": "剛剛中斷",
+      "continueSelected_one": "繼續 {{count}} 個任務",
+      "continueSelected_other": "繼續 {{count}} 個任務",
+      "later": "暫不繼續",
+      "continueFailed_one": "有 {{count}} 個任務未能繼續，可以開啟任務後重試。",
+      "continueFailed_other": "有 {{count}} 個任務未能繼續，可以開啟任務後重試。"
+    },
     "ghostCall": {
       "verb": "呼叫插件",
       "cardDone": "已完成",

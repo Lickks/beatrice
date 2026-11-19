@@ -48,3 +48,11 @@ export function mergeDismissedIntoErrorContent(raw: string): Record<string, unkn
   }
   return { message: raw, dismissed: true };
 }
+
+export interface InterruptedResumeCandidate {
+  session: Pick<import('../renderer/lib/ccAgent.types').Session,
+    'id' | 'title' | 'workingDir' | 'remoteHostId' | 'agentKind'>;
+  startedAt: number;
+  interruptedAt: number;
+  activity: string | null;
+}

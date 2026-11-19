@@ -49,6 +49,7 @@ OPERATOR_FS_RPC_METHODS = frozenset({
     "ssh_project_add", "ssh_project_remove", "ssh_target_get", "ssh_target_set",
     "team_solo_attach", "team_solo_detach",
     "workflow_progress_get", "task_output_get", "transcript_list", "transcript_read",
+    "session_interrupted_resume_candidates",
     "worktree_detect", "worktree_branches", "worktree_suggest_name", "worktree_create", "worktree_remove",
     "subagent_settings_get", "subagent_settings_set",
 })
@@ -227,6 +228,7 @@ class RpcRouter:
             "skill_write": self.skill_write,
             "session_create": self.session_create,
             "session_get": self.session_get,
+            "session_interrupted_resume_candidates": self.session_interrupted_resume_candidates,
             "session_set_resume": self.session_set_resume,
             "session_set_engine": self.session_set_engine,
             "quota_status": self.quota_status,
@@ -1282,6 +1284,26 @@ class RpcRouter:
         if not s:
             raise RpcError("session not found", "not_found", 404)
         return s
+
+    def session_interrupted_resume_candidates(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        from awb_node.session.startup_resume import resumable_session_ids
+
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ids = params.get("session_ids")
+        if (
+            not isinstance(ids, list) or not 1 <= len(ids) <= 100
+            or any(not isinstance(sid, str) or not sid.strip() or len(sid) > 64 for sid in ids)
+        ):
+            raise RpcError("session_ids must contain 1 to 100 valid session ids", "bad_params")
+        rows = [
+            row for sid in dict.fromkeys(ids)
+            if (row := self.store.get_session(ctx.operator, sid)) is not None
+        ]
+        eligible, unavailable = resumable_session_ids(ctx.operator, rows, self.ccmgr, self.codex)
+        if not eligible and unavailable:
+            raise RpcError("暂时无法确认中断任务，请稍后重试", "resume_probe_unavailable", 503)
+        return {"session_ids": eligible}
 
     def workflow_progress_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Read a Claude workflow ``wf_*.json`` from the operator Claude home.

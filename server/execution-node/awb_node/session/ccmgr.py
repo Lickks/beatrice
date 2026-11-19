@@ -372,6 +372,11 @@ class CcMgrHost:
         # 从来不存在，会导致每次 WS 都误判「未运行」而重复冷 spawn。
         return self._daemon_socket_alive(self.socket_path(operator_id, op))
 
+    def daemon_running(self, operator: Operator) -> bool:
+        """Check the operator's socket even when this node has not spawned the daemon."""
+        sock = self.socket_path(operator.id, operator)
+        return self._daemon_socket_alive(sock) or self._daemon_process_alive(operator.id, sock)
+
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a cc-mgr daemon (never the full server env).
 
@@ -765,17 +770,20 @@ class CcMgrHost:
 
     def request(
         self,
-        operator_id: str,
+        operator: Operator | str,
         method: str,
         params: dict[str, Any] | None = None,
         *,
         timeout: float = 1.0,
     ) -> Any:
-        """Send one short-lived request to an already-running operator daemon."""
+        """Request an existing daemon, including one inherited after a node restart."""
+        operator_id = operator if isinstance(operator, str) else operator.id
         with self._lock:
             proc = self._procs.get(operator_id)
-            op = self._op_refs.get(operator_id)
-        if proc is None or proc.poll() is not None:
+            op = self._op_refs.get(operator_id) if isinstance(operator, str) else operator
+        if (proc is None or proc.poll() is not None) and (
+            isinstance(operator, str) or not self.daemon_running(operator)
+        ):
             raise CcMgrError("cc-mgr daemon not running", "ccmgr_not_running")
         sock_path = self.socket_path(operator_id, op)
         if not sock_path.exists():

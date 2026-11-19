@@ -15968,7 +15968,7 @@ export { UI_ACTION_TRIGGER_PREFIX };
  * error-tail banner) toasts or恢复红条。
  */
 
-function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
+function sendUiTriggerCore(sessionId: string, prompt: string, startupInterruptedAt?: number): Promise<void> {
   // 已拿到发送 token(Agent 切换在途时 sendUiTrigger 直接拒绝、走不到这里),之后一定发出:
   // 同 sendMessageCore,只在这里作废关闭错误的待补标意图。
   _disposedLiveErrorIntents.delete(sessionId);
@@ -15977,6 +15977,10 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
   // reseeded. Pin every mutation in this attempt to the device that owned the
   // session when the action started.
   const remoteDeviceId = getStickySessionDeviceId(sessionId);
+  const dataOwner = getDataOwnerGeneration();
+  if (startupInterruptedAt !== undefined && remoteDeviceId) {
+    return Promise.reject(new Error('任务已切换到其他设备'));
+  }
   const triggerApi = remoteDeviceId ? makerApiForDevice(remoteDeviceId) : makerApiFor(sessionId);
   const originalTail = state.messages[state.messages.length - 1];
   const isContinuation = syntheticTriggerKind(prompt) === 'continue';
@@ -16008,6 +16012,10 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
       return null;
     })
     .then((session) => {
+      if (startupInterruptedAt !== undefined &&
+        (!session?.workingDir || !isDataOwnerGenerationCurrent(dataOwner) || getStickySessionDeviceId(sessionId))) {
+        throw new Error('任务状态已变化，请打开会话查看');
+      }
       if (!session?.workingDir) {
         // 行缺失兜底:direct send,行为与旧实现一致。
         // 无 pendingQueue 可取消，continue 在直发 accepted 后 durable ack；成功后再 dismiss
@@ -16070,7 +16078,7 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
       markLocalSentUserMessage(sessionId, queued.clientId);
       const operation = beginInputProjectionOperation(sessionId, remoteDeviceId);
       return operation.api.input
-        .enqueue(sessionId, queued, { sendAtMs: Date.now() })
+        .enqueue(sessionId, queued, { sendAtMs: Date.now(), startupInterruptedAt })
         .then((projection) => {
           const applied = applyInputProjectionOperationResponse(sessionId, operation, projection);
           if (pending && (!applied || projection.continuationInFlightClientId !== pending.continuationClientId)) {
@@ -16085,12 +16093,12 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
     });
 }
 
-function sendUiTrigger(sessionId: string, prompt: string): Promise<void> {
+function sendUiTrigger(sessionId: string, prompt: string, startupInterruptedAt?: number): Promise<void> {
   if (!sessionId) return Promise.reject(new Error('sendUiTrigger: empty sessionId'));
   return withAgentSendDispatch(
     sessionId,
     () => Promise.reject(new Error('Agent switch is still in progress')),
-    () => sendUiTriggerCore(sessionId, prompt),
+    () => sendUiTriggerCore(sessionId, prompt, startupInterruptedAt),
   );
 }
 

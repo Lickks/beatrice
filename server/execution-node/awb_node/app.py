@@ -81,6 +81,7 @@ SSH_RPC_EXECUTOR_WORKERS = 16
 #: of them in flight make millisecond RPCs (branch probe, skill list) queue for
 #: seconds behind them.
 SLOW_RPC_METHODS = frozenset({
+    "session_interrupted_resume_candidates",
     "model_oneshot",
     "model_list",
     "agent_capabilities",
