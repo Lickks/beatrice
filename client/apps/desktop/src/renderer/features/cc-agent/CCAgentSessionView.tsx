@@ -2870,6 +2870,188 @@ export function CCAgentSessionView({
     [sessionId, refreshServerSession, t],
   );
 
+  const { confirm: confirmDialog } = useConfirmDialog();
+  // 防双击重入:ConfirmDialogProvider 是队列语义,弹窗 mount 前的连续点击会入队
+  // 多个 confirm,逐个确认就会发多次 compact 请求。锁按 sessionId 隔离:A 的长请求不
+  // 阻塞切换后的 B，A 的迟到 finally 也不能清掉 B 的锁。
+  const compactRequestGuardRef = useRef<SessionScopedRequestGuard | null>(null);
+  if (!compactRequestGuardRef.current) {
+    compactRequestGuardRef.current = createSessionScopedRequestGuard();
+  }
+  const compactRequestGuard = compactRequestGuardRef.current;
+  // commit 阶段切换当前会话:中断 render 不应提前作废旧视图请求；layout effect 又早于用户
+  // 交互与异步回调。setup 也要重写 sessionId，确保 React StrictMode 的 setup→cleanup→setup
+  // 重放后不会停在 null。
+  useLayoutEffect(() => {
+    const committedSessionId = sessionId ?? null;
+    compactRequestGuard.setCurrentSession(committedSessionId);
+    return () => {
+      // session 变更 / 路由离开 / 登出后旧请求的确认结果与迟到响应立即失效。
+      if (committedSessionId && compactRequestGuard.isCurrent(committedSessionId)) {
+        compactRequestGuard.setCurrentSession(null);
+      }
+    };
+  }, [compactRequestGuard, sessionId]);
+  const handleCompactRequest = useCallback(async (fromCodexCommand = false) => {
+    const sourceSession = session;
+    if (!sourceSession) return;
+    // 必须在第一个 await 前捕获 scope/channel。确认框打开期间路由切换时，旧闭包不得
+    // 从可变 ref 读取到新 sessionId 后把旧请求误认成当前请求。
+    const sourceSessionId = sourceSession.id;
+    const sourceCompactChannel = compactChannel;
+    if (fromCodexCommand) {
+      if (
+        sourceCompactChannel !== 'compact-session' ||
+        sourceSession.agentKind !== 'codex' ||
+        sourceSession.status === 'archived' ||
+        remoteSessionUnavailable
+      ) {
+        toast.warning(t('ccAgent.sidebar.sessionMenu.compactUnavailable'));
+        return;
+      }
+      if (isRunningRef.current) {
+        toast.info(t('ccAgent.sidebar.sessionMenu.compactBusy'));
+        return;
+      }
+      if (
+        !sourceSession.sdkSessionId &&
+        (sourceSession._count?.messages ?? 0) === 0 &&
+        messages.length === 0 &&
+        agentStatus.contextTokens === 0
+      ) {
+        toast.info(t('ccAgent.sidebar.sessionMenu.compactNothing'));
+        return;
+      }
+    }
+    if (sourceCompactChannel === null) return;
+    if (sourceCompactChannel === 'claude-input' && !sourceSession.workingDir) return;
+    const begun = compactRequestGuard.tryBegin(sourceSessionId);
+    if (!begun) return;
+    try {
+      const { contextWindow, percentage } = resolveSessionContextUsage({
+        contextTokens: agentStatus.contextTokens,
+        sdkContextWindow: agentStatus.contextWindow,
+        model: sourceSession.model,
+        // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
+        vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
+        deviceId: remoteDeviceId,
+        awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
+        verifiedContextWindow: resolveSessionContextWindow({ providers }, sourceSession),
+      });
+      const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
+      const pct = Math.round(percentage);
+      const ok = await confirmDialog({
+        title: t('ccAgent.layout.contextRing.confirmTitle'),
+        description: t('ccAgent.layout.contextRing.confirmDescription', {
+          used: formatTokenCount(used),
+          total: formatTokenCount(contextWindow),
+          pct,
+        }),
+        confirmText: t('ccAgent.layout.contextRing.confirmAction'),
+        cancelText: t('ccAgent.layout.contextRing.confirmCancel'),
+      });
+      // 代校验:sessionId 当前 + 请求代一致——切走再切回(换代)后旧请求不再生效
+      // (greptile P1:否则旧确认结果/迟到 toast 会在重新进入的视图里弹)。
+      if (!ok || !compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+      // 确认框打开期间，同一会话可能已在其它窗口 / 远程控制器被切换 agent(sessionId
+      // 不变):捕获的 sourceCompactChannel 已过期。必须读**最新** channel —— 从
+      // compactChannelRef.current 取(useCallback 闭包固定捕获旧值,重新 render 也不影响
+      // 正在 await 的旧 async 函数;ref 每次 render 同步,这里拿到的是切换后的通道)。
+      // 否则 Pi→Claude 会静默 null、Claude→Pi 会误走 claude 专用通道(codex P1 / greptile)。
+      const channelNow = compactChannelRef.current;
+      if (fromCodexCommand) {
+        // 命令绑定 Codex。确认期间切换引擎时，不能改去压缩另一个引擎的上下文。
+        if (
+          channelNow !== 'compact-session' ||
+          sessionRef.current?.agentKind !== 'codex' ||
+          sessionRef.current.status === 'archived'
+        ) {
+          toast.warning(t('ccAgent.sidebar.sessionMenu.compactUnavailable'));
+          return;
+        }
+        if (isRunningRef.current) {
+          toast.info(t('ccAgent.sidebar.sessionMenu.compactBusy'));
+          return;
+        }
+      }
+      if (channelNow === null) return;
+      // 确认框期间 turn 可能已从其它窗口 / 远程启动:render 时的 isRunning 守卫已失效,
+      // 重读最新 running——活跃 turn 的 pi 会拒绝压缩,直接放弃,避免 confirm 后吃
+      // rejection toast(codex P2)。claude-input 保留旧行为。
+      if (channelNow === 'compact-session' && isRunningRef.current) return;
+      if (channelNow === 'compact-session') {
+        // capability-aware 通道(pi 原生 compact):本地 IPC / device-link 隧道均可路由。
+        // 用粘滞归属(makerApiForSticky)——relay 瞬时重连清空 origin 的窗口内仍隧道到
+        // 被控端,不退回控制端本机(本机无该 live 会话,固定调本机必 null 静默失败,
+        // greptile P1)。claude-code 分支继续走 inputCoordinator,不在此通道内。
+        // pi 原生压缩不依赖 workingDir,这里不再校验(copilot review)。
+        const maker = makerApiForSticky(sourceSessionId);
+        try {
+          const result = await maker.compactSession(sourceSessionId);
+          // 在途期间切换会话 / 登出 / 切回(换代):旧响应不得在当前视图弹 toast。
+          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+          if (result?.noop) {
+            // 良性 noop(上下文太小 / AWB 尚无 resume)或失败信息。
+            const awbCode =
+              result && typeof result === 'object' && 'code' in result
+                ? String((result as { code?: unknown }).code || '')
+                : '';
+            const awbError =
+              result && typeof result === 'object' && 'error' in result
+                ? (result as { error?: unknown }).error
+                : null;
+            if (awbCode === 'no_resume' && typeof awbError === 'string' && awbError.trim()) {
+              toast.warning(awbError);
+            } else {
+              toast.info(t('ccAgent.sidebar.sessionMenu.compactNothing'));
+            }
+          } else if (result) {
+            toast.success(t('ccAgent.sidebar.sessionMenu.compactSuccess'));
+          } else {
+            toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
+          }
+          return result != null;
+        } catch (err) {
+          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+          // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
+          log.warn('context ring compact-session failed', err);
+          toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
+        }
+        return;
+      }
+      // 真实 Claude Code:输入协调器的 maker:input:compact(旧行为不变)。
+      if (channelNow !== 'claude-input') return;
+      // 参数必须用**最新** session 快照(与 channel 同源):同会话切换 agent 后
+      // model/effort/permissionMode/workingDir 已变化,旧快照会按错误配置执行压缩,
+      // 且旧快照 workingDir 缺失时会在用户确认后静默放弃(greptile P1 / codex P2)。
+      const sessionNow = sessionRef.current;
+      if (!sessionNow?.workingDir) return; // claude 通道硬前提:输入协调器需要工作目录
+      await compactSession(
+        sessionNow.model,
+        sessionNow.effort as Effort,
+        sessionNow.permissionMode as PermissionMode,
+        sessionNow.workingDir,
+      );
+    } finally {
+      begun.release();
+    }
+  }, [
+    agentStatus.contextTokens,
+    agentStatus.contextWindow,
+    awbCatalog.capabilities?.availableModels,
+    compactChannel,
+    compactRequestGuard,
+    compactSession,
+    confirmDialog,
+    messages.length,
+    providers,
+    remoteDeviceId,
+    remoteSessionUnavailable,
+    session,
+    t,
+    usesAwbNodeCatalog,
+  ]);
+
   // /issue 命令的 composer 附件不随命令 payload 走 main IPC 往返 —— AttachedFile 是
   // renderer 层类型(与 render/main 解耦一致),且发送后 composer 会 clearFiles。故在
   // dispatch 前于 renderer 侧快照,待 main 广播 DESKTOP_COMMAND_TRIGGERED 回流时取用。
@@ -2880,7 +3062,7 @@ export function CCAgentSessionView({
       message: string,
       files?: AttachedFile[],
       options?: {
-        allowDesktopDispatch?: boolean;
+        mode?: 'edit' | 'steer';
         piRuntimeRetryDelaysMs?: readonly number[];
         workingDirOverride?: string;
         preparePiRuntime?: () => Promise<void>;
@@ -2890,7 +3072,6 @@ export function CCAgentSessionView({
       if (!slashMatch) return { handled: false, accepted: false, message };
       const cmdName = slashMatch[1].toLowerCase();
       const args = slashMatch[2] ?? '';
-      const allowDesktopDispatch = options?.allowDesktopDispatch ?? true;
       const workingDir = options?.workingDirOverride ?? session?.workingDir;
       const cached = allCommandsRef.current;
       // A newly selected project changes command ownership, so do not let a
@@ -2938,7 +3119,20 @@ export function CCAgentSessionView({
             agentKind === 'pi' ? rewriteAgentSkillInvocationForDispatch(message, hit) : message,
         };
       }
-      if (!allowDesktopDispatch) return { handled: false, accepted: false, message };
+      if (options?.mode === 'edit') return { handled: false, accepted: false, message };
+      if (hit.name === 'compact' && agentKind === 'codex') {
+        if (args.trim() || files?.length) {
+          toast.warning(t('ccAgent.sidebar.sessionMenu.compactUsage'));
+          return { handled: true, accepted: false, message };
+        }
+        if (options?.mode === 'steer') {
+          toast.info(t('ccAgent.sidebar.sessionMenu.compactBusy'));
+          return { handled: true, accepted: false, message };
+        }
+        const accepted = await handleCompactRequest(true);
+        return { handled: true, accepted: accepted === true, message };
+      }
+      if (options?.mode === 'steer') return { handled: false, accepted: false, message };
       // Review is handed to Main immediately with this invocation's serialized
       // attachments. It must not depend on this React view remaining mounted,
       // nor share a mutable attachment ref with a later command.
@@ -2987,6 +3181,7 @@ export function CCAgentSessionView({
     },
     [
       getHelpCommandsSnapshot,
+      handleCompactRequest,
       isRemoteSession,
       session?.agentKind,
       session?.id,
@@ -3006,7 +3201,7 @@ export function CCAgentSessionView({
       let updateSucceeded = false;
       try {
         const slashDispatch = await maybeDispatchDesktopSlashCommand(content.text, files, {
-          allowDesktopDispatch: false,
+          mode: 'edit',
           piRuntimeRetryDelaysMs: PI_RUNTIME_SKILL_RETRY_DELAYS_MS,
         });
         const contentForSave = rebaseQueueComposerEditContentAfterSlashCommandRewrite(
@@ -3077,7 +3272,7 @@ export function CCAgentSessionView({
             pending.message,
             pending.files,
             {
-              allowDesktopDispatch: pending.deliveryMode !== 'steer',
+              ...(pending.deliveryMode === 'steer' ? { mode: 'steer' as const } : {}),
               piRuntimeRetryDelaysMs: PI_RUNTIME_SKILL_RETRY_DELAYS_MS,
               workingDirOverride: newDir,
               preparePiRuntime: async () => {
@@ -3318,9 +3513,8 @@ export function CCAgentSessionView({
 
       // ── Slash command dispatch (palette refactor) ──
       // 三源 palette 命中:
-      //   - desktop 命令(/help /clear ...) → executeDesktopCommand IPC,
-      //     main 端 registry 跑 execute(), 副作用通过 DESKTOP_COMMAND_TRIGGERED
-      //     广播回 renderer (上面 useEffect 订阅), 不发给 agent。
+      //   - desktop 命令(/help /clear ...) → executeDesktopCommand IPC，再广播回 renderer；
+      //     Codex /compact 在会话视图直接复用上下文圆环的压缩流程。
       //   - agent-builtin / agent-skill / 没命中任何已知命令 → 走默认 send,
       //     原文(含前导 `/`)直接送 agent, 由 SDK 自己识别 (/compact 等)。
       const originalMessage = message;
@@ -3328,7 +3522,7 @@ export function CCAgentSessionView({
         ? { handled: false, accepted: false, message }
         : deliveryMode === 'steer'
           ? await maybeDispatchDesktopSlashCommand(message, files, {
-              allowDesktopDispatch: false,
+              mode: 'steer',
               piRuntimeRetryDelaysMs: PI_RUNTIME_SKILL_RETRY_DELAYS_MS,
             })
           : await maybeDispatchDesktopSlashCommand(message, files, {
@@ -3536,10 +3730,6 @@ export function CCAgentSessionView({
     stopSession();
   }, [remoteSessionUnavailable, stopSession, t]);
 
-  // ── Context ring click → confirm → silent compact ──
-  // 仅 Claude 会话开放(codex 协议没有手动 compact 入口,见 codex/translator.ts
-  // contextCompaction 注释)。确认后走 main 侧 silent compact intent:不插入用户
-  // `/compact` 气泡,只等待 SDK 的 compact_boundary 事件渲染分割线。
   // /issue → 向当前会话注入整理指令,由 agent 对话式收集细节后调 submit_github_issue
   // 工具提交(提交前 main 弹确认卡片)。独立于上面的 desktop 命令 effect:它依赖
   // handleSend(声明在前一个 effect 之后),且守卫更严 —— 必须精确命中本视图的
@@ -3565,147 +3755,6 @@ export function CCAgentSessionView({
     });
     return unsub;
   }, [sessionId, session, handleSend, t]);
-
-  const { confirm: confirmDialog } = useConfirmDialog();
-  // 防双击重入:ConfirmDialogProvider 是队列语义,弹窗 mount 前的连续点击会入队
-  // 多个 confirm,逐个确认就会发多次 compact 请求。锁按 sessionId 隔离:A 的长请求不
-  // 阻塞切换后的 B，A 的迟到 finally 也不能清掉 B 的锁。
-  const compactRequestGuardRef = useRef<SessionScopedRequestGuard | null>(null);
-  if (!compactRequestGuardRef.current) {
-    compactRequestGuardRef.current = createSessionScopedRequestGuard();
-  }
-  const compactRequestGuard = compactRequestGuardRef.current;
-  // commit 阶段切换当前会话:中断 render 不应提前作废旧视图请求；layout effect 又早于用户
-  // 交互与异步回调。setup 也要重写 sessionId，确保 React StrictMode 的 setup→cleanup→setup
-  // 重放后不会停在 null。
-  useLayoutEffect(() => {
-    const committedSessionId = sessionId ?? null;
-    compactRequestGuard.setCurrentSession(committedSessionId);
-    return () => {
-      // session 变更 / 路由离开 / 登出后旧请求的确认结果与迟到响应立即失效。
-      if (committedSessionId && compactRequestGuard.isCurrent(committedSessionId)) {
-        compactRequestGuard.setCurrentSession(null);
-      }
-    };
-  }, [compactRequestGuard, sessionId]);
-  const handleCompactRequest = useCallback(async () => {
-    const sourceSession = session;
-    if (!sourceSession) return;
-    // 必须在第一个 await 前捕获 scope/channel。确认框打开期间路由切换时，旧闭包不得
-    // 从可变 ref 读取到新 sessionId 后把旧请求误认成当前请求。
-    const sourceSessionId = sourceSession.id;
-    const sourceCompactChannel = compactChannel;
-    // 无通道(Codex 等)不弹确认框;workingDir 只对 claude-input 是硬前提——
-    // compact-session(pi 原生压缩)不依赖 workingDir,不能被它挡掉(copilot review)。
-    if (sourceCompactChannel === null) return;
-    if (sourceCompactChannel === 'claude-input' && !sourceSession.workingDir) return;
-    const begun = compactRequestGuard.tryBegin(sourceSessionId);
-    if (!begun) return;
-    try {
-      const { contextWindow, percentage } = resolveSessionContextUsage({
-        contextTokens: agentStatus.contextTokens,
-        sdkContextWindow: agentStatus.contextWindow,
-        model: sourceSession.model,
-        // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
-        vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
-        deviceId: remoteDeviceId,
-        awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
-        verifiedContextWindow: resolveSessionContextWindow({ providers }, sourceSession),
-      });
-      const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
-      const pct = Math.round(percentage);
-      const ok = await confirmDialog({
-        title: t('ccAgent.layout.contextRing.confirmTitle'),
-        description: t('ccAgent.layout.contextRing.confirmDescription', {
-          used: formatTokenCount(used),
-          total: formatTokenCount(contextWindow),
-          pct,
-        }),
-        confirmText: t('ccAgent.layout.contextRing.confirmAction'),
-        cancelText: t('ccAgent.layout.contextRing.confirmCancel'),
-      });
-      // 代校验:sessionId 当前 + 请求代一致——切走再切回(换代)后旧请求不再生效
-      // (greptile P1:否则旧确认结果/迟到 toast 会在重新进入的视图里弹)。
-      if (!ok || !compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
-      // 确认框打开期间，同一会话可能已在其它窗口 / 远程控制器被切换 agent(sessionId
-      // 不变):捕获的 sourceCompactChannel 已过期。必须读**最新** channel —— 从
-      // compactChannelRef.current 取(useCallback 闭包固定捕获旧值,重新 render 也不影响
-      // 正在 await 的旧 async 函数;ref 每次 render 同步,这里拿到的是切换后的通道)。
-      // 否则 Pi→Claude 会静默 null、Claude→Pi 会误走 claude 专用通道(codex P1 / greptile)。
-      const channelNow = compactChannelRef.current;
-      if (channelNow === null) return;
-      // 确认框期间 turn 可能已从其它窗口 / 远程启动:render 时的 isRunning 守卫已失效,
-      // 重读最新 running——活跃 turn 的 pi 会拒绝压缩,直接放弃,避免 confirm 后吃
-      // rejection toast(codex P2)。claude-input 保留旧行为。
-      if (channelNow === 'compact-session' && isRunningRef.current) return;
-      if (channelNow === 'compact-session') {
-        // capability-aware 通道(pi 原生 compact):本地 IPC / device-link 隧道均可路由。
-        // 用粘滞归属(makerApiForSticky)——relay 瞬时重连清空 origin 的窗口内仍隧道到
-        // 被控端,不退回控制端本机(本机无该 live 会话,固定调本机必 null 静默失败,
-        // greptile P1)。claude-code 分支继续走 inputCoordinator,不在此通道内。
-        // pi 原生压缩不依赖 workingDir,这里不再校验(copilot review)。
-        const maker = makerApiForSticky(sourceSessionId);
-        try {
-          const result = await maker.compactSession(sourceSessionId);
-          // 在途期间切换会话 / 登出 / 切回(换代):旧响应不得在当前视图弹 toast。
-          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
-          if (result?.noop) {
-            // 良性 noop(上下文太小 / AWB 尚无 resume)或失败信息。
-            const awbCode =
-              result && typeof result === 'object' && 'code' in result
-                ? String((result as { code?: unknown }).code || '')
-                : '';
-            const awbError =
-              result && typeof result === 'object' && 'error' in result
-                ? (result as { error?: unknown }).error
-                : null;
-            if (awbCode === 'no_resume' && typeof awbError === 'string' && awbError.trim()) {
-              toast.warning(awbError);
-            } else {
-              toast.info(t('ccAgent.sidebar.sessionMenu.compactNothing'));
-            }
-          } else if (result) {
-            toast.success(t('ccAgent.sidebar.sessionMenu.compactSuccess'));
-          }
-          else toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
-        } catch (err) {
-          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
-          // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
-          log.warn('context ring compact-session failed', err);
-          toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
-        }
-        return;
-      }
-      // 真实 Claude Code:输入协调器的 maker:input:compact(旧行为不变)。
-      if (channelNow !== 'claude-input') return;
-      // 参数必须用**最新** session 快照(与 channel 同源):同会话切换 agent 后
-      // model/effort/permissionMode/workingDir 已变化,旧快照会按错误配置执行压缩,
-      // 且旧快照 workingDir 缺失时会在用户确认后静默放弃(greptile P1 / codex P2)。
-      const sessionNow = sessionRef.current;
-      if (!sessionNow?.workingDir) return; // claude 通道硬前提:输入协调器需要工作目录
-      await compactSession(
-        sessionNow.model,
-        sessionNow.effort as Effort,
-        sessionNow.permissionMode as PermissionMode,
-        sessionNow.workingDir,
-      );
-    } finally {
-      begun.release();
-    }
-  }, [
-    agentStatus.contextTokens,
-    agentStatus.contextWindow,
-    awbCatalog.capabilities?.availableModels,
-    compactChannel,
-    compactRequestGuard,
-    compactSession,
-    confirmDialog,
-    providers,
-    remoteDeviceId,
-    session,
-    t,
-    usesAwbNodeCatalog,
-  ]);
 
   // M32: Retry — ErrorBanner 的 retryText 现在只是兼容展示值。真正的
   // recovery target 由 main coordinator 持有，避免把已发出的文本重新走普通

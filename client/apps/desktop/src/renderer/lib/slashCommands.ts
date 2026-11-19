@@ -84,6 +84,9 @@ export function localizeSlashCommandDescription(
   if (!isLocalizableSlashCommand(command)) return fallback;
   const name = typeof command.name === 'string' ? command.name.trim() : '';
   if (!name) return fallback;
+  if (name === 'compact' && (command.kind ?? command.source) === 'desktop') {
+    return t('ccAgent.sidebar.sessionMenu.compact', { defaultValue: fallback });
+  }
   return t(`commandPalette.commands.${name}`, { defaultValue: fallback });
 }
 
@@ -497,9 +500,13 @@ export async function loadAllCommands(
     pluginP,
   ]);
 
-  const desktop = (desktopRes.success && desktopRes.commands ? desktopRes.commands : []) as UnifiedCommand[];
+  const desktop = (desktopRes.success && desktopRes.commands ? [...desktopRes.commands] : []) as UnifiedCommand[];
   const agentBuiltin = (builtinRes.success && builtinRes.commands ? builtinRes.commands : []) as UnifiedCommand[];
   const agentSkill = (skillRes.success && skillRes.skills ? skillRes.skills : []) as UnifiedCommand[];
+  if (agentKind === 'codex' && opts?.sessionId) {
+    // Codex 手动压缩用原生 RPC，由会话视图直接执行。
+    desktop.push({ kind: 'desktop', name: 'compact', description: 'Compact the current context.' });
+  }
   return mergeCommands(desktop, agentBuiltin, agentSkill, agentPlugin);
 }
 

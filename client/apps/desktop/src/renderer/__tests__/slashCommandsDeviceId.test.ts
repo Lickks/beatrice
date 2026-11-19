@@ -43,6 +43,40 @@ function stubElectron() {
   return { listDesktopCommands, listAgentCommands, listAgentSkills, listPlugins, invoke };
 }
 
+describe('Codex /compact command', () => {
+  it.each(['awb://workspace', 'ssh://host/project'])(
+    'offers manual compaction in a Codex session in %s',
+    async (workingDir) => {
+      const { listAgentCommands } = stubElectron();
+      listAgentCommands.mockResolvedValueOnce({ success: true, commands: [] });
+      const commands = await loadAllCommands('codex', workingDir, { sessionId: 'codex-session' });
+      expect(commands.find((command) => command.name === 'compact')).toMatchObject({
+        kind: 'desktop',
+      });
+    },
+  );
+
+  it('keeps a same-name user skill ahead of the Codex command', async () => {
+    const { listAgentSkills } = stubElectron();
+    const skill = c('compact', 'agent-skill');
+    listAgentSkills.mockResolvedValueOnce({ success: true, skills: [skill] });
+    const commands = await loadAllCommands('codex', '/w', { sessionId: 'codex-session' });
+    expect(commands.filter((command) => command.name === 'compact')).toEqual([skill]);
+  });
+
+  it('leaves the Claude command in its own engine and excludes the Codex command from new drafts', async () => {
+    const { listAgentCommands } = stubElectron();
+    listAgentCommands.mockResolvedValueOnce({ success: true, commands: [] });
+    const draft = await loadAllCommands('codex', '/w');
+    expect(draft.some((command) => command.name === 'compact')).toBe(false);
+
+    const claude = await loadAllCommands('claude-code', '/w', { sessionId: 'claude-session' });
+    expect(claude.find((command) => command.name === 'compact')).toMatchObject({
+      kind: 'agent-builtin',
+    });
+  });
+});
+
 describe('loadAllCommands deviceId', () => {
   // Unit: task view and composer can ask for the same roster before either
   // request finishes. Existing routing tests only make sequential calls.
