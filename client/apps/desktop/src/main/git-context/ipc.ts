@@ -18,12 +18,13 @@
  * gh auth login 即可。不做 app 级 PAT 绑定(设计收敛,见 PR #94 讨论)。
  */
 
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { GithubClient } from '@cindy/github-client';
 import { eq } from 'drizzle-orm';
 
 import { createLogger } from '../logger.js';
-import { getCurrentDbClientUserId, getDbClient } from '../localDb/client/current';
+import { getCurrentDbClientSnapshot, getCurrentDbClientUserId, getDbClient } from '../localDb/client/current';
+import { parsePullRequestLink } from '../../shared/pullRequestLink.js';
 import { sessions } from '../localDb/schema.js';
 import { outboundFetch } from '../maker-host/outbound-fetch.js';
 import { optionalNullableString, requireString, throwIpcError } from '../utils/ipcValidate';
@@ -47,8 +48,11 @@ import {
   ensurePrRefsBackfill,
   listAllPrRefs,
   listPrRefs,
+  hasManualPrRef,
+  setManualPrRef,
   setPrRefsChangedListener,
 } from './prRefsStore.js';
+import { getGitLabMrDetails } from './gitlabMrDetails.js';
 import {
   filterPrStatusQueriesForRefs,
   PrStatusService,
@@ -66,8 +70,27 @@ export const GIT_CONTEXT_INVOKE = {
   UNWATCH: 'git-context:unwatch',
   PR_REFS_LIST: 'git-context:pr-refs:list',
   PR_REFS_LIST_ALL: 'git-context:pr-refs:list-all',
+  PR_REFS_SET: 'git-context:pr-refs:set',
+  MR_DETAILS: 'git-context:mr-details',
   PR_STATUS: 'git-context:pr-status',
 } as const;
+
+async function requireManualPrScope(event: IpcMainInvokeEvent, raw: unknown) {
+  if (isDeviceLinkInvoke()) throwIpcError('INVALID_PARAMS', 'Task unavailable');
+  assertTrustedAppRendererEvent(event);
+  const input = raw as { sessionId?: unknown; url?: unknown; added?: unknown } | null;
+  const sessionId = requireString(input?.sessionId, 'sessionId');
+  const link = parsePullRequestLink(requireString(input?.url, 'url'));
+  if (!link) throwIpcError('INVALID_PARAMS', 'Invalid pull request link');
+  const owner = getCurrentDbClientSnapshot();
+  if (!owner) throwIpcError('NOT_FOUND', 'Task unavailable');
+  const [session] = await owner.client.drizzle.select({ source: sessions.source })
+    .from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+  if (!session || session.source === 'review' || getCurrentDbClientSnapshot() !== owner) {
+    throwIpcError('NOT_FOUND', 'Task unavailable');
+  }
+  return { sessionId, link, owner, added: input?.added };
+}
 
 export const GIT_CONTEXT_PUSH = {
   CHANGED: 'git-context:changed',
@@ -299,6 +322,24 @@ export function registerGitContextIpc(): void {
     // 不再依赖"先打开某个会话"。
     void ensurePrRefsBackfill();
     return listAllPrRefs();
+  });
+
+  ipcMain.handle(GIT_CONTEXT_INVOKE.PR_REFS_SET, async (event, input: unknown) => {
+    const { sessionId, link, added, owner } = await requireManualPrScope(event, input);
+    if (typeof added !== 'boolean') throwIpcError('INVALID_PARAMS', 'Invalid link action');
+    if (getCurrentDbClientSnapshot() !== owner) throwIpcError('NOT_FOUND', 'Task unavailable');
+    await setManualPrRef(sessionId, link, added);
+  });
+
+  ipcMain.handle(GIT_CONTEXT_INVOKE.MR_DETAILS, async (event, input: unknown) => {
+    const { sessionId, link, owner } = await requireManualPrScope(event, input);
+    if (link.provider !== 'gitlab' || !(await hasManualPrRef(sessionId, link)) ||
+      getCurrentDbClientSnapshot() !== owner) {
+      throwIpcError('NOT_FOUND', 'Merge request unavailable');
+    }
+    const result = await getGitLabMrDetails(link);
+    if (getCurrentDbClientSnapshot() !== owner) throwIpcError('NOT_FOUND', 'Task unavailable');
+    return result;
   });
 
   ipcMain.handle(GIT_CONTEXT_INVOKE.PR_STATUS, async (_e, queries: unknown) => {

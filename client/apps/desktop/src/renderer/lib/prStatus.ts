@@ -20,6 +20,11 @@ export const MAX_STATUS_QUERIES = 3;
 export const PR_STATUS_REFRESH_INTERVAL_MS = 90_000;
 
 /** statuses 缓存的 key:`owner/repo#N`(小写 owner/repo)。 */
-export function prStatusKey(ref: { owner: string; repo: string; prNumber: number }): string {
+export function prStatusKey(ref: { owner: string; repo: string; prNumber: number; provider?: string; url?: string }): string {
+  if (ref.provider === 'gitlab') return `gitlab:${ref.url}`;
   return `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}#${ref.prNumber}`;
+}
+
+export function prNumberLabel(ref: { prNumber: number; provider?: string }): string {
+  return `${ref.provider === 'gitlab' ? '!' : '#'}${ref.prNumber}`;
 }

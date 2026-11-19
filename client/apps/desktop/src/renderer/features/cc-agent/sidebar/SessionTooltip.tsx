@@ -21,7 +21,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { PrStatusResult, SessionPrRef } from '@/lib/gitContext.types';
-import { prStatusKey, MAX_STATUS_QUERIES } from '@/lib/prStatus';
+import { prNumberLabel, prStatusKey, MAX_STATUS_QUERIES } from '@/lib/prStatus';
 import { usePrStatuses } from '@/contexts/PrRefsContext';
 import { PR_STATUS_COLOR, PR_STATUS_ICON } from '../gitContextPrVisuals';
 import { formatSidebarFutureTime } from '../lib/formatSidebarTime';
@@ -189,7 +189,7 @@ function PrLine({ prRef, status }: { prRef: SessionPrRef; status: PrStatusResult
     <div className="flex min-w-0 max-w-80 items-center gap-1.5">
       <Icon size={12} strokeWidth={1.75} className="shrink-0" style={{ color }} />
       <span className="min-w-0 truncate">
-        {prRef.owner}/{prRef.repo}#{prRef.prNumber}
+        {prRef.owner}/{prRef.repo}{prNumberLabel(prRef)}
       </span>
       {kind && (
         <span className="shrink-0 whitespace-nowrap">

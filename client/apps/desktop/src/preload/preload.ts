@@ -4819,6 +4819,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('git-context:pr-refs:list', sessionId),
     /** 全部会话的 PR 引用(sidebar hover tips 启动期建缓存用)。 */
     listAllPrRefs: (): Promise<unknown> => ipcRenderer.invoke('git-context:pr-refs:list-all'),
+    setManualPrRef: (input: { sessionId: string; url: string; added: boolean }): Promise<void> =>
+      ipcRenderer.invoke('git-context:pr-refs:set', input),
+    getGitLabMrDetails: (input: { sessionId: string; url: string }): Promise<unknown> =>
+      ipcRenderer.invoke('git-context:mr-details', input),
     /** 批量查 PR 实时状态(main 侧 60s TTL 缓存;未配 PAT 返回 no-token)。 */
     getPrStatuses: (
       queries: Array<{ owner: string; repo: string; prNumber: number }>,

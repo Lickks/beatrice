@@ -5630,6 +5630,12 @@
     "gitContext": {
       "branchTooltip": "當前分支：{{branch}}",
       "pr": {
+        "detailsAria": "查看 {{number}} 詳情",
+        "loadingDetails": "正在讀取合併請求…",
+        "addToHeader": "加入任務頂端欄",
+        "addedToHeader": "已加入任務頂端欄",
+        "removeFromHeader": "從任務頂端欄移除",
+        "updateFailed": "無法更新合併請求關聯",
         "needsToken": "本地 gh CLI 未登入——讓 Agent 執行一次 gh auth login 即可顯示 PR 狀態",
         "unresolved": "{{count}} 條未解決的 review 評論",
         "status": {

@@ -49,7 +49,7 @@ import type { Session } from '@/lib/ccAgent.types';
 import type { SessionPrRef } from '@/lib/gitContext.types';
 import { createLogger } from '@/lib/logger';
 import { formatMoney, formatUsd } from '@/lib/usageFormat';
-import { prStatusKey } from '@/lib/prStatus';
+import { prNumberLabel, prStatusKey } from '@/lib/prStatus';
 import {
   PR_STATUS_ICON,
   hslTripletLightness,
@@ -203,8 +203,8 @@ function PrNumberPiece({ prRef, isActive }: { prRef: SessionPrRef; isActive?: bo
     }),
   );
   const baseTitle = kind
-    ? `${prRef.owner}/${prRef.repo}#${prRef.prNumber} · ${t(`ccAgent.gitContext.pr.status.${kind}`)}`
-    : `${prRef.owner}/${prRef.repo}#${prRef.prNumber}`;
+    ? `${prRef.owner}/${prRef.repo}${prNumberLabel(prRef)} · ${t(`ccAgent.gitContext.pr.status.${kind}`)}`
+    : `${prRef.owner}/${prRef.repo}${prNumberLabel(prRef)}`;
   const title =
     showDot && unresolvedCount
       ? `${baseTitle} · ${t('ccAgent.gitContext.pr.unresolved', { count: unresolvedCount })}`
@@ -230,7 +230,7 @@ function PrNumberPiece({ prRef, isActive }: { prRef: SessionPrRef; isActive?: bo
           />
         ) : null}
       </span>
-      #{prRef.prNumber}
+      {prNumberLabel(prRef)}
     </span>
   );
 }
