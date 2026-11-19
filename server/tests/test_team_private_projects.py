@@ -195,6 +195,44 @@ def test_chat_run_checks_projects_injected_at_claim(project_context):
     assert poll["commands"] == ([] if private_before_claim else [{"type": "cancel", "run_id": run_id}])
 
 
+def test_chat_keeps_history_and_rechecks_project_for_native_commands():
+    e = setup(employee_access="space")
+    project_id = project(e, visibility="workspace")["id"]
+    chat = api(e, e.colleague, "POST", "/spaces/space/chats", {
+        "employee_id": e.employee, "project_id": project_id, "title": "Build chat",
+    })
+    chat_path = f"/chats/{chat['id']}"
+    request = {"content": "Check the build", "locale": "en"}
+    run_id = api(e, e.colleague, "POST", chat_path + "/messages", request)["run_id"]
+    node = e.h.default_node
+    runs = e.h.ctx.services["runs"]
+    (dispatch,) = runs.claim_for_node(node["id"], None)
+    generation = {"generation": dispatch["generation"]}
+    e.h.start_dispatch(dispatch, generation)
+    report = e.h.client.post(f"/team/node/v1/runs/{run_id}/raw-events", headers=node["headers"], json={
+        **generation, "raw_events": [], "interactions": [
+            {"request_id": 1, "kind": "approval", "request": {"method": "approval", "id": 1}},
+        ],
+    })
+    assert report.status_code == 200, report.text
+    current = api(e, e.colleague, "GET", chat_path + "/interactions")
+    (interaction,) = current["interactions"]
+    command_path = chat_path + "/commands"
+    reply = {"type": "reply", "interaction_id": interaction["id"], "request_id": "first-approval",
+             "expected_revision": current["revision"], "response": {"decision": "allow"}}
+    command = api(e, e.colleague, "POST", command_path, reply)
+    assert command["status"] == "pending"
+
+    api(e, e.owner, "PATCH", f"/projects/{project_id}", {"visibility": "private", "member_ids": [e.member["id"]]})
+    api(e, e.colleague, "POST", command_path, {**reply, "request_id": "second-approval"}, status=403)
+    polled = runs.poll(node["id"], {"resources": None, "runs": [{"run_id": run_id, "status": "running"}]})
+    assert polled["commands"] == []
+    failed = api(e, e.colleague, "GET", command_path + "/" + command["command_id"])
+    assert failed["status"] == "failed" and failed["error"] == "project access was withdrawn"
+    messages = api(e, e.colleague, "GET", chat_path + "/messages")["messages"]
+    assert [message["content"] for message in messages if message["role"] == "user"] == [request["content"]]
+
+
 def test_project_folder_and_display_preferences():
     e = setup()
     p = project(e)

@@ -13,9 +13,9 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.usage import TOKEN_FIELDS
-from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound, after_commit,
+from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, after_commit,
                               authenticate_node, iso, iso_after, new_id, ok, user_dependency)
 from awb_common.objectstore import ObjectNotFound
 
@@ -541,6 +541,27 @@ def command_view(row, chat):
     return {"command_id": row.id, "status": row.status, "revision": chat.revision, "generation": chat.generation}
 
 
+_COMMAND_PROJECT_DENIED = "project access was withdrawn"
+
+
+def _command_projects_allowed(session, chat, run, inherited=()):
+    principals = access.for_run(session, run)
+    if principals:
+        principals = tuple(dict.fromkeys((*principals, chat.user_id)))
+    if not access.allows_run(session, run, principals):
+        return False
+    for source_id in {e["run_id"] for e in inherited} - {run.id}:
+        source = session.get(tm.TeamRun, source_id)
+        if source is None or not access.allows_run(session, source, principals):
+            return False
+    return True
+
+
+def _withdraw_project_command(session, chat, row):
+    row.status, row.error, row.completed_at = "failed", _COMMAND_PROJECT_DENIED, iso()
+    _publish(session, chat, "chat:command_result", {**command_view(row, chat), "error": row.error})
+
+
 class NativeChatService:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -684,7 +705,7 @@ class NativeChatService:
             if anchor_run is None or anchor_run.chat_id != chat.id or anchor["session_id"] not in allowed_sessions:
                 raise TeamError("anchor does not belong to this native session", "team_chat_invalid_anchor")
             run = anchor_run
-            resolve_anchor(session, history, body)
+            normalized_anchor = resolve_anchor(session, history, body)
         if run is None or not run.node_id or not (run.context_json or {}).get("chat_dispatch"):
             raise TeamConflict("chat runtime is not available", "team_chat_runtime_unavailable")
         dispatch = (run.context_json or {})["chat_dispatch"]
@@ -694,6 +715,9 @@ class NativeChatService:
             raise TeamConflict("chat runtime binding is invalid", "team_chat_runtime_unavailable")
         if kind == "reply" and run_generation(run) != chat.generation:
             raise TeamConflict("chat runtime belongs to an old generation", "team_chat_stale_generation")
+        inherited = fork_history(session, history, normalized_anchor) if kind == "fork" else ()
+        if not _command_projects_allowed(session, chat, run, inherited):
+            raise TeamForbidden(_COMMAND_PROJECT_DENIED, "team_project_access_blocked")
         if kind == "fork":
             target_id = body.get("target_chat_id") or new_id("tchat")
             if not isinstance(target_id, str) or len(target_id) > 64 or session.get(tm.TeamChat, target_id):
@@ -725,6 +749,9 @@ class NativeChatService:
             if run is None or chat is None or row.generation != chat.generation:
                 row.status, row.error, row.completed_at = "failed", "chat generation changed", iso()
                 continue
+            if not _command_projects_allowed(session, chat, run):
+                _withdraw_project_command(session, chat, row)
+                continue
             command = dict(row.body_json)
             command["run"] = {**(run.context_json or {})["chat_dispatch"],
                               "generation": row.generation, "chat_revision": row.revision}
@@ -740,6 +767,10 @@ class NativeChatService:
                 interaction = session.get(tm.TeamChatInteraction, command["interaction_id"])
                 command["engine_request_id"] = interaction.request_id_json
             elif row.type == "fork":
+                inherited = fork_history(session, history, command["anchor"])
+                if not _command_projects_allowed(session, chat, run, inherited):
+                    _withdraw_project_command(session, chat, row)
+                    continue
                 command["target_chat_id"] = row.result_json["target_chat_id"]
                 snapshots = []
                 for source_id, rows in history.visible_by_run.items():
@@ -760,7 +791,6 @@ class NativeChatService:
                             if snapshot and snapshot not in snapshots:
                                 snapshots.append(snapshot)
                 command["history_snapshots"] = snapshots
-                inherited = fork_history(session, history, command["anchor"])
                 patches = {}
                 for envelope in inherited:
                     event = envelope["event"]

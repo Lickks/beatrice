@@ -223,6 +223,28 @@ def _source_employee(session: Session, w: tm.TeamWakeup) -> str | None:
     return run.employee_id if run else None
 
 
+def _watched_issue(session: Session, space_id: str, condition: dict[str, Any] | None) -> tm.TeamIssue | None:
+    if not condition or condition.get("type") != "other_issue":
+        return None
+    issue_id = condition.get("issue_id")
+    if not isinstance(issue_id, str) or not issue_id:
+        return None
+    issue = session.get(tm.TeamIssue, issue_id)
+    return issue if issue is not None and issue.space_id == space_id else None
+
+
+def _condition_visible(session: Session, space_id: str, condition: dict[str, Any] | None,
+                       principals: access.Principals) -> bool:
+    if principals is None or not condition or condition.get("type") != "other_issue":
+        return True
+    watched = _watched_issue(session, space_id, condition)
+    return watched is not None and access.allows(session, space_id, watched.project_id, principals)
+
+
+def _rule_visible(session: Session, w: tm.TeamWakeup, principals: access.Principals) -> bool:
+    return _condition_visible(session, w.space_id, w.condition_json, principals)
+
+
 def preview(session: Session, w: tm.TeamWakeup) -> dict[str, Any]:
     """动态里存的规则快照：规则改了 / 删了，旧条目照样读得懂（Multica wakeupPreview）。"""
     out: dict[str, Any] = {"id": w.id, "kind": w.kind, "mode": w.mode, "event_types": list(w.event_types_json or []),
@@ -301,15 +323,25 @@ def wakeup_reply(session: Session, w: tm.TeamWakeup) -> dict[str, Any]:
 
 def _publish(session: Session, event: str, w: tm.TeamWakeup) -> None:
     payload = {"issue_id": w.issue_id, "wakeup_id": w.id}
-    if event != "wakeup:deleted":
+    watched = _watched_issue(session, w.space_id, w.condition_json)
+    if event != "wakeup:deleted" and (watched or (w.condition_json or {}).get("type") != "other_issue"):
         payload["wakeup"] = wakeup_view(session, w, instruction=False)
-    publish(session, event, payload, space_id=w.space_id)
+    publish(session, event, payload, space_id=w.space_id,
+            project_ids=(watched.project_id,) if watched and watched.project_id else ())
 
 
 def _activity(session: Session, w: tm.TeamWakeup, action: str, details: dict[str, Any] | None = None, *,
               actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> None:
+    facts = {**(details or {}), "wakeup": preview(session, w)}
+    if (w.condition_json or {}).get("type") == "other_issue":
+        watched = _watched_issue(session, w.space_id, w.condition_json)
+        if watched is None:
+            return
+        facts["issue_id"] = watched.id
+        if watched.project_id:
+            facts["scope_project_ids"] = [watched.project_id]
     record_activity(session, space_id=w.space_id, issue_id=w.issue_id, actor_type=actor_type, actor_id=actor_id,
-                    action=action, details={**(details or {}), "wakeup": preview(session, w)})
+                    action=action, details=facts)
 
 
 # ---------------------------------------------------------------------------
@@ -329,8 +361,9 @@ class WakeupService:
     # 校验（Multica Validate + Expiry + validateCondition）
     # ------------------------------------------------------------------
 
-    def normalize(self, session: Session, issue: tm.TeamIssue, body: dict[str, Any], now: datetime) -> dict[str, Any]:
-        """把创建 / 替换请求校验成列值。不查目标员工与权限（由 :meth:`save` 做）。"""
+    def normalize(self, session: Session, issue: tm.TeamIssue, body: dict[str, Any], now: datetime,
+                  principals: access.Principals) -> dict[str, Any]:
+        """把创建 / 替换请求校验成列值，包括被观察任务的可见性。"""
         instruction = str(body.get("instruction") or "").strip()
         if not instruction or len(instruction.encode("utf-8")) > INSTRUCTION_MAX:
             raise _bad("instruction must contain 1–12000 bytes")
@@ -378,7 +411,7 @@ class WakeupService:
             if condition is not None:
                 if events or filter_emp or filter_run or actor_type or actor_id:
                     raise _bad("a condition cannot be combined with events or filters")
-                normalized_condition, events = self._condition(session, issue, condition)
+                normalized_condition, events = self._condition(session, issue, condition, principals)
                 next_fire = now  # 第一次调度就评估
             else:
                 if not events or len(events) > len(EVENT_TYPES):
@@ -461,7 +494,8 @@ class WakeupService:
         return iso(expires_at), None, on_timeout
 
     @staticmethod
-    def _condition(session: Session, issue: tm.TeamIssue, raw: Any) -> tuple[dict[str, Any], list[str]]:
+    def _condition(session: Session, issue: tm.TeamIssue, raw: Any,
+                   principals: access.Principals) -> tuple[dict[str, Any], list[str]]:
         """规范化条件，返回 (条件, 能提前触发评估的同任务事件)。"""
         def bad(msg: str) -> TeamError:
             return _bad(f"invalid condition: {msg}")
@@ -526,8 +560,8 @@ class WakeupService:
                 raise bad("event must be checks_finished, merged or conflicts")
             return {"type": ctype, "event": raw["event"]}, []
         if ctype == "other_issue":
-            other = session.get(tm.TeamIssue, str(raw.get("issue_id") or "")) if raw.get("issue_id") else None
-            if other is None or other.space_id != space_id:
+            other = _watched_issue(session, space_id, raw)
+            if other is None or not access.allows(session, space_id, other.project_id, principals):
                 raise bad("unknown issue")
             if other.id == issue.id:
                 raise bad("watch another issue, not this one")
@@ -544,14 +578,16 @@ class WakeupService:
 
     @staticmethod
     def authorized(session: Session, space_id: str, principal: str | None, emp: tm.TeamEmployee | None,
-                   project_id: str | None = None) -> bool:
+                   project_id: str | None = None, condition: dict[str, Any] | None = None) -> bool:
         """登记的人仍是成员、仍能让目标员工干活（Multica authorize）。"""
         if not principal or emp is None or emp.space_id != space_id or emp.archived_at:
             return False
         if member_role(session, space_id, principal) is None:
             return False
+        principals = access.employee_principals(emp, principal)
         return (can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal)
-                and access.allows(session, space_id, project_id, access.employee_principals(emp, principal)))
+                and access.allows(session, space_id, project_id, principals)
+                and _condition_visible(session, space_id, condition, principals))
 
     @staticmethod
     def _managed(session: Session, issue: tm.TeamIssue, wakeup_id: str, principal: str | None) -> tm.TeamWakeup:
@@ -562,7 +598,7 @@ class WakeupService:
         if role is None:
             raise _forbidden()
         w = session.get(tm.TeamWakeup, wakeup_id, with_for_update=True, populate_existing=True)
-        if w is None or w.issue_id != issue.id:
+        if w is None or w.issue_id != issue.id or not _rule_visible(session, w, access.member(principal)):
             raise TeamNotFound("wakeup not found", "team_wakeup_not_found")
         if w.system_rule:
             raise _forbidden("system rules are managed on the issue's system wakeup")
@@ -625,13 +661,14 @@ class WakeupService:
                     raise _bad("choose a future time")
                 body["at"] = iso(at)
         body = dict(body or {})
-        fields = self.normalize(session, issue, body, now)
         emp_id = str(body.get("employee_id") or "")
         if not emp_id:
             raise _bad("employee_id is required")
         emp = session.get(tm.TeamEmployee, emp_id)
         if not self.authorized(session, issue.space_id, principal, emp, issue.project_id):
             raise _forbidden()
+        assert emp is not None
+        fields = self.normalize(session, issue, body, now, access.employee_principals(emp, principal))
         if fields["filter_actor_id"]:
             if fields["filter_actor_type"] == ACTOR_MEMBER:
                 found = member_role(session, issue.space_id, fields["filter_actor_id"]) is not None
@@ -743,7 +780,8 @@ class WakeupService:
         if w.mode == "once" and w.last_run_id:
             # 只触发一次的规则已经触发过：派发时会丢掉这次输入（同 Multica），不能回 200 却什么都不做
             raise _bad("this one-time wakeup has already fired; turn it on again first")
-        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id), issue.project_id):
+        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id),
+                               issue.project_id, w.condition_json):
             raise _forbidden()
         key = new_id("manual")
         self._add_receipt(session, w, MANUAL, {"event_id": key, "requested_at": iso(), "actor_type": ACTOR_MEMBER,
@@ -760,7 +798,8 @@ class WakeupService:
                 or isinstance(revision, bool) or revision < 1:
             raise _bad("instruction must be 1–12000 bytes and revision is required")
         w = self._managed(session, issue, wakeup_id, principal)
-        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id), issue.project_id):
+        if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id),
+                               issue.project_id, w.condition_json):
             raise _forbidden()
         if int(w.revision) != revision or w.instruction != str(body.get("expected_instruction") or ""):
             raise TeamConflict("wakeup changed; refresh and retry", "team_wakeup_conflict")
@@ -1218,7 +1257,8 @@ class WakeupService:
             session.delete(w)
             return
         emp = session.get(tm.TeamEmployee, w.employee_id) if w.employee_id else None
-        if w.disabled_at or _closed(session, issue) or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id):
+        if w.disabled_at or _closed(session, issue) or not self.authorized(
+                session, w.space_id, w.created_by, emp, issue.project_id, w.condition_json):
             if not w.disabled_at:
                 w.last_error = DISABLED_ERROR
             w.enabled, w.disabled_at = False, w.disabled_at or iso()
@@ -1327,9 +1367,14 @@ class WakeupService:
                     return
         note, evidence = self._merge_evidence(w, task, receipts)
         runs = self.ctx.services.get("runs")
+        watched = _watched_issue(session, w.space_id, w.condition_json)
+        project_id = watched.project_id if watched else None
         if task is not None:
             task.handoff_note = note
             task.context_json = {**(task.context_json or {}), "wakeup_evidence": evidence}
+            if project_id:
+                scopes = set(task.context_json.get("access_project_ids") or ()) | {project_id}
+                task.context_json = {**task.context_json, "access_project_ids": sorted(scopes)}
             run_id = task.id
         else:
             if runs is None:
@@ -1341,7 +1386,8 @@ class WakeupService:
                 is_leader=squad is not None, squad_id=squad.id if squad else None,
                 delegated_from_run_id=w.source_run_id,  # 第 27 项：Multica CreateWakeupTask 的 DelegatedFromTaskID
                 context={"wakeup_id": w.id, "wakeup_revision": int(w.revision), "wakeup_evidence": evidence,
-                         "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160]},
+                         "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160],
+                         **({"access_project_ids": [project_id]} if project_id else {})},
             )
             run_id = result.get("run_id")
             if not run_id:
@@ -1535,6 +1581,7 @@ class WakeupService:
             emp = session.get(tm.TeamEmployee, run.employee_id)
             have = {j.get("wakeup_id") for j in joined}
             chain = list(ctx_json.get("wakeup_chain") or [])
+            projects = set(ctx_json.get("access_project_ids") or ())
             rules = session.scalars(select(tm.TeamWakeup).where(
                 tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.employee_id == run.employee_id,
                 tm.TeamWakeup.disabled_at.is_(None), tm.TeamWakeup.system_rule.is_(None)))
@@ -1544,7 +1591,7 @@ class WakeupService:
                 pending = [r for r in self._pending(session, w) if r.run_id in (None, run.id)
                            and (not w.condition_json or r.event_type in CONDITION_INPUTS)]
                 if not pending or self._rule_runs(session, w.id, ("queued", "dispatched")) \
-                        or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id) \
+                        or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id, w.condition_json) \
                         or self._acknowledged(session, w, run.employee_id, issue.id, pending):
                     continue
                 rule_chain, loop = self._chain(session, w, pending)
@@ -1562,9 +1609,13 @@ class WakeupService:
                         break
                     note += line
                 joined.append({"wakeup_id": w.id, "wakeup_revision": int(w.revision), "note": note})
+                watched = _watched_issue(session, w.space_id, w.condition_json)
+                if watched and watched.project_id:
+                    projects.add(watched.project_id)
                 chain += rule_chain
             if len(joined) != len(ctx_json.get("wakeup_joined") or []):
-                run.context_json = {**ctx_json, "wakeup_joined": joined, "wakeup_chain": chain[-CHAIN_LIMIT:]}
+                run.context_json = {**ctx_json, "wakeup_joined": joined, "wakeup_chain": chain[-CHAIN_LIMIT:],
+                                    "access_project_ids": sorted(projects)}
         if not joined:
             return None
         return "\n".join(f"[WAKEUP — joined this run]\n{j['note']}" for j in joined)
@@ -1658,8 +1709,9 @@ class WakeupService:
                   principals: access.Principals = None) -> dict[str, Any]:
         """全空间的规则（不含指令），按 进行中 / 已暂停 / 已结束 分组计数、分页。search 匹配任务编号 / 标题 / 被唤醒的数字员工名。"""
         # ponytail: 全空间读进内存再分组（启用上限 1000 条），历史规则多到拖慢时改成 SQL 分页
-        rules = list(session.scalars(select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id,
-                         access.issue_reference(space_id, tm.TeamWakeup.issue_id, principals))))
+        query = select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id,
+                                          access.issue_reference(space_id, tm.TeamWakeup.issue_id, principals))
+        rules = [w for w in session.scalars(query) if _rule_visible(session, w, principals)]
         issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(
             tm.TeamIssue.id.in_({w.issue_id for w in rules})))} if rules else {}
         space = session.get(tm.TeamSpace, space_id)
@@ -1733,7 +1785,8 @@ class WakeupService:
             q = q.where(tm.TeamWakeup.issue_id.in_(issue_ids))
         by_issue: dict[str, list[tm.TeamWakeup]] = {}
         for w in session.scalars(q):
-            by_issue.setdefault(w.issue_id, []).append(w)
+            if _rule_visible(session, w, principals):
+                by_issue.setdefault(w.issue_id, []).append(w)
         out: dict[str, Any] = {}
         for issue_id, rules in by_issue.items():
             issue = session.get(tm.TeamIssue, issue_id)
@@ -1752,7 +1805,7 @@ class WakeupService:
         out = []
         for w in rows:
             issue = session.get(tm.TeamIssue, w.issue_id)
-            if issue is not None and not _closed(session, issue):
+            if issue is not None and not _closed(session, issue) and _rule_visible(session, w, principals):
                 out.append({"issue_id": w.issue_id, "id": w.id, "employee_id": w.employee_id,
                             "paused_reason": w.paused_reason})
             if len(out) >= 200:
@@ -1901,9 +1954,9 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
     def issue_of(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> tm.TeamIssue:
         return tl._issue(session, c, ident, args["issue_id"])  # noqa: SLF001
 
-    def rule_of(session: Session, issue: tm.TeamIssue, wakeup_id: str) -> tm.TeamWakeup:
+    def rule_of(session: Session, ident: RunIdentity, issue: tm.TeamIssue, wakeup_id: str) -> tm.TeamWakeup:
         w = session.get(tm.TeamWakeup, wakeup_id)
-        if w is None or w.issue_id != issue.id:
+        if w is None or w.issue_id != issue.id or not _rule_visible(session, w, access.for_identity(session, ident)):
             raise TeamNotFound("wakeup not found", "team_wakeup_not_found")
         return w
 
@@ -1958,23 +2011,25 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
     @tool("issue_wakeup_list", "List the issue's wakeups.", {"issue_id": issue_p}, ("issue_id",))
     def list_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
-        return [wakeup_view(session, w) for w in _issue_rules(session, issue.id)]
+        return [wakeup_view(session, w) for w in _issue_rules(session, issue.id, access.for_identity(session, ident))]
 
     @tool("issue_wakeup_get", "Get one wakeup.", {"issue_id": issue_p, "wakeup_id": wakeup_p},
           ("issue_id", "wakeup_id"))
     def get_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return wakeup_view(session, rule_of(session, issue_of(session, c, ident, args), args["wakeup_id"]))
+        return wakeup_view(session, rule_of(session, ident, issue_of(session, c, ident, args), args["wakeup_id"]))
 
     @tool("issue_wakeup_disable", "Turn a wakeup off; unstarted runs it queued are withdrawn.",
           {"issue_id": issue_p, "wakeup_id": wakeup_p}, ("issue_id", "wakeup_id"))
     def disable_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
+        rule_of(session, ident, issue, args["wakeup_id"])
         return wakeup_view(session, service.disable(session, issue, args["wakeup_id"], ident.originator_user_id))
 
     @tool("issue_wakeup_trigger", "Wake the target now, as if the rule fired.",
           {"issue_id": issue_p, "wakeup_id": wakeup_p}, ("issue_id", "wakeup_id"))
     def trigger_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
+        rule_of(session, ident, issue, args["wakeup_id"])
         service.trigger(session, issue, args["wakeup_id"], ident.originator_user_id)
         return {"id": args["wakeup_id"], "triggered": True}
 
@@ -1982,13 +2037,14 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
           {"issue_id": issue_p, "wakeup_id": wakeup_p}, ("issue_id", "wakeup_id"))
     def delete_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
+        rule_of(session, ident, issue, args["wakeup_id"])
         service.delete(session, issue, args["wakeup_id"], ident.originator_user_id)
         return {"id": args["wakeup_id"], "deleted": True}
 
     @tool("issue_wakeup_runs", "List the latest runs a wakeup started.",
           {"issue_id": issue_p, "wakeup_id": wakeup_p}, ("issue_id", "wakeup_id"))
     def runs_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return service.rule_runs(session, rule_of(session, issue_of(session, c, ident, args), args["wakeup_id"]))
+        return service.rule_runs(session, rule_of(session, ident, issue_of(session, c, ident, args), args["wakeup_id"]))
 
     @tool("issue_wakeup_checkin", "End a scheduled check silently (every/cron runs only): when the check found "
           "nothing that needs a reply, the note is shown on the rule and this run posts no comment.",
@@ -2000,9 +2056,9 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
         return {"checked_in": True, "message": "Checked in; this run will not post a comment."}
 
 
-def _issue_rules(session: Session, issue_id: str) -> list[tm.TeamWakeup]:
-    return list(session.scalars(select(tm.TeamWakeup).where(
-        tm.TeamWakeup.issue_id == issue_id, tm.TeamWakeup.system_rule.is_(None)).order_by(tm.TeamWakeup.created_at)))
+def _issue_rules(session: Session, issue_id: str, principals: access.Principals) -> list[tm.TeamWakeup]:
+    query = select(tm.TeamWakeup).where(tm.TeamWakeup.issue_id == issue_id, tm.TeamWakeup.system_rule.is_(None))
+    return [w for w in session.scalars(query.order_by(tm.TeamWakeup.created_at)) if _rule_visible(session, w, principals)]
 
 
 # ---------------------------------------------------------------------------
@@ -2037,7 +2093,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_route(issue_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             issue = load(session, issue_id, user)
-            return ok([wakeup_view(session, w) for w in _issue_rules(session, issue.id)])
+            return ok([wakeup_view(session, w) for w in _issue_rules(session, issue.id, access.member(user["id"]))])
 
     @router.post("/v1/issues/{issue_id}/wakeups")
     def create_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -2097,7 +2153,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue = load(session, issue_id, user)
             w = session.get(tm.TeamWakeup, wakeup_id)
-            if w is None or w.issue_id != issue.id:
+            if w is None or w.issue_id != issue.id or not _rule_visible(session, w, access.member(user["id"])):
                 raise TeamNotFound("wakeup not found", "team_wakeup_not_found")
             return ok(service.rule_runs(session, w))
 

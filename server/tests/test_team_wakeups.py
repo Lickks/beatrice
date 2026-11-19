@@ -677,7 +677,8 @@ def test_squad_leader_wakeup_run_carries_leader_identity() -> None:
 def test_other_issue_blocked_condition_matches_only_blocked() -> None:
     """唤醒条件 other_issue 的 state=blocked：只认 blocked，不认 in_review（照 Multica #9553）。"""
     e = Env()
-    i, other = e.issue()["id"], e.issue()["id"]
+    project = e.req("POST", f"/spaces/{e.space}/projects", json={"title": "Release"})
+    i, other = e.issue()["id"], e.issue(project_id=project["id"])["id"]
     w = e.wake(i, condition={"type": "other_issue", "issue_id": other, "state": "blocked"})
     assert w["condition"]["state"] == "blocked"
     assert e.call("POST", f"/issues/{i}/wakeups", json={"employee_id": e.emp, "instruction": "x", "condition": {
@@ -691,6 +692,35 @@ def test_other_issue_blocked_condition_matches_only_blocked() -> None:
     e.tick()
     (run,) = e.runs(i, trigger_source="wakeup")
     assert '"status":"blocked"' in run.handoff_note
+    assert run.context_json["access_project_ids"] == [project["id"]]
+
+
+def test_other_issue_wakeup_checks_watched_project_on_save_read_and_dispatch() -> None:
+    e = Env()
+    project = e.req("POST", f"/spaces/{e.space}/projects", json={"title": "Release", "visibility": "private"})
+    issue_id, watched_id = e.issue()["id"], e.issue(project_id=project["id"])["id"]
+    path = f"/issues/{issue_id}/wakeups"
+    project_members = f"/projects/{project['id']}/members"
+    condition = {"type": "other_issue", "issue_id": watched_id, "state": "done"}
+    denied = e.call("POST", path, e.bob, json={"employee_id": e.emp, "instruction": "check release", "condition": condition})
+    assert denied.status_code == 400 and denied.json()["error"] == "invalid condition: unknown issue"
+
+    e.req("POST", project_members, json={"user_ids": [e.bob["id"]]})
+    wakeup = e.wake(issue_id, e.bob, condition=condition)
+    assert e.req("GET", path, e.bob) == [wakeup]
+    assert e.req("GET", path, e.carol) == []
+    assert e.req("GET", f"/spaces/{e.space}/wakeups", e.carol)["wakeups"] == []
+    assert e.req("GET", f"/spaces/{e.space}/wakeup-summaries?issue_ids={issue_id}", e.carol) == {}
+    assert e.h.events_for(e.carol, "wakeup:") == []
+
+    e.req("DELETE", project_members + "/" + e.alice["id"])
+    token, _ = e.run_token(e.issue()["id"], originator=e.bob["id"])
+    listing = e.tool(token, "issue_wakeup_list", {"issue_id": issue_id})
+    assert listing.status_code == 200 and listing.json()["result"] == []
+    e.req("PATCH", f"/issues/{watched_id}", e.bob, json={"status": "done"})
+    e.tick()
+    assert e.runs(issue_id, trigger_source="wakeup") == []
+    assert not e.req("GET", path, e.bob)[0]["enabled"]
 
 
 def test_newly_met_counts_linked_pr_keys() -> None:
