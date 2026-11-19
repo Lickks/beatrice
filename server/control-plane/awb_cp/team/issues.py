@@ -573,7 +573,7 @@ def _priority(value: Any) -> str:
 
 def _apply_fields(
     session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, actor_type: str, actor_id: str,
-    run_id: str | None,
+    run_id: str | None, preview: bool = False,
 ) -> set[str]:
     """校验并写入标量字段（不含标签、附件），返回改了哪些列。"""
     unknown = set(f) - set(ISSUE_FIELDS) - set(INTERNAL_FIELDS)
@@ -619,10 +619,12 @@ def _apply_fields(
     if "project_id" in f:
         project_id = f["project_id"] or None
         if project_id:
-            project = session.get(tm.TeamProject, project_id)
+            entering = issue.project_id != project_id
+            lock = entering and not preview
+            project = session.get(tm.TeamProject, project_id, with_for_update=lock, populate_existing=lock)
             if project is None or project.space_id != issue.space_id:
                 raise _bad("project not found in this team space")
-            if project.archived_at and issue.project_id != project_id:
+            if project.archived_at and entering:
                 raise TeamError("this project is archived", "team_project_archived")
         new["project_id"] = project_id
     if "stage" in f:
@@ -2014,7 +2016,8 @@ def batch_update(
                         labels = patch.pop("label_ids", None)
                         goal_changed = _goal_hook(session, ctx, issue, patch, is_create=False, actor_type=actor_type,
                                                   actor_id=actor_id, run_id=run_id)
-                        changes = _apply_fields(session, issue, patch, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+                        changes = _apply_fields(session, issue, patch, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
+                                                preview=True)
                         labels_changed = labels is not None and _set_labels(session, issue, labels)
                         changed = bool(changes or goal_changed or labels_changed)
                         check.rollback()

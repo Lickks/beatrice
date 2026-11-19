@@ -818,7 +818,7 @@ class AutopilotService:
     def _validate_project(session: Session, space_id: str, project_id: Any) -> str | None:
         if not project_id:
             return None
-        project = session.get(tm.TeamProject, str(project_id))
+        project = session.get(tm.TeamProject, str(project_id), with_for_update=True, populate_existing=True)
         if project is None or project.space_id != space_id:
             raise _bad("project_id must reference a project in this team space")
         if project.archived_at:
@@ -867,6 +867,11 @@ class AutopilotService:
         self.require_write(session, ap, user_id)
         if ap.status == "archived":
             raise _bad("autopilot is archived", "team_autopilot_archived")
+        next_project = body.get("project_id", ap.project_id)
+        if ("project_id" in body or (body.get("status", ap.status) == "active"
+                                     and body.get("execution_mode", ap.execution_mode) == "create_issue")):
+            # 项目归档先锁项目、再暂停规则。先验证目标项目，避免刷新规则时倒过来拿锁。
+            next_project = self._validate_project(session, ap.space_id, next_project)
         before = {k: getattr(ap, k) for k in VERSIONED}
         if "title" in body:
             title = str(body["title"] or "").strip()
@@ -890,13 +895,9 @@ class AutopilotService:
             validate_title_template(template)
             ap.issue_title_template = template
         if "project_id" in body:
-            ap.project_id = self._validate_project(session, ap.space_id, body["project_id"])
+            ap.project_id = next_project
         if "subscriber_ids" in body:
             ap.subscriber_ids_json = self._validate_people(session, ap.space_id, body["subscriber_ids"], "subscriber_ids")
-        if body.get("status", ap.status) == "active" and ap.execution_mode == "create_issue" and ap.project_id:
-            project = session.get(tm.TeamProject, ap.project_id, with_for_update=True, populate_existing=True)
-            if project is not None and project.archived_at:
-                raise _bad("this project is archived", "team_project_archived")
         if "status" in body:
             if body["status"] not in ("active", "paused"):
                 raise _bad("status must be active or paused")
