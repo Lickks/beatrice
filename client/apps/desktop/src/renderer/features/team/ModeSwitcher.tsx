@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { Avatar } from '@/components/avatar/Avatar';
 
 import { toast } from '@/lib/toast';
@@ -209,41 +210,43 @@ export function ModeSwitcher({
                 ignoreSelectionUntil.current = performance.now() + 160;
                 setOver(null);
               }}>
-              <DropdownMenuItem
-                className={cn('pr-9', over === space.id && 'ring-1 ring-inset ring-[var(--accent-cta-bg)]')}
-                onKeyDown={(event) => {
-                  if (!event.altKey) return;
-                  if (event.key.toLowerCase() === 'p') {
-                    event.preventDefault();
-                    void togglePin(space);
-                  }
-                  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                    event.preventDefault();
-                    const sibling = spaces[index + (event.key === 'ArrowUp' ? -1 : 1)];
-                    if (sibling) reorder(space.id, sibling.id);
-                  }
-                }}
-                aria-keyshortcuts="Alt+P Alt+ArrowUp Alt+ArrowDown"
-                onSelect={(event) => {
-                  if (dragging.current || performance.now() < ignoreSelectionUntil.current) {
-                    event.preventDefault();
-                    return;
-                  }
-                  go(
-                    teamMode(space.id),
-                    currentSpaceId ? samePageIn(pathname, space.id) : undefined,
-                    (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
-                  );
-                }}
-              >
-                <Avatar kind="space" name={space.name} avatar={space.icon} />
-                <span className="ml-2 min-w-0 flex-1 truncate" title={space.name}>{space.name}</span>
-                {space.id === currentSpaceId ? (
-                  <Check size={14} className="ml-2 shrink-0" />
-                ) : (
-                  <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
-                )}
-              </DropdownMenuItem>
+              <TruncatedTooltip content={space.name} side="right">
+                <DropdownMenuItem
+                  className={cn('pr-9', over === space.id && 'ring-1 ring-inset ring-[var(--accent-cta-bg)]')}
+                  onKeyDown={(event) => {
+                    if (!event.altKey) return;
+                    if (event.key.toLowerCase() === 'p') {
+                      event.preventDefault();
+                      void togglePin(space);
+                    }
+                    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      const sibling = spaces[index + (event.key === 'ArrowUp' ? -1 : 1)];
+                      if (sibling) reorder(space.id, sibling.id);
+                    }
+                  }}
+                  aria-keyshortcuts="Alt+P Alt+ArrowUp Alt+ArrowDown"
+                  onSelect={(event) => {
+                    if (dragging.current || performance.now() < ignoreSelectionUntil.current) {
+                      event.preventDefault();
+                      return;
+                    }
+                    go(
+                      teamMode(space.id),
+                      currentSpaceId ? samePageIn(pathname, space.id) : undefined,
+                      (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
+                    );
+                  }}
+                >
+                  <Avatar kind="space" name={space.name} avatar={space.icon} />
+                  <span className="ml-2 min-w-0 flex-1 truncate">{space.name}</span>
+                  {space.id === currentSpaceId ? (
+                    <Check size={14} className="ml-2 shrink-0" />
+                  ) : (
+                    <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
+                  )}
+                </DropdownMenuItem>
+              </TruncatedTooltip>
               <TeamTip text={t(space.pinned_at ? 'switcher.unpinSpace' : 'switcher.pinSpace', { name: space.name })}>
                 <button type="button" onClick={() => void togglePin(space)}
                   aria-pressed={!!space.pinned_at}

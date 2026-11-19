@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { qs, teamApi } from '../api';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { teamPath } from '../nav';
@@ -51,20 +52,22 @@ export function SidebarViews({ spaceId, visible }: { spaceId: string; visible: b
     const current = location.pathname + location.search === path;
     return (
       <div className="group/view-row relative" key={key}>
-        <Link
-          to={path}
-          aria-current={current ? 'page' : undefined}
-          className={cn(NAV_ROW_CLASS, current && NAV_ROW_ACTIVE_CLASS)}
-        >
-          <Icon size={15} className="shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>
-          {count !== undefined && (
-            <span className={cn('shrink-0 text-xs tabular-nums text-[var(--sidebar-list-muted)]',
-              editable && 'group-focus-within/view-row:opacity-0 group-hover/view-row:opacity-0')}>
-              {count}
-            </span>
-          )}
-        </Link>
+        <TruncatedTooltip content={title} side="right">
+          <Link
+            to={path}
+            aria-current={current ? 'page' : undefined}
+            className={cn(NAV_ROW_CLASS, current && NAV_ROW_ACTIVE_CLASS)}
+          >
+            <Icon size={15} className="shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{title}</span>
+            {count !== undefined && (
+              <span className={cn('shrink-0 text-xs tabular-nums text-[var(--sidebar-list-muted)]',
+                editable && 'group-focus-within/view-row:opacity-0 group-hover/view-row:opacity-0')}>
+                {count}
+              </span>
+            )}
+          </Link>
+        </TruncatedTooltip>
         {editable && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
