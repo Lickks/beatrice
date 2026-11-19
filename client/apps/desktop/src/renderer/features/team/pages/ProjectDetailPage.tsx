@@ -36,6 +36,7 @@ import { useFailedRuns } from '../issues/useIssues';
 import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
+import { issueListKeys } from '../query/queries';
 import { projectDetailKeys, projectDetailOptions, projectIssuesOptions, projectResourcesOptions, type ProjectIssue } from '../query/pageQueries';
 import { ProgressBar, PropRow } from '../projects/controls';
 import {
@@ -259,6 +260,8 @@ export function ProjectDetailPage() {
       await teamApi.patch(`/team/v1/issues/${encodeURIComponent(issue.id)}`, { project_id: projectId });
       toast.success(t('detail.issueAdded'));
       setCreated(issue.id);
+      // 项目看板和任务列表单独取数，保存成功后由发起端刷新。
+      void teamQueryClient.invalidateQueries({ queryKey: issueListKeys.all(spaceId) });
       reload();
     } catch (e) {
       toast.error(decodeTeamError(e).message);

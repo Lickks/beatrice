@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useIssues, type IssueFilters } from '../issues/useIssues';
 import { teamQueryClient } from '../query/client';
 import { projectKeys } from '../query/queries';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
@@ -28,7 +29,10 @@ vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: toastSucces
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 // 任务区就是任务页的 IssuesView（它自己的用例在 issue-views/__tests__），这里只看项目详情怎么接它
-const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
+const issuesViewProps = vi.hoisted(() => ({
+  current: null as null | Record<string, unknown>,
+  loadIssues: false,
+}));
 vi.mock('../issues/IssuesView', () => ({
   IssuesView: (props: Record<string, unknown>) => {
     issuesViewProps.current = props;
@@ -37,6 +41,7 @@ vi.mock('../issues/IssuesView', () => ({
       <div data-testid="issues-view">
         <div data-testid="issues-toolbar">{props.toolbarExtra as ReactNode}</div>
         <div data-testid="issues-empty">{props.empty as ReactNode}</div>
+        {issuesViewProps.loadIssues && <ProjectBoardIssues spaceId={props.spaceId as string} filters={props.fixed as IssueFilters} />}
       </div>
     );
   },
@@ -53,6 +58,11 @@ import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { gitUrlProblem, resourceFailure, resourceMode, resourceTitle, runErrorDetail, splitGitUrlRef, usePinnedProjects } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
+
+function ProjectBoardIssues({ spaceId, filters }: { spaceId: string; filters: IssueFilters }) {
+  const { issues } = useIssues(spaceId, filters, { groupBy: 'status' });
+  return <ul data-testid="project-board-issues">{issues.map((issue) => <li key={issue.id}>{issue.title}</li>)}</ul>;
+}
 
 const PROJECT = {
   id: 'p1', space_id: 's1', title: 'Tapeout', description: 'goal', icon: '🚀', status: 'in_progress', priority: 'high',
@@ -125,6 +135,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   toastSuccess.mockClear();
   issuesViewProps.current = null;
+  issuesViewProps.loadIssues = false;
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'linux',
     showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\chip-proj' })),
@@ -570,23 +581,37 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
-  it('「添加已有任务」常驻在项目工具条上（非空项目也有）：选一个别处的任务，它就移进这个项目', async () => {
+  it('从项目工具条添加已有任务后，没有实时事件也会重取看板任务', async () => {
+    const outside = { id: 'x1', identifier: 'S-9', title: 'Elsewhere', status: 'todo', status_category: 'unstarted', project_id: null };
+    const inside = { ...outside, id: 'x2', identifier: 'S-8', title: 'Already here', project_id: 'p1' };
+    let boardIssues = [inside];
+    issuesViewProps.loadIssues = true;
     respond('member', {
-      '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=20': {
-        issues: [
-          { id: 'x1', identifier: 'S-9', title: 'Elsewhere', status: 'todo', status_category: 'unstarted', project_id: null },
-          { id: 'x2', identifier: 'S-8', title: 'Already here', status: 'todo', status_category: 'unstarted', project_id: 'p1' },
-        ],
-      },
+      '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=20': { issues: [outside, inside] },
     });
-    api.patch.mockResolvedValue({});
+    const otherRoutes = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      const url = new URL(path, 'https://beatrice.test');
+      if (url.pathname === '/team/v1/spaces/s1/issues' && url.searchParams.get('project') === 'p1' && url.searchParams.get('group_by') === 'status') {
+        return { issues: boardIssues, total: boardIssues.length, groups: [{ key: 'todo', total: boardIssues.length }] };
+      }
+      return otherRoutes(path);
+    });
+    api.patch.mockImplementation(async () => {
+      const moved = { ...outside, project_id: 'p1' };
+      boardIssues = [...boardIssues, moved];
+      return moved;
+    });
     renderAt('/team/s1/projects/p1');
-    // 项目有任务（空状态不显示）时工具条上照样有这个按钮
-    fireEvent.click(within(await screen.findByTestId('issues-toolbar')).getByRole('button', { name: 'detail.addExistingIssue' }));
-    // 已在这个项目里的不列
-    fireEvent.click(await screen.findByRole('option', { name: /Elsewhere/ }));
+    const board = within(await screen.findByTestId('project-board-issues'));
+    await board.findByText(inside.title);
+    expect(board.queryByText(outside.title)).toBeNull();
+    fireEvent.click(within(screen.getByTestId('issues-toolbar')).getByRole('button', { name: 'detail.addExistingIssue' }));
+    const option = await screen.findByRole('option', { name: /Elsewhere/ });
     expect(screen.queryByRole('option', { name: /Already here/ })).toBeNull();
+    fireEvent.click(option);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/x1', { project_id: 'p1' }));
+    expect(await board.findByText(outside.title)).toBeTruthy();
   });
 
   it('new issue from a board column is filed in this project', async () => {
