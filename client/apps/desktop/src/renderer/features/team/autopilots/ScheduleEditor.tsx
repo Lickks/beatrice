@@ -5,7 +5,7 @@
  * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」3 次（照 Multica），两列「日期时间 | 距现在多久」。
  */
 import { ChevronDown, Clock, Globe, Pencil } from 'lucide-react';
-import { forwardRef, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Input } from '@/components/ui/input';
@@ -114,29 +114,77 @@ export const FieldButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRe
   );
 });
 
-/** HH:MM 文本框（不用系统时间控件），数字比其他控件大一号：输入合法才生效，失焦时回到当前值；↑ ↓ 加减一分钟（跨时、跨天绕回）。 */
-function TimeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+/** 时、分各自步进，编辑键和系统快捷键按各自的规则处理。 */
+function TimeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useTranslation('teamAutopilots');
+  const hourRef = useRef<HTMLInputElement>(null);
+  const minuteRef = useRef<HTMLInputElement>(null);
+  const firstDigit = useRef<{ digit: string; until: number } | null>(null);
+  const [, hours = '0', minutes = '00'] = TIME_RE.exec(value) ?? [];
+  const segment = (hour: boolean) => {
+    const current = hour ? Number(hours) : Number(minutes);
+    const max = hour ? 23 : 59;
+    const assign = (number: number) => onChange(hour ? `${pad(number)}:${minutes}` : `${pad(Number(hours))}:${pad(number)}`);
+    return (
+      <input
+        ref={hour ? hourRef : minuteRef}
+        type="text"
+        inputMode="numeric"
+        maxLength={2}
+        aria-label={t(hour ? 'schedule.hour' : 'schedule.minute')}
+        className="w-8 rounded-sm bg-transparent text-center text-[16px] font-medium tabular-nums outline-none focus-visible:bg-[var(--surface-hover)]"
+        value={pad(current)}
+        onFocus={(event) => event.currentTarget.select()}
+        onBlur={() => { firstDigit.current = null; }}
+        onChange={(event) => {
+          const input = event.target.value;
+          if (/^\d{0,2}$/.test(input)) assign(Math.min(max, Number(input)));
+        }}
+        onPaste={(event) => {
+          const match = TIME_RE.exec(event.clipboardData.getData('text').trim());
+          if (!match) return;
+          event.preventDefault();
+          firstDigit.current = null;
+          onChange(`${pad(Number(match[1]))}:${match[2]}`);
+        }}
+        onKeyDown={(event) => {
+          if (event.ctrlKey || event.altKey || event.metaKey) return;
+          const { key } = event;
+          if (key === 'ArrowUp' || key === 'ArrowDown') {
+            event.preventDefault();
+            firstDigit.current = null;
+            assign((current + (key === 'ArrowUp' ? 1 : max)) % (max + 1));
+          } else if ((hour && key === 'ArrowRight') || (!hour && key === 'ArrowLeft')) {
+            event.preventDefault();
+            (hour ? minuteRef : hourRef).current?.focus();
+          } else if (/^\d$/.test(key)) {
+            event.preventDefault();
+            const first = firstDigit.current;
+            if (first && first.until > Date.now()) {
+              assign(Math.min(max, Number(first.digit + key)));
+              firstDigit.current = null;
+              if (hour) minuteRef.current?.focus();
+            } else {
+              assign(Number(key));
+              firstDigit.current = { digit: key, until: Date.now() + 2_000 };
+            }
+          } else if (key === 'Backspace' || key === 'Delete') {
+            event.preventDefault();
+            firstDigit.current = null;
+            assign(0);
+          }
+        }}
+      />
+    );
+  };
   return (
-    <div className="relative w-full">
-      <Clock size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
-      <Input size="md" aria-label={label} value={draft} maxLength={5} inputClassName="pl-9 text-[16px] font-medium tracking-wide tabular-nums" placeholder="09:00"
-        onChange={(v) => {
-          setDraft(v);
-          const m = TIME_RE.exec(v.trim());
-          if (m) onChange(`${pad(Number(m[1]))}:${m[2]}`);
-        }}
-        onKeyDown={(e) => {
-          if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-          e.preventDefault();
-          const m = TIME_RE.exec(draft.trim()) ?? TIME_RE.exec(value);
-          const total = (Number(m?.[1] ?? 0) * 60 + Number(m?.[2] ?? 0) + (e.key === 'ArrowUp' ? 1 : -1) + 1440) % 1440;
-          const next = `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
-          setDraft(next);
-          onChange(next);
-        }}
-        onBlur={() => setDraft(value)} />
+    <div role="group" aria-label={t('schedule.time')} onClick={(event) => {
+      if (event.target === event.currentTarget) hourRef.current?.focus();
+    }} className="flex h-9 w-full items-center rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-[var(--text-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring-soft)]">
+      <Clock size={14} className="pointer-events-none mr-1.5 text-[var(--text-tertiary)]" />
+      {segment(true)}
+      <span className="pointer-events-none select-none text-[var(--text-secondary)]" aria-hidden="true">:</span>
+      {segment(false)}
     </div>
   );
 }
@@ -242,7 +290,7 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
             options={[{ value: 'at', label: t('schedule.at') }, { value: 'every', label: t('schedule.every') }]} />
           <div className="mt-2 flex items-center gap-2 text-14">
             {parts.timeKind === 'at' ? (
-              <TimeField label={t('schedule.time')} value={parts.time} onChange={(time) => update({ time })} />
+              <TimeField value={parts.time} onChange={(time) => update({ time })} />
             ) : (
               <>
                 <span className="shrink-0">{t('schedule.everyPrefix')}</span>
