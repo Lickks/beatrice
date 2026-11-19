@@ -339,7 +339,9 @@ describe('TeamLayout', () => {
     renderAt('/team/s1/issues');
     const nav = screen.getByRole('complementary', { name: 'nav.ariaLabel' });
     await screen.findByText('Tape-out');
-    const links = Array.from(nav.querySelectorAll('a')).map((a) => [a.textContent, a.getAttribute('href')]);
+    const rows = Array.from(nav.querySelectorAll('a'));
+    for (const row of rows) expect(row.classList.contains('flex')).toBe(true);
+    const links = rows.map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual([
       ['nav.inbox2', '/team/s1/inbox'],
       ['nav.myIssues', '/team/s1/my-issues'],
@@ -358,7 +360,9 @@ describe('TeamLayout', () => {
       expect(screen.getByText(label)).toBeTruthy();
     }
     expect(screen.queryByText('folder.projects')).toBeNull();
-    expect(nav.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/team/s1/issues');
+    const activeRow = nav.querySelector('a[aria-current="page"]');
+    expect(activeRow?.getAttribute('href')).toBe('/team/s1/issues');
+    expect(activeRow?.classList.contains('bg-sidebar-item-active')).toBe(true);
     expect(loadMode('u1')).toBe('team:s1');
   });
 

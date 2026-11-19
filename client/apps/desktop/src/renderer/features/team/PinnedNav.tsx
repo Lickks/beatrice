@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Layers, X } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 import { SortableList } from '@/components/sidebar/SortableList';
 import { toast } from '@/lib/toast';
@@ -24,7 +24,7 @@ import type { StatusCategory, TeamIssue } from './issues/types';
 import { teamPath } from './nav';
 import { teamQueryClient } from './query/client';
 import { issueDetailOptions } from './query/issueDetail';
-import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from './NavBits';
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, TeamNavLink } from './NavBits';
 import { ProjectIcon } from './projects/pickers';
 import { PrivateProjectLock } from './projects/ProjectAccess';
 
@@ -160,13 +160,13 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
       {isIssue && <PinStatus pin={pin} />}
       <TruncatedTooltip content={pin.title || pin.item_id} side="right">
         {viewActive === null ? (
-          <NavLink
+          <TeamNavLink
             to={teamPath(spaceId, pinPath(pin))}
             draggable={false}
-            className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
+            className={cn(ctx.at && 'bg-sidebar-item-hover')}
           >
             {rowContent}
-          </NavLink>
+          </TeamNavLink>
         ) : (
           <Link
             to={teamPath(spaceId, pinPath(pin))}
