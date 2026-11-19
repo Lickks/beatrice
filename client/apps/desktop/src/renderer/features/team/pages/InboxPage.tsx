@@ -25,7 +25,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
@@ -789,9 +789,8 @@ function InboxBody() {
   const viewParam = params.get('view');
   const view: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
   const [selectedKey, setSelectedKey] = useState(urlIssue);
-  const [chosenLanding, setChosenLanding] = useState<{
-    key: string; landing: InboxLanding | null; attempt: number; filters: InboxFilters;
-  } | null>(null);
+  const [chosenLanding, setChosenLanding] = useState<{ key: string; landing: InboxLanding | null; attempt: number } | null>(null);
+  const [openSelection, setOpenSelection] = useState<{ key: string; filters: InboxFilters } | null>(null);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
@@ -802,7 +801,7 @@ function InboxBody() {
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
-  useEffect(() => { setSelectedKey(urlIssue); setChosenLanding(null); }, [urlIssue, navKey]);
+  useEffect(() => { setSelectedKey(urlIssue); setChosenLanding(null); setOpenSelection(null); }, [urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -835,6 +834,11 @@ function InboxBody() {
     groupKey,
     filtersOpen,
   );
+  const holdOpenGroup = useCallback((item: InboxItem) => {
+    if (view !== 'inbox') return;
+    rememberOpenGroup(item);
+    setOpenSelection({ key: groupKey(item), filters });
+  }, [view, rememberOpenGroup, filters]);
   // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -847,7 +851,7 @@ function InboxBody() {
 
   // 服务端已按任务合并成一行（每组最新一条）
   const grouped = raw;
-  const openGroupKey = view === 'inbox' && chosenLanding?.key === selectedKey && chosenLanding.filters === filters
+  const openGroupKey = view === 'inbox' && openSelection?.key === selectedKey && openSelection.filters === filters
     ? selectedKey
     : undefined;
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
@@ -865,6 +869,10 @@ function InboxBody() {
     else if (visible.some((i) => groupKey(i) === selectedKey)) setPinnedIdleKey(selectedKey);
   }, [effectiveFilters.idleOnly, selectedKey, visible]);
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
+  // 归档后自动打开的下一条和通过链接打开的通知，也要在离开当前筛选前保留。
+  useLayoutEffect(() => {
+    if (selected && openGroupKey !== selectedKey) holdOpenGroup(selected);
+  }, [selected, selectedKey, openGroupKey, holdOpenGroup]);
   // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
   const shown = useDeferredValue(selected);
   const landing = shown && chosenLanding?.key === groupKey(shown) ? chosenLanding.landing : shown?.landing;
@@ -913,9 +921,9 @@ function InboxBody() {
 
   const select = (item: InboxItem) => {
     const key = groupKey(item);
-    rememberOpenGroup(item);
+    holdOpenGroup(item);
     setSelectedKey(key);
-    setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1, filters }));
+    setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
     if (view === 'inbox' && !item.read) {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');

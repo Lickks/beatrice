@@ -554,21 +554,25 @@ describe('InboxPage idle filter', () => {
 
 it('只看未读时保留已打开的通知，归档后才查看下一条', async () => {
   let read = false;
+  let nextRead = false;
   let archived = false;
   const earlier = item({ id: 'n0', issue_id: 'i0', issue_title: 'Earlier', read: false, created_at: '2026-10-24T12:00:00Z' });
   const current = () => item({ id: 'n1', issue_id: 'i1', issue_title: 'Current', read, created_at: '2026-10-24T11:00:00Z' });
-  const next = item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', read: false, created_at: '2026-10-24T10:00:00Z' });
+  const next = () => item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', read: nextRead, created_at: '2026-10-24T10:00:00Z' });
   const last = item({ id: 'n3', issue_id: 'i3', issue_title: 'Last', read: false, created_at: '2026-10-24T09:00:00Z' });
   api.get.mockImplementation(async (path: string) => {
     if (path.includes('group_id=i1')) return archived ? [] : [current()];
+    if (path.includes('group_id=i2')) return [next()];
     if (path.includes('/inbox/facets')) return { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 2 };
-    if (path.includes('/inbox')) return archived || (read && path.includes('unread_only=true'))
-      ? [earlier, next, last]
-      : [earlier, current(), next, last];
+    if (path.includes('/inbox')) {
+      const rows = archived ? [earlier, next(), last] : [earlier, current(), next(), last];
+      return path.includes('unread_only=true') ? rows.filter((row) => !row.read) : rows;
+    }
     return [];
   });
   api.post.mockImplementation(async (path: string) => {
     if (path.endsWith('/n1/read')) read = true;
+    if (path.endsWith('/n2/read')) nextRead = true;
     if (path.endsWith('/n1/archive')) archived = true;
     return {};
   });
@@ -580,10 +584,13 @@ it('只看未读时保留已打开的通知，归档后才查看下一条', asyn
     </MemoryRouter>,
   );
   await screen.findByText('Current');
-  openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
-  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /filters.unread_only/ }));
-  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  const toggleUnread = async () => {
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /filters.unread_only/ }));
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  };
+  await toggleUnread();
   fireEvent.click(screen.getByText('Current'));
   await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('group_id=i1')));
   const names = ['Earlier', 'Current', 'Next', 'Last'];
@@ -591,6 +598,16 @@ it('只看未读时保留已打开的通知，归档后才查看下一条', asyn
   expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
   fireEvent.click(screen.getByRole('button', { name: 'detail-done' }));
   await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+  expect(api.post).not.toHaveBeenCalledWith('/team/v1/inbox/n2/read');
+
+  fireEvent.contextMenu(screen.getByText('Next'), { clientX: 10, clientY: 10 });
+  fireEvent.click(await screen.findByText('context_menu.mark_read'));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('group_id=i2')));
+  expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
+
+  await toggleUnread();
+  await toggleUnread();
+  await waitFor(() => expect(screen.queryByTestId('issue-detail')).toBeNull());
 });
 
 describe('InboxPage activity badge & detail done', () => {
