@@ -57,7 +57,7 @@ export function duration(seconds: number): string {
   return `${Math.floor(seconds / 3600)} 小时 ${Math.round((seconds % 3600) / 60)} 分`;
 }
 
-/** 没结束的按到现在算，跟着进度轮询每 2 秒走一次。 */
+/** 未结束的迁移按当前时间计算，进度变化时随作业状态更新。 */
 export function migrationElapsed(start?: string | null, end?: string | null): string {
   const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start || "");
   return Number.isFinite(ms) ? duration(Math.max(0, ms) / 1000) : "-";

@@ -55,7 +55,7 @@ export function useTeamConversation(chatId: string | null) {
         flushTimer = setTimeout(() => { flushTimer = null; if (!disposed) setSnapshot(current); }, conversationNotifyDelayMs());
       }
     };
-    // 去重键增量维护：每次对账都重建 Set 是 O(已有事件数)，长对话每 2 秒付一次
+    // 增量维护去重键，追加事件时无需遍历整段历史。
     const seen = new Set<string>();
     const refresh = async (reset = false) => {
       requested = true;

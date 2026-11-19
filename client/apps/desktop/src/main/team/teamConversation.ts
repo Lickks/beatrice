@@ -70,7 +70,7 @@ interface ChatState {
   pendingLive: number;
   /** 还没收到 team_run_finished 的 run；有就说明这个对话还在跑，LRU 不回收 */
   activeRuns: Set<string>;
-  /** 最近一次被窗口回放（挂载中的视图每 2 秒回放一次），LRU 回收时跳过 */
+  /** 最近一次读取投影的时间，用于 LRU 排序 */
   lastAccess: number;
   /** 上次回放返回的快照（数组已切片，可安全复用）；没有变化时直接返回它 */
   lastSnapshot?: TeamConversationReplaySnapshot;
@@ -82,10 +82,7 @@ interface ChatState {
 
 /** 每个对话的投影最多留 20 份（照 Solo makerChatStore 的 LRU）；更久没被打开的回收，重建时再走一次 HTTP */
 export const MAX_CACHED_TEAM_CHATS = 20;
-/**
- * 最近这么久内被回放过的对话算「挂载中」：窗口每 2 秒对账一次，隐藏窗口会暂停轮询，
- * 留一段余量避免把还开着的对话回收掉（回收只影响下次打开的速度，不影响正确性）。
- */
+/** 近期读取过的投影保留一个宽限期，正在挂载的投影按订阅保留。 */
 export const TEAM_CHAT_ACTIVE_MS = 15_000;
 
 /**
