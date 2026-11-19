@@ -38,8 +38,11 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { Timeline } from '../detail/Timeline';
+import { timelineMatches } from '../detail/IssueFind';
+import { CommentFocusContext } from '../detail/commentFocus';
 import { jumpToTimelineComment, registerTimelineNav } from '../detail/timelineNav';
-import type { TeamComment, TeamIssue, TimelineEntry } from '../types';
+import type { TimelineCommentMatch } from '../../query/issueDetail';
+import type { TeamComment, TeamIssue, TeamRun, TimelineEntry } from '../types';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -71,10 +74,14 @@ describe('Timeline render modes', () => {
     expect([...document.querySelectorAll('[data-thread]')].map((e) => (e as HTMLElement).dataset.thread)).toEqual(['a', 'b', 'c']);
   });
 
-  it('renders every thread flat while locating a comment or finding in page', () => {
+  it('keeps the virtual list when locating a comment', () => {
     const scroller = document.createElement('div');
-    render(<Timeline {...props} scroller={scroller} flat />);
-    expect(document.querySelector('[data-virtuoso-stub]')).toBeNull();
+    render(
+      <CommentFocusContext.Provider value={{ target: 'b', highlighted: null }}>
+        <Timeline {...props} scroller={scroller} />
+      </CommentFocusContext.Provider>,
+    );
+    expect(document.querySelector('[data-virtuoso-stub]')).toBeTruthy();
     expect(document.querySelector('[role="feed"]')).toBeTruthy();
     expect(document.querySelectorAll('[data-thread]')).toHaveLength(3);
   });
@@ -85,6 +92,68 @@ describe('Timeline render modes', () => {
     unmount();
     render(<Timeline {...props} />);
     expect(document.querySelectorAll('[data-thread]')).toHaveLength(3);
+  });
+
+  it('does not mount an offscreen reply body in a long thread until the reader lands on it', () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const scroller = document.createElement('div');
+      const root = comment('root');
+      const replies = Array.from({ length: 18 }, (_, index): TimelineEntry => ({
+        ...comment(`reply-${index}`) as TeamComment,
+        type: 'comment',
+        comment_type: 'comment',
+        parent_id: 'root',
+        thread_root_id: 'root',
+      }));
+      const view = (target: string | null) => (
+        <CommentFocusContext.Provider value={{ target, highlighted: null }}>
+          <Timeline {...props} entries={[root, ...replies]} scroller={scroller} />
+        </CommentFocusContext.Provider>
+      );
+      const result = render(view(null));
+      expect(document.querySelectorAll('[data-reply-anchor]')).toHaveLength(replies.length);
+      expect(document.querySelector('[data-comment-content="reply-17"]')).toBeNull();
+      result.rerender(view('reply-17'));
+      expect(document.querySelector('[data-comment-content="reply-17"]')?.textContent).toBe('body reply-17');
+      expect(document.querySelector('[data-comment-content="reply-0"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('timeline find', () => {
+  const match = (id: string): TimelineCommentMatch => ({
+    id, content: 'found', thread_root_id: 'root', thread_created_at: '2026-10-24T10:00:00Z',
+    thread_resolved: true, conclusion_comment_id: 'conclusion', thread_is_quick_action: false,
+  });
+  const run = {
+    id: 'r1', employee_id: 'e1', employee_name: 'Eve', status: 'completed', trigger_comment_id: null,
+    timeline_output: 'Found **again found**', created_at: '2026-10-24T10:05:00Z',
+  } as TeamRun;
+  const comments = [match('root'), match('hidden'), match('conclusion')];
+
+  it('counts only bodies exposed by the current thread state', () => {
+    const ids = (collapsed: string[], expanded: string[]) =>
+      timelineMatches(comments, [], [run], collapsed, expanded, 'found').map(({ id, count }) => [id, count]);
+    expect(ids([], [])).toEqual([['root', 1], ['conclusion', 1], ['r1', 2]]);
+    expect(ids(['root'], [])).toEqual([['r1', 2]]);
+    expect(ids([], ['root'])).toEqual([['root', 1], ['hidden', 1], ['conclusion', 1], ['r1', 2]]);
+    expect(timelineMatches([{ ...match('root'), conclusion_comment_id: null }], [], [], [], [], 'found')).toEqual([]);
+  });
+
+  it('renders searchable output only when the run has no comment', () => {
+    const linked = { ...comment('reply'), source_run_id: 'r2' } as TimelineEntry;
+    const r2 = { ...run, id: 'r2', timeline_output: 'Found twice' };
+    const scroller = document.createElement('div');
+    render(<Timeline {...props} entries={[linked]} scroller={scroller} runs={[run, r2]} />);
+    expect(document.querySelector('[data-run-output="r1"]')?.textContent).toBe('Found **again found**');
+    expect(document.querySelector('[data-run-output="r2"]')).toBeNull();
+    expect(timelineMatches([], [linked], [run, r2], [], [], 'found').map(({ id }) => id)).toEqual(['r1']);
   });
 });
 

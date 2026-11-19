@@ -24,7 +24,7 @@
     "read": "已讀"
   },
   "field": {
-    "requester": "代建請求人",
+    "requestedOnBehalfOf": "代 {{name}} 建立",
     "status": "狀態",
     "priority": "優先級",
     "assignee": "負責人",
@@ -357,6 +357,7 @@
     "unarchived": "{{who}} 取消了歸檔"
   },
   "comment": {
+    "loadThreadFailed": "無法載入這個討論串",
     "placeholder": "寫評論…（@ 提及，{{shortcut}} 發送）",
     "replyPlaceholder": "回復…",
     "send": "發送",

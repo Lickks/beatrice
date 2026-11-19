@@ -24,7 +24,7 @@
     "read": "Read"
   },
   "field": {
-    "requester": "Requested by",
+    "requestedOnBehalfOf": "On behalf of {{name}}",
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
@@ -362,6 +362,7 @@
     "unarchived": "{{who}} unarchived the issue"
   },
   "comment": {
+    "loadThreadFailed": "Couldn't load this discussion",
     "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",
     "replyPlaceholder": "Reply…",
     "send": "Send",

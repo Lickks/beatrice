@@ -24,7 +24,7 @@
     "read": "既読"
   },
   "field": {
-    "requester": "作成依頼者",
+    "requestedOnBehalfOf": "{{name}} の依頼で作成",
     "status": "ステータス",
     "priority": "優先度",
     "assignee": "担当者",
@@ -357,6 +357,7 @@
     "unarchived": "{{who}} がアーカイブを解除しました"
   },
   "comment": {
+    "loadThreadFailed": "このスレッドを読み込めませんでした",
     "placeholder": "コメントを入力…（@でメンション、{{shortcut}}で送信）",
     "replyPlaceholder": "返信…",
     "send": "送信",

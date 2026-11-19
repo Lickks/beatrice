@@ -12,12 +12,13 @@ import {
   issueChildrenOptions, issueDetailKeys, issueDetailOptions, issueRunsOptions, issueTimelineAttachmentsOptions,
   issueTimelineOptions, issueTimelineThreadOptions, type TimelineData,
 } from '../../query/issueDetail';
-import type { ChildrenResult, TeamComment, TeamIssue, TeamSupplement, TimelineEntry } from '../types';
+import type { ChildrenResult, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { mergeTimelineEntries, updateTimeline, upsertComment } from './timelineEdits';
 
 export type { ChildrenResult } from '../types';
 
 const NO_ENTRIES: TimelineEntry[] = [];
+const NO_RUNS: TeamRun[] = [];
 const NO_CHILDREN: ChildrenResult = { issues: [], groups: [] };
 type Update<T> = T | ((prev: T) => T);
 
@@ -28,7 +29,8 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
   const timeline = timelineQ.data;
   const inPages = Boolean(focusCommentId && timeline?.pages.some((page) => page.entries.some((entry) => entry.id === focusCommentId)));
   const threadOptions = issueTimelineThreadOptions(issueId, focusCommentId ?? '');
-  const threadQ = useQuery({ ...threadOptions, enabled: !!focusCommentId && timelineQ.isSuccess && !inPages }, qc);
+  const needsThread = Boolean(focusCommentId && timeline && !inPages);
+  const threadQ = useQuery({ ...threadOptions, enabled: needsThread }, qc);
   const attachmentsQ = useQuery(issueTimelineAttachmentsOptions(issueId), qc);
   const runsQ = useQuery(issueRunsOptions(issueId), qc);
   const childrenQ = useQuery(issueChildrenOptions(issueId), qc);
@@ -44,7 +46,7 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
   }, [timeline, inPages, threadQ.data]);
   /** 时间线第一次取回来了（恢复滚动位置要等它） */
   const timelineLoaded = timelineQ.status !== 'pending';
-  const runs = runsQ.data ?? [];
+  const runs = runsQ.data ?? NO_RUNS;
   const runsLoaded = runsQ.isSuccess;
   const children = childrenQ.data ?? NO_CHILDREN;
   /** comment_id → 插话回执，从各运行里带的回执汇总（supplement:updated 实时补进运行） */
@@ -85,6 +87,7 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
 
   const { refetch: loadIssue } = issueQ;
   const { refetch: loadTimeline } = timelineQ;
+  const { refetch: loadThread } = threadQ;
   const { refetch: loadRuns } = runsQ;
   const { refetch: loadChildren } = childrenQ;
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: issueDetailKeys.all(issueId) }), [qc, issueId]);
@@ -99,6 +102,7 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
     addComment,
     timelineLoaded,
     timelineError: timelineQ.isError && !timeline,
+    threadError: needsThread && threadQ.isError && !threadQ.isFetching && !threadQ.data,
     hasOlder: timelineQ.hasNextPage,
     loadingOlder: timelineQ.isFetchingNextPage,
     olderError: timelineQ.isFetchNextPageError,
@@ -111,6 +115,7 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
     refresh,
     loadIssue: useCallback(() => void loadIssue(), [loadIssue]),
     loadTimeline: useCallback(() => void loadTimeline(), [loadTimeline]),
+    loadThread: useCallback(() => void loadThread(), [loadThread]),
     loadRuns: useCallback(() => void loadRuns(), [loadRuns]),
     loadChildren: useCallback(() => void loadChildren(), [loadChildren]),
   };

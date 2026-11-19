@@ -24,7 +24,7 @@
     "read": "已读"
   },
   "field": {
-    "requester": "代建请求人",
+    "requestedOnBehalfOf": "代 {{name}} 创建",
     "status": "状态",
     "priority": "优先级",
     "assignee": "负责人",
@@ -357,6 +357,7 @@
     "unarchived": "{{who}} 取消了归档"
   },
   "comment": {
+    "loadThreadFailed": "无法加载这条讨论",
     "placeholder": "写评论…（@ 提及，{{shortcut}} 发送）",
     "replyPlaceholder": "回复…",
     "send": "发送",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awb_cp.team.schema_sql import BEGIN, END, SQL_DIR, TARGETS, render
+from awb_cp.team.schema_sql import BEGIN, END, SQL_DIR, TARGETS, issue_requester_upgrade, render
 
 
 def test_generated_team_tables_match_orm() -> None:
@@ -12,6 +12,44 @@ def test_generated_team_tables_match_orm() -> None:
         start = text.index(BEGIN)
         end = text.index(END) + len(END) + 1
         assert text[start:end] == block, f"{name} 的 Team 表段落后于 ORM，跑 python -m awb_cp.team.schema_sql --write"
+    upgrade = (SQL_DIR / "alter-control-1.7.1-to-1.8.0.sql").read_text(encoding="utf-8")
+    assert issue_requester_upgrade() in upgrade
+
+
+def test_startup_backfills_direct_issue_requesters_without_attributing_channels() -> None:
+    from sqlalchemy import create_engine, select, text
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team import models as tm
+    from awb_cp.team.core import iso
+
+    engine = create_engine("sqlite://", future=True)
+    store = ControlStore(engine=engine)
+    now = iso()
+    with store._session() as session:
+        for number, (key, kind, chat_id, run_space) in enumerate((
+                ("quick", "quick_create", None, "s"), ("private", "chat", "private-chat", "s"),
+                ("channel", "chat", "channel-chat", "s"), ("other-space", "quick_create", None, "elsewhere")), 1):
+            if chat_id:
+                session.add(tm.TeamChat(id=chat_id, space_id="s", user_id="u", employee_id="e", created_at=now, updated_at=now))
+            session.add(tm.TeamRun(id=f"run-{key}", space_id=run_space, employee_id="e", originator_user_id="u",
+                                   kind=kind, chat_id=chat_id, status="completed", engine="claude", created_at=now))
+            session.add(tm.TeamIssue(id=key, space_id="s", number=number, title=key, creator_type="employee", creator_id="e",
+                                     origin_type=kind, origin_id=f"run-{key}", created_at=now, updated_at=now, last_activity_at=now))
+        session.add(tm.TeamChannelChatBinding(id="binding", installation_id="ding", space_id="s", chat_id="channel-chat",
+                                              external_chat_id="group", chat_type="group", created_at=now, updated_at=now))
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX idx_team_issues_requester"))
+        conn.execute(text("ALTER TABLE team_issues DROP COLUMN requester_user_id"))
+
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        values = dict(session.execute(select(tm.TeamIssue.id, tm.TeamIssue.requester_user_id)).all())
+        assert values == {"quick": "u", "private": "u", "channel": None, "other-space": None}
+        session.get(tm.TeamRun, "run-quick").originator_user_id = "changed"
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        assert session.get(tm.TeamIssue, "quick").requester_user_id == "u"
 
 
 def test_startup_drops_retired_team_employee_custom_args_column() -> None:

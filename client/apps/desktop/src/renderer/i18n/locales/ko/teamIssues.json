@@ -24,7 +24,7 @@
     "read": "읽음"
   },
   "field": {
-    "requester": "생성 요청자",
+    "requestedOnBehalfOf": "{{name}}님의 요청으로 생성",
     "status": "상태",
     "priority": "우선순위",
     "assignee": "담당자",
@@ -357,6 +357,7 @@
     "unarchived": "{{who}}님이 보관을 해제했습니다"
   },
   "comment": {
+    "loadThreadFailed": "이 토론을 불러오지 못했습니다",
     "placeholder": "댓글 남기기… (@로 멘션, {{shortcut}}로 전송)",
     "replyPlaceholder": "답글…",
     "send": "전송",

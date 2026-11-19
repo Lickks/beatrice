@@ -331,6 +331,8 @@ export interface TeamRun {
   usage?: TeamRunUsage;
   supplements?: TeamSupplement[];
   result_output?: string | null;
+  /** 任务运行完成但没发出评论时，供活动时间线展示的最终输出。 */
+  timeline_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
   /** Git 项目上的任务分支 */

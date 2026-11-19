@@ -1,10 +1,10 @@
 /**
  * 任务内查找（照 Multica use-in-page-find + find-bar）：任务详情里 Ctrl/Cmd+F（应用快捷键表里的「页内查找」，可改绑）
- * 打开右上角的查找条，在正文栏（标题、描述、子任务、动态和评论）里找字，不区分大小写，CSS Custom Highlight 标出所有命中、
+ * 打开右上角的查找条，在标题、描述、子任务和讨论正文里找字，不区分大小写，CSS Custom Highlight 标出所有命中、
  * 当前那个另一种颜色；Enter 下一个，Shift+Enter 上一个，显示「当前 / 总数」，Esc 或 × 关闭。
  * - 任务详情挂着时接管 Ctrl+F（findInPageOwnership），应用级的整页查找让位；离开任务详情就还给它，Solo 不受影响
- * - 正文里默认收起的东西（长评论、已解决讨论里的回复、折起来的动态、运行报错原文）命中查找词时跟着展开，关掉查找条恢复原样：
- *   组件用 useFindHit 展开命中的正文，时间线仍虚拟渲染，命中旧评论时按需挂上它的讨论
+ * - 时间线只计入当前打开的讨论正文与运行结果，查找隐藏的历史回复前先展开对应的讨论。
+ *   时间线保持虚拟渲染，命中旧评论时按需加载讨论。
  * - 标题是 textarea，里面的字画不了高亮：查找条开着时在它底下垫一层同字体、透明字的镜像（FindMirror），高亮画在镜像上
  * - 匹配只在单个文本节点里找（跨加粗等元素边界的不算），和 Multica 一样
  */
@@ -17,10 +17,14 @@ import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { DocSearchBar } from '@/features/cc-agent/workdir-browse/DocSearchBar';
 import { markdownToDoc } from '../../comments/CommentEditor';
 import { teamQueryClient } from '../../query/client';
-import { issueTimelineSearchOptions } from '../../query/issueDetail';
+import { issueTimelineSearchOptions, type TimelineCommentMatch } from '../../query/issueDetail';
+import type { TeamRun, TimelineEntry } from '../types';
+import { resolveThreadVisibility, useTimelineSearchFolds } from './threadFold';
+import { jumpToTimelineRun } from './timelineNav';
 
 const HIGHLIGHT = 'team-issue-find';
 const ACTIVE_HIGHLIGHT = 'team-issue-find-active';
+const MARKDOWN_TEXT_CACHE = new Map<string, string[]>();
 
 export interface TextMatch {
   node: Text;
@@ -78,14 +82,98 @@ function expandedRange(match: TextMatch): Range {
   return range;
 }
 
-function commentMatchCount(content: string, needle: string): number {
-  const visit = (node: JSONContent): number => {
-    const source = (node.text ?? node.attrs?.label ?? '').toString().toLowerCase();
-    let count = 0;
-    for (let index = source.indexOf(needle); index !== -1; index = source.indexOf(needle, index + needle.length)) count++;
-    return count + (node.content ?? []).reduce((sum, child) => sum + visit(child), 0);
+function markdownTextNodes(content: string): string[] {
+  const cached = MARKDOWN_TEXT_CACHE.get(content);
+  if (cached) return cached;
+  const texts: string[] = [];
+  const visit = (node: JSONContent) => {
+    const source = node.text ?? node.attrs?.label;
+    if (typeof source === 'string' && source) texts.push(source.toLowerCase());
+    node.content?.forEach(visit);
   };
-  return visit(markdownToDoc(content, true));
+  visit(markdownToDoc(content, true));
+  if (content.length <= 2000) {
+    if (MARKDOWN_TEXT_CACHE.size >= 512) {
+      const oldest = MARKDOWN_TEXT_CACHE.keys().next().value;
+      if (oldest !== undefined) MARKDOWN_TEXT_CACHE.delete(oldest);
+    }
+    MARKDOWN_TEXT_CACHE.set(content, texts);
+  }
+  return texts;
+}
+
+function markdownMatchCount(content: string, needle: string): number {
+  let count = 0;
+  for (const source of markdownTextNodes(content)) {
+    for (let index = source.indexOf(needle); index !== -1; index = source.indexOf(needle, index + needle.length)) count++;
+  }
+  return count;
+}
+
+interface FindUnit {
+  id: string;
+  kind: 'comment' | 'run';
+  count: number;
+  threadId?: string;
+  threadAt?: string;
+  runAt?: string;
+}
+
+export function timelineMatches(
+  comments: readonly TimelineCommentMatch[],
+  entries: readonly TimelineEntry[],
+  runs: readonly TeamRun[],
+  collapsed: readonly string[],
+  expanded: readonly string[],
+  needle: string,
+): FindUnit[] {
+  if (!needle) return [];
+  const foldedThreads = new Set(collapsed);
+  const expandedThreads = new Set(expanded);
+  const loadedComments = new Map(entries.filter((entry) => entry.type === 'comment').map((entry) => [entry.id, entry]));
+  const sourceRuns = new Set([...loadedComments.values()].map((comment) => comment.source_run_id));
+  const units: FindUnit[] = [];
+  for (const match of comments) {
+    if (foldedThreads.has(match.thread_root_id)) continue;
+    const root = loadedComments.get(match.thread_root_id);
+    const thread = resolveThreadVisibility(
+      root ? Boolean(root.resolved_at) : match.thread_resolved,
+      expandedThreads.has(match.thread_root_id),
+      root ? root.conclusion_comment_id : match.conclusion_comment_id,
+      root ? Boolean(root.quick_action_id) : match.thread_is_quick_action,
+    );
+    if (thread.summaryOnly) continue;
+    if (thread.onlyReplyId !== undefined && match.id !== match.thread_root_id && match.id !== thread.onlyReplyId) continue;
+    const count = markdownMatchCount(match.content, needle);
+    if (count) units.push({
+      id: match.id, kind: 'comment', count, threadId: match.thread_root_id, threadAt: match.thread_created_at ?? undefined,
+    });
+  }
+  for (const run of runs) {
+    if (!run.timeline_output || sourceRuns.has(run.id) || !run.timeline_output.toLowerCase().includes(needle)) continue;
+    const trigger = run.trigger_comment_id && loadedComments.get(run.trigger_comment_id);
+    const root = trigger && loadedComments.get(trigger.thread_root_id);
+    if (root) {
+      const thread = resolveThreadVisibility(Boolean(root.resolved_at), expandedThreads.has(root.id),
+        root.conclusion_comment_id, Boolean(root.quick_action_id));
+      if (foldedThreads.has(root.id) || thread.summaryOnly) continue;
+      if (thread.onlyReplyId !== undefined && run.trigger_comment_id !== root.id && run.trigger_comment_id !== thread.onlyReplyId) continue;
+    }
+    const count = markdownMatchCount(run.timeline_output, needle);
+    if (count) units.push({
+      id: run.id, kind: 'run', count, threadId: root ? root.id : undefined, threadAt: root ? root.created_at : undefined,
+      runAt: run.created_at,
+    });
+  }
+  return units.sort((a, b) => Number(!a.threadAt) - Number(!b.threadAt)
+    || (a.threadAt ?? '').localeCompare(b.threadAt ?? '') || (a.threadId ?? '').localeCompare(b.threadId ?? '')
+    || a.kind.localeCompare(b.kind) || (a.runAt ?? '').localeCompare(b.runAt ?? ''));
+}
+
+function findBodies(root: HTMLElement) {
+  return new Map([...root.querySelectorAll<HTMLElement>('[data-comment-content], [data-run-output]')].map((node) => [
+    node.dataset.runOutput ? `run:${node.dataset.runOutput}` : `comment:${node.dataset.commentContent}`, node,
+  ]));
 }
 
 export function useIssueFind(
@@ -93,6 +181,8 @@ export function useIssueFind(
   scroller: HTMLElement | null,
   issueId: string,
   selectComment: (id: string | null) => void,
+  entries: readonly TimelineEntry[],
+  runs: readonly TeamRun[],
 ) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -108,15 +198,17 @@ export function useIssueFind(
     return () => window.clearTimeout(timer);
   }, [needle]);
   const search = useQuery(issueTimelineSearchOptions(issueId, needle === lookup ? lookup : ''), teamQueryClient);
-  const timelineHits = useMemo(() => {
-    if (!needle || needle !== lookup || !Array.isArray(search.data)) return [];
-    return search.data.map(({ id, content }) => ({ id, count: commentMatchCount(content, needle) }))
-      .filter((hit) => hit.count > 0);
-  }, [needle, lookup, search.data]);
+  const { collapsed, expandedResolved } = useTimelineSearchFolds(issueId);
+  const timelineHits = useMemo(
+    () => needle === lookup ? timelineMatches(search.data ?? [], entries, runs, collapsed, expandedResolved, needle) : [],
+    [needle, lookup, search.data, entries, runs, collapsed, expandedResolved],
+  );
   const timelineCount = timelineHits.reduce((total, hit) => total + hit.count, 0);
   const pendingMatch = useRef<{ id: string; occurrence: number } | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
+
+  useEffect(() => setOpen(false), [issueId]);
 
   // 任务详情渲染出来以后才接管 Ctrl+F（加载中、任务不存在时仍是整页查找）
   useEffect(() => (root ? acquireFindInPage() : undefined), [root]);
@@ -129,9 +221,7 @@ export function useIssueFind(
         occurrence -= hit.count;
         return false;
       }) : undefined;
-      const body = timelineHit && root
-        ? [...root.querySelectorAll<HTMLElement>('[data-comment-content]')].find((e) => e.dataset.commentContent === timelineHit.id)
-        : undefined;
+      const body = timelineHit && root ? findBodies(root).get(`${timelineHit.kind}:${timelineHit.id}`) : undefined;
       const match = body ? collectTextMatches(body, needle)[occurrence] : undefined;
       const range = index < ranges.current.length ? ranges.current[index] : (match ? expandedRange(match) : undefined);
       const reg = highlights();
@@ -144,7 +234,13 @@ export function useIssueFind(
       }
       if (scroll) {
         pendingMatch.current = timelineHit && !range ? { id: timelineHit.id, occurrence } : null;
-        selectComment(timelineHit?.id ?? null);
+        selectComment(timelineHit?.kind === 'comment' ? timelineHit.id : null);
+        if (timelineHit?.kind === 'run' && !range) {
+          const timeline = root?.querySelector('[data-timeline-find]')?.getBoundingClientRect();
+          const view = scroller?.getBoundingClientRect();
+          if (scroller && timeline && view && timeline.top >= view.bottom) scroller.scrollTop += timeline.top - view.top;
+          jumpToTimelineRun(issueId, timelineHit.id, false);
+        }
         if (range) scrollToRange(scroller, range);
       } else if (range && pendingMatch.current?.id === timelineHit?.id
         && pendingMatch.current?.occurrence === occurrence) {
@@ -152,7 +248,7 @@ export function useIssueFind(
         scrollToRange(scroller, range);
       }
     },
-    [root, scroller, timelineHits, needle, selectComment],
+    [root, scroller, timelineHits, needle, selectComment, issueId],
   );
 
   /** 按当前 DOM 重算命中；`reset` 时从第一个开始并滚过去，否则保住当前序号（内容变了不乱跳） */
@@ -169,13 +265,18 @@ export function useIssueFind(
         reg?.delete(ACTIVE_HIGHLIGHT);
         return setActive(-1);
       }
-      const visible = open && root && q ? collectTextMatches(root, q).map(expandedRange) : [];
-      reg?.set(HIGHLIGHT, new Highlight(...visible));
+      const bodies = root ? findBodies(root) : new Map<string, HTMLElement>();
+      const mountedMatches = new Set(timelineHits.map((hit) => `${hit.kind}:${hit.id}`));
+      const visible = [...found];
+      for (const [key, body] of bodies) {
+        if (mountedMatches.has(key)) visible.push(...collectTextMatches(body, q));
+      }
+      reg?.set(HIGHLIGHT, new Highlight(...visible.map(expandedRange)));
       const next = reset || activeRef.current < 0 ? 0 : Math.min(activeRef.current, total - 1);
       setActive(next);
       paintActive(next, reset);
     },
-    [open, query, root, timelineCount, paintActive],
+    [open, query, root, timelineCount, timelineHits, paintActive],
   );
   const recomputeRef = useRef(recompute);
   recomputeRef.current = recompute;

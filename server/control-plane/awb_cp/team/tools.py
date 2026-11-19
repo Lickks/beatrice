@@ -416,6 +416,7 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
            "status": _p("string", "Status keys, comma-separated"),
            "priority": _p("string", "Priorities, comma-separated"),
            "assignee": _p("string", "Assignee name or id; 'none' for unassigned"),
+           "created_by_user_id": _p("string", "Member user id. Includes issues the member created or directly asked a digital employee to create", maxLength=64),
            "project": _p("string", "Project id or title; 'none' for issues without a project"),
            "label": _p("string", "Label name or id"),
            "parent": _p("string", "Parent issue (S-12 or id); 'none' for top-level issues only"),
@@ -438,7 +439,7 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
        })
 def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset",
-                                                   "archived") if k in args}
+                                                   "archived", "created_by_user_id") if k in args}
     if args.get("subscribed"):
         params["subscribed"] = "true"
     if args.get("assignee"):
@@ -676,7 +677,8 @@ def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any
 
 
 @_tool("issue_get", "issue", "Full issue: status, assignee, labels, custom properties (with names), parent, "
-       "sub-issues by stage, project, attachments (multica issue get).", {"issue_id": _ISSUE_REF},
+       "sub-issues by stage, project, attachments, and the requesting member for an employee-created issue "
+       "(multica issue get).", {"issue_id": _ISSUE_REF},
        required=("issue_id",))
 def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
@@ -704,6 +706,7 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 @_tool("issue_create", "issue", "Create an issue or sub-issue (multica issue create). status defaults to todo; "
        "an issue assigned to a digital employee starts its run unless status is backlog or no_start is set. "
+       "The server attributes direct human requests in private chat and quick create to the requesting member. "
        "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically. "
        "An open issue with the same title in the same project and parent blocks it (409 active_duplicate_issue with "
        "that issue): use it instead, or pass allow_duplicate when another one is really wanted.",
@@ -713,15 +716,19 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     outcomes: list[Any] = []
     fields = _issue_fields(session, ctx, ident, args)
-    run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+    run = session.get(tm.TeamRun, ident.run_id) if ident.actor_type == ACTOR_EMPLOYEE and ident.run_id else None
+    if run is not None and (run.space_id != ident.space_id or run.employee_id != ident.employee_id):
+        run = None
+    requester_id = None
     if run is not None and run.chat_id and run.kind == "chat" and run.originator_user_id:
         chat = session.get(tm.TeamChat, run.chat_id)
         message_id = (run.context_json or {}).get("member_chat_message_id")
-        message = session.get(tm.TeamChatMessage, message_id) if message_id else None
+        message = session.get(tm.TeamChatMessage, message_id) if isinstance(message_id, str) and message_id else None
         if (chat is not None and chat.space_id == ident.space_id and chat.user_id == run.originator_user_id
                 and message is not None and message.chat_id == chat.id and message.run_id == run.id
                 and message.role == "user"):
             fields["origin_type"], fields["origin_id"] = "chat", run.id
+            requester_id = run.originator_user_id
     if run is not None and run.kind == "quick_create":
         # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
         made = session.scalars(select(tm.TeamIssue).where(
@@ -731,6 +738,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
             raise _bad(f"this quick-create run already created issue {made.id}; do not create another")
         fields["origin_type"], fields["origin_id"] = "quick_create", run.id
         ctx_json = run.context_json or {}
+        if ctx_json.get("requester_id") == run.originator_user_id:
+            requester_id = run.originator_user_id
         picked = ctx_json.get("attachment_ids") or []
         # 粘贴进输入框的图：数字员工写的描述里还留着引用的才标「从正文嵌入」，被它删掉的按普通附件挂，不丢
         inline = ctx_json.get("inline_attachment_ids") or []
@@ -743,7 +752,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
             fields["attachment_ids"] = list(dict.fromkeys([*picked, *(fields.get("attachment_ids") or [])]))
     issue = _svc(ctx, "issues", "create_issue")(
         session, ctx, space_id=ident.space_id, fields=fields, allow_duplicate=bool(args.get("allow_duplicate")),
-        run_id=ident.run_id, suppress_run=bool(args.get("no_start")), outcomes=outcomes, **_actor(ident))
+        run_id=ident.run_id, requester_user_id=requester_id, suppress_run=bool(args.get("no_start")), outcomes=outcomes,
+        **_actor(ident))
     if run is not None and run.kind == "quick_create":
         _svc(ctx, "source_context", "attach_pending")(session, run, issue)
     return _issue_result(session, ctx, issue, outcomes)
@@ -855,7 +865,8 @@ def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> l
     return [run_view(session, r) for r in rows]
 
 
-@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. Queued wait_reason "
+@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. timeline_output "
+       "is the redacted final output shown in Activity when it could not be posted as a comment. Queued wait_reason "
        "distinguishes employee_busy (no employee slot) and node_busy (node memory pressure). A deferred Beatrice quota "
        "retry can start before fire_at when the payer's quota recovers after an admin increase or usage reset.", {
     "issue_id": _ISSUE_REF, "limit": _p("integer", "Max runs (default 50)", minimum=1),
