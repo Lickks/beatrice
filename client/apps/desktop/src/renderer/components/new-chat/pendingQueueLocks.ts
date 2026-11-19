@@ -8,6 +8,8 @@
  * lock and always use that same callback to release it.
  */
 
+import { useCallback, useLayoutEffect, useRef } from 'react';
+
 export type QueueInteractionLockCallback = (lockId: string, locked: boolean) => void;
 export type QueueEditLockCallback = (clientId: string, locked: boolean) => void;
 
@@ -53,4 +55,24 @@ export function releaseQueueEditLock(
   if (!owner || !targetClientId || owner.clientId !== targetClientId) return owner;
   owner.callback?.(targetClientId, false);
   return null;
+}
+
+/** The editor stays mounted when its queue display moves into or out of history. */
+export function useComposerQueueEditLock(
+  sessionId: string | undefined,
+  editingClientId: string | null,
+  callback: QueueEditLockCallback | undefined,
+) {
+  const owner = useRef<QueueEditLockOwner | null>(null);
+  const begin = useCallback((clientId: string) => {
+    owner.current = acquireQueueEditLock(owner.current, clientId, callback);
+  }, [callback]);
+  useLayoutEffect(() => () => {
+    owner.current = releaseQueueEditLock(owner.current);
+  }, [sessionId]);
+  useLayoutEffect(() => {
+    if (editingClientId) begin(editingClientId);
+    else owner.current = releaseQueueEditLock(owner.current);
+  }, [begin, editingClientId, sessionId]);
+  return begin;
 }

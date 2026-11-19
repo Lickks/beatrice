@@ -17,8 +17,7 @@ import { isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction
  * - Paused queues still expose row-level 插话. After Stop there is no active
  *   turn to steer into, so the store treats it as "resume with this row next".
  * - Drag-sort installs a global store lock because every position is changing.
- *   Editing installs a clientId lock only for that row, so unrelated rows ahead
- *   of it can still drain. Viewing the queue is passive.
+ *   The composer holds the per-message edit lock across queue layout changes.
  */
 
 import {
@@ -55,16 +54,14 @@ import {
 } from './pendingQueueRowActivity';
 import { getPendingQueueRowPresentation } from './pendingQueueRowPresentation';
 import {
-  acquireQueueEditLock,
   acquireQueueInteractionLock,
-  releaseQueueEditLock,
   releaseQueueInteractionLock,
-  type QueueEditLockOwner,
   type QueueInteractionLockOwner,
 } from './pendingQueueLocks';
 
 interface PendingQueuePanelProps {
   queue: QueuedMessage[];
+  sessionId?: string;
   /** Visual tail expansion for queues beyond the compact threshold. Does not pause drain. */
   expanded: boolean;
   onToggle: () => void;
@@ -91,8 +88,6 @@ interface PendingQueuePanelProps {
   onReorder?: (clientId: string, targetIndex: number) => void;
   /** Lock auto-drain globally while drag-sort is in progress. */
   onInteractionLock?: (lockId: string, locked: boolean) => void;
-  /** Lock one queued row while its text is being edited. */
-  onEditLock?: (clientId: string, locked: boolean) => void;
   ariaLabel?: string;
   mergedWithBelow?: boolean;
   inConversation?: boolean;
@@ -149,6 +144,7 @@ function isPendingQueueSteerShortcut(event: ReactKeyboardEvent): boolean {
 
 export function PendingQueuePanel({
   queue,
+  sessionId,
   expanded,
   onToggle,
   onRemove,
@@ -160,7 +156,6 @@ export function PendingQueuePanel({
   onResume,
   onReorder,
   onInteractionLock,
-  onEditLock,
   ariaLabel,
   mergedWithBelow = false,
   inConversation = false,
@@ -179,8 +174,6 @@ export function PendingQueuePanel({
   const [revealedBodyTipClientId, setRevealedBodyTipClientId] = useState<string | null>(null);
   /** 拖动排序进行中:Sortable 指针捕获期间不允许行级浮层留在屏幕上。 */
   const [dragActive, setDragActive] = useState(false);
-  const editingLockOwnerRef = useRef<QueueEditLockOwner | null>(null);
-  const onEditLockRef = useRef(onEditLock);
   const interactionLockedRef = useRef(false);
   const interactionLockOwnerRef = useRef<QueueInteractionLockOwner | null>(null);
   const onInteractionLockRef = useRef(onInteractionLock);
@@ -194,10 +187,6 @@ export function PendingQueuePanel({
   const hiddenCount = Math.max(0, displayQueue.length - visibleQueue.length);
   const hasCollapsibleTail = displayQueue.length > COLLAPSE_THRESHOLD_ROWS;
   const showFooter = hasCollapsibleTail || paused;
-
-  useEffect(() => {
-    onEditLockRef.current = onEditLock;
-  }, [onEditLock]);
 
   useEffect(() => {
     onInteractionLockRef.current = onInteractionLock;
@@ -245,45 +234,22 @@ export function PendingQueuePanel({
     };
   }, [bodyTipClientId]);
 
-  const acquireEditLock = useCallback((clientId: string) => {
-    editingLockOwnerRef.current = acquireQueueEditLock(
-      editingLockOwnerRef.current,
-      clientId,
-      onEditLockRef.current,
-    );
-  }, []);
-
-  const releaseEditLock = useCallback((clientId?: string | null) => {
-    editingLockOwnerRef.current = releaseQueueEditLock(editingLockOwnerRef.current, clientId);
-  }, []);
-
-  useEffect(() => () => releaseEditLock(), [releaseEditLock]);
-
   useEffect(() => {
-    if (editingClientId !== null && !queue.some((q) => q.clientId === editingClientId)) {
-      releaseEditLock(editingClientId);
-    }
     setRowActivity((activity) =>
       prunePendingQueueRowActivity(activity, queue.map(getQueuedMessageId)),
     );
     setBodyTipClientId((current) =>
       current !== null && !queue.some((q) => q.clientId === current) ? null : current,
     );
-  }, [editingClientId, queue, releaseEditLock]);
-
-  useEffect(() => {
-    if (editingClientId !== null) acquireEditLock(editingClientId);
-    else releaseEditLock();
-  }, [acquireEditLock, editingClientId, releaseEditLock]);
+  }, [queue]);
 
   const beginEdit = useCallback(
     (entry: QueuedMessage) => {
       if (!onEditBegin) return;
       if (steeringClientIds.includes(entry.clientId)) return;
-      acquireEditLock(entry.clientId);
       onEditBegin(entry);
     },
-    [acquireEditLock, onEditBegin, steeringClientIds],
+    [onEditBegin, steeringClientIds],
   );
 
   const handleSortableReorder = useCallback(
@@ -546,6 +512,7 @@ export function PendingQueuePanel({
                               src={'url' in image ? image.url : `data:${image.mimeType};base64,${image.base64}`}
                               filename={image.originalName ?? `image-${index + 1}`}
                               variant="user-attached"
+                              sessionId={sessionId}
                             />
                           ))}
                         </div>

@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useComposerQueueEditLock } from './pendingQueueLocks';
 import { useNavigate } from 'react-router-dom';
 import { Folder, MessageSquarePlus, Mic, Pen, TriangleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -1239,6 +1240,11 @@ export function ChatInput({
   onQueueExpandedChangeRef.current = onQueueExpandedChange;
   const queueEditingClientIdRef = useRef(queueEditingClientId);
   queueEditingClientIdRef.current = queueEditingClientId;
+  const lockQueueEdit = useComposerQueueEditLock(sessionId, queueEditingClientId ?? null, onQueueEditLock);
+  const beginPendingQueueEdit = useCallback((entry: QueuedMessage) => {
+    lockQueueEdit(entry.clientId);
+    onQueueEditBegin?.(entry);
+  }, [lockQueueEdit, onQueueEditBegin]);
   // 空输入框 + 队列仅一条时，输入框里的 Cmd/Ctrl+Enter 直接插话这条(稳定的 window
   // capture 监听经 ref 读当前值;赋值在 handleQueueSteer 之后)。
   const steerSoleQueuedMessageRef = useRef<() => boolean>(() => false);
@@ -7445,12 +7451,13 @@ export function ChatInput({
   const useUltraCompactToolbar = useNarrowToolbar && (toolbarWidth == null || toolbarWidth < 420);
   const queuePanel = queuePanelState && (
     <PendingQueuePanel
+      sessionId={sessionId}
       queue={queuePanelState.queue}
       expanded={queueExpanded}
       onToggle={() => queuePanelState.onExpandedChange(!queueExpanded)}
       onRemove={queuePanelState.onRemove}
       editingClientId={queueEditingClientId}
-      onEditBegin={onQueueEditBegin}
+      onEditBegin={onQueueEditBegin ? beginPendingQueueEdit : undefined}
       onSteer={onQueueSteer ? handleQueueSteer : undefined}
       steeringClientIds={steeringQueueClientIds}
       paused={queuePaused}
@@ -7458,7 +7465,6 @@ export function ChatInput({
       onResume={onQueueResume}
       onReorder={onQueueReorder}
       onInteractionLock={onQueueInteractionLock}
-      onEditLock={onQueueEditLock}
       mergedWithBelow={!pendingQueueTarget}
       inConversation={Boolean(pendingQueueTarget)}
       steerShortcutLabel={steerShortcutLabel}
