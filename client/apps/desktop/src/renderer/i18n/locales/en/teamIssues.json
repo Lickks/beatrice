@@ -158,6 +158,7 @@
     "board": "Board"
   },
   "create": {
+    "applyParentFields": "Apply selected fields",
     "copyParentFields": "Copy fields from parent",
     "button": "New issue",
     "title": "New issue",
@@ -476,6 +477,8 @@
     "changeOriginal": "Change original"
   },
   "deliverables": {
+    "linkMissing": "Deliverable not found",
+    "linkLoadFailed": "Could not load the latest version",
     "copyLatestLink": "Copy latest version link",
     "linkCopied": "Link copied",
     "copyFailed": "Could not copy link",

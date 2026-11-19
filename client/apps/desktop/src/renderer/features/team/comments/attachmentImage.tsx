@@ -95,7 +95,7 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
   const loaded = useBlobImage(blobId, alt);
   const [open, setOpen] = useState(false);
   const img = useRef<HTMLImageElement>(null);
-  const { downloading, download } = useAttachmentDownload();
+  const { downloading, download } = useAttachmentDownload(`blob:${blobId ?? ""}`);
   const url = blobId ? loaded : src;
   const tool = (label: string, icon: ReactNode, run: () => void, disabled = false) => (
     <TeamTip text={label}>

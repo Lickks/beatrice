@@ -158,6 +158,7 @@
     "board": "看板"
   },
   "create": {
+    "applyParentFields": "应用选中的字段",
     "copyParentFields": "从父任务复制字段",
     "button": "新建任务",
     "title": "新建任务",
@@ -471,6 +472,8 @@
     "changeOriginal": "更改原任务"
   },
   "deliverables": {
+    "linkMissing": "找不到这份交付物",
+    "linkLoadFailed": "无法加载交付物的最新版本",
     "copyLatestLink": "复制最新版本链接",
     "linkCopied": "已复制链接",
     "copyFailed": "复制失败",

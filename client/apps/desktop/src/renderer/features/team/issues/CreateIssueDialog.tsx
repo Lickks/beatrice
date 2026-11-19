@@ -244,6 +244,56 @@ function ParentPicker({
 /** 409 ``active_duplicate_issue`` 带回的那条已有任务 */
 type DuplicateIssue = { id: string; identifier: string; title: string };
 
+function ParentFieldPicker({ parent, apply }: { parent: TeamIssue; apply: (update: (draft: IssueDraft) => IssueDraft) => void }) {
+  const { t } = useTranslation('teamIssues');
+  const { properties } = useIssueCatalog();
+  const [selected, setSelected] = useState<string[]>([]);
+  const fields: { key: string; label: string; value: string; update: (draft: IssueDraft) => IssueDraft }[] = [];
+  if (parent.priority !== 'none') fields.push({
+    key: 'priority', label: t('field.priority'), value: t(`priority.${parent.priority}`),
+    update: (draft) => ({ ...draft, priority: parent.priority }),
+  });
+  if (parent.labels.length) fields.push({
+    key: 'labels', label: t('field.labels'), value: parent.labels.map((label) => label.name).join('、'),
+    update: (draft) => ({ ...draft, label_ids: parent.labels.map((label) => label.id) }),
+  });
+  for (const field of ['start_date', 'due_date'] as const) {
+    const value = parent[field];
+    if (value) fields.push({
+      key: field, label: t(field === 'start_date' ? 'field.startDate' : 'field.dueDate'), value,
+      update: (draft) => ({ ...draft, [field]: value }),
+    });
+  }
+  for (const property of properties) {
+    const value = parent.properties?.[property.id];
+    if (property.archived_at || value == null) continue;
+    fields.push({
+      key: property.id, label: property.name, value: typeof value === 'string' ? value : JSON.stringify(value),
+      update: (draft) => ({ ...draft, properties: { ...draft.properties, [property.id]: value } }),
+    });
+  }
+  if (!fields.length) return null;
+  return (
+    <details className="mx-6 mb-2 shrink-0 rounded border border-[var(--border-default)] px-2 py-1.5 text-xs">
+      <summary className="cursor-pointer">{t('create.copyParentFields')}</summary>
+      <div className="mt-2 flex max-h-40 flex-col gap-1 overflow-y-auto">
+        {fields.map(({ key, label, value }) => (
+          <label key={key} className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-[var(--surface-hover)]">
+            <input type="checkbox" checked={selected.includes(key)} onChange={(e) =>
+              setSelected((old) => e.target.checked ? [...old, key] : old.filter((item) => item !== key))} />
+            <span className="max-w-[45%] truncate font-medium" title={label}>{label}</span>
+            <span className="min-w-0 truncate text-[var(--text-secondary)]" title={value}>{value}</span>
+          </label>
+        ))}
+      </div>
+      <Button type="button" size="xs" variant="secondary" className="mt-2" disabled={!selected.length} onClick={() => {
+        apply((draft) => fields.filter((field) => selected.includes(field.key)).reduce((next, field) => field.update(next), draft));
+        setSelected([]);
+      }}>{t('create.applyParentFields')}</Button>
+    </details>
+  );
+}
+
 export function CreateIssueDialog({
   spaceId,
   open,
@@ -728,38 +778,7 @@ export function CreateIssueDialog({
               </TeamTip>
             }
           />
-          {!agent && copyFromParent && (
-            <details className="mx-6 mb-2 shrink-0 rounded border border-[var(--border-default)] px-2 py-1.5 text-xs">
-              <summary className="cursor-pointer">{t('create.copyParentFields')}</summary>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {copyFromParent.priority !== 'none' && draft.priority === 'none' && (
-                  <Button size="xs" variant="secondary" onClick={() => setDraft((old) => ({ ...old, priority: copyFromParent.priority }))}>
-                    {t('field.priority')}
-                  </Button>
-                )}
-                {copyFromParent.labels.some((label) => !draft.label_ids.includes(label.id)) && (
-                  <Button size="xs" variant="secondary" onClick={() => setDraft((old) => ({
-                    ...old, label_ids: [...new Set([...old.label_ids, ...copyFromParent.labels.map((label) => label.id)])],
-                  }))}>{t('field.labels')}</Button>
-                )}
-                {(['start_date', 'due_date'] as const).map((field) => copyFromParent[field] && !draft[field] && (
-                  <Button key={field} size="xs" variant="secondary" onClick={() => setDraft((old) => ({ ...old, [field]: copyFromParent[field] }))}>
-                    {t(field === 'start_date' ? 'field.startDate' : 'field.dueDate')}
-                  </Button>
-                ))}
-                {catalog.properties.filter((property) => !property.archived_at
-                  && copyFromParent.properties?.[property.id] != null && draft.properties?.[property.id] == null
-                ).map((property) => (
-                  <Button key={property.id} size="xs" variant="secondary" title={property.name}
-                    className="max-w-full" onClick={() => setDraft((old) => ({
-                      ...old, properties: { ...old.properties, [property.id]: copyFromParent.properties[property.id] },
-                    }))}>
-                    <span className="truncate">{property.name}</span>
-                  </Button>
-                ))}
-              </div>
-            </details>
-          )}
+          {!agent && copyFromParent && <ParentFieldPicker parent={copyFromParent} apply={setDraft} />}
           {pendingAt !== null ? (
             <div
               className="mx-6 mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-hover-soft)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--text-primary)]"

@@ -523,7 +523,7 @@ export function IssueDetailBody({
         <>
           <IssueFindBar find={find} />
           {!peek && <ThreadMinimap issueTitle={issue.title} threads={threads} subIssues={outlineSubIssues} scroller={scroller} />}
-          {!peek && !find.open && <JumpToLatest key={issue.id} scroller={scroller} entries={detail.entries} />}
+          {!peek && !find.open && <JumpToLatest key={issue.id} issueId={issue.id} viewerId={catalog.me?.user_id} scroller={scroller} entries={detail.entries} />}
         </>
       }
       actions={

@@ -123,7 +123,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   const fetchHere = kind !== null && kind !== 'pdf' && !tooLarge;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   // 表格 / 树 ↔ 原文；html 的「源码」同一个开关
-  const { downloading, download: save } = useAttachmentDownload();
+  const { downloading, download: save } = useAttachmentDownload(file.url ? `url:${file.url}` : `blob:${file.blob_id}`);
   const [source, setSource] = useState(false);
   const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);

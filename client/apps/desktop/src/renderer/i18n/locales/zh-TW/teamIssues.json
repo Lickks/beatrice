@@ -158,6 +158,7 @@
     "board": "看板"
   },
   "create": {
+    "applyParentFields": "套用選取的欄位",
     "copyParentFields": "從父任務複製欄位",
     "button": "新建任務",
     "title": "新建任務",
@@ -471,6 +472,8 @@
     "changeOriginal": "更改原任務"
   },
   "deliverables": {
+    "linkMissing": "找不到這份交付物",
+    "linkLoadFailed": "無法載入交付物的最新版本",
     "copyLatestLink": "複製最新版本連結",
     "linkCopied": "已複製連結",
     "copyFailed": "複製失敗",

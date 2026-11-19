@@ -337,7 +337,8 @@ function IssueMenuItems({
           <DropdownMenuSubContent className="max-h-[60vh] max-w-72 overflow-y-auto">
             {quickActions.map((action) => (
               <DropdownMenuItem key={action.id} className={MENU_ITEM_CLASS} onSelect={() => void runQuickAction(action)}>
-                <span className="truncate" title={action.name}>{action.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={action.name}>{action.name}</span>
+                {action.target_name && <span className="max-w-24 truncate text-xs text-muted-foreground" title={action.target_name}>{action.target_name}</span>}
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>

@@ -6,7 +6,7 @@
  */
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
@@ -114,18 +114,19 @@ export function DeliverablesSection({ issueId, spaceId, requested }: { issueId: 
   const [open, setOpen] = useState(true);
 
   const { files } = data;
-  const opened = useRef<string | null>(null);
   useEffect(() => {
-    if (!requested) {
-      opened.current = null;
-      return;
-    }
-    const match = files.find((f) => f.latest.filename.trim() === requested);
-    if (match && opened.current !== requested) {
-      opened.current = requested;
-      setPreview(match.latest);
-    }
-  }, [files, requested]);
+    if (!requested) return;
+    let cancelled = false;
+    void teamQueryClient.fetchQuery({ ...issueDeliverablesOptions(issueId), staleTime: 0 }).then((latest) => {
+      if (cancelled) return;
+      const match = latest.files.find((file) => file.latest.filename.trim() === requested);
+      if (match) setPreview(match.latest);
+      else toast.error(t('deliverables.linkMissing'));
+    }, () => {
+      if (!cancelled) toast.error(t('deliverables.linkLoadFailed'));
+    });
+    return () => { cancelled = true; };
+  }, [issueId, requested, t]);
   const copyButton = (file: DeliverableFile) => spaceId && (
     <button type="button" className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
       aria-label={t('deliverables.copyLatestLink')} title={t('deliverables.copyLatestLink')}

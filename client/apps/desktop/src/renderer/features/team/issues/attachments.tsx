@@ -380,7 +380,7 @@ function AttachmentItem({
   onDelete?: (a: TeamAttachment) => void;
 }) {
   const { t } = useTranslation('teamIssues');
-  const { downloading, download } = useAttachmentDownload();
+  const { downloading, download } = useAttachmentDownload(`blob:${a.blob_id}`);
   const downloadLabel = t(downloading ? 'attachment.downloading' : 'attachment.download');
   const image = isThumbnailable(a);
   const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image);

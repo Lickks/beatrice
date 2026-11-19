@@ -4,15 +4,19 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
+import { jumpToTimelineComment } from './timelineNav';
 import type { TimelineEntry } from '../types';
 
-export function JumpToLatest({ scroller, entries }: { scroller: HTMLElement | null; entries: TimelineEntry[] }) {
+export function JumpToLatest({ issueId, viewerId, scroller, entries }: {
+  issueId: string; viewerId?: string; scroller: HTMLElement | null; entries: TimelineEntry[];
+}) {
   const { t } = useTranslation('teamIssues');
   const [away, setAway] = useState(false);
   const [seen, setSeen] = useState<string | null>(null);
-  const keys = useMemo(() => entries.flatMap((entry) =>
-    entry.type === 'comment' && !entry.deleted_at ? [`${entry.created_at} ${entry.id}`] : []), [entries]);
-  const last = keys.at(-1) ?? null;
+  const comments = useMemo(() => entries.flatMap((entry) =>
+    entry.type === 'comment' && !entry.deleted_at
+      ? [{ id: entry.id, authorId: entry.author_id, key: `${entry.created_at} ${entry.id}` }] : []), [entries]);
+  const last = comments.at(-1)?.key ?? null;
   useEffect(() => {
     if (!scroller) return;
     const update = () => setAway(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 120);
@@ -30,7 +34,8 @@ export function JumpToLatest({ scroller, entries }: { scroller: HTMLElement | nu
     if (!away || seen === null) setSeen(last);
   }, [away, last, seen]);
   if (!scroller || !away || entries.length === 0) return null;
-  const fresh = seen === null ? 0 : keys.filter((key) => key > seen).length;
+  const unseen = seen === null ? [] : comments.filter((comment) => comment.key > seen && comment.authorId !== viewerId);
+  const fresh = unseen.length;
   return (
     <Button
       type="button"
@@ -39,9 +44,14 @@ export function JumpToLatest({ scroller, entries }: { scroller: HTMLElement | nu
       className="absolute bottom-5 right-9 z-30 shadow-sm"
       data-find-ignore
       onClick={() => {
-        scroller.scrollTop = scroller.scrollHeight;
-        setSeen(last);
-        setAway(false);
+        if (unseen.length) {
+          jumpToTimelineComment(issueId, unseen[0].id);
+          setSeen(last);
+        } else {
+          scroller.scrollTop = scroller.scrollHeight;
+          setSeen(last);
+          setAway(false);
+        }
       }}
     >
       <ArrowDown size={13} />
