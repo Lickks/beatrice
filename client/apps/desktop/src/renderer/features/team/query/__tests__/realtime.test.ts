@@ -47,7 +47,7 @@ describe('前缀映射', () => {
     // 事件没带 id，拿不准指向哪行，收件箱整体重取（带 id 时见「收件箱只刷指向变动对象的那几份」）
     ['goal:updated', [['inbox', 'S'], ['workspaces', 'S', 'goals']]],
     // 对话行由 applyChatEvent 原位更新，不再整表重拉；这里只剩在跑队列与未读汇总
-    ['chat:message', [['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
+    ['chat:message', [['chat', 'S', 'pending'], ['chat', 'S', 'unread'], ['chat', 'unread-summary']]],
     // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
     ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['issues', 'S', 'project-map'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'squads', 'work'], ['workspaces', 'S', 'goals', 'detail']]],
   ])('%s 失效对应的 key', (type, keys) => {
