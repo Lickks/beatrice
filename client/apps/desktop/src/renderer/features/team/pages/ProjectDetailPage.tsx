@@ -260,8 +260,10 @@ export function ProjectDetailPage() {
       await teamApi.patch(`/team/v1/issues/${encodeURIComponent(issue.id)}`, { project_id: projectId });
       toast.success(t('detail.issueAdded'));
       setCreated(issue.id);
-      // 项目看板和任务列表单独取数，保存成功后由发起端刷新。
-      void teamQueryClient.invalidateQueries({ queryKey: issueListKeys.all(spaceId) });
+      // 作废保存前发出的请求，避免看板首次取数还在路上时复用旧结果。
+      const queryKey = issueListKeys.all(spaceId);
+      await teamQueryClient.cancelQueries({ queryKey });
+      void teamQueryClient.invalidateQueries({ queryKey });
       reload();
     } catch (e) {
       toast.error(decodeTeamError(e).message);

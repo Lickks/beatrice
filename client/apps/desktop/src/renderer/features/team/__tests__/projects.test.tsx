@@ -581,7 +581,7 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
-  it('从项目工具条添加已有任务后，没有实时事件也会重取看板任务', async () => {
+  it.each([false, true])('没有实时事件时添加已有任务仍会更新看板（首次请求在途：%s）', async (initialLoadPending) => {
     const outside = { id: 'x1', identifier: 'S-9', title: 'Elsewhere', status: 'todo', status_category: 'unstarted', project_id: null };
     const inside = { ...outside, id: 'x2', identifier: 'S-8', title: 'Already here', project_id: 'p1' };
     let boardIssues = [inside];
@@ -590,10 +590,17 @@ describe('ProjectDetailPage', () => {
       '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=20': { issues: [outside, inside] },
     });
     const otherRoutes = api.get.getMockImplementation()!;
+    let initialLoadStarted = false;
+    let finishInitialLoad = () => {};
     api.get.mockImplementation(async (path: string) => {
       const url = new URL(path, 'https://beatrice.test');
       if (url.pathname === '/team/v1/spaces/s1/issues' && url.searchParams.get('project') === 'p1' && url.searchParams.get('group_by') === 'status') {
-        return { issues: boardIssues, total: boardIssues.length, groups: [{ key: 'todo', total: boardIssues.length }] };
+        const response = { issues: boardIssues, total: boardIssues.length, groups: [{ key: 'todo', total: boardIssues.length }] };
+        if (initialLoadPending && !initialLoadStarted) {
+          initialLoadStarted = true;
+          await new Promise<void>((resolve) => { finishInitialLoad = resolve; });
+        }
+        return response;
       }
       return otherRoutes(path);
     });
@@ -604,14 +611,20 @@ describe('ProjectDetailPage', () => {
     });
     renderAt('/team/s1/projects/p1');
     const board = within(await screen.findByTestId('project-board-issues'));
-    await board.findByText(inside.title);
+    if (initialLoadPending) await waitFor(() => expect(initialLoadStarted).toBe(true));
+    else await board.findByText(inside.title);
     expect(board.queryByText(outside.title)).toBeNull();
     fireEvent.click(within(screen.getByTestId('issues-toolbar')).getByRole('button', { name: 'detail.addExistingIssue' }));
     const option = await screen.findByRole('option', { name: /Elsewhere/ });
     expect(screen.queryByRole('option', { name: /Already here/ })).toBeNull();
     fireEvent.click(option);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/x1', { project_id: 'p1' }));
-    expect(await board.findByText(outside.title)).toBeTruthy();
+    try {
+      expect(await board.findByText(outside.title)).toBeTruthy();
+    } finally {
+      await act(async () => finishInitialLoad());
+    }
+    expect(board.getByText(outside.title)).toBeTruthy();
   });
 
   it('new issue from a board column is filed in this project', async () => {
