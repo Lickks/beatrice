@@ -52,6 +52,7 @@ import { useMarkIssueInboxReadWhileViewing } from '../inbox/useMarkIssueInboxRea
 import { useMarkIssueReadWhileViewing } from '../issues/useMarkIssueReadWhileViewing';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
+import { collectTeamPreviewSequence } from '../issues/markdownMedia';
 import { useIssueCatalog } from '../issues/catalog';
 import { catalogProject } from '../projects/model';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
@@ -413,8 +414,11 @@ export function IssueDetailBody({
   }, [detail.entries]);
   /** 翻附件的顺序：任务描述的附件，再是每条评论的附件（照 Multica：一个任务页是一串） */
   const attachmentSequence = useMemo(
-    () => detail.attachments ?? [...(issue?.attachments ?? []), ...detail.entries.flatMap((e) => (e.type === 'comment' ? e.attachments : []))],
-    [detail.attachments, issue?.attachments, detail.entries],
+    () => collectTeamPreviewSequence([
+      { content: issue?.description, attachments: issue?.attachments },
+      ...detail.entries.filter((entry) => entry.type === 'comment'),
+    ], detail.attachments),
+    [detail.attachments, issue?.attachments, issue?.description, detail.entries],
   );
 
   useEffect(() => {

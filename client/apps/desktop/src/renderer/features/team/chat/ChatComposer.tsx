@@ -22,7 +22,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
@@ -105,8 +105,12 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
 }
 
 export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' } | { files: File[] };
+export interface ChatComposerHandle {
+  prepareSend: () => boolean;
+}
 
 export function ChatComposer({
+  ref,
   spaceId,
   value,
   onChange,
@@ -140,6 +144,7 @@ export function ChatComposer({
   focusRequest = 0,
   insertRequest,
 }: {
+  ref?: Ref<ChatComposerHandle>;
   spaceId: string;
   value: string;
   onChange: (v: string) => void;
@@ -195,6 +200,14 @@ export function ChatComposer({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
   const editor = picker.editor;
+  useImperativeHandle(ref, () => ({
+    prepareSend() {
+      if (uploading) setUploadError(t('input.sendWaitUpload'));
+      if (disabled || uploading || sending) return false;
+      editor.current?.flush();
+      return true;
+    },
+  }), [disabled, editor, sending, t, uploading]);
   const slash = useSkillSlash({
     editor,
     skills: employees.find((e) => e.id === employeeId)?.skills ?? [],

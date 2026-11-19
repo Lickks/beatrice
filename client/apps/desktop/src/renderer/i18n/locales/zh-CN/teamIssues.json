@@ -554,6 +554,7 @@
     "addComment": "加入评论",
     "confirmAdd": "添加批注",
     "save": "保存批注",
+    "sendDraft": "发送整份草稿",
     "noteLabel": "批注",
     "notePlaceholder": "添加意见…",
     "count_one": "{{count}} 条批注",
@@ -666,6 +667,11 @@
       "title": "回复正在运行的数字员工时",
       "steer": "织进当前这一轮",
       "after_run": "这一轮结束后开始"
+    },
+    "imageLayout": {
+      "title": "评论图片布局",
+      "thumbnails": "缩略图",
+      "full": "完整尺寸"
     }
   },
   "peek": {

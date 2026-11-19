@@ -620,6 +620,7 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
             id=new_id("tatt"), space_id=chat.space_id, blob_id=blob.id, chat_message_id=message.id, run_id=run_id,
             uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
             content_type=blob.content_type, size_bytes=blob.size_bytes, created_at=iso(),
+            image_width=blob.image_width, image_height=blob.image_height,
         ))
 
 

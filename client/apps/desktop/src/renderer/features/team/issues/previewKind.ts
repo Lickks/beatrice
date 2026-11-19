@@ -6,9 +6,13 @@ export interface PreviewFile {
   blob_id: string;
   /** 项目文件（共享文件夹 / Git 只读浏览）的下载地址；有它就按地址取，不按 blob_id */
   url?: string;
+  /** 正文中的网络图片由浏览器直接显示。 */
+  external_image_url?: string;
   filename: string;
   content_type: string;
   size_bytes: number;
+  image_width?: number | null;
+  image_height?: number | null;
 }
 
 export type PreviewKind = 'image' | 'pdf' | 'html' | 'markdown' | 'text' | 'video' | 'audio';

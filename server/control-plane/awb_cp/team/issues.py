@@ -168,6 +168,7 @@ def attachment_view(row: tm.TeamAttachment) -> dict[str, Any]:
     """下载走 ``GET /team/v1/blobs/{blob_id}``。"""
     return {"id": row.id, "blob_id": row.blob_id, "issue_id": row.issue_id, "comment_id": row.comment_id,
             "filename": row.filename, "content_type": row.content_type, "size_bytes": int(row.size_bytes),
+            "image_width": row.image_width, "image_height": row.image_height,
             "uploader_type": row.uploader_type, "uploader_id": row.uploader_id, "embedded": bool(row.embedded),
             "created_at": row.created_at}
 
@@ -857,6 +858,7 @@ def link_attachments(
             id=new_id("tatt"), space_id=space_id, blob_id=blob_id, issue_id=issue_id, comment_id=comment_id,
             run_id=run_id, uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
             content_type=blob.content_type, size_bytes=blob.size_bytes, embedded=embedded, created_at=iso(),
+            image_width=blob.image_width, image_height=blob.image_height,
         )
         session.add(row)
         out.append(row)

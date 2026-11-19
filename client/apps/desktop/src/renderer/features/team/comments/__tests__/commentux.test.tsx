@@ -55,10 +55,11 @@ import { CommentComposer } from '../../issues/detail/CommentComposer';
 import { Timeline } from '../../issues/detail/Timeline';
 import { useIssueDetail } from '../../issues/detail/useIssueDetail';
 import { chipMentions } from '../../issues/mentions';
-import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
+import type { TeamAttachment, TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
 import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
+import { resetComposerPrefsForTest, setComposerPrefs } from '../composerPrefs';
 import { MentionChip } from '../MentionChip';
 import { teamQueryClient } from '../../query/client';
 import { commentLandingTarget } from '../../issues/detail/commentFocus';
@@ -111,6 +112,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 beforeEach(() => {
   localStorage.clear();
   resetCommentDraftsForTest();
+  resetComposerPrefsForTest();
   post.mockReset();
   get.mockReset();
   put.mockReset();
@@ -279,9 +281,12 @@ describe('selection annotations on comments', () => {
     const note = screen.getByLabelText('annotation.noteLabel');
     expect((screen.getByText('annotation.confirmAdd') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(note, { target: { value: 'say hi' } });
+    fireEvent.keyDown(note, { key: 'Enter', shiftKey: true });
+    expect(screen.getByLabelText('annotation.noteLabel')).toBe(note);
     fireEvent.keyDown(note, { key: 'Enter' });
 
     const key = draftKeys.reply('s1', 'i1', 'c1');
+    resetCommentDraftsForTest();
     expect(commentDrafts.get(key).annotations).toMatchObject([{ quote: 'world', note: 'say hi', sourceCommentId: 'c1' }]);
     // 回复框自动打开，显示批注计数，原文旁出现编号 1
     expect(await screen.findByText('annotation.count|1')).toBeTruthy();
@@ -297,6 +302,42 @@ describe('selection annotations on comments', () => {
     expect(commentDrafts.get(key).annotations).toEqual([]);
   });
 
+  it.each(['ctrlKey', 'metaKey'] as const)('sends the saved note and the entire thread draft with %s+Enter', async (modifier) => {
+    const key = draftKeys.reply('s1', 'i1', 'c1');
+    commentDrafts.setContent(key, 'overall ![image](attachment://inline)');
+    commentDrafts.addAnnotation(key, { id: 'existing', sourceCommentId: 'c1', sourceActorName: 'Eve',
+      quote: 'hello', note: 'first note', start: 0, prefix: '', suffix: '' });
+    commentDrafts.addAttachments(key, [
+      { id: 'file', filename: 'notes.txt', size_bytes: 4, content_type: 'text/plain' },
+      { id: 'inline', filename: 'image.png', size_bytes: 4, content_type: 'image/png', embedded: true },
+    ], commentDrafts.generation(key));
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    selectText(document.querySelector('[data-comment-content="c1"]')!, 'world');
+    fireEvent.click(await screen.findByText('annotation.add'));
+    const note = screen.getByLabelText('annotation.noteLabel');
+    fireEvent.change(note, { target: { value: 'second note' } });
+    expect(document.querySelector('button[aria-label="annotation.sendDraft"]')).toBeTruthy();
+    await act(async () => { fireEvent.keyDown(note, { key: 'Enter', [modifier]: true }); });
+    const sent = post.mock.calls.filter(([path]) => path === '/team/v1/issues/i1/comments');
+    expect(sent).toHaveLength(1);
+    expect(sent[0][1]).toMatchObject({
+      content: '> hello\n\nfirst note\n\n&nbsp;\n\n> world\n\nsecond note\n\n---\n\noverall ![image](attachment://inline)',
+      parent_id: 'c1', attachment_ids: ['file'], inline_attachment_ids: ['inline'],
+    });
+    expect(commentDrafts.get(key).annotations).toEqual([]);
+  });
+
+  it('sends a note even when the associated thread composer has not mounted yet', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(document.querySelector('[data-reply-shell]')).toBeTruthy();
+    selectText(document.querySelector('[data-comment-content="c1"]')!, 'world');
+    fireEvent.click(await screen.findByText('annotation.add'));
+    fireEvent.change(screen.getByLabelText('annotation.noteLabel'), { target: { value: 'note only' } });
+    fireEvent.click(document.querySelector('button[aria-label="annotation.sendDraft"]')!);
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/issues/i1/comments',
+      expect.objectContaining({ content: '> world\n\nnote only', parent_id: 'c1' })));
+  });
+
   it('blocks sending when the reply target was deleted', () => {
     const key = draftKeys.reply('s1', 'i1', 'c1');
     commentDrafts.addAnnotation(key, { id: 'a', sourceCommentId: 'gone', sourceActorName: 'Eve', quote: 'q', note: 'n', start: 0, prefix: '', suffix: '' });
@@ -304,6 +345,19 @@ describe('selection annotations on comments', () => {
     expect(screen.getByText('annotation.targetDeleted')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+it('uses thumbnails for sent comment images until the full-size preference is selected', () => {
+  const attachment = { id: 'a1', blob_id: 'b1', filename: 'wide.png', content_type: 'image/png',
+    size_bytes: 4, image_width: 640, image_height: 320 } as TeamAttachment;
+  const { container } = render(<Timeline issue={ISSUE} entries={[comment({ attachments: [attachment] })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+  const image = container.querySelector<HTMLElement>('[data-image-variant="thumbnail"]');
+  expect(image?.style.width).toBe('160px');
+  expect(image?.style.aspectRatio).toBe('2 / 1');
+  act(() => setComposerPrefs({ imageLayout: 'full' }));
+  expect(container.querySelector<HTMLElement>('[data-image-variant="full"]')?.style.width).toBe('640px');
+  resetComposerPrefsForTest();
+  expect(localStorage.getItem('beatrice.team.commentComposer.v1')).toContain('"imageLayout":"full"');
 });
 
 describe('deleted comments', () => {

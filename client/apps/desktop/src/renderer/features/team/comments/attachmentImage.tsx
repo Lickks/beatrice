@@ -4,7 +4,7 @@
  */
 import { useAttachmentDownload } from '../issues/useAttachmentDownload';
 import { Download, ImageIcon, Link2, Maximize2, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/lib/toast';
@@ -12,7 +12,10 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { loadBlob } from '../blobCache';
-import { AttachmentPreviewLayer } from '../issues/attachments';
+import { AttachmentPreviewLayer, useOpenPreviewItem } from '../issues/attachments';
+import { useImageVisibility } from '../issues/attachmentMedia';
+import { bodyImageFile, externalImageUrl, imageDimensions, type ImageDimensions } from '../issues/markdownMedia';
+import type { TeamAttachment } from '../issues/types';
 import type { PreviewFile } from '../issues/AttachmentPreview';
 import { TeamTip } from '../components/TeamTip';
 
@@ -72,6 +75,19 @@ export const previewFile = (blobId: string, filename: string): PreviewFile => ({
 });
 
 const TOOL_BTN = 'flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+const KnownImages = createContext<ReadonlyMap<string, ImageDimensions> | null>(null);
+
+export function AttachmentImageSizes({ attachments, children }: { attachments: readonly TeamAttachment[]; children: ReactNode }) {
+  const known = useMemo(() => {
+    const sizes = new Map<string, ImageDimensions>();
+    for (const attachment of attachments) {
+      const dimensions = imageDimensions(attachment.image_width, attachment.image_height);
+      if (dimensions) sizes.set(attachment.blob_id, dimensions);
+    }
+    return sizes;
+  }, [attachments]);
+  return <KnownImages.Provider value={known}>{children}</KnownImages.Provider>;
+}
 
 /** 把已显示的图片画到画布上，以 PNG 写进剪贴板（剪贴板只收 PNG） */
 async function copyImageElement(img: HTMLImageElement) {
@@ -89,14 +105,29 @@ async function copyImageElement(img: HTMLImageElement) {
  * 鼠标放上去出一排工具（照 Multica editor/attachment 的 image-toolbar）：查看、下载、复制链接、复制图片，`onDelete` 给了（编辑器里）再加删除。
  * 复制链接：附件图片复制的是 `![名字](attachment://<blob_id>)`（文件在对象存储里要登录才能取，没有公开地址；粘贴进别的描述 / 评论就是同一张图）。
  */
-export function AttachmentImage({ src, alt, selected, onDelete }: { src: string; alt: string; selected?: boolean; onDelete?: () => void }) {
+export function AttachmentImage({ src, alt, selected, onDelete, dimensions, compact = false }: {
+  src: string; alt: string; selected?: boolean; onDelete?: () => void; dimensions?: ImageDimensions | null; compact?: boolean;
+}) {
   const { t } = useTranslation('teamIssues');
   const blobId = attachmentIdOf(src);
-  const loaded = useBlobImage(blobId, alt);
+  const known = useContext(KnownImages);
+  const intrinsic = (blobId ? known?.get(blobId) : undefined) ?? dimensions;
+  const remote = blobId ? null : externalImageUrl(src);
+  const { ref: observe, visible } = useImageVisibility(Boolean(selected));
+  const loaded = useBlobImage(visible ? blobId : null, alt);
+  const openAt = useOpenPreviewItem();
   const [open, setOpen] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   const { downloading, download } = useAttachmentDownload(`blob:${blobId ?? ""}`);
-  const url = blobId ? loaded : src;
+  const url = blobId ? loaded : visible ? remote : null;
+  const file = bodyImageFile(src, alt);
+  const openImage = () => {
+    if (!file) return;
+    if (!openAt?.(blobId ?? file.id)) setOpen(true);
+  };
+  const limits = compact ? { width: 224, height: 144 } : { width: 880, height: 480 };
+  const scale = intrinsic ? Math.min(1, limits.width / intrinsic.width, limits.height / intrinsic.height) : 1;
+  const size = intrinsic ? { width: Math.max(1, intrinsic.width * scale), aspectRatio: intrinsic.width / intrinsic.height } : undefined;
   const tool = (label: string, icon: ReactNode, run: () => void, disabled = false) => (
     <TeamTip text={label}>
       <button type="button" disabled={disabled} aria-label={label} className={TOOL_BTN} onClick={run}>
@@ -111,25 +142,35 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
     );
   return (
     <>
+      <span ref={observe} className="group/img relative inline-block max-w-full align-bottom" style={size}
+        data-team-image-layout={compact ? 'thumbnail' : 'full'}>
       {url === 'failed' || url === null ? (
-        <span className="inline-flex h-16 w-24 items-center justify-center rounded-md bg-[var(--surface-chip)] px-1 text-xs text-[var(--text-tertiary)]">{alt || '…'}</span>
+        <span className={cn('absolute inset-0 inline-flex items-center justify-center overflow-hidden rounded-md bg-[var(--surface-chip)] px-1 text-xs text-[var(--text-tertiary)]',
+          !size && 'relative h-16 w-24')} data-team-image-placeholder="">{alt || '…'}</span>
       ) : (
-        <span className="group/img relative inline-block max-w-full align-bottom">
+        <>
           <img
             ref={img}
             src={url}
             alt={alt}
             draggable={false}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            width={intrinsic?.width}
+            height={intrinsic?.height}
             data-description-image=""
-            className={cn('max-h-[480px] max-w-full cursor-zoom-in rounded-md', selected && 'ring-2 ring-[var(--accent-cta-bg)]')}
-            onClick={() => blobId && setOpen(true)}
+            className={cn('h-auto max-w-full cursor-zoom-in rounded-md', size && 'w-full',
+              compact ? 'max-h-36 max-w-[min(100%,224px)]' : 'max-h-[480px]',
+              selected && 'ring-2 ring-[var(--accent-cta-bg)]')}
+            onClick={openImage}
           />
           <span
             data-image-toolbar=""
             className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] focus-within:opacity-100 group-hover/img:opacity-100"
             onMouseDown={(e) => e.preventDefault()}
           >
-            {blobId && tool(t('image.view'), <Maximize2 className="h-3.5 w-3.5" />, () => setOpen(true))}
+            {file && tool(t('image.view'), <Maximize2 className="h-3.5 w-3.5" />, openImage)}
             {blobId &&
               tool(t(downloading ? 'attachment.downloading' : 'image.download'), <Download className="h-3.5 w-3.5" />,
                 () => void download(() => teamApi.saveBlob(blobId, alt || blobId)), downloading)}
@@ -143,9 +184,10 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
             })}
             {onDelete && tool(t('image.delete'), <Trash2 className="h-3.5 w-3.5" />, onDelete)}
           </span>
-        </span>
+        </>
       )}
-      {open && blobId && <AttachmentPreviewLayer file={previewFile(blobId, alt)} onClose={() => setOpen(false)} />}
+      </span>
+      {open && file && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
     </>
   );
 }

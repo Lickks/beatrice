@@ -22,6 +22,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
+import { splitHtmlImages } from '../issues/markdownMedia';
 import { attachmentIdOf, attachmentRef } from './attachmentImage';
 import { matchHighlightAt } from './highlightMatch';
 import { CodeBlock, splitFenceInfo } from './richCode';
@@ -231,6 +232,13 @@ const richMarked = new Marked({
   ],
 });
 
+function htmlImageNodes(raw: string): JSONContent[] | null {
+  return splitHtmlImages(raw)?.map((part) => typeof part === 'string'
+    ? { type: 'rawInline', attrs: { raw: part } }
+    : { type: 'image', attrs: { src: part.src, alt: part.alt, sourceHtml: part.raw,
+      imageWidth: part.dimensions?.width ?? null, imageHeight: part.dimensions?.height ?? null } }) ?? null;
+}
+
 function inline(tokens: Token[], marks: Mk[] = []): JSONContent[] {
   const out: JSONContent[] = [];
   const text = (s: string, extra: Mk[] = []) =>
@@ -278,7 +286,7 @@ function inline(tokens: Token[], marks: Mk[] = []): JSONContent[] {
     } else if (tok.type === 'html') {
       const raw = (tok as Tokens.HTML).raw;
       if (/^<br\s*\/?>$/i.test(raw)) out.push({ type: 'hardBreak' });
-      else out.push({ type: 'rawInline', attrs: { raw } });
+      else out.push(...(htmlImageNodes(raw) ?? [{ type: 'rawInline', attrs: { raw } }]));
     } else if ('tokens' in tok && Array.isArray(tok.tokens) && tok.tokens.length)
       out.push(...inline(tok.tokens as Token[], marks));
     else text('text' in tok && typeof tok.text === 'string' ? tok.text : tok.raw);
@@ -368,7 +376,10 @@ function blocks(tokens: Token[]): JSONContent[] {
           })),
         ],
       });
-    } else out.push(rawBlock(tok.raw)); // HTML、链接定义……：编辑器里没有对应的块，原样留着
+    } else if (tok.type === 'html') {
+      const images = htmlImageNodes(trimEnd(tok.raw));
+      out.push(images ? paragraph(images) : rawBlock(tok.raw));
+    } else out.push(rawBlock(tok.raw)); // 链接定义等原样保留
   }
   return out;
 }
@@ -422,7 +433,7 @@ function leaf(child: PMNode, lineStart: boolean, br: string): string {
   if (name === MENTION_NODE)
     return mentionMarkdown(child.attrs.kind, child.attrs.id, child.attrs.label);
   if (name === 'image')
-    return `![${String(child.attrs.alt ?? '').replace(/[[\]]/g, '')}](${escapeHref(child.attrs.src ?? '')})`;
+    return child.attrs.sourceHtml || `![${String(child.attrs.alt ?? '').replace(/[[\]]/g, '')}](${escapeHref(child.attrs.src ?? '')})`;
   if (name === 'rawInline') return child.attrs.raw;
   if (name === 'inlineMath') return child.attrs.expression ? `$${child.attrs.expression}$` : '';
   // 上传占位（uploadPlaceholder）还没有附件，不写进 Markdown

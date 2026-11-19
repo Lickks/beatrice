@@ -4,15 +4,19 @@
  * - `runningReply`：评论发给正在运行的数字员工时默认怎么处理——织进当前这一轮（steer，默认）或本轮结束后开始（after_run）；
  *   每条消息发送前仍可单独改
  *
+ * - `imageLayout`：已发送评论里的图片显示为缩略图或大图（默认缩略图）
+ *
  * 入口在团队空间设置「偏好设置 → 评论与对话」。
  */
 import { useSyncExternalStore } from 'react';
 
 export type RunningReply = 'steer' | 'after_run';
+export type CommentImageLayout = 'thumbnails' | 'full';
 
 export interface ComposerPrefs {
   sticky: boolean;
   runningReply: RunningReply;
+  imageLayout: CommentImageLayout;
 }
 
 const STORAGE_KEY = 'beatrice.team.commentComposer.v1';
@@ -20,9 +24,10 @@ const STORAGE_KEY = 'beatrice.team.commentComposer.v1';
 function read(): ComposerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as Partial<ComposerPrefs>;
-    return { sticky: raw.sticky !== false, runningReply: raw.runningReply === 'after_run' ? 'after_run' : 'steer' };
+    return { sticky: raw.sticky !== false, runningReply: raw.runningReply === 'after_run' ? 'after_run' : 'steer',
+      imageLayout: raw.imageLayout === 'full' ? 'full' : 'thumbnails' };
   } catch {
-    return { sticky: true, runningReply: 'steer' };
+    return { sticky: true, runningReply: 'steer', imageLayout: 'thumbnails' };
   }
 }
 

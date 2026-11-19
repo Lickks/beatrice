@@ -618,6 +618,22 @@ CREATE TABLE IF NOT EXISTS team_chat_wakeups (
 	KEY idx_team_chat_wakeups_requester (space_id, requester_id, status)
 )CHARSET=utf8mb4 ENGINE=InnoDB;
 
+-- BEGIN TEAM IMAGE SIZES
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_blobs' AND COLUMN_NAME = 'image_width'), 'DO 0', 'ALTER TABLE team_blobs ADD COLUMN image_width INTEGER NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_blobs' AND COLUMN_NAME = 'image_height'), 'DO 0', 'ALTER TABLE team_blobs ADD COLUMN image_height INTEGER NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_attachments' AND COLUMN_NAME = 'image_width'), 'DO 0', 'ALTER TABLE team_attachments ADD COLUMN image_width INTEGER NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_attachments' AND COLUMN_NAME = 'image_height'), 'DO 0', 'ALTER TABLE team_attachments ADD COLUMN image_height INTEGER NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- END TEAM IMAGE SIZES
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

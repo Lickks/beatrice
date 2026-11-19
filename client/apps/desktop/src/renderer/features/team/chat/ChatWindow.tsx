@@ -50,14 +50,16 @@ import { decodeTeamError } from '../api';
 import { useTeamEvents } from '../events';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { composeAnnotatedReply, type ReplyAnnotation } from '../comments/annotations';
+import { AttachmentImageSizes } from '../comments/attachmentImage';
 import { ReplyAnnotations } from '../comments/ReplyAnnotations';
 import { useCommentAnnotations } from '../comments/useCommentAnnotations';
 import { MentionChip } from '../comments/MentionChip';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
+import { collectTeamPreviewSequence, hasBodyPreviewImages, remarkTeamHtmlImages, unreferencedAttachments } from '../issues/markdownMedia';
 import { linkTeamRefs, useIssueRefRevision } from '../issues/issueRefs';
-import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';
+import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage, TeamMarkdown } from '../issues/mentions';
 import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
@@ -69,7 +71,7 @@ import { chatKeys, chatListOptions, chatUnreadOptions } from '../query/queries';
 import { useTeamWindowForeground } from '../useTeamWindowForeground';
 import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
 import { appendMessage } from '../query/chatSync';
-import { ChatComposer, type ComposerInsert } from './ChatComposer';
+import { ChatComposer, type ChatComposerHandle, type ComposerInsert } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { ActorFace, useActorFace } from '../avatar/ActorAvatar';
 import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
@@ -89,6 +91,7 @@ import {
 import { usableEmployees } from './useChatData';
 
 const NO_MESSAGES: ChatMessage[] = [];
+const CHAT_REMARK_PLUGINS = [remarkTeamHtmlImages];
 
 /** 滚动列表里的一行：消息、刚发出的乐观气泡、正在跑的一轮的实时步骤 */
 type Row = { kind: 'msg'; m: ChatMessage } | { kind: 'optimistic'; m: ChatMessage } | { kind: 'live'; runId: string };
@@ -231,6 +234,7 @@ export function ChatWindow({
   const pending: ChatPending | null = (chatId ? pendingQuery.data : null) ?? null;
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
   const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? (newDraftId ?? 'new:dock') : 'new'));
+  const chatComposer = useRef<ChatComposerHandle>(null);
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   const setInput = useCallback((v: string | ((prev: string) => string)) => {
@@ -335,7 +339,8 @@ export function ChatWindow({
 
 
   // 翻附件的顺序：对话里每条消息的附件，按消息先后
-  const attachmentSequence = useMemo(() => messages.flatMap((m) => m.attachments), [messages]);
+  const attachmentSequence = useMemo(() => collectTeamPreviewSequence(messages), [messages]);
+  const chatAttachments = useMemo(() => messages.flatMap((message) => message.attachments), [messages]);
   const showSkeleton = Boolean(chatId) && messagesQuery.isPending && !optimistic;
   const empty = !showSkeleton && messages.length === 0 && !headRun && !optimistic;
   /** 任务引用只跟着第一条消息走 */
@@ -450,7 +455,6 @@ export function ChatWindow({
       setSending(false);
     }
   };
-
   const stop = async () => {
     if (!headRun) return;
     try {
@@ -628,7 +632,10 @@ export function ChatWindow({
   const annotationSources = useMemo(() => streamMessages.filter((message) => annotationSourceId(message.clientId))
     .map((message) => ({ id: message.clientId, name: chat?.employee_name ?? employee?.name ?? '' })),
   [streamMessages, annotationSourceId, chat?.employee_name, employee?.name]);
-  const annotation = useCommentAnnotations({ draftKey, sources: annotationSources, enabled: !blocked && !sending });
+  const annotation = useCommentAnnotations({
+    draftKey, sources: annotationSources, enabled: !blocked && !sending,
+    onSubmitDraft: () => { if (chatComposer.current?.prepareSend()) void send(); },
+  });
   const [annotationJump, setAnnotationJump] = useState<ReplyAnnotation | null>(null);
   const focusTarget = annotationJump?.sourceCommentId ?? focusMessageClientId;
   const link = useCallback((clientId: string) => `beatrice://team/${encodeURIComponent(spaceId)}/chat/${encodeURIComponent(chatId ?? '')}?message=${encodeURIComponent(clientId)}`, [spaceId, chatId]);
@@ -653,6 +660,8 @@ export function ChatWindow({
     actions,
     // 回复里的裸任务编号照 Multica 换成任务提及、去掉卡片旁重复的标题（查回来 issueRefRevision 变，重算这份契约）
     transformMarkdown: (content) => attachmentLinks(chipMentions(linkTeamRefs(content, () => spaceId))),
+    remarkPlugins: CHAT_REMARK_PLUGINS,
+    renderUserMarkdown: (content) => hasBodyPreviewImages(content) ? <TeamMarkdown content={content} /> : null,
     renderLink: renderMentionLink,
     renderImage: renderAttachmentImage,
     // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面
@@ -685,10 +694,9 @@ export function ChatWindow({
     renderAttachments: (clientId) => {
       const metadata = metadataById.get(clientId);
       if (!metadata?.attachments.length) return null;
-      if (metadata.role !== 'user') return <AttachmentCards attachments={metadata.attachments} />;
-      // 正文里已经就地显示的（聊天工具发来的图、文件）不再重复成卡片
-      const shown = metadata.attachments.filter((entry) => !metadata.content.includes(`](attachment://${entry.blob_id})`));
+      const shown = unreferencedAttachments(metadata.content, metadata.attachments);
       if (!shown.length) return null;
+      if (metadata.role !== 'user') return <AttachmentCards attachments={shown} />;
       const images = shown.filter(isThumbnailable);
       const files = shown.filter((entry) => !isThumbnailable(entry));
       return <>{images.length > 0 && <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={images} /></div>}{files.length > 0 && <div data-user-files className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={files} /></div>}</>;
@@ -767,6 +775,7 @@ export function ChatWindow({
 
   const composer = (
     <DraftChatComposer
+      ref={chatComposer}
       draftKey={draftKey}
       revealAnnotationSource={setAnnotationJump}
       spaceId={spaceId}
@@ -1018,6 +1027,7 @@ export function ChatWindow({
                     <ChatMessageSkeleton />
                   </div>
                 ) : (
+                  <AttachmentImageSizes attachments={chatAttachments}>
                   <MessageStream
                     key={chatId ?? 'new'}
                     sessionId={streamId}
@@ -1038,6 +1048,7 @@ export function ChatWindow({
                     onInlinePlanVisibilityChange={onInlinePlanVisibilityChange}
                     conversation={conversation}
                   />
+                  </AttachmentImageSizes>
                 )}
               </PreviewSequenceProvider>
               </TopRightChipStackProvider>

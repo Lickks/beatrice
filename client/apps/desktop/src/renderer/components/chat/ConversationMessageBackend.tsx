@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import type { PluggableList } from 'unified';
 import type { ChatQuote } from '@/lib/chatQuotes';
 
 /** Backend-owned operations. An absent callback is an unavailable capability. */
@@ -26,8 +27,10 @@ export interface ConversationMessageBackend {
   renderAttachments?: (clientId: string) => ReactNode;
   renderFailure?: (clientId: string) => ReactNode;
   transformMarkdown?: (content: string) => string;
+  remarkPlugins?: PluggableList;
+  renderUserMarkdown?: (content: string) => ReactNode | null;
   renderLink?: (href: string, children: ReactNode) => ReactNode;
-  renderImage?: (src: string, alt: string) => ReactNode;
+  renderImage?: (src: string, alt: string, dimensions?: { width?: string | number; height?: string | number }) => ReactNode;
 }
 
 const Context = createContext<ConversationMessageBackend | null>(null);

@@ -554,6 +554,7 @@
     "addComment": "コメントに追加",
     "confirmAdd": "注釈を追加",
     "save": "注釈を保存",
+    "sendDraft": "下書き全体を送信",
     "noteLabel": "コメント",
     "notePlaceholder": "コメントを追加…",
     "count_one": "{{count}}件の注釈",
@@ -666,6 +667,11 @@
       "title": "実行中のデジタル社員に返信するとき",
       "steer": "現在のターンに織り込む",
       "after_run": "今回のターン終了後に開始"
+    },
+    "imageLayout": {
+      "title": "コメントの画像レイアウト",
+      "thumbnails": "サムネイル",
+      "full": "フルサイズ"
     }
   },
   "peek": {

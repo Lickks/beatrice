@@ -970,6 +970,7 @@ class NativeChatService:
                         uploader_type=attachment.uploader_type, uploader_id=attachment.uploader_id,
                         filename=attachment.filename, content_type=attachment.content_type,
                         size_bytes=attachment.size_bytes, embedded=attachment.embedded,
+                        image_width=attachment.image_width, image_height=attachment.image_height,
                         created_at=attachment.created_at,
                     ))
             _publish_chat(session, target, "chat:session_created")

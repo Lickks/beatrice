@@ -51,6 +51,7 @@ import { decodeTeamError, teamApi } from '../../api';
 import { draftKeys } from '../../comments/drafts';
 import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
+import { useComposerPrefs } from '../../comments/composerPrefs';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { useConditionNames } from '../../wakeups/useConditionNames';
@@ -554,6 +555,7 @@ const CommentCard = memo(function CommentCard({
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
+  const { imageLayout } = useComposerPrefs();
   const { t: tr } = useTranslation('teamRuns');
   const catalog = useIssueCatalog();
   const edits = useContext(TimelineEditsContext);
@@ -892,7 +894,7 @@ const CommentCard = memo(function CommentCard({
             ) : open ? (
               // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
               <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
-                <TeamMarkdown content={text} />
+                <TeamMarkdown content={text} attachments={comment.attachments} compactImages={imageLayout === 'thumbnails'} />
                 {long && expanded && (
                   <button
                     type="button"
@@ -924,7 +926,7 @@ const CommentCard = memo(function CommentCard({
           </>
         )}
         {/* 从正文嵌入的图 / 文件卡片在正文里显示，不在这里再列 */}
-        <AttachmentCards attachments={comment.attachments.filter((a) => !a.embedded)} {...removal} />
+        <AttachmentCards attachments={comment.attachments.filter((a) => !a.embedded)} {...removal} imageLayout={imageLayout} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
         {supplement && (
           <div className={cn('mt-1 text-xs', SUPPLEMENT_TONE[supplement.status])} data-supplement={supplement.status}>
@@ -980,7 +982,13 @@ const Thread = memo(function Thread({
         .map((c) => ({ id: c.id, name: catalog.actorName(c.author_type, c.author_id), revision: c.revision })),
     [root, replies, catalog],
   );
-  const annotate = useCommentAnnotations({ draftKey, sources, onAdded: focusReply });
+  const annotate = useCommentAnnotations({
+    draftKey, sources, onAdded: focusReply,
+    onSendRequested: () => {
+      setExpanded(true);
+      if (threadFolded) toggleThread();
+    },
+  });
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
   const thread = resolveThreadVisibility(resolved, expanded, root.conclusion_comment_id, Boolean(root.quick_action_id));

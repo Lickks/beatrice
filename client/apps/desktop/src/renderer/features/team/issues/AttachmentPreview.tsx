@@ -27,6 +27,7 @@ import { decodeTeamError, teamApi } from '../api';
 import { TeamTip } from '../components/TeamTip';
 import { TeamMarkdown } from './mentions';
 import { HtmlFrame, PreviewDialog, ReloadButton } from './preview';
+import { externalImageUrl } from './markdownMedia';
 import { PREVIEW_MAX_BYTES, previewKind, structuredKind, TEXT_PREVIEW_MAX_BYTES, type PreviewFile, type PreviewKind } from './previewKind';
 import { CsvTable, JsonTree } from './StructuredViews';
 
@@ -123,8 +124,9 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   const kind = previewKind(file.filename, file.content_type);
   const limit = kind && TEXT_KINDS.has(kind) ? TEXT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
   const tooLarge = file.size_bytes > limit;
+  const remoteImage = file.external_image_url ? externalImageUrl(file.external_image_url) : null;
   // PDF 由 PdfPreview 自己读字节
-  const fetchHere = kind !== null && kind !== 'pdf' && !tooLarge;
+  const fetchHere = kind !== null && kind !== 'pdf' && !tooLarge && !file.external_image_url;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   // 表格 / 树 ↔ 原文；html 的「源码」同一个开关
   const { downloading, download: save } = useAttachmentDownload(file.url ? `url:${file.url}` : `blob:${file.blob_id}`);
@@ -186,10 +188,11 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
     </button>
   );
 
-  if (kind === 'image' && mediaUrl)
+  const image = remoteImage ?? mediaUrl;
+  if (kind === 'image' && image)
     return (
       <>
-        <ImageLightbox src={mediaUrl} onClose={onClose} />
+        <ImageLightbox src={image} onClose={onClose} browserImage={Boolean(remoteImage)} />
         {sequence && <SequenceNav sequence={sequence} floating />}
       </>
     );
@@ -226,7 +229,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
         {t('attachment.previewLoading')}
       </div>
     );
-  else if (kind === 'html' && !source) body = <HtmlFrame key={reloads} html={text ?? ''} title={file.filename} />;
+  else if (kind === 'html' && !source) body = <HtmlFrame key={reloads} html={text ?? ''} title={file.filename} fit />;
   else if (structured && text !== null && !source) body = structured === 'json' ? <JsonTree text={text} /> : <CsvTable text={text} delimiter={structured === 'tsv' ? '\t' : ','} />;
   else if (kind === 'markdown')
     body = (

@@ -112,6 +112,8 @@ const FIT_VIEWPORT: LightboxViewport = { scale: 1, tx: 0, ty: 0 };
 interface ImageLightboxProps {
   src: string;
   onClose: () => void;
+  /** 直接由浏览器显示外链，不通过主进程请求图片字节。 */
+  browserImage?: boolean;
   /**
    * Stable identity of the clicked gallery item. Needed when the source lives
    * inside an iframe, where the host DOM active-marker fallback cannot reach.
@@ -333,6 +335,7 @@ function resolveStartIndexInFull(full: readonly GalleryImage[], src: string): nu
 export function ImageLightbox({
   src,
   onClose,
+  browserImage = false,
   enableGallery = false,
   galleryId,
   sessionId: sessionIdProp,
@@ -810,7 +813,7 @@ export function ImageLightbox({
   // "当前所见"——烧录合成图;文件级动作(默认应用打开/定位目录)指向原图
   // 文件(合成图没有磁盘实体)。
   const { canCopy, canReveal, canOpenWith, canSaveAs, canSendToChat, canOpenInBrowser } =
-    mediaActionCapabilities(currentSrc, backend ? Boolean(backend.attachImage) : Boolean(chatSessionId));
+    mediaActionCapabilities(browserImage ? '' : currentSrc, backend ? Boolean(backend.attachImage) : Boolean(chatSessionId));
   // 远程会话图:origUrl 是 workdir 内文件时,"打开所在目录"经侧边栏文件浏览器
   // 定位远端目录(被控端文件本机 Finder 无从 reveal;缓存图在 workdir 外,
   // 文件浏览器根覆盖不到,不提供)。
@@ -1144,6 +1147,7 @@ export function ImageLightbox({
           src={currentSrc}
           alt=""
           draggable={false}
+          referrerPolicy={browserImage ? 'no-referrer' : undefined}
           style={{
             display: 'block',
             // viewBox-only SVG 在 shrink-to-fit 容器中仅靠 max-* 会塌成 0×0；

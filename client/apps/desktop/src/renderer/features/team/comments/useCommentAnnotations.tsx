@@ -7,7 +7,7 @@
  *
  * 用法：card 根元素挂 `ref={cardRef} {...captureProps}`，可批注的正文挂 `data-comment-content={id}`，再渲染 `popup`。
  */
-import { MessageSquarePlus, Trash2 } from 'lucide-react';
+import { ArrowUp, MessageSquarePlus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -23,7 +23,7 @@ import {
   type ReplyAnnotation,
 } from './annotations';
 import { TeamTip } from '../components/TeamTip';
-import { commentDrafts, registerAnnotationEditor, useDraftAnnotations } from './drafts';
+import { cancelAnnotationSubmit, commentDrafts, registerAnnotationEditor, requestAnnotationSubmit, useDraftAnnotations } from './drafts';
 import { SelectionFloat } from './SelectionFloat';
 
 type Anchor = { id: string; range: Range; root: HTMLElement };
@@ -42,12 +42,16 @@ export function useCommentAnnotations({
   sources,
   enabled = true,
   onAdded,
+  onSendRequested,
+  onSubmitDraft,
   forComment = false,
 }: {
   draftKey: string;
   sources: AnnotationSource[];
   enabled?: boolean;
   onAdded?: () => void;
+  onSendRequested?: () => void;
+  onSubmitDraft?: () => void;
   /** 任务描述：工具条叫「加入评论」，进新评论草稿 */
   forComment?: boolean;
 }) {
@@ -173,6 +177,7 @@ export function useCommentAnnotations({
   }, []);
 
   useEffect(() => registerAnnotationEditor(draftKey, editAnnotation), [draftKey, editAnnotation]);
+  useEffect(() => () => cancelAnnotationSubmit(draftKey), [draftKey]);
 
   const limitError = useCallback((quote: string) =>
     quote.length > MAX_ANNOTATION_QUOTE_LENGTH
@@ -217,12 +222,16 @@ export function useCommentAnnotations({
     };
   }, [add, enabled]);
 
-  const confirmNote = () => {
+  const confirmNote = (sendDraft = false) => {
     if (!editor || !editor.annotation.note.trim()) return;
     if (editor.existing) commentDrafts.updateAnnotation(draftKey, editor.annotation.id, editor.annotation.note);
     else if (!commentDrafts.addAnnotation(draftKey, editor.annotation)) return setError(limitError(''));
     close();
-    if (!editor.existing) onAddedRef.current?.();
+    if (sendDraft) {
+      onSendRequested?.();
+      if (onSubmitDraft) onSubmitDraft();
+      else requestAnnotationSubmit(draftKey);
+    } else if (!editor.existing) onAddedRef.current?.();
   };
 
   const markerRanges = useMemo(() => {
@@ -264,7 +273,7 @@ export function useCommentAnnotations({
         >
           <div className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
             {editing ? (
-              <div className="flex w-80 max-w-[calc(100vw-26px)] flex-col gap-1">
+              <div className="flex w-64 max-w-[calc(100vw-26px)] flex-col gap-1">
                 <textarea
                   ref={inputRef}
                   autoFocus
@@ -278,11 +287,11 @@ export function useCommentAnnotations({
                     setError(null);
                   }}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
                       e.preventDefault();
                       e.stopPropagation();
-                      confirmNote();
+                      if (!e.repeat) confirmNote(e.metaKey || e.ctrlKey);
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
                       e.stopPropagation();
@@ -311,10 +320,17 @@ export function useCommentAnnotations({
                     disabled={!editing.note.trim()}
                     aria-keyshortcuts="Enter"
                     className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)] disabled:opacity-50"
-                    onClick={confirmNote}
+                    onClick={() => confirmNote()}
                   >
                     {confirmLabel}
                   </button>
+                  <TeamTip text={t('annotation.sendDraft')}>
+                    <button type="button" aria-label={t('annotation.sendDraft')} aria-keyshortcuts="Control+Enter Meta+Enter"
+                      disabled={!editing.note.trim()} onClick={() => confirmNote(true)}
+                      className="flex size-7 items-center justify-center rounded-md bg-[var(--surface-chip)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50">
+                      <ArrowUp size={14} />
+                    </button>
+                  </TeamTip>
                 </div>
               </div>
             ) : (

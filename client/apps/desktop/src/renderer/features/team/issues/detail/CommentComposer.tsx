@@ -37,7 +37,7 @@ import { refreshCreatedIssue } from '../../query/issueUpdaters';
 import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
-import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
+import { commentDrafts, draftKeys, registerAnnotationSubmitter, useCommentDraft } from '../../comments/drafts';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger, type RoutingMention } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
@@ -489,16 +489,24 @@ export function CommentComposer({
   const attachmentsBlockSteer = Boolean(attachedCount && steerByDefault && (choice ?? 'steer') === 'steer');
   const activeName = activeRun ? activeRun.employee_name || catalog.actorName('employee', activeRun.employee_id) : '';
 
-  const trayIds = trayFiles.map((f) => f.id);
-  const sendIds = () => ({ attachment_ids: trayIds, inline_attachment_ids: embeddedIds });
+  const sending = useRef(false);
   const send = async () => {
-    if (!canSend) return;
-    if (editor.current?.hasActiveUploads()) {
+    if (sending.current) return;
+    if (uploadingInline || tray.uploading || editor.current?.hasActiveUploads()) {
       setError(t('upload.blocked'));
       return;
     }
     editor.current?.flush();
     const markdown = latestMd.current;
+    const draft = commentDrafts.get(draftKey);
+    const annotations = draft.annotations;
+    const replyParent = draft.replyTarget?.commentId ?? parentId;
+    if (draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId)) return;
+    if (!hasReplyIntent(markdown, annotations)) return;
+    const attachmentIds = draft.attachments.filter((file) => !file.embedded).map((file) => file.id);
+    const inlineIds = draft.attachments.filter((file) => file.embedded && markdown.includes(`attachment://${file.id}`)).map((file) => file.id);
+    const files = { attachment_ids: attachmentIds, inline_attachment_ids: inlineIds };
+    sending.current = true;
     setBusy(true);
     try {
       const linked = await linkIssueRefs(markdown, prefix, issue.space_id);
@@ -506,7 +514,7 @@ export function CommentComposer({
         const comment = await teamApi.patch<TeamComment>(`/team/v1/comments/${editing.id}`, {
           content: linked,
           expected_revision: editing.revision,
-          ...sendIds(),
+          ...files,
           suppress_employee_ids: [...suppressed],
         });
         commentDrafts.clear(draftKey);
@@ -526,11 +534,13 @@ export function CommentComposer({
       const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
         content: body,
         parent_id: replyParent ?? null,
-        ...sendIds(),
+        ...files,
         suppress_employee_ids: [...suppressed],
-        steer_run_ids: activeRun && action === 'steer' ? [activeRun.id] : [],
+        steer_run_ids: activeRun && action === 'steer' && !attachmentIds.length && !inlineIds.length ? [activeRun.id] : [],
       });
-      if (latestMd.current === markdown) {
+      const current = commentDrafts.get(draftKey);
+      const noNewParts = current.annotations === annotations && current.attachments === draft.attachments;
+      if (latestMd.current === markdown && noNewParts) {
         commentDrafts.clear(draftKey);
         editor.current?.clear();
         // 发完就收起光标：编辑器有焦点时会吞掉页面快捷键（顶层评论和回复共用这里）
@@ -538,9 +548,19 @@ export function CommentComposer({
         latestMd.current = '';
         setMarkdown('');
       } else {
-        // 发送期间又敲了字：新内容留着，只摘掉已发出去的批注和附件
-        for (const a of annotations) commentDrafts.removeAnnotation(draftKey, a.id);
-        for (const id of [...embeddedIds, ...trayIds]) commentDrafts.removeAttachment(draftKey, id);
+        // 正文、批注或附件在发送期间有新改动，只摘掉这次发送的部分。
+        if (latestMd.current === markdown) {
+          editor.current?.clear();
+          latestMd.current = '';
+          setMarkdown('');
+          commentDrafts.setContent(draftKey, '');
+        }
+        for (const a of annotations) {
+          if (current.annotations.some((entry) => entry.id === a.id && entry.note === a.note)) {
+            commentDrafts.removeAnnotation(draftKey, a.id);
+          }
+        }
+        for (const id of [...inlineIds, ...attachmentIds]) commentDrafts.removeAttachment(draftKey, id);
       }
       picker.setTrigger(null);
       setPreview(null);
@@ -552,9 +572,13 @@ export function CommentComposer({
     } catch (e) {
       setError(decodeTeamError(e).message);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => registerAnnotationSubmitter(draftKey, () => void sendRef.current()), [draftKey]);
 
   const cancel = onCancel
     ? () => {

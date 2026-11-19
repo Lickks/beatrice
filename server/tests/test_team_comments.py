@@ -201,25 +201,28 @@ def test_embedded_attachments_are_marked_and_kept() -> None:
     e = Env()
 
     def upload(name: str) -> dict:
-        return e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"png",
-                               headers={**e.alice["headers"], "X-Filename": name, "Content-Type": "image/png"}
+        image = bytes.fromhex("474946383961a0007800000000")
+        return e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=image,
+                               headers={**e.alice["headers"], "X-Filename": name, "Content-Type": "image/gif"}
                                ).json()["result"]
 
-    pasted, clip = upload("pasted.png"), upload("clip.png")
+    pasted, clip = upload("pasted.gif"), upload("clip.gif")
     r = e.req("PATCH", f"/issues/{e.issue['id']}", e.alice,
               json={"attachment_ids": [clip["id"]], "inline_attachment_ids": [pasted["id"]]})
     flags = {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}
-    assert flags == {"pasted.png": True, "clip.png": False}
+    assert flags == {"pasted.gif": True, "clip.gif": False}
     c = e.post(content="![x](attachment://%s)" % pasted["id"], inline_attachment_ids=[pasted["id"]],
                attachment_ids=[clip["id"]])
-    assert {a["filename"]: a["embedded"] for a in c["attachments"]} == {"pasted.png": True, "clip.png": False}
+    assert {a["filename"]: a["embedded"] for a in c["attachments"]} == {"pasted.gif": True, "clip.gif": False}
+    assert {(a["image_width"], a["image_height"]) for a in c["attachments"]} == {(160, 120)}
     path = f"/issues/{e.issue['id']}/timeline/attachments"
     album = e.req("GET", path).json()["result"]
     assert [a["comment_id"] for a in album] == [None, None, c["id"], c["id"]]
+    assert {(a["image_width"], a["image_height"]) for a in album} == {(160, 120)}
     assert e.req("GET", path, e.carol).status_code == 404
     # 任务描述改成不含图：附件记录还在，仍是 embedded
     r = e.req("PATCH", f"/issues/{e.issue['id']}", e.alice, json={"description": "no image now"})
-    assert {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}["pasted.png"] is True
+    assert {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}["pasted.gif"] is True
 
 
 def test_timeline_merges_comments_and_activity() -> None:

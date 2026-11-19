@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../../api', async (orig) => {
@@ -11,9 +11,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
 
 import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamMarkdown } from '../../issues/mentions';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('TeamMarkdown (real MarkdownRenderer)', () => {
   it('renders structured mentions as chips and leaves escaped annotation quotes as text', () => {
@@ -34,6 +40,51 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     const code = container.querySelector('pre');
     expect(code?.querySelector('br')).toBeNull();
     expect(code?.textContent).toContain('a\nb');
+  });
+
+  it('opens Markdown, HTML and referenced images in the order the reader sees them', async () => {
+    const content = [
+      '![first](https://example.test/first.png)',
+      '<img src="https://example.test/photo?x=1&amp;y=2" alt="second">',
+      '![third][image]',
+      '',
+      '[image]: https://example.test/third.png',
+      '',
+      '`<img src="https://example.test/in-code.png">`',
+      '<!-- <img src="https://example.test/in-comment.png"> -->',
+    ].join('\n');
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={content} /></IssueCatalogProvider>);
+    expect(screen.getAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(['first', 'second', 'third']);
+    fireEvent.click(screen.getByRole('img', { name: 'second' }));
+    await waitFor(() => expect(document.querySelector('[data-lightbox]')?.getAttribute('data-lightbox')).toBe('https://example.test/photo?x=1&y=2'));
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.next' }));
+    await waitFor(() => expect(document.querySelector('[data-lightbox]')?.getAttribute('data-lightbox')).toBe('https://example.test/third.png'));
+    expect((screen.getByRole('button', { name: 'attachment.next' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.previous' }));
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.previous' }));
+    await waitFor(() => expect(document.querySelector('[data-lightbox]')?.getAttribute('data-lightbox')).toBe('https://example.test/first.png'));
+  });
+
+  it('reserves the declared box and defers the browser request until the image is visible', () => {
+    let onVisible: IntersectionObserverCallback | undefined;
+    class ImageObserver {
+      constructor(callback: IntersectionObserverCallback) { onVisible = callback; }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', ImageObserver);
+    const image = '<img src="https://example.test/wide" alt="wide" width="1200" height="600">';
+    const { container } = render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={image} compactImages /></IssueCatalogProvider>);
+    const placeholder = container.querySelector<HTMLElement>('[data-team-image-layout="thumbnail"]');
+    expect(placeholder?.style.width).toBe('224px');
+    expect(placeholder?.style.aspectRatio).toBe('2 / 1');
+    expect(screen.queryByRole('img', { name: 'wide' })).toBeNull();
+    act(() => onVisible!([{ isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver));
+    const loaded = screen.getByRole('img', { name: 'wide' });
+    expect(loaded.getAttribute('src')).toBe('https://example.test/wide');
+    expect(loaded.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(loaded.getAttribute('width')).toBe('1200');
+    expect(loaded.getAttribute('height')).toBe('600');
   });
 });
 

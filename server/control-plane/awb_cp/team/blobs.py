@@ -24,6 +24,7 @@ from starlette.types import Message, Receive, Scope, Send
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import models as tm, project_access as access
+from awb_cp.team.image_metadata import IMAGE_HEADER_LIMIT, image_size, may_have_image_header
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     TeamContext,
@@ -41,6 +42,20 @@ log = logging.getLogger(__name__)
 
 #: 单个文件上限（项目 zip 也走这里）
 MAX_BLOB_BYTES = 512 * 1024 * 1024
+
+
+class _BlobUploadReader(_UploadReader):
+    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, *, capture_image: bool):
+        super().__init__(stream, loop, MAX_BLOB_BYTES, allow_empty=True)
+        self.header = bytearray()
+        self.capture_image = capture_image
+
+    def read(self, n: int = -1) -> bytes:
+        data = super().read(n)
+        remaining = IMAGE_HEADER_LIMIT - len(self.header)
+        if self.capture_image and remaining > 0:
+            self.header.extend(data[:remaining])
+        return data
 
 
 class _RequestBodyStream:
@@ -133,6 +148,8 @@ def blob_view(row: tm.TeamBlob) -> dict[str, Any]:
         "filename": row.filename,
         "content_type": row.content_type,
         "size_bytes": int(row.size_bytes),
+        "image_width": row.image_width,
+        "image_height": row.image_height,
         "sha256": row.sha256,
         "created_at": row.created_at,
     }
@@ -153,14 +170,18 @@ def save_blob(
     if len(data) > MAX_BLOB_BYTES:
         raise TeamError("file too large", "team_blob_too_large", status=413)
     blob_id = new_id("tblob")
+    filename = filename or "file"
     content_type = (content_type or "application/octet-stream")[:256]  # 列宽 256，截断后对象存储和库里一致
     ctx.objects.put_bytes(blob_key(blob_id), data, content_type=content_type)
+    width, height = image_size(data) if may_have_image_header(filename, content_type) else (None, None)
     row = tm.TeamBlob(
         id=blob_id,
         space_id=space_id,
-        filename=(filename or "file")[:512],
+        filename=filename[:512],
         content_type=content_type,
         size_bytes=len(data),
+        image_width=width,
+        image_height=height,
         sha256=hashlib.sha256(data).hexdigest(),
         created_by_type=created_by_type,
         created_by_id=created_by_id,
@@ -192,8 +213,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         key = blob_key(blob_id)
         content = (content_type or "application/octet-stream")[:256]
         filename = (unquote(x_filename or "file"))[:512]
-        reader = _UploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(),
-                               MAX_BLOB_BYTES, allow_empty=True)
+        reader = _BlobUploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(),
+                                   capture_image=may_have_image_header(filename, content))
 
         def store() -> dict[str, Any]:
             # 对象存储写、sha256 都是阻塞活，放线程里跑；每读一块回事件循环 await，保持背压。
@@ -215,6 +236,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if isinstance(error, ClientDisconnect):
                     raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
                 raise
+            width, height = image_size(bytes(reader.header))
             with ctx.session() as session:
                 row = tm.TeamBlob(
                     id=blob_id,
@@ -222,6 +244,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     filename=filename,
                     content_type=content,
                     size_bytes=reader.size,
+                    image_width=width,
+                    image_height=height,
                     sha256=reader.digest.hexdigest(),
                     created_by_type=ACTOR_MEMBER,
                     created_by_id=user["id"],

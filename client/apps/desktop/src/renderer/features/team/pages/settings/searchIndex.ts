@@ -17,6 +17,7 @@ const ROWS: { tab: string; anchor: string; label: string; hint?: string }[] = [
   { tab: 'members', anchor: 'add', label: 'teamSpaces:members.addTitle' },
   { tab: 'preferences', anchor: 'sticky-comment-bar', label: 'teamIssues:prefs.sticky' },
   { tab: 'preferences', anchor: 'running-employee-reply', label: 'teamIssues:prefs.runningReply.title' },
+  { tab: 'preferences', anchor: 'comment-image-layout', label: 'teamIssues:prefs.imageLayout.title' },
   { tab: 'preferences', anchor: 'floating-chat', label: 'teamChat:floating.setting' },
   { tab: 'preferences', anchor: 'quick-chat-employee', label: 'teamChat:floating.quickEmployee' },
 ];

@@ -43,12 +43,11 @@ def render() -> str:
         if keys:
             body = body.rstrip() + ", \n" + ", \n".join(keys)
         rendered = body.rstrip() + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
-        if table.name in {"team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
+        if table.name in {"team_attachments", "team_blobs", "team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
                           "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers",
-                          "team_project_members", "team_project_folders", "team_project_preferences"}:
+                          "team_project_members", "team_project_folders", "team_project_preferences",
+                          "team_chat_guidance", "team_chat_wakeups", "team_members"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
-        if table.name == "team_blobs":
-            rendered = rendered.replace("\tproject_id VARCHAR(64), ", "\tproject_id VARCHAR(64),")
         parts.append(rendered)
     parts.append(END)
     return "\n\n".join(parts) + "\n"
@@ -147,6 +146,18 @@ def project_access_upgrade() -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def image_sizes_upgrade() -> str:
+    parts = ["-- BEGIN TEAM IMAGE SIZES"]
+    for table in ("team_blobs", "team_attachments"):
+        for column in ("image_width", "image_height"):
+            parts.append(f"SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS "
+                         f"WHERE TABLE_SCHEMA = @db AND TABLE_NAME = '{table}' AND COLUMN_NAME = '{column}'), "
+                         f"'DO 0', 'ALTER TABLE {table} ADD COLUMN {column} INTEGER NULL');\n"
+                         "PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;")
+    parts.append("-- END TEAM IMAGE SIZES")
+    return "\n\n".join(parts) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
@@ -164,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         ("alter-control-1.5.0-to-1.6.0.sql", "NATIVE CHAT SCHEMA", native_upgrade()),
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM PROJECT ACCESS", project_access_upgrade()),
+        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM IMAGE SIZES", image_sizes_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")

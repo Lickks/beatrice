@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { TeamTip } from '../components/TeamTip';
+import type { CommentImageLayout } from '../comments/composerPrefs';
 import type { PreviewSequence } from './AttachmentPreview';
 import { rememberLocalBlob, useImageThumb } from './attachmentMedia';
 import { ImageThumb } from './attachmentThumb';
@@ -46,6 +47,8 @@ export interface UploadedBlob {
   filename: string;
   size_bytes: number;
   content_type: string;
+  image_width?: number | null;
+  image_height?: number | null;
   /** 从正文粘贴 / 拖入嵌进去的（评论草稿里用来区分「正文里的」和「附件小条里的」） */
   embedded?: boolean;
 }
@@ -333,6 +336,7 @@ export interface SequenceFile extends PreviewFile {
 }
 
 const OpenAtContext = createContext<((id: string) => boolean) | null>(null);
+export const useOpenPreviewItem = () => useContext(OpenAtContext);
 
 /**
  * 一页里的附件排成一串（任务页：描述 + 每条评论；对话：每条消息）。串里能预览的附件点开后用同一个预览弹窗，可翻上一个 / 下一个，
@@ -344,7 +348,7 @@ export function PreviewSequenceProvider({ items, children }: { items: SequenceFi
   const [open, setOpen] = useState<{ list: SequenceFile[]; index: number } | null>(null);
   const openAt = useCallback((id: string) => {
     const list = itemsRef.current.filter((f) => previewKind(f.filename, f.content_type) !== null);
-    const index = list.findIndex((f) => f.id === id);
+    const index = list.findIndex((f) => f.id === id || f.blob_id === id || f.external_image_url === id);
     if (index < 0) return false;
     setOpen({ list, index });
     return true;
@@ -373,11 +377,13 @@ function AttachmentItem({
   onOpen,
   canDelete,
   onDelete,
+  imageLayout,
 }: {
   a: TeamAttachment;
   onOpen: () => void;
   canDelete: boolean;
   onDelete?: (a: TeamAttachment) => void;
+  imageLayout?: CommentImageLayout;
 }) {
   const { t } = useTranslation('teamIssues');
   const { downloading, download } = useAttachmentDownload(`blob:${a.blob_id}`);
@@ -404,8 +410,10 @@ function AttachmentItem({
   // 图片：缩略图原位铺开，文件名在下面一行，下载 / 删除悬停时浮在右上角
   if (image && thumb.state !== 'failed')
     return (
-      <span className="group/att relative inline-flex max-w-[320px] flex-col gap-1 text-xs" data-attachment-id={a.id}>
-        <ImageThumb file={a} thumb={thumb} innerRef={ref} variant="inline" onOpen={onOpen} />
+      <span className={cn('group/att relative inline-flex flex-col gap-1 text-xs',
+        imageLayout === 'full' ? 'basis-full max-w-full' : 'max-w-[320px]')} data-attachment-id={a.id}>
+        <ImageThumb file={a} thumb={thumb} innerRef={ref}
+          variant={imageLayout === 'full' ? 'full' : imageLayout === 'thumbnails' ? 'thumbnail' : 'inline'} onOpen={onOpen} />
         <span className="truncate text-[var(--text-tertiary)]">{a.filename}</span>
         <span className="absolute right-1 top-1 flex gap-0.5 rounded bg-[var(--surface-chip)] opacity-0 shadow-sm focus-within:opacity-100 group-hover/att:opacity-100">{buttons}</span>
       </span>
@@ -426,10 +434,12 @@ export function AttachmentCards({
   attachments,
   canDelete,
   onDelete,
+  imageLayout,
 }: {
   attachments: TeamAttachment[];
   canDelete?: (a: TeamAttachment) => boolean;
   onDelete?: (a: TeamAttachment) => void;
+  imageLayout?: CommentImageLayout;
 }) {
   const openAt = useContext(OpenAtContext);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
@@ -437,7 +447,8 @@ export function AttachmentCards({
   return (
     <div className="mt-1.5 flex flex-wrap items-start gap-1.5">
       {attachments.map((a) => (
-        <AttachmentItem key={a.id} a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))} onDelete={onDelete} />
+        <AttachmentItem key={a.id} a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))}
+          onDelete={onDelete} imageLayout={imageLayout} />
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </div>

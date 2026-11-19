@@ -434,7 +434,7 @@ interface MarkdownRendererProps {
    */
   renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
   /** 调用方接管某些图片的渲染（Team 的附件图片）：返回 null / undefined 走默认图片。src 是 urlTransform 之后的值 */
-  renderImage?: (src: string, alt: string) => ReactNode | null | undefined;
+  renderImage?: (src: string, alt: string, dimensions?: { width?: string | number; height?: string | number }) => ReactNode | null | undefined;
   /**
    * 调用方接管某些代码块的渲染（Team 的 ```html 就地预览）：拿到语言、原文和围栏 info 串里语言后面的部分
    * （如 `title="…"`），返回 null / undefined 走默认代码块。不传时代码块渲染不变（Solo 不传）。
@@ -1834,6 +1834,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   const backend = useConversationMessageBackend();
   renderLink ??= backend?.renderLink;
   renderImage ??= backend?.renderImage;
+  extraRemarkPlugins ??= backend?.remarkPlugins;
   // Solo 回复里的裸任务编号（Team 的对话由 backend.transformMarkdown 换）
   const soloLinked = useSoloIssueIdentifierLinks(content, !backend && !!renderRichAnswers);
   const markdownContent = backend?.transformMarkdown?.(content) ?? soloLinked;
@@ -1949,7 +1950,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         : {}),
       img: ({ src, alt, node, ...props }) => {
         if (src === CODEX_GENERATED_IMAGE_PLACEHOLDER) return null;
-        const custom = src ? renderImage?.(src, alt ?? '') : null;
+        const custom = src ? renderImage?.(src, alt ?? '', { width: props.width, height: props.height }) : null;
         if (custom) return custom;
         const rawLocalSrc = node?.properties?.[RAW_LOCAL_IMAGE_SRC_PROP];
         const normalized = normalizeMarkdownImageSrc(

@@ -6,7 +6,7 @@
  * 只在编辑器里当一个 `skill` 种类的 chip、在消息气泡里画成 `/名字`。
  */
 import { ImageOff } from 'lucide-react';
-import { memo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
@@ -17,7 +17,9 @@ import { useLinkHoverCard } from '../comments/MentionHoverCard';
 import remarkBreaks from '../comments/remarkBreaks';
 import remarkHighlight from '../comments/remarkHighlight';
 import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachmentImage';
-import { AttachmentPreviewLayer } from './attachments';
+import { AttachmentPreviewLayer, PreviewSequenceProvider, useOpenPreviewItem } from './attachments';
+import { collectTeamPreviewSequence, externalImageUrl, imageDimensions, previewBlobId, renderedAttachmentUrl, remarkTeamHtmlImages } from './markdownMedia';
+import type { TeamAttachment } from './types';
 import { useIssueIdentifierLinks } from './issueRefs';
 
 export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'project' | 'goal' | 'autopilot' | 'all' | 'skill';
@@ -72,11 +74,13 @@ export function chipMentions(content: string): string {
 }
 
 /** 描述 / 评论里的 `attachment://<blob_id>`（图片、文件）：过不了 urlTransform，先换成这个前缀的 https 地址，再由 renderLink / renderImage 画出来。 */
-const ATTACHMENT_HREF = 'https://attachment.beatrice.invalid/';
 const ATTACHMENT_HREF_RE = /^https:\/\/attachment\.beatrice\.invalid\/([0-9A-Za-z_-]+)$/;
 
 export function attachmentLinks(content: string): string {
-  return content.replace(/\]\(attachment:\/\/([0-9A-Za-z_-]+)\)/g, `](${ATTACHMENT_HREF}$1)`);
+  return content
+    .replace(/\]\(attachment:\/\/([0-9A-Za-z_-]+)(?=[\s)])/g, (_match, id: string) => `](${renderedAttachmentUrl(id)}`)
+    .replace(/^( {0,3}\[[^\]]+\]:\s*<?)attachment:\/\/([0-9A-Za-z_-]+)(?=[\s>]|$)/gm,
+      (_match, prefix: string, id: string) => prefix + renderedAttachmentUrl(id));
 }
 
 export function renderMentionLink(href: string, children: ReactNode): ReactNode {
@@ -86,11 +90,14 @@ export function renderMentionLink(href: string, children: ReactNode): ReactNode 
   return m ? <MentionChip kind={m[1] as MentionKind} id={m[2]} label={nodeText(children)} /> : null;
 }
 
-export function renderAttachmentImage(src: string, alt: string): ReactNode {
-  const m = ATTACHMENT_HREF_RE.exec(src);
-  if (m) return <AttachmentImage src={attachmentRef(m[1])} alt={alt} />;
+export function renderAttachmentImage(src: string, alt: string, size?: { width?: string | number; height?: string | number }): ReactNode {
+  const blobId = previewBlobId(src);
+  const dimensions = imageDimensions(size?.width, size?.height);
+  if (blobId) return <AttachmentImage src={attachmentRef(blobId)} alt={alt} dimensions={dimensions} />;
   // 团队里只认附件和 http(s) 图；员工写的本地路径在这里解析不了，给一个说明，不留破图
-  return /^https?:\/\//i.test(src) ? null : <UnresolvedImage name={alt || src} />;
+  return externalImageUrl(src)
+    ? <AttachmentImage src={src} alt={alt} dimensions={dimensions} />
+    : <UnresolvedImage name={alt || src} />;
 }
 
 /** 正文里显示不了的图（本地路径等）：一行灰字说明，不是破图 */
@@ -107,9 +114,10 @@ function UnresolvedImage({ name }: { name: string }) {
 /** 只读渲染里的附件文件链接：点开应用内预览 */
 function AttachmentFileLink({ blobId, name }: { blobId: string; name: string }) {
   const [open, setOpen] = useState(false);
+  const openAt = useOpenPreviewItem();
   return (
     <>
-      <button type="button" data-file-link={blobId} className="text-[var(--msg-link)] underline" onClick={() => setOpen(true)}>
+      <button type="button" data-file-link={blobId} className="text-[var(--msg-link)] underline" onClick={() => openAt?.(blobId) || setOpen(true)}>
         {name}
       </button>
       {open && <AttachmentPreviewLayer file={previewFile(blobId, name)} onClose={() => setOpen(false)} />}
@@ -130,17 +138,32 @@ function renderTeamCodeBlock(language: string, code: string, meta: string | null
 }
 
 // 高亮靠 text 节点的源码位置，要排在拆换行的前面
-const TEAM_REMARK_PLUGINS = [remarkHighlight, remarkBreaks];
+const TEAM_REMARK_PLUGINS = [remarkHighlight, remarkBreaks, remarkTeamHtmlImages];
 
 /**
  * 团队空间里的 Markdown（描述、评论、对话）：复用聊天的 MarkdownRenderer，不开本地路径特权；```html 就地渲染（Solo 不开）；
  * 外链悬停出地址卡片（复制 / 打开）；正文里的裸任务编号（ABC-12）查得到就渲染成任务提及（issueRefs）；`==文字==` 显示成高亮（Solo 聊天不开）。
  */
-export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: string }) {
+export const TeamMarkdown = memo(function TeamMarkdown({ content, attachments, compactImages = false }: {
+  content: string; attachments?: readonly TeamAttachment[]; compactImages?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const linkCard = useLinkHoverCard(box);
   const linked = useIssueIdentifierLinks(content);
-  return (
+  const outerPreview = useOpenPreviewItem();
+  const sequence = useMemo(() => outerPreview ? [] : collectTeamPreviewSequence([{ content, attachments }]),
+    [outerPreview, content, attachments]);
+  const metadata = useMemo(() => new Map(attachments?.map((attachment) => [attachment.blob_id, attachment])), [attachments]);
+  const renderImage = useCallback((src: string, alt: string, size?: { width?: number | string; height?: number | string }) => {
+    const blobId = previewBlobId(src);
+    const attachment = blobId ? metadata.get(blobId) : undefined;
+    const dimensions = imageDimensions(attachment?.image_width, attachment?.image_height) ?? imageDimensions(size?.width, size?.height);
+    if (blobId || externalImageUrl(src)) {
+      return <AttachmentImage src={blobId ? attachmentRef(blobId) : src} alt={alt} dimensions={dimensions} compact={compactImages} />;
+    }
+    return renderAttachmentImage(src, alt);
+  }, [metadata, compactImages]);
+  const rendered = (
     <div ref={box} className="min-w-0 text-sm">
       {linkCard}
       <MarkdownRenderer
@@ -148,10 +171,11 @@ export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: s
         content={attachmentLinks(chipMentions(linked))}
         allowPrivilegedLinks={false}
         renderLink={renderMentionLink}
-        renderImage={renderAttachmentImage}
+        renderImage={renderImage}
         renderCodeBlock={renderTeamCodeBlock}
         extraRemarkPlugins={TEAM_REMARK_PLUGINS}
       />
     </div>
   );
+  return sequence.length ? <PreviewSequenceProvider items={sequence}>{rendered}</PreviewSequenceProvider> : rendered;
 });

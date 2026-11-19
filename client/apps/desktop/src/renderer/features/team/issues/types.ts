@@ -67,6 +67,8 @@ export interface TeamAttachment {
   filename: string;
   content_type: string;
   size_bytes: number;
+  image_width?: number | null;
+  image_height?: number | null;
   uploader_type: string;
   uploader_id: string;
   /** 从正文粘贴 / 拖入嵌进去的：不进下面的附件列表（正文里的图删了也不冒出来） */

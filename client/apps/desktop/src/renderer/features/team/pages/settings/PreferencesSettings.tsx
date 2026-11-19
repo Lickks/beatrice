@@ -123,6 +123,19 @@ function CommentsAndChatSection() {
             className="w-44 max-w-full"
           />
         </div>
+        <div className={SETTINGS_ROW_CLASS} data-settings-anchor="comment-image-layout">
+          <div className="min-w-0 flex-1 text-13 font-medium">{commentT('prefs.imageLayout.title')}</div>
+          <SelectField
+            value={prefs.imageLayout}
+            options={[
+              { value: 'thumbnails', label: commentT('prefs.imageLayout.thumbnails') },
+              { value: 'full', label: commentT('prefs.imageLayout.full') },
+            ]}
+            ariaLabel={commentT('prefs.imageLayout.title')}
+            onValueChange={(imageLayout) => setComposerPrefs({ imageLayout })}
+            className="w-44 max-w-full"
+          />
+        </div>
         <div className={SETTINGS_ROW_CLASS} data-settings-anchor="floating-chat">
           <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.setting')}</div>
           <Switch checked={enabled} aria-label={t('floating.setting')} onCheckedChange={setFloatingChatEnabled} />

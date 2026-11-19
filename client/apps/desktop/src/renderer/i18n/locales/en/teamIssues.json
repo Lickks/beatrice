@@ -561,6 +561,7 @@
     "addComment": "Add to comment",
     "confirmAdd": "Add annotation",
     "save": "Save annotation",
+    "sendDraft": "Send entire draft",
     "noteLabel": "Comment",
     "notePlaceholder": "Add a comment…",
     "count_one": "{{count}} annotation",
@@ -673,6 +674,11 @@
       "title": "When replying to a running digital employee",
       "steer": "Weave into the current turn",
       "after_run": "Start after this turn"
+    },
+    "imageLayout": {
+      "title": "Comment image layout",
+      "thumbnails": "Thumbnails",
+      "full": "Full size"
     }
   },
   "peek": {

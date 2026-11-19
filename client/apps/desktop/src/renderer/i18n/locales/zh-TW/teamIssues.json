@@ -554,6 +554,7 @@
     "addComment": "加入評論",
     "confirmAdd": "新增批註",
     "save": "儲存批註",
+    "sendDraft": "傳送整份草稿",
     "noteLabel": "批註",
     "notePlaceholder": "新增意見…",
     "count_one": "{{count}} 則批註",
@@ -666,6 +667,11 @@
       "title": "回覆正在執行的數位員工時",
       "steer": "織進當前這一輪",
       "after_run": "這一輪結束後開始"
+    },
+    "imageLayout": {
+      "title": "留言圖片版面",
+      "thumbnails": "縮圖",
+      "full": "完整尺寸"
     }
   },
   "peek": {

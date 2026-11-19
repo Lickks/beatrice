@@ -19,6 +19,7 @@ import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
 import { AttachmentPreviewLayer } from '../issues/attachments';
+import { imageDimensions } from '../issues/markdownMedia';
 import { AttachmentImage, previewFile } from './attachmentImage';
 
 // ---------------------------------------------------------------- 附件引用
@@ -27,13 +28,19 @@ function ImageView({ node, selected, editor, deleteNode }: NodeViewProps) {
   const { src, alt } = node.attrs as { src: string; alt: string | null };
   return (
     <NodeViewWrapper as="span" className="inline-block max-w-full align-bottom" contentEditable={false}>
-      <AttachmentImage src={src} alt={alt ?? ''} selected={selected} onDelete={editor.isEditable ? deleteNode : undefined} />
+      <AttachmentImage src={src} alt={alt ?? ''} selected={selected}
+        dimensions={imageDimensions(node.attrs.imageWidth, node.attrs.imageHeight)}
+        onDelete={editor.isEditable ? deleteNode : undefined} />
     </NodeViewWrapper>
   );
 }
 
 /** 行内图片（和 Markdown 一样放在段落里）；src 是 http(s) 地址或 attachment://<blob_id> */
 export const RichImage = Image.configure({ inline: true, allowBase64: false }).extend({
+  addAttributes() {
+    return { ...this.parent?.(), sourceHtml: { default: null, rendered: false },
+      imageWidth: { default: null, rendered: false }, imageHeight: { default: null, rendered: false } };
+  },
   addNodeView: () => ReactNodeViewRenderer(ImageView),
 });
 

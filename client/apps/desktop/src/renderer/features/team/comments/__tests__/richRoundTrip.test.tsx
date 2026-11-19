@@ -62,6 +62,16 @@ describe('所见即所得 Markdown 往返', () => {
     expect(rt(md)).toBe(md);
   });
 
+  it('shows a stored HTML image in the editor while preserving its original markup', () => {
+    const raw = '<img width="80" height="40" alt="note" src="https://example.test/photo?x=1&amp;y=2">';
+    const doc = markdownToDoc(raw, true);
+    expect(doc.content?.[0].content?.[0]).toMatchObject({
+      type: 'image',
+      attrs: { src: 'https://example.test/photo?x=1&y=2', alt: 'note', sourceHtml: raw, imageWidth: 80, imageHeight: 40 },
+    });
+    expect(rt(raw)).toBe(raw);
+  });
+
   it('特殊字符转义后再读回不变形', () => {
     for (const text of ['1 * 2 * 3', 'a_b_c', '#不是标题', '[不是链接]', '前 <b> 后', '~~', '\\反斜杠']) {
       const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };

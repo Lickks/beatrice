@@ -328,6 +328,8 @@ class TeamBlob(ControlBase):
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(String(256), nullable=False, default="application/octet-stream")
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    image_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
     created_by_id: Mapped[str] = _id()
@@ -572,6 +574,8 @@ class TeamAttachment(ControlBase):
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(String(256), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    image_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: 从正文里粘贴 / 拖入嵌进去的（正文引用 ``attachment://``）：附件列表不单列，删掉正文里的引用它也不冒出来
     embedded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

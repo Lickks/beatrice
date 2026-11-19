@@ -536,6 +536,8 @@ function looksLikeCommand(word: string): boolean {
  */
 function ConversationUserReferences({ content, fallback, renderText }: { content: string; fallback: React.ReactNode; renderText: (text: string) => React.ReactNode }) {
   const backend = useConversationMessageBackend();
+  const markdown = backend?.renderUserMarkdown?.(content);
+  if (markdown) return <>{markdown}</>;
   if (!backend?.renderLink || !backend.transformMarkdown) return <>{fallback}</>;
   // 提及、技能、附件（聊天工具发来的消息里，图片 / 文件照 Multica 写在原来的位置）
   const pattern = /(!?)\[([^\]]*)\]\(((?:mention|slash|attachment):\/\/[^\s)]+)\)/g;

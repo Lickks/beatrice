@@ -10,7 +10,8 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
+vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src, browserImage }: { src: string; browserImage?: boolean }) =>
+  <div data-lightbox={src} data-browser-image={browserImage || undefined} /> }));
 vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({
   PdfPreview: ({ relPath }: { relPath: string }) => <div data-pdf={relPath} />,
 }));
@@ -32,7 +33,10 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:acc');
   URL.revokeObjectURL = vi.fn();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('previewKind', () => {
   it('sorts files like Multica utils/preview', () => {
@@ -62,6 +66,8 @@ describe('AttachmentPreview', () => {
   });
 
   it('runs html in the isolated frame and can switch to its source', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480);
     api.readBlob.mockResolvedValue(encode('<h1>acc</h1>'));
     render(<AttachmentPreview file={file('page.html', 'text/html')} onClose={() => {}} />);
     const frame = await waitFor(() => {
@@ -70,10 +76,29 @@ describe('AttachmentPreview', () => {
       return f as HTMLIFrameElement;
     });
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    // 附件不插高度桥，原样交给 main
-    expect(api.mountHtml).toHaveBeenCalledWith('<h1>acc</h1>');
+    const html = api.mountHtml.mock.calls[0][0] as string;
+    expect(html).toContain('<h1>acc</h1>');
+    const id = /const key="__beatriceHtmlFit",id="([^"]+)"/.exec(html)?.[1];
+    expect(id).toBeTruthy();
+    const reportWidth = (source: MessageEventSource | null, width: number, needed: number) =>
+      fireEvent(window, new MessageEvent('message', { source, data: { __beatriceHtmlFit: id, width, needed } }));
+    reportWidth(window, 640, 1280);
+    expect(frame.style.transform).toBe('');
+    reportWidth(frame.contentWindow, 640, 1280);
+    expect(frame.style.width).toBe('1280px');
+    expect(frame.style.height).toBe('960px');
+    expect(frame.style.transform).toBe('scale(0.5)');
+    reportWidth(frame.contentWindow, 1280, 1400);
+    expect(frame.style.transform).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'htmlBlock.source' }));
     expect(document.querySelector('[data-preview-text]')?.textContent).toBe('<h1>acc</h1>');
+  });
+
+  it('displays external images directly in the browser without a blob or project request', () => {
+    const url = 'https://example.test/page?id=12';
+    render(<AttachmentPreview file={{ ...file('external', 'image/*'), blob_id: '', external_image_url: url }} onClose={() => {}} />);
+    expect(document.querySelector('[data-browser-image]')?.getAttribute('data-lightbox')).toBe(url);
+    expect(api.readBlob).not.toHaveBeenCalled();
   });
 
   it('opens images in the zoomable lightbox and pdfs in pdf.js', async () => {

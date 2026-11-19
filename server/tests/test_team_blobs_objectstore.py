@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from urllib.parse import quote
 
 from awb_cp.team import models as tm
@@ -117,6 +118,45 @@ def test_download_cancellation_before_and_after_headers() -> None:
 
     assert asyncio.run(check(True)) == [499]
     assert asyncio.run(check(False)) == [200]
+
+
+def test_image_upload_records_dimensions_with_a_bounded_stream_prefix(object_store, monkeypatch) -> None:
+    from awb_cp.team import blobs
+    from awb_cp.team.image_metadata import IMAGE_HEADER_LIMIT, image_size
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    png_header = bytes.fromhex("89504e470d0a1a0a0000000d494844520000028000000140080200000000000000")
+    image = png_header + b"x" * (IMAGE_HEADER_LIMIT + 1)
+    captured_lengths = []
+
+    def measure(prefix: bytes) -> tuple[int | None, int | None]:
+        captured_lengths.append(len(prefix))
+        return image_size(prefix)
+
+    monkeypatch.setattr(blobs, "image_size", measure)
+    url = f"/team/v1/spaces/{space}/blobs"
+    headers = {**alice["headers"], "X-Filename": "wide.png", "Content-Type": "application/octet-stream"}
+    response = h.client.post(url, content=image, headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert (result["image_width"], result["image_height"]) == (640, 320)
+    assert captured_lengths == [IMAGE_HEADER_LIMIT]
+    assert (result["size_bytes"], result["sha256"]) == (len(image), hashlib.sha256(image).hexdigest())
+    assert object_store.objects[f"team-blobs/{result['id']}"][0] == image
+
+    malformed = h.client.post(url, content=png_header[:24], headers=headers).json()["result"]
+    assert (malformed["image_width"], malformed["image_height"]) == (None, None)
+
+
+def test_jpeg_metadata_respects_browser_orientation() -> None:
+    from awb_cp.team.image_metadata import image_size
+
+    exif = bytes.fromhex("ffe1001e45786966000049492a00080000000100120103000100000006000000")
+    frame = bytes.fromhex("ffc0000b080140028001011100")
+    jpeg = b"\xff\xd8" + exif + frame + b"\xff\xda"
+    assert image_size(jpeg) == (320, 640)
 
 
 def test_upload_checks_membership_and_declared_size_before_reading_and_truncates_content_type(

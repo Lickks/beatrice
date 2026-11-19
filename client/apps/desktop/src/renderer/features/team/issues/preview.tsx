@@ -75,6 +75,8 @@ export function ReloadButton({ onReload, className, disabled = false }: { onRelo
 
 /** 消息里标记高度消息的键；不带它的 postMessage 一律不理 */
 const HEIGHT_KEY = '__beatriceHtmlBlock';
+const FIT_KEY = '__beatriceHtmlFit';
+const MAX_FIT_WIDTH = 2880;
 /** 内联预览的最矮 / 最高（照 Multica DYNAMIC_BLOCK_MIN_BODY_PX / COLLAPSE_AT_PX）；再高就在框里滚动 */
 export const HTML_BLOCK_MIN_PX = 120;
 export const HTML_BLOCK_MAX_PX = 480;
@@ -115,12 +117,74 @@ export function readHeightMessage(data: unknown): number | null {
   return Math.min(Math.max(Math.ceil(m.height), 0), 10_000);
 }
 
-export function HtmlFrame({ html, title, autoHeight = false, className }: { html: string; title: string; autoHeight?: boolean; className?: string }) {
+/** 宽度测量在沙箱内完成，父窗口只读取有上限的布局尺寸。 */
+export function withFitBridge(html: string, id: string): string {
+  const script = [
+    '(function(){',
+    `const key=${JSON.stringify(FIT_KEY)},id=${JSON.stringify(id)};`,
+    'let last="";',
+    'function measure(){',
+    'const root=document.documentElement,body=document.body;',
+    'const clips=(el)=>el&&["hidden","clip"].includes(getComputedStyle(el).overflowX);',
+    'const width=window.innerWidth,client=root.clientWidth;',
+    'const scroll=clips(root)||clips(body)?client:Math.max(root.scrollWidth,body?.scrollWidth||0);',
+    'const needed=width+Math.max(0,Math.ceil(scroll-client));',
+    'const stamp=width+"/"+needed;if(stamp===last)return;last=stamp;',
+    'parent.postMessage({[key]:id,width,needed},"*");',
+    '}',
+    'window.addEventListener("load",measure,true);window.addEventListener("resize",measure);',
+    'document.fonts?.ready.then(measure);',
+    'if(typeof ResizeObserver==="function"){const observer=new ResizeObserver(measure);observer.observe(document.documentElement);',
+    'if(document.body)observer.observe(document.body);}',
+    'measure();})();',
+  ].join('');
+  return `${html}<script>${script}</script>`;
+}
+
+interface FitAttempt { stage: number; width: number; failed: boolean }
+
+export function nextHtmlFit(previous: FitAttempt | null, data: unknown, id: string, stage: number): FitAttempt | null {
+  if (!data || typeof data !== 'object') return previous;
+  const { [FIT_KEY]: doc, width, needed } = data as Record<string, unknown>;
+  if (doc !== id || typeof width !== 'number' || typeof needed !== 'number' ||
+      !Number.isFinite(width) || !Number.isFinite(needed) || width <= 0 || needed < width) return previous;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  const current = previous?.stage === stage ? previous : null;
+  if (current) {
+    // 相对视口继续增长的文档只试一次，回到正常滚动。
+    return !current.failed && near(width, current.width) && needed > width + 1 ? { ...current, failed: true } : current;
+  }
+  return near(width, stage) && needed > width + 1 && needed <= MAX_FIT_WIDTH
+    ? { stage, width: Math.ceil(needed), failed: false } : null;
+}
+
+export function HtmlFrame({ html, title, autoHeight = false, fit = false, className }: {
+  html: string; title: string; autoHeight?: boolean; fit?: boolean; className?: string;
+}) {
   const { t } = useTranslation('teamIssues');
   const frame = useRef<HTMLIFrameElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const bridgeId = useRef('');
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const [fitAttempt, setFitAttempt] = useState<FitAttempt | null>(null);
+
+  useEffect(() => {
+    const element = stage.current;
+    if (!fit || !element) return;
+    const resize = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setArea((before) => before.width === width && before.height === height ? before : { width, height });
+    };
+    resize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fit]);
 
   useEffect(() => {
     let url: string | null = null;
@@ -128,7 +192,9 @@ export function HtmlFrame({ html, title, autoHeight = false, className }: { html
     setSrc(null);
     setFailed(false);
     setHeight(null);
-    const source = autoHeight ? withHeightBridge(html) : html;
+    setFitAttempt(null);
+    bridgeId.current = fit ? crypto.randomUUID() : '';
+    const source = autoHeight ? withHeightBridge(html) : fit ? withFitBridge(html, bridgeId.current) : html;
     teamApi.mountHtml(source + FRAGMENT_NAVIGATION).then(
       (u) => {
         if (gone) void teamApi.unmountHtml(u);
@@ -140,21 +206,29 @@ export function HtmlFrame({ html, title, autoHeight = false, className }: { html
       gone = true;
       if (url) void teamApi.unmountHtml(url);
     };
-  }, [html, autoHeight]);
+  }, [html, autoHeight, fit]);
 
   useEffect(() => {
-    if (!autoHeight) return;
+    if (!autoHeight && !fit) return;
     const onMessage = (e: MessageEvent) => {
       // 每个块共用 window，只认自己这个框发来的
       if (!frame.current || e.source !== frame.current.contentWindow) return;
+      if (fit && stage.current?.clientWidth) {
+        const width = stage.current.clientWidth;
+        setFitAttempt((before) => nextHtmlFit(before, e.data, bridgeId.current, width));
+      }
       const h = readHeightMessage(e.data);
-      if (h !== null) setHeight(h);
+      if (autoHeight && h !== null) setHeight(h);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [autoHeight]);
+  }, [autoHeight, fit]);
 
-  const style = autoHeight ? { height: Math.min(Math.max(height ?? 0, HTML_BLOCK_MIN_PX), HTML_BLOCK_MAX_PX) } : undefined;
+  const fitted = fitAttempt && !fitAttempt.failed && fitAttempt.stage === area.width && area.height > 0 ? fitAttempt : null;
+  const scale = fitted ? area.width / fitted.width : 1;
+  const style = autoHeight ? { height: Math.min(Math.max(height ?? 0, HTML_BLOCK_MIN_PX), HTML_BLOCK_MAX_PX) }
+    : fitted ? { width: fitted.width, height: Math.ceil(area.height / scale), transform: `scale(${scale})`, transformOrigin: 'top left' }
+      : undefined;
   if (failed) {
     return (
       <div className="flex items-center justify-center p-4 text-xs text-[var(--text-tertiary)]" style={style}>
@@ -162,8 +236,7 @@ export function HtmlFrame({ html, title, autoHeight = false, className }: { html
       </div>
     );
   }
-  if (!src) return <div className={cn('w-full', !autoHeight && 'h-full')} style={style} />;
-  return (
+  const content = src ? (
     <iframe
       ref={frame}
       src={src}
@@ -173,5 +246,6 @@ export function HtmlFrame({ html, title, autoHeight = false, className }: { html
       className={cn('block w-full border-0 bg-transparent', !autoHeight && 'h-full', className)}
       style={style}
     />
-  );
+  ) : <div className={cn('w-full', !autoHeight && 'h-full')} style={style} />;
+  return fit ? <div ref={stage} className="h-full w-full overflow-hidden">{content}</div> : content;
 }

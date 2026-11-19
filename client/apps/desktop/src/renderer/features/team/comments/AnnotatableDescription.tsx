@@ -9,6 +9,9 @@ import type { TeamIssue } from '../issues/types';
 import { DESCRIPTION_SOURCE_PREFIX } from './annotations';
 import { draftKeys } from './drafts';
 import { useCommentAnnotations } from './useCommentAnnotations';
+import { AttachmentImageSizes } from './attachmentImage';
+
+const NO_ATTACHMENTS: NonNullable<TeamIssue['attachments']> = [];
 
 export function AnnotatableDescription({ issue, children }: { issue: TeamIssue; /** 给了就渲染它（常驻的描述编辑器），不给渲染只读的 Markdown */ children?: ReactNode }) {
   const catalog = useIssueCatalog();
@@ -25,7 +28,9 @@ export function AnnotatableDescription({ issue, children }: { issue: TeamIssue; 
         data-comment-content={sourceId}
         className="[&_input[type=checkbox]]:mr-1.5 [&_input[type=checkbox]]:size-4 [&_input[type=checkbox]]:align-[-3px] [&_input[type=checkbox]]:accent-[var(--text-primary)]"
       >
-        {children ?? <TeamMarkdown content={issue.description} />}
+        <AttachmentImageSizes attachments={issue.attachments ?? NO_ATTACHMENTS}>
+          {children ?? <TeamMarkdown content={issue.description} attachments={issue.attachments} />}
+        </AttachmentImageSizes>
       </div>
       {/* 浮层是 portal，但 React 事件仍会冒泡到外面的容器 */}
       <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>

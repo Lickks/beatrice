@@ -554,6 +554,7 @@
     "addComment": "댓글에 추가",
     "confirmAdd": "주석 추가",
     "save": "주석 저장",
+    "sendDraft": "초안 전체 보내기",
     "noteLabel": "주석",
     "notePlaceholder": "의견 추가…",
     "count_one": "주석 {{count}}개",
@@ -666,6 +667,11 @@
       "title": "실행 중인 디지털 직원에게 답글을 달 때",
       "steer": "현재 턴에 반영",
       "after_run": "이번 턴이 끝난 후 시작"
+    },
+    "imageLayout": {
+      "title": "댓글 이미지 레이아웃",
+      "thumbnails": "썸네일",
+      "full": "전체 크기"
     }
   },
   "peek": {

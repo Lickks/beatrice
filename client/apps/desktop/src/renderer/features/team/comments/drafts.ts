@@ -93,6 +93,7 @@ export function setCommentDraftOwner(nextOwnerId: string | null): void {
   if (ownerId) commentDrafts.clearAll();
   ownerId = nextOwnerId;
   drafts = null;
+  pendingSubmissions.clear();
   baseGeneration = ++lastGeneration;
   generations.clear();
   listeners.forEach((listener) => listener());
@@ -211,8 +212,40 @@ export function editAnnotationAtSource(key: string, id: string): boolean {
   return editors.get(key)?.(id) ?? false;
 }
 
+// 批注和评论共用草稿。讨论下的真实回复框可能还没挂上，保存批注会唤醒它。
+// 等它接管这一次发送，离开原文时取消还没接管的动作。
+const draftSubmitters = new Map<string, () => void>();
+const pendingSubmissions = new Set<string>();
+
+export function registerAnnotationSubmitter(key: string, submit: () => void): () => void {
+  draftSubmitters.set(key, submit);
+  if (pendingSubmissions.has(key)) {
+    queueMicrotask(() => {
+      if (draftSubmitters.get(key) === submit && pendingSubmissions.delete(key)) submit();
+    });
+  }
+  return () => {
+    if (draftSubmitters.get(key) === submit) draftSubmitters.delete(key);
+  };
+}
+
+export function requestAnnotationSubmit(key: string): void {
+  const submit = draftSubmitters.get(key);
+  if (!submit) {
+    pendingSubmissions.add(key);
+    return;
+  }
+  pendingSubmissions.delete(key);
+  submit();
+}
+
+export function cancelAnnotationSubmit(key: string): void {
+  pendingSubmissions.delete(key);
+}
+
 /** 测试用：丢掉内存缓存，下次从 localStorage 重读（模拟「关窗口再打开」） */
 export function resetCommentDraftsForTest() {
   ownerId = 'test';
   drafts = null;
+  pendingSubmissions.clear();
 }
