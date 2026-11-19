@@ -4699,6 +4699,12 @@
       "permissionModeDisabled": "遠端 IM 使用 Beatrice 桌面端確認策略，因此該權限模式不可用。"
     },
     "composer": {
+      "followUp": {
+        "label": "Solo 執行中的傳送方式",
+        "hint": "適用於正在執行的 Solo 會話。",
+        "queue": "等本輪結束",
+        "steer": "現在插話"
+      },
       "sendShortcut": {
         "hint": "開啟後按 {{shortcut}} 傳送訊息；關閉後按 Enter 傳送訊息，按 Shift+Enter 換行。團隊空間裡的評論、回覆和對話也一樣。",
         "label": "使用 {{shortcut}} 傳送",
@@ -8045,6 +8051,8 @@
       "subtitle": "目標分支 {{branch}} · 完成後自動解鎖"
     },
     "sendButton": {
+      "steer": "插話",
+      "steerTooltip": "點擊插話，或按 {{shortcut}} 傳送。",
       "send": "傳送訊息",
       "stop": "停止生成",
       "queueTooltipSendMode": "點選可排隊；按 {{shortcut}} 傳送此訊息",

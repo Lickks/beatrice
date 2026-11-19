@@ -128,6 +128,16 @@ describe('useComposerSendShortcutPreference', () => {
   });
 
   describe('resolveComposerEnterIntent', () => {
+    it('applies the follow-up choice to the configured Solo send shortcut while running', () => {
+      const options = { turnRunning: true, platform: 'win32', followUpBehavior: 'steer' as const };
+      expect(resolveComposerEnterIntent(new KeyboardEvent('keydown', { key: 'Enter' }), 'enter', options))
+        .toBe('steer');
+      expect(resolveComposerEnterIntent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }), 'modifier-enter', options))
+        .toBe('steer');
+      expect(resolveComposerEnterIntent(new KeyboardEvent('keydown', { key: 'Enter' }), 'enter', {
+        ...options, turnRunning: false,
+      })).toBe('queue');
+    });
     const cases: Array<{
       name: string;
       preference: ComposerSendShortcutPreference;

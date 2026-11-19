@@ -278,6 +278,7 @@ import {
   resolveComposerEnterIntent,
   useComposerSendShortcutPreference,
 } from '@/hooks/useComposerSendShortcutPreference';
+import { useComposerFollowUpPreference } from '@/hooks/useComposerFollowUpPreference';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
 import { usePromptRecommendationPrediction } from '@/hooks/usePromptRecommendationPrediction';
 import { predictPromptUntilDisabled } from '@/lib/predictPromptUntilDisabled';
@@ -1082,6 +1083,10 @@ export function ChatInput({
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { preference: composerSendShortcutPreference } = useComposerSendShortcutPreference();
+  const { preference: followUpBehavior } = useComposerFollowUpPreference();
+  const runningFollowUpMode = onQueueSteer ? followUpBehavior : 'queue';
+  const runningFollowUpModeRef = useRef(runningFollowUpMode);
+  runningFollowUpModeRef.current = runningFollowUpMode;
   // ── 推荐提示词 ────────────────────────────────────────────────────
   // 设置开关:通过 shared hook 订阅,与 TipsSection 同源,切换后立即生效。
   const { enabled: recommendationEnabled } = usePromptRecommendationPreference();
@@ -1180,6 +1185,7 @@ export function ChatInput({
   }, [sessionId, t]);
   // F-QUEUE-1 — preserve prior semantics
   const showStopButton = isAgentBusy ?? isStreaming;
+  const defaultDeliveryMode = showStopButton ? runningFollowUpMode : 'queue';
   const { confirm: confirmDialog } = useConfirmDialog();
 
   // ── ESC / history ref bridges for Tiptap handleKeyDown ────────────
@@ -2712,6 +2718,7 @@ export function ChatInput({
         const enterIntent = resolveComposerEnterIntent(event, getComposerSendShortcutPreference(), {
           turnRunning: showStopButtonRef.current,
           platform: window.electronAPI?.platform,
+          followUpBehavior: runningFollowUpModeRef.current,
         });
         if (enterIntent === 'native') return false;
         if (enterIntent === 'ignore') {
@@ -3129,6 +3136,7 @@ export function ChatInput({
       const enterIntent = resolveComposerEnterIntent(event, getComposerSendShortcutPreference(), {
         turnRunning: showStopButtonRef.current,
         platform,
+        followUpBehavior: runningFollowUpModeRef.current,
       });
       const isModifiedEnter = hasComposerModifier(event, platform);
       if (
@@ -8182,7 +8190,9 @@ export function ChatInput({
                           queueEditActive
                             ? t('newChat.pendingQueue.editSaveAria')
                             : showStopButton
-                              ? composerSendShortcutPreference === 'modifier-enter'
+                              ? defaultDeliveryMode === 'steer'
+                                ? t('newChat.sendButton.steerTooltip', { shortcut: composerSendShortcutLabel })
+                                : composerSendShortcutPreference === 'modifier-enter'
                                 ? t('newChat.sendButton.queueTooltipSendMode', {
                                     shortcut: composerSendShortcutLabel,
                                   })
@@ -8209,11 +8219,11 @@ export function ChatInput({
                               queueEditActive
                                 ? t('newChat.pendingQueue.editSaveAria')
                                 : showStopButton
-                                  ? t('newChat.sendButton.queue')
+                                  ? t(defaultDeliveryMode === 'steer' ? 'newChat.sendButton.steer' : 'newChat.sendButton.queue')
                                   : t('newChat.sendButton.send')
                             }
                             onClick={() => {
-                              void handleClickSend();
+                              void handleClickSend(defaultDeliveryMode);
                             }}
                           />
                         </span>

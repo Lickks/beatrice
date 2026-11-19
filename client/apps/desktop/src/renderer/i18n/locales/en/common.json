@@ -2553,6 +2553,12 @@
     },
     "composer": {
       "title": "Message input",
+      "followUp": {
+        "label": "Send while Solo is running",
+        "hint": "Applies when a Solo conversation has an active turn.",
+        "queue": "Queue for the next turn",
+        "steer": "Steer the current turn"
+      },
       "sendShortcut": {
         "label": "Use {{shortcut}} to send",
         "hint": "When enabled, {{shortcut}} sends messages. When disabled, Enter sends messages and Shift+Enter inserts a new line. Comments, replies and chats in team spaces follow the same setting.",
@@ -5847,6 +5853,8 @@
       "sendBlocked": "Source disconnected — switch or reconnect a source to send"
     },
     "sendButton": {
+      "steer": "Steer",
+      "steerTooltip": "Click to steer, or use {{shortcut}} to send.",
       "send": "Send message",
       "queue": "Queue message",
       "queueTooltip": "Click to queue; press {{shortcut}} to steer without interrupting the task",
