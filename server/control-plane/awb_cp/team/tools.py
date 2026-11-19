@@ -1475,7 +1475,8 @@ def project_status(session: Session, ctx: TeamContext, ident: RunIdentity, args:
     return project_update(session, ctx, ident, args)
 
 
-@_tool("project_set_archived", "project", "Archive or restore a team project. Archiving pauses automations that create issues in it.",
+@_tool("project_set_archived", "project", "Archive or restore a team project. Returns paused_autopilot_ids for automations "
+       "paused by this archive. Restoring a project leaves those automations paused.",
        {"project_id": _PROJECT_REF, "archived": _p("boolean", "True to archive; false to restore")},
        required=("project_id", "archived"))
 def project_set_archived(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

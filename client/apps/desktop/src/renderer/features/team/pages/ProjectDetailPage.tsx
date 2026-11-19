@@ -52,6 +52,7 @@ import {
   canManageSshMachine,
 } from '../projects/model';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
@@ -229,6 +230,7 @@ export function ProjectDetailPage() {
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
   const project = detail.data ?? null;
   const [deleteTarget, setDeleteTarget] = useState<TeamProject | null>(null);
+  const { archive, restore, busy: changingArchive, offerAfterCompletion, dialog: archiveDialog } = useProjectArchive(spaceId);
   useEffect(() => {
     if (project) rememberRecent(spaceId, { type: 'project', id: project.id, title: project.title, icon: project.icon });
   }, [spaceId, project?.id, project?.title, project?.icon]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -305,6 +307,7 @@ export function ProjectDetailPage() {
         // 只合并本次改的字段：并发的几次 PATCH 乱序返回时，不会用旧响应盖掉别的字段的新值
         const mine = Object.fromEntries(Object.keys(patch).map((k) => [k, next[k as keyof TeamProject]]));
         setProject((cur) => (cur ? { ...cur, ...mine } : cur));
+        if (before && patch.status === 'completed') offerAfterCompletion(before);
         return true;
       } catch (e) {
         const back = Object.fromEntries(Object.keys(patch).map((k) => [k, before?.[k as keyof TeamProject]]));
@@ -313,7 +316,7 @@ export function ProjectDetailPage() {
         return false;
       }
     },
-    [projectId, setProject],
+    [projectId, setProject, offerAfterCompletion],
   );
 
   const breadcrumb = (
@@ -425,9 +428,7 @@ export function ProjectDetailPage() {
               onDelete={canDeleteProject(role) ? () => setDeleteTarget(project) : undefined}
               archived={!!project.archived_at}
               deleting={!!deleteTarget}
-              onToggleArchive={() => void teamApi.put<TeamProject>(`/team/v1/projects/${projectId}/archive`, { archived: !project.archived_at })
-                .then((next) => setProject((old) => old ? { ...old, archived_at: next.archived_at } : old),
-                      (e: Error) => toast.error(e.message))}
+              onToggleArchive={() => void (project.archived_at ? restore([project]) : archive([project]))}
             />
           </>
         }
@@ -447,6 +448,9 @@ export function ProjectDetailPage() {
               <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
             </div>
           </div>
+          {project.archived_at && (
+            <ArchivedProjectNotice restoring={changingArchive} onRestore={() => void restore([project])} />
+          )}
           <WhenAsideHidden>
             <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
               <div className="w-48">
@@ -498,11 +502,13 @@ export function ProjectDetailPage() {
           </div>
         </div>
       </TeamPage>
+      {archiveDialog}
       {deleteTarget && (
         <ProjectDeleteDialog
           spaceId={spaceId}
           projects={[deleteTarget]}
           onClose={() => setDeleteTarget(null)}
+          onArchiveInstead={(projects) => void archive(projects, { confirmed: true })}
           onDeleted={() => {
             toast.success(t('batch.deleted', { count: 1 }));
             navigate(teamPath(spaceId, 'projects'));
