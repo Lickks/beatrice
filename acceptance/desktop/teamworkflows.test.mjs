@@ -217,7 +217,7 @@ test(acc.case('D-2060', '项目页只有右侧工作流入口；按钮只写名�
   const flow = await sharedFlow(token, space, [project], { in_review: { type: 'project_lead' } });
   await openProject(space, project);
 
-  const properties = page.getByRole('button', { name: '属性', exact: true });
+  const properties = page.getByRole('button', { name: '属性', exact: true }).and(page.locator('[aria-pressed]'));
   const wasClosed = await properties.getAttribute('aria-pressed') === 'false';
   if (wasClosed) await properties.click();
   try {
