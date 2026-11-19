@@ -12,6 +12,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type { ChatMessage, ChatQuickAction } from '../chat/model';
 import type { TeamEvent } from '../events';
 import { chatDetailKeys, type ChatMessagesData } from './chatKeys';
+import { chatKeys } from './queries';
 
 const DEBOUNCE_MS = 100;
 
@@ -84,6 +85,7 @@ export function createChatSync(qc: QueryClient): ChatSync {
         soon(chatDetailKeys.pending(chatId));
       } else if (type === 'chat:wakeup') {
         soon(chatDetailKeys.wakeups(chatId));
+        if (event.space_id) soon(chatKeys.wakeupsSummary(event.space_id));
       } else if (type === 'chat:guidance') {
         soon(chatDetailKeys.messages(chatId));
         soon(chatDetailKeys.pending(chatId));
@@ -98,7 +100,12 @@ export function createChatSync(qc: QueryClient): ChatSync {
         soon(chatDetailKeys.pending(chatId));
         soon(chatDetailKeys.restores(chatId));
         soon(chatDetailKeys.wakeups(chatId));
-      } else if (type.startsWith('run:')) soon(chatDetailKeys.pending(chatId));
+      } else if (type.startsWith('run:')) {
+        soon(chatDetailKeys.pending(chatId));
+        if (['run:queued', 'run:completed', 'run:failed', 'run:cancelled'].includes(type)) {
+          soon(chatDetailKeys.wakeups(chatId));
+        }
+      }
     },
     dispose() {
       offCache();

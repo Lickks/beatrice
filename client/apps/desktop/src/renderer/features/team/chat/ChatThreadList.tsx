@@ -15,6 +15,7 @@ import {
   Archive,
   ArrowLeft,
   Bot,
+  Clock,
   ListTodo,
   MoreHorizontal,
   Pin,
@@ -33,7 +34,7 @@ import { toast } from '@/lib/toast';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { useTeamSpaceId } from '../nav';
@@ -42,7 +43,7 @@ import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import { teamQueryClient } from '../query/client';
-import { chatArchivedListOptions } from '../query/queries';
+import { chatArchivedListOptions, chatKeys } from '../query/queries';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
@@ -339,6 +340,13 @@ export function ChatThreadList({
   const { t, i18n } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
   const [view, setView] = useState<'history' | 'archived'>('history');
+  const { data: followUps = {} } = useQuery({
+    queryKey: chatKeys.wakeupsSummary(spaceId),
+    queryFn: () => teamApi.get<Record<string, number>>(
+      '/team/v1/spaces/' + encodeURIComponent(spaceId) + '/chats/wakeups-summary',
+    ),
+    enabled: Boolean(spaceId) && view === 'history' && chats.length > 0,
+  }, teamQueryClient);
   const [renaming, setRenaming] = useState<string | null>(null);
   /** 正在行内确认「停止这次运行？」的对话 */
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
@@ -453,6 +461,12 @@ export function ChatThreadList({
             )}
             <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
               {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
+              {!archived && (followUps[chat.id] ?? 0) > 0 && (
+                <TeamTip text={t('wakeups.heading', { count: followUps[chat.id] })}>
+                  <Clock size={12} className="shrink-0 text-[var(--text-tertiary)]"
+                    aria-label={t('wakeups.heading', { count: followUps[chat.id] })} data-chat-wakeup />
+                </TeamTip>
+              )}
               {waiting ? (
                 <span
                   className={LIST_ROW_DOT_SLOT}

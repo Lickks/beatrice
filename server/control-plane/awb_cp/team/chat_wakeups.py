@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -211,9 +211,12 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> t
 
 def view(session: Session, row: tm.TeamChatWakeup) -> dict[str, Any]:
     run = session.get(tm.TeamRun, row.last_run_id) if row.last_run_id else None
-    while run is not None and run.status == "failed" and will_retry(session, run):
-        retry = session.scalars(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == run.id)
-                                .order_by(tm.TeamRun.created_at.desc())).first()
+    visited: set[str] = set()
+    while run is not None and run.status == "failed" and run.id not in visited:
+        visited.add(run.id)
+        retry = session.scalars(select(tm.TeamRun).where(
+            tm.TeamRun.retry_of_run_id == run.id, tm.TeamRun.chat_id == row.chat_id,
+        ).order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(1)).first()
         if retry is None:
             break
         run = retry
@@ -483,6 +486,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["chat_wakeups"] = svc
     ctx.jobs.add("chat-wakeups", POLL_SECONDS, svc.tick, threaded=True)
     current_user = user_dependency(ctx)
+
+    @router.get("/v1/spaces/{space_id}/chats/wakeups-summary")
+    def active_by_conversation(space_id: str, user: dict = Depends(current_user)) -> Any:
+        uid = user["id"]
+        with ctx.session() as session:
+            require_member(session, space_id, uid)
+            rows = session.execute(
+                select(tm.TeamChatWakeup.chat_id, func.count())
+                .join(tm.TeamChat, tm.TeamChat.id == tm.TeamChatWakeup.chat_id)
+                .where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == uid,
+                       tm.TeamChat.status == "active", tm.TeamChatWakeup.status == "active")
+                .group_by(tm.TeamChatWakeup.chat_id)
+            )
+            return ok(dict(rows.all()))
 
     @router.get("/v1/chats/{chat_id}/wakeups")
     def list_wakeups(chat_id: str, user: dict = Depends(current_user)) -> Any:

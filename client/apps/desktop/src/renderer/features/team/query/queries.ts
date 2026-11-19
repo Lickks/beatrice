@@ -82,6 +82,7 @@ export const chatKeys = {
   pending: (spaceId: string) => ['chat', spaceId, 'pending'] as const,
   unread: (spaceId: string) => ['chat', spaceId, 'unread'] as const,
   unreadSummary: () => ['chat', 'unread-summary'] as const,
+  wakeupsSummary: (spaceId: string) => ['chat', spaceId, 'wakeups-summary'] as const,
 };
 export const runKeys = {
   all: (spaceId: string) => ['runs', spaceId] as const,

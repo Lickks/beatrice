@@ -85,6 +85,9 @@ def test_reminder_fires_once_in_originating_chat_and_rechecks_access(monkeypatch
         })
         assert row["status"] == "active" and row["source_message_id"]
         assert api(h, "GET", f"/v1/chats/{cid}/wakeups", x.bob)[0]["id"] == row["id"]
+        summary = "/v1/spaces/tsp/chats/wakeups-summary"
+        assert api(h, "GET", summary, x.bob) == {cid: 1}
+        assert api(h, "GET", summary, x.carol) == {}
         api(h, "GET", f"/v1/chats/{cid}/wakeups", x.carol, status=403)
         node(h, f"runs/{first['run_id']}/complete", {"output": "I'll follow up", "session_id": "original"})
         monkeypatch.setattr(chat_wakeups, "now_dt", lambda: base + timedelta(seconds=61))
@@ -92,6 +95,7 @@ def test_reminder_fires_once_in_originating_chat_and_rechecks_access(monkeypatch
         h.ctx.services["chat_wakeups"].tick()
         [fired] = api(h, "GET", f"/v1/chats/{cid}/wakeups", x.bob)
         assert fired["status"] == "fired"
+        assert api(h, "GET", summary, x.bob) == {}
         with h.ctx.session() as session:
             session.get(tm.TeamEmployee, x.emp).access = "private"
         commands = poll(h)

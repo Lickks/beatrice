@@ -443,8 +443,16 @@ def test_running_chat_receives_guidance_and_ineligible_input_stays_queued(cp: Cp
         first = send(me, cid, fake({"bash": "sleep 12"}, {"text": "first turn never received guidance"}))
         pending = wait_head_status(me, cid, "running", timeout=40)
         assert pending["can_supplement"]
-        # Let the real engine enter the tool call before injecting the additional input.
-        time.sleep(2)
+        deadline = time.monotonic() + 9
+        while True:
+            running = must(team("GET", f"/runs/{first['run_id']}", me), "读运行上下文")
+            receipt = running.get("context_receipt")
+            if receipt:
+                break
+            assert time.monotonic() < deadline, "引擎未在运行中记录送达的上下文"
+            time.sleep(0.2)
+        assert running["status"] == "running"
+        assert {"team_rules", "run_input"} <= {source["kind"] for source in receipt["sources"]}
         marker = acc_name("guidance")
         submission = {"content": fake({"text": marker}), "steer": True, "locale": "zh-CN"}
         guidance = must(team("POST", f"/chats/{cid}/messages", me, submission), "发送当前轮插话")
