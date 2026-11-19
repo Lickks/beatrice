@@ -307,6 +307,8 @@ const InboxRow = memo(function InboxRow({
   const statusName = useStatusName();
   const unread = !item.read && view === 'inbox';
   const title = item.issue_title ?? item.goal_title ?? item.title;
+  const canSnooze = Boolean(item.issue_id) && view !== 'archived';
+  const snoozeLabel = t(view === 'snoozed' ? 'snooze.change' : 'snooze.action');
   return (
     <div
       role="button"
@@ -331,7 +333,7 @@ const InboxRow = memo(function InboxRow({
       </span>
       <div className="min-w-0 flex-1">
         {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
-        <div className="flex items-center gap-1.5">
+        <div className={cn('flex items-center gap-1.5', canSnooze && 'group-hover:pr-7 group-focus-within:pr-7 group-has-[[aria-expanded=true]]:pr-7')}>
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
           <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
             {unread && (
@@ -398,7 +400,24 @@ const InboxRow = memo(function InboxRow({
           </span>
         </div>
       </div>
-      {/* 行尾「…」菜单：与对话列表行同一位置（行尾独立一列，顶端对齐），不挤标题行 */}
+      {canSnooze && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={snoozeLabel}
+              title={snoozeLabel}
+              onClick={(e) => e.stopPropagation()}
+              className={cn(LIST_ROW_MENU_TRIGGER, 'right-9')}
+            >
+              <Clock3 size={14} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+            <InboxSnoozeMenu snoozed={view === 'snoozed'} onSelect={(until) => actions.onSnooze(item, until)} onCustom={() => actions.onSnoozeCustom(item)} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -704,6 +723,7 @@ function InboxBody() {
   const [pinnedIdleKey, setPinnedIdleKey] = useState('');
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const [params, setParams] = useSearchParams();
@@ -890,6 +910,8 @@ function InboxBody() {
 
   // 选中的这条按 E 归档（已归档里是恢复，照 Multica archiveInboxItem）；焦点在输入框、有弹层时不抢
   useTeamShortcut('team-archive-inbox', selected ? () => actions.onToggleArchive(selected) : null);
+  useTeamShortcut('team-snooze-inbox', shown?.issue_id && view !== 'archived' && !customSnooze
+    ? () => setSnoozeMenuOpen(true) : null);
 
   /** 列表里上下选（默认 ↑ ↓，「应用设置 → 键盘快捷键」可改） */
   const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -903,6 +925,7 @@ function InboxBody() {
   };
 
   const switchView = (next: InboxView) => {
+    setSnoozeMenuOpen(false);
     setView(next);
     setSelectedKey('');
     resetExtra();
@@ -1154,10 +1177,10 @@ function InboxBody() {
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
             extraActions={view !== 'archived' && (
-              <DropdownMenu>
-                <TeamTip text={t('snooze.action')}>
+              <DropdownMenu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+                <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" aria-label={t('snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
+                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
                       <Clock3 size={14} />
                     </button>
                   </DropdownMenuTrigger>
