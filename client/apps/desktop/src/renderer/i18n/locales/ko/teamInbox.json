@@ -274,8 +274,10 @@
     "save": "저장"
   },
   "project_subscription": {
-    "subscribe": "프로젝트 구독",
+    "subscribe": "모든 작업 구독",
+    "subscribe_hint": "이 프로젝트의 기존 작업과 새로 추가되는 작업의 업데이트 알림을 받습니다.",
     "unsubscribe": "프로젝트 구독 취소",
+    "unsubscribe_hint": "개별적으로 구독한 작업의 알림은 계속 받습니다.",
     "retry": "프로젝트 구독 다시 불러오기",
     "failed": "프로젝트 구독을 변경하지 못했습니다"
   },

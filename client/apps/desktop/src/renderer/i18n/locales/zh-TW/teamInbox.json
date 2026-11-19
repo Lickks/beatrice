@@ -274,8 +274,10 @@
     "save": "儲存"
   },
   "project_subscription": {
-    "subscribe": "訂閱專案",
-    "unsubscribe": "取消訂閱專案",
+    "subscribe": "訂閱所有任務",
+    "subscribe_hint": "接收此專案現有及新增任務的更新通知。",
+    "unsubscribe": "取消專案訂閱",
+    "unsubscribe_hint": "個別訂閱的任務仍會通知你。",
     "retry": "重新載入專案訂閱",
     "failed": "更新專案訂閱失敗"
   },

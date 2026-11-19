@@ -921,6 +921,10 @@ describe('SubscribeProjectButton', () => {
     const label = subscribed ? 'project_subscription.unsubscribe' : 'project_subscription.subscribe';
     const button = await screen.findByRole('button', { name: label });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.keyDown(button, { key: 'Tab' });
+    fireEvent.focus(button);
+    expect((await screen.findByRole('tooltip')).textContent).toContain(`${label}_hint`);
+    fireEvent.blur(button);
     fireEvent.click(button);
     await waitFor(() => {
       expect(teamQueryClient.getQueryState(filtered)?.isInvalidated).toBe(true);

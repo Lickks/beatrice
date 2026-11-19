@@ -274,8 +274,10 @@
     "save": "保存"
   },
   "project_subscription": {
-    "subscribe": "プロジェクトを購読",
+    "subscribe": "すべてのタスクを購読",
+    "subscribe_hint": "このプロジェクトの既存タスクと今後追加されるタスクの更新通知を受け取ります。",
     "unsubscribe": "プロジェクトの購読を解除",
+    "unsubscribe_hint": "個別に購読しているタスクの通知は引き続き届きます。",
     "retry": "プロジェクトの購読を再読み込み",
     "failed": "プロジェクトの購読を更新できませんでした"
   },

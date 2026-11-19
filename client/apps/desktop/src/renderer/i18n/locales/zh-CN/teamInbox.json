@@ -274,8 +274,10 @@
     "save": "保存"
   },
   "project_subscription": {
-    "subscribe": "订阅项目",
-    "unsubscribe": "取消订阅项目",
+    "subscribe": "订阅全部任务",
+    "subscribe_hint": "接收本项目现有和新增任务的更新通知。",
+    "unsubscribe": "取消项目订阅",
+    "unsubscribe_hint": "单独订阅的任务仍会通知你。",
     "retry": "重新加载项目订阅",
     "failed": "更新项目订阅失败"
   },

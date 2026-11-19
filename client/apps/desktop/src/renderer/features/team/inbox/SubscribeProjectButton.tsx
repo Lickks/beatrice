@@ -35,8 +35,10 @@ export function SubscribeProjectButton({ projectId, spaceId }: { projectId: stri
   }, teamQueryClient);
   const active = data?.subscribed === true;
   const label = t(isError ? 'project_subscription.retry' : active ? 'project_subscription.unsubscribe' : 'project_subscription.subscribe');
+  const hint = t(active ? 'project_subscription.unsubscribe_hint' : 'project_subscription.subscribe_hint');
+  const tip = isError ? label : <>{label}{' '}<span className="block">{hint}</span></>;
   return (
-    <TeamTip text={label}>
+    <TeamTip text={tip} contentClassName="break-words">
       <Button
         variant="secondary"
         tone="quiet"

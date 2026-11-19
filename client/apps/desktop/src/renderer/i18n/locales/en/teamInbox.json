@@ -274,8 +274,10 @@
     "save": "Save"
   },
   "project_subscription": {
-    "subscribe": "Subscribe to project",
+    "subscribe": "Subscribe to all tasks",
+    "subscribe_hint": "Get updates on current and future tasks in this project.",
     "unsubscribe": "Unsubscribe from project",
+    "unsubscribe_hint": "You’ll still get updates on tasks you subscribed to individually.",
     "retry": "Reload project subscription",
     "failed": "Couldn't update project subscription"
   },
