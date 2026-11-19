@@ -404,16 +404,18 @@ export function ChatWindow({
       const target = chat ?? createdChat.current ?? (createdChat.current = await onCreate(draftProject));
       const attachmentIds = files.map((file) => file.id);
       // 请求已经到服务端时，新消息事件可能先回来、让 firstRef 消失。重试仍发最初的正文和提交键。
-      const draftSignature = JSON.stringify([annotated, attachmentIds, ref?.id]);
+      const draftSignature = JSON.stringify([annotated, [...new Set(attachmentIds)].sort(), ref?.id]);
       let attempt = submission.current;
-      if (attempt?.chatId !== target.id || attempt.draft !== draftSignature) {
+      const retrying = attempt?.chatId === target.id && attempt.draft === draftSignature;
+      if (!retrying || !attempt) {
         attempt = { chatId: target.id, draft: draftSignature, body, requestId: crypto.randomUUID() };
         submission.current = attempt;
       }
       const res = await chatApi.send(target.id, attempt.body, attachmentIds, attempt.requestId);
       submission.current = null;
       for (const annotation of draft.annotations) commentDrafts.removeAnnotation(sentFrom, annotation.id);
-      if (!res.queued && res.message) appendLocal(target.id, res.message);
+      // 重试回执是首发时的快照。消息可能已撤销，重试后从历史读取当前状态。
+      if (!retrying && !res.queued && res.message) appendLocal(target.id, res.message);
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
       createdChat.current = null;

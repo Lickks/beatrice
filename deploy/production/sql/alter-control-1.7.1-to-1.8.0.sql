@@ -494,8 +494,17 @@ CREATE TABLE IF NOT EXISTS team_chat_submissions (
 	message_id VARCHAR(64) NOT NULL,
 	run_id VARCHAR(64) NOT NULL,
 	queued BOOL NOT NULL,
+	message_json JSON,
 	PRIMARY KEY (chat_id, request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 保留首发回执里的消息和附件。已有回执继续关联原消息。
+SET @stmt := IF(
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chat_submissions' AND COLUMN_NAME = 'message_json'),
+    'DO 0', 'ALTER TABLE team_chat_submissions ADD COLUMN message_json JSON'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 CREATE TABLE IF NOT EXISTS team_inbox_snoozes (
 	issue_id VARCHAR(64) NOT NULL,

@@ -12,7 +12,7 @@
 - ``DELETE /team/v1/chats/{id}``                        永久删除，取消未结束的运行
 - ``PATCH  /team/v1/chats/{id}/pin``                    ``{pinned}``
 - ``PATCH  /team/v1/chats/{id}/archive``                ``{archived}``（归档后只读）
-- ``POST   /team/v1/chats/{id}/messages``               ``{content, attachment_ids?}`` → ``{message, run_id, queued}``
+- ``POST   /team/v1/chats/{id}/messages``               ``{content, attachment_ids?, request_id?}`` → ``{message, run_id, queued}``
 - ``GET    /team/v1/chats/{id}/messages?before&limit``  分页（旧→新），``{messages, has_more, next_cursor}``
 - ``POST   /team/v1/chats/{id}/read``                   标已读
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
@@ -44,7 +44,6 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
 import json
 import logging
@@ -116,6 +115,10 @@ DRAFT_RESTORE_TTL_S = 24 * 3600
 _MENTION_RE = re.compile(r"\[@?([^\]]+)\]\(mention://[a-z]+/[0-9A-Za-z_\-]+\)")
 _LEADING_ISSUE_RE = re.compile(r"\[([^\]]+)\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
 _MENTIONS_ONLY = re.compile(r"(?:\[(?:\\.|[^\]\\])*\]\(mention://[^)]+\)\s*)+")
+_TITLE_INLINE_FENCE = re.compile(r"```.*?```")
+_TITLE_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_TITLE_MARKDOWN_MARKS = str.maketrans("", "", "#*`>~_")
+_FALLBACK_TITLE_MAX = 30
 
 
 # ---------------------------------------------------------------------------
@@ -251,12 +254,14 @@ def plain_mentions(content: str) -> str:
 
 
 def fallback_title(content: str) -> str:
-    """建对话时的占位标题（用户原话，和 Solo 的占位一样截到 40 字）；AI 标题没起成就留着它。"""
+    """取首行正文作占位标题。全是提及时，保留第一行的提及名称。"""
     lines = [line.strip() for line in content.splitlines() if line.strip()]
-    for index, line in enumerate(lines):
-        if not _MENTIONS_ONLY.fullmatch(line):
-            return normalize_auto_title(plain_mentions("\n".join(lines[index:])))
-    return normalize_auto_title(plain_mentions(lines[0])) if lines else ""
+    if not lines:
+        return ""
+    line = next((line for line in lines if not _MENTIONS_ONLY.fullmatch(line)), lines[0])
+    line = _TITLE_INLINE_FENCE.sub(" ", line).translate(_TITLE_MARKDOWN_MARKS)
+    title = normalize_auto_title(_TITLE_MARKDOWN_LINK.sub(r"\1", plain_mentions(line)))
+    return title if len(title) <= _FALLBACK_TITLE_MAX else title[:_FALLBACK_TITLE_MAX - 1].rstrip() + "…"
 
 
 def title_locale(body: dict[str, Any]) -> str:
@@ -508,12 +513,13 @@ def history_page(session: Session, chat_id: str, *, before: str | None, limit: i
             "next_cursor": rows[0].id if has_more and rows else None}
 
 
-def _str(value: Any, field: str, max_len: int, *, required: bool = False) -> str:
+def _str(value: Any, field: str, max_len: int, *, required: bool = False, trim: bool = True) -> str:
     if value is None:
         value = ""
     if not isinstance(value, str):
         raise TeamError(f"{field} must be a string", "team_invalid")
-    value = value.strip()
+    if trim:
+        value = value.strip()
     if required and not value:
         raise TeamError(f"{field} is required", "team_invalid")
     if len(value) > max_len:
@@ -610,23 +616,34 @@ class ChatService:
         _publish_chat(session, chat, "chat:session_updated")
         return {"message": view, "run_id": result["run_id"], "queued": queued, "title_seed": title_seed}
 
-    def submit(self, session: Session, chat: tm.TeamChat, user_id: str, content: str, attachment_ids: Any,
+    def submit(self, session: Session, chat: tm.TeamChat, user_id: str, content: str, attachment_ids: list[str],
                request_id: str | None) -> dict[str, Any]:
         """调用方先锁定这段对话，回执和入队一起提交。重试只回原来的接收结果。"""
-        if request_id is None:
-            return self.send(session, chat, user_id, content, attachment_ids, member_input=True)
-        request_hash = hashlib.sha256(json.dumps([content, attachment_ids or []]).encode("utf-8")).hexdigest()
-        receipt = session.get(tm.TeamChatSubmission, (chat.id, request_id))
-        if receipt is not None:
-            if receipt.request_hash != request_hash:
-                raise TeamConflict("request_id was already used for a different message", "team_chat_submission_conflict")
-            message = session.get(tm.TeamChatMessage, receipt.message_id)
-            return {"message": message_views(session, [message])[0] if message else None, "run_id": receipt.run_id,
-                    "queued": receipt.queued, "title_seed": None}
+        if request_id is not None:
+            employee = session.get(tm.TeamEmployee, chat.employee_id)
+            if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
+                                                           actor_id=user_id, allow_archived=True):
+                raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+            receipt = session.get(tm.TeamChatSubmission, (chat.id, request_id))
+            legacy_receipt = receipt is not None and receipt.message_json is None
+            payload = [content.strip(), attachment_ids] if legacy_receipt else [content, sorted(set(attachment_ids))]
+            request_hash = hashlib.sha256(json.dumps(payload).encode("utf-8")).hexdigest()
+            if receipt is not None:
+                if receipt.request_hash != request_hash:
+                    raise TeamConflict("request_id was already used for a different message", "team_chat_submission_conflict")
+                view = receipt.message_json
+                if legacy_receipt:
+                    # 存量回执没有首发快照，沿用原消息仍在时才能返回消息的语义。
+                    message = session.get(tm.TeamChatMessage, receipt.message_id)
+                    view = message_views(session, [message])[0] if message else None
+                return {"message": view, "run_id": receipt.run_id, "queued": receipt.queued, "title_seed": None}
+        if not content.strip() and not attachment_ids:
+            raise TeamError("content or attachment_ids is required", "team_invalid")
         result = self.send(session, chat, user_id, content, attachment_ids, member_input=True)
-        session.add(tm.TeamChatSubmission(chat_id=chat.id, request_id=request_id, request_hash=request_hash,
-                                          message_id=result["message"]["id"], run_id=result["run_id"],
-                                          queued=result["queued"]))
+        if request_id is not None:
+            session.add(tm.TeamChatSubmission(chat_id=chat.id, request_id=request_id, request_hash=request_hash,
+                                              message_id=result["message"]["id"], run_id=result["run_id"],
+                                              queued=result["queued"], message_json=result["message"]))
         return result
 
     # ---------------- 标题 ----------------
@@ -886,7 +903,7 @@ class ChatService:
 
         suggest = _is_plain_reply(reply) and run.status == "completed"
         notification_title = (
-            chat.title if suggest and not chat.archived_at and chat_channel(session, chat.id) is None else None
+            chat.title if suggest and chat.status == "active" and chat_channel(session, chat.id) is None else None
         )
         _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
                                                     "message": view, "restored": restored,
@@ -1279,13 +1296,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/chats/{chat_id}/messages")
     def send_message(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)) -> Any:
-        # 正文和附件至少有一个（照 Multica：长文本粘贴折成附件后正文可以是空的）
-        content = _str(body.get("content"), "content", MAX_CONTENT)
+        request_id = _str(body["request_id"], "request_id", 64, required=True) if body.get("request_id") is not None else None
+        content = _str(body.get("content"), "content", MAX_CONTENT, trim=request_id is None)
         attachment_ids = body.get("attachment_ids")
-        if not content and not attachment_ids:
-            raise TeamError("content or attachment_ids is required", "team_invalid")
+        if attachment_ids is None:
+            attachment_ids = []
+        if not isinstance(attachment_ids, list) or any(
+                not isinstance(blob_id, str) or not blob_id or len(blob_id) > 64 for blob_id in attachment_ids):
+            raise TeamError("attachment_ids must be an array of blob ids", "team_invalid")
         locale = title_locale(body)
-        request_id = _str(body["request_id"], "request_id", 64, required=True) if "request_id" in body else None
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"], for_update=True)
             result = service.submit(session, chat, user["id"], content, attachment_ids, request_id)

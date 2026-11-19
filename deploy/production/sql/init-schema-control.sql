@@ -535,6 +535,7 @@ CREATE TABLE IF NOT EXISTS team_chat_submissions (
 	message_id VARCHAR(64) NOT NULL,
 	run_id VARCHAR(64) NOT NULL,
 	queued BOOL NOT NULL,
+	message_json JSON,
 	PRIMARY KEY (chat_id, request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
