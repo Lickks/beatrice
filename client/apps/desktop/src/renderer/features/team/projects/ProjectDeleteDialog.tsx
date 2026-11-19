@@ -1,3 +1,4 @@
+import { Archive } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,12 +15,14 @@ export function ProjectDeleteDialog({
   batch,
   onClose,
   onDeleted,
+  onArchiveInstead,
 }: {
   spaceId: string;
   projects: TeamProject[];
   batch?: boolean;
   onClose: () => void;
   onDeleted: () => void;
+  onArchiveInstead: (projects: TeamProject[]) => void;
 }) {
   const { t } = useTranslation('teamProjects');
   const [remaining, setRemaining] = useState(projects);
@@ -67,6 +70,7 @@ export function ProjectDeleteDialog({
   };
 
   const completedCount = projects.length - remaining.length;
+  const canArchiveInstead = remaining.some((project) => !project.archived_at);
   return (
     <ConfirmDialog
       open
@@ -76,14 +80,29 @@ export function ProjectDeleteDialog({
       description={t('action.deleteHint')}
       confirmText={t('action.delete')}
       cancelText={t('action.cancel')}
+      tertiaryText={canArchiveInstead ? t('archive.instead') : undefined}
+      onTertiary={() => {
+        onClose();
+        onArchiveInstead(remaining);
+      }}
       confirmVariant="destructive"
       content={
-        error ? (
-          <div role="alert" className="space-y-1 break-words text-sm text-[var(--error-fg)]">
-            {completedCount > 0 && <p>{t('batch.deletePartial', { count: completedCount, failed: remaining.length })}</p>}
-            <p>{error}</p>
+        (canArchiveInstead || error || busy) && (
+          <div className="space-y-2">
+            {canArchiveInstead && (
+              <div className="flex items-start gap-2 rounded-md border border-[var(--border-default)] px-2.5 py-2 text-sm text-[var(--text-secondary)]">
+                <Archive className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                {t('archive.insteadHint')}
+              </div>
+            )}
+            {error ? (
+              <div role="alert" className="space-y-1 break-words text-sm text-[var(--error-fg)]">
+                {completedCount > 0 && <p>{t('batch.deletePartial', { count: completedCount, failed: remaining.length })}</p>}
+                <p>{error}</p>
+              </div>
+            ) : busy && <p role="status" className="text-sm text-[var(--text-secondary)]">{t('action.deletingProject')}</p>}
           </div>
-        ) : busy ? <p role="status" className="text-sm text-[var(--text-secondary)]">{t('action.deletingProject')}</p> : undefined
+        )
       }
       onConfirm={() => void remove()}
     />
