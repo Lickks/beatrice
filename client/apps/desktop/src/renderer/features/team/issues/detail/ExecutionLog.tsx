@@ -357,12 +357,19 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
   const [collapsed, setCollapsed] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
   const [includeChildren, setIncludeChildren] = useState(false);
+  const [dialogIncludesChildren, setDialogIncludesChildren] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const aggregate = hasChildren && includeChildren;
-  const subtree = useQuery({ ...issueRunsOptions(currentIssueId, true), enabled: aggregate && !!currentIssueId }, teamQueryClient);
+  const dialogAggregate = runsOpen && hasChildren && dialogIncludesChildren;
+  const needsSubtree = aggregate || dialogAggregate;
+  const subtree = useQuery({ ...issueRunsOptions(currentIssueId, true), enabled: needsSubtree && !!currentIssueId }, teamQueryClient);
+  const openRuns = () => {
+    setDialogIncludesChildren(aggregate);
+    setRunsOpen(true);
+  };
   const onRunChanged = () => {
     onChanged();
-    if (aggregate) void subtree.refetch();
+    if (needsSubtree) void subtree.refetch();
   };
   const actions = useRunActions(onRunChanged);
   const runs = aggregate ? subtree.data ?? [] : ownRuns;
@@ -377,9 +384,9 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
   const issueId = currentIssueId || ownRuns[0]?.issue_id;
   const usage = useQuery(
     {
-      queryKey: ['team-issue-usage', issueId, runs.length],
+      queryKey: ['team-issue-usage', issueId, ownRuns.length],
       queryFn: () => teamApi.get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId ?? '')}/usage`),
-      enabled: runsOpen && !!issueId && !aggregate,
+      enabled: runsOpen && !!issueId && !dialogAggregate,
     },
     teamQueryClient,
   );
@@ -408,7 +415,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
             data-runs-total
             aria-label={`${summary} · ${t('usageTotalTooltip')}`}
             className="shrink-0 truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={() => setRunsOpen(true)}
+            onClick={openRuns}
           >
             {summary}
           </button>
@@ -445,7 +452,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
                 <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
                 <Stat label={t('statAgentTime')} value={timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—'} />
               </dl>
-              <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
+              <RunCostBars timeline={timeline} onOpen={openRuns} />
               <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
               {latest.map((r) => (
                 <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} compact />
@@ -454,7 +461,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
                 <button
                   type="button"
                   className="mt-1 flex items-center gap-1 rounded px-1 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                  onClick={() => setRunsOpen(true)}
+                  onClick={openRuns}
                 >
                   {t('openTimeline')} · {t('moreRuns', { count: more })}
                 </button>
@@ -463,7 +470,19 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
           )}
         </div>
       </Collapse>
-      <RunsDialog open={runsOpen} runs={runs} unpriced={usage.data?.unpriced_models ?? []} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
+      <RunsDialog
+        open={runsOpen}
+        runs={dialogAggregate ? subtree.data ?? [] : ownRuns}
+        unpriced={dialogAggregate ? [] : usage.data?.unpriced_models ?? []}
+        scope={hasChildren ? {
+          includeChildren: dialogIncludesChildren,
+          onChange: setDialogIncludesChildren,
+          loading: dialogAggregate && subtree.isPending,
+          retry: dialogAggregate && subtree.isError ? () => void subtree.refetch() : undefined,
+        } : undefined}
+        onClose={() => setRunsOpen(false)}
+        onTranscript={setTranscript}
+      />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onRunChanged} />
     </section>
   );
