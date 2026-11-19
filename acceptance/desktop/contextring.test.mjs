@@ -1,6 +1,6 @@
 // 状态栏上下文圆环：D-53 Codex 会话问完一轮后，hover 卡片里的「平均缓存命中率」显示百分比而不是「暂无」[A]；
 import assert from 'node:assert/strict';
-import { WEEKLY, acc, accName, after, app, before, chooseEngine, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, sessionRow, sidebarStatus, test, waitSessionIdle } from './desktop.mjs';
+import { WEEKLY, acc, accName, after, app, before, chooseEngine, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle } from './desktop.mjs';
 
 let page;
 let WS;
@@ -52,39 +52,43 @@ for (const kind of ['AWB', 'SSH']) {
     await sendChatMessage(page, prompt);
     await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash));
     const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-    created.push(id);
-    await stream.getByText('OK', { exact: true }).first().waitFor({ timeout: 90_000 });
-    await waitSessionIdle(page, id);
-
-    const row = sessionRow(page, id);
-    const archive = () => row.getByRole('button', { name: '归档' }).filter({ visible: true }).first();
-    await row.hover();
-    await archive().click();
-    await archive().click();
+    const route = `#/cc-agent/${id}`;
+    const runHeaderAction = async (name) => {
+      await press(page.getByRole('button', { name: '更多操作', exact: true }));
+      await press(page.getByRole('menuitem', { name, exact: true }));
+    };
     try {
-      await row.waitFor({ state: 'detached' });
-      await sidebarStatus(page, '已归档');
-      await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: '取消归档', exact: true }).click();
-      await row.waitFor({ state: 'detached' });
-    } catch (error) {
-      await sidebarStatus(page, '已归档');
-      if (await row.count()) await deleteSession(page, id);
-      throw error;
-    } finally {
-      await sidebarStatus(page, '活跃');
-    }
+      await stream.getByText('OK', { exact: true }).first().waitFor({ timeout: 90_000 });
+      await waitSessionIdle(page, id);
+      await page.getByRole('button', { name: '停止生成', exact: true }).waitFor({ state: 'hidden' });
 
-    await row.click();
-    await stream.getByText(prompt, { exact: true }).waitFor();
-    await sendChatMessage(page, '/compact');
-    const confirmation = page.getByRole('alertdialog', { name: '压缩上下文？' });
-    const success = page.getByText('上下文已压缩', { exact: true });
-    const failure = page.getByText('压缩失败', { exact: true });
-    await success.or(confirmation).or(failure).first().waitFor({ timeout: 120_000 });
-    assert.equal(await confirmation.count(), 0, '/compact 应直接执行');
-    assert.equal(await failure.count(), 0, '冷会话应恢复原线程后压缩');
-    assert.equal(await success.count(), 1);
-    await stream.getByText(prompt, { exact: true }).waitFor();
+      await runHeaderAction('归档');
+      await page.waitForFunction(() => location.hash === '#/cc-agent/new');
+      await go(page, route);
+      await stream.getByText(prompt, { exact: true }).waitFor();
+      await runHeaderAction('取消归档');
+      // The header switches back to its active menu once the status is persisted.
+      await press(page.getByRole('button', { name: '更多操作', exact: true }));
+      await page.getByRole('menuitem', { name: '归档', exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+
+      await sendChatMessage(page, '/compact');
+      const confirmation = page.getByRole('alertdialog', { name: '压缩上下文？' });
+      const success = page.getByText('上下文已压缩', { exact: true });
+      const failure = page.getByText('压缩失败', { exact: true });
+      await success.or(confirmation).or(failure).first().waitFor({ timeout: 120_000 });
+      assert.equal(await confirmation.count(), 0, '/compact 应直接执行');
+      assert.equal(await failure.count(), 0, '冷会话应恢复原线程后压缩');
+      assert.equal(await success.count(), 1);
+      await stream.getByText(prompt, { exact: true }).waitFor();
+    } finally {
+      await closeMenus(page);
+      await go(page, route);
+      await runHeaderAction('删除');
+      const dialog = page.getByRole('alertdialog');
+      await dialog.getByRole('button', { name: '删除', exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await stream.getByText(prompt, { exact: true }).waitFor({ state: 'hidden' });
+    }
   });
 }
