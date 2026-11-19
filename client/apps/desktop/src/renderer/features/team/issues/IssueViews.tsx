@@ -269,13 +269,17 @@ export function FailedRunTag({ run, onOpen }: { run?: TeamRun; onOpen?: (run: Te
  * 卡片（整张是个 button）里的可点区域（改优先级 / 负责人 / 日期）：role=button 的 span，点它或按回车 / 空格不触发外层的打开。
  * 给 Radix 的 Trigger 当子元素用，所以转发 ref 和其余 props。
  */
-const CardAction = forwardRef<HTMLSpanElement, ComponentProps<'span'>>(function CardAction({ onClick, onKeyDown, ...rest }, ref) {
+const CardAction = forwardRef<HTMLSpanElement, ComponentProps<'span'>>(function CardAction({ onClick, onKeyDown, onPointerDown, ...rest }, ref) {
   return (
     <span
       ref={ref}
       role="button"
       tabIndex={0}
       {...rest}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        onPointerDown?.(e);
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.(e);
