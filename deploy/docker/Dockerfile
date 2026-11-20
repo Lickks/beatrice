@@ -144,6 +144,8 @@ ENTRYPOINT ["/entrypoint.sh"]
 
 FROM ${NODE_BASE_IMAGE} AS node-runtime
 
+FROM scratch AS obscura_source
+
 FROM python-base AS execution-node
 
 ENV AWB_ROLE=execution-node \
@@ -170,9 +172,9 @@ RUN apt-get update \
 ARG OBSCURA_RELEASE_BASE=https://github.com/h4ckf0r0day/obscura/releases/download
 ARG OBSCURA_VERSION=0.2.7
 ARG OBSCURA_SHA256=11b53d27cd743e00e196e216920e7f3f794cf378e3f1792b8d25d3beabaf9cad
-RUN --mount=type=secret,id=obscura_archive \
-    if [ -f /run/secrets/obscura_archive ]; then \
-      cp /run/secrets/obscura_archive /tmp/obscura.tar.gz; \
+RUN --mount=type=bind,from=obscura_source,target=/obscura \
+    if [ -f /obscura/obscura.tar.gz ]; then \
+      cp /obscura/obscura.tar.gz /tmp/obscura.tar.gz; \
     else \
       case "$OBSCURA_RELEASE_BASE" in https://*) ;; *) echo "OBSCURA_RELEASE_BASE must use HTTPS" >&2; exit 1 ;; esac \
       && curl -fsSL --connect-timeout 20 --max-time 600 --retry 2 -o /tmp/obscura.tar.gz \
