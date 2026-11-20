@@ -81,6 +81,19 @@ describe('Solo quick chat', () => {
     expect(screen.queryByRole('menuitem', { name: 'Archived chat' })).toBeNull();
   });
 
+  it('keeps the draft open when the current page appears in history', () => {
+    render(<MemoryRouter initialEntries={['/cc-agent/new-chat']}><SoloQuickChat narrow={false} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'quickChat.ask' }));
+    const panel = screen.getByTestId('solo-quick-chat-panel');
+    fireEvent.keyDown(within(panel).getByRole('button', { name: 'dock.history' }), { key: 'Enter' });
+    const current = screen.getByRole('menuitem', { name: /First chat/ });
+    expect(current.getAttribute('aria-disabled')).toBe('true');
+    expect(current.textContent).toContain('quickChat.currentPage');
+    fireEvent.click(current);
+    expect(panel.classList.contains('hidden')).toBe(false);
+    expect(within(panel).getByText('Send first message')).toBeTruthy();
+  });
+
   it('switches conversations from the floating header and exposes the shared resize controls', () => {
     render(<MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>);
     fireEvent.click(within(screen.getByTestId('quick-chat-bar')).getByRole('button', { name: 'quickChat.ask' }));

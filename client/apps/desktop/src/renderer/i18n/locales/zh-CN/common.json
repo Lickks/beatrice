@@ -1,5 +1,6 @@
 {
   "quickChat": {
+    "currentPage": "当前页面",
     "closeTab": "关闭标签 {{title}}",
     "ask": "问 Beatrice",
     "more": "另有 {{count}} 段对话",

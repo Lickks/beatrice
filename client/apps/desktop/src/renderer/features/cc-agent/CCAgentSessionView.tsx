@@ -451,6 +451,7 @@ interface CCAgentSessionViewProps {
    * 解耦。
    */
   compactToolbar?: boolean;
+  quickAsk?: boolean;
   /**
    * 本视图当前是否真实可见(挂载 ≠ 可见)。workdir 文件页的聊天 rail 折叠时
    * 视图仍挂载但宽度为 0。默认 true。
@@ -617,6 +618,7 @@ export function CCAgentSessionView({
   orcaMode,
   showControlledBanner = false,
   compactToolbar = false,
+  quickAsk = false,
   viewVisible = true,
   chatRealtime = true,
   searchJumpProp,
@@ -5128,6 +5130,7 @@ export function CCAgentSessionView({
                       : handleExtraDirsChange
                   }
                   compactToolbar={compactToolbar}
+                  quickAsk={quickAsk}
                   // doc rail (isCompactRail) 宽度受限 + 拖宽上限,工具行需要把字号/控件压一档。
                   denseToolbar={isCompactRail}
                   // doc 模式右栏:不抢焦点,避免 TipTap contenteditable 激活
@@ -5178,7 +5181,7 @@ export function CCAgentSessionView({
                 也复用这一行 inline 显示,替换原 Monitor+basename chip。完成后 store
                 自动 clear,UI 回到正常显示。设计参考用户反馈"把这部分的体验逻辑放到
                 chatinput 底部 显示 work dir 的地方"——不再在 chat stream 插 SystemCard。 */}
-              <div
+              {(!quickAsk || worktreeCreation?.status === 'creating' || worktreeCreation?.status === 'failed') && <div
                 className={cn(
                   'mt-1.5 flex w-full items-center justify-between gap-3 px-1',
                   !session?.workingDir && !worktreeCreation && 'invisible',
@@ -5241,7 +5244,7 @@ export function CCAgentSessionView({
                 )}
 
                 {/* Right: Context capacity indicator */}
-                <div className="flex shrink-0 items-center gap-3">
+                {!quickAsk && <div className="flex shrink-0 items-center gap-3">
                   {session?.usedProjectContext && (
                     <Tip text={t('ccAgent.layout.projectContextLoaded')} side="top">
                       <Brain
@@ -5292,8 +5295,8 @@ export function CCAgentSessionView({
                         : undefined
                     }
                   />
-                </div>
-              </div>
+                </div>}
+              </div>}
             </div>
           </div>
         </div>

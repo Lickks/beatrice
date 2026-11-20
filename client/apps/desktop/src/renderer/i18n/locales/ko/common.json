@@ -1,5 +1,6 @@
 {
   "quickChat": {
+    "currentPage": "현재 페이지",
     "closeTab": "{{title}} 탭 닫기",
     "ask": "Beatrice에게 묻기",
     "more": "대화 {{count}}개 더 보기",

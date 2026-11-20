@@ -1,5 +1,6 @@
 {
   "quickChat": {
+    "currentPage": "Current page",
     "closeTab": "Close tab {{title}}",
     "ask": "Ask Beatrice",
     "more": "{{count}} more conversations",

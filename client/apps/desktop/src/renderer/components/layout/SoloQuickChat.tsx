@@ -81,8 +81,9 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
     setOpen(true);
   };
   const onSelect = (id: string, toggle = true) => {
-    if (mainSessionId === id || (open && sessionId === id)) {
-      if (toggle || mainSessionId === id) close();
+    if (mainSessionId === id) return;
+    if (open && sessionId === id) {
+      if (toggle) close();
       return;
     }
     clearSessionAttention(id);
@@ -133,7 +134,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
               className="shrink-0 rounded-md p-1.5 hover:bg-sidebar-item-hover" onClick={() => onNew(false)}>
               <Plus size={16} aria-hidden />
             </button>
-            <QuickChatHistory label={tChat('dock.history')} side="bottom" activeId={sessionId} conversations={conversations}
+            <QuickChatHistory label={tChat('dock.history')} side="bottom" activeId={sessionId} unavailableId={mainSessionId} conversations={conversations}
               onSelect={(id) => onSelect(id, false)} className="shrink">
               <span className="min-w-0 truncate" title={selected?.title}>{selected?.title || tChat('window.newChat')}</span>
               <ChevronDown size={13} aria-hidden className="shrink-0" />
@@ -163,7 +164,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
           </header>
           <div className={cn('min-h-0 flex-1', sessionId && 'chat-rail-compact')}>
             {sessionId && open && sessionId !== mainSessionId && (
-              <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
+              <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar quickAsk navigationMode="sidebar-embedded" />
             )}
             {hasDraft && (
               <div hidden={Boolean(sessionId)} className="h-full">
@@ -185,7 +186,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
         </button>
       ) : (
         <QuickChatBar leading={<SidebarQuotaEntry inFooter />}>
-          <QuickChatActions conversations={conversations} visited={visited} openId={open ? sessionId : null}
+          <QuickChatActions conversations={conversations} visited={visited} unavailableId={mainSessionId} openId={open ? sessionId : null}
             newOpen={open && !sessionId} onNew={() => onNew()} onSelect={onSelect} onForget={onForget} />
         </QuickChatBar>
       )}

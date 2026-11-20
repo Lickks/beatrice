@@ -78,7 +78,7 @@ function ChatActivity({ chat }: { chat: QuickChatItem }) {
   return chat.unread ? <span aria-hidden data-quick-chat-unread className="size-1.5 shrink-0 rounded-full bg-[var(--accent-cta-bg-pure)]" /> : null;
 }
 
-export function QuickChatHistory({ label, children, conversations, onSelect, className, activeId, side = 'top' }: {
+export function QuickChatHistory({ label, children, conversations, onSelect, className, activeId, unavailableId, side = 'top' }: {
   label: string;
   children: ReactNode;
   conversations: QuickChatItem[];
@@ -86,6 +86,7 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
   className?: string;
   side?: 'top' | 'bottom';
   activeId?: string | null;
+  unavailableId?: string;
 }) {
   const { t, i18n } = useTranslation();
   const { t: tChat } = useTranslation('teamChat');
@@ -102,7 +103,7 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
           </DropdownMenuLabel>
         )}
         {conversations.length ? conversations.map((chat) => (
-          <DropdownMenuItem key={chat.id} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)}
+          <DropdownMenuItem key={chat.id} disabled={chat.id === unavailableId} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)}
             aria-current={chat.id === activeId ? 'true' : undefined}
             className={cn(LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TITLE, listRowState(chat.id === activeId))}>
             {chat.agentKind && (
@@ -111,7 +112,9 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
               </span>
             )}
             <span className={cn('min-w-0 flex-1 truncate', listRowTitleWeight(Boolean(chat.unread)))} title={chat.title}>{chat.title}</span>
-            {chat.running || chat.unread ? (
+            {chat.id === unavailableId ? (
+              <span className={LIST_ROW_TIME}>{t('quickChat.currentPage')}</span>
+            ) : chat.running || chat.unread ? (
               <span className="flex w-7 shrink-0 justify-center" role="img" aria-label={t(chat.running ? 'quickChat.running' : 'quickChat.unread')}>
                 {chat.running ? <ChatActivity chat={chat} /> : <span aria-hidden className="size-2 rounded-full bg-[var(--card-status-done)]" />}
               </span>
@@ -126,11 +129,12 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
 }
 
 export function QuickChatActions({
-  conversations, visited, openId, newOpen, onNew, onSelect, onForget,
+  conversations, visited, openId, unavailableId, newOpen, onNew, onSelect, onForget,
 }: {
   conversations: QuickChatItem[];
   visited: readonly string[];
   openId?: string | null;
+  unavailableId?: string;
   newOpen: boolean;
   onForget: (id: string) => void;
   onNew: () => void;
@@ -151,7 +155,7 @@ export function QuickChatActions({
     <div className="flex min-w-0 items-center justify-end gap-1">
       {tabs.slice(0, 3).map((chat) => (
         <div key={chat.id} className="group flex min-w-0 max-w-40 items-center rounded-md">
-          <button type="button" aria-pressed={chat.id === openId}
+          <button type="button" disabled={chat.id === unavailableId} aria-pressed={chat.id === openId}
             title={status(chat) ? status(chat) + ' · ' + chat.title : chat.title}
             className={cn(triggerClass, 'shrink aria-pressed:text-[var(--text-primary)]')}
             onClick={() => onSelect(chat.id)}>
@@ -169,7 +173,7 @@ export function QuickChatActions({
         </div>
       ))}
       {tabs.length > 3 && (
-        <QuickChatHistory label={t('quickChat.more', { count: tabs.length - 3 })} conversations={tabs.slice(3)} onSelect={onSelect}>
+        <QuickChatHistory label={t('quickChat.more', { count: tabs.length - 3 })} conversations={tabs.slice(3)} unavailableId={unavailableId} onSelect={onSelect}>
           {'+' + (tabs.length - 3)}
         </QuickChatHistory>
       )}

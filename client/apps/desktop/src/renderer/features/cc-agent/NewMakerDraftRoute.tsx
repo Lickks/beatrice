@@ -5426,6 +5426,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
                   externalDragOver={pageDragOver}
                   visualVariant="create-agent"
                   compactToolbar
+                  quickAsk={floating}
                   placeholder="Hi Beatrice!"
                   previewPrompt={suggestionPreview}
                   sessionId={undefined}
