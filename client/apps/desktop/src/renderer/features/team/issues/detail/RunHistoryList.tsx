@@ -185,7 +185,7 @@ function RunRow({ row, onTranscript, shown, onToggle }: {
         <TeamTip text={t('transcript')}>
           <button type="button" aria-label={t('transcript')}
             className={cn('flex size-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]',
-              'pointer-fine:opacity-0 group-hover/run-row:opacity-100 group-focus-within/run-row:opacity-100')}
+              'opacity-0 [@media(hover:none)]:opacity-100 group-hover/run-row:opacity-100 group-focus-within/run-row:opacity-100')}
             onClick={() => onTranscript(run)}>
             <ScrollText size={14} aria-hidden />
           </button>
