@@ -25,12 +25,14 @@ type Update<T> = T | ((prev: T) => T);
 export function useIssueDetail(issueId: string, focusCommentId?: string | null) {
   const qc = teamQueryClient;
   const issueQ = useQuery(issueDetailOptions(issueId), qc);
-  const timelineQ = useInfiniteQuery(issueTimelineOptions(issueId), qc);
-  const timeline = timelineQ.data;
-  const inPages = Boolean(focusCommentId && timeline?.pages.some((page) => page.entries.some((entry) => entry.id === focusCommentId)));
+  const timelineOptions = issueTimelineOptions(issueId);
+  const cachedTimeline = qc.getQueryData<TimelineData>(timelineOptions.queryKey);
+  const inPages = Boolean(focusCommentId && cachedTimeline?.pages.some((page) => page.entries.some((entry) => entry.id === focusCommentId)));
   const threadOptions = issueTimelineThreadOptions(issueId, focusCommentId ?? '');
-  const needsThread = Boolean(focusCommentId && timeline && !inPages);
+  const needsThread = Boolean(issueId && focusCommentId && !inPages);
   const threadQ = useQuery({ ...threadOptions, enabled: needsThread }, qc);
+  const timelineQ = useInfiniteQuery(timelineOptions, qc);
+  const timeline = timelineQ.data;
   const attachmentsQ = useQuery(issueTimelineAttachmentsOptions(issueId), qc);
   const runsQ = useQuery(issueRunsOptions(issueId), qc);
   const childrenQ = useQuery(issueChildrenOptions(issueId), qc);
@@ -44,8 +46,8 @@ export function useIssueDetail(issueId: string, focusCommentId?: string | null) 
     if (!inPages && Array.isArray(threadQ.data)) pages.push(threadQ.data);
     return pages.length ? mergeTimelineEntries(pages) : NO_ENTRIES;
   }, [timeline, inPages, threadQ.data]);
-  /** 时间线第一次取回来了（恢复滚动位置要等它） */
-  const timelineLoaded = timelineQ.status !== 'pending';
+  /** 目标讨论先到时，立即挂载时间线供定位。 */
+  const timelineLoaded = timelineQ.status !== 'pending' || entries.some((entry) => entry.id === focusCommentId);
   const runs = runsQ.data ?? NO_RUNS;
   const runsLoaded = runsQ.isSuccess;
   const children = childrenQ.data ?? NO_CHILDREN;

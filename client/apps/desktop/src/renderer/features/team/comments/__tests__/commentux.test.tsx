@@ -470,6 +470,23 @@ describe('mention chips', () => {
 });
 
 describe('timeline', () => {
+  it('shows the targeted discussion before the latest activity page returns', async () => {
+    teamQueryClient.clear();
+    const target = comment({ id: 'old', thread_root_id: 'old', created_at: '2026-10-23T10:00:00Z' });
+    let finishPage!: (page: { entries: TimelineEntry[]; next_cursor: null }) => void;
+    const latest = new Promise<{ entries: TimelineEntry[]; next_cursor: null }>((resolve) => { finishPage = resolve; });
+    get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/timeline/thread/old')) return [target];
+      if (path.endsWith('/timeline')) return latest;
+      return path.endsWith('/runs') ? [] : { id: 'i1' };
+    });
+    const { result } = renderHook(() => useIssueDetail('i1', 'old'));
+    await waitFor(() => expect(result.current.entries.map((entry) => entry.id)).toEqual(['old']));
+    expect(result.current.timelineLoaded).toBe(true);
+    act(() => finishPage({ entries: [comment({})], next_cursor: null }));
+    await waitFor(() => expect(result.current.entries.map((entry) => entry.id)).toEqual(['old', 'c1']));
+  });
+
   it('keeps current activity visible and lets the reader retry a failed old discussion', async () => {
     teamQueryClient.clear();
     let fails = true;

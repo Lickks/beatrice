@@ -709,7 +709,8 @@ export function IssueDetailBody({
               )}
               {detail.threadError && <LoadFailed className="p-3" message={t('comment.loadThreadFailed')} onRetry={detail.loadThread} />}
               <CommentFocusContext.Provider value={commentFocus}>
-                {detail.timelineError ? <LoadFailed onRetry={detail.loadTimeline} /> : detail.timelineLoaded ? (
+                {detail.timelineError && <LoadFailed onRetry={detail.loadTimeline} />}
+                {detail.timelineLoaded && (!detail.timelineError || detail.entries.length > 0) && (
                   <Timeline
                     issue={issue}
                     entries={detail.entries}
@@ -721,9 +722,8 @@ export function IssueDetailBody({
                     onUpdate={detail.setEntries}
                     scroller={scroller}
                   />
-                ) : (
-                  <TimelineSkeleton />
                 )}
+                {!detail.timelineLoaded && <TimelineSkeleton />}
               </CommentFocusContext.Provider>
             </section>
             </PreviewSequenceProvider>
