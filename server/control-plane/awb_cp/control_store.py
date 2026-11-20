@@ -467,7 +467,7 @@ class ControlStore:
                     session.execute(text("UPDATE users SET display_name = :d WHERE id = :id"), {"d": fixed, "id": user_id})
 
     def _backfill_platform_details(self) -> None:
-        """1.8.0 之前平台写的时间线 / 评论（details_json 为空）按英文模板解析出文案 key + 参数补上；不是平台模板的
+        """2.0.0 之前平台写的时间线 / 评论（details_json 为空）按英文模板解析出文案 key + 参数补上；不是平台模板的
         记成 ``{}``，下次启动不再重扫，界面照旧显示 content。可重入。一行解析出错只记日志、记成 ``{}``，不挡启动。"""
         from awb_cp.team.platform_text import GOAL_EVENTS, legacy_comment_details, legacy_goal_details
 

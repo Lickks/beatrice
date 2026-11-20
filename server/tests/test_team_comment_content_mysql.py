@@ -40,7 +40,7 @@ def test_comment_of_exactly_64_kib_fits() -> None:
 
 
 def test_startup_widens_old_text_comment_column() -> None:
-    """1.8.0 之前建出的库 content 是 TEXT：CP 启动时改成 MEDIUMTEXT，存量不动。"""
+    """2.0.0 之前建出的库 content 是 TEXT：CP 启动时改成 MEDIUMTEXT，存量不动。"""
     with _temporary_database("awb_comment_len_old") as config:
         store = ControlStore(config)
         connection = _connect(config)
