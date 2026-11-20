@@ -80,8 +80,8 @@ describe('Projects sidebar section', () => {
     expect(projectsSectionSource).toContain('<Plus size={14} strokeWidth={2} />');
     expect(projectsSectionSource).toContain('onClick={onCreateProject}');
     expect(projectsSectionSource).toContain('onClick={onAddRemoteProject}');
-    // 两个回调都没传时整个 ＋ 不渲染(非产品模式 / 未接线的调用方)。
-    expect(projectsSectionSource).toContain('{(onCreateProject || onAddRemoteProject) && (');
+    // 三个回调都没传时整个 ＋ 不渲染(非产品模式 / 未接线的调用方)。
+    expect(projectsSectionSource).toContain('{(onCreateEmptyProject || onCreateProject || onAddRemoteProject) && (');
   });
 
   it('only shows project header actions while hovering or focusing the Projects header row', () => {

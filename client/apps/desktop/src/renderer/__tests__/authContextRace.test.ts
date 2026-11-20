@@ -96,7 +96,7 @@ describe('AuthContext auth-state races', () => {
     expect(source).toContain('activeDataOwnerGenerationRef.current');
     expect(source).toContain('setDataOwnerRecoveryEpoch((epoch) => epoch + 1);');
     expect(appSource).toContain("`${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`");
-    expect(appSource).toContain('<RouterProvider key={ownerKey} router={router} />');
+    expect(appSource).toMatch(/<FeedbackUpdatesProvider key=\{ownerKey\}[^>]*>\s*<RouterProvider router=\{router\} \/>/);
   });
 
   it('projects browser waiting state before the main-process loopback request settles', () => {

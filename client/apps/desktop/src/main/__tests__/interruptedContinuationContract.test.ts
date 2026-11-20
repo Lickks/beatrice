@@ -280,7 +280,7 @@ describe('interrupted continuation enqueue contract', () => {
 
   it('hands banner suppression to queued or in-flight continuation state so cancellation restores it', () => {
     expect(sessionViewSource).toMatch(
-      /syntheticContinuationPending\s*=\s*\n?\s*syntheticContinuationQueued\s*\|\|\s*continuationInFlightClientId\s*!==\s*null/,
+      /syntheticContinuationPending\s*=\s*\n?\s*showContinuing\s*\|\|\s*syntheticContinuationQueued\s*\|\|\s*continuationInFlightClientId\s*!==\s*null/,
     );
     expect(sessionViewSource).toMatch(
       /if \(syntheticContinuationPending && sessionInterruptAcked\) \{\s*setSessionInterruptAcked\(false\);\s*\}/,

@@ -179,7 +179,7 @@ expect(capabilitySelectionBlock).toContain('!ghost?.enabled');
     // 三条交接路径(device-link / worktree / 普通建会话)都要在通知清空前先记上。
     expect(
       sendBlock.match(
-        /composerHandedOff = true;\n\s*(\/\/[^\n]*\n\s*)*clearComposerDraftAndNotify\(NEW_MAKER_DRAFT_KEY\);/g,
+        /composerHandedOff = true;\n\s*(\/\/[^\n]*\n\s*)*clearComposerDraftAndNotify\(draftKey\);/g,
       ),
     ).toHaveLength(3);
   });

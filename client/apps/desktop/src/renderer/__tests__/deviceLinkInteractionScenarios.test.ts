@@ -1078,21 +1078,17 @@ describe('远程交互接线不变式', () => {
     );
   });
 
-  it('ModelSelector 当前模型 Fast 编辑不能先写 modelMemory 镜像', () => {
-    const src = read('components/new-chat/ModelSelector.tsx');
-    const start = src.indexOf('const handleEditFast =');
+  it('当前模型 Fast 编辑先走会话写入，模型偏好只在非活动行直接写', () => {
+    const src = read('components/new-chat/useUnifiedRowActions.ts');
+    const start = src.indexOf("const applyFast: UnifiedRowActions['applyFast']");
     expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, start + 1000);
-    // 选中分支以 early-return 结束(原 if/else 结构已改写),modelMemory 写入只能在它之后的非选中路径。
-    const activeBranch = body.indexOf('if (editingIsActive) {');
-    const onFastModeChange = body.indexOf('void onFastModeChange?.(enabled);');
-    const activeReturn = body.indexOf('return;', onFastModeChange);
-    const modelMemorySetFast = body.indexOf('modelMemory?.setFast', activeReturn);
-    expect(activeBranch).toBeGreaterThan(-1);
-    expect(onFastModeChange).toBeGreaterThan(activeBranch);
-    expect(activeReturn).toBeGreaterThan(onFastModeChange);
+    const activeBranch = src.indexOf('if (isLiveRow(entry, config) && onFastModeChangeLive) {', start);
+    const activeReturn = src.indexOf('return onFastModeChangeLive(enabled);', activeBranch);
+    const modelMemorySetFast = src.indexOf('modelMemory?.setFast', activeReturn);
+    expect(activeBranch).toBeGreaterThan(start);
+    expect(activeReturn).toBeGreaterThan(activeBranch);
     expect(modelMemorySetFast).toBeGreaterThan(activeReturn);
-    expect(body.slice(activeBranch, activeReturn)).not.toContain('modelMemory?.setFast');
+    expect(src.slice(activeBranch, activeReturn)).not.toContain('modelMemory?.setFast');
   });
 
   it('ChatInput 远程切模型优先原子提交 model/effort/fast,旧 host 才走兼容链', () => {
