@@ -269,10 +269,10 @@ describe('ClaudeCodeAgent forward loop crash teardown', () => {
     expect(doneEvents).toHaveLength(1);
     expect((doneEvents[0]?.data as { reason?: string }).reason).not.toBe('sdk_stream_crashed');
 
-    // 崩溃本身仍要结构化上报。
+    // 已结束的轮次不能再次收到终止错误；崩溃仍需关闭句柄。
     expect(
       events.some((e) => e.type === 'error' && (e.data as { reason?: string }).reason === 'sdk_stream_crashed'),
-    ).toBe(true);
+    ).toBe(false);
 
     // handle 死透, 不再吞消息。
     await expect(handle.send({ type: 'user', content: 'follow-up' })).rejects.toThrow(/input queue is closed/i);

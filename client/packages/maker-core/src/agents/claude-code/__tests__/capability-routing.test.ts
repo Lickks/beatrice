@@ -89,6 +89,11 @@ describe('Claude Orca caller provenance', () => {
       sourceServerId: 'beatrice_helper',
       invocation: 'root-only',
       denialMessage: CLAUDE_SUBAGENT_ASK_USER_QUESTION_DENIAL_REASON,
+    }, {
+      toolNamePrefix: 'mcp__beatrice_helper__manage_user_questions',
+      sourceServerId: 'beatrice_helper',
+      invocation: 'root-only',
+      denialMessage: CLAUDE_SUBAGENT_ASK_USER_QUESTION_DENIAL_REASON,
     }]);
   });
 });
