@@ -64,15 +64,17 @@ def ensure_test_database() -> None:
 
 
 def wait_mysql(cfg: MysqlConfig, timeout: float = 60.0) -> None:
-    deadline = time.time() + timeout
+    import pymysql
+
+    deadline = time.monotonic() + timeout
     last: Exception | None = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
-            root = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or "/tmp")
-            Store(cfg, root / f"awb-ops-wait-{uuid.uuid4().hex[:8]}")
+            with pymysql.connect(**cfg.connect_kwargs()) as connection:
+                connection.ping(reconnect=False)
             return
-        except Exception as e:  # noqa: BLE001
-            last = e
+        except pymysql.MySQLError as error:
+            last = error
             time.sleep(1.0)
     raise RuntimeError(f"MySQL not ready: {last}")
 
@@ -96,7 +98,10 @@ def settings_and_signer_for_test(
     wait_mysql(cfg, timeout=90.0)
     with _lock:
         store = Store(cfg, data_dir / "operators")
-        store.wipe_all_tables()
+        try:
+            store.wipe_all_tables()
+        finally:
+            store.engine.dispose()
     signer = NodeTokenSigner(Ed25519PrivateKey.generate())
     settings = Settings(
         host="127.0.0.1",

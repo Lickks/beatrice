@@ -54,6 +54,27 @@ _MYSQL_OK = _configure_mysql()
 
 
 @pytest.fixture(autouse=True)
+def _dispose_test_mysql_engines(monkeypatch):
+    """Each test owns its engines and releases their pooled connections at teardown."""
+    from awb_common import db
+
+    create_engine = db.create_engine
+    engines = []
+
+    def create_test_engine(*args, **kwargs):
+        engine = create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine
+
+    monkeypatch.setattr(db, "create_engine", create_test_engine)
+    try:
+        yield
+    finally:
+        for engine in reversed(engines):
+            engine.dispose()
+
+
+@pytest.fixture(autouse=True)
 def _reset_secret_filter_cache():
     """每个用例前后各清一次 collect_secret_values 的模块级缓存。"""
     try:
