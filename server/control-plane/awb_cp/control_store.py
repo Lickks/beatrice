@@ -1018,6 +1018,10 @@ class ControlStore:
         """
         now = iso_utc()
         with self._session() as session:
+            node = session.get(m.Node, node_id, with_for_update=True)
+            if node is None:
+                raise NotFoundError(f"node not found: {node_id}")
+            node.metadata_json = {**(node.metadata_json or {}), "deployment_ready": False}
             for row in session.scalars(
                 select(m.NodeCredential).where(
                     m.NodeCredential.node_id == node_id,

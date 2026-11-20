@@ -328,6 +328,21 @@ class NodeInstallService:
             self._touch_executor(job)
             return copy.deepcopy(job) if job else None
 
+    def take_command(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Read a pending authorization reply or cancellation under the active lease."""
+        lease = params.get("lease")
+        if not isinstance(lease, str) or not re.fullmatch(r"[a-f0-9]{32}", lease):
+            raise NodeUpgradeError("执行租约已失效", "lease_expired", 409)
+        with self.lock:
+            state = self._load()
+            job = self._job(state, job_id)
+            if job["status"] != "running" or not secrets.compare_digest(str(job.get("lease")), lease):
+                raise NodeUpgradeError("执行租约已失效", "lease_expired", 409)
+            reply = job.pop("reply", None)
+            if reply is not None:
+                self._save(state, notify=False)
+            return {"cancel_requested": job["cancel_requested"], "reply": reply}
+
     def progress(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             state = self._load()
@@ -351,7 +366,7 @@ class NodeInstallService:
                     if len(str(params[field])) > 8192:
                         raise NodeUpgradeError("步骤结果超长", "invalid_parameter")
                     job[field] = params[field]
-            reply = None if params.get("heartbeat_only") else job.pop("reply", None)
+            reply = None
             if job["status"] in ("stopped", "cleaned"):
                 job.update(login=None)
             if job["status"] == "cleaned":
@@ -430,11 +445,16 @@ class NodeInstallService:
         with self.lock:
             state = self._load()
             job = self._job(state, job_id)
-            if job["status"] != "running" or job["lease"] != params.get("lease") or job["cancel_requested"]:
+            if job["status"] != "running" or job["lease"] != params.get("lease"):
                 raise NodeUpgradeError("安装任务已停止", "invalid_state", 409)
+            if job["cancel_requested"]:
+                raise NodeUpgradeError("安装任务已停止", "install_cancelled", 409)
             node = self.store.get_node(job["node_id"])
             desired = self.service.runtime_config()["revision"]
-            if not node or node["status"] != "online" or node.get("config_sync_status") != "applied" or node.get("applied_config_revision") != desired:
+            if (not node or node["status"] != "online"
+                    or node.get("config_sync_status") != "applied"
+                    or node.get("applied_config_revision") != desired
+                    or (node.get("metadata") or {}).get("deployment_ready") is not True):
                 raise NodeUpgradeError("等待节点完成注册并应用平台配置", "node_not_ready", 409)
             self._check_engines(job)
             self._save(state)

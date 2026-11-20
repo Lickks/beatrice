@@ -81,9 +81,10 @@ export type RemoteEntryType = 'file' | 'dir' | 'link';
 export interface RemoteFileTreeEvent {
   /** Absolute directory that `watchStart` registered. */
   path: string;
-  type: 'add' | 'change' | 'unlink';
+  type: 'add' | 'change' | 'unlink' | 'git-status';
   /** Root-relative POSIX path of the changed entry. */
   relPath: string;
+  gitStatusWatched?: boolean;
 }
 
 /** Byte offset of a hit inside `lineText` (UTF-8, straight from ripgrep). */

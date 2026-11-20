@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Iterator
 
 import pytest
+from websockets.sync.client import connect
 
 from lab import Cp, Node, acc_name, target_sh
 
@@ -286,3 +288,37 @@ def test_editor_save_rejects_retargeted_ssh_link(me: Node, ssh_host: str) -> Non
     finally:
         status, output = target_sh(f"rm -rf -- {root}")
         assert status == 0, output
+
+
+@pytest.mark.case("S-10")
+def test_ssh_linked_worktree_sends_git_status(me: Node, ssh_host: str) -> None:
+    root = f"/home/{TARGET_USER}/{acc_name('git-watch')}"
+    try:
+        setup = (
+            f"mkdir -p {root}/repo && git -C {root}/repo init -q"
+            f" && echo initial > {root}/repo/file.txt && git -C {root}/repo add file.txt"
+            f" && git -C {root}/repo -c user.name=Acceptance -c user.email=acc@example.invalid commit -qm initial"
+            f" && git -C {root}/repo worktree add -q -b acc-watch {root}/linked"
+        )
+        rc, output = target_sh(setup)
+        assert rc == 0, output
+        with connect(me.ws_url("/ssh-fs"), additional_headers={"Authorization": f"Bearer {me.token}"}) as sock:
+            sock.send(json.dumps({"type": "watch_open", "host": ssh_host, "path": f"{root}/linked"}))
+
+            def git_update(capability: bool) -> dict:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    frame = json.loads(sock.recv(timeout=max(0.1, deadline - time.monotonic())))
+                    assert frame.get("type") != "error", frame
+                    data = frame.get("data") or {}
+                    if data.get("type") == "git-status" and (data.get("gitStatusWatched") is True) == capability:
+                        return data
+                pytest.fail("SSH 工作区没有收到 Git 状态通知")
+
+            assert git_update(True)["path"] == f"{root}/linked"
+            rc, output = target_sh(f"git -C {root}/linked rm -q --cached file.txt")
+            assert rc == 0, output
+            assert git_update(False) == {"path": f"{root}/linked", "type": "git-status", "relPath": ""}
+    finally:
+        rc, output = target_sh(f"rm -rf {root}")
+        assert rc == 0, output

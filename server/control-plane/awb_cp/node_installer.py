@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 import paramiko
@@ -450,13 +451,50 @@ class Installer:
         channel = client.get_transport().open_session()
         channel.get_pty(width=8192)
         channel.exec_command(self._sudo(job, credentials, shlex.join(command)))
-        output, last, started = "", None, time.monotonic()
+        output, last = "", None
+        cancelled = threading.Event()
+        stop = threading.Event()
+        command_errors = []
+
+        def commands() -> None:
+            try:
+                while not stop.is_set():
+                    command = self.request("POST", f"/upgrader/install/{job['id']}/command",
+                                           {"lease": job["lease"]}, timeout=25)
+                    if stop.is_set():
+                        return
+                    if command.get("cancel_requested"):
+                        cancelled.set()
+                        channel.send("\x03")
+                        channel.close()
+                        return
+                    if reply := command.get("reply"):
+                        channel.send(unseal(self.private, reply) + "\n")
+            except Exception as error:
+                if not stop.is_set():
+                    command_errors.append(error)
+                    channel.close()
+
+        thread = threading.Thread(target=commands, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 900
         try:
-            while not channel.exit_status_ready():
-                if time.monotonic() - started > 900:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise InstallFailure("授权超过 15 分钟，请重新发起授权")
-                if channel.recv_ready():
-                    output = (output + channel.recv(65536).decode("utf-8", "replace"))[-65536:]
+                channel.settimeout(remaining)
+                try:
+                    incoming = channel.recv(65536)
+                except TimeoutError:
+                    raise InstallFailure("授权超过 15 分钟，请重新发起授权") from None
+                if cancelled.is_set():
+                    raise Stopped()
+                if command_errors:
+                    raise InstallFailure("控制面连接中断，请恢复网络后重试") from command_errors[0]
+                if not incoming:
+                    break
+                output = (output + incoming.decode("utf-8", "replace"))[-65536:]
                 if "beatrice-sudo-password:" in output:
                     channel.send(credentials.get("sudo_password", "") + "\n")
                     output = output.split("beatrice-sudo-password:", 1)[-1]
@@ -464,16 +502,10 @@ class Installer:
                 if view != last:
                     self._progress(job, step="engines", login=view)
                     last = view
-                reply = self._progress(job)
-                if reply.get("cancel_requested"):
-                    channel.send("\x03")
-                    raise Stopped()
-                if reply.get("reply"):
-                    channel.send(unseal(self.private, reply["reply"]) + "\n")
-                time.sleep(1)
             if channel.recv_exit_status() != 0:
                 raise InstallFailure("引擎授权未完成，请确认账号授权和节点出网后重试")
         finally:
+            stop.set()
             channel.close()
         self.request("POST", f"/upgrader/install/{job['id']}/authorized", {"lease": job["lease"]}, timeout=120)
 
@@ -579,19 +611,20 @@ class Installer:
                 raw = self._exec(client, self._sudo(job, credentials, "cat " + shlex.quote(f"/etc/beatrice/nodes/{job['node_id']}/run.json")), self._data(job, credentials))
                 run = json.loads(raw)
             self._persist_maintenance(job, credentials, run)
-            stage("register")
-            for _ in range(60):
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
                 stage("register")
                 try:
-                    container = run["container"]
-                    raw = self._exec(client, self._sudo(job, credentials, shlex.join(["docker", "exec", container, "curl", "-fsS", "http://127.0.0.1:8788/ready"])), self._data(job, credentials), timeout=15)
-                    ready = json.loads(raw)
-                    if ready.get("status") != "ready" or ready.get("node_id") != job["node_id"]:
-                        raise InstallFailure("节点隔离或启动检查尚未通过")
                     self.request("POST", f"/upgrader/install/{job['id']}/ready", {"lease": job["lease"]}, timeout=140)
                     return
-                except Exception:
-                    time.sleep(5)
+                except HTTPError as error:
+                    if error.code != 409:
+                        raise
+                    code = json.load(error).get("code")
+                    if code == "install_cancelled":
+                        raise Stopped() from None
+                    if code != "node_not_ready":
+                        raise
             raise InstallFailure("节点五分钟内未就绪，请检查对外地址、证书、网络和数据库连接后重试")
         except Stopped:
             self._progress(job, status="stopped", error="任务已停止；已创建的资源保留，可确认后清理")

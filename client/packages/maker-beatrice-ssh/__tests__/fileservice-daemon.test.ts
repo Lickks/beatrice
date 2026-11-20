@@ -270,6 +270,32 @@ describe('file-service daemon', () => {
     }
   });
 
+  it('reports only a Git invalidation for index changes in a linked checkout', async () => {
+    const common = path.join(root, 'original', '.git');
+    const gitDir = path.join(common, 'worktrees', 'linked');
+    const checkout = path.join(root, 'linked');
+    await mkdir(gitDir, { recursive: true });
+    await mkdir(checkout);
+    await fsWriteFile(path.join(checkout, '.git'), `gitdir: ${gitDir}\n`);
+    await fsWriteFile(path.join(gitDir, 'commondir'), '../..\n');
+    await client.connect();
+    const events: Array<{ type: string; relPath: string; gitStatusWatched?: boolean }> = [];
+    const off = client.onEvent((evt) => {
+      if (evt.event === 'fileTree') events.push(evt.data as never);
+    });
+    try {
+      await client.request('watchStart', { path: checkout });
+      await waitFor(() => events.some((event) => event.gitStatusWatched === true));
+      events.length = 0;
+      await fsWriteFile(path.join(gitDir, 'index'), 'changed');
+      await waitFor(() => events.some((event) => event.type === 'git-status'));
+      expect(events.every((event) => event.type === 'git-status' && event.relPath === '')).toBe(true);
+      await client.request('watchStop', { path: checkout });
+    } finally {
+      off();
+    }
+  });
+
   it('watchStart on a missing directory fails without arming a watcher', async () => {
     await client.connect();
     await expect(

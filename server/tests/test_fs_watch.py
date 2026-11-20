@@ -15,12 +15,18 @@ class FakeWebSocket:
         self.frames: list[dict[str, Any]] = []
         self.closed: int | None = None
         self._disconnect = asyncio.Event()
+        self.ready = asyncio.Event()
+        self.changes = asyncio.Event()
 
     async def accept(self) -> None:
         self.accepted = True
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         self.frames.append(payload)
+        if payload.get("type") == "ready":
+            self.ready.set()
+        if payload.get("type") == "events":
+            self.changes.set()
 
     async def receive(self) -> dict[str, Any]:
         await self._disconnect.wait()
@@ -64,7 +70,7 @@ class FsWatchTest(unittest.IsolatedAsyncioTestCase):
 
     def test_git_metadata_notifications_do_not_expose_metadata_paths(self) -> None:
         git_dir = Path("/workspace/.git")
-        watch_filter = WorkspaceWatchFilter(git_dir=git_dir)
+        watch_filter = WorkspaceWatchFilter(git_dirs=(git_dir,))
         self.assertTrue(watch_filter(Change.modified, str(git_dir / "index")))
         self.assertTrue(watch_filter(Change.modified, str(git_dir / "refs/heads/main")))
         self.assertFalse(watch_filter(Change.modified, str(git_dir / "objects/new")))
@@ -92,16 +98,12 @@ class FsWatchTest(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(
                 host.bridge_websocket(websocket, operator_id="op-1", root=root)
             )
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
+            await asyncio.wait_for(websocket.ready.wait(), timeout=2)
             self.assertTrue(websocket.accepted)
             self.assertEqual(websocket.frames[0], {"type": "ready", "protocol": 1})
 
             release.set()
-            for _ in range(20):
-                if len(websocket.frames) >= 2:
-                    break
-                await asyncio.sleep(0)
+            await asyncio.wait_for(websocket.changes.wait(), timeout=2)
             self.assertEqual(
                 websocket.frames[1],
                 {

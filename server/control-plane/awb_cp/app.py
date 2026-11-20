@@ -612,6 +612,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             error=body.config_sync_error,
         )
         config = synced["config_sync"]
+        metadata = body.metadata or {}
+        boot_id = metadata.get("deployment_boot_id")
+        if isinstance(boot_id, str) and re.fullmatch(r"[a-f0-9]{32}", boot_id):
+            ready = (metadata.get("deployment_ready") is True
+                     and config["applied_revision"] == config["desired_revision"]
+                     and config["status"] == "applied")
+            admin_events.publish_revision("node-deployment-ready", body.node_id, f"{boot_id}:{ready}")
         if config["applied_revision"] == config["desired_revision"] and config["status"] == "applied" and (
             node.get("applied_config_revision") != config["applied_revision"]
             or node.get("config_sync_status") != "applied"
@@ -650,6 +657,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             result.update(_node_sync(body, result))
             if result.get("node"):
                 _mark_node_alive(body.node_id)
+                if body.resources is not None and space.has_threshold_rules:
+                    team_ctx.jobs.wake("space-cleanup-thresholds", key=body.node_id)
             return result
 
         return _result(register)
@@ -666,6 +675,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             result.update(_node_sync(body, result))
             if result.get("node"):
                 _mark_node_alive(body.node_id)
+                if body.resources is not None and space.has_threshold_rules:
+                    team_ctx.jobs.wake("space-cleanup-thresholds", key=body.node_id)
                 revision = (body.metadata or {}).get("compliance_revision")
                 if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{32}", revision):
                     admin_events.publish_revision("compliance", body.node_id, revision)
@@ -2032,7 +2043,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     node_installs = NodeInstallService(
         store, node_upgrades, service,
         lambda node_id, method, params: _node_admin_call(node_id, method, params, timeout=60 if method.endswith("_verify") else 10),
-        on_changed=lambda: admin_events.publish(("node-deployments", None), ("upgrader-work", None)),
+        on_changed=lambda: admin_events.publish(("node-deployments", None), ("upgrader-work", None),
+                                                ("node-deployment-ready", None)),
         on_heartbeat=lambda job_id, delay: admin_events.expire("node-deployments", job_id, delay),
     )
     app.state.node_installs = node_installs
@@ -2162,11 +2174,34 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         return _result(claim)
 
+    def _installer_wait_command(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        deadline = time.monotonic() + 20
+        while True:
+            version = admin_events.version("node-deployments")
+            command = node_installs.take_command(job_id, payload)
+            remaining = deadline - time.monotonic()
+            if command["reply"] is not None or command["cancel_requested"] or remaining <= 0:
+                return command
+            admin_events.wait("node-deployments", version, remaining)
+
+    def _installer_wait_ready(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        deadline = time.monotonic() + 20
+        while True:
+            version = admin_events.version("node-deployment-ready")
+            try:
+                return node_installs.ready(job_id, payload)
+            except NodeUpgradeError as error:
+                remaining = deadline - time.monotonic()
+                if error.code != "node_not_ready" or remaining <= 0:
+                    raise
+                admin_events.wait("node-deployment-ready", version, remaining)
+
     @app.post("/upgrader/install/{job_id}/{operation}")
     def installer_progress(job_id: str, operation: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
         _require_upgrader(authorization)
         handlers = {"progress": node_installs.progress, "admit": node_installs.admit,
-                    "authorized": node_installs.authorized, "ready": node_installs.ready}
+                    "authorized": node_installs.authorized, "ready": _installer_wait_ready,
+                    "command": _installer_wait_command}
         if operation not in handlers:
             raise HTTPException(status_code=404, detail="unknown operation")
         return _result(lambda: handlers[operation](job_id, payload))
@@ -2532,7 +2567,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         push_projection=_push_user_projection,
     )
     # 空间清理规则的定时触发挂在同一个后台任务调度器上
-    team_ctx.jobs.add("space-cleanup-rules", space_cleanup.RULE_TICK_SEC, space.tick, threaded=True)
+    def _daily_space_cleanup() -> float | None:
+        space.tick(set())
+        return space.next_daily_delay()
+
+    def _threshold_space_cleanup() -> None:
+        keys = team_ctx.jobs.take_keys("space-cleanup-thresholds")
+        if keys:
+            space.tick(None if "*" in keys else keys, daily=False)
+
+    def _space_rules_changed() -> None:
+        team_ctx.jobs.wake("space-cleanup-daily")
+        team_ctx.jobs.wake("space-cleanup-thresholds", key="*")
+
+    team_ctx.jobs.add_deadline("space-cleanup-daily", _daily_space_cleanup, threaded=True)
+    team_ctx.jobs.add_deadline("space-cleanup-thresholds", _threshold_space_cleanup, threaded=True)
+    space.on_rules_changed = _space_rules_changed
+    _space_rules_changed()
     # AD 里停用 / 删掉的人自动停用并踢下线，改名跟着改
     team_ctx.jobs.add("ldap-sync", ldap_auth.SYNC_INTERVAL_SEC, service.sync_ldap_users, threaded=True)
     service.notify_user_revoked = lambda user_id: team_ctx.hub.deliver([

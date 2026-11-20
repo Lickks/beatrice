@@ -4,7 +4,7 @@
 cc-mgr、Codex 在 codex app-server——只有节点能同时看到两边,也只有节点在桌面
 崩溃/离线后仍然活着。
 
-**判据只有时间,没有条数。** 节点定时扫一遍(:meth:`scan_once`),把距上次活动超过
+**判据只有时间,没有条数。** 节点按最近截止时间检查 (:meth:`scan_once`)，把距上次活动超过
 ``sessions_idle_ms`` 的会话收掉;被收掉的会话下次发消息时靠 ``resume`` 接上。不设
 活跃条数上限:用户手头几条会话怎么切都不会互相挤掉。
 
@@ -49,8 +49,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("awb.session_reclaim")
 
-#: 扫描间隔上限。实际间隔取 ``min(本值, 空闲时长 / 3)``:默认 30 分钟时每分钟扫一次,
-#: 管理员改了阈值最多一分钟后生效。
+#: 回收失败或会话仍忙时，对账间隔的上限。
 SCAN_INTERVAL_MAX_S = 60.0
 
 #: 可用内存低于总量这个比例时算「内存紧」，空闲会话提前回收。
@@ -130,7 +129,7 @@ def live_operator_ids(*hosts: Any) -> list[str]:
 
 class SessionReclaimer:
     """按引擎中立策略回收两个引擎的空闲会话。纯逻辑, 无自有线程;节点启动时挂一个
-    循环定时调 :meth:`scan_once`。阻塞(要走 socket/WS 往返),调用方必须放进线程。
+    收到活动通知或截止时间到了后调用 :meth:`scan_once`。引擎查询会阻塞，在线程中运行。
     """
 
     def __init__(
@@ -143,6 +142,7 @@ class SessionReclaimer:
         self._ccmgr = ccmgr
         self._codex = codex
         self._resources = resources
+        self.next_check_s = SCAN_INTERVAL_MAX_S
 
     # ------------------------------------------------------------------ #
     # 候选收集
@@ -265,12 +265,13 @@ class SessionReclaimer:
     # 一轮扫描
     # ------------------------------------------------------------------ #
 
-    def scan_once(self, *, now_ms: int | None = None) -> dict[str, int]:
+    def scan_once(self, *, now_ms: int | None = None, operator_ids: set[str] | None = None) -> dict[str, int]:
         """跑一轮:收掉所有 operator 里闲置超过 ``sessions_idle_ms``、且不在轮内的会话。
 
         不抛异常——单个 operator 或单条会话失败都只记日志, 下一轮重试。
         返回 ``{"evicted": n}`` 供日志/测试断言。
         """
+        self.next_check_s = SCAN_INTERVAL_MAX_S
         try:
             idle_ms = platset.sessions_idle_ms()
         except Exception:  # noqa: BLE001 — 策略读不到就本轮不动
@@ -281,20 +282,35 @@ class SessionReclaimer:
             idle_ms = min(idle_ms, PRESSURE_IDLE_MS)
         now = now_ms if now_ms is not None else int(time.time() * 1000)
         evicted = 0
-        for operator_id in self._live_operator_ids():
+        next_deadline = float("inf")
+        needs_reconcile = False
+        for operator_id in self._live_operator_ids() if operator_ids is None else operator_ids:
             for c in self._claude_candidates(operator_id) + self._codex_candidates(operator_id):
                 idle_for = now - c["lastActivityMs"]
-                if c["turnActive"] or idle_for < idle_ms:
+                if c["turnActive"]:
+                    needs_reconcile = True
+                    continue
+                deadline = c["lastActivityMs"] + idle_ms
+                if now < deadline:
+                    next_deadline = min(next_deadline, deadline)
                     continue
                 if idle_for < BACKGROUND_IDLE_CAP_MS and (
                     c["background"]
                     or (c["engine"] == "codex" and self._codex_yield_pending(operator_id, c["id"]))
                 ):
+                    next_deadline = min(next_deadline, c["lastActivityMs"] + BACKGROUND_IDLE_CAP_MS)
+                    needs_reconcile = True
                     continue
                 c["operator"] = operator_id
                 if self._evict(c):
                     evicted += 1
+                else:
+                    needs_reconcile = True
 
+        # Recover from activity paths that cannot signal (for example daemon
+        # restarts or a disconnected client). Due sessions still use deadlines.
+        recovery = scan_interval_s(idle_ms) if needs_reconcile else 300.0
+        self.next_check_s = max(0.1, min(recovery, (next_deadline - now) / 1000))
         if evicted:
             log.info("session reclaim: pass done evicted=%d idle_ms=%d", evicted, idle_ms)
         return {"evicted": evicted}

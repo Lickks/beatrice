@@ -336,6 +336,11 @@ export class SshFsStreamRegistry {
     ws.on('close', (code) => {
       if (conn.stopped || conn.ws !== ws) return;
       conn.ws = null;
+      for (const [workdir, entry] of conn.watches) {
+        for (const onEvent of entry.subscribers.values()) {
+          onEvent({ workdir, type: 'git-status', relPath: '', gitStatusWatched: false });
+        }
+      }
       // The host cancels this connection's searches when it drops, so no ack
       // or end frame will ever come; only watches are replayed on reconnect.
       this.failSearches(conn);
@@ -419,8 +424,9 @@ export class SshFsStreamRegistry {
   }
 
   private dispatchFileTree(conn: HostConnection, data: unknown): void {
-    const evt = data as { path?: string; type?: string; relPath?: string } | null;
-    if (!evt?.relPath || !['add', 'change', 'unlink'].includes(String(evt.type))) return;
+    const evt = data as { path?: string; type?: string; relPath?: string; gitStatusWatched?: boolean } | null;
+    if (!evt || typeof evt.relPath !== 'string' ||
+      (evt.type !== 'git-status' && (!evt.relPath || !['add', 'change', 'unlink'].includes(String(evt.type))))) return;
     // Route by absolute root: one host may hold several ssh:// projects.
     for (const [workdir, entry] of conn.watches) {
       if (entry.root !== evt.path) continue;
@@ -429,6 +435,7 @@ export class SshFsStreamRegistry {
           workdir,
           type: evt.type as FileTreeEvent['type'],
           relPath: evt.relPath,
+          ...(typeof evt.gitStatusWatched === 'boolean' ? { gitStatusWatched: evt.gitStatusWatched } : {}),
         });
       }
     }

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
+import stat
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing, closing as _closing_watch
@@ -25,8 +27,8 @@ class FsWatchError(RuntimeError):
 
 
 class WorkspaceWatchFilter(DefaultFilter):
-    def __init__(self, *, hide_meta_files: bool = True, git_dir: Path | None = None) -> None:
-        self.git_dir = git_dir
+    def __init__(self, *, hide_meta_files: bool = True, git_dirs: tuple[Path, ...] = ()) -> None:
+        self.git_dirs = git_dirs
         self.ignored_dir_names = {
             ".git",
             ".svn",
@@ -57,7 +59,7 @@ class WorkspaceWatchFilter(DefaultFilter):
         self.hide_meta_files = hide_meta_files
 
     def __call__(self, change: Change, path: str) -> bool:
-        if self.git_dir is not None and _git_metadata_changed(self.git_dir, Path(path)):
+        if any(_git_metadata_changed(directory, Path(path)) for directory in self.git_dirs):
             return True
         if any(part in self.ignored_dir_names for part in Path(path).parts):
             return False
@@ -69,6 +71,40 @@ class WorkspaceWatchFilter(DefaultFilter):
         if self.hide_meta_files and name.endswith(".meta"):
             return False
         return True
+
+
+def git_watch_dirs(root: Path, boundary: Path) -> tuple[Path, ...]:
+    """Resolve only repository metadata reachable within the authorized workspace."""
+    def read_pointer(file: Path) -> str:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("not a file")
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ValueError("git pointer too long")
+        return raw.decode("utf-8").strip()
+
+    try:
+        marker = root / ".git"
+        if marker.is_symlink():
+            return ()
+        if marker.is_dir():
+            return (marker,)
+        pointer = read_pointer(marker)
+        if not pointer.startswith("gitdir: "):
+            return ()
+        boundary = boundary.resolve(strict=True)
+        git_dir = (root / pointer.removeprefix("gitdir: ")).resolve(strict=True)
+        if not git_dir.is_relative_to(boundary) or git_dir == boundary or not git_dir.is_dir():
+            return ()
+        common = (git_dir / read_pointer(git_dir / "commondir")).resolve(strict=True)
+        if (not common.is_relative_to(boundary) or not common.is_dir()
+                or common.name != ".git" or git_dir.parent != common / "worktrees"):
+            return ()
+        return tuple(dict.fromkeys((git_dir, common)))
+    except (OSError, ValueError, RuntimeError):
+        return ()
 
 
 def _git_metadata_changed(git_dir: Path, path: Path) -> bool:
@@ -125,7 +161,7 @@ WatchFactory = Callable[..., AsyncIterator[set[tuple[Change, str]]]]
 
 
 def _event_frames(
-    root: Path, changes: set[tuple[Change, str]], stop: Any = None,
+    root: Path, changes: set[tuple[Change, str]], stop: Any = None, git_dirs: tuple[Path, ...] = (),
 ) -> Iterator[list[dict[str, str]]]:
     try:
         root_path = root.resolve()
@@ -136,6 +172,12 @@ def _event_frames(
     for change, path in sorted(changes, key=lambda row: row[1]):
         if stop is not None and stop.is_set():
             return
+        if any(_git_metadata_changed(directory, Path(path)) for directory in git_dirs):
+            git_changed = True
+            continue
+        # Extra watcher roots contribute Git invalidations only.
+        if any(Path(path).is_relative_to(directory) for directory in git_dirs):
+            continue
         event = _resolved_relative_event(root_path, change, path)
         if event is not None:
             if event["type"] == "git-status":
@@ -158,6 +200,7 @@ async def threaded_awatch(
     *paths: Path | str,
     stop_event: asyncio.Event | None = None,
     _event_root: Path | None = None,
+    _git_dirs: tuple[Path, ...] = (),
     **kwargs: Any,
 ) -> AsyncIterator[Any]:
     """Watch and prepare frames in one dedicated worker with bounded backpressure.
@@ -199,7 +242,7 @@ async def threaded_awatch(
                 for changes in batches:
                     if stop.is_set() or worker_stop.is_set():
                         break
-                    frames = (changes,) if _event_root is None else _event_frames(_event_root, changes, worker_stop)
+                    frames = (changes,) if _event_root is None else _event_frames(_event_root, changes, worker_stop, _git_dirs)
                     for frame in frames:
                         if not post(frame):
                             return
@@ -275,6 +318,7 @@ class WorkspaceWatchHost:
         operator_id: str,
         root: Path,
         hide_meta_files: bool = True,
+        workspace_root: Path | None = None,
     ) -> None:
         try:
             stop_event = await self._reserve(operator_id)
@@ -284,18 +328,18 @@ class WorkspaceWatchHost:
             await websocket.close(code=error.close_code)
             return
         await websocket.accept()
-        git_dir = root / ".git"
-        watches_git_status = git_dir.is_dir() and not git_dir.is_symlink()
+        git_dirs = await asyncio.to_thread(git_watch_dirs, root, workspace_root or root)
+        watched = (root, *(p for p in git_dirs if not p.is_relative_to(root)))
         producer: asyncio.Task[None] | None = None
         consumer: asyncio.Task[None] | None = None
         try:
             async def produce() -> None:
                 prepared = self._watch_factory is threaded_awatch
-                extra = {"_event_root": root} if prepared else {}
+                extra = {"_event_root": root, "_git_dirs": git_dirs} if prepared else {}
                 source = self._watch_factory(
-                    root,
+                    *watched,
                     watch_filter=WorkspaceWatchFilter(
-                        hide_meta_files=hide_meta_files, git_dir=git_dir if watches_git_status else None,
+                        hide_meta_files=hide_meta_files, git_dirs=git_dirs,
                     ),
                     debounce=100,
                     step=50,
@@ -312,7 +356,7 @@ class WorkspaceWatchHost:
                         else:
                             # Custom factories keep their raw-batch contract. Default
                             # production watches do this in their dedicated worker.
-                            frames = await asyncio.to_thread(lambda: list(_event_frames(root, changes, stop_event)))
+                            frames = await asyncio.to_thread(lambda: list(_event_frames(root, changes, stop_event, git_dirs)))
                         for events in frames:
                             await websocket.send_json({"type": "events", "events": events})
 
@@ -328,7 +372,7 @@ class WorkspaceWatchHost:
             self._sockets[stop_event] = websocket
             await asyncio.sleep(0)
             ready: dict[str, Any] = {"type": "ready", "protocol": 1}
-            if watches_git_status:
+            if git_dirs:
                 ready["git_status"] = True
             await websocket.send_json(ready)
             done, pending = await asyncio.wait(

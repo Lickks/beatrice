@@ -321,6 +321,7 @@ class MemoryGuard:
         self.state_path = data_dir / "memory-guard-samples.json"
         self.fatal_path = data_dir / "node-fatal.log"
         self._samples: list[dict[str, Any]] = []
+        self.on_sample: Callable[[dict[str, Any]], None] | None = None
         self._next_action_at = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -354,7 +355,10 @@ class MemoryGuard:
         if under_pressure(sample) and time.time() >= self._next_action_at:
             self._next_action_at = time.time() + COOLDOWN_S
             self._relieve(sample)
-        self._samples = [*self._samples[-(KEPT_SAMPLES - 1):], asdict(sample)]
+        latest = asdict(sample)
+        self._samples = [*self._samples[-(KEPT_SAMPLES - 1):], latest]
+        if on_sample := self.on_sample:
+            on_sample(latest)
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"samples": self._samples}))
         os.replace(tmp, self.state_path)

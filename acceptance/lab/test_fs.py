@@ -153,6 +153,19 @@ def test_watch_reports_changes_and_rejects_non_dir(me: Node, workspace: str) -> 
     finally:
         repo_sock.close()
 
+    linked = me.must("workspace_exec", {"workspace": workspace, "cmd":
+        "git -C watched -c user.name=Acceptance -c user.email=acc@example.invalid commit -qm initial"
+        " && git -C watched worktree add -q -b acc-linked ../linked"})
+    assert linked["exitCode"] == 0, linked
+    linked_url = me.ws_url(f"/fs/watch?workspace={workspace}&path=linked")
+    with connect(linked_url, additional_headers={"Authorization": f"Bearer {me.token}"}) as linked_sock:
+        ready = json.loads(linked_sock.recv(timeout=5))
+        assert ready["type"] == "ready" and ready["git_status"] is True, ready
+        staged = me.must("workspace_exec", {"workspace": workspace, "cmd": "git -C linked rm -q --cached new.txt"})
+        assert staged["exitCode"] == 0, staged
+        msg = json.loads(linked_sock.recv(timeout=5))
+        assert msg["type"] == "events" and {"type": "git-status", "relPath": ""} in msg["events"]
+
     me.must("fs_write", {"workspace": workspace, "path": "not_a_dir.txt", "content": "x"})
     bad_url = me.ws_url(f"/fs/watch?workspace={workspace}&path=not_a_dir.txt")
     bad_sock = connect(bad_url, additional_headers={"Authorization": f"Bearer {me.token}"})

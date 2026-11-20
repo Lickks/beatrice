@@ -85,6 +85,8 @@ class NodeAgent:
         self._response_lock = asyncio.Lock()
         self.apply_engine_update = apply_engine_update
         self.engine_update_progress = engine_update_progress
+        self.readiness: Callable[[], bool] | None = None
+        self._boot_id = uuid.uuid4().hex
         self.transport = transport
         self.heartbeat_interval = float(
             heartbeat_interval
@@ -263,7 +265,10 @@ class NodeAgent:
                 self.usage_compaction()
             except Exception:  # noqa: BLE001 —— 生命周期推进失败不影响心跳
                 log.warning("usage compaction failed", exc_info=True)
-        metadata = {"engine_update": self.engine_update_progress() if self.engine_update_progress else {}}
+        metadata: dict[str, Any] = {"engine_update": self.engine_update_progress() if self.engine_update_progress else {}}
+        if self.readiness is not None:
+            metadata["deployment_ready"] = self.readiness()
+            metadata["deployment_boot_id"] = self._boot_id
         if self._compliance_revision:
             metadata["compliance_revision"] = self._compliance_revision
         return {

@@ -27,7 +27,7 @@ from awb_common.admin.admin_service import AdminService
 from awb_common.auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_node.session.codex_host import CodexError, CodexHost
-from awb_node.session.reclaim import SCAN_INTERVAL_MAX_S, SessionReclaimer, scan_interval_s
+from awb_node.session.reclaim import SCAN_INTERVAL_MAX_S, SessionReclaimer
 from awb_common.config import Settings
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
@@ -572,6 +572,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         engine_update_progress=node_ops.engine_update_progress,
     )
 
+    node_agent.readiness = lambda: _execution_node_readiness(
+        settings, store, verifier, node_agent, projections
+    )[0]
+
     # RPC 线程会临时换成 operator 身份（见 RpcRouter._fs_identity）；之后新起的线程一律从 root 起步，
     # 不继承创建它的那个降权线程的身份。必须在任何线程池建 worker 之前装上。
     fs_identity.install_thread_reset()
@@ -726,24 +730,69 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         asyncio.create_task(log_housekeep_loop())
 
-        async def session_reclaim_loop() -> None:
-            """按空闲时长回收两个引擎的会话（见 ``session/reclaim.py``）。
+        from awb_node.session.reclaim import memory_tight
 
-            间隔每轮按当前空闲时长重算，管理员改了阈值下一轮就生效。
-            """
+        reclaim_wake = asyncio.Event()
+        reclaim_loop = asyncio.get_running_loop()
+        last_pressure = memory_tight(memory_guard.latest())
+        reclaim_operators: set[str] = set()
+        reconcile_all = True
+
+        def reclaim_all() -> None:
+            nonlocal reconcile_all
+            reconcile_all = True
+            reclaim_wake.set()
+
+        def reclaim_activity(operator_id: str) -> None:
+            reclaim_operators.add(operator_id)
+            reclaim_wake.set()
+
+        def pressure_sampled(sample: dict[str, Any]) -> None:
+            nonlocal last_pressure
+            tight = memory_tight(sample)
+            if tight != last_pressure:
+                last_pressure = tight
+                reclaim_loop.call_soon_threadsafe(reclaim_all)
+
+        memory_guard.on_sample = pressure_sampled
+        apply_config = node_agent.apply_runtime_config
+
+        def apply_config_and_reschedule(payload: dict[str, Any]) -> dict[str, Any]:
+            assert apply_config is not None
+            result = apply_config(payload)
+            reclaim_loop.call_soon_threadsafe(reclaim_all)
+            return result
+
+        node_agent.apply_runtime_config = apply_config_and_reschedule
+
+        async def session_reclaim_loop() -> None:
+            nonlocal reconcile_all
             log = logging.getLogger("awb.session_reclaim")
+            next_full = reclaim_loop.time()
             while True:
+                now = reclaim_loop.time()
+                if not reconcile_all and now < next_full:
+                    try:
+                        await asyncio.wait_for(reclaim_wake.wait(), timeout=next_full - now)
+                    except asyncio.TimeoutError:
+                        pass
+                full = reconcile_all or reclaim_loop.time() >= next_full
+                reconcile_all = False
+                operators = None if full else set(reclaim_operators)
+                reclaim_operators.clear()
+                reclaim_wake.clear()
                 try:
-                    interval = scan_interval_s(await asyncio.to_thread(platset.sessions_idle_ms))
-                except Exception:  # noqa: BLE001 — 策略读不到按上限间隔等
-                    interval = SCAN_INTERVAL_MAX_S
-                await asyncio.sleep(interval)
-                try:
-                    await asyncio.to_thread(reclaimer.scan_once)
+                    await asyncio.to_thread(reclaimer.scan_once, operator_ids=operators)
+                    delay = reclaimer.next_check_s
                 except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
                     log.exception("session reclaim pass failed")
+                    delay = SCAN_INTERVAL_MAX_S
+                due = reclaim_loop.time() + delay
+                next_full = due if full else min(next_full, due)
+                if not full:
+                    await asyncio.sleep(2)  # 合并连续流式写入的活动通知
 
-        asyncio.create_task(session_reclaim_loop())
+        app.state.session_reclaim_task = asyncio.create_task(session_reclaim_loop())
 
         async def codex_login_renew_loop() -> None:
             """Codex 订阅登录提前续期，赶在物理机 codex 之前（见 ``codex_auth.renew_if_expiring``）。"""
@@ -804,7 +853,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         quota_enforcer = QuotaEnforcer(store, ccmgr, codex_host)
         window_refresher = WindowRefresher()
 
-        ledger_watch = UsageFileWatch()
+        ledger_watch = UsageFileWatch(reclaim_activity)
         app.state.ledger_watch = ledger_watch
         ccmgr.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=False)
         codex_host.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=True)
@@ -871,6 +920,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def shutdown() -> None:
+        memory_guard.on_sample = None
+        if reclaim_task := getattr(app.state, "session_reclaim_task", None):
+            reclaim_task.cancel()
+            await asyncio.gather(reclaim_task, return_exceptions=True)
         if task := getattr(app.state, "usage_meter_task", None):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -1309,6 +1362,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             websocket,
             operator_id=ctx.operator.id,
             root=target,
+            workspace_root=workspace_root,
             hide_meta_files=hide_meta_files,
         ))
 

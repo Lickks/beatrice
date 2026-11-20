@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -27,7 +27,6 @@ RULES_KEY = "space.cleanup.rules"
 RULE_STATE_KEY = "space.cleanup.rule_state"
 #: 同一条规则对同一节点 / 同一账号的阈值触发，隔这么久才再来一次
 RULE_COOLDOWN_SEC = 6 * 3600
-RULE_TICK_SEC = 300.0
 #: 「每天几点」按北京时间
 RULE_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -86,6 +85,8 @@ class SpaceCleanup:
         self.clock = clock
         self._run_async = run_async or (lambda fn: threading.Thread(target=fn, name="space-clean", daemon=True).start())
         self._rule_lock = threading.Lock()
+        self.on_rules_changed: Callable[[], None] | None = None
+        self.has_threshold_rules = self._has_threshold_rules(self.rules())
         # 控制面重启时还在跑的清理单不会再有人推进
         self.store.fail_running_space_orders("控制面重启，清理中断")
 
@@ -259,6 +260,10 @@ class SpaceCleanup:
     def rules_get(self) -> dict[str, Any]:
         return {"rules": self.rules(), "catalog": self.catalog()["items"]}
 
+    @staticmethod
+    def _has_threshold_rules(rules: list[dict[str, Any]]) -> bool:
+        return any(rule["enabled"] and rule["trigger"]["kind"] != "daily" for rule in rules)
+
     def rules_set(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
         raw = params.get("rules")
         if not isinstance(raw, list):
@@ -266,7 +271,11 @@ class SpaceCleanup:
         rules = [self._rule(r) for r in raw]
         if len({r["id"] for r in rules}) != len(rules):
             raise SpaceError("duplicate rule id", "space_rule_invalid")
-        self.store.set_platform_setting(RULES_KEY, rules, updated_by="admin")
+        with self._rule_lock:
+            self.store.set_platform_setting(RULES_KEY, rules, updated_by="admin")
+            self.has_threshold_rules = self._has_threshold_rules(rules)
+        if self.on_rules_changed is not None:
+            self.on_rules_changed()
         self._audit("rules_set", ip, rules=len(rules))
         return {"rules": rules}
 
@@ -356,23 +365,34 @@ class SpaceCleanup:
             raise SpaceError("no account matches this rule", "space_rule_no_targets")
         return order
 
-    def tick(self) -> list[str]:
-        """定时任务：按触发条件自动发起清理单。返回这一轮发起的清理单 id。"""
-        if not self._rule_lock.acquire(blocking=False):
-            return []
-        try:
-            return self._tick()
-        finally:
-            self._rule_lock.release()
+    def tick(self, node_ids: set[str] | None = None, *, daily: bool = True) -> list[str]:
+        """Evaluate daily rules and the nodes whose resource snapshots changed."""
+        with self._rule_lock:
+            return self._tick(node_ids, daily=daily)
 
-    def _tick(self) -> list[str]:
-        rules = [r for r in self.rules() if r.get("enabled")]
+    def next_daily_delay(self) -> float | None:
+        local = datetime.fromtimestamp(self.clock(), RULE_TZ)
+        deadlines = []
+        for rule in self.rules():
+            trigger = rule["trigger"]
+            if rule["enabled"] and trigger["kind"] == "daily":
+                today = local.replace(hour=trigger["hour"], minute=0, second=0, microsecond=0)
+                deadlines.append(today if today > local else today + timedelta(days=1))
+        return min((due - local).total_seconds() for due in deadlines) if deadlines else None
+
+    def _tick(self, node_ids: set[str] | None, *, daily: bool) -> list[str]:
+        rules = [
+            rule for rule in self.rules() if rule.get("enabled") and
+            (daily if rule["trigger"]["kind"] == "daily" else node_ids is None or bool(node_ids))
+        ]
         if not rules:
             return []
         state = self.store.get_platform_setting(RULE_STATE_KEY) or {}
         now = self.clock()
         local = datetime.fromtimestamp(now, RULE_TZ)
-        nodes = self.service.list_nodes_with_user_counts()
+        nodes = None
+        snapshots = None
+        changed = False
         started: list[str] = []
 
         def cooled(bucket: dict[str, Any], key: str) -> bool:
@@ -385,22 +405,32 @@ class SpaceCleanup:
                 today = local.date().isoformat()
                 if local.hour == trigger["hour"] and mine.get("daily") != today:
                     mine["daily"] = today
+                    changed = True
                     order = self._run_rule(rule, self._rule_users(rule), "rule")
                     started += [order["id"]] if order else []
             elif trigger["kind"] == "node_disk":
                 bucket = mine.setdefault("nodes", {})
+                if nodes is None:
+                    nodes = self.service.list_nodes_with_user_counts()
                 for node in nodes:
+                    if node_ids is not None and node["id"] not in node_ids:
+                        continue
                     if node.get("status") != "online" or not cooled(bucket, node["id"]):
                         continue
                     percent = (node.get("resource") or {}).get("disk_percent")
                     if percent is not None and float(percent) >= trigger["percent"]:
                         bucket[node["id"]] = now
+                        changed = True
                         order = self._run_rule(rule, self._rule_users(rule, node_id=node["id"]), "rule")
                         started += [order["id"]] if order else []
             else:
                 bucket = mine.setdefault("users", {})
                 by_name = {u["username"]: u for u in self._rule_users(rule)}
-                for node in self.service.list_nodes():
+                if snapshots is None:
+                    snapshots = self.service.list_nodes()
+                for node in snapshots:
+                    if node_ids is not None and node["id"] not in node_ids:
+                        continue
                     rows = ((node.get("metadata") or {}).get("resources") or {}).get("operators") or []
                     for row in rows if isinstance(rows, list) else []:
                         user = by_name.get(str((row or {}).get("operator_id") or ""))
@@ -408,9 +438,11 @@ class SpaceCleanup:
                         if user is None or percent is None or float(percent) < trigger["percent"] or not cooled(bucket, user["id"]):
                             continue
                         bucket[user["id"]] = now
+                        changed = True
                         order = self._run_rule(rule, [user], "rule")
                         started += [order["id"]] if order else []
-        self.store.set_platform_setting(RULE_STATE_KEY, state, updated_by="space-rules")
+        if changed:
+            self.store.set_platform_setting(RULE_STATE_KEY, state, updated_by="space-rules")
         return started
 
 

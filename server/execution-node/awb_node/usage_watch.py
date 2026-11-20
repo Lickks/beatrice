@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from collections.abc import Callable
 
 from awb_node.usage_meter import LEDGER_NAME
 from awb_node.workspace.fs_watch import threaded_awatch
@@ -12,12 +13,13 @@ log = logging.getLogger("awb.usage_meter")
 
 
 class UsageFileWatch:
-    def __init__(self) -> None:
+    def __init__(self, on_activity: Callable[[str], None] | None = None) -> None:
         self._loop = asyncio.get_running_loop()
         self._tasks: dict[tuple[str, Path], asyncio.Task[None]] = {}
         self._pending: set[str] = set()
         self.event = asyncio.Event()
         self._closed = False
+        self._on_activity = on_activity
 
     def attach(self, operator_id: str, root: Path, directory: Path, *, recursive: bool) -> None:
         """Engine hosts call this after the protected daemon directory is ready."""
@@ -43,6 +45,8 @@ class UsageFileWatch:
     def _mark(self, operator_id: str) -> None:
         self._pending.add(operator_id)
         self.event.set()
+        if self._on_activity is not None:
+            self._on_activity(operator_id)
 
     async def _watch(self, operator_id: str, directory: Path, recursive: bool) -> None:
         def is_ledger(_change: object, path: str) -> bool:

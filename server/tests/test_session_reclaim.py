@@ -104,6 +104,16 @@ def test_evicts_only_idle_sessions_across_engines(monkeypatch) -> None:
     assert codex.requests == [("alice", "thread/archive", {"threadId": "x-stale"})]
 
 
+def test_schedules_the_closest_idle_deadline(monkeypatch) -> None:
+    _patch_policy(monkeypatch)
+    idle_ms = reclaim_mod.platset.sessions_idle_ms()
+    ccmgr = FakeCcMgr({"alice": [_claude("c", last_ms=NOW - idle_ms + 7_000)]})
+    codex = FakeCodex({"alice": [_codex("x", last_ms=NOW - idle_ms + 11_000)]})
+    reclaimer = SessionReclaimer(ccmgr, codex)
+    assert reclaimer.scan_once(now_ms=NOW, operator_ids={"alice"}) == {"evicted": 0}
+    assert reclaimer.next_check_s == 7
+
+
 def test_no_count_cap(monkeypatch) -> None:
     # 多少条都不挤:全都没闲置到阈值就一条不动。
     _patch_policy(monkeypatch)

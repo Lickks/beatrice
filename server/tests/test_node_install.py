@@ -146,8 +146,10 @@ def test_heartbeat_does_not_consume_auth_code(env):
     e.api.action(dict(job_id=job["id"], action="input", value="one-time-code"))
     assert "one-time-code" not in json.dumps(e.api.overview())
     assert progress(e, job, heartbeat_only=True)["reply"] is None
-    assert unseal(e.key, progress(e, job)["reply"]) == "one-time-code"
     assert progress(e, job)["reply"] is None
+    params = {"lease": job["lease"]}
+    assert unseal(e.key, e.api.take_command(job["id"], params)["reply"]) == "one-time-code"
+    assert e.api.take_command(job["id"], params)["reply"] is None
 
 @pytest.mark.parametrize("change", [{"host":"-oProxyCommand=evil"}, {"host":"node;id"}, {"username":"root;id"}, {"port":True}, {"port":65536}, {"host":"https://node.example"}, {"host":"x"*254}, {"password":"x"*4097}, {"password":""}, {"private_key":"key"}, {"mode":"custom"}])
 def test_server_field_boundaries(env, change):
@@ -290,7 +292,8 @@ def test_gateway_readiness_does_not_require_subscription_login(env):
     job = confirmed(e)
     e.api.admit(job["id"], {"lease": job["lease"]})
     desired = e.core.runtime_config()["revision"]
-    e.store.update_node(job["node_id"], status="online", config_sync_status="applied", applied_config_revision=desired)
+    e.store.heartbeat_node(job["node_id"], config_sync_status="applied",
+                           applied_config_revision=desired, metadata={"deployment_ready": True})
     e.call.return_value = {"mode": "gateway", "ready": True, "verify": {"ok": False},
                            "catalog": {"models": [{"id": "test-claude"}]}, "codex_catalog": {"models": []}}
     assert e.api.ready(job["id"], {"lease": job["lease"]})["ready"]
@@ -352,3 +355,42 @@ def test_deployment_config_reuses_control_plane_database_and_ca(env, tmp_path):
     assert configured["config"]["mysql_port"] == 3307
     env.api.start(env.params)
     assert unseal(env.key, claim(env)["config"]["sealed"])["mysql_ca"] == "test CA"
+
+
+def test_login_command_wakes_on_admin_reply_under_current_lease(env, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from fastapi.testclient import TestClient
+    from awb_cp.app import create_control_plane_app
+
+    job = confirmed(env)
+    progress(env, job, status="awaiting_auth")
+    env.api.action({"job_id": job["id"], "action": "login", "engine": "claude"})
+    job = claim(env)
+    monkeypatch.setenv("AWB_UPGRADER_TOKEN", "installer-test-token")
+    monkeypatch.setattr("awb_cp.control_store.ControlStore", lambda _: env.store)
+    client = TestClient(create_control_plane_app(Settings(
+        role="control-plane", data_dir=tmp_path, admin_token="admin-test",
+        control_signing_key_path=tmp_path / "signing.key",
+    )))
+    installs = client.app.state.node_installs
+    events = client.app.state.admin_events
+    started = Event()
+    wait = events.wait
+
+    def observe_wait(topic, version, timeout):
+        if topic == "node-deployments":
+            started.set()
+        return wait(topic, version, timeout)
+
+    monkeypatch.setattr(events, "wait", observe_wait)
+    url = f"/upgrader/install/{job['id']}/command"
+    headers = {"Authorization": "Bearer installer-test-token"}
+    assert client.post(url, headers=headers, json={"lease": "invalid"}).status_code == 409
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(client.post, url, headers=headers, json={"lease": job["lease"]})
+        assert started.wait(2)
+        installs.action({"job_id": job["id"], "action": "input", "value": "authorization-reply"})
+        reply = future.result(timeout=3).json()["result"]["reply"]
+    assert unseal(env.key, reply) == "authorization-reply"

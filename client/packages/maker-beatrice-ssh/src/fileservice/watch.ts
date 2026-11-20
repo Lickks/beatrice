@@ -22,7 +22,7 @@
  * idempotent); closed on `watchStop` or when the daemon's stdin ends.
  */
 
-import { watch as fsWatch, promises as fs, type FSWatcher } from 'node:fs';
+import { watch as fsWatch, promises as fs, constants as fsConstants, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 
 import { XDT_TMP_SUFFIX, loadIgnoreMatcher, type Matcher } from '@cindy/file-browser-core';
@@ -38,6 +38,7 @@ export interface WatchLogger {
 
 interface WatchEntry {
   watcher: FSWatcher;
+  gitWatchers: FSWatcher[];
   matcher: Matcher;
   /** Coalesce buffer, keyed by `${type}::${relPath}`. */
   pending: Map<string, RemoteFileTreeEvent>;
@@ -89,6 +90,7 @@ export class AbsolutePathWatchManager {
     const entry: WatchEntry = {
       watcher: null as unknown as FSWatcher,
       matcher,
+      gitWatchers: [],
       pending: new Map(),
       flushTimer: null,
     };
@@ -96,19 +98,29 @@ export class AbsolutePathWatchManager {
       // `filename` is occasionally null on platform edges; without a path there
       // is nothing to report — the consumer's focus refresh covers it.
       if (!filename) return;
-      void this.handleRaw(root, entry, eventType, filename.toString());
+      const name = filename.toString();
+      if (name === '.git' && eventType === 'rename' && entry.gitWatchers.length) {
+        for (const gitWatcher of entry.gitWatchers.splice(0)) gitWatcher.close();
+        this.emit({ path: root, type: 'git-status', relPath: '', gitStatusWatched: false });
+        return;
+      }
+      if (entry.gitWatchers.length && (name === '.git' || name.startsWith(`.git${path.sep}`))) return;
+      void this.handleRaw(root, entry, eventType, name);
     });
     watcher.on('error', (err) => {
       // Permission change / root deleted: drop this watcher; the consumer
       // falls back to manual/focus refresh.
       this.logger.warn('fs.watch error, dropping watcher', root, String(err));
+      this.emit({ path: root, type: 'git-status', relPath: '', gitStatusWatched: false });
       this.stop(root);
     });
     entry.watcher = watcher;
 
+    const gitWatched = await this.watchGit(root, entry);
     if (this.stopDuringStart.delete(root)) {
       try {
         watcher.close();
+        for (const gitWatcher of entry.gitWatchers) gitWatcher.close();
       } catch {
         // already closed
       }
@@ -116,7 +128,64 @@ export class AbsolutePathWatchManager {
       return;
     }
     this.entries.set(root, entry);
+    this.emit({ path: root, type: 'git-status', relPath: '', gitStatusWatched: gitWatched });
     this.logger.info('watch started', root);
+  }
+
+  private async watchGit(root: string, entry: WatchEntry): Promise<boolean> {
+    const marker = path.join(root, '.git');
+    const readPointer = async (file: string) => {
+      const handle = await fs.open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+      try {
+        if (!(await handle.stat()).isFile()) throw new Error('invalid Git metadata pointer');
+        const bytes = Buffer.alloc(4097);
+        const { bytesRead } = await handle.read(bytes);
+        if (bytesRead > 4096) throw new Error('invalid Git metadata pointer');
+        return bytes.subarray(0, bytesRead).toString('utf8').trim();
+      } finally {
+        await handle.close();
+      }
+    };
+    try {
+      const info = await fs.lstat(marker);
+      if (info.isSymbolicLink()) return false;
+      let dirs = [marker];
+      if (info.isFile()) {
+        const pointer = await readPointer(marker);
+        if (!pointer.startsWith('gitdir: ')) return false;
+        const gitDir = await fs.realpath(path.resolve(root, pointer.slice(8)));
+        // Sibling linked checkouts share only Git metadata invalidations.
+        const boundary = path.dirname(await fs.realpath(root));
+        const inside = (dir: string) => {
+          const rel = path.relative(boundary, dir);
+          return rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+        };
+        if (!inside(gitDir)) return false;
+        const common = await fs.realpath(path.resolve(gitDir, await readPointer(path.join(gitDir, 'commondir'))));
+        if (!inside(common) || path.basename(common) !== '.git' || path.dirname(gitDir) !== path.join(common, 'worktrees')) return false;
+        dirs = [...new Set([gitDir, common])];
+      } else if (!info.isDirectory()) {
+        return false;
+      }
+      for (const dir of dirs) {
+        const watcher = fsWatch(dir, { recursive: true }, (_event, filename) => {
+          const rel = filename?.toString().split(path.sep).join('/');
+          if (!rel || ['HEAD', 'index', 'packed-refs', 'config', 'info/exclude'].includes(rel) ||
+              rel.startsWith('refs/heads/')) {
+            this.enqueue(entry, { path: root, type: 'git-status', relPath: '' });
+          }
+        });
+        watcher.on('error', () => {
+          for (const gitWatcher of entry.gitWatchers.splice(0)) gitWatcher.close();
+          this.emit({ path: root, type: 'git-status', relPath: '', gitStatusWatched: false });
+        });
+        entry.gitWatchers.push(watcher);
+      }
+      return true;
+    } catch {
+      for (const watcher of entry.gitWatchers.splice(0)) watcher.close();
+      return false;
+    }
   }
 
   stop(root: string): void {
@@ -127,6 +196,7 @@ export class AbsolutePathWatchManager {
     if (entry.flushTimer) clearTimeout(entry.flushTimer);
     try {
       entry.watcher.close();
+      for (const gitWatcher of entry.gitWatchers) gitWatcher.close();
     } catch {
       // already closed
     }
