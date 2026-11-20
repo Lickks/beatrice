@@ -1,4 +1,15 @@
 {
+  "quickChat": {
+    "ask": "Beatrice에게 묻기",
+    "recent": "최근 대화",
+    "more": "대화 {{count}}개 더 보기",
+    "running": "응답 중",
+    "unread": "읽지 않음",
+    "empty": "최근 대화 없음",
+    "untitled": "제목 없는 대화",
+    "openFull": "전체 대화 열기",
+    "minimize": "최소화"
+  },
   "logSupport": {
     "title": "로그 및 피드백",
     "localFiles": "문제가 발생한 날짜의 로그를 선택하세요. 민감 정보가 가려지지 않았으므로 공유 전에 확인하세요.",

@@ -72,8 +72,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('TeamLayout 侧栏底部的账号额度入口', () => {
-  it('团队空间任务页的侧栏底部挂着额度入口', async () => {
+describe('TeamLayout 的底部快捷栏', () => {
+  it('宽窗口任务页把额度和快捷对话挂在同一条底栏', async () => {
     render(
       <MemoryRouter initialEntries={['/team/s1/issues']}>
         <Routes>
@@ -85,6 +85,10 @@ describe('TeamLayout 侧栏底部的账号额度入口', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByTestId('where')).toBeTruthy());
-    expect(screen.getByTestId('sidebar-quota-entry')).toBeTruthy();
+    const footer = screen.getByTestId('quick-chat-bar');
+    expect(footer.contains(screen.getByTestId('sidebar-quota-entry'))).toBe(true);
+    expect(footer.contains(screen.getByRole('button', { name: 'quickChat.ask' }))).toBe(true);
+    expect(footer.contains(screen.getByRole('button', { name: 'quickChat.recent' }))).toBe(true);
+    expect(document.querySelector('[data-floating-chat="fab"]')).toBeNull();
   });
 });

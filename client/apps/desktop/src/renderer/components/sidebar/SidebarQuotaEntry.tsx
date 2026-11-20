@@ -62,7 +62,7 @@ function visibleAccount(card: UsageCardAccount | null): UsageCardAccount | null 
   return card && card.windows.length > 0 ? card : null;
 }
 
-export function SidebarQuotaEntry(): React.JSX.Element | null {
+export function SidebarQuotaEntry({ inFooter = false }: { inFooter?: boolean } = {}): React.JSX.Element | null {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [open, setOpen] = React.useState(false);
@@ -147,7 +147,7 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
   };
 
   return (
-    <div className="shrink-0 px-3 pb-1">
+    <div className={inFooter ? "min-w-0" : "shrink-0 px-3 pb-1"}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
@@ -157,7 +157,8 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
             onMouseEnter={() => hoverTo(true)}
             onMouseLeave={() => hoverTo(false)}
             className={cn(
-              'flex h-8 w-full items-center gap-2.5 rounded-full px-3 text-sm font-normal text-[var(--sidebar-nav-text)] transition-colors hover:bg-sidebar-item-hover',
+              'flex w-full items-center text-[var(--sidebar-nav-text)] transition-colors hover:bg-sidebar-item-hover',
+              inFooter ? 'h-6 gap-1.5 rounded-md px-2 text-xs' : 'h-8 gap-2.5 rounded-full px-3 text-sm font-normal',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
             )}
           >
@@ -171,8 +172,8 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
           </button>
         </PopoverTrigger>
         <PopoverContent
-          side="right"
-          align="end"
+          side={inFooter ? "top" : "right"}
+          align={inFooter ? "start" : "end"}
           sideOffset={8}
           collisionPadding={8}
           // 悬停打开不抢焦点;键盘用户仍可 Tab 进卡片。

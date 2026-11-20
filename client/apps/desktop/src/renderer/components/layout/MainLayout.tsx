@@ -41,6 +41,9 @@ import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLin
 import { pluginScheduleNavigationState } from '@/features/scheduler/lib/pluginScheduleCreateIntent';
 import { ScheduleSessionIndexOwner } from '@/features/scheduler/components/ScheduleSessionIndexOwner';
 import { FeatureSidebarSlotProvider } from '@/features/feature-context';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
+import { useNarrowWindow } from '@/features/team/useNarrowWindow';
+import { SoloQuickChat } from './SoloQuickChat';
 import { SoloModeSwitcher } from '@/features/team/ModeSwitcher';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { isAppInteractionLocked } from '@/lib/appInteractionLock';
@@ -237,6 +240,8 @@ function SidebarPinSpacer({ width }: { width: number }) {
 }
 
 export function MainLayout() {
+  const narrowQuickChat = useNarrowWindow();
+  const showQuickChat = isAwbProductModeEnabled() && !isSecondaryWindow();
   const splitGroup = useSplitGroup();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(getInitialCollapsed);
   const [shareImportRequest, setShareImportRequest] = useState<{
@@ -1416,10 +1421,11 @@ export function MainLayout() {
       isCollapsed={sidebarPeek.isPeekVisible ? false : isSidebarCollapsed || isRailMode}
     >
       <ScheduleSessionIndexOwner />
+      <div className="relative flex h-screen flex-col">
       <div
         ref={rowRef}
         className={cn(
-          'relative flex h-screen bg-content-area text-foreground',
+          'relative flex min-h-0 flex-1 bg-content-area text-foreground',
           isDragging && 'select-none cursor-col-resize',
         )}
       >
@@ -1440,6 +1446,7 @@ export function MainLayout() {
               width={sidebarWidth}
               isDragging={isDragging}
               forceMountFeatureContent={location.pathname === '/cc-agent/new'}
+              quotaInFooter={showQuickChat && !narrowQuickChat}
               onDragStart={handleDragStart}
               onResetWidth={resetWidth}
               onOpenUpdateNotice={openNotice}
@@ -1697,6 +1704,8 @@ export function MainLayout() {
             />
           </div>
         )}
+      </div>
+      {showQuickChat && <SoloQuickChat narrow={narrowQuickChat} />}
       </div>
       {/* 手动检查的结果在设置页、隐藏侧栏和窄轨模式也必须可见；复用原横幅及重启确认。 */}
       <FloatingUpdateBanner

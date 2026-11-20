@@ -1,4 +1,15 @@
 {
+  "quickChat": {
+    "ask": "Ask Beatrice",
+    "recent": "Recent conversations",
+    "more": "{{count}} more conversations",
+    "running": "Running",
+    "unread": "Unread",
+    "empty": "No recent conversations",
+    "untitled": "Untitled conversation",
+    "openFull": "Open full conversation",
+    "minimize": "Minimize"
+  },
   "logSupport": {
     "title": "Logs and Feedback",
     "localFiles": "Choose logs from the day of the problem. Review unredacted files before sharing.",

@@ -35,7 +35,7 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
       enableOrca,
     );
     const navigate = source.indexOf(
-      'navigate(orcaNavTarget ?? `/cc-agent/${newSession.id}`',
+      'openCreatedSession(newSession.id',
       revealState,
     );
 
@@ -82,7 +82,7 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
     );
     const sendPending = sendBranch.indexOf('setPending(remoteSessionId, {');
     const sendCollab = sendBranch.indexOf('remoteCollab: {', sendPending);
-    const sendNavigate = sendBranch.indexOf('navigate(`/cc-agent/${remoteSessionId}`', sendPending);
+    const sendNavigate = sendBranch.indexOf('openCreatedSession(remoteSessionId', sendPending);
     expect(sendPending).toBeGreaterThan(-1);
     // 协同意图必须在 pending 载荷内(而不是 navigate state):它要被 consumePending 一起取走。
     expect(sendCollab).toBeGreaterThan(sendPending);
@@ -353,7 +353,7 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
         -1,
       );
       expect(sendRemember).toBeLessThan(
-        source.indexOf('navigate(`/cc-agent/${remoteSessionId}`', sendRemember),
+        source.indexOf('openCreatedSession(remoteSessionId', sendRemember),
       );
       // 只落一次,别两处都落。
       expect(source.match(/rememberRecoverableHandoff\(remoteSessionId, 'message'/g)).toHaveLength(

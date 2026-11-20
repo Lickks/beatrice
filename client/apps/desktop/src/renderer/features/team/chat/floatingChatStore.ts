@@ -107,6 +107,15 @@ export function startNewFloatingChat(spaceId: string): void {
   rememberFloatingChat(spaceId, null);
   patch({ open: true, newChatRequest: current().newChatRequest + 1 });
 }
+export function selectFloatingChat(spaceId: string, chatId: string): void {
+  if (current().open && lastFloatingChat(spaceId) === chatId) {
+    patch({ open: false });
+    return;
+  }
+  rememberFloatingChat(spaceId, chatId);
+  patch({ open: true, newChatRequest: current().newChatRequest + 1 });
+}
+
 export const setAskDockOpen = (askDockOpen: boolean) => patch(askDockOpen ? { askDockOpen, open: false } : { askDockOpen });
 
 export function useFloatingChatState(): FloatingChatState {
@@ -173,12 +182,15 @@ export function lastFloatingChat(spaceId: string): string | null {
 }
 
 export function rememberFloatingChat(spaceId: string, chatId: string | null) {
+  if (lastFloatingChat(spaceId) === chatId) return;
   try {
     if (chatId) localStorage.setItem(LAST_CHAT_KEY(spaceId), chatId);
     else localStorage.removeItem(LAST_CHAT_KEY(spaceId));
   } catch {
     /* 存不了就下次重新开始 */
+    return;
   }
+  patch({});
 }
 
 /** 测试用：丢掉内存状态，下次从 localStorage 重读。 */

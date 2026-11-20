@@ -1,4 +1,15 @@
 {
+  "quickChat": {
+    "ask": "Beatrice に聞く",
+    "recent": "最近の会話",
+    "more": "他 {{count}} 件の会話",
+    "running": "応答中",
+    "unread": "未読",
+    "empty": "最近の会話はありません",
+    "untitled": "無題の会話",
+    "openFull": "会話全体を開く",
+    "minimize": "最小化"
+  },
   "logSupport": {
     "title": "ログとフィードバック",
     "localFiles": "問題が発生した日のログを選択してください。未マスキングのため、共有前に内容を確認してください。",

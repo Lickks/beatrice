@@ -44,7 +44,7 @@ import { CreateWorkerPopover, type CreateWorkerForm } from './CreateWorkerPopove
 import { createAwbDraftWarmupSlot } from './awbDraftWarmup';
 import { HomeSuggestionList } from './HomeSuggestionList';
 import { type HomeSuggestionId, homeSuggestionPromptKey } from './homeSuggestions';
-import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext, type NavigateOptions } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAuth } from '@/contexts/AuthContext';
@@ -117,9 +117,10 @@ import { getUserPrompt } from '@/lib/userPromptStore';
 import {
   useNewMakerDraft,
   switchVendor,
-  getDraft,
-  patchDraft,
-  patchCollab,
+  getDraft as getMainDraft,
+  patchDraft as patchMainDraft,
+  applyDraftPatch,
+  resetDraftWorkspacePatch,
   patchCurrentVendorPrefs,
   patchVendorPrefs,
   resetDraftWorkspaceTargets,
@@ -127,6 +128,7 @@ import {
   setFastModeForModel,
   setEffortForModel,
   setWorktreePreference,
+  type NewMakerDraft,
   type VendorPrefs,
   type CollabDraft,
 } from '@/state/newMakerDraft';
@@ -367,7 +369,6 @@ function stripLocalMentionChips(node: JSONContent | null): JSONContent | null {
 export { NEW_MAKER_DRAFT_KEY };
 
 /** 草稿命名空间图片缓存 URL 前缀(浏览器页面评论截图等草稿期缓存落这里)。 */
-const DRAFT_IMAGE_URL_PREFIX = `xdt-image://${NEW_MAKER_DRAFT_KEY}/`;
 
 /**
  * 「创建即发送」路径的乐观标题 —— 让侧边栏 / 会话头 / tab 从第一帧就显示用户刚写下的
@@ -504,6 +505,7 @@ function draftEnableOrcaOptions(
 async function rehomeDraftAttachments(
   files: AttachedFile[] | undefined,
   sessionId: string,
+  draftKey = NEW_MAKER_DRAFT_KEY,
 ): Promise<AttachedFile[] | undefined> {
   if (!files || files.length === 0) return files;
   const migratedDraftUrls: string[] = [];
@@ -525,7 +527,7 @@ async function rehomeDraftAttachments(
           return f;
         }
       }
-      if (f.url?.startsWith(DRAFT_IMAGE_URL_PREFIX)) {
+      if (f.url?.startsWith(`xdt-image://${draftKey}/`)) {
         try {
           const meta = await window.electronAPI.cacheMediaForSession({
             url: f.url,
@@ -551,11 +553,12 @@ async function rehomeDraftAttachments(
 async function rehomeDraftBrowserComments<T extends { screenshot: AttachedFile }>(
   comments: T[] | undefined,
   sessionId: string,
+  draftKey = NEW_MAKER_DRAFT_KEY,
 ): Promise<T[] | undefined> {
   if (!comments || comments.length === 0) return comments;
   return Promise.all(
     comments.map(async (comment) => {
-      const rehomed = await rehomeDraftAttachments([comment.screenshot], sessionId);
+      const rehomed = await rehomeDraftAttachments([comment.screenshot], sessionId, draftKey);
       return rehomed?.[0] ? { ...comment, screenshot: rehomed[0] } : comment;
     }),
   );
@@ -593,15 +596,6 @@ function getCurrentRoutePath(): string {
 }
 
 /**
- * 发送 / 建目标成功后调用:把草稿 store 的工作区选择复位到默认(对话态、无额外目录)。
- * 具体清哪些字段、为什么只需两个,见 state/newMakerDraft 的 resetDraftWorkspaceTargets ——
- * 该语义已提到 store 侧共享,其它「另起一段干净对话」的入口也走同一个函数。
- */
-function resetDraftWorkspaceAfterSend(): void {
-  resetDraftWorkspaceTargets();
-}
-
-/**
  * 「这份草稿要跑在哪」的目标描述 —— 见组件内 applyDraftTarget。
  *
  * 刻意把 deviceId 与 workingDir 放在一起要求调用方**同时**给出:草稿的运行目标本来就是这个二元组,
@@ -629,16 +623,56 @@ interface DraftTargetRequest {
   };
 }
 
-export function NewMakerDraftRoute() {
+type NewMakerDraftRouteProps = { onSessionCreated?: never; floatingDraftKey?: never } | {
+  onSessionCreated: (id: string) => void;
+  floatingDraftKey: string;
+};
+
+export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMakerDraftRouteProps = {}) {
+  const floating = onSessionCreated !== undefined;
+  const draftKey = floating ? floatingDraftKey : NEW_MAKER_DRAFT_KEY;
   const { t } = useTranslation();
   const { dataOwnerId } = useAuth();
   const { defaultProject } = useSoloTaskPreferences(dataOwnerId);
-  const draft = useNewMakerDraft();
+  const mainDraft = useNewMakerDraft();
+  const [floatingDraft, setFloatingDraft] = useState<NewMakerDraft>(() => {
+    const initial = applyDraftPatch(mainDraft, resetDraftWorkspacePatch(mainDraft));
+    return { ...initial, collab: { ...initial.collab, workerConfig: undefined } };
+  });
+  const floatingDraftRef = useRef(floatingDraft);
+  // Reuse the user's model preferences, while each composer owns its project and one-time authorizations.
+  const getDraft = useCallback((): NewMakerDraft => {
+    const prefs = getMainDraft();
+    if (!floating) return prefs;
+    const { workingDir, remoteHostId, deviceLinkDeviceId, deviceLinkDeviceName, extraDirs, collab } = floatingDraftRef.current;
+    return { ...prefs, workingDir, remoteHostId, deviceLinkDeviceId, deviceLinkDeviceName, extraDirs, collab };
+  }, [floating]);
+  const patchDraft = useCallback((patch: Partial<NewMakerDraft>) => {
+    if (!floating) {
+      patchMainDraft(patch);
+      return;
+    }
+    const next = applyDraftPatch(getDraft(), patch);
+    floatingDraftRef.current = next;
+    setFloatingDraft(next);
+  }, [floating, getDraft]);
+  const patchCollab = useCallback((patch: Partial<CollabDraft>) => {
+    patchDraft({ collab: { ...getDraft().collab, ...patch } });
+  }, [getDraft, patchDraft]);
+  const resetDraftWorkspaceAfterSend = useCallback(() => {
+    if (floating) patchDraft(resetDraftWorkspacePatch(getDraft()));
+    else resetDraftWorkspaceTargets();
+  }, [floating, getDraft, patchDraft]);
+  const draft = floating ? getDraft() : mainDraft;
   const location = useLocation();
   const navigate = useNavigate();
+  const openCreatedSession = useCallback((id: string, options: NavigateOptions = { replace: true }) => {
+    if (onSessionCreated) onSessionCreated(id);
+    else navigate(`/cc-agent/${id}`, options);
+  }, [navigate, onSessionCreated]);
   const dialogueTargetRequest = useMemo(
-    () => readNewMakerDialogueTargetRequest(location.state),
-    [location.state],
+    () => floating ? null : readNewMakerDialogueTargetRequest(location.state),
+    [floating, location.state],
   );
   const handledDialogueTargetRequestRef = useRef<string | null>(null);
   const modePickerSelectionSeqRef = useRef(0);
@@ -697,9 +731,9 @@ export function NewMakerDraftRoute() {
       deviceLinkDeviceId?: string | null,
     ) => void;
   } | null>();
-  const setRightSidebarAvailable = outletContext?.setRightSidebarAvailable;
-  const setRightSidebarSessionId = outletContext?.setRightSidebarSessionId;
-  const setRightSidebarWorkdir = outletContext?.setRightSidebarWorkdir;
+  const setRightSidebarAvailable = floating ? undefined : outletContext?.setRightSidebarAvailable;
+  const setRightSidebarSessionId = floating ? undefined : outletContext?.setRightSidebarSessionId;
+  const setRightSidebarWorkdir = floating ? undefined : outletContext?.setRightSidebarWorkdir;
   // 用户终裁(2026-07-17):Figma 185:2724 CREATE AGENT 没有首页用量仪表盘,
   // 新建页彻底解除挂载,不迁移、不新增入口。
   // 当前 vendor 对应的 prefs(切 vendor 后这里自动重算 → 透传到 ChatInput initial*)
@@ -820,9 +854,9 @@ export function NewMakerDraftRoute() {
   const collab = draft.collab;
   // ChatInput 现在要求显式拥有 attachmentState。这条 transient 路由没有
   // sessionId(还没建会话),sessionId 仍传 undefined(图片本地缓存走 base64
-  // fallback——草稿态没真实会话目录可写),但 draftKey 用 NEW_MAKER_DRAFT_KEY
+  // fallback——草稿态没真实会话目录可写),附件与输入使用同一份草稿键
   // 让附件能在"切走再切回"时存活。
-  const attachmentState = useAttachments(undefined, NEW_MAKER_DRAFT_KEY);
+  const attachmentState = useAttachments(undefined, draftKey);
   /**
    * 剥掉 @file / @dir / @agent mention chip —— 触发条件是**项目变了**,不只是设备变了。
    *
@@ -837,9 +871,9 @@ export function NewMakerDraftRoute() {
    * 这个错误前提上。对绝对路径成立,对相对路径不成立。
    */
   const stripProjectRelativeMentions = useCallback(() => {
-    const composerDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
+    const composerDraft = getComposerDraft(draftKey);
     if (!composerDraft?.text) return;
-    saveComposerDraft(NEW_MAKER_DRAFT_KEY, {
+    saveComposerDraft(draftKey, {
       ...composerDraft,
       text: stripLocalMentionChips(composerDraft.text),
     });
@@ -1178,13 +1212,13 @@ export function NewMakerDraftRoute() {
 
   useEffect(() => {
     const draftSessionId = draftRightSidebar.sessionId;
-    if (!draftSessionId) return;
+    if (floating || !draftSessionId) return;
     return () => {
       void closeRightSidebarTabs(draftSessionId).catch((err) => {
         log.warn('cleanup draft right sidebar tabs failed', { draftSessionId, err });
       });
     };
-  }, [draftRightSidebar.sessionId]);
+  }, [draftRightSidebar.sessionId, floating]);
 
   useLayoutEffect(() => {
     if (draftRightSidebar.workdir) {
@@ -2457,7 +2491,7 @@ export function NewMakerDraftRoute() {
         // rehomeDraftAttachments 把 base64 和 xdt-image://__new_maker_draft__/ 迁移到
         // 新 session 的 image cache,避免持久化孤立引用。browserComments 的 screenshot
         // 也是 AttachedFile,同样需要 rehome。
-        const existingDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
+        const existingDraft = getComposerDraft(draftKey);
         if (existingDraft) {
           // SSH agent 无法读取控制端本地文件;只保留 image 类附件(可 rehome 到 cache URL),
           // 丢弃 path-based 非 image 附件(PDF / text 等)。
@@ -2465,10 +2499,11 @@ export function NewMakerDraftRoute() {
           cleanupStagedChatAttachmentFiles(
             existingDraft.attachments.filter((attachment) => attachment.category !== 'image'),
           );
-          const rehomedAttachments = await rehomeDraftAttachments(imageOnly, newSession.id);
+          const rehomedAttachments = await rehomeDraftAttachments(imageOnly, newSession.id, draftKey);
           const rehomedComments = await rehomeDraftBrowserComments(
             existingDraft.browserComments,
             newSession.id,
+            draftKey,
           );
           // SSH 环境下本地 @file/@dir mention 无效,从 Tiptap 文档中剥离。
           const strippedText = existingDraft.text
@@ -2480,7 +2515,7 @@ export function NewMakerDraftRoute() {
             attachments: rehomedAttachments ?? [],
             browserComments: rehomedComments,
           });
-          clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+          clearComposerDraftAndNotify(draftKey);
           attachmentState.clearFiles();
         }
         resetDraftWorkspaceAfterSend();
@@ -2502,7 +2537,7 @@ export function NewMakerDraftRoute() {
             );
           }
         }
-        navigate(`/cc-agent/${newSession.id}`, {
+        openCreatedSession(newSession.id, {
           replace: true,
           state: orcaWorkersRevealState ? { orcaWorkersReveal: orcaWorkersRevealState } : undefined,
         });
@@ -2529,7 +2564,9 @@ export function NewMakerDraftRoute() {
       applyDraftTarget,
       createSession,
       carryDraftFavoriteAnchorToSession,
-      navigate,
+      openCreatedSession,
+      resetDraftWorkspaceAfterSend,
+      draftKey,
       t,
     ],
   );
@@ -2915,22 +2952,23 @@ export function NewMakerDraftRoute() {
   }, []);
 
   useLayoutEffect(() => {
-    if (location.state?.workspacePrompt !== 'generic' || !awbRequireRemoteWorkspace()) return;
+    if ((!floating && location.state?.workspacePrompt !== 'generic') || !awbRequireRemoteWorkspace()) return;
     const current = getDraft();
-    if (defaultProjectRequest.current?.key !== location.key) {
+    if (defaultProjectRequest.current?.key !== (floating ? 'quick-chat' : location.key)) {
       defaultProjectRequest.current = {
-        key: location.key, previous: current.workingDir, seq: modePickerSelectionSeqRef.current, applied: false,
+        key: floating ? 'quick-chat' : location.key, previous: current.workingDir, seq: modePickerSelectionSeqRef.current, applied: false,
       };
     }
     const request = defaultProjectRequest.current;
     if (request.applied) return;
     const consumeIntent = () => {
       request.applied = true;
+      if (floating) return;
       const { workspacePrompt: _consumed, ...state } = location.state as Record<string, unknown>;
       navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state });
     };
     if (!defaultProject || current.deviceLinkDeviceId || current.workingDir !== request.previous ||
-      modePickerSelectionSeqRef.current !== request.seq || getDraftPresence(NEW_MAKER_DRAFT_KEY) ||
+      modePickerSelectionSeqRef.current !== request.seq || getDraftPresence(draftKey) ||
       sendInFlightRef.current) {
       consumeIntent();
       return;
@@ -2940,7 +2978,7 @@ export function NewMakerDraftRoute() {
       applyDraftTarget({ deviceId: null, deviceName: null, workingDir: defaultProject });
     }
     consumeIntent();
-  }, [applyDraftTarget, defaultProject, location, navigate, projectPickerOptions]);
+  }, [applyDraftTarget, defaultProject, draftKey, floating, getDraft, location, navigate, projectPickerOptions]);
 
   /**
    * 换设备(#807)。**一并清掉 workingDir 与 extraDirs** —— 上一台机器的路径在新机器上
@@ -3915,7 +3953,7 @@ export function NewMakerDraftRoute() {
             //    窗口内应用被关掉就永久丢消息、对端留下空会话。
             // 交接出去之后,等待发生在**已经导航到的**会话视图里:UI 不卡,输入已在视图手里,
             // 而首轮仍然由同一个 await 串在协同之后。
-            const rehydratedFiles = await rehomeDraftAttachments(files, remoteSessionId);
+            const rehydratedFiles = await rehomeDraftAttachments(files, remoteSessionId, draftKey);
             if (!isCurrentDataOwner()) {
               throw new RemotePrecreatedWorktreeOwnerChangedError();
             }
@@ -3946,11 +3984,11 @@ export function NewMakerDraftRoute() {
             });
             opts?.onAccepted?.();
             composerHandedOff = true;
-            clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+            clearComposerDraftAndNotify(draftKey);
             attachmentState.clearFiles();
             resetDraftWorkspaceAfterSend();
             // 立刻导航:开协同的等待与协同 tab 的展开都由 SessionView 在消费 pending 时处理。
-            navigate(`/cc-agent/${remoteSessionId}`, { replace: true });
+            openCreatedSession(remoteSessionId, { replace: true });
             return;
           }
 
@@ -4079,15 +4117,15 @@ export function NewMakerDraftRoute() {
             // 不会暴露 cleared 后的视觉状态。clearFiles 仍然在 React 提交 unmount cleanup
             // 之前同步执行,所以 useAttachments 的 cleanup 不会把刚送出去的附件回写到 store。
             // 保存原始 doc JSON(含 quickStartPill 等 mark),供 worktree 失败恢复时原样还原。
-            const preNavDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
+            const preNavDraft = getComposerDraft(draftKey);
             const preNavDraftDoc = preNavDraft?.text ?? null;
             const preNavBrowserComments = preNavDraft?.browserComments ?? [];
-            navigate(`/cc-agent/${newSession.id}`, { replace: true });
+            openCreatedSession(newSession.id, { replace: true });
             // clearDraftAndNotify (not bare clear): ChatInput keeps its own draft
             // snapshot for this key — without notifying it, the unmount cleanup
             // would write the stale text back under this key.
             composerHandedOff = true;
-            clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+            clearComposerDraftAndNotify(draftKey);
             attachmentState.clearFiles();
             resetDraftWorkspaceAfterSend();
 
@@ -4114,7 +4152,7 @@ export function NewMakerDraftRoute() {
                 clearSessionStarting(newSession.id);
               };
               try {
-                rehomedFiles = await rehomeDraftAttachments(files, newSession.id);
+                rehomedFiles = await rehomeDraftAttachments(files, newSession.id, draftKey);
                 rehomedComments = rewriteBrowserCommentsFromRehomedFiles(
                   preNavBrowserComments,
                   rehomedFiles,
@@ -4192,7 +4230,7 @@ export function NewMakerDraftRoute() {
                       await revealOrcaWorkersTab(newSession.id, {
                         focusWorkerSessionId: result.workerSessionId,
                       });
-                      navigate(`/cc-agent/${newSession.id}`, { replace: true });
+                      openCreatedSession(newSession.id, { replace: true });
                     }
                   } catch (err) {
                     log.error(
@@ -4314,7 +4352,6 @@ export function NewMakerDraftRoute() {
           // F-COLLAB: draft 阶段开了协同模式 → createSession 之后立刻 enableOrca
           // 拉起 Worker。失败 toast 但保留 Lead session(用户可以继续单 session 聊),
           // 不阻断 send 流程。worker 类型由 popover 选择,失败回退到单 session 路由。
-          let orcaNavTarget: string | null = null;
           let orcaWorkersRevealState: { focusWorkerSessionId: string } | null = null;
           if (shouldEnableCollab) {
             try {
@@ -4322,7 +4359,6 @@ export function NewMakerDraftRoute() {
                 newSession.id,
                 draftEnableOrcaOptions(effectiveCollab, localProviders, !localProvidersLoading),
               );
-              orcaNavTarget = `/cc-agent/${newSession.id}`;
               orcaWorkersRevealState = { focusWorkerSessionId: result.workerSessionId };
             } catch (err) {
               log.error('[draft send] enableOrca failed (continuing as single session)', err);
@@ -4334,9 +4370,9 @@ export function NewMakerDraftRoute() {
 
           // 草稿态 base64 图片回填到新 session 的 image cache,换成 xdt-image://
           // URL。必须在发出首条之前,否则消息里还是草稿命名空间。
-          const rehydratedFiles = await rehomeDraftAttachments(files, newSession.id);
+          const rehydratedFiles = await rehomeDraftAttachments(files, newSession.id, draftKey);
           const sendWorkingDir = workingDir ?? newSession.workingDir;
-          const preNavDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
+          const preNavDraft = getComposerDraft(draftKey);
           const preNavDraftDoc = preNavDraft?.text ?? null;
           const preNavBrowserComments = rewriteBrowserCommentsFromRehomedFiles(
             preNavDraft?.browserComments,
@@ -4354,7 +4390,7 @@ export function NewMakerDraftRoute() {
             clearSessionStarting(newSession.id);
           };
           const navigateToSession = () => {
-            navigate(orcaNavTarget ?? `/cc-agent/${newSession.id}`, {
+            openCreatedSession(newSession.id, {
               replace: true,
               state: orcaWorkersRevealState
                 ? { orcaWorkersReveal: orcaWorkersRevealState }
@@ -4362,12 +4398,12 @@ export function NewMakerDraftRoute() {
             });
           };
           const handOffDraftToSession = () => {
-            // 草稿已经交给新会话(发出或登记 pending),清掉 NEW_MAKER_DRAFT_KEY 下的 store
+            // 草稿已经交给新会话(发出或登记 pending),清掉草稿键下的 store
             // 条目,防止下次回到 /cc-agent/new 还看到本次内容。用 clearDraftAndNotify:
             // ChatInput 自己也存了这个 key 下的草稿快照,不通知它同步清空,navigate 卸载时
-            // 的兜底 effect 会把残留文本又写回 NEW_MAKER_DRAFT_KEY,撤销这次 clear。
+            // 的兜底 effect 会把残留文本又写回草稿键,撤销这次 clear。
             composerHandedOff = true;
-            clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+            clearComposerDraftAndNotify(draftKey);
             // 同步清空 attachmentsRef,否则 navigate 触发 unmount 时
             // useAttachments 的 cleanup effect 会把旧附件重新写回 store。
             attachmentState.clearFiles();
@@ -4517,7 +4553,9 @@ export function NewMakerDraftRoute() {
       vendorAuthGate,
       createSession,
       carryDraftFavoriteAnchorToSession,
-      navigate,
+      openCreatedSession,
+      resetDraftWorkspaceAfterSend,
+      draftKey,
       crossAgentDialog.runMigrationFlow,
       attachmentState,
       refreshWorktreeForSession,
@@ -4944,10 +4982,10 @@ export function NewMakerDraftRoute() {
               // 起名失败不影响目标流程,侧边栏保留占位/默认名。
             }
           })();
-          clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+          clearComposerDraftAndNotify(draftKey);
           resetDraftWorkspaceAfterSend();
           // 立刻导航:开协同的等待与协同 tab 的展开都由 SessionView 在消费 pendingGoal 时处理。
-          navigate(`/cc-agent/${remoteSessionId}`, { replace: true });
+          openCreatedSession(remoteSessionId, { replace: true });
           return;
         }
         // 确认不合格时按普通会话走(上方 ON 门已放行,这里必须一起排除,否则
@@ -5070,9 +5108,9 @@ export function NewMakerDraftRoute() {
         // 自动起名:/goal 新建的会话不经普通发送路径,scheduleAutoName 漏触发 → 标题会停在默认。
         // 这里用目标文案补一次,与普通会话同款(立即占位 + 智能标题后台覆盖 + 不覆盖手动改名)。
         makerChatStore.autoNameSession(newSession.id, objective, capabilityAgentKind);
-        clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+        clearComposerDraftAndNotify(draftKey);
         resetDraftWorkspaceAfterSend();
-        navigate(`/cc-agent/${newSession.id}`, {
+        openCreatedSession(newSession.id, {
           replace: true,
           state: orcaWorkersRevealState ? { orcaWorkersReveal: orcaWorkersRevealState } : undefined,
         });
@@ -5137,7 +5175,9 @@ export function NewMakerDraftRoute() {
       localProvidersLoading,
       patchCollab,
       refreshWorktreeForSession,
-      navigate,
+      openCreatedSession,
+      resetDraftWorkspaceAfterSend,
+      draftKey,
       t,
     ],
   );
@@ -5148,8 +5188,8 @@ export function NewMakerDraftRoute() {
   const [suggestionPreview, setSuggestionPreview] = useState<string | null>(null);
   const handleHomeSuggestion = useCallback(
     (id: HomeSuggestionId) => {
-      const currentDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
-      saveComposerDraft(NEW_MAKER_DRAFT_KEY, {
+      const currentDraft = getComposerDraft(draftKey);
+      saveComposerDraft(draftKey, {
         text: plainTextToTiptapDoc(t(homeSuggestionPromptKey(id))),
         attachments: currentDraft?.attachments ?? attachmentState.attachments,
         quotes: currentDraft?.quotes,
@@ -5173,7 +5213,7 @@ export function NewMakerDraftRoute() {
       // 都算数,不必精准落在输入框上。dragover 必须自己 preventDefault——
       // 链接型拖拽(意识媒体是 text/uri-list)不阻止默认行为时光标是"禁止
       // 落下"、drop 压根不触发,不能指望窗口级兜底的时序。消费规则:
-      // - 意识面板媒体(cindy-ghost:// 地址)→ 引渡链路,键用 NEW_MAKER_DRAFT_KEY
+      // - 意识面板媒体(cindy-ghost:// 地址)→ 引渡链路,键用 draftKey
       //   (草稿命名空间,发送时 rehomeDraftAttachments 迁移进真实会话);
       // - 普通文件 → 落附件托盘;
       // - 纯文件夹**不消费**,留给窗口级兜底(拖文件夹 = 设为工作目录的既有行为)。
@@ -5201,7 +5241,7 @@ export function NewMakerDraftRoute() {
         if (ghostMediaUri) {
           e.preventDefault();
           e.stopPropagation();
-          void attachGhostMediaToSession(ghostMediaUri, NEW_MAKER_DRAFT_KEY, t);
+          void attachGhostMediaToSession(ghostMediaUri, draftKey, t);
           return;
         }
         const droppedItems = getDroppedFileItems(e.dataTransfer);
@@ -5227,7 +5267,8 @@ export function NewMakerDraftRoute() {
       <div
         data-testid="create-agent-shell"
         className={cn(
-          'app-wallpaper-surface relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3 py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
+          'app-wallpaper-surface relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3',
+          !floating && 'py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
         )}
       >
         {/* 整页拖入遮罩(与 CCAgentSessionView 聊天区同款 token):提示文案由
@@ -5243,7 +5284,7 @@ export function NewMakerDraftRoute() {
         )}
         {/* mac 上本页不渲染通用 ContentHeader 且顶部无交互元素,垫一条透明
         窗口拖拽条(windowDrag.tsx 约定) */}
-        <InvisibleWindowDragStrip />
+        {!floating && <InvisibleWindowDragStrip />}
         {/* 右栏开关归窗口顶栏(MainLayout 右上浮层,与终端开关并排)。 */}
         <main
           data-testid="create-agent-main"
@@ -5252,7 +5293,7 @@ export function NewMakerDraftRoute() {
             // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
             // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
             showProviderOnboardingCard && 'overflow-y-auto pb-8',
-            isDraftNarrow
+            floating ? 'px-1 pt-4' : isDraftNarrow
               ? 'px-4 pt-[calc(max(64px,18vh)_+_32px_-_var(--content-header-h,46px))]'
               : showProviderOnboardingCard
                 ? 'px-8 pt-[calc(max(56px,10vh)_+_46px_-_var(--content-header-h,46px))]'
@@ -5366,11 +5407,11 @@ export function NewMakerDraftRoute() {
                 checkboxDisabled={wtPreferenceSaving}
               />
             </div>
-            <ThemeBrandLockup
+            {!floating && <ThemeBrandLockup
               theme={activeColorTheme}
               testId="create-agent-brand-lockup"
               className={cn('mb-[15px]', isDraftNarrow && 'order-1')}
-            />
+            />}
 
             <div
               className={cn('flex w-full flex-col items-start gap-0', isDraftNarrow && 'order-3')}
@@ -5460,7 +5501,7 @@ export function NewMakerDraftRoute() {
                   narrowToolbar={isDraftToolbarNarrow}
                   paletteMaxHeight={240}
                   attachmentState={guardedAttachmentState}
-                  draftKey={NEW_MAKER_DRAFT_KEY}
+                  draftKey={draftKey}
                   focusOnStorageKeyChange
                   // 「+」始终显示(与对话界面一致):无项目裸态也可加引用目录,作为本次对话的上下文。
                   // createSession 各路径都会带上 extraDirs;workingDir=null 时 ExtraDirsButton 跳过重叠校验。
@@ -5541,7 +5582,7 @@ export function NewMakerDraftRoute() {
                 enabled={!isDeviceLinkDraft}
                 className="mt-6 self-stretch"
               />
-              {!showProviderOnboardingCard && (
+              {!floating && !showProviderOnboardingCard && (
                 <HomeSuggestionList
                   narrow={isDraftNarrow}
                   onSelect={handleHomeSuggestion}

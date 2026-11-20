@@ -71,6 +71,7 @@ interface SidebarProps {
   peekDrawerProps?: SidebarPeekDrawerProps;
   /** 顶行下面的侧栏抬头(Solo/Team 模式切换器),rail 态不渲染。 */
   topSlot?: React.ReactNode;
+  quotaInFooter?: boolean;
 }
 
 export function Sidebar({
@@ -86,6 +87,7 @@ export function Sidebar({
   peekState = null,
   peekDrawerProps,
   topSlot,
+  quotaInFooter = false,
 }: SidebarProps) {
   const upperContent = useFeatureSidebarUpper();
   // 当前 Feature 是否自行渲染顶部导航的可滚动段(见 feature-context)。
@@ -243,7 +245,7 @@ export function Sidebar({
 
         {/* 全局额度入口:Solo / Team 共用这层 Shell,任何页面都能看账号额度。数据来自
           Beatrice Server,只在产品模式露出;rail / 完全隐藏态放不下这一行。 */}
-        {isAwbProductModeEnabled() && !isRail && !(isCollapsed && !isPeek) && (
+        {!quotaInFooter && isAwbProductModeEnabled() && !isRail && !(isCollapsed && !isPeek) && (
           <SidebarQuotaEntry />
         )}
 

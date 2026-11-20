@@ -1,4 +1,15 @@
 {
+  "quickChat": {
+    "ask": "問 Beatrice",
+    "recent": "最近對話",
+    "more": "另有 {{count}} 段對話",
+    "running": "正在回覆",
+    "unread": "未讀",
+    "empty": "暫無最近對話",
+    "untitled": "未命名對話",
+    "openFull": "開啟完整對話",
+    "minimize": "最小化"
+  },
   "skillhub": {
     "visibilityEditor": {
       "impactPrivateTeamLeavingMarket": "儲存後會從公開市場下架，並轉為自己可見；團隊將看不到這個 Skill，也無法管理。已通過稽核的版本會保留稽核通過狀態。",

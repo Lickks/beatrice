@@ -1,4 +1,15 @@
 {
+  "quickChat": {
+    "ask": "问 Beatrice",
+    "recent": "最近对话",
+    "more": "另有 {{count}} 段对话",
+    "running": "正在回复",
+    "unread": "未读",
+    "empty": "暂无最近对话",
+    "untitled": "未命名对话",
+    "openFull": "打开完整对话",
+    "minimize": "最小化"
+  },
   "logSupport": {
     "title": "日志与反馈",
     "localFiles": "选择问题当天的日志。文件未脱敏，请先检查。",

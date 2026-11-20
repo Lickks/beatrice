@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { chatListOptions } from '../../query/queries';
 import { useTeamGlobalShortcuts } from '../../useTeamShortcut';
 import { getAppShortcutPlatform } from '@/lib/appShortcutStore';
 
@@ -30,7 +31,7 @@ import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { PreferencesSettings } from '../../pages/settings/PreferencesSettings';
 import { SpaceCatalogProvider } from '../../issues/catalog';
 import { Tooltip } from '@/components/ui/tooltip';
-import { FloatingChat } from '../FloatingChat';
+import { FloatingChat, TeamQuickChatActions } from '../FloatingChat';
 import {
   isFloatingChatRouteSuppressed,
   resetFloatingChatForTest,
@@ -114,6 +115,17 @@ const panel = () => document.querySelector('[data-floating-chat="panel"], [data-
 beforeEach(() => {
   teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  vi.stubGlobal('CSS', { escape: (value: string) => value });
+  vi.stubGlobal('electronAPI', {
+    ...window.electronAPI,
+    team: {
+      retainConversation: vi.fn(async () => undefined),
+      replayConversation: vi.fn(async () => ({
+        generation: 'g1', revision: 0, next_cursor: 0, high_watermark: 0,
+        events: [], anchors: [], media: [], visibleRunIds: [], turnChangeSets: [],
+      })),
+    },
+  });
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   api.post.mockResolvedValue({}); // 打开对话会发已读回执，默认成功
@@ -408,6 +420,28 @@ describe('floating chat panel', () => {
   };
   const title = () => document.querySelector('header [data-chat-title]')?.textContent;
 
+  it('opens an existing chat from the recent menu and switches to a new chat from the same page', async () => {
+    twoChats();
+    render(
+      <Tooltip.Provider>
+        <MemoryRouter initialEntries={['/team/s1/issues']}>
+          <SpaceCatalogProvider>
+            <TeamQuickChatActions spaceId="s1" visited={[]} />
+            <FloatingChat showFab={false} />
+          </SpaceCatalogProvider>
+        </MemoryRouter>
+      </Tooltip.Provider>,
+    );
+    const recent = screen.getByRole('button', { name: 'quickChat.recent' });
+    await waitFor(() => expect(teamQueryClient.getQueryData(chatListOptions('s1').queryKey)).toHaveLength(3));
+    fireEvent.keyDown(recent, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Chat c2/ }));
+    await waitFor(() => expect(title()).toBe('Chat c2'));
+    expect(fab()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'quickChat.ask' }));
+    await waitFor(() => expect(title()).toBe('window.newChat'));
+  });
+
   it('头部「标题 ▾」列出历史对话（不含归档），汇总别的对话在跑 / 未读，选一段就切过去并记住', async () => {
     twoChats();
     localStorage.setItem(LAST_CHAT, 'c2');
@@ -502,7 +536,8 @@ describe('floating chat panel', () => {
     const textbox = await screen.findByRole('textbox', { name: 'input.label' });
     await waitFor(() => expect(document.activeElement).toBe(textbox));
     fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
-    fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
+    const picker = await screen.findByRole('listbox', { name: 'input.switchEmployee' });
+    fireEvent.click(within(picker).getByText('Max'));
     await waitFor(() => expect(title()).toBe('window.newChat'));
     expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
   });
@@ -589,8 +624,7 @@ describe('floating chat cold open', () => {
 // 浮动对话的发送链路（对应桌面 D-1921）：新对话发出去不绑任务，最小化再开还是那条消息，「在对话页打开」离开浮钮
 describe('floating chat send and open-in-chat-page', () => {
   it('浮动面板发的第一条：建的对话不带 issue_id，最小化再开仍在历史里，「在对话页打开」进对话页后不再有浮钮', async () => {
-    window.electronAPI = { platform: 'win32', onSelectionContextMenuAddToChat: vi.fn(() => () => {}) } as never;
-    (globalThis as { CSS?: unknown }).CSS ??= { escape: (s: string) => s }; // jsdom 没有 CSS.escape，消息列表滚动定位要用
+    window.electronAPI = { ...window.electronAPI, platform: 'win32', onSelectionContextMenuAddToChat: vi.fn(() => () => {}) } as never;
     const created = chat('c9', { employee_id: 'e1', employee_name: 'Eve', updated_at: '2026-10-05T00:00:00Z' });
     let chats: TeamChat[] = [];
     const sent: unknown[] = [];

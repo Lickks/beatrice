@@ -405,6 +405,16 @@ export function useSessionRunningStatus(
 }
 
 /** Extract the set of currently-running session IDs from the status map. */
+/** Read the same live running status as the sidebar without owning its notification timers. */
+export function useRunningSessionIds(): ReadonlySet<string> {
+  const status = useSyncExternalStore(
+    makerChatStore.subscribeAll,
+    makerChatStore.getRunningSnapshot,
+    makerChatStore.getRunningSnapshot,
+  );
+  return useMemo(() => deriveRunningSet(status), [status]);
+}
+
 function deriveRunningSet(statusMap: ReadonlyMap<string, SessionStatusInfo>): ReadonlySet<string> {
   const set = new Set<string>();
   for (const [id, info] of statusMap) {

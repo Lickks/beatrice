@@ -15,6 +15,7 @@ import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
+import { QuickChatActions } from '@/components/layout/QuickChatBar';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +32,8 @@ import {
   FLOATING_CHAT_MIN,
   lastFloatingChat,
   rememberFloatingChat,
+  selectFloatingChat,
+  startNewFloatingChat,
   setFloatingChatExpanded,
   setFloatingChatOpen,
   setFloatingChatSize,
@@ -140,7 +143,7 @@ function usePanelSize(panel: HTMLElement | null) {
   return { width, height, expanded: expanded || atMax, startDrag, toggleExpand };
 }
 
-function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: ReturnType<typeof usePresence<string>> }) {
+function FloatingPanel({ spaceId, presence, onChatChange }: { spaceId: string; presence: ReturnType<typeof usePresence<string>>; onChatChange: (id: string | null) => void }) {
   const { t } = useTranslation('teamChat');
   const narrow = useNarrowWindow();
   const close = () => setFloatingChatOpen(false);
@@ -196,7 +199,7 @@ function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: Retur
         newDraftId="new:floating"
         // 窄窗口的抽屉顶着窗口右上角（给窗口按钮让位）；宽窗口的浮窗在页面中间
         windowChrome={narrow}
-        onChatChange={(id) => rememberFloatingChat(spaceId, id)}
+        onChatChange={onChatChange}
         offerBeatrice
         onClose={close}
         minimize
@@ -214,7 +217,7 @@ function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: Retur
   );
 }
 
-export function FloatingChat() {
+export function FloatingChat({ showFab = true, onChatChange }: { showFab?: boolean; onChatChange?: (id: string) => void } = {}) {
   const spaceId = useTeamSpaceId();
   const { pathname } = useLocation();
   const visible = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
@@ -230,8 +233,32 @@ export function FloatingChat() {
   if (!visible) return null;
   return (
     <>
-      {presence.value && <FloatingPanel spaceId={presence.value} presence={presence} />}
-      {!open && <FloatingFab spaceId={spaceId} />}
+      {presence.value && <FloatingPanel spaceId={presence.value} presence={presence} onChatChange={(id) => {
+        rememberFloatingChat(spaceId, id);
+        if (id) onChatChange?.(id);
+      }} />}
+      {showFab && !open && <FloatingFab spaceId={spaceId} />}
     </>
   );
+}
+
+export function TeamQuickChatActions({ spaceId, visited }: { spaceId: string; visited: string[] }) {
+  const { t } = useTranslation('teamChat');
+  const { open } = useFloatingChatState();
+  const chats = useQuery(chatListOptions(spaceId), teamQueryClient).data;
+  const pending = useQuery(chatPendingOptions(spaceId), teamQueryClient).data;
+  const runs = new Set(pending?.map((run) => run.chat_id));
+  const conversations = (chats ?? [])
+    .filter((chat) => chat.status === 'active')
+    .sort((a, b) => (b.last_message?.created_at ?? b.updated_at).localeCompare(a.last_message?.created_at ?? a.updated_at))
+    .map((chat) => ({
+      id: chat.id,
+      title: chat.title || t('untitled'),
+      running: runs.has(chat.id),
+      unread: chat.has_unread,
+    }));
+  const last = lastFloatingChat(spaceId);
+  return <QuickChatActions conversations={conversations} visited={last ? [last, ...visited] : visited}
+    openId={open ? last : null} newOpen={open && !last}
+    onNew={() => startNewFloatingChat(spaceId)} onSelect={(id) => selectFloatingChat(spaceId, id)} />;
 }

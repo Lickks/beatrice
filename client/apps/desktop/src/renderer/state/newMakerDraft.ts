@@ -635,7 +635,7 @@ export function setWorktreePreference(enabled: boolean): void {
   emit();
 }
 
-export function patchDraft(patch: Partial<NewMakerDraft>): void {
+export function applyDraftPatch(currentDraft: NewMakerDraft, patch: Partial<NewMakerDraft>): NewMakerDraft {
   const normalizedPatch: Partial<NewMakerDraft> = { ...patch };
   // worktree 偏好只能经 setWorktreePreference 写入。把这条约束放在 store 边界，
   // 避免项目切换、草稿恢复或未来的通用 patch 调用方绕过「仅 checkbox 修改」契约。
@@ -686,7 +686,11 @@ export function patchDraft(patch: Partial<NewMakerDraft>): void {
   }
   // 协同与项目/对话形态正交,切 workingDir 不再改 enabled。device-link 与 SSH 的 Worker
   // 创建和团队读写都在对应执行端完成;Worker 子会话不能嵌套协同,由会话侧入口判定兜住。
-  currentDraft = next;
+  return next;
+}
+
+export function patchDraft(patch: Partial<NewMakerDraft>): void {
+  currentDraft = applyDraftPatch(currentDraft, patch);
   scheduleWrite({ preserveStoredWorktreePreference: true });
   emit();
 }
@@ -703,12 +707,12 @@ export function patchDraft(patch: Partial<NewMakerDraft>): void {
  * 访问权(#1103 review 实例:两个预填入口都手写了清单,把级联已经处理的三个字段
  * 抄了一遍,却都漏了真正需要清的这一个)。新增工作区字段时只改这一处。
  */
+export function resetDraftWorkspacePatch(draft: NewMakerDraft): Partial<NewMakerDraft> {
+  return { workingDir: null, extraDirs: [], collab: { ...draft.collab, enabled: false } };
+}
+
 export function resetDraftWorkspaceTargets(): void {
-  patchDraft({
-    workingDir: null,
-    extraDirs: [],
-    collab: { ...currentDraft.collab, enabled: false },
-  });
+  patchDraft(resetDraftWorkspacePatch(currentDraft));
 }
 
 /** 单字段写入 collab(便捷 setter,语义比 patchDraft({ collab: ... }) 更直接)。 */

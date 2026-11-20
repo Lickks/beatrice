@@ -55,7 +55,8 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from './api';
-import { CHAT_LAUNCHER_CLEARANCE, FloatingChat } from './chat/FloatingChat';
+import { QuickChatBar, useQuickChatRecents } from '@/components/layout/QuickChatBar';
+import { CHAT_LAUNCHER_CLEARANCE, FloatingChat, TeamQuickChatActions } from './chat/FloatingChat';
 import { useFloatingChatVisible } from './chat/floatingChatStore';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
@@ -382,6 +383,7 @@ function TeamShell() {
   };
   // 右下角浮钮占着角落时，贴右下角的页面元素（预览面板、居中的批量操作条、吸底评论框）按这个距离让位
   const launcherShown = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
+  const { ids: quickChats, remember: rememberQuickChat } = useQuickChatRecents('team:' + spaceId);
   const navRef = useRef<HTMLElement>(null);
   const navFade = useScrollFade(navRef, 24);
   const navRows = (items: NavItem[]) =>
@@ -402,8 +404,9 @@ function TeamShell() {
   const currentPin = pins.find((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)));
 
   return (
+    <div className="flex h-screen flex-col">
     <div
-      className="relative flex h-screen bg-content-area text-foreground"
+      className="relative flex min-h-0 flex-1 bg-content-area text-foreground"
       style={{ '--team-nav-width': `${width}px` } as CSSProperties}
     >
       {chatMenu.menu(
@@ -494,7 +497,7 @@ function TeamShell() {
             <div className="space-y-0.5 border-t border-sidebar-border px-3 pt-2">{navRows(TEAM_NAV_FOOTER)}</div>
           </aside>
           {/* 全局额度入口，与 Solo 侧栏同一个组件（Team 侧栏不走 Solo 的 Sidebar 外壳）。 */}
-          <SidebarQuotaEntry />
+          {narrow && <SidebarQuotaEntry />}
           <UpdateBanner isCollapsed={false} onOpenVersionNotice={openVersionNotice} />
           <UserInfoSection isCollapsed={false} onOpenUpdateNotice={openNotice} />
         </div>
@@ -517,7 +520,7 @@ function TeamShell() {
         style={
           {
             '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px',
-            '--chat-launcher-clearance': launcherShown ? CHAT_LAUNCHER_CLEARANCE : '0px',
+            '--chat-launcher-clearance': narrow && launcherShown ? CHAT_LAUNCHER_CLEARANCE : '0px',
           } as CSSProperties
         }
       >
@@ -526,7 +529,7 @@ function TeamShell() {
         {/* 页内内容切换（收件箱详情等）时顶部亮 2px 进度条，见 components/motion.tsx */}
         <NavigationProgress />
         {/* 所有 Team 页面共用的右下角浮动对话；换空间重挂，对话记录按空间各一份 */}
-        <FloatingChat key={`${spaceId}:floating-chat`} />
+        <FloatingChat key={`${spaceId}:floating-chat`} showFab={narrow} onChatChange={rememberQuickChat} />
       </main>
 
       {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}
@@ -555,6 +558,12 @@ function TeamShell() {
           onDismiss={dismissNotice}
         />
       )}
+    </div>
+    {!narrow && (
+      <QuickChatBar leading={<SidebarQuotaEntry inFooter />}>
+        {launcherShown && <TeamQuickChatActions spaceId={spaceId} visited={quickChats} />}
+      </QuickChatBar>
+    )}
     </div>
   );
 }

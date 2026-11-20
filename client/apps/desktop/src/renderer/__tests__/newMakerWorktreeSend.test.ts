@@ -51,7 +51,7 @@ describe('NewMakerDraftRoute worktree send flow', () => {
     // worktree 创建期的视觉反馈走 worktreeCreationStore(由 CCAgentSessionView 底部
     // workingDir chip 行订阅渲染),不再插 chat-stream SystemCard。
     const statusCard = source.indexOf('worktreeCreationStore.set(newSession.id', touchUserSend);
-    const navigate = source.indexOf('navigate(`/cc-agent/$' + '{newSession.id}`', statusCard);
+    const navigate = source.indexOf('openCreatedSession(newSession.id', statusCard);
     const worktreeCreate = source.indexOf('window.electronAPI.worktreeCreate', navigate);
 
     expect(worktreeBranch).toBeGreaterThan(-1);

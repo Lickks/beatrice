@@ -767,7 +767,7 @@ describe('Shared create project picker', () => {
   // #807 review 第二轮:换机器 = 换文件系统,@file/@dir chip 指的是上一台机器的路径。
   it('strips filesystem mention chips when switching devices', () => {
     expect(newMakerDraftRouteSource).toContain(
-      'const composerDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);',
+      'const composerDraft = getComposerDraft(draftKey);',
     );
     expect(newMakerDraftRouteSource).toContain('text: stripLocalMentionChips(composerDraft.text),');
   });
@@ -1225,13 +1225,13 @@ describe('Shared create project picker', () => {
     const sendPart = newMakerDraftRouteSource.slice(
       newMakerDraftRouteSource.indexOf("logTag: 'draft send'"),
     );
-    expect(sendPart.slice(0, sendPart.indexOf('navigate('))).toContain(
+    expect(sendPart.slice(0, sendPart.indexOf('openCreatedSession('))).toContain(
       'setPending(remoteSessionId',
     );
     const goalPart = newMakerDraftRouteSource.slice(
       newMakerDraftRouteSource.indexOf("logTag: 'draft goal'"),
     );
-    expect(goalPart.slice(0, goalPart.indexOf('navigate('))).toContain(
+    expect(goalPart.slice(0, goalPart.indexOf('openCreatedSession('))).toContain(
       'setPendingGoal(remoteSessionId',
     );
   });
