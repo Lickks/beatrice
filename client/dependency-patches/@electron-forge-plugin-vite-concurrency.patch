@@ -1,0 +1,12 @@
+diff --git a/dist/VitePlugin.js b/dist/VitePlugin.js
+--- a/dist/VitePlugin.js
++++ b/dist/VitePlugin.js
+@@ -96,7 +96,7 @@ class VitePlugin extends plugin_base_1.PluginBase {
+                                     return results;
+                                 },
+                             },
+-                        ], { concurrent: true });
++                        ], { concurrent: this.config.concurrent ?? true });
+                     }, 'Building production Vite bundles'),
+                 ],
+                 postStart: async (_config, child) => {

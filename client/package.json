@@ -46,6 +46,7 @@
   "patchedDependencies": {
     "harmonyos-sans-sc-webfont-splitted@1.1.0": "dependency-patches/harmonyos-sans-sc-webfont-splitted.patch",
     "@electron/packager@18.4.4": "dependency-patches/@electron-packager-win32-extract.patch",
+    "@electron-forge/plugin-vite@7.11.2": "dependency-patches/@electron-forge-plugin-vite-concurrency.patch",
     "rollup@4.63.3": "dependency-patches/rollup@4.63.3.patch"
   },
   "scripts": {
