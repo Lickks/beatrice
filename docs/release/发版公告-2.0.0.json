@@ -2,422 +2,1742 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新开放 Team 模式，带来「问 Beatrice」、Windows 托盘和图文使用指南，并改善了断线续接和文件预览。请配合 Beatrice 2.0.0 服务端使用。",
+      "intro": "本次更新开放 Team 模式，可以在团队空间用数字员工推进任务和目标。个人模式也新增了快捷询问、托盘用量和外部事件触发，并改善了会话续接与远程工作区体验。请配合 Beatrice 2.0.0 服务端使用。",
       "topics": [
         {
           "id": "team-mode",
-          "category": "feature",
-          "title": "Team 模式"
+          "title": "在侧栏切换个人模式与团队模式，创建或进入不同的团队空间",
+          "category": "feature"
+        },
+        {
+          "id": "team-invitations",
+          "title": "搜索账号直接添加成员，或发送可设角色与有效期的团队邀请链接",
+          "category": "feature"
+        },
+        {
+          "id": "team-employees",
+          "title": "用 Claude Code 或 Codex 创建数字员工，配置模型、职责和可用工具",
+          "category": "feature"
+        },
+        {
+          "id": "team-amadeus",
+          "title": "启用团队助手 Amadeus，用你自己的权限查团队进展、拆分目标和派任务",
+          "category": "feature"
+        },
+        {
+          "id": "team-chat",
+          "title": "与数字员工私聊并查看执行细节，私聊记录仅自己可见",
+          "category": "feature"
+        },
+        {
+          "id": "team-squads",
+          "title": "把数字员工组成小队，分工处理同一项工作",
+          "category": "feature"
+        },
+        {
+          "id": "team-issues",
+          "title": "把工作拆成任务和子任务，指定负责人、优先级和截止日期",
+          "category": "feature"
+        },
+        {
+          "id": "team-views",
+          "title": "用列表、看板、表格或甘特图管理团队任务，并保存常用的筛选和视图",
+          "category": "feature"
+        },
+        {
+          "id": "team-batch",
+          "title": "批量修改团队任务属性，并可查看逐条结果与重试跳过的任务",
+          "category": "feature"
+        },
+        {
+          "id": "team-collaboration",
+          "title": "在任务评论里 @ 同事或数字员工，把讨论和后续处理留在同一条任务里",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-control",
+          "title": "在任务里查看数字员工的执行日志，并可插话或停止运行",
+          "category": "feature"
+        },
+        {
+          "id": "team-timeline",
+          "title": "在任务动态里查找长讨论，并从时间线跳到对应的评论或运行结果",
+          "category": "feature"
+        },
+        {
+          "id": "team-inbox",
+          "title": "在收件箱集中处理任务分配、提及、执行结果和解阻请求",
+          "category": "feature"
+        },
+        {
+          "id": "team-subscriptions",
+          "title": "按任务或项目订阅通知，并在收件箱延后、归档或批量标为已读",
+          "category": "feature"
+        },
+        {
+          "id": "team-unread",
+          "title": "从未读通知或置顶任务直接跳到需要看的评论和运行结果",
+          "category": "feature"
+        },
+        {
+          "id": "team-goals",
+          "title": "为团队目标设定达成条件、停止条件和额度，跟踪进展与阶段结果",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-evaluation",
+          "title": "团队目标可由数字员工拆成任务推进，并由独立评估核查完成证据",
+          "category": "feature"
+        },
+        {
+          "id": "team-workflow",
+          "title": "给项目配置工作流和状态，任务推进到指定阶段时可交给下一位负责人",
+          "category": "feature"
+        },
+        {
+          "id": "team-wakeups",
+          "title": "用时间、任务事件或子任务完成触发唤醒，让数字员工继续处理工作",
+          "category": "feature"
+        },
+        {
+          "id": "team-automation",
+          "title": "团队自动化在服务器上按时间、Webhook 或手动触发，关闭客户端后也能按计划运行",
+          "category": "feature"
+        },
+        {
+          "id": "team-projects",
+          "title": "在团队项目内查看任务列表、看板、项目进度和关联目标",
+          "category": "feature"
+        },
+        {
+          "id": "team-files",
+          "title": "在团队项目的共享文件夹里查看、预览和更新文件，并查看历史版本",
+          "category": "feature"
+        },
+        {
+          "id": "team-workplaces",
+          "title": "为团队项目挂载 Git 仓库，或授权数字员工连接项目的 SSH 机器",
+          "category": "feature"
+        },
+        {
+          "id": "team-gitlab",
+          "title": "让数字员工在单独的任务分支上提交改动，并在任务里跟踪 GitLab 合并请求",
+          "category": "feature"
+        },
+        {
+          "id": "team-skills",
+          "title": "在团队空间维护带历史版本的 Skills，并按需要分配给数字员工",
+          "category": "feature"
+        },
+        {
+          "id": "team-templates",
+          "title": "发布和安装团队模板，也可以复制数字员工或小队到其他团队空间",
+          "category": "feature"
+        },
+        {
+          "id": "team-search",
+          "title": "在 Team 命令面板搜索任务、项目、同事和数字员工并快速跳转",
+          "category": "feature"
+        },
+        {
+          "id": "team-channels",
+          "title": "管理员启用钉钉或泛微 E10 渠道后，可在群聊或私聊中调用数字员工、创建任务并收取回复",
+          "category": "feature"
+        },
+        {
+          "id": "team-ai-ops",
+          "title": "可在工具设置里选择是否让个人会话使用团队空间工具",
+          "category": "feature"
+        },
+        {
+          "id": "team-usage",
+          "title": "在团队用量页按数字员工查看用量和运行次数，并查看运行失败原因",
+          "category": "feature"
+        },
+        {
+          "id": "team-files-sync",
+          "title": "数字员工运行前获取最新共享文件，完成后自动把改动传回项目",
+          "category": "feature"
+        },
+        {
+          "id": "team-file-recovery",
+          "title": "团队项目文件支持拖放上传、下载和从「最近删除」找回",
+          "category": "feature"
+        },
+        {
+          "id": "team-project-archive",
+          "title": "可将不再开展的团队项目归档，之后恢复时保留原有任务",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-unblock",
+          "title": "团队目标需要人工处理时会发出解阻请求，收到回复或等待的任务有变化后继续推进",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-files",
+          "title": "在团队任务和对话里预览报告、图片和表格，文件跟随任务交付",
+          "category": "feature"
+        },
+        {
+          "id": "team-new-repo",
+          "title": "团队项目可以在已连接的 GitLab 中创建私有仓库，并用本机文件夹初始化",
+          "category": "feature"
+        },
+        {
+          "id": "team-worker-docs",
+          "title": "数字员工可在任务中生成 Word、Excel 和 PowerPoint 文档作为交付",
+          "category": "feature"
+        },
+        {
+          "id": "team-chat-followup",
+          "title": "给数字员工的私聊设置定时或条件唤醒，触发后回到原对话继续跟进",
+          "category": "feature"
+        },
+        {
+          "id": "team-copy-subtask",
+          "title": "新建子任务时可选择复制父任务的字段",
+          "category": "feature"
+        },
+        {
+          "id": "team-skill-import",
+          "title": "把本机 Skill 文件夹或压缩包导入团队技能库，再分配给数字员工",
+          "category": "feature"
+        },
+        {
+          "id": "team-mention-skill",
+          "title": "评论 @ 数字员工时可直接选用它能访问的技能",
+          "category": "feature"
+        },
+        {
+          "id": "team-project-activity",
+          "title": "团队项目可按最近活动排列，返回项目列表或看板时保留上次位置",
+          "category": "feature"
+        },
+        {
+          "id": "team-comment-drafts",
+          "title": "任务评论支持划线批注，切走或展开讨论时保留尚未发送的草稿",
+          "category": "feature"
+        },
+        {
+          "id": "team-deliverables",
+          "title": "在团队任务里按顺序浏览交付图片、打开原图或下载附件",
+          "category": "feature"
+        },
+        {
+          "id": "team-task-ask",
+          "title": "从任务页向数字员工提问，员工可直接看到任务标题、描述和附件清单",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-chat",
+          "title": "与数字员工私聊时可以选择技能、对回复划词批注，并查看下一句建议",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-visibility",
+          "title": "在任务里查看员工和子任务的运行历史、排队原因、各次用量和估算费用",
+          "category": "feature"
+        },
+        {
+          "id": "team-private-projects",
+          "title": "按成员名单限制团队私有项目的任务和文件访问",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-access",
+          "title": "数字员工的所有者可以把使用权限设为仅自己、指定成员或整个团队空间",
+          "category": "feature"
+        },
+        {
+          "id": "team-files-conflicts",
+          "title": "共享文本文件可自动合并互不重叠的改动，发生冲突时另存版本",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-budget",
+          "title": "团队目标用完额度会暂停，提高或取消目标额度后自动继续",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-draft",
+          "title": "用一句话描述职责，让 AI 起草数字员工的指令和开场建议",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-workspace",
+          "title": "获授权的成员可打开数字员工工位的文件和终端，检查运行环境",
+          "category": "feature"
+        },
+        {
+          "id": "team-automation-output",
+          "title": "团队自动化可选择「仅运行」或每次创建任务，并查看运行历史",
+          "category": "feature"
+        },
+        {
+          "id": "team-shared-allowance",
+          "title": "发起数字员工运行和使用个人模式共用个人额度，额度恢复后等待中的运行可以继续",
+          "category": "feature"
+        },
+        {
+          "id": "team-inbox-from-solo",
+          "title": "可在个人会话里请 Beatrice 查看、归档或延后自己的团队收件箱通知",
+          "category": "feature"
+        },
+        {
+          "id": "team-mcp-library",
+          "title": "在团队空间维护共享 MCP 工具库，再给各数字员工分配并启用所需工具",
+          "category": "feature"
+        },
+        {
+          "id": "team-space-order",
+          "title": "可在模式切换菜单里置顶团队空间并拖动调整顺序",
+          "category": "feature"
+        },
+        {
+          "id": "team-issue-sidebar",
+          "title": "可自定义团队任务详情侧栏，显示、隐藏或调整各区块的顺序",
+          "category": "feature"
+        },
+        {
+          "id": "empty-projects",
+          "title": "在个人模式直接新建空白项目",
+          "category": "feature"
+        },
+        {
+          "id": "default-project",
+          "title": "为未归类的新任务设定默认项目",
+          "category": "feature"
+        },
+        {
+          "id": "automation-runs",
+          "title": "在个人侧栏的可折叠分组中集中查看自动化运行",
+          "category": "feature"
+        },
+        {
+          "id": "dialogue-mentions",
+          "title": "在个人对话里点击团队任务、项目或目标的引用，直接进入对应详情",
+          "category": "feature"
+        },
+        {
+          "id": "pr-archive",
+          "title": "任务顶栏关联的 PR 或 MR 全部合并后，可以从关联面板直接归档任务",
+          "category": "feature"
+        },
+        {
+          "id": "node-browser",
+          "title": "AI 可以在服务器工作区用无头浏览器读取网页和截图，客户端离线时也可使用",
+          "category": "feature"
+        },
+        {
+          "id": "node-office",
+          "title": "在服务器工作区转换旧版 Office 文档、提取文字或导出 PDF",
+          "category": "feature"
+        },
+        {
+          "id": "usage-node-leads",
+          "title": "节点组长可在用量页按成员查看本节点用量和额度",
+          "category": "feature"
         },
         {
           "id": "user-guide",
-          "category": "feature",
-          "title": "在浏览器打开 Beatrice 图文使用指南"
+          "title": "在浏览器打开 Beatrice 图文使用指南",
+          "category": "feature"
         },
         {
           "id": "ask-beatrice",
-          "category": "feature",
-          "title": "在个人和团队模式的底栏打开「问 Beatrice」浮窗"
+          "title": "从个人或团队模式的底栏打开「问 Beatrice」浮窗，并切换最近对话",
+          "category": "feature"
         },
         {
           "id": "windows-tray",
-          "category": "feature",
-          "title": "在 Windows 托盘查看额度、任务动态和用量，并选择显示的额度来源"
+          "title": "悬停 Windows 托盘图标可查看任务、用量和额度，并选择显示哪些额度来源",
+          "category": "feature"
         },
         {
           "id": "solo-webhooks",
-          "category": "feature",
-          "title": "个人自动化可以用签名 Webhook 接收外部事件"
+          "title": "个人自动化可用带签名的 Webhook 接收外部事件，绑定的客户端在线后领取运行",
+          "category": "feature"
         },
         {
           "id": "manual-pr-links",
-          "category": "feature",
-          "title": "把对话里的 PR 或 MR 加到任务顶栏，随时查看状态和详情"
+          "title": "把对话里的 PR 或 MR 加到任务顶栏，随时查看状态和详情",
+          "category": "feature"
         },
         {
           "id": "feedback-notifications",
-          "category": "feature",
-          "title": "反馈收到回复或状态更新时，左上角菜单会提醒"
+          "title": "反馈收到回复或状态更新时，左上角菜单会提醒",
+          "category": "feature"
+        },
+        {
+          "id": "idle-task-archive",
+          "title": "按闲置时长自动归档个人任务，保留打开中的任务和草稿",
+          "category": "feature"
+        },
+        {
+          "id": "pinned-activity-sort",
+          "title": "置顶任务和项目可以按最近活动排列，也可以切回手动排序",
+          "category": "feature"
+        },
+        {
+          "id": "queued-attachments",
+          "title": "在聊天末尾查看排队消息的完整正文和附件，浏览历史时也可以继续编辑",
+          "category": "improvement"
+        },
+        {
+          "id": "batch-resume",
+          "title": "客户端启动后可以一次继续多条被中断的会话",
+          "category": "improvement"
+        },
+        {
+          "id": "codex-compact",
+          "title": "在 Codex 会话中用 /compact 或会话菜单压缩上下文，重新打开的会话也能压缩已有历史",
+          "category": "improvement"
+        },
+        {
+          "id": "project-memory",
+          "title": "Beatrice 与 SSH 项目的工作区记忆保存在服务器，首次使用时自动迁移对应的本机记忆",
+          "category": "improvement"
+        },
+        {
+          "id": "model-effort",
+          "title": "在模型列表底部用滑杆调节推理强度，并查看当前模型支持的档位",
+          "category": "improvement"
+        },
+        {
+          "id": "mcp-fullscreen",
+          "title": "支持全屏的 MCP 表单可从卡片上主动放大，按 Esc 返回聊天",
+          "category": "improvement"
+        },
+        {
+          "id": "private-window-update",
+          "title": "在线客户端在版本发布或撤回后及时刷新更新提示",
+          "category": "improvement"
+        },
+        {
+          "id": "computer-yield",
+          "title": "AI 在前台操作电脑时会避开你正在使用鼠标或键盘的时段",
+          "category": "improvement"
+        },
+        {
+          "id": "file-video-preview",
+          "title": "远程视频可以从预览直接另存为，关闭预览时会停止播放",
+          "category": "improvement"
+        },
+        {
+          "id": "usage-speed",
+          "title": "从首段输出开始计算 Claude Code 和 Codex 的生成速度，减少等待时间对读数的影响",
+          "category": "improvement"
+        },
+        {
+          "id": "async-questions",
+          "title": "Claude Code 和 Codex 的异步提问可以跨轮保留，已失效的问题可以撤回",
+          "category": "improvement"
+        },
+        {
+          "id": "review-branch-search",
+          "title": "在改动审查里搜索并选择用来比较的 Git 分支",
+          "category": "improvement"
+        },
+        {
+          "id": "search-drafts",
+          "title": "再次打开会话搜索时保留搜索词，并在结果里显示任务已有的标签",
+          "category": "improvement"
+        },
+        {
+          "id": "file-tree-path-copy",
+          "title": "文件树里的文件夹也可通过右键菜单复制路径",
+          "category": "improvement"
         },
         {
           "id": "quota-balance-rounding",
-          "category": "improvement",
-          "title": "会话底栏以整数百分比显示剩余额度"
+          "title": "会话底栏以整数百分比显示剩余额度",
+          "category": "improvement"
         },
         {
           "id": "memory-stop-reason",
-          "category": "improvement",
-          "title": "命令因节点内存不足被停止时，在输出中说明原因"
+          "title": "命令因节点内存不足被停止时，在输出中说明原因",
+          "category": "improvement"
         },
         {
           "id": "idle-session-memory",
-          "category": "improvement",
-          "title": "节点内存不足时提前释放空闲会话，下次发消息仍可接着聊"
+          "title": "节点内存不足时提前释放空闲会话，下次发消息仍可接着聊",
+          "category": "improvement"
         },
         {
           "id": "wallpaper-cards",
-          "category": "improvement",
-          "title": "开启壁纸时，自动化和技能市场的卡片可透出背景"
+          "title": "开启壁纸时，自动化和技能市场的卡片可透出背景",
+          "category": "improvement"
         },
         {
           "id": "settings-navigation",
-          "category": "improvement",
-          "title": "滚动设置菜单时，返回按钮和搜索框留在顶部"
+          "title": "滚动设置菜单时，返回按钮和搜索框留在顶部",
+          "category": "improvement"
         },
         {
           "id": "default-display-name",
-          "category": "improvement",
-          "title": "沿用默认显示名的账号会将用户名首字母大写"
+          "title": "沿用默认显示名的账号会将用户名首字母大写",
+          "category": "improvement"
         },
         {
           "id": "change-card-speed",
-          "category": "improvement",
-          "title": "Claude Code 一次修改多个文件后，改动卡更快显示"
+          "title": "Claude Code 一次修改多个文件后，改动卡更快显示",
+          "category": "improvement"
         },
         {
           "id": "codex-savepoints",
-          "category": "improvement",
-          "title": "Codex 在 Beatrice Git 工作区保存回滚快照时只重读改过的文件"
+          "title": "Codex 在 Beatrice Git 工作区保存回滚快照时只重读改过的文件",
+          "category": "improvement"
         },
         {
           "id": "menu-and-toast-motion",
-          "category": "improvement",
-          "title": "优化下拉菜单和提示条的进出场动画"
+          "title": "优化下拉菜单和提示条的进出场动画",
+          "category": "improvement"
         },
         {
           "id": "mcp-draft",
-          "category": "improvement",
-          "title": "返回任务后，交互卡片会恢复填写到一半的表单"
+          "title": "再次打开支持保存状态的同一张 MCP 表单时，可以接着填写",
+          "category": "improvement"
         },
         {
           "id": "running-follow-up",
-          "category": "improvement",
-          "title": "可设置运行期间发出的后续消息默认排队或插话"
+          "title": "可设置运行期间发出的后续消息默认排队或插话",
+          "category": "improvement"
         },
         {
           "id": "browser-page-reading",
-          "category": "improvement",
-          "title": "浏览器工具能连续打开、操作并读取同一标签页的正文"
+          "title": "浏览器工具能连续打开、操作并读取同一标签页的正文",
+          "category": "improvement"
+        },
+        {
+          "id": "usage-heatmap",
+          "title": "用量热力图随窗口宽度和历史范围调整，日期方格等宽等高",
+          "category": "improvement"
+        },
+        {
+          "id": "ssh-errors",
+          "title": "SSH 连不上时会给出具体原因，并在主机指纹变更时提示检查",
+          "category": "improvement"
+        },
+        {
+          "id": "selection-quote",
+          "title": "选中自己已发消息或渠道卡片里的正文，可以直接引用到输入框",
+          "category": "improvement"
+        },
+        {
+          "id": "model-id",
+          "title": "模型选择器会在显示名旁补全不同的模型 ID，方便区分同名模型",
+          "category": "improvement"
+        },
+        {
+          "id": "computer-direct-settings",
+          "title": "电脑操作需要安装或授权时，可以从聊天直接打开对应设置",
+          "category": "improvement"
+        },
+        {
+          "id": "daily-quota-window",
+          "title": "配有每日额度的账号按平台设定的时间显示重置窗口",
+          "category": "improvement"
+        },
+        {
+          "id": "files-nested-video",
+          "title": "工作区能预览常见 .NET 源码和不带扩展名的视频",
+          "category": "improvement"
+        },
+        {
+          "id": "markdown-and-clipboard",
+          "title": "聊天支持从选区复制干净的正文，长公式和从右向左书写的文字能正常显示",
+          "category": "improvement"
+        },
+        {
+          "id": "long-conversation",
+          "title": "长会话滚动和切回任务时更顺畅，保留原来的阅读位置",
+          "category": "improvement"
+        },
+        {
+          "id": "longer-automation-prompt",
+          "title": "编辑较长的个人自动化提示词时，可以展开后修改",
+          "category": "improvement"
+        },
+        {
+          "id": "scheduler-navigation",
+          "title": "折叠个人自动化任务组时仍能看到未读状态",
+          "category": "improvement"
+        },
+        {
+          "id": "handoff-context",
+          "title": "跨引擎交接时保留较早的用户目标和约束，缺失内容会说明",
+          "category": "improvement"
+        },
+        {
+          "id": "collab-worker-reports",
+          "title": "协同回报在重启或暂时派发失败后仍可送达，待发回报可以整理",
+          "category": "improvement"
+        },
+        {
+          "id": "solo-project-appearance",
+          "title": "从侧栏或会话顶栏修改个人项目名称和图标",
+          "category": "improvement"
+        },
+        {
+          "id": "plan-feedback-layout",
+          "title": "计划审批卡把反馈输入和提交按钮放在一起，方便修改后发送",
+          "category": "improvement"
+        },
+        {
+          "id": "question-selection",
+          "title": "多选提问卡会标明已选项，并支持键盘选择",
+          "category": "improvement"
+        },
+        {
+          "id": "workspace-file-isolation",
+          "title": "工作区的文件读写和下载按当前账号的权限执行",
+          "category": "improvement"
+        },
+        {
+          "id": "solo-team-work",
+          "title": "在个人对话里，可让 Beatrice 按你的权限更新团队共享文件、管理目标和数字员工",
+          "category": "improvement"
+        },
+        {
+          "id": "browser-intranet",
+          "title": "内置和外置浏览器可以直接打开可访问的内网站点",
+          "category": "fix"
+        },
+        {
+          "id": "send-edited-reply",
+          "title": "编辑并重发消息后，新回复立即出现在当前对话里",
+          "category": "fix"
+        },
+        {
+          "id": "files-link-refresh",
+          "title": "链接目录或其目标发生改动后，文件树与已打开的预览会刷新",
+          "category": "fix"
+        },
+        {
+          "id": "files-linked-edit",
+          "title": "编辑期间文件链接改指向时，保存会提示重新打开文件，原目标与新目标都不会被覆盖",
+          "category": "fix"
+        },
+        {
+          "id": "file-audio-seek",
+          "title": "远程音频拖到文件末尾时，仍能播放剩余片段",
+          "category": "fix"
+        },
+        {
+          "id": "history-codex-fork",
+          "title": "从 Codex 历史消息分叉后，第一条消息可以正常发送",
+          "category": "fix"
+        },
+        {
+          "id": "history-codex-import",
+          "title": "导入旧供应商的 Codex 对话后，可以接着原来的历史继续聊",
+          "category": "fix"
+        },
+        {
+          "id": "history-import-title",
+          "title": "再次导入任务时保留你手动改过的标题",
+          "category": "fix"
+        },
+        {
+          "id": "mcp-codex-recovery",
+          "title": "Codex 续聊时恢复暂时离线的 MCP 工具，并加载已经更新的配置",
+          "category": "fix"
+        },
+        {
+          "id": "separated-accounts",
+          "title": "切换账号后，会话、项目和团队数据只显示当前账号的内容",
+          "category": "fix"
+        },
+        {
+          "id": "usage-ledger",
+          "title": "侧栏和会话底栏显示一致的个人额度，后台运行的用量会在返回界面后更新",
+          "category": "fix"
         },
         {
           "id": "forked-session-resume",
-          "category": "fix",
-          "title": "修复分叉任务和辅助对话在进程重启后丢失上下文的问题"
+          "title": "修复分叉任务和辅助对话在进程重启后丢失上下文的问题",
+          "category": "fix"
         },
         {
           "id": "live-wallpaper-flicker",
-          "category": "fix",
-          "title": "修复动态壁纸短暂缓冲时闪回静态背景的问题"
-        },
-        {
-          "id": "sidebar-personal-quota",
-          "category": "fix",
-          "title": "设置了个人 5 小时额度时，侧栏显示该额度的余量"
+          "title": "修复动态壁纸短暂缓冲时闪回静态背景的问题",
+          "category": "fix"
         },
         {
           "id": "corner-notifications",
-          "category": "fix",
-          "title": "修复 Windows 主窗口最大化后角落通知有声音却不显示的问题"
+          "title": "修复 Windows 主窗口最大化后角落通知有声音却不显示的问题",
+          "category": "fix"
         },
         {
           "id": "profile-avatar-recovery",
-          "category": "fix",
-          "title": "服务器头像文件丢失时，客户端尝试用本机副本补回"
+          "title": "服务器头像文件丢失时，客户端尝试用本机副本补回",
+          "category": "fix"
         },
         {
           "id": "claude-side-chat",
-          "category": "fix",
-          "title": "从 Claude Code 主任务打开辅助对话时，不再误报主任务的后台工作已停止"
+          "title": "从 Claude Code 主任务打开辅助对话时，不再误报主任务的后台工作已停止",
+          "category": "fix"
         },
         {
           "id": "session-lookup",
-          "category": "fix",
-          "title": "发送时遇到短暂网络错误，保留原会话上下文"
+          "title": "发送时遇到短暂网络错误，保留原会话上下文",
+          "category": "fix"
         },
         {
           "id": "change-card-scope",
-          "category": "fix",
-          "title": "Claude Code 改动卡只记录当前工作区中的文件"
+          "title": "Claude Code 改动卡只记录当前工作区中的文件",
+          "category": "fix"
         },
         {
           "id": "change-card-queue",
-          "category": "fix",
-          "title": "连续发送消息时，Claude Code 改动卡不再混入下一轮的改动"
+          "title": "连续发送消息时，Claude Code 改动卡不再混入下一轮的改动",
+          "category": "fix"
         },
         {
           "id": "change-card-large-file",
-          "category": "fix",
-          "title": "修复 Claude Code 大幅重写文件时，生成改动对比可能卡住客户端的问题"
+          "title": "修复 Claude Code 大幅重写文件时，生成改动对比可能卡住客户端的问题",
+          "category": "fix"
         },
         {
           "id": "goal-model",
-          "category": "fix",
-          "title": "个人目标续跑时使用当前选择的模型"
+          "title": "个人目标续跑时使用当前选择的模型",
+          "category": "fix"
         },
         {
           "id": "retired-model-fallback",
-          "category": "fix",
-          "title": "原模型下架后，会话发送时改用目录中的可用模型"
+          "title": "原模型下架后，会话发送时改用目录中的可用模型",
+          "category": "fix"
         },
         {
           "id": "terminal-shortcuts",
-          "category": "fix",
-          "title": "快捷键可以打开第一个底部终端，也可以关闭当前侧栏终端"
+          "title": "快捷键可以打开第一个底部终端，也可以关闭当前侧栏终端",
+          "category": "fix"
         },
         {
           "id": "browser-settings-state",
-          "category": "fix",
-          "title": "进出设置后，内置浏览器保留原来打开的页面和表单"
+          "title": "进出设置后，内置浏览器保留原来打开的页面和表单",
+          "category": "fix"
         },
         {
           "id": "directory-display-name",
-          "category": "fix",
-          "title": "修改域账号的显示名时，个人资料会提示到公司 AD 修改"
+          "title": "修改域账号的显示名时，个人资料会提示到公司 AD 修改",
+          "category": "fix"
         },
         {
           "id": "disabled-account-connections",
-          "category": "fix",
-          "title": "账号停用后，已经打开的终端和 SSH 连接会断开"
+          "title": "账号停用后，已经打开的终端和 SSH 连接会断开",
+          "category": "fix"
         },
         {
           "id": "early-terminal-close",
-          "category": "fix",
-          "title": "连接完成前关闭远端终端时，终端也会退出"
+          "title": "连接完成前关闭远端终端时，终端也会退出",
+          "category": "fix"
         },
         {
           "id": "remote-markdown-images",
-          "category": "fix",
-          "title": "修复远程会话的文稿、审查结果、计划卡和右侧面板无法显示 Markdown 图片的问题"
+          "title": "修复远程会话的文稿、审查结果、计划卡和右侧面板无法显示 Markdown 图片的问题",
+          "category": "fix"
         },
         {
           "id": "goal-quota-resume",
-          "category": "fix",
-          "title": "个人目标在 Beatrice 额度恢复后继续推进"
+          "title": "个人目标在 Beatrice 额度恢复后继续推进",
+          "category": "fix"
         },
         {
           "id": "collaboration-context",
-          "category": "fix",
-          "title": "让 AI 在对话中开启协同后，主助手能接着原来的上下文继续"
+          "title": "让 AI 在对话中开启协同后，主助手能接着原来的上下文继续",
+          "category": "fix"
         },
         {
           "id": "connection-recovery",
-          "category": "fix",
-          "title": "会话短暂断线后接回原来一轮的输出"
+          "title": "Claude Code 和 Codex 短暂断线后会尝试接回原来一轮的输出",
+          "category": "fix"
         },
         {
           "id": "updater-stall",
-          "category": "fix",
-          "title": "更新包下载持续过慢时换连接并从断点继续"
+          "title": "更新包下载持续过慢时换连接并从断点继续",
+          "category": "fix"
+        },
+        {
+          "id": "memory-index",
+          "title": "助手可按记忆索引里的文件名更新原有条目，旧记忆不再误开成新条目",
+          "category": "fix"
+        },
+        {
+          "id": "cold-history-actions",
+          "title": "休眠会话打开原生历史或回退时会按需恢复，不必先发一条消息",
+          "category": "fix"
+        },
+        {
+          "id": "queued-model-settings",
+          "title": "消息还在排队时切换模型，后续按当前模型和选项发出",
+          "category": "fix"
+        },
+        {
+          "id": "background-command-status",
+          "title": "模型回复已结束、后台命令仍在运行时，任务会继续显示运行状态",
+          "category": "fix"
+        },
+        {
+          "id": "engine-context-overflow",
+          "title": "上下文超出限制时直接说明原因，避免当普通断线反复尝试",
+          "category": "fix"
+        },
+        {
+          "id": "usage-node-transfer",
+          "title": "迁移执行节点后，个人用量历史仍完整，额度提示跟随新节点",
+          "category": "fix"
+        },
+        {
+          "id": "draft-slash",
+          "title": "在草稿中间选斜杠命令时，光标后的文字会保留",
+          "category": "fix"
+        },
+        {
+          "id": "compare-real-diff-lines",
+          "title": "Git 审查会完整显示以加号或减号开头的真实更改行",
+          "category": "fix"
+        },
+        {
+          "id": "scheduler-ssh-form",
+          "title": "选择 SSH 项目时支持保存和回读可用的个人自动化配置",
+          "category": "fix"
+        },
+        {
+          "id": "scheduler-replies",
+          "title": "自动化最终回复显示在会话正文，续跑失败会给出原因",
+          "category": "fix"
+        },
+        {
+          "id": "schedule-model-selection",
+          "title": "保存个人自动化时会提前提示模型或执行目标不可用",
+          "category": "fix"
+        },
+        {
+          "id": "subscription-sync-running",
+          "title": "平台同步订阅设置时，正在处理的任务可继续运行",
+          "category": "fix"
+        },
+        {
+          "id": "terminal-exit-status",
+          "title": "终端正常退出时显示实际退出状态",
+          "category": "fix"
+        },
+        {
+          "id": "local-system-shutdown",
+          "title": "Windows 注销或正常关机后，客户端不再误报上次意外退出",
+          "category": "fix"
+        },
+        {
+          "id": "native-browser-overlay",
+          "title": "打开聊天预览时，内置浏览器会让出前景并保留页面",
+          "category": "fix"
+        },
+        {
+          "id": "manual-update-display",
+          "title": "手动检查到新版本时立即展示更新提示，公告加载失败后可再次打开重试",
+          "category": "fix"
+        },
+        {
+          "id": "notifications-dedup",
+          "title": "同一条待回复、失败或消息事件不会重复弹出桌面通知",
+          "category": "fix"
+        },
+        {
+          "id": "worktree-restore",
+          "title": "可从仍保留的分支找回 Beatrice 工作区的工作副本，并关闭恢复提示",
+          "category": "fix"
+        },
+        {
+          "id": "claude-task-isolation",
+          "title": "Claude Code 会话只显示自己的子代理任务卡",
+          "category": "fix"
+        },
+        {
+          "id": "worktree-remote-context",
+          "title": "查看 Beatrice 或 SSH 项目任务的工作树时，应用按服务器工作区显示分支和目录",
+          "category": "fix"
+        },
+        {
+          "id": "ssh-upload-policy",
+          "title": "平台关闭 SSH 上传时，编辑器只可保存已有文件",
+          "category": "fix"
+        },
+        {
+          "id": "auto-review-model-recovery",
+          "title": "自动审批找不到可用模型时，可直接从提示打开当前任务的模型选择",
+          "category": "fix"
         }
       ]
     },
     "en": {
-      "intro": "This update opens Team mode, adds Ask Beatrice, a Windows tray panel, and an illustrated user guide, and improves reconnection and file previews. Use it with the Beatrice 2.0.0 server.",
+      "intro": "This release opens Team mode so you can work with digital employees on issues and goals in a shared space. Solo also gains quick access to Beatrice, Windows tray usage, and webhook triggers, with improvements to reconnection and remote workspaces. Use it with Beatrice 2.0.0 server.",
       "topics": [
         {
           "id": "team-mode",
-          "category": "feature",
-          "title": "Team mode"
+          "title": "Switch between Solo and Team mode from the sidebar, and create or join team spaces",
+          "category": "feature"
+        },
+        {
+          "id": "team-invitations",
+          "title": "Add members by searching for their account, or send an invitation link with a role and expiration",
+          "category": "feature"
+        },
+        {
+          "id": "team-employees",
+          "title": "Create digital employees with Claude Code or Codex and configure their models, instructions, and tools",
+          "category": "feature"
+        },
+        {
+          "id": "team-amadeus",
+          "title": "Enable Amadeus to check team progress, break down goals, and assign issues using your permissions",
+          "category": "feature"
+        },
+        {
+          "id": "team-chat",
+          "title": "Chat privately with digital employees, view execution details, and keep the conversation visible only to you",
+          "category": "feature"
+        },
+        {
+          "id": "team-squads",
+          "title": "Group digital employees into squads so they can divide up the work",
+          "category": "feature"
+        },
+        {
+          "id": "team-issues",
+          "title": "Break work into issues and sub-issues with assignees, priorities, and due dates",
+          "category": "feature"
+        },
+        {
+          "id": "team-views",
+          "title": "Manage team issues in lists, boards, tables, or Gantt charts and save frequently used filters and views",
+          "category": "feature"
+        },
+        {
+          "id": "team-batch",
+          "title": "Edit multiple team issues at once, inspect individual results, and retry skipped issues",
+          "category": "feature"
+        },
+        {
+          "id": "team-collaboration",
+          "title": "Mention teammates or digital employees in comments and keep the discussion and follow-up on the issue",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-control",
+          "title": "Inspect a digital employee’s execution log on the issue, send a follow-up during a run, or stop it",
+          "category": "feature"
+        },
+        {
+          "id": "team-timeline",
+          "title": "Search long issue discussions and jump to the relevant comment or run result from the timeline",
+          "category": "feature"
+        },
+        {
+          "id": "team-inbox",
+          "title": "Handle assignments, mentions, run results, and requests to unblock work from the inbox",
+          "category": "feature"
+        },
+        {
+          "id": "team-subscriptions",
+          "title": "Subscribe to issue or project updates and snooze, archive, or mark notifications as read in bulk",
+          "category": "feature"
+        },
+        {
+          "id": "team-unread",
+          "title": "Jump from unread notifications or pinned issues to the relevant comments and run results",
+          "category": "feature"
+        },
+        {
+          "id": "team-goals",
+          "title": "Set success criteria, stop conditions, and a budget for a team goal and track its progress and outcomes",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-evaluation",
+          "title": "Digital employees can break team goals into issues and make progress, with independent evaluation of completion evidence",
+          "category": "feature"
+        },
+        {
+          "id": "team-workflow",
+          "title": "Configure project workflows and hand issues to the next owner when they reach a specified stage",
+          "category": "feature"
+        },
+        {
+          "id": "team-wakeups",
+          "title": "Wake digital employees on a schedule, on issue events, or when sub-issues finish",
+          "category": "feature"
+        },
+        {
+          "id": "team-automation",
+          "title": "Team automations run on the server, on a schedule, by webhook, or manually, so scheduled runs continue while the client is closed",
+          "category": "feature"
+        },
+        {
+          "id": "team-projects",
+          "title": "See issue lists, boards, project progress, and linked goals in a team project",
+          "category": "feature"
+        },
+        {
+          "id": "team-files",
+          "title": "View, preview, and update files in a team project’s shared folder and inspect version history",
+          "category": "feature"
+        },
+        {
+          "id": "team-workplaces",
+          "title": "Attach a Git repository to a team project or let digital employees connect to the project’s SSH host",
+          "category": "feature"
+        },
+        {
+          "id": "team-gitlab",
+          "title": "Have digital employees submit changes on separate issue branches and track GitLab merge requests from the issue",
+          "category": "feature"
+        },
+        {
+          "id": "team-skills",
+          "title": "Maintain versioned Skills in a team space and assign them to digital employees",
+          "category": "feature"
+        },
+        {
+          "id": "team-templates",
+          "title": "Publish and install team templates, or copy digital employees and squads to another team space",
+          "category": "feature"
+        },
+        {
+          "id": "team-search",
+          "title": "Search for issues, projects, teammates, and digital employees from the Team command palette",
+          "category": "feature"
+        },
+        {
+          "id": "team-channels",
+          "title": "After an administrator enables DingTalk or Weaver E10, message a digital employee, create issues, and receive replies in the channel",
+          "category": "feature"
+        },
+        {
+          "id": "team-ai-ops",
+          "title": "Choose in tool settings whether team tools are available in personal conversations",
+          "category": "feature"
+        },
+        {
+          "id": "team-usage",
+          "title": "View usage and run counts by digital employee and inspect the reasons for failed runs",
+          "category": "feature"
+        },
+        {
+          "id": "team-files-sync",
+          "title": "Digital employees receive the latest shared files before a run and sync their changes back afterward",
+          "category": "feature"
+        },
+        {
+          "id": "team-file-recovery",
+          "title": "Drag and drop files into team projects, download them, and recover them from Recently Deleted",
+          "category": "feature"
+        },
+        {
+          "id": "team-project-archive",
+          "title": "Archive inactive team projects and restore them with their original issues intact",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-unblock",
+          "title": "Team goals request help when needed and resume when a reply arrives or an issue they’re waiting on changes",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-files",
+          "title": "Preview reports, images, and spreadsheets in team issues and conversations, and deliver files with the issue",
+          "category": "feature"
+        },
+        {
+          "id": "team-new-repo",
+          "title": "Create a private repository from a team project in a connected GitLab instance and initialize it from a local folder",
+          "category": "feature"
+        },
+        {
+          "id": "team-worker-docs",
+          "title": "Digital employees can create Word, Excel, and PowerPoint files as task deliverables",
+          "category": "feature"
+        },
+        {
+          "id": "team-chat-followup",
+          "title": "Set up time- or event-based wakeups so a digital employee can follow up in the same private conversation",
+          "category": "feature"
+        },
+        {
+          "id": "team-copy-subtask",
+          "title": "Choose which fields to copy from the parent when creating a subtask",
+          "category": "feature"
+        },
+        {
+          "id": "team-skill-import",
+          "title": "Import local Skill folders or archives into the team library and assign them to digital employees",
+          "category": "feature"
+        },
+        {
+          "id": "team-mention-skill",
+          "title": "Pick an available Skill for a digital employee while mentioning it in a comment",
+          "category": "feature"
+        },
+        {
+          "id": "team-project-activity",
+          "title": "Sort Team projects by recent activity and pick up where you left off in a project list or board",
+          "category": "feature"
+        },
+        {
+          "id": "team-comment-drafts",
+          "title": "Annotate selected text in task discussions and keep unsent comment drafts when switching away or expanding a thread",
+          "category": "feature"
+        },
+        {
+          "id": "team-deliverables",
+          "title": "Browse deliverable images in order, open originals, or download attachments from a team issue",
+          "category": "feature"
+        },
+        {
+          "id": "team-task-ask",
+          "title": "Ask a digital employee from a task and share its title, description, and attachment list automatically",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-chat",
+          "title": "Choose Skills, annotate selected text in replies, and see suggested follow-ups in private employee conversations",
+          "category": "feature"
+        },
+        {
+          "id": "team-run-visibility",
+          "title": "See employee and subtask run history, queue reasons, usage, and estimated costs from task details",
+          "category": "feature"
+        },
+        {
+          "id": "team-private-projects",
+          "title": "Limit access to issues and files in a private team project to selected members",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-access",
+          "title": "Digital employee owners can limit who can use them to themselves, selected members, or the whole team space",
+          "category": "feature"
+        },
+        {
+          "id": "team-files-conflicts",
+          "title": "Shared text files can merge nonoverlapping edits automatically and save conflicts as separate versions",
+          "category": "feature"
+        },
+        {
+          "id": "team-goal-budget",
+          "title": "Team goals pause when their budget runs out and automatically resume once it is raised or removed",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-draft",
+          "title": "Describe a role in one sentence and have AI draft a digital employee’s instructions and conversation starters",
+          "category": "feature"
+        },
+        {
+          "id": "team-employee-workspace",
+          "title": "Authorized members can open files and a terminal in a digital employee’s workspace to inspect its environment",
+          "category": "feature"
+        },
+        {
+          "id": "team-automation-output",
+          "title": "Choose whether a team automation runs on its own or creates an issue each time, and see its run history",
+          "category": "feature"
+        },
+        {
+          "id": "team-shared-allowance",
+          "title": "Digital employee runs you start share your personal quota with Solo usage, and waiting runs can resume when it resets",
+          "category": "feature"
+        },
+        {
+          "id": "team-inbox-from-solo",
+          "title": "Ask Beatrice in a personal conversation to review, archive, or snooze your own team inbox notifications",
+          "category": "feature"
+        },
+        {
+          "id": "team-mcp-library",
+          "title": "Maintain a shared MCP library in a team space and assign and enable tools for individual digital employees",
+          "category": "feature"
+        },
+        {
+          "id": "team-space-order",
+          "title": "Pin team spaces in the mode switcher and drag them to change their order",
+          "category": "feature"
+        },
+        {
+          "id": "team-issue-sidebar",
+          "title": "Customize a team issue’s sidebar by showing, hiding, or reordering sections",
+          "category": "feature"
+        },
+        {
+          "id": "empty-projects",
+          "title": "Create an empty project directly in Solo mode",
+          "category": "feature"
+        },
+        {
+          "id": "default-project",
+          "title": "Set a default project for uncategorized new tasks",
+          "category": "feature"
+        },
+        {
+          "id": "automation-runs",
+          "title": "See automation runs in one collapsible section of the Solo sidebar",
+          "category": "feature"
+        },
+        {
+          "id": "dialogue-mentions",
+          "title": "Open team issues, projects, and goals directly from references in a personal conversation",
+          "category": "feature"
+        },
+        {
+          "id": "pr-archive",
+          "title": "Archive a task from its pull request panel once all linked pull or merge requests have merged",
+          "category": "feature"
+        },
+        {
+          "id": "node-browser",
+          "title": "AI can use a headless browser to read pages and take screenshots in its server workspace, even while the client is offline",
+          "category": "feature"
+        },
+        {
+          "id": "node-office",
+          "title": "Convert legacy Office documents, extract text, or export to PDF in a server workspace",
+          "category": "feature"
+        },
+        {
+          "id": "usage-node-leads",
+          "title": "Node leads can view usage and quotas by member on their node",
+          "category": "feature"
         },
         {
           "id": "user-guide",
-          "category": "feature",
-          "title": "Open the illustrated Beatrice user guide in your browser"
+          "title": "Open the illustrated Beatrice user guide in your browser",
+          "category": "feature"
         },
         {
           "id": "ask-beatrice",
-          "category": "feature",
-          "title": "Open Ask Beatrice from the bottom bar in Solo and Team mode"
+          "title": "Open Ask Beatrice from the Solo or Team bottom bar and switch between recent conversations",
+          "category": "feature"
         },
         {
           "id": "windows-tray",
-          "category": "feature",
-          "title": "View quotas, task activity, and usage in the Windows tray and choose which quota sources appear"
+          "title": "Hover over the Windows tray icon to view tasks, usage, and quotas, and choose which quota sources appear",
+          "category": "feature"
         },
         {
           "id": "solo-webhooks",
-          "category": "feature",
-          "title": "Trigger Solo automations with signed webhooks from external services"
+          "title": "Accept signed webhook events for Solo automations, which the linked desktop client picks up when it comes online",
+          "category": "feature"
         },
         {
           "id": "manual-pr-links",
-          "category": "feature",
-          "title": "Add pull requests or merge requests from a conversation to the task header to track their status and details"
+          "title": "Add pull requests or merge requests from a conversation to the task header to track their status and details",
+          "category": "feature"
         },
         {
           "id": "feedback-notifications",
-          "category": "feature",
-          "title": "See when your feedback gets a reply or status update in the top-left menu"
+          "title": "See when your feedback gets a reply or status update in the top-left menu",
+          "category": "feature"
+        },
+        {
+          "id": "idle-task-archive",
+          "title": "Automatically archive idle Solo tasks while keeping open tasks and drafts",
+          "category": "feature"
+        },
+        {
+          "id": "pinned-activity-sort",
+          "title": "Sort pinned tasks and projects by recent activity or switch back to manual order",
+          "category": "feature"
+        },
+        {
+          "id": "queued-attachments",
+          "title": "See the full text and attachments of queued messages at the end of the conversation, and keep editing while browsing history",
+          "category": "improvement"
+        },
+        {
+          "id": "batch-resume",
+          "title": "Resume multiple interrupted conversations at once after startup",
+          "category": "improvement"
+        },
+        {
+          "id": "codex-compact",
+          "title": "Compact Codex context with /compact or the conversation menu, including existing history in a reopened conversation",
+          "category": "improvement"
+        },
+        {
+          "id": "project-memory",
+          "title": "Workspace memory for Beatrice and SSH projects is stored on the server, with corresponding local memories migrated on first use",
+          "category": "improvement"
+        },
+        {
+          "id": "model-effort",
+          "title": "Adjust reasoning effort at the bottom of the model list and see the levels the model supports",
+          "category": "improvement"
+        },
+        {
+          "id": "mcp-fullscreen",
+          "title": "Expand supported MCP forms from the card and press Esc to return to the conversation",
+          "category": "improvement"
+        },
+        {
+          "id": "private-window-update",
+          "title": "Online clients refresh update availability when a version is published or withdrawn",
+          "category": "improvement"
+        },
+        {
+          "id": "computer-yield",
+          "title": "AI pauses foreground computer input while you are using the mouse or keyboard",
+          "category": "improvement"
+        },
+        {
+          "id": "file-video-preview",
+          "title": "Save remote videos directly from the preview, which stops playback when closed",
+          "category": "improvement"
+        },
+        {
+          "id": "usage-speed",
+          "title": "Claude Code and Codex generation speeds are measured from the first output, reducing the effect of initial wait time",
+          "category": "improvement"
+        },
+        {
+          "id": "async-questions",
+          "title": "Claude Code and Codex can keep asynchronous questions open across turns and withdraw questions that are no longer relevant",
+          "category": "improvement"
+        },
+        {
+          "id": "review-branch-search",
+          "title": "Search for and select the Git branch to compare in the changes panel",
+          "category": "improvement"
+        },
+        {
+          "id": "search-drafts",
+          "title": "Reopen conversation search with your previous query intact and see existing task tags in the results",
+          "category": "improvement"
+        },
+        {
+          "id": "file-tree-path-copy",
+          "title": "Copy folder paths from the file tree’s context menu",
+          "category": "improvement"
         },
         {
           "id": "quota-balance-rounding",
-          "category": "improvement",
-          "title": "The session status bar shows remaining quota as a whole percentage"
+          "title": "The session status bar shows remaining quota as a whole percentage",
+          "category": "improvement"
         },
         {
           "id": "memory-stop-reason",
-          "category": "improvement",
-          "title": "Command output explains when a command is stopped because the execution node is low on memory"
+          "title": "Command output explains when a command is stopped because the execution node is low on memory",
+          "category": "improvement"
         },
         {
           "id": "idle-session-memory",
-          "category": "improvement",
-          "title": "Execution nodes reclaim idle sessions sooner when memory is low. Your next message resumes the conversation"
+          "title": "Execution nodes reclaim idle sessions sooner when memory is low. Your next message resumes the conversation",
+          "category": "improvement"
         },
         {
           "id": "wallpaper-cards",
-          "category": "improvement",
-          "title": "Automation and skill marketplace cards let the wallpaper show through"
+          "title": "Automation and skill marketplace cards let the wallpaper show through",
+          "category": "improvement"
         },
         {
           "id": "settings-navigation",
-          "category": "improvement",
-          "title": "The Back button and search box stay visible as you scroll Settings"
+          "title": "The Back button and search box stay visible as you scroll Settings",
+          "category": "improvement"
         },
         {
           "id": "default-display-name",
-          "category": "improvement",
-          "title": "Default display names now capitalize the first letter of the username"
+          "title": "Default display names now capitalize the first letter of the username",
+          "category": "improvement"
         },
         {
           "id": "change-card-speed",
-          "category": "improvement",
-          "title": "Change cards appear faster after Claude Code edits several files in one turn"
+          "title": "Change cards appear faster after Claude Code edits several files in one turn",
+          "category": "improvement"
         },
         {
           "id": "codex-savepoints",
-          "category": "improvement",
-          "title": "Codex rereads only modified files when saving rollback snapshots in Beatrice Git workspaces"
+          "title": "Codex rereads only modified files when saving rollback snapshots in Beatrice Git workspaces",
+          "category": "improvement"
         },
         {
           "id": "menu-and-toast-motion",
-          "category": "improvement",
-          "title": "Dropdowns and toasts animate more smoothly as they appear and disappear"
+          "title": "Dropdowns and toasts animate more smoothly as they appear and disappear",
+          "category": "improvement"
         },
         {
           "id": "mcp-draft",
-          "category": "improvement",
-          "title": "Resume filling in an interactive card when you return to a task"
+          "title": "Continue filling in the same MCP form when it supports saving state",
+          "category": "improvement"
         },
         {
           "id": "running-follow-up",
-          "category": "improvement",
-          "title": "Choose whether follow-up messages queue by default or reach a running task directly"
+          "title": "Choose whether follow-up messages queue by default or reach a running task directly",
+          "category": "improvement"
         },
         {
           "id": "browser-page-reading",
-          "category": "improvement",
-          "title": "The browser tool can open, interact with, and read a page in the same tab"
+          "title": "The browser tool can open, interact with, and read a page in the same tab",
+          "category": "improvement"
+        },
+        {
+          "id": "usage-heatmap",
+          "title": "The usage heatmap adjusts to window width and history range while keeping date cells square",
+          "category": "improvement"
+        },
+        {
+          "id": "ssh-errors",
+          "title": "SSH connection errors explain what went wrong and prompt you to check changed host fingerprints",
+          "category": "improvement"
+        },
+        {
+          "id": "selection-quote",
+          "title": "Quote selected text from your own sent messages or a channel-message card into the composer",
+          "category": "improvement"
+        },
+        {
+          "id": "model-id",
+          "title": "The model picker shows a distinct model ID alongside the display name when needed",
+          "category": "improvement"
+        },
+        {
+          "id": "computer-direct-settings",
+          "title": "Open the relevant settings from chat when computer use needs installation or permission",
+          "category": "improvement"
+        },
+        {
+          "id": "daily-quota-window",
+          "title": "Accounts with daily allowances show the reset window configured by the platform",
+          "category": "improvement"
+        },
+        {
+          "id": "files-nested-video",
+          "title": "Preview common .NET files and videos without extensions in the workspace",
+          "category": "improvement"
+        },
+        {
+          "id": "markdown-and-clipboard",
+          "title": "Copy clean chat selections and render display math and right-to-left text correctly",
+          "category": "improvement"
+        },
+        {
+          "id": "long-conversation",
+          "title": "Scroll long conversations more smoothly and return to the same reading position",
+          "category": "improvement"
+        },
+        {
+          "id": "longer-automation-prompt",
+          "title": "Expand long Solo automation prompts for editing",
+          "category": "improvement"
+        },
+        {
+          "id": "scheduler-navigation",
+          "title": "See unread activity even when a Solo automation task group is collapsed",
+          "category": "improvement"
+        },
+        {
+          "id": "handoff-context",
+          "title": "Cross-engine handoffs retain earlier goals and constraints and identify context that could not be included",
+          "category": "improvement"
+        },
+        {
+          "id": "collab-worker-reports",
+          "title": "Collaboration reports can survive restarts and temporary dispatch failures, and queued reports can be managed",
+          "category": "improvement"
+        },
+        {
+          "id": "solo-project-appearance",
+          "title": "Edit a Solo project’s name and icon from the sidebar or conversation header",
+          "category": "improvement"
+        },
+        {
+          "id": "plan-feedback-layout",
+          "title": "The plan approval card keeps the feedback field and submit button together so you can revise feedback before sending",
+          "category": "improvement"
+        },
+        {
+          "id": "question-selection",
+          "title": "Multi-select question cards show which answers are selected and support keyboard selection",
+          "category": "improvement"
+        },
+        {
+          "id": "workspace-file-isolation",
+          "title": "Workspace file reads, writes, and downloads respect the current account’s permissions",
+          "category": "improvement"
+        },
+        {
+          "id": "solo-team-work",
+          "title": "Ask Beatrice in a personal conversation to update team files and manage goals and digital employees within your permissions",
+          "category": "improvement"
+        },
+        {
+          "id": "browser-intranet",
+          "title": "Open reachable intranet sites directly in the built-in and external browsers",
+          "category": "fix"
+        },
+        {
+          "id": "send-edited-reply",
+          "title": "New replies appear in the current conversation immediately after editing and resending a message",
+          "category": "fix"
+        },
+        {
+          "id": "files-link-refresh",
+          "title": "The file tree and open previews refresh when a linked directory or its target changes",
+          "category": "fix"
+        },
+        {
+          "id": "files-linked-edit",
+          "title": "If a file link changes target during editing, reopen the file before saving to avoid overwriting either target",
+          "category": "fix"
+        },
+        {
+          "id": "file-audio-seek",
+          "title": "Seeking to the end of a remote audio file still plays the remaining audio",
+          "category": "fix"
+        },
+        {
+          "id": "history-codex-fork",
+          "title": "The first message sends correctly after forking from a Codex history message",
+          "category": "fix"
+        },
+        {
+          "id": "history-codex-import",
+          "title": "Continue the original conversation history after importing a Codex chat from an older provider",
+          "category": "fix"
+        },
+        {
+          "id": "history-import-title",
+          "title": "Reimporting a task preserves the title you edited",
+          "category": "fix"
+        },
+        {
+          "id": "mcp-codex-recovery",
+          "title": "Codex restores temporarily offline MCP tools and picks up updated configurations when a chat resumes",
+          "category": "fix"
+        },
+        {
+          "id": "separated-accounts",
+          "title": "After switching accounts, conversations, projects, and team data belong to the active account",
+          "category": "fix"
+        },
+        {
+          "id": "usage-ledger",
+          "title": "The sidebar and task footer show the same personal quota, and usage from background runs updates when you return",
+          "category": "fix"
         },
         {
           "id": "forked-session-resume",
-          "category": "fix",
-          "title": "Fix lost context when forked tasks and side chats resume after a process restart"
+          "title": "Fix lost context when forked tasks and side chats resume after a process restart",
+          "category": "fix"
         },
         {
           "id": "live-wallpaper-flicker",
-          "category": "fix",
-          "title": "Fix animated wallpapers flashing to the static background during brief buffering"
-        },
-        {
-          "id": "sidebar-personal-quota",
-          "category": "fix",
-          "title": "The sidebar shows the remaining personal five-hour quota when one is configured"
+          "title": "Fix animated wallpapers flashing to the static background during brief buffering",
+          "category": "fix"
         },
         {
           "id": "corner-notifications",
-          "category": "fix",
-          "title": "Fix corner notifications playing a sound without appearing when the Windows main window is maximized"
+          "title": "Fix corner notifications playing a sound without appearing when the Windows main window is maximized",
+          "category": "fix"
         },
         {
           "id": "profile-avatar-recovery",
-          "category": "fix",
-          "title": "If the server loses your profile picture, Beatrice tries to restore it from the copy saved on your device"
+          "title": "If the server loses your profile picture, Beatrice tries to restore it from the copy saved on your device",
+          "category": "fix"
         },
         {
           "id": "claude-side-chat",
-          "category": "fix",
-          "title": "Opening a Claude Code side chat no longer incorrectly reports that work in the parent task has stopped"
+          "title": "Opening a Claude Code side chat no longer incorrectly reports that work in the parent task has stopped",
+          "category": "fix"
         },
         {
           "id": "session-lookup",
-          "category": "fix",
-          "title": "Keep the original conversation context when a temporary network error occurs while sending"
+          "title": "Keep the original conversation context when a temporary network error occurs while sending",
+          "category": "fix"
         },
         {
           "id": "change-card-scope",
-          "category": "fix",
-          "title": "Claude Code change cards only track files inside the current workspace"
+          "title": "Claude Code change cards only track files inside the current workspace",
+          "category": "fix"
         },
         {
           "id": "change-card-queue",
-          "category": "fix",
-          "title": "Queued messages no longer mix the next Claude Code turn’s edits into the previous change card"
+          "title": "Queued messages no longer mix the next Claude Code turn’s edits into the previous change card",
+          "category": "fix"
         },
         {
           "id": "change-card-large-file",
-          "category": "fix",
-          "title": "Fix a possible freeze when generating a change preview after Claude Code rewrites a large file"
+          "title": "Fix a possible freeze when generating a change preview after Claude Code rewrites a large file",
+          "category": "fix"
         },
         {
           "id": "goal-model",
-          "category": "fix",
-          "title": "Personal goals resume with the currently selected model"
+          "title": "Personal goals resume with the currently selected model",
+          "category": "fix"
         },
         {
           "id": "retired-model-fallback",
-          "category": "fix",
-          "title": "When a model is retired, the next message uses an available model from the catalog"
+          "title": "When a model is retired, the next message uses an available model from the catalog",
+          "category": "fix"
         },
         {
           "id": "terminal-shortcuts",
-          "category": "fix",
-          "title": "Keyboard shortcuts can open the first bottom terminal and close the current sidebar terminal"
+          "title": "Keyboard shortcuts can open the first bottom terminal and close the current sidebar terminal",
+          "category": "fix"
         },
         {
           "id": "browser-settings-state",
-          "category": "fix",
-          "title": "The built-in browser preserves its open pages and forms when you open and leave Settings"
+          "title": "The built-in browser preserves its open pages and forms when you open and leave Settings",
+          "category": "fix"
         },
         {
           "id": "directory-display-name",
-          "category": "fix",
-          "title": "Profile settings direct linked domain users to update their display names in Active Directory"
+          "title": "Profile settings direct linked domain users to update their display names in Active Directory",
+          "category": "fix"
         },
         {
           "id": "disabled-account-connections",
-          "category": "fix",
-          "title": "Existing terminal and SSH connections close when an account is disabled"
+          "title": "Existing terminal and SSH connections close when an account is disabled",
+          "category": "fix"
         },
         {
           "id": "early-terminal-close",
-          "category": "fix",
-          "title": "Closing a remote terminal while it is connecting also ends the terminal session"
+          "title": "Closing a remote terminal while it is connecting also ends the terminal session",
+          "category": "fix"
         },
         {
           "id": "remote-markdown-images",
-          "category": "fix",
-          "title": "Fix missing Markdown images in drafts, reviews, plan cards, and the right sidebar of remote sessions"
+          "title": "Fix missing Markdown images in drafts, reviews, plan cards, and the right sidebar of remote sessions",
+          "category": "fix"
         },
         {
           "id": "goal-quota-resume",
-          "category": "fix",
-          "title": "Personal goals resume after Beatrice quota becomes available"
+          "title": "Personal goals resume after Beatrice quota becomes available",
+          "category": "fix"
         },
         {
           "id": "collaboration-context",
-          "category": "fix",
-          "title": "The lead keeps its conversation context after the AI starts collaboration mid-session"
+          "title": "The lead keeps its conversation context after the AI starts collaboration mid-session",
+          "category": "fix"
         },
         {
           "id": "connection-recovery",
-          "category": "fix",
-          "title": "Reconnect to the original response after a brief connection drop"
+          "title": "Claude Code and Codex try to rejoin the same response after a brief connection drop",
+          "category": "fix"
         },
         {
           "id": "updater-stall",
-          "category": "fix",
-          "title": "Resume a slow update download over a new connection"
+          "title": "Resume a slow update download over a new connection",
+          "category": "fix"
+        },
+        {
+          "id": "memory-index",
+          "title": "Update the existing memory entry by its indexed filename without accidentally creating a new one",
+          "category": "fix"
+        },
+        {
+          "id": "cold-history-actions",
+          "title": "Open native history or rewind a dormant conversation without sending another message first",
+          "category": "fix"
+        },
+        {
+          "id": "queued-model-settings",
+          "title": "Queued messages use the current model and settings when they are sent",
+          "category": "fix"
+        },
+        {
+          "id": "background-command-status",
+          "title": "Tasks keep showing activity after a reply finishes if its background command is still running",
+          "category": "fix"
+        },
+        {
+          "id": "engine-context-overflow",
+          "title": "Context-limit errors explain the limit instead of being retried as connection failures",
+          "category": "fix"
+        },
+        {
+          "id": "usage-node-transfer",
+          "title": "Keep your usage history when moving nodes and show the allowance for the new node",
+          "category": "fix"
+        },
+        {
+          "id": "draft-slash",
+          "title": "Keep the text after the cursor when selecting a slash command in the middle of a draft",
+          "category": "fix"
+        },
+        {
+          "id": "compare-real-diff-lines",
+          "title": "Git review shows changed lines that begin with plus or minus signs",
+          "category": "fix"
+        },
+        {
+          "id": "scheduler-ssh-form",
+          "title": "Save and reopen supported Solo automation settings for SSH projects",
+          "category": "fix"
+        },
+        {
+          "id": "scheduler-replies",
+          "title": "Automation replies stay in the conversation, and failed continuations explain why",
+          "category": "fix"
+        },
+        {
+          "id": "schedule-model-selection",
+          "title": "Get a clear warning when a selected model or execution target is unavailable before saving a Solo automation",
+          "category": "fix"
+        },
+        {
+          "id": "subscription-sync-running",
+          "title": "Running tasks continue when subscription settings sync",
+          "category": "fix"
+        },
+        {
+          "id": "terminal-exit-status",
+          "title": "Normal terminal exits report the correct exit status",
+          "category": "fix"
+        },
+        {
+          "id": "local-system-shutdown",
+          "title": "Beatrice no longer reports an unexpected exit after a normal Windows sign-out or shutdown",
+          "category": "fix"
+        },
+        {
+          "id": "native-browser-overlay",
+          "title": "Chat previews appear above the built-in browser without closing its page",
+          "category": "fix"
+        },
+        {
+          "id": "manual-update-display",
+          "title": "Show updates immediately when checked manually and allow retrying a temporarily unavailable notice",
+          "category": "fix"
+        },
+        {
+          "id": "notifications-dedup",
+          "title": "Desktop notifications no longer repeat for the same prompt, failure, or message",
+          "category": "fix"
+        },
+        {
+          "id": "worktree-restore",
+          "title": "Recover a worktree in a Beatrice workspace from its retained branch and dismiss the recovery reminder",
+          "category": "fix"
+        },
+        {
+          "id": "claude-task-isolation",
+          "title": "Claude Code conversations show only their own subagent task cards",
+          "category": "fix"
+        },
+        {
+          "id": "worktree-remote-context",
+          "title": "Worktree information for Beatrice and SSH project tasks comes from the server workspace",
+          "category": "fix"
+        },
+        {
+          "id": "ssh-upload-policy",
+          "title": "When SSH uploads are disabled for the platform, the editor can save existing files only",
+          "category": "fix"
+        },
+        {
+          "id": "auto-review-model-recovery",
+          "title": "Open the current task’s model picker directly from the prompt when automatic approval has no available model",
+          "category": "fix"
         }
       ]
     }
