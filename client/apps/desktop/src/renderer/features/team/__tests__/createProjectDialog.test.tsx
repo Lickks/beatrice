@@ -77,28 +77,45 @@ describe('CreateProjectDialog description', () => {
 });
 
 describe('CreateProjectDialog submit', () => {
-  it('adds a person to a private project through the shared actor picker', async () => {
-    api.get.mockImplementation(async (path: string) => path.endsWith('/members') ? [
-      { user_id: 'person', username: 'alice', display_name: 'Alice', kind: 'user' },
-      { user_id: 'other', username: 'bob', display_name: 'Bob', kind: 'user' },
-      { user_id: 'employee', username: 'bot', display_name: 'Bot', kind: 'ai' },
-    ] : { issues: [] });
+  it('searches and toggles people for a private project while keeping the creator selected', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/me') return { id: 'creator' };
+      if (path.endsWith('/members')) return [
+        { user_id: 'creator', username: 'creator', display_name: 'Creator', kind: 'user' },
+        { user_id: 'person', username: 'alice', display_name: 'Alice', kind: 'user' },
+        { user_id: 'second', username: 'bob', display_name: 'Bob', kind: 'user' },
+        { user_id: 'employee', username: 'bot', display_name: 'Bot', kind: 'ai' },
+      ];
+      return { issues: [] };
+    });
     open();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
     fireEvent.click(screen.getByRole('button', { name: 'access.label' }));
+    expect(screen.getByRole('radio', { name: 'access.workspace', checked: true })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'access.addMember' })).toBeNull();
     fireEvent.click(await screen.findByRole('radio', { name: 'access.private' }));
-    fireEvent.click(screen.getByRole('button', { name: 'access.addMember' }));
-    const options = within(screen.getByRole('listbox', { hidden: true }));
-    const alice = await options.findByText('Alice');
-    expect(alice.closest('[role="option"]')?.querySelector('[data-avatar]')).toBeTruthy();
-    expect(options.getByText('Bob')).toBeTruthy();
+    const members = screen.getByRole('button', { name: 'access.addMember' });
+    fireEvent.click(members);
+    // jsdom 的零尺寸会让 Floating UI 隐藏选人列表，真实可点击性在桌面走查验证。
+    const options = within(await screen.findByRole('listbox', { hidden: true }));
+    const creator = (await options.findByText('Creator')).closest('button');
+    expect(creator?.disabled).toBe(true);
+    expect(creator?.getAttribute('aria-selected')).toBe('true');
     expect(options.queryByText('Bot')).toBeNull();
     const search = screen.getByPlaceholderText('picker.search');
     fireEvent.change(search, { target: { value: 'ali' } });
     expect(options.queryByText('Bob')).toBeNull();
+    const alice = options.getByText('Alice');
+    expect(alice.closest('button')?.querySelector('[data-avatar]')).toBeTruthy();
     fireEvent.keyDown(search, { key: 'Enter' });
-    await screen.findByText('Alice');
-    fireEvent.click(screen.getByLabelText('field.title'));
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(options.getByText('Bob'));
+    expect(members.textContent).toContain('Bob');
+    fireEvent.click(options.getByText('Bob'));
+    expect(members.textContent).toContain('Alice');
+    expect(members.textContent).not.toContain('Bob');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(create());
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects',
       expect.objectContaining({ visibility: 'private', member_ids: ['person'] })));

@@ -104,6 +104,7 @@ export function OptionsPicker({
   header,
   wrapLabels = false,
   modal = false,
+  portalContainer,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -133,6 +134,7 @@ export function OptionsPicker({
   wrapLabels?: boolean;
   /** 嵌在对话框里时，让点击外面只关闭最上层的选择器。 */
   modal?: boolean;
+  portalContainer?: HTMLElement | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const [innerOpen, setInnerOpen] = useState(defaultOpen);
@@ -283,6 +285,7 @@ export function OptionsPicker({
       <PopoverTrigger asChild aria-label={ariaLabel}>{trigger}</PopoverTrigger>
       <PopoverContent
         align={align}
+        portalContainer={portalContainer}
         collisionPadding={8}
         // 触发器滚出裁剪它的祖先（预览面板、看板列）时把浮层隐藏。
         hideWhenDetached

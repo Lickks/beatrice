@@ -77,6 +77,7 @@ export function ActorMultiField({
   onToggle,
   placeholder,
   disabled,
+  portalContainer,
 }: {
   id?: string;
   ariaLabel: string;
@@ -85,10 +86,12 @@ export function ActorMultiField({
   onToggle: (value: string) => void;
   placeholder: string;
   disabled?: boolean;
+  portalContainer?: HTMLElement | null;
 }) {
   const picked = options.filter((o) => values.includes(o.value));
   return (
     <OptionsPicker
+      portalContainer={portalContainer}
       multiple
       ariaLabel={ariaLabel}
       options={options}

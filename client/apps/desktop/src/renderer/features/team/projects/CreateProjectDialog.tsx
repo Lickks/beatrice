@@ -64,6 +64,7 @@ export function CreateProjectDialog({
   const [draft, setDraft] = useState<{ input: ResourceInput | null; invalid: boolean }>({ input: null, invalid: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -127,6 +128,7 @@ export function CreateProjectDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
+          ref={setDialogContent}
           className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] w-[760px] max-w-[calc(100vw-32px)] flex-col"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
@@ -215,7 +217,7 @@ export function CreateProjectDialog({
           <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
             <ProjectStatusPicker value={status} onChange={setStatus} />
             <ProjectPriorityPicker value={priority} onChange={setPriority} />
-            <ProjectAccessDraft spaceId={spaceId} value={visibility} onChange={setVisibility}
+            <ProjectAccessDraft spaceId={spaceId} value={visibility} onChange={setVisibility} portalContainer={dialogContent}
               memberIds={members} onMembersChange={setMembers}
               requiredIds={[myId, parseLeadKey(lead).lead_type === 'member' ? parseLeadKey(lead).lead_id : null]
                 .filter((id): id is string => Boolean(id))} />
@@ -229,7 +231,7 @@ export function CreateProjectDialog({
               <DropdownMenuTrigger asChild>
                 <Button variant="secondary" tone="quiet" size="sm" compact aria-label={t('create.moreProperties')}><Ellipsis size={15} /></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
+              <DropdownMenuContent align="start" className="z-[10001]" onCloseAutoFocus={(event) => event.preventDefault()}>
                 {!lead && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('lead'))}>{t('field.lead')}</DropdownMenuItem>}
                 {!startDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('start'))}>{t('field.startDate')}</DropdownMenuItem>}
                 {!dueDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('due'))}>{t('field.dueDate')}</DropdownMenuItem>}

@@ -3,14 +3,17 @@ import { Globe, Lock, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { ActorField, actorOption } from '../components/ActorField';
+import { AccessRadioGroup } from '../components/AccessRadioGroup';
+import { ActorField, ActorMultiField, actorOption } from '../components/ActorField';
 import { TeamTip } from '../components/TeamTip';
 import { PropertyButton } from '../issues/pickers';
 import { teamQueryClient } from '../query/client';
@@ -94,24 +97,65 @@ function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immu
   );
 }
 
-export function ProjectAccessDraft({ spaceId, value, onChange, memberIds, onMembersChange, requiredIds }: {
+export function ProjectAccessDraft({ spaceId, value, onChange, memberIds, onMembersChange, requiredIds, portalContainer }: {
   spaceId: string;
   value: ProjectVisibility;
   onChange: (value: ProjectVisibility) => void;
   memberIds: string[];
   onMembersChange: (ids: string[]) => void;
   requiredIds: string[];
+  portalContainer: HTMLElement | null;
 }) {
   const { t } = useTranslation('teamProjects');
+  const { members } = useSpace(spaceId);
+  const required = new Set(requiredIds);
+  const selected = [...new Set([...requiredIds, ...memberIds])];
+  const names = new Map(members.filter((member) => member.kind !== 'ai').map((member) => [
+    member.user_id, member.display_name || member.username,
+  ]));
+  // 实时更新后离开团队的人仍可从草稿里移除。
+  const optionIds = new Set([...names.keys(), ...selected]);
+  const options = [...optionIds].map((id) =>
+    actorOption('member', id, names.get(id) ?? id, id, { disabled: required.has(id) }));
+
   return (
     <Popover>
       <PopoverTrigger asChild>
         <PropertyButton aria-label={t('access.label')} icon={value === 'private' ? <Lock size={14} /> : <Globe size={14} />}
           label={t(`access.${value}`)} />
       </PopoverTrigger>
-      <PopoverContent align="start" className="z-[10001] w-72 space-y-2">
-        <AccessFields spaceId={spaceId} value={value} setValue={onChange} canManage
-          memberIds={[...requiredIds, ...memberIds]} changeMembers={onMembersChange} immutable={requiredIds} />
+      <PopoverContent align="start" collisionPadding={8} portalContainer={portalContainer}
+        className="z-[10001] w-72 max-w-[calc(100vw-1rem)] max-h-[min(55vh,var(--radix-popover-content-available-height))] space-y-2 overflow-y-auto p-2">
+        <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden divide-y divide-[var(--settings-theme-card-border)]')}>
+          <AccessRadioGroup
+            label={t('access.label')}
+            options={[
+              { value: 'workspace', label: t('access.workspace'), icon: Globe },
+              { value: 'private', label: t('access.private'), icon: Lock },
+            ]}
+            value={value}
+            onChange={onChange}
+          />
+          {value === 'private' && (
+            <div className="space-y-2 px-4 py-3">
+              {options.length ? (
+                <ActorMultiField
+                  portalContainer={portalContainer}
+                  ariaLabel={t('access.addMember')}
+                  placeholder={t('access.addMember')}
+                  values={selected}
+                  options={options}
+                  onToggle={(id) => onMembersChange(memberIds.includes(id)
+                    ? memberIds.filter((memberId) => memberId !== id)
+                    : [...memberIds, id])}
+                />
+              ) : (
+                <p className="text-12 text-[var(--text-secondary)]">{t('access.noMembers')}</p>
+              )}
+              <p className="text-xs text-[var(--text-secondary)]">{t('access.employeeNotice')}</p>
+            </div>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );

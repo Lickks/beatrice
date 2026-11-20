@@ -22,6 +22,7 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { AccessRadioGroup } from '../components/AccessRadioGroup';
 import { ActorMultiField, actorOption } from '../components/ActorField';
 import { LengthLimit } from '../components/LengthLimit';
 import { LoadFailed } from '../components/LoadStates';
@@ -341,41 +342,13 @@ export function AccessPicker({
     onChange({ access_members: selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id] });
   return (
     <>
-      <div role="radiogroup" aria-label={t('form.access')} className="flex flex-col divide-y divide-[var(--settings-theme-card-border)]">
-        {ACCESS_LEVELS.map((a) => {
-          const Icon = ACCESS_ICON[a];
-          const on = access === a;
-          return (
-            <button
-              key={a}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              aria-labelledby={`access-${a}-label`}
-              disabled={disabled}
-              onClick={() => onChange({ access: a })}
-              className="flex items-center gap-3 px-4 py-3 text-left enabled:hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {/* 未选中圈用 --text-secondary 描边：浅色、深色底上对比度都在 3:1 以上 */}
-              <span
-                className={cn(
-                  'flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px]',
-                  on ? 'border-[var(--text-primary)]' : 'border-[var(--text-secondary)]',
-                )}
-                aria-hidden
-              >
-                {on && <span className="size-2 rounded-full bg-[var(--text-primary)]" />}
-              </span>
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]" aria-hidden>
-                <Icon size={15} strokeWidth={1.8} />
-              </span>
-              <span id={`access-${a}-label`} className="min-w-0 text-14 font-medium text-[var(--text-primary)]">
-                {t(`access.${a}`)}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <AccessRadioGroup
+        label={t('form.access')}
+        options={ACCESS_LEVELS.map((a) => ({ value: a, label: t(`access.${a}`), icon: ACCESS_ICON[a] }))}
+        value={access}
+        disabled={disabled}
+        onChange={(a) => onChange({ access: a })}
+      />
       {access === 'members' && (
         <div className="px-4 py-3">
           {candidates.length === 0 ? (
