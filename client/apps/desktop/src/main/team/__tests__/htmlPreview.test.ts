@@ -6,7 +6,8 @@ const sandbox = vi.hoisted(() => ({
   assertMcpAppDocumentCaller: vi.fn(),
 }));
 
-vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, shell: {} }));
+vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, shell: {}, app: { getPath: () => '/tmp/beatrice-test' } }));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast: vi.fn() }));
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
 vi.mock('../../mcp-apps/sandboxProtocol.js', () => sandbox);

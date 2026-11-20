@@ -4,6 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('../ipc.js', () => ({ broadcastAwbWorkspaceChanged: vi.fn() }));
+
 import { AwbHttpError } from '../httpClient.js';
 import {
   awbEnsureWorkspaceNamedWithClient,

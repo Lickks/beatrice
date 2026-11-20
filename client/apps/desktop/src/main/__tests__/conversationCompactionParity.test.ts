@@ -58,6 +58,7 @@ function soloWire(engine: 'claude' | 'codex') {
   const noop = vi.fn();
   const deps = {
     ...persistence, MAKER_PUSH, log, isAwbBackedSession,
+    captureAwbCodexUsageOwner: () => () => true,
     BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send } }] },
     getActiveDataOwnerPushStamp: () => undefined, tapWindowBroadcast: tap,
     wiredSessionsById: new Map(), advanceSessionTurnBoundaryGeneration: noop,

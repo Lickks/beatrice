@@ -4,11 +4,12 @@ const { handlers, replay, readMediaFile, trusted, readFile } = vi.hoisted(() => 
   handlers: new Map<string, (...args: unknown[]) => unknown>(), replay: vi.fn(), readMediaFile: vi.fn(), trusted: vi.fn(), readFile: vi.fn(),
 }));
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn) },
-  BrowserWindow: {}, dialog: {}, Notification: class {}, shell: {} }));
+  app: { getPath: () => '/tmp/beatrice-test' }, BrowserWindow: {}, dialog: {}, Notification: class {}, shell: {} }));
 vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: { replay, readMediaFile } }));
 vi.mock('../teamConversationFiles.js', async (original) => ({
   ...await original<typeof import('../teamConversationFiles')>(), readTeamConversationFile: readFile,
 }));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast: vi.fn() }));
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: trusted }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
 vi.mock('../employeeWorkspace.js', () => ({}));

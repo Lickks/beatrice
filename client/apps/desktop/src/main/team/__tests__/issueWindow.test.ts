@@ -9,9 +9,11 @@ const { handlers, open, win } = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   ipcMain: { handle: (ch: string, fn: (...args: unknown[]) => unknown) => handlers.set(ch, fn) },
   shell: {},
+  app: { getPath: () => '/tmp/beatrice-test' },
   Notification: class {},
   BrowserWindow: { fromWebContents: () => win },
 }));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast: vi.fn() }));
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
 vi.mock('../../secondary-windows.js', () => ({ openTeamIssueInNewWindow: open }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));

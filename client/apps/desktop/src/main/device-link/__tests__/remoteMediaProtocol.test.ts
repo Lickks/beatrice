@@ -100,7 +100,7 @@ describe('handleRemoteMedia', () => {
     const awbOrigin = { kind: 'awb', workdir: 'awb://default' } as const;
     const origUrl = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fdefault%2Fa.png';
     const r = await handleRemoteMedia(buildRemoteMediaUrl(awbOrigin, origUrl), 'bytes=0-1');
-    expect(serveAwbRemoteMedia).toHaveBeenCalledWith(awbOrigin, origUrl, 'bytes=0-1');
+    expect(serveAwbRemoteMedia).toHaveBeenCalledWith(awbOrigin, origUrl, 'bytes=0-1', undefined, undefined);
     expect(serveSshRemoteMedia).not.toHaveBeenCalled();
     expect(remoteInvoke).not.toHaveBeenCalled();
     expect(r.status).toBe(206);

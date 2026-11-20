@@ -10,7 +10,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('../ChatSessionFileContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ChatSessionFileContext')>()),
-  useChatSessionFile: () => ({ sessionId: null, workingDir: '/workspace', origin: null }),
+  useChatSessionFile: () => ({ sessionId: null, workingDir: '/workspace', origin: { kind: 'local' } }),
 }));
 
 import { MarkdownRenderer } from '../MarkdownRenderer';

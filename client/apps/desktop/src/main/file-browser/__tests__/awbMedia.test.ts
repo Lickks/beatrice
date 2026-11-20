@@ -134,7 +134,7 @@ describe('serveAwbRemoteMedia', () => {
     const video = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fdefault%2Fvideo%2Fa.mp4';
     const response = await serveAwbRemoteMedia(origin, video, 'bytes=2-3', deps);
 
-    expect(deps.openRange).toHaveBeenCalledWith('awb://default', 'video/a.mp4', 'bytes=2-3');
+    expect(deps.openRange).toHaveBeenCalledWith('awb://default', 'video/a.mp4', 'bytes=2-3', undefined);
     expect(deps.fetchToCache).not.toHaveBeenCalled();
     expect(deps.downloadFile).not.toHaveBeenCalled();
     expect(response.status).toBe(206);
@@ -147,7 +147,7 @@ describe('serveAwbRemoteMedia', () => {
     const deps = makeDeps();
     const scratch = '/data/operators/alice/home/tmp/s/a.mp3';
     await serveAwbRemoteMedia(origin, `xdt-file://local/?path=${encodeURIComponent(scratch)}`, null, deps);
-    expect(deps.openRange).toHaveBeenCalledWith(null, scratch, null);
+    expect(deps.openRange).toHaveBeenCalledWith(null, scratch, null, undefined);
     expect(deps.personalDownload).not.toHaveBeenCalled();
   });
 
