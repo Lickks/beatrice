@@ -148,18 +148,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ProjectsPage', () => {
-  it('returns from a project detail to the same vertical position in the projects table', async () => {
-    respond();
-    renderAt('/team/s1/projects');
+  it.each(['', '?archived=1'])('returns to both saved offsets in the projects table %s', async (search) => {
+    respond('owner', { '/team/v1/spaces/s1/projects?archived=true': [{ ...PROJECT, archived_at: '2026-11-20T00:00:00Z' }] });
+    renderAt(`/team/s1/projects${search}`);
     const heading = await screen.findByText('Tapeout');
     const tableScroll = heading.closest('table')!.parentElement!;
     tableScroll.scrollTop = 360;
+    tableScroll.scrollLeft = 112;
     fireEvent.scroll(tableScroll);
     fireEvent.click(heading);
 
     fireEvent.click(await screen.findByRole('button', { name: 'page.title' }));
     const returned = await screen.findByText('Tapeout');
     expect(returned.closest('table')!.parentElement!.scrollTop).toBe(360);
+    expect(returned.closest('table')!.parentElement!.scrollLeft).toBe(112);
+    expect(screen.getByTestId('where-search').textContent).toBe(search);
   });
 
   it('lists projects with progress, lead and issue count; search filters locally (title or pinyin)', async () => {

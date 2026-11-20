@@ -10,7 +10,7 @@ import { AlertTriangle, Archive, ArchiveRestore, FolderKanban, LayoutGrid, Pin, 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -53,7 +53,7 @@ import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker, projectStatusTint } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { PrivateProjectLock } from '../projects/ProjectAccess';
-import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
+import { useListScrollRestore, useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import {
   type ProjectRunSignal,
   type TeamProject,
@@ -221,7 +221,9 @@ export function ProjectsPage() {
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
-  const [showArchived, setShowArchived] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const showArchived = params.get('archived') === '1';
+  const openProject = (id: string) => navigate(teamPath(spaceId, `projects/${id}`), { state: { projectListArchived: showArchived } });
   const [deleteTarget, setDeleteTarget] = useState<{ projects: TeamProject[]; batch: boolean } | null>(null);
   const { archive, restore, busy: changingArchive, offerAfterCompletion, dialog: archiveDialog } = useProjectArchive(spaceId);
   const projectsQuery = useQuery(projectListOptions(spaceId, showArchived), teamQueryClient);
@@ -299,9 +301,8 @@ export function ProjectsPage() {
     rememberBoardTop();
   }, [rememberBoardLeft, rememberBoardTop]);
   const attachBoard = useScrollCaptureRef(boardRef, rememberBoard);
-  const rememberTable = useScrollRestore(`projects-table:${spaceId}:${showArchived}:${grouping}`,
+  const attachTable = useListScrollRestore(`projects-table:${spaceId}:${showArchived}:${grouping}`,
     tableRef, loaded && !cards && rows.length > 0);
-  const attachTable = useScrollCaptureRef(tableRef, rememberTable);
   const filterDims = useMemo(() => {
     const leads = countBy(projects, dims.lead);
     const statuses = countBy(projects, dims.status);
@@ -482,7 +483,14 @@ export function ProjectsPage() {
       count={loaded && !loadFailed ? t('page.count', { count: projects.length }) : undefined}
       actions={
         <>
-          <Button variant="secondary" size="md" compact onClick={() => { sel.clear(); setShowArchived((shown) => !shown); }}>
+          <Button variant="secondary" size="md" compact onClick={() => {
+            sel.clear();
+            setParams((current) => {
+              if (showArchived) current.delete('archived');
+              else current.set('archived', '1');
+              return current;
+            }, { replace: true });
+          }}>
             {t(showArchived ? 'page.title' : 'page.archived')}
           </Button>
           {!showArchived && loaded && !empty && (
@@ -603,8 +611,8 @@ export function ProjectsPage() {
                       onDragStart={(event) => event.dataTransfer.setData(PROJECT_DRAG_TYPE, p.id)}
                       role="link"
                       tabIndex={0}
-                      onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
-                      onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                      onClick={() => renaming !== p.id && openProject(p.id)}
+                      onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && renaming !== p.id && openProject(p.id)}
                       onContextMenu={(e) => {
                         setMenuId(p.id);
                         ctx.onContextMenu(e);
@@ -680,7 +688,7 @@ export function ProjectsPage() {
                             'group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]',
                             checked && 'bg-[var(--surface-hover)]',
                           )}
-                          onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                          onClick={() => renaming !== p.id && openProject(p.id)}
                           onContextMenu={(e) => {
                             setMenuId(p.id);
                             ctx.onContextMenu(e);

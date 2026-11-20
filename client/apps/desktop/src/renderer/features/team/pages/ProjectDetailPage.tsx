@@ -324,7 +324,7 @@ export function ProjectDetailPage() {
 
   const breadcrumb = (
     <TeamBreadcrumb
-      segments={[{ label: t('page.title'), to: teamPath(spaceId, 'projects') }]}
+      segments={[{ label: t('page.title'), to: teamPath(spaceId, 'projects') + (location.state?.projectListArchived === true ? '?archived=1' : '') }]}
       leaf={project && <span className="truncate" title={project.title}>{project.title}</span>}
     />
   );

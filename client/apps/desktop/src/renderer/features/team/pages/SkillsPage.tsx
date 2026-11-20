@@ -45,7 +45,7 @@ import {
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
+import { savedScrollOffset, useListScrollRestore } from '../components/scrollRestore';
 import { matchesPinyin } from '../employees/activity';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
@@ -198,17 +198,18 @@ export function SkillsPage() {
   }, [skills, staff, dims, t]);
   // 行高固定，只渲染可视区附近的行（Skill 多到几百个时不卡）
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rememberScroll = useScrollRestore(`skills:${spaceId}`, scrollRef, !loading && rows.length > 0);
-  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
+  const scrollKey = `skills:${spaceId}`;
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
+    initialOffset: () => savedScrollOffset(scrollKey),
   });
+  const attachScroll = useListScrollRestore(scrollKey, scrollRef, !loading && rows.length > 0);
   const virtualRows = virtual.getVirtualItems();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
-  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
+  const padBottom = virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
   const colSpan = 3 + COLUMNS.filter((c) => list.visible(c)).length;
   const sel = useSelection(rows.map((s) => s.id));
   const picked = rows.filter((s) => sel.selected.has(s.id));

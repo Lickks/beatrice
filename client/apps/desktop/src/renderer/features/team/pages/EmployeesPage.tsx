@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
+import { savedScrollOffset, useListScrollRestore } from '../components/scrollRestore';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WORKLOAD_DOT, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import {
@@ -91,7 +91,14 @@ function EmployeeList() {
   // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪位
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
-  const [scope, setScopeRaw] = useState<Scope>('mine');
+  const [params, setParams] = useSearchParams();
+  const scopeParam = params.get('scope');
+  const scope: Scope = scopeParam === 'all' || scopeParam === 'archived' ? scopeParam : 'mine';
+  const setScopeRaw = (next: Scope) => setParams((current) => {
+    if (next === 'mine') current.delete('scope');
+    else current.set('scope', next);
+    return current;
+  }, { replace: true });
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<ListFilters>(EMPTY_FILTERS);
   const [view, setViewRaw] = useState<ListView>(() => loadView(spaceId));
@@ -165,19 +172,20 @@ function EmployeeList() {
   }, [scoped, filters, search, activity, runCounts, view.sortField, view.sortDirection]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rememberScroll = useScrollRestore(`employees:${spaceId}:${scope}`, scrollRef, loaded && rows.length > 0);
-  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
+  const scrollKey = `employees:${spaceId}:${scope}`;
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
+    initialOffset: () => savedScrollOffset(scrollKey),
   });
+  const attachScroll = useListScrollRestore(scrollKey, scrollRef, loaded && rows.length > 0);
   const virtualRows = virtual.getVirtualItems();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
-  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
+  const padBottom = virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
 
-  const open = (id: string) => navigate(teamPath(spaceId, `employees/${id}`));
+  const open = (id: string) => navigate(teamPath(spaceId, `employees/${id}`), { state: { employeeListScope: scope } });
   const create = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
   // 取失败时 employees 也是空的：别当成「还没有数字员工」，整张表换成失败态和「重试」
   const failed = Boolean(error) && employees.length === 0;

@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Archive, ChevronRight, ListTodo, MessageSquare, Plus, Settings2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
@@ -143,6 +143,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   );
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
+  const listScope = useLocation().state?.employeeListScope;
   // `?tab=workspace&run=<id>`：运行记录上的「打开工位」直接定位到那次运行的目录
   const landingTab: DetailTab = params.get('tab') === 'settings' ? 'general' : params.get('tab') === 'workspace' ? 'workspace' : 'overview';
   const focusRun = params.get('run');
@@ -163,8 +164,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   useEffect(() => setTab(landingTab), [employeeId, landingTab]);
   const actions = useEmployeeActions(spaceId, load);
   const channels = useChannelsConfig().enabled;
-  const back = () => navigate(teamPath(spaceId, 'employees'));
-  const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'employees') }]} leaf={leaf} />;
+  const listPath = teamPath(spaceId, 'employees') + (listScope === 'all' || listScope === 'archived' ? `?scope=${listScope}` : '');
+  const back = () => navigate(listPath);
+  const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('title'), to: listPath }]} leaf={leaf} />;
   const switchTab = (next: DetailTab) => {
     setAllRuns(false);
     if (next === tab) return;

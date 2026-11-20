@@ -251,6 +251,26 @@ describe('EmployeesPage · stats, sort, columns', () => {
 });
 
 describe('EmployeesPage · filters, pinyin, batch', () => {
+  it('returns from an employee detail to the same virtual table position in the selected scope', async () => {
+    const target = emp({ id: 'e-target', name: 'A team employee', is_owner: false });
+    const employees = [target, ...Array.from({ length: 36 }, (_, index) => emp({ id: `employee-${index}`, name: `Employee ${index}` }))];
+    listRoutes(employees, { '/team/v1/employees/e-target': target });
+    const router = at('/team/s1/employees?scope=all');
+    const name = await screen.findByText(target.name);
+    const table = screen.getByRole('table', { name: 'title' });
+    table.scrollTop = 420;
+    table.scrollLeft = 96;
+    fireEvent.scroll(table);
+    fireEvent.click(name);
+    expect(router.state.location.pathname).toBe('/team/s1/employees/e-target');
+    fireEvent.click(await screen.findByRole('button', { name: 'title' }));
+
+    const returned = await screen.findByRole('table', { name: 'title' });
+    expect(router.state.location.search).toBe('?scope=all');
+    expect(returned.scrollTop).toBe(420);
+    expect(returned.scrollLeft).toBe(96);
+  });
+
   it('owner and model filters are multi-select with counts and move 「我的」 to 「全部」', async () => {
     listRoutes([
       emp({ id: 'e1', name: 'Mine', model: 'gpt-x' }),

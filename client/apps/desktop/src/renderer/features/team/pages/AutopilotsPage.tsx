@@ -62,7 +62,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { NoMatches } from '../inbox/EmptyState';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
+import { savedScrollOffset, useListScrollRestore } from '../components/scrollRestore';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { InstallFromTemplateButton } from '../templates/InstallFromTemplate';
@@ -180,18 +180,18 @@ export function AutopilotsPage() {
   }, [scopeRows, t]);
   // 行高固定，只渲染可视区附近的行（自动化多到几百条时不卡）
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rememberScroll = useScrollRestore(`autopilots:${spaceId}:${view.scope}`, scrollRef,
-    tab === 'autopilots' && shown.length > 0);
-  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
+  const scrollKey = `autopilots:${spaceId}:${view.scope}`;
   const virtual = useVirtualizer({
     count: shown.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
+    initialOffset: () => savedScrollOffset(scrollKey),
   });
+  const attachScroll = useListScrollRestore(scrollKey, scrollRef, tab === 'autopilots' && shown.length > 0);
   const virtualRows = virtual.getVirtualItems();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
-  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
+  const padBottom = virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
   const sel = useSelection(shown.map((a) => a.id));
   const picked = shown.filter((a) => sel.selected.has(a.id));
   const writable = picked.filter((a) => a.can_write !== false);

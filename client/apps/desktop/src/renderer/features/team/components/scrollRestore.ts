@@ -13,6 +13,10 @@ function save(key: string, top: number) {
   positions.set(key, top);
 }
 
+export function savedScrollOffset(key: string): number {
+  return positions.get(key) ?? 0;
+}
+
 type ScrollRoot = HTMLElement | RefObject<HTMLElement | null> | null;
 
 function elementOf(root: ScrollRoot): HTMLElement | null {
@@ -40,7 +44,7 @@ export function useScrollRestore(
     let frame = 0;
     let attempts = 0;
     let stable = 0;
-    const target = positions.get(key) ?? 0;
+    const target = savedScrollOffset(key);
     const tick = () => {
       if (!el.isConnected) return;
       attempts += 1;
@@ -93,4 +97,15 @@ export function useScrollCaptureRef<T extends HTMLElement>(
     ref.current = element;
     onAttach?.(element);
   }, [onAttach, ref, remember]);
+}
+
+/** 列表的表头和正文共用一个滚动容器时，返回列表要恢复两条轴。 */
+export function useListScrollRestore<T extends HTMLElement>(key: string, ref: RefObject<T | null>, ready: boolean) {
+  const rememberTop = useScrollRestore(key, ref, ready);
+  const rememberLeft = useScrollRestore(`${key}:horizontal`, ref, ready, false, 'scrollLeft');
+  const remember = useCallback(() => {
+    rememberTop();
+    rememberLeft();
+  }, [rememberTop, rememberLeft]);
+  return useScrollCaptureRef(ref, remember);
 }
