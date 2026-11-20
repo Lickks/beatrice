@@ -19,7 +19,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm, project_access as access
+from awb_cp.team import image_thumbnails, models as tm, project_access as access
 from awb_cp.team import solo_tokens
 from awb_cp.team.core import TeamContext, TeamError, iso, ok, require_member, user_dependency
 from awb_cp.team.cron import CronError, zone
@@ -67,6 +67,10 @@ def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
         groups[f"{a.content_type.split(';')[0].strip().lower()}\u0000{a.filename.strip()}"].append(attachment_view(a))
     files = sorted(({"key": k, "versions": v, "latest": v[-1]} for k, v in groups.items()),
                    key=lambda f: f["latest"]["created_at"], reverse=True)
+    for file in files:
+        latest = file["latest"]
+        file["has_thumbnail"] = image_thumbnails.candidate(
+            latest["filename"], latest["content_type"], latest["size_bytes"], latest["image_width"], latest["image_height"])
     return {"files": files}
 
 

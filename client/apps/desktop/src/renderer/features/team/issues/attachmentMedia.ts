@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { decodeTeamError, teamApi } from '../api';
 import { cachedBlob, loadBlob, putBlob } from '../blobCache';
 
 /** 刚上传的图：下次要显示时不用再读回来 */
@@ -51,23 +52,50 @@ export function useImageVisibility(eager = false): { ref: (el: Element | null) =
  * 缩略图状态：元素进视口才开始读（长评论串里几十张图不一次全拉）。读不到 / 解不出来是 failed，调用方退回文件卡片。
  * 没有 IntersectionObserver 的环境（jsdom）直接读。
  */
-export function useImageThumb(blobId: string, contentType: string, enabled = true): { ref: (el: Element | null) => void; thumb: Thumb } {
+export function useImageThumb(
+  blobId: string,
+  contentType: string,
+  enabled = true,
+  { thumbnail = false, fallbackToOriginal = true }: { thumbnail?: boolean; fallbackToOriginal?: boolean } = {},
+): { ref: (el: Element | null) => void; thumb: Thumb } {
   const { ref, visible } = useImageVisibility();
   const [thumb, setThumb] = useState<Thumb>({ state: 'idle' });
   useEffect(() => {
     if (!visible || !enabled) return;
+    const controller = new AbortController();
     let gone = false;
     let objectUrl: string | null = null;
     setThumb({ state: 'loading' });
-    blobObjectUrl(blobId, contentType)
-      .then(async (url) => {
-        if (gone) {
-          URL.revokeObjectURL(url);
-          return null;
-        }
-        objectUrl = url;
+    const measure = async (url: string) => {
+      if (gone) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      objectUrl = url;
+      try {
         return { url, ...(await probe(url)) };
-      })
+      } catch (error) {
+        if (objectUrl === url) {
+          URL.revokeObjectURL(url);
+          objectUrl = null;
+        }
+        throw error;
+      }
+    };
+    const loadOriginal = () => blobObjectUrl(blobId, contentType).then(measure);
+    const load = thumbnail
+      ? teamApi.readBlobThumbnail(blobId, controller.signal)
+        .then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/webp' })))
+        .then(measure)
+        .catch((error) => {
+          const { status, code } = decodeTeamError(error);
+          if (fallbackToOriginal && !gone && (status === 0 || status >= 500 || code === 'team_thumbnail_unavailable')) {
+            return loadOriginal();
+          }
+          throw error;
+        })
+      : loadOriginal();
+    load
       .then(
         (ready) => {
           if (ready) !gone && setThumb({ state: 'ready', ...ready });
@@ -76,8 +104,10 @@ export function useImageThumb(blobId: string, contentType: string, enabled = tru
       );
     return () => {
       gone = true;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
     };
-  }, [blobId, contentType, visible, enabled]);
+  }, [blobId, contentType, visible, enabled, thumbnail, fallbackToOriginal]);
   return { ref, thumb };
 }

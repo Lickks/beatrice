@@ -99,6 +99,8 @@ export const teamApi = {
   /** 应用内预览：文件字节（超过 30 MB 报 413 team_preview_too_large） */
   readBlob: (blobId: string, signal?: AbortSignal): Promise<Uint8Array> => cancellable((id) =>
     id ? window.electronAPI.team.readBlob(blobId, id) : window.electronAPI.team.readBlob(blobId), signal),
+  readBlobThumbnail: (blobId: string, signal: AbortSignal): Promise<Uint8Array> => cancellable((id) =>
+    window.electronAPI.team.readBlobThumbnail(blobId, id), signal),
   /** 项目文件（共享文件夹 / Git 只读浏览）：用系统程序打开、另存为、读字节预览、从本机上传 */
   openProjectFile: async (url: string, filename: string): Promise<void> => {
     try {

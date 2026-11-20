@@ -7,6 +7,7 @@
  * - `team:openBlob`(blobId, filename)   → 下载到临时目录并用系统程序打开
  * - `team:saveBlob`(blobId, filename)   → 弹「另存为」把文件存到用户选的位置（附件卡片的「下载」）；取消返回 {canceled:true}
  * - `team:readBlob`(blobId)             → 文件字节（应用内预览附件用，超过 TEAM_PREVIEW_MAX_BYTES 报 413）
+ * - `team:readBlobThumbnail`(blobId)    → 交付物网格的 WebP 小图字节
  * - `team:htmlPreview:mount`(html)      → 隔离页地址：HTML 交给 MCP Apps 的 `cindy-mcp-app:` 协议托管，带自己的 CSP
  *   （主窗口 CSP 不许内联脚本，srcdoc iframe 会继承它，图表脚本跑不起来）；`team:htmlPreview:unmount`(url) 收回
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
@@ -453,6 +454,18 @@ export function registerTeamIpc(): void {
     try {
       const blobId = typeof blobIdRaw === 'string' ? blobIdRaw : '';
       const data = await withRead(event.sender, readId, (signal) => teamDownloadBlobLimited(blobId, TEAM_PREVIEW_MAX_BYTES, signal));
+      return new Uint8Array(data);
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:readBlobThumbnail', async (event, blobIdRaw: unknown, readId?: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      const blobId = typeof blobIdRaw === 'string' ? blobIdRaw : '';
+      const url = `/team/v1/blobs/${encodeURIComponent(blobId)}/thumbnail`;
+      const data = await withRead(event.sender, readId, (signal) => teamDownloadLimited(url, 8 * 1024 * 1024, signal));
       return new Uint8Array(data);
     } catch (error) {
       rethrow(error);

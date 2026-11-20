@@ -1185,6 +1185,17 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
     return result["run_id"]
 
 
+_STAGE_RELATION_FIELDS = {"parent_id", "stage", "project_id", "duplicate_of_issue_id"}
+
+
+def _lock_stage_write(session: Session, space_id: str, project_id: str | None) -> None:
+    # 与新建任务、自动化的锁顺序一致：目标项目、空间编号行、任务行。
+    if project_id:
+        session.scalar(select(tm.TeamProject.id).where(tm.TeamProject.id == project_id,
+                                                       tm.TeamProject.space_id == space_id).with_for_update())
+    session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.id == space_id).with_for_update())
+
+
 def update_issue(
     session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any],
     suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,
@@ -1196,8 +1207,18 @@ def update_issue(
     issue = get_issue(session, issue_id)
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     access.require_issue(session, issue, principals)
+    stage_write = bool(fields.keys() & _STAGE_RELATION_FIELDS)
+    if "status" in fields and not stage_write:
+        stages = {"backlog", "done", "cancelled"}
+        stage_write = actor_type != ACTOR_SYSTEM or any(
+            effective_status(session, issue.space_id, status) in stages
+            for status in (issue.status, str(fields["status"] or "")))
+    if stage_write:
+        _lock_stage_write(session, issue.space_id, fields.get("project_id"))
+    if stage_write or expected_revision is not None:
+        session.refresh(issue, with_for_update=True)
+        access.require_issue(session, issue, principals)
     if expected_revision is not None:
-        session.refresh(issue, with_for_update=True)  # 先锁行再比版本，并发的两个写才会串行
         check_revision(expected_revision, issue.revision, "issue was changed by someone else; reload and retry",
                        "team_issue_revision_conflict", lambda: {"issue": issue_view(session, issue, principals)})
     f = dict(fields)
@@ -2083,6 +2104,8 @@ def batch_update(
             raise _bad("label edits must be arrays of label IDs")
     if set(add).intersection(remove):
         raise _bad("the same label cannot be added and removed in one edit")
+    if not validate_only and plain.keys() & (_STAGE_RELATION_FIELDS | {"status"}):
+        _lock_stage_write(session, space_id, plain.get("project_id"))
     results = []
     for issue_id in ids:
         try:

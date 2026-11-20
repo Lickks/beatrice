@@ -24,6 +24,7 @@ export interface DeliverableFile {
   key: string;
   latest: TeamAttachment;
   versions: TeamAttachment[];
+  has_thumbnail: boolean;
 }
 
 export interface Deliverables {
@@ -63,10 +64,12 @@ function fileIcon(a: TeamAttachment): LucideIcon {
   }
 }
 
-/** 图片产物的缩略图（3 列网格里的一格）；进视口才读，读不到 / 太大时退回文件行 */
+/** 图片产物进视口再读小图，加载失败时仍能按文件名打开。 */
 function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
   const a = file.latest;
-  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type);
+  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, true, {
+    thumbnail: file.has_thumbnail, fallbackToOriginal: isThumbnailable(a),
+  });
   return (
     <button
       ref={ref}
@@ -77,10 +80,12 @@ function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void
       onClick={onOpen}
       className={cn(
         'aspect-[4/3] overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
-        thumb.state !== 'ready' && 'animate-pulse',
+        (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
       )}
       style={{ backgroundImage: thumb.state === 'ready' ? `url("${thumb.url}")` : undefined }}
-    />
+    >
+      {thumb.state === 'failed' && <span className="block truncate px-1 text-xs">{a.filename}</span>}
+    </button>
   );
 }
 
@@ -127,8 +132,9 @@ export function DeliverablesSection({ issueId, requested }: { issueId: string; r
     return () => { cancelled = true; };
   }, [issueId, requested, t]);
   if (!files.length) return null;
-  const images = files.filter((f) => isThumbnailable(f.latest));
-  const others = files.filter((f) => !isThumbnailable(f.latest));
+  const imageTile = (f: DeliverableFile) => f.has_thumbnail || isThumbnailable(f.latest);
+  const images = files.filter(imageTile);
+  const others = files.filter((f) => !imageTile(f));
   return (
     <section aria-label={t('deliverables.title')}>
       <SidebarSectionHeader title={t('deliverables.title')} count={files.length} open={open} onToggle={() => setOpen((v) => !v)} />
@@ -138,7 +144,7 @@ export function DeliverablesSection({ issueId, requested }: { issueId: string; r
             <div className="mb-1.5 grid grid-cols-3 gap-1.5">
               {images.map((f) => (
                 <div key={f.key} className="min-w-0">
-                  <ImageCell file={f} onOpen={() => setPreview(f.latest)} />
+                  <ImageCell key={f.latest.blob_id} file={f} onOpen={() => setPreview(f.latest)} />
                 </div>
               ))}
             </div>

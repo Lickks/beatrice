@@ -188,6 +188,7 @@ def test_deliverables_are_comment_files_only() -> None:
                              branch_name=branch, created_at=f"2026-01-0{i + 1}T00:00:00Z"))
     got = e.ok("GET", f"/issues/{issue['id']}/deliverables")
     assert [f["latest"]["filename"] for f in got["files"]] == ["report.md", "log.txt"]
+    assert all(f["has_thumbnail"] is False for f in got["files"])
     assert [v["blob_id"] for v in got["files"][0]["versions"]] == [v1, v2]
     assert set(got) == {"files"}  # 照 Multica：运行分支不算产物
     assert e.req("GET", f"/issues/{issue['id']}/deliverables", e.carol).status_code == 404

@@ -1589,6 +1589,10 @@ class RunService:
         )
         if others:
             return
+        # 真要复位时才锁任务。任务已经结束时保留最新状态。
+        issue = session.get(tm.TeamIssue, run.issue_id, with_for_update=True, populate_existing=True)
+        if issue is None or effective_status(session, issue.space_id, issue.status) != "in_progress":
+            return
         issues = self.ctx.services.get("issues")
         if issues is not None:
             issues.update_issue(session, self.ctx, issue.id, actor_type=ACTOR_SYSTEM, actor_id="",

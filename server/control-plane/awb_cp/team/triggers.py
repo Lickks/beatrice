@@ -77,6 +77,7 @@ REASONS = {
 
 CHILD_DONE = "child_done"
 CHILD_DONE_CONDITION = {"type": "children_done", "each_stage": True}
+CHILD_DONE_CLOSED = ("done", "cancelled")
 #: Multica ChildDoneDefaultInstruction 的中文版；设置·唤醒页原样展示给管理员
 CHILD_DONE_INSTRUCTION = (
     "这条任务的子任务已经结束，触发信息里列出了每个阶段，以及下一个是哪个阶段。"
@@ -139,7 +140,7 @@ def stage_progress(children: list[tuple[int | None, str]]) -> tuple[bool, str, d
     for stage, status in children:
         sc = unstaged if stage is None else counts.setdefault(stage, {"stage": stage, "total": 0, "closed": 0, "cancelled": 0})
         sc["total"] += 1
-        if status in ("done", "cancelled"):
+        if status in CHILD_DONE_CLOSED:
             sc["closed"] += 1
             closed += 1
         if status == "cancelled":
@@ -358,7 +359,7 @@ class TriggerService:
         change = IssueChange(issue, issue.status, True, False, False, actor_type, actor_id, run_id, issue.project_id)
         self._on_issue_write(session, change, suppress_run, outcomes if outcomes is not None else [])
         if issue.parent_id:
-            self.evaluate_child_done(session, issue.parent_id, actor_type, actor_id, run_id)
+            self.evaluate_child_done(session, issue.parent_id, actor_type, actor_id, run_id, can_wake=False)
 
     def on_issue_updated(self, session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
                          actor_type: str, actor_id: str, suppress_run: bool = False, run_id: str | None = None,
@@ -369,14 +370,22 @@ class TriggerService:
             actor_type, actor_id, run_id, issue.project_id,
         )
         self._on_issue_write(session, change, suppress_run, outcomes if outcomes is not None else [])
-        # 子任务关闭 / 重开 / 挂上 / 摘下 / 换阶段 → 重算父任务；父任务离开 backlog → 放行攒着的阶段完成
-        parents = set()
-        if changes & {"status", "parent_id", "stage"}:
-            parents |= {issue.parent_id, prev.get("parent_id")}
-        if "status" in changes and effective_status(session, issue.space_id, prev.get("status") or "") == "backlog":
-            parents.add(issue.id)
-        for parent_id in parents - {None}:
-            self.evaluate_child_done(session, parent_id, actor_type, actor_id, run_id)
+        previous_status = effective_status(session, issue.space_id, change.prev_status) if change.status_changed else None
+        status = effective_status(session, issue.space_id, issue.status) if change.status_changed else None
+        closed = change.status_changed and previous_status not in CHILD_DONE_CLOSED and status in CHILD_DONE_CLOSED
+        reopened = change.status_changed and previous_status in CHILD_DONE_CLOSED and status not in CHILD_DONE_CLOSED
+        # 补建、挂上或重开只更新进度。摘下、换阶段和关闭可完成一个阶段。
+        parents: dict[str, bool] = {}
+        if closed or reopened or changes & {"parent_id", "stage"}:
+            previous_parent = prev.get("parent_id")
+            if previous_parent and previous_parent != issue.parent_id:
+                parents[previous_parent] = True
+            if issue.parent_id:
+                parents[issue.parent_id] = previous_parent == issue.parent_id and (closed or "stage" in changes)
+        if previous_status == "backlog" and status != "backlog":
+            parents[issue.id] = True  # 父任务离开 backlog，放行攒着的阶段完成。
+        for parent_id, can_wake in parents.items():
+            self.evaluate_child_done(session, parent_id, actor_type, actor_id, run_id, can_wake=can_wake)
         if "status" in changes and issue.parent_id:
             self.on_child_attention(session, issue, prev.get("status") or "", actor_type, actor_id, run_id)
 
@@ -771,19 +780,21 @@ class TriggerService:
         return rule
 
     def evaluate_child_done(self, session: Session, parent_id: str, actor_type: str, actor_id: str,
-                            run_id: str | None) -> str | None:
-        """重算父任务的阶段进度；指纹变了才唤醒一次。返回 woke / notified / acknowledged / none / None（没触发）。"""
-        parent = session.get(tm.TeamIssue, parent_id)
+                            run_id: str | None, *, can_wake: bool) -> str | None:
+        """重算父任务进度；能完成阶段的变化才派发新的进度。"""
+        parent = session.get(tm.TeamIssue, parent_id, with_for_update=True, populate_existing=True)
         if parent is None:
             return None
         parent_status = effective_status(session, parent.space_id, parent.status)
         if parent_status in ("done", "cancelled", "backlog"):
             return None  # 父任务关闭：不唤醒；backlog：攒着，离开 backlog 时再算
+        # 写入方都先锁空间。MySQL 的普通读仍会沿用旧快照，进度和规则要用当前读。
         children = [(stage, effective_status(session, parent.space_id, status)) for stage, status in session.execute(
-            select(tm.TeamIssue.stage, tm.TeamIssue.status).where(tm.TeamIssue.parent_id == parent.id))]
+            select(tm.TeamIssue.stage, tm.TeamIssue.status).where(tm.TeamIssue.parent_id == parent.id).with_for_update())]
         met, fingerprint, observed = stage_progress(children)
         rule = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.issue_id == parent.id,
-                                                          tm.TeamWakeup.system_rule == CHILD_DONE))
+                                                          tm.TeamWakeup.system_rule == CHILD_DONE).with_for_update()
+                              .execution_options(populate_existing=True))
         if not met:
             if rule is not None:
                 rule.condition_state = ""
@@ -793,6 +804,8 @@ class TriggerService:
             return None
         rule.condition_state = fingerprint
         rule.updated_at = iso()
+        if not can_wake:
+            return None
         space = session.get(tm.TeamSpace, parent.space_id)
         settings = (space.settings_json if space else None) or {}
         if settings.get("system_wakeup_child_done") is False or not rule.enabled:

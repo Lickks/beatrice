@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from io import BytesIO
 from urllib.parse import quote
 
-from awb_cp.team import models as tm
+from PIL import Image
+
+from awb_cp.team import image_thumbnails, models as tm
 from team_harness import TeamHarness
 
 
@@ -60,6 +63,66 @@ def test_delete_space_removes_blob_objects(object_store) -> None:
     assert f"team-blobs/{blob['id']}" in object_store.objects
     assert h.client.delete(f"/team/v1/spaces/{space}", headers=alice["headers"]).status_code == 200
     assert f"team-blobs/{blob['id']}" not in object_store.objects
+
+
+def test_deliverable_thumbnail_reuses_storage_and_blob_permissions(object_store, monkeypatch) -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    # 项目成员也得是空间成员。
+    assert h.client.post(f"/team/v1/spaces/{space}/members", headers=alice["headers"], json={
+        "user_id": bob["id"], "role": "member",
+    }).status_code == 200
+    project = h.client.post(f"/team/v1/spaces/{space}/projects", headers=alice["headers"], json={
+        "title": "Screenshots", "visibility": "private", "member_ids": [bob["id"]],
+    })
+    assert project.status_code == 200, project.text
+    project_id = project.json()["result"]["id"]
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", headers=alice["headers"], json={
+        "title": "Report", "project_id": project_id,
+    }).json()["result"]
+
+    source = BytesIO()
+    with Image.new("RGB", (2500, 1600), "navy") as image:
+        exif = image.getexif()
+        exif[0x112] = 6
+        image.save(source, "JPEG", exif=exif)
+    original = source.getvalue()
+    uploaded = h.client.post(f"/team/v1/spaces/{space}/blobs", content=original,
+                             headers={**alice["headers"], "X-Filename": "report.jpg", "Content-Type": "image/jpeg"})
+    assert uploaded.status_code == 200, uploaded.text
+    blob_id = uploaded.json()["result"]["id"]
+    comment = h.client.post(f"/team/v1/issues/{issue['id']}/comments", headers=alice["headers"], json={
+        "content": "Screenshot", "attachment_ids": [blob_id],
+    })
+    assert comment.status_code == 200, comment.text
+    files = h.client.get(f"/team/v1/issues/{issue['id']}/deliverables", headers=bob["headers"]).json()["result"]["files"]
+    assert files[0]["has_thumbnail"] is True
+
+    opened = []
+    read = object_store.iter_bytes
+
+    def record(key, *args, **kwargs):
+        opened.append(key)
+        return read(key, *args, **kwargs)
+
+    monkeypatch.setattr(object_store, "iter_bytes", record)
+    url = f"/team/v1/blobs/{blob_id}"
+    thumbnail = h.client.get(f"{url}/thumbnail", headers=bob["headers"])
+    assert thumbnail.status_code == 200, thumbnail.text
+    assert thumbnail.headers["Content-Type"] == "image/webp"
+    assert len(thumbnail.content) < len(original)
+    with Image.open(BytesIO(thumbnail.content)) as preview:
+        assert preview.size == (480, 750)
+    assert h.client.get(f"{url}/thumbnail", headers=alice["headers"]).content == thumbnail.content
+    assert opened.count(f"team-blobs/{blob_id}") == 1
+    assert h.client.get(url, headers=alice["headers"]).content == original
+
+    removed = h.client.delete(f"/team/v1/projects/{project_id}/members/{bob['id']}", headers=alice["headers"])
+    assert removed.status_code == 200, removed.text
+    assert h.client.get(f"{url}/thumbnail", headers=bob["headers"]).status_code == 404
+    assert h.client.delete(f"/team/v1/spaces/{space}", headers=alice["headers"]).status_code == 200
+    assert image_thumbnails.thumbnail_key(blob_id) not in object_store.objects
 
 
 def test_disconnected_upload_returns_cancellation_and_keeps_existing_blob(object_store) -> None:

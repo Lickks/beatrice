@@ -1131,6 +1131,26 @@ describe('ResourceDialog', () => {
     );
   });
 
+  it('更换 Git 仓库地址后用新仓库的默认分支或链接指定的分支', async () => {
+    respond();
+    const onSubmit = vi.fn(async () => {});
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/old.git', ref: 'old-release' } }} />);
+    const url = screen.getByLabelText('resource.gitUrl');
+    const branch = screen.getByLabelText<HTMLInputElement>('resource.gitRef');
+    expect(branch.value).toBe('old-release');
+
+    fireEvent.change(url, { target: { value: 'https://gitlab.x/new.git' } });
+    expect(branch.value).toBe('');
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith({ kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/new.git' } }));
+
+    fireEvent.paste(url, { clipboardData: { getData: () => 'https://gitlab.x/team/next/-/tree/release%2Fnext' } });
+    expect(branch.value).toBe('release/next');
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith({ kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/team/next', ref: 'release/next' } }));
+  });
+
   it('回车就提交；贴 /tree/分支 链接自动拆出 ref；输入法选字的回车和没填完的回车不提交', async () => {
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));

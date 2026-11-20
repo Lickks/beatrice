@@ -6,11 +6,12 @@ import os
 import threading
 
 from awb_cp.control_store import ControlStore
-from awb_cp.team import models as tm
+from awb_cp.team import issues, models as tm
 from awb_common.db import MysqlConfig
 from team_harness import TeamHarness
 from test_mysql_util import mysql_from_env, unique_db_name
 from test_team_runs import enqueue, setup
+from test_team_triggers import Env
 
 
 def _mysql_harness(name: str) -> TeamHarness:
@@ -56,3 +57,40 @@ def test_two_concurrent_retries_of_one_run_start_only_one_new_run() -> None:
     assert retries == 1, results
     assert sorted(r["reason"] for r in results) == ["already_retried", "queued"]
     assert len({r["run_id"] for r in results}) == 1
+
+
+def test_child_stage_wakeup_uses_current_progress_when_adding_and_closing_overlap() -> None:
+    h = _mysql_harness("beatrice_child_stage_race")
+    e = Env(h)
+    parent = e.issue(assignee_type="employee", assignee_id=e.employee())
+    parent_id = parent["id"]
+    first = e.issue(parent_id=parent_id, stage=1)
+    second = e.issue(parent_id=parent_id, stage=2, status="backlog")
+    e.cancel_all(parent_id)
+    e.patch(first["id"], status="done")
+    e.cancel_all(parent_id)
+
+    def wakeups() -> list[str]:
+        return [r.context_json["fingerprint"] for r in e.runs_of(parent_id, trigger_source="child_done")]
+
+    with h.ctx.session() as adding:
+        # 新建请求的权限预读建立了早于阶段 2 完成的 MySQL 快照。
+        adding.get(tm.TeamSpace, e.space)
+        e.patch(second["id"], status="done")
+        third = issues.create_issue(adding, h.ctx, space_id=e.space, actor_type="member", actor_id=e.alice["id"],
+                                    allow_duplicate=True, fields={"title": "Phase 3", "parent_id": parent_id,
+                                                                  "stage": 3, "status": "backlog"})
+        third_id = third.id
+    assert wakeups() == ["stage:1", "all"]
+    e.cancel_all(parent_id)
+
+    # 反向交错：关闭请求先读到还没有下一阶段，新建请求先提交。
+    with h.ctx.session() as closing:
+        closing.get(tm.TeamIssue, third_id)
+        fourth = e.issue(parent_id=parent_id, stage=4, status="backlog")
+        issues.update_issue(closing, h.ctx, third_id, actor_type="member", actor_id=e.alice["id"],
+                            fields={"status": "done"})
+    assert wakeups() == ["stage:1", "all", "stage:3"]
+    e.cancel_all(parent_id)
+    e.patch(fourth["id"], status="done")
+    assert wakeups() == ["stage:1", "all", "stage:3", "all"]

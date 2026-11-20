@@ -1157,6 +1157,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveBlob: (blobId: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>
       ipcRenderer.invoke('team:saveBlob', blobId, filename),
     readBlob: (blobId: string, readId?: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlob', blobId, readId),
+    readBlobThumbnail: (blobId: string, readId?: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlobThumbnail', blobId, readId),
     /** 项目文件（共享文件夹 / Git 只读浏览）：url 只能是 /team/v1/project-resources/<id>/files|git/… */
     openProjectFile: (url: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:projectFile:open', url, filename),

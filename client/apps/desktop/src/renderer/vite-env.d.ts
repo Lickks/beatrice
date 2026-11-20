@@ -1200,6 +1200,7 @@ interface ElectronAPI {
     saveBlob: (blobId: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
     /** 文件字节，应用内预览附件用（超过 30 MB 报 413） */
     readBlob: (blobId: string, readId?: string) => Promise<Uint8Array>;
+    readBlobThumbnail: (blobId: string, readId?: string) => Promise<Uint8Array>;
     openProjectFile: (url: string, filename: string) => Promise<{ path: string }>;
     saveProjectFile: (url: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
     readProjectFile: (url: string, readId?: string) => Promise<Uint8Array>;
