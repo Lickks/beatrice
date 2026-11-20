@@ -1,4 +1,32 @@
 {
+  "trayPanel": {
+    "back": "뒤로",
+    "traySettings": "트레이 설정",
+    "sources": "표시할 사용 한도",
+    "sourcesHidden": "모든 사용 한도가 숨겨져 있습니다",
+    "mine": "내 사용 한도",
+    "quota": "사용 한도",
+    "updated": "{{time}}에 업데이트됨",
+    "refresh": "새로 고침",
+    "resetAt": "{{time}}에 초기화",
+    "noQuota": "표시할 사용 한도가 없습니다",
+    "shared": "Claude Code와 Codex 사용 한도는 노드에서 공유됩니다",
+    "activity": "작업 활동",
+    "unread": "읽지 않음",
+    "running": "진행 중",
+    "today": "오늘 사용량",
+    "noUnread": "읽지 않은 작업이 없습니다",
+    "noRunning": "진행 중인 작업이 없습니다",
+    "noToday": "오늘 사용 기록이 없습니다",
+    "last30": "최근 30일 · 개인 사용량",
+    "expand": "사용 내역",
+    "open": "{{brand}} 열기",
+    "settings": "설정",
+    "loading": "불러오는 중…",
+    "unavailable": "데이터를 불러올 수 없습니다",
+    "partial": "일부 사용량을 불러올 수 없습니다",
+    "untitled": "제목 없는 작업"
+  },
   "quickChat": {
     "currentPage": "현재 페이지",
     "closeTab": "{{title}} 탭 닫기",
@@ -4155,7 +4183,8 @@
         "title": "\"{{name}}\"을(를) 삭제할까요?",
         "message": "삭제하면 새 세션에서 이 MCP가 더 이상 로드되지 않습니다.",
         "confirm": "삭제"
-      }
+      },
+      "sseClaudeOnly": "SSE는 Claude에서만 지원합니다. Codex에서는 서비스가 제공하는 Streamable HTTP 엔드포인트를 사용하세요."
     },
     "contacts": {
       "title": "스마트 연락처",
@@ -6780,7 +6809,9 @@
       "awbQuotaContinueNow": "지금 계속",
       "awbQuotaContinueNowTitle": "자동 계속을 기다리지 않고 현재 작업을 계속",
       "awbQuotaCancelAutoResume": "자동 계속 취소",
-      "awbQuotaCancelAutoResumeTitle": "사용 가능해져도 이 작업을 자동으로 계속하지 않음"
+      "awbQuotaCancelAutoResumeTitle": "사용 가능해져도 이 작업을 자동으로 계속하지 않음",
+      "codexTurnReconnectRequired": "현재 Codex 턴을 확인할 수 없습니다. 다시 연결하여 진행 상황을 확인하세요.",
+      "codexTurnReconnecting": "연결이 끊어졌습니다. 현재 Codex 턴을 확인하는 중…"
     },
     "backgroundActivity": {
       "status": "백그라운드 하위 작업 실행 중, 모델 사용량을 소비하고 있습니다…",
@@ -10859,7 +10890,10 @@
       },
       "providerTooltip": "이 작업의 마지막 턴이 사용한 경로입니다. Anthropic과 ChatGPT는 플랫폼 구독, Beatrice는 플랫폼 게이트웨이입니다. 이전 사용량은 기록이 없어 —로 표시됩니다.",
       "tokensTooltip": "이 세션이 {{range}} 동안 사용한 토큰만 집계합니다."
-    }
+    },
+    "retry": "다시 시도",
+    "partial": "일부 내역을 불러올 수 없습니다. 표시된 사용량이 완전하지 않을 수 있습니다.",
+    "historicalSession": "이전 세션"
   },
   "richAnswer": {
     "invalidImageReference": "이미지 참조가 올바르지 않습니다.",
@@ -15235,5 +15269,18 @@
   },
   "folderUpload": {
     "skippedDirs": "{{count}}개 폴더는 업로드하지 않았습니다: {{dirs}} (의존성, 캐시 또는 .gitignore로 무시된 빌드 산출물)"
+  },
+  "nodeUsage": {
+    "scope": "사용량 범위",
+    "retry": "다시 시도",
+    "member": "구성원",
+    "empty": "이 기간에 기록이 없습니다",
+    "tokens": "총 토큰",
+    "share": "노드 내 비중",
+    "resetsAt": "{{time}}에 초기화",
+    "quotaFailed": "사용 한도를 불러오지 못했습니다. 다시 시도해 주세요.",
+    "byMember": "구성원별",
+    "fiveHourQuota": "5시간 사용 한도",
+    "memberQuotaLabel": "{{name}}의 남은 5시간 사용 한도"
   }
 }

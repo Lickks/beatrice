@@ -1,4 +1,32 @@
 {
+  "trayPanel": {
+    "back": "戻る",
+    "traySettings": "トレイ設定",
+    "sources": "表示する利用枠",
+    "sourcesHidden": "すべての利用枠が非表示です",
+    "mine": "自分の利用枠",
+    "quota": "利用枠",
+    "updated": "{{time}} に更新",
+    "refresh": "更新",
+    "resetAt": "{{time}} にリセット",
+    "noQuota": "表示できる利用枠がありません",
+    "shared": "Claude Code と Codex の利用枠はノードで共有されます",
+    "activity": "タスクの動き",
+    "unread": "未読",
+    "running": "進行中",
+    "today": "今日の使用量",
+    "noUnread": "未読のタスクはありません",
+    "noRunning": "進行中のタスクはありません",
+    "noToday": "今日の使用記録はありません",
+    "last30": "過去30日間・個人の使用量",
+    "expand": "使用履歴",
+    "open": "{{brand}} を開く",
+    "settings": "設定",
+    "loading": "読み込み中…",
+    "unavailable": "データを取得できません",
+    "partial": "一部の使用量を取得できません",
+    "untitled": "無題のタスク"
+  },
   "quickChat": {
     "currentPage": "現在のページ",
     "closeTab": "タブ「{{title}}」を閉じる",
@@ -4155,7 +4183,8 @@
         "title": "「{{name}}」を削除しますか?",
         "message": "削除すると、新しいセッションではこの MCP が読み込まれなくなります。",
         "confirm": "削除"
-      }
+      },
+      "sseClaudeOnly": "SSE は Claude でのみ使えます。Codex ではサービスの Streamable HTTP エンドポイントを使用してください。"
     },
     "contacts": {
       "title": "スマート連絡先",
@@ -6780,7 +6809,9 @@
       "awbQuotaContinueNow": "今すぐ続行",
       "awbQuotaContinueNowTitle": "自動続行を待たずに現在のタスクを続行",
       "awbQuotaCancelAutoResume": "自動続行をキャンセル",
-      "awbQuotaCancelAutoResumeTitle": "利用可能になってもこのタスクを自動で続行しない"
+      "awbQuotaCancelAutoResumeTitle": "利用可能になってもこのタスクを自動で続行しない",
+      "codexTurnReconnectRequired": "現在の Codex ターンを確認できませんでした。再接続して進行状況を確認してください。",
+      "codexTurnReconnecting": "接続が切れました。現在の Codex ターンを確認しています…"
     },
     "backgroundActivity": {
       "status": "バックグラウンドのサブタスクが実行中、モデル使用量を消費しています…",
@@ -10859,7 +10890,10 @@
       },
       "providerTooltip": "このタスクの最後のターンが使った経路です。Anthropic と ChatGPT はプラットフォームのサブスクリプション、Beatrice はプラットフォームのゲートウェイです。それ以前の使用量は記録がなく — と表示されます。",
       "tokensTooltip": "このセッションが{{range}}に使用したトークンのみを集計します。"
-    }
+    },
+    "retry": "再試行",
+    "partial": "一部の履歴を取得できません。表示される使用量は不完全な場合があります。",
+    "historicalSession": "過去のセッション"
   },
   "richAnswer": {
     "invalidImageReference": "画像の参照先が無効です。",
@@ -15235,5 +15269,18 @@
   },
   "folderUpload": {
     "skippedDirs": "{{count}} 個のフォルダーはアップロードしていません: {{dirs}}（依存関係、キャッシュ、または .gitignore で無視された生成物）"
+  },
+  "nodeUsage": {
+    "scope": "使用量の範囲",
+    "retry": "再試行",
+    "member": "メンバー",
+    "empty": "この期間の記録はありません",
+    "tokens": "合計トークン",
+    "share": "ノード内の割合",
+    "resetsAt": "{{time}} にリセット",
+    "quotaFailed": "利用枠を読み込めませんでした。再試行してください。",
+    "byMember": "メンバー別",
+    "fiveHourQuota": "5時間の利用枠",
+    "memberQuotaLabel": "{{name}} の5時間枠の残り"
   }
 }

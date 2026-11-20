@@ -650,7 +650,8 @@
       "cancel": "取消",
       "title": "外部工具",
       "deleteAria": "刪除",
-      "editAria": "編輯"
+      "editAria": "編輯",
+      "sseClaudeOnly": "SSE 僅支援 Claude。Codex 請使用服務提供的 Streamable HTTP 端點。"
     },
     "appearance": {
       "wallpaper": {
@@ -6333,7 +6334,9 @@
       "networkUnreachable": "網路異常，服務暫時不可達，可點選「重試」。",
       "codexAuthMissingAwb": "Codex 在 Beatrice 平臺側還沒有登入態（401 Unauthorized）。這份憑證由平臺統一管理，不在這臺裝置上，這裡沒有可操作的登入入口 —— 等平臺重新接通共用帳號後即可恢復。",
       "awbQuotaCancelAutoResumeTitle": "不再於額度恢復後自動繼續本任務",
-      "diagnoseTitle": "在新任務中診斷這個錯誤"
+      "diagnoseTitle": "在新任務中診斷這個錯誤",
+      "codexTurnReconnectRequired": "無法確認目前的 Codex 輪次。請重新連線以查看進度。",
+      "codexTurnReconnecting": "連線中斷，正在確認目前的 Codex 輪次…"
     },
     "remoteFile": {
       "uploadProgressUnknown": "遠端正在上傳…{{received}} · {{speed}}",
@@ -8307,7 +8310,10 @@
     "rangeEmpty": "所選時間內沒有用量紀錄。",
     "summary": {
       "title": "概覽"
-    }
+    },
+    "retry": "重試",
+    "partial": "部分歷史記錄無法取得，顯示的用量可能不完整。",
+    "historicalSession": "歷史工作階段"
   },
   "update": {
     "notice": {
@@ -15270,5 +15276,18 @@
   },
   "folderUpload": {
     "skippedDirs": "沒有上傳 {{count}} 個目錄：{{dirs}}（相依套件、快取或被 .gitignore 忽略的產物）"
+  },
+  "nodeUsage": {
+    "scope": "用量範圍",
+    "retry": "重試",
+    "member": "成員",
+    "empty": "這段期間沒有記錄",
+    "tokens": "總 Token 數",
+    "share": "節點用量占比",
+    "resetsAt": "{{time}} 重設",
+    "quotaFailed": "無法載入額度，請重試。",
+    "byMember": "按成員",
+    "fiveHourQuota": "5 小時額度",
+    "memberQuotaLabel": "{{name}} 的剩餘 5 小時額度"
   }
 }
