@@ -25,6 +25,7 @@ END = "-- END TEAM TABLES"
 
 SQL_DIR = Path(__file__).resolve().parents[4] / "deploy" / "production" / "sql"
 TARGETS = ("init-schema-control.sql",)
+TEAM_UPGRADE_TARGET = "alter-control-1.7.1-to-2.0.0.sql"
 
 
 def render() -> str:
@@ -190,10 +191,10 @@ def main(argv: list[str] | None = None) -> int:
             output.write(contents)
     for name, tag, block in (
         ("alter-control-1.5.0-to-1.6.0.sql", "NATIVE CHAT SCHEMA", native_upgrade()),
-        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
-        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM PROJECT ACCESS", project_access_upgrade()),
-        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM IMAGE SIZES", image_sizes_upgrade()),
-        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE UNREAD RUN", issue_unread_upgrade()),
+        (TEAM_UPGRADE_TARGET, "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
+        (TEAM_UPGRADE_TARGET, "TEAM PROJECT ACCESS", project_access_upgrade()),
+        (TEAM_UPGRADE_TARGET, "TEAM IMAGE SIZES", image_sizes_upgrade()),
+        (TEAM_UPGRADE_TARGET, "TEAM ISSUE UNREAD RUN", issue_unread_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")

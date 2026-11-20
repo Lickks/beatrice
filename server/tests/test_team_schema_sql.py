@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from awb_cp.team.schema_sql import (
-    BEGIN, END, SQL_DIR, TARGETS, image_sizes_upgrade, issue_requester_upgrade, issue_unread_upgrade,
+    BEGIN, END, SQL_DIR, TARGETS, TEAM_UPGRADE_TARGET, image_sizes_upgrade, issue_requester_upgrade, issue_unread_upgrade,
     project_access_upgrade, render,
 )
 
@@ -15,7 +15,7 @@ def test_generated_team_tables_match_orm() -> None:
         start = text.index(BEGIN)
         end = text.index(END) + len(END) + 1
         assert text[start:end] == block, f"{name} 的 Team 表段落后于 ORM，跑 python -m awb_cp.team.schema_sql --write"
-    upgrade = (SQL_DIR / "alter-control-1.7.1-to-1.8.0.sql").read_text(encoding="utf-8")
+    upgrade = (SQL_DIR / TEAM_UPGRADE_TARGET).read_text(encoding="utf-8")
     assert issue_requester_upgrade() in upgrade
     assert image_sizes_upgrade() in upgrade
     assert project_access_upgrade() in upgrade

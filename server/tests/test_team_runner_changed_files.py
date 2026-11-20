@@ -91,7 +91,17 @@ def test_truncates_and_never_raises(work: SimpleNamespace, monkeypatch: pytest.M
 
 def _execution(work: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, result: Any, *, branch: str | None) -> list[tuple[str, dict]]:
     posts: list[tuple[str, dict]] = []
-    cp = SimpleNamespace(post=lambda path, body, **kw: posts.append((path, body)))
+    def post(path: str, body: dict, **_kwargs: Any) -> dict:
+        posts.append((path, body))
+        if path.endswith("/claim"):
+            assert body == {"run_token": "token-r1"}
+            return {"accepted": True}
+        if path.endswith("/start"):
+            assert body["run_token"] == "token-r1"
+            return {"status": "running"}
+        return {}
+
+    cp = SimpleNamespace(post=post)
     real = TeamRunner.changed_files
 
     runner = SimpleNamespace(
@@ -116,7 +126,7 @@ def _execution(work: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, result: A
             return result
 
     monkeypatch.setattr(runner_mod, "make_turn", lambda *a, **k: Turn())
-    run = RunExecution(runner, {"run_id": "r1", "engine": "claude", "employee": {"user_id": "u"}})
+    run = RunExecution(runner, {"run_id": "r1", "run_token": "token-r1", "engine": "claude", "employee": {"user_id": "u"}})
     run.run()
     return posts
 
