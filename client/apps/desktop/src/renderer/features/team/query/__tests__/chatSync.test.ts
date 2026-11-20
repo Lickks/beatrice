@@ -105,6 +105,7 @@ describe('createChatSync', () => {
     vi.advanceTimersByTime(100);
     expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([
       chatDetailKeys.messages('c1'), chatDetailKeys.pending('c1'), chatDetailKeys.restores('c1'),
+      chatDetailKeys.wakeups('c1'),
     ]);
   });
 
@@ -139,6 +140,28 @@ describe('createChatSync', () => {
       chatDetailKeys.messages('c1'),
       chatDetailKeys.pending('c1'),
       chatDetailKeys.restores('c1'),
+      chatDetailKeys.wakeups('c1'),
     ]);
+  });
+
+  it('refreshes a missing reply on run completion and coalesces the normal chat completion', () => {
+    const messages = chatDetailKeys.messages('c1');
+    qc.setQueryData<ChatMessagesData>(messages, { messages: [m('user', { run_id: 'r1' })], cursor: null });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    sync.handle(ev('run:completed', { chat_id: 'c1', id: 'r1' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map(([filters]) => filters?.queryKey)).toContainEqual(messages);
+
+    spy.mockClear();
+    sync.handle(ev('run:completed', { chat_id: 'c1', id: 'r1' }));
+    sync.handle(ev('chat:done', { chat_id: 'c1', run_id: 'r1' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.filter(([filters]) => String(filters?.queryKey) === String(messages))).toHaveLength(1);
+
+    spy.mockClear();
+    sync.handle(ev('chat:message', { chat_id: 'c1', message: m('reply', { role: 'assistant', run_id: 'r1' }) }));
+    sync.handle(ev('run:completed', { chat_id: 'c1', id: 'r1' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map(([filters]) => filters?.queryKey)).not.toContainEqual(messages);
   });
 });

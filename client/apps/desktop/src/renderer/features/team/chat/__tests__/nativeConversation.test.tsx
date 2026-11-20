@@ -79,6 +79,30 @@ describe('Team raw conversation projection', () => {
     hook.unmount();
   });
 
+  it('recovers the completed reply on run completion alone and lets chat:done replace the fallback', async () => {
+    vi.useFakeTimers();
+    replay.mockResolvedValueOnce(page([]));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      replay.mockResolvedValueOnce(page([entry(1, { type: 'text', data: { text: 'saved reply', isFinal: true } })]));
+      act(() => bus.emit({ type: 'run:completed', payload: { chat_id: 'c1', id: 'r1' } }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(hook.result.current.state?.messages[0].content).toBe('saved reply');
+
+      replay.mockResolvedValueOnce(page([], { next_cursor: 1, high_watermark: 1, unchanged: true }));
+      act(() => {
+        bus.emit({ type: 'run:completed', payload: { chat_id: 'c1', id: 'r2' } });
+        bus.emit({ type: 'chat:done', payload: { chat_id: 'c1', run_id: 'r2' } });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(replay).toHaveBeenCalledTimes(3);
+    } finally {
+      hook.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('和 Solo 同一个刷新节奏：文字增量攒到下一拍（32ms），打字时 250ms，结束等控制事件立刻刷新', async () => {
     vi.useFakeTimers();
     __resetComposerTypingActivityForTest();

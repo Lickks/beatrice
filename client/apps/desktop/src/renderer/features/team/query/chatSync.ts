@@ -4,6 +4,7 @@
  * - `chat:message`：载荷里的消息直接并进该对话的消息缓存（已有同 id 的不动），没人看过的对话不攒
  * - `chat:quick_actions`：补进对应那条回复的预测
  * - `chat:done`：重取最新一页消息、在跑 / 排队、待恢复的输入
+ * - `run:completed`：当前对话缺少该轮回复时，补取最新一页消息
  * - `run:*`（带 chat_id）：该对话的在跑 / 排队失效重取，同一个 key 100ms 内合并成一次
  * - 运行的步骤（`run:message`）不在这里，见 `runMessages.ts`
  */
@@ -102,6 +103,13 @@ export function createChatSync(qc: QueryClient): ChatSync {
         soon(chatDetailKeys.wakeups(chatId));
       } else if (type.startsWith('run:')) {
         soon(chatDetailKeys.pending(chatId));
+        if (type === 'run:completed') {
+          const runId = p.run_id ?? p.id;
+          const key = chatDetailKeys.messages(chatId);
+          const cached = qc.getQueryData<ChatMessagesData>(key);
+          if (typeof runId === 'string' && cached &&
+              !cached.messages.some((message) => message.role === 'assistant' && message.run_id === runId)) soon(key);
+        }
         if (['run:queued', 'run:completed', 'run:failed', 'run:cancelled'].includes(type)) {
           soon(chatDetailKeys.wakeups(chatId));
         }

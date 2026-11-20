@@ -30,6 +30,7 @@ const initial = (): NativeConversation => ({ state: null, generation: '', revisi
 export function useTeamConversation(chatId: string | null) {
   const [snapshot, setSnapshot] = useState<NativeConversation>(initial);
   const refreshRef = useRef<(reset?: boolean) => void>(() => {});
+  const completionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     setSnapshot(initial());
     if (!chatId) return;
@@ -123,15 +124,27 @@ export function useTeamConversation(chatId: string | null) {
       void window.electronAPI.team.retainConversation?.(chatId, viewId, false).catch(() => {});
       document.removeEventListener('visibilitychange', onVisible);
       clearTimeout(retryTimer);
+      clearTimeout(completionTimer.current);
       if (flushTimer) clearTimeout(flushTimer);
       refreshRef.current = () => {};
     };
   }, [chatId]);
   useTeamEvents((event) => {
     if (event.type === 'reset' || event.type === 'project_access:changed' ||
-      (event.type === 'connection' && event.state === 'open')) refreshRef.current(true);
-    else if (event.payload?.chat_id === chatId &&
-      ['chat:engine_event', 'chat:done', 'chat:command_result', 'chat:projection_changed'].includes(event.type)) refreshRef.current();
+      (event.type === 'connection' && event.state === 'open')) {
+      clearTimeout(completionTimer.current);
+      refreshRef.current(true);
+      return;
+    }
+    if (!chatId || event.payload?.chat_id !== chatId) return;
+    if (event.type === 'run:completed') {
+      // 正常的 chat:done 会重放，漏收时用完成事件兜底。
+      clearTimeout(completionTimer.current);
+      completionTimer.current = setTimeout(() => refreshRef.current(), 100);
+    } else if (['chat:engine_event', 'chat:done', 'chat:command_result', 'chat:projection_changed'].includes(event.type)) {
+      if (event.type === 'chat:done') clearTimeout(completionTimer.current);
+      refreshRef.current();
+    }
   });
   const refresh = useCallback(() => refreshRef.current(), []);
   return { ...snapshot, refresh };
