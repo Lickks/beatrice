@@ -3,8 +3,9 @@
  * 编辑器（richNodes）和只读渲染（issues/mentions）共用，不依赖 Tiptap。
  */
 import { useAttachmentDownload } from '../issues/useAttachmentDownload';
+import { autoUpdate, flip, hide, offset, shift, useFloating } from '@floating-ui/react-dom';
 import { Download, ImageIcon, Link2, Maximize2, Trash2 } from 'lucide-react';
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/lib/toast';
@@ -75,6 +76,12 @@ export const previewFile = (blobId: string, filename: string): PreviewFile => ({
 });
 
 const TOOL_BTN = 'flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+const TOOLBAR_MIDDLEWARE = [
+  offset(4),
+  flip({ altBoundary: true, padding: 4 }),
+  shift({ altBoundary: true, padding: 4, crossAxis: true }),
+  hide(),
+];
 const KnownImages = createContext<ReadonlyMap<string, ImageDimensions> | null>(null);
 
 export function AttachmentImageSizes({ attachments, children }: { attachments: readonly TeamAttachment[]; children: ReactNode }) {
@@ -117,12 +124,38 @@ export function AttachmentImage({ src, alt, selected, onDelete, dimensions, comp
   const loaded = useBlobImage(visible ? blobId : null, alt);
   const openAt = useOpenPreviewItem();
   const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [touched, setTouched] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   const { downloading, download } = useAttachmentDownload(`blob:${blobId ?? ""}`);
   const url = blobId ? loaded : visible ? remote : null;
+  const toolbarOpen = Boolean(url && url !== 'failed' && (hovered || focused || touched));
+  const { refs, placement, floatingStyles, isPositioned, middlewareData } = useFloating<HTMLSpanElement>({
+    open: toolbarOpen,
+    placement: 'top-end',
+    strategy: 'fixed',
+    middleware: TOOLBAR_MIDDLEWARE,
+    whileElementsMounted: autoUpdate,
+  });
+  const setReference = refs.setReference;
+  const attachFigure = useCallback((node: HTMLSpanElement | null) => {
+    observe(node);
+    setReference(node);
+  }, [observe, setReference]);
+  useEffect(() => {
+    if (!touched) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !refs.reference.current?.contains(event.target)) setTouched(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [touched, refs.reference]);
+  const toolbarVisible = toolbarOpen && isPositioned && !middlewareData.hide?.referenceHidden;
   const file = bodyImageFile(src, alt);
   const openImage = () => {
     if (!file) return;
+    setTouched(false);
     if (!openAt?.(blobId ?? file.id)) setOpen(true);
   };
   const limits = compact ? { width: 224, height: 144 } : { width: 880, height: 480 };
@@ -142,7 +175,11 @@ export function AttachmentImage({ src, alt, selected, onDelete, dimensions, comp
     );
   return (
     <>
-      <span ref={observe} className="group/img relative inline-block max-w-full align-bottom" style={size}
+      <span ref={attachFigure} className="relative inline-block max-w-full align-bottom" style={size}
+        onPointerEnter={(event) => { if (event.pointerType !== 'touch') setHovered(true); }}
+        onPointerLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
         data-team-image-layout={compact ? 'thumbnail' : 'full'}>
       {url === 'failed' || url === null ? (
         <span className={cn('absolute inset-0 inline-flex items-center justify-center overflow-hidden rounded-md bg-[var(--surface-chip)] px-1 text-xs text-[var(--text-tertiary)]',
@@ -163,11 +200,22 @@ export function AttachmentImage({ src, alt, selected, onDelete, dimensions, comp
             className={cn('h-auto max-w-full cursor-zoom-in rounded-md', size && 'w-full',
               compact ? 'max-h-36 max-w-[min(100%,224px)]' : 'max-h-[480px]',
               selected && 'ring-2 ring-[var(--accent-cta-bg)]')}
-            onClick={openImage}
+            onClick={(event) => {
+              if (onDelete && 'pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch') {
+                setTouched(true);
+              } else openImage();
+            }}
           />
           <span
+            ref={toolbarOpen ? refs.setFloating : null}
             data-image-toolbar=""
-            className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] focus-within:opacity-100 group-hover/img:opacity-100"
+            data-placement={toolbarVisible ? placement : undefined}
+            style={toolbarOpen ? floatingStyles : undefined}
+            className={cn(
+              'absolute right-0 top-0 z-30 flex w-max max-w-[calc(100vw-8px)] flex-wrap items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-0.5 shadow-[var(--shadow-menu)]',
+              toolbarVisible ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
+              'after:absolute after:inset-x-0 after:h-1 data-[placement=top-end]:after:top-full data-[placement=bottom-end]:after:bottom-full',
+            )}
             onMouseDown={(e) => e.preventDefault()}
           >
             {file && tool(t('image.view'), <Maximize2 className="h-3.5 w-3.5" />, openImage)}

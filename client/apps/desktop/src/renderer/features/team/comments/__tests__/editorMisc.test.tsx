@@ -16,7 +16,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('@/lib/toast', () => ({ toast }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { readBlob, saveBlob } }));
-vi.mock('../../issues/attachments', () => ({ AttachmentPreviewLayer: () => <div data-testid="preview" /> }));
+vi.mock('../../issues/attachments', () => ({
+  AttachmentPreviewLayer: () => <div data-testid="preview" />,
+  useOpenPreviewItem: () => undefined,
+}));
 
 import { AttachmentImage } from '../attachmentImage';
 import { CommentEditor } from '../CommentEditor';
@@ -143,6 +146,31 @@ describe('图片悬停工具条', () => {
     fireEvent.click(view.getByLabelText('image.copyLink'));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('![shot.png](attachment://b1)'));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('image.linkCopied'));
+  });
+
+  it('悬停和键盘聚焦才浮动，触屏编辑时点图打开工具条而非预览', async () => {
+    const view = mount(vi.fn());
+    const image = await view.findByRole('img');
+    const toolbar = view.getByLabelText('image.view').closest<HTMLElement>('[data-image-toolbar]')!;
+    expect(toolbar.style.position).toBe('');
+
+    fireEvent.pointerEnter(image);
+    expect(toolbar.style.position).toBe('fixed');
+    fireEvent.pointerLeave(image);
+    expect(toolbar.style.position).toBe('');
+
+    fireEvent.focus(view.getByLabelText('image.view'));
+    expect(toolbar.style.position).toBe('fixed');
+    fireEvent.blur(view.getByLabelText('image.view'));
+    expect(toolbar.style.position).toBe('');
+
+    const tap = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(tap, 'pointerType', { value: 'touch' });
+    fireEvent(image, tap);
+    expect(toolbar.style.position).toBe('fixed');
+    expect(view.queryByTestId('preview')).toBeNull();
+    fireEvent.pointerDown(document.body);
+    expect(toolbar.style.position).toBe('');
   });
 });
 
