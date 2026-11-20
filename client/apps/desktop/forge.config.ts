@@ -1,4 +1,5 @@
-import { execSync, spawnSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
@@ -468,15 +469,60 @@ if (process.platform !== 'win32' && process.platform !== 'linux') {
   );
 }
 
-/**
- * Build cindy-updater (Rust + Tauri) and copy the release binary into
- * resources/. Runs once per `forge package` / `make` invocation, so
- * `bun run build` / `bun run release:win` always ship the latest updater.
- *
- * Hard-fails if cargo is missing or the build errors — we'd rather break
- * the release than ship a stale updater.
- */
+function reuseReleasedUpdater(destExe: string): boolean {
+  const archive = process.env.BEATRICE_UPDATER_RELEASE_ZIP;
+  const expectedHash = process.env.BEATRICE_UPDATER_RELEASE_SHA256;
+  if (!archive && !expectedHash) return false;
+  if (!archive || !path.isAbsolute(archive) || !expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash)) {
+    throw new Error('[forge] updater reuse requires an absolute release ZIP path and its recorded SHA256');
+  }
+
+  const hash = createHash('sha256');
+  const fd = fs.openSync(archive, 'r');
+  try {
+    const buffer = Buffer.alloc(1024 * 1024);
+    let bytesRead: number;
+    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (hash.digest('hex') !== expectedHash.toLowerCase()) {
+    throw new Error('[forge] updater release ZIP SHA256 mismatch');
+  }
+
+  const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  const metadata = JSON.parse(execFileSync(tar, ['-xOf', archive, 'resources/cindy-source.json'], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024,
+  }));
+  const sourceCommit = metadata?.sourceCommit;
+  if (typeof sourceCommit !== 'string' || !/^[a-f0-9]{40}$/i.test(sourceCommit)) {
+    throw new Error('[forge] updater release ZIP has no valid source commit');
+  }
+
+  const sourcePath = 'client/apps/desktop/cindy-updater';
+  const git = (args: string[]) => execFileSync('git', args, { cwd: __dirname, encoding: 'utf8' }).trim();
+  if (git(['rev-parse', `${sourceCommit}:${sourcePath}`]) !== git(['rev-parse', `HEAD:${sourcePath}`])
+    || git(['status', '--porcelain', '--untracked-files=normal', '--', 'cindy-updater'])) {
+    throw new Error(`[forge] current updater source differs from the release at ${sourceCommit}`);
+  }
+
+  const binary = execFileSync(tar, ['-xOf', archive, `resources/${UPDATER_EXE}`], { maxBuffer: 16 * 1024 * 1024 });
+  if (binary.subarray(0, 2).toString('ascii') !== 'MZ') {
+    throw new Error('[forge] updater release ZIP has no valid Windows executable');
+  }
+  fs.writeFileSync(destExe, binary);
+  console.log(`[forge:prePackage] Reused ${UPDATER_EXE} from verified release ${sourceCommit}`);
+  return true;
+}
+
+/** Stage the Windows updater from Cargo, or from a verified release with identical source. */
 function buildCindyUpdater(): void {
+  const destExe = path.join(__dirname, 'resources', UPDATER_EXE);
+  if (reuseReleasedUpdater(destExe)) return;
+
   console.log(`[forge:prePackage] Building ${UPDATER_EXE} (Rust + Tauri)...`);
 
   const updaterRoot = path.join(__dirname, 'cindy-updater', 'src-tauri');
@@ -505,7 +551,6 @@ function buildCindyUpdater(): void {
   }
 
   const builtExe = path.join(updaterRoot, 'target', 'release', UPDATER_EXE);
-  const destExe = path.join(__dirname, 'resources', UPDATER_EXE);
   if (!fs.existsSync(builtExe)) {
     throw new Error(`[forge] cargo build succeeded but ${builtExe} is missing`);
   }
