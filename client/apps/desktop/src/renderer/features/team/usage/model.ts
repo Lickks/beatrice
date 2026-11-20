@@ -173,66 +173,6 @@ export function reasonLabel(t: TFunction, reason: string): string {
   return t(`reasons.${reason.replace(/\./g, '_')}`, { defaultValue: reason });
 }
 
-/** 失败分类（照 Multica core/dashboard/failure-class.ts），按「最该先看」排序，构成条和图例都按这个顺序 */
-export const FAILURE_CLASSES = ['auth', 'rate_limit', 'timeout', 'provider', 'runtime', 'agent', 'other'] as const;
-export type FailureClass = (typeof FAILURE_CLASSES)[number];
-
-/** 原因码 → 分类：照抄 Multica REASON_CLASS，再加我们自己的两个码；不认识的归「其他」 */
-const REASON_CLASS: Record<string, FailureClass> = {
-  'agent_error.provider_auth_or_access': 'auth',
-  'agent_error.missing_config': 'auth',
-  'agent_error.provider_capacity_or_rate_limit': 'rate_limit',
-  'agent_error.provider_quota_limit': 'rate_limit',
-  // Beatrice 5 小时额度用完：和供应商额度一样是「等一等或提额」
-  'quota.window_exhausted': 'rate_limit',
-  timeout: 'timeout',
-  'agent_error.agent_timeout': 'timeout',
-  codex_semantic_inactivity: 'timeout',
-  'agent_error.provider_server_error': 'provider',
-  'agent_error.provider_network': 'provider',
-  'agent_error.model_not_found_or_unavailable': 'provider',
-  api_invalid_request: 'provider',
-  // 小队成员运行被模型服务拒掉（runs.py 的兜底码）
-  provider_rejected: 'provider',
-  runtime_offline: 'runtime',
-  runtime_recovery: 'runtime',
-  queued_expired: 'runtime',
-  'agent_error.runtime_missing_executable': 'runtime',
-  'agent_error.runtime_version_unsupported': 'runtime',
-  skill_bundle_unavailable: 'runtime',
-  runtime_cli_timeout: 'runtime',
-  environment_prepare_failed: 'runtime',
-  'agent_error.process_failure': 'agent',
-  codex_resume_oversized: 'agent',
-  resume_invalid: 'agent',
-  'agent_error.empty_or_unparseable_output': 'agent',
-  'agent_error.context_overflow': 'agent',
-  iteration_limit: 'agent',
-  agent_blocked: 'agent',
-};
-
-export const failureClassOf = (reason: string): FailureClass => REASON_CLASS[reason] ?? 'other';
-
-/** 各分类的颜色：同一条红色由深到浅（照 Multica FAILURE_CLASS_COLOR，混向卡片底色，深浅色主题都分得清） */
-export const FAILURE_CLASS_COLOR: Record<FailureClass, string> = {
-  auth: 'var(--error-fg)',
-  rate_limit: 'color-mix(in oklch, var(--error-fg) 86%, var(--surface-elevated))',
-  timeout: 'color-mix(in oklch, var(--error-fg) 72%, var(--surface-elevated))',
-  provider: 'color-mix(in oklch, var(--error-fg) 60%, var(--surface-elevated))',
-  runtime: 'color-mix(in oklch, var(--error-fg) 48%, var(--surface-elevated))',
-  agent: 'color-mix(in oklch, var(--error-fg) 38%, var(--surface-elevated))',
-  other: 'color-mix(in oklch, var(--error-fg) 30%, var(--surface-elevated))',
-};
-
-/** 失败按分类合计，按次数从多到少（同数按分类顺序），没有的分类不列 */
-export function failureMix(byReason: [string, number][]): [FailureClass, number][] {
-  const counts = new Map<FailureClass, number>();
-  for (const [reason, n] of byReason) counts.set(failureClassOf(reason), (counts.get(failureClassOf(reason)) ?? 0) + n);
-  return FAILURE_CLASSES.filter((c) => counts.has(c))
-    .map((c) => [c, counts.get(c)!] as [FailureClass, number])
-    .sort((a, b) => b[1] - a[1]);
-}
-
 /** 按失败率排时样本至少这么多次才参与排名，少的沉到后面但不藏（Multica MIN_RATE_SAMPLE） */
 export const MIN_RATE_SAMPLE = 10;
 

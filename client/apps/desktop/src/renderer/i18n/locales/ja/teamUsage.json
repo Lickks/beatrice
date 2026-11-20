@@ -111,16 +111,8 @@
     "sortFailed": "失敗数",
     "sortRate": "失敗率",
     "mix": "失敗の内訳",
-    "smallSample": "実行が {{count}} 回未満のため、失敗率は参考値です",
-    "class": {
-      "auth": "認証",
-      "rate_limit": "レート制限",
-      "timeout": "タイムアウト",
-      "provider": "プロバイダー",
-      "runtime": "ランタイム",
-      "agent": "エージェント",
-      "other": "その他"
-    }
+    "mixCount": "{{count}} 件の失敗",
+    "smallSample": "実行が {{count}} 回未満のため、失敗率は参考値です"
   },
   "duration": {
     "lessThanMinute": "1 分未満",

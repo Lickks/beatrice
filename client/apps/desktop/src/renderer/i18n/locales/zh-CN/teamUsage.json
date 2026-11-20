@@ -111,16 +111,8 @@
     "sortFailed": "失败数",
     "sortRate": "失败率",
     "mix": "失败构成",
-    "smallSample": "运行不足 {{count}} 次，失败率仅供参考",
-    "class": {
-      "auth": "认证",
-      "rate_limit": "限流",
-      "timeout": "超时",
-      "provider": "模型服务",
-      "runtime": "运行时",
-      "agent": "数字员工",
-      "other": "其他"
-    }
+    "mixCount": "{{count}} 次失败",
+    "smallSample": "运行不足 {{count}} 次，失败率仅供参考"
   },
   "duration": {
     "lessThanMinute": "<1 分钟",

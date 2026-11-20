@@ -111,16 +111,8 @@
     "sortFailed": "Failures",
     "sortRate": "Rate",
     "mix": "Failure mix",
-    "smallSample": "Fewer than {{count}} runs — rate is indicative only",
-    "class": {
-      "auth": "Auth",
-      "rate_limit": "Rate limit",
-      "timeout": "Timeout",
-      "provider": "Provider",
-      "runtime": "Runtime",
-      "agent": "Agent",
-      "other": "Other"
-    }
+    "mixCount": "{{count}} failed",
+    "smallSample": "Fewer than {{count}} runs — rate is indicative only"
   },
   "duration": {
     "lessThanMinute": "<1 min",

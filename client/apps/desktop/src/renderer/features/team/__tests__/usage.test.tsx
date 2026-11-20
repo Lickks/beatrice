@@ -25,7 +25,7 @@ import { teamQueryClient } from '../query/client';
 import { UsagePage } from '../pages/UsagePage';
 import { SelectField } from '@/components/ui/select';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
-import { bucketize, dayKeys, durationScale, failureClassOf, failureMix, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
+import { bucketize, dayKeys, durationScale, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
 
 class ResizeObserverStub {
   observe() {}
@@ -168,8 +168,8 @@ describe('UsagePage', () => {
     expect(screen.queryByRole('button', { name: 'page.clearProject' })).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
-    const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
-    expect(within(reasons).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
+    const reasons = await screen.findByRole('region', { name: 'errors.mix' });
+    expect(within(within(reasons).getByRole('table')).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
     expect(screen.getByText('25.0%')).toBeTruthy();
     // 受影响的数字员工 = 下面「按数字员工」的行数，提示里是失败最多的那位
     expect(screen.getByText('errors.affected{"count":30}')).toBeTruthy();
@@ -178,39 +178,58 @@ describe('UsagePage', () => {
 });
 
 describe('UsagePage failure mix and offender sort', () => {
-  it('maps reason codes to Multica failure classes and demotes small samples when ranking by rate', () => {
-    expect(failureClassOf('agent_error.provider_auth_or_access')).toBe('auth');
-    expect(failureClassOf('quota.window_exhausted')).toBe('rate_limit');
-    expect(failureClassOf('environment_prepare_failed')).toBe('runtime');
-    expect(failureClassOf('agent_error.context_overflow')).toBe('agent');
-    expect(failureClassOf('resume_invalid')).toBe('agent');
-    expect(failureClassOf('something_new')).toBe('other');
-    expect(failureMix([['timeout', 1], ['agent_error.provider_network', 2], ['agent_error.provider_server_error', 2]]))
-      .toEqual([['provider', 4], ['timeout', 1]]);
+  it('demotes small samples when ranking by failure rate', () => {
     const rows: [string, { failed: number; total: number }][] = [['a', { failed: 5, total: 50 }], ['b', { failed: 2, total: 2 }], ['c', { failed: 4, total: 10 }]];
     expect(sortFailures(rows, 'failed').map(([id]) => id)).toEqual(['a', 'c', 'b']);
     expect(sortFailures(rows, 'rate').map(([id]) => id)).toEqual(['c', 'a', 'b']);
   });
 
-  it('shows the class mix above the reasons and re-ranks employees by rate', async () => {
+  it('aligns bar segments, legend and rows by specific reason and re-ranks employees by rate', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [];
       if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ run_count: 22, failed_count: 7 }) }], by_employee: [], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 15 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_server_error', run_count: 1 },
         { date: today, status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
-        { date: today, status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 2 },
       ], failures_by_employee: [
         { employee_id: 'e1', name: 'Busy', status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
         { employee_id: 'e1', name: 'Busy', status: 'completed', failure_reason: '', run_count: 16 },
-        { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+        { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 2 },
+        { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_server_error', run_count: 1 },
         { employee_id: 'e2', name: 'Flaky', status: 'completed', failure_reason: '', run_count: 7 },
       ], failed_runs: { runs: [], hidden: [] } });
       throw new Error(`unexpected ${path}`);
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.errors' }));
-    const mix = await screen.findByRole('list', { name: 'errors.mix' });
-    expect(within(mix).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['errors.class.provider4', 'errors.class.auth3']);
+    const mix = await screen.findByRole('region', { name: 'errors.mix' });
+    expect(within(mix).getByText('errors.mixCount{"count":7}')).toBeTruthy();
+    const legend = within(within(mix).getByRole('list', { name: 'errors.byReason' })).getAllByRole('listitem');
+    const reasonRows = within(within(mix).getByRole('table')).getAllByRole('row').slice(1);
+    const expected = [
+      ['agent_error.provider_network', 4],
+      ['agent_error.provider_auth_or_access', 2],
+      ['agent_error.provider_server_error', 1],
+    ] as const;
+    expect(legend).toHaveLength(expected.length);
+    expect(reasonRows).toHaveLength(expected.length);
+    const bars = within(mix).getAllByTitle(/ · [124]$/) as HTMLDivElement[];
+    expect(bars).toHaveLength(expected.length);
+    for (const [i, [reason, count]] of expected.entries()) {
+      const label = `reasons.${reason.replace(/\./g, '_')}{"defaultValue":"${reason}"}`;
+      expect(bars[i].title).toBe(`${label} · ${count}`);
+      expect(parseFloat(bars[i].style.width)).toBeCloseTo((count / 7) * 100);
+      expect(legend[i].textContent).toBe(`${label}${count}`);
+      const cells = within(reasonRows[i]).getAllByRole('cell');
+      expect(cells[0].textContent).toBe(label);
+      expect(cells[1].textContent).toBe(String(count));
+      const color = bars[i].style.backgroundColor;
+      expect(color).toBeTruthy();
+      expect(legend[i].querySelector<HTMLSpanElement>('span[aria-hidden]')?.style.backgroundColor).toBe(color);
+      expect(cells[0].querySelector<HTMLSpanElement>('span[aria-hidden]')?.style.backgroundColor).toBe(color);
+    }
+    expect(new Set(bars.map((bar) => bar.style.backgroundColor)).size).toBe(expected.length);
     const card = screen.getByRole('region', { name: 'errors.byEmployee' });
     const order = () => within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
     expect(order()).toEqual(['Busy', 'Flaky']);
@@ -342,7 +361,7 @@ describe('UsagePage drill-down', () => {
 
     const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
-    const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
+    const reasons = await screen.findByRole('region', { name: 'errors.mix' });
     // 两次失败只列得出一次：失败数旁提示「可查看 1 / 共 2」
     expect(within(reasons).getByTitle('errors.visibleOf{"shown":1,"total":2}').textContent).toBe('2');
     fireEvent.click(within(reasons).getAllByRole('row')[1]);

@@ -3,7 +3,7 @@
  * 概览：总计 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
  * 按数字员工的行点进员工详情。趋势默认看所选时间内第一个有数据的指标（Tokens → 费用 → 时长 → 运行），
  * 「运行」按成功 / 失败 / 已停止堆叠，指标全为 0 时图里写一句说明。
- * 错误页：失败 KPI、按天失败、按原因（上面是失败构成条：原因码按 Multica 归成认证 / 限流 / 超时 / 模型服务 / 运行时 / 智能体 / 其他）、
+ * 错误页：失败 KPI、按天失败、失败构成（色条、图例与表格按具体原因对齐）、
  * 按数字员工（可切按失败数 / 失败率排，失败率不足 10 次的样本沉底）；点原因或员工那一行，下面列出对应的失败运行并滚到它
  * （任务编号 + 标题；不在任务上的写「对话：名字」或「任务已删除」），点一条去任务 / 对话，「执行记录」直接打开那次运行的记录。
  * 列不出来的（私有数字员工、别人的私聊、已删除的对话）按缘由分别计数；失败数旁的提示写「可查看 N / 共 M」。
@@ -43,8 +43,6 @@ import {
   bucketize,
   dayKeys,
   durationScale,
-  FAILURE_CLASS_COLOR,
-  failureMix,
   fmtCost,
   fmtDuration,
   fmtTokens,
@@ -59,7 +57,6 @@ import {
   viewerTz,
   type DailyUsage,
   type EmployeeUsage,
-  type FailureClass,
   type FailedRun,
   type FailedRunsPage,
   type FailureByEmployee,
@@ -466,6 +463,10 @@ type Drill = { kind: 'reason'; key: string } | { kind: 'employee'; key: string; 
 const inDrill = (d: Drill) => (r: { reason: string; employee_id: string }) =>
   d.kind === 'reason' ? r.reason === d.key : r.employee_id === d.key;
 
+const FAILURE_REASON_TINTS = [48, 86, 72, 30, 60, 38, 100];
+
+type FailureReasonRow = { reason: string; label: string; count: number; color: string };
+
 function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   const { t } = useTranslation('teamUsage');
   const grains = grainsFor(days);
@@ -510,7 +511,15 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   const worstName = worst
     ? worst[0] === RESTRICTED ? t('leaderboard.restricted') : worst[1].name || t('leaderboard.deleted')
     : '';
-  const mix = useMemo(() => failureMix(byReason), [byReason]);
+  const reasonRows = byReason.map(([reason, count], index): FailureReasonRow => {
+    const tint = FAILURE_REASON_TINTS[index % FAILURE_REASON_TINTS.length];
+    return {
+      reason,
+      label: reasonLabel(t, reason),
+      count,
+      color: `color-mix(in oklch, var(--error-fg) ${tint}%, var(--surface-elevated))`,
+    };
+  });
 
   // 换了时间范围 / 项目后，点开的那组没了就收起
   const drillCount = !drill ? 0 : drill.kind === 'reason'
@@ -572,38 +581,40 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
           buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, activeGrain)} />
       </Card>
       <div className="grid gap-3.5 lg:grid-cols-2">
-        <Card title={t('errors.byReason')}>
-          {mix.length > 0 && <FailureMix mix={mix} failed={failed} />}
-          {byReason.length === 0 ? (
+        <Card title={t('errors.mix')} subtitle={failed > 0 ? t('errors.mixCount', { count: failed }) : undefined}>
+          {reasonRows.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>
           ) : (
-            <table className="w-full table-fixed border-collapse">
-              <thead>
-                <tr>
-                  <th className={cn(th, 'text-left')}>{t('errors.colReason')}</th>
-                  <th className={cn(th, 'w-[88px] pl-3 text-right')}>{t('errors.colFailed')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byReason.map(([reason, n]) => {
-                  const label = reasonLabel(t, reason);
-                  const props = rowProps({ kind: 'reason', key: reason }, label);
-                  return (
-                    <tr key={reason} {...props}>
-                      <td className={td}>
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {chevron(props['aria-expanded'])}
-                          <span className="truncate" title={reason}>{label}</span>
-                        </span>
-                      </td>
-                      <td className={cn(td, 'pl-3 text-right tabular-nums text-[var(--error-fg)]')}>
-                        <span title={countTitle({ kind: 'reason', key: reason }, n)}>{n}</span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <>
+              <FailureMix rows={reasonRows} failed={failed} />
+              <table className="w-full table-fixed border-collapse">
+                <thead>
+                  <tr>
+                    <th className={cn(th, 'text-left')}>{t('errors.colReason')}</th>
+                    <th className={cn(th, 'w-[88px] pl-3 text-right')}>{t('errors.colFailed')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reasonRows.map(({ reason, label, count, color }) => {
+                    const props = rowProps({ kind: 'reason', key: reason }, label);
+                    return (
+                      <tr key={reason} {...props}>
+                        <td className={td}>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <FailureReasonDot color={color} />
+                            <span className="truncate" title={reason}>{label}</span>
+                            {chevron(props['aria-expanded'])}
+                          </span>
+                        </td>
+                        <td className={cn(td, 'pl-3 text-right tabular-nums text-[var(--error-fg)]')}>
+                          <span title={countTitle({ kind: 'reason', key: reason }, count)}>{count}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
           )}
         </Card>
         <Card
@@ -669,22 +680,26 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   );
 }
 
-/** 失败构成（照 Multica errors-tab ClassComposition）：一条按分类堆满 100% 的红色深浅条 + 图例，分类按次数从多到少 */
-function FailureMix({ mix, failed }: { mix: [FailureClass, number][]; failed: number }) {
+function FailureReasonDot({ color }: { color: string }) {
+  return <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />;
+}
+
+function FailureMix({ rows, failed }: { rows: FailureReasonRow[]; failed: number }) {
   const { t } = useTranslation('teamUsage');
   return (
     <div className="mb-3 flex flex-col gap-2">
       <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface-chip)]" aria-hidden>
-        {mix.map(([c, n]) => (
-          <div key={c} className="h-full" style={{ width: `${(n / failed) * 100}%`, backgroundColor: FAILURE_CLASS_COLOR[c] }} />
+        {rows.map(({ reason, label, count, color }) => (
+          <div key={reason} title={`${label} · ${count}`} className="h-full"
+            style={{ width: `${(count / failed) * 100}%`, backgroundColor: color }} />
         ))}
       </div>
-      <ul aria-label={t('errors.mix')} className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {mix.map(([c, n]) => (
-          <li key={c} className="flex items-center gap-1.5 text-12">
-            <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: FAILURE_CLASS_COLOR[c] }} />
-            <span>{t(`errors.class.${c}`)}</span>
-            <span className="tabular-nums text-[var(--text-tertiary)]">{n}</span>
+      <ul aria-label={t('errors.byReason')} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        {rows.map(({ reason, label, count, color }) => (
+          <li key={reason} className="flex min-w-0 max-w-full items-center gap-1.5 text-12">
+            <FailureReasonDot color={color} />
+            <span className="truncate" title={label}>{label}</span>
+            <span className="shrink-0 tabular-nums text-[var(--text-tertiary)]">{count}</span>
           </li>
         ))}
       </ul>
