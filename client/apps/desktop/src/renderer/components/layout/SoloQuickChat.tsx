@@ -33,6 +33,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
   const { sessions } = useCCSessions();
   const runningSessionIds = useRunningSessionIds();
   const attention = useSessionAttentionKinds();
+  const previousAttention = useRef(attention);
   const { ids: visited, remember, forget } = useQuickChatRecents('solo:' + owner);
   const { ids: readErrors, remember: readError, forget: resetReadError } = useQuickChatRecents('solo-read-error:' + owner, Infinity);
   const { size, expanded } = useFloatingChatState();
@@ -46,8 +47,10 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
   const viewingId = open && sessionId ? sessionId : mainSessionId;
   const seenError = viewingId && attention.get(viewingId) === 'error' ? viewingId : undefined;
   useEffect(() => {
+    const previous = previousAttention.current;
+    previousAttention.current = attention;
     for (const id of readErrors) {
-      if (id !== seenError && (attention.get(id) !== 'error')) resetReadError(id);
+      if (previous.get(id) === 'error' && attention.get(id) !== 'error') resetReadError(id);
     }
     if (seenError && !readErrors.includes(seenError)) readError(seenError);
   }, [attention, readError, readErrors, resetReadError, seenError]);

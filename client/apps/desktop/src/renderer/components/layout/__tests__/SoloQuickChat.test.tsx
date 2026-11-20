@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SoloQuickChat } from '../SoloQuickChat';
 
+const attention = vi.hoisted(() => ({ snapshot: new Map<string, 'done' | 'error'>() }));
+
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'testing-owner' }) }));
 vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <span>Quota</span> }));
@@ -19,7 +21,7 @@ vi.mock('@/features/team/useTeamShortcut', () => ({ shortcutLayerOpen: () => fal
 vi.mock('@/hooks/useSessionRunningStatus', () => ({ useRunningSessionIds: () => new Set(['running-chat']) }));
 vi.mock('@/lib/sessionAttentionStore', () => ({
   clearSessionAttention: vi.fn(),
-  useSessionAttentionKinds: () => new Map([['unread-chat', 'done'], ['error-chat', 'error']]),
+  useSessionAttentionKinds: () => attention.snapshot,
 }));
 vi.mock('@/lib/orcaSessionIdentity', () => ({
   isOrcaWorkerSession: () => false,
@@ -41,6 +43,7 @@ function CurrentPage() {
 
 beforeEach(() => {
   localStorage.clear();
+  attention.snapshot = new Map([['unread-chat', 'done'], ['error-chat', 'error']]);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 });
 
@@ -101,6 +104,26 @@ describe('Solo quick chat', () => {
     expect(footer.queryByRole('button', { name: 'Error chat' })).toBeNull();
     fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.recent' }), { key: 'Enter' });
     expect(screen.getByRole('menuitem', { name: 'Error chat' })).toBeTruthy();
+  });
+
+  it('keeps an already read error dimmed when attention loads after the bar', () => {
+    const view = () => <MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>;
+    const first = render(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Error chat' }));
+    first.unmount();
+
+    attention.snapshot = new Map();
+    const second = render(view());
+    attention.snapshot = new Map([['error-chat', 'error']]);
+    second.rerender(view());
+    const tab = screen.getByRole('button', { name: 'Error chat' });
+    expect(tab.querySelector('[data-quick-chat-unread]')).toBeNull();
+
+    attention.snapshot = new Map();
+    second.rerender(view());
+    attention.snapshot = new Map([['error-chat', 'error']]);
+    second.rerender(view());
+    expect(screen.getByRole('button', { name: 'Error chat' }).querySelector('[data-quick-chat-unread]')).not.toBeNull();
   });
 
   it('uses the floating button in narrow windows', () => {
