@@ -35,11 +35,11 @@ class ClaudeUsageContext:
 class CodexUsageContext:
     def __init__(self, store: Any, operator: Any) -> None:
         self.store, self.operator = store, operator
-        self.requests: dict[str, str] = {}
+        self.requests: dict[str, tuple[str, bool]] = {}
         #: 在途的 turn/start：请求 id → 发起它的会话；回包带出 turn 号后登记，入账按 turn 认会话
         self.turns: dict[str, str] = {}
 
-    def prepare(self, frame: dict) -> None:
+    def prepare(self, frame: dict, *, resume_already_bound: bool = False) -> None:
         method = frame.get("method")
         params = frame.get("params") or {}
         if not isinstance(params, dict):
@@ -48,8 +48,12 @@ class CodexUsageContext:
         if method in ("thread/start", "thread/resume") or (method == "thread/fork" and sid):
             if not isinstance(sid, str) or not sid:
                 raise ValueError("execution session required")
-            self.store.prepare_usage_session(self.operator, sid, "codex")
-            self.requests[json.dumps(frame.get("id"))] = sid
+            if resume_already_bound:
+                if not self._is_bound(sid, params.get("threadId")):
+                    raise ValueError("会话的续接记录已变更，请重试")
+            else:
+                self.store.prepare_usage_session(self.operator, sid, "codex")
+            self.requests[json.dumps(frame.get("id"))] = (sid, resume_already_bound)
         elif method in ("turn/start", "thread/compact/start"):
             native = params.get("threadId")
             bound = self.store.metered_session_ids(self.operator.id, [("codex", native)])
@@ -68,8 +72,16 @@ class CodexUsageContext:
             if isinstance(turn_id, str) and turn_id:
                 self.store.bind_usage_turn(self.operator, turn_sid, turn_id, engine="codex")
             return
-        sid = self.requests.pop(request, None)
-        if sid and "result" in frame:
+        binding = self.requests.pop(request, None)
+        if binding and "result" in frame:
+            sid, resume_already_bound = binding
             native = frame["result"]["thread"]["id"]
+            if resume_already_bound and not self._is_bound(sid, native):
+                return
             self.store.bind_usage_session(self.operator, sid, native, engine="codex")
-            self.store.sync_session_resume(self.operator, sid, "codex", native)
+            if not resume_already_bound:
+                self.store.sync_session_resume(self.operator, sid, "codex", native)
+
+    def _is_bound(self, sid: str, thread_id: str) -> bool:
+        session = self.store.get_session(self.operator, sid)
+        return bool(session and session.get("engine") == "codex" and session.get("resume_id") == thread_id)

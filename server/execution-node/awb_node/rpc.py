@@ -1567,9 +1567,17 @@ class RpcRouter:
             if prev and prev != resume:
                 return {"id": sid, "resume_id": prev, "updated": False}
             try:
-                resume = self.codex.prepare_imported_resume(ctx.operator, s, resume)
+                migrated = self.codex.prepare_imported_resume(ctx.operator, s, resume)
             except CodexError as error:
                 raise RpcError(error.message, error.code) from error
+            if prev == migrated:
+                return {"id": sid, "resume_id": migrated, "updated": False}
+            updated = self.store.bind_migrated_codex_resume(ctx.operator, sid, s.get("resume_id"), migrated)
+            if not updated:
+                current = self.store.get_session(ctx.operator, sid)
+                if not current or current.get("engine") != "codex" or current.get("resume_id") != migrated:
+                    raise RpcError("会话的续接记录已变更，请重试", "session_resume_changed", 409)
+            return {"id": sid, "resume_id": migrated, "updated": updated}
         if prev == resume:
             return {"id": sid, "resume_id": resume, "updated": False}
         self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)

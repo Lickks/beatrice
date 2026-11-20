@@ -1461,22 +1461,32 @@ class CodexHost:
             log.warning("could not prepare imported Codex rollout operator=%s error=%s", operator.id, type(error).__name__)
             raise CodexError("无法准备导入的 Codex 历史，请检查节点上的会话记录", "codex_import_resume_failed") from error
 
-    def _prepare_legacy_import_frame(self, store: Any, operator: Operator, frame: dict) -> None:
+    def _prepare_legacy_import_frame(self, store: Any, operator: Operator, frame: dict) -> bool:
         params = frame.get("params")
         if not isinstance(params, dict):
-            return
+            return False
         sid, thread_id = params.get("awbSessionId"), params.get("threadId")
         if not isinstance(sid, str) or not isinstance(thread_id, str):
-            return
+            return False
         session = store.get_session(operator, sid)
         if not session or not is_codex_import(session, thread_id):
-            return
+            return False
         bound = session.get("resume_id")
-        if bound == thread_id:
-            params["threadId"] = self.prepare_imported_resume(operator, session, thread_id)
-        elif bound == migrated_thread_id(sid, thread_id, self._managed_provider()):
-            # Another connection may have repaired this binding since the client read it.
+        if bound != thread_id:
+            if bound != migrated_thread_id(sid, thread_id, self._managed_provider()):
+                raise CodexError("会话的续接记录已变更，请重试", "session_resume_changed")
+            # Another connection repaired the binding after the client read it.
             params["threadId"] = bound
+            return True
+        migrated = self.prepare_imported_resume(operator, session, thread_id)
+        if migrated == thread_id:
+            return False
+        if not store.bind_migrated_codex_resume(operator, sid, thread_id, migrated):
+            current = store.get_session(operator, sid)
+            if not current or current.get("engine") != "codex" or current.get("resume_id") != migrated:
+                raise CodexError("会话的续接记录已变更，请重试", "session_resume_changed")
+        params["threadId"] = migrated
+        return True
 
     def rollout_path(self, operator_id: str, thread_id: str) -> Path | None:
         """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。
@@ -1816,9 +1826,10 @@ class CodexHost:
                         return
             if usage_context is not None:
                 try:
-                    if frame.get("method") == "thread/resume":
-                        await asyncio.to_thread(self._prepare_legacy_import_frame, store, operator, frame)
-                    await asyncio.to_thread(usage_context.prepare, frame)
+                    resume_already_bound = frame.get("method") == "thread/resume" and await asyncio.to_thread(
+                        self._prepare_legacy_import_frame, store, operator, frame,
+                    )
+                    await asyncio.to_thread(usage_context.prepare, frame, resume_already_bound=resume_already_bound)
                 except CodexError as error:
                     await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
                         "code": -32600, "message": error.message, "data": {"code": error.code}

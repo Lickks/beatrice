@@ -551,6 +551,31 @@ def test_codex_context_binds_each_multiplexed_thread_before_turn(store):
         CodexUsageContext(store, other).prepare({"id": 4, "method": "thread/start", "params": {"awbSessionId": lead}})
 
 
+def test_migrated_import_cannot_restore_a_cleared_binding(store):
+    from awb_node.session.usage_context import CodexUsageContext
+
+    op, sid = _setup(store, "codex")
+    store.update_session(sid, resume_id=CLI_UUID)
+    assert store.bind_migrated_codex_resume(op, sid, CLI_UUID, THREAD)
+    bridge = CodexUsageContext(store, op)
+    bridge.prepare(
+        {"id": 1, "method": "thread/resume", "params": {"awbSessionId": sid, "threadId": THREAD}},
+        resume_already_bound=True,
+    )
+    store.update_session(sid, clear_resume_id=True)
+    assert not store.bind_migrated_codex_resume(op, sid, CLI_UUID, THREAD)
+    bridge.observe({"id": 1, "result": {"thread": {"id": THREAD}}})
+    assert store.get_session(op, sid)["resume_id"] is None
+    assert store.metered_session_ids(op.id, [("codex", THREAD)]) == {}
+    with pytest.raises(ValueError, match="会话的续接记录已变更"):
+        bridge.prepare(
+            {"id": 2, "method": "thread/resume", "params": {"awbSessionId": sid, "threadId": THREAD}},
+            resume_already_bound=True,
+        )
+    store.set_session_engine(op, sid, "claude")
+    assert not store.bind_migrated_codex_resume(op, sid, None, THREAD)
+
+
 def test_claude_context_requires_account_session_before_send_and_reattach(store):
     from awb_node.session.usage_context import ClaudeUsageContext
     op, sid = _setup(store, "claude")

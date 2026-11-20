@@ -227,6 +227,23 @@ class SessionMixin:
         with self._session() as s:
             s.execute(stmt)
 
+    def bind_migrated_codex_resume(
+        self, operator: Operator, session_id: str, previous: str | None, migrated: str,
+    ) -> bool:
+        """Switch the binding only while it still points at the imported thread."""
+        stmt = (
+            update(SessionRow)
+            .where(
+                SessionRow.operator_id == operator.id,
+                SessionRow.id == session_id,
+                SessionRow.engine == "codex",
+                SessionRow.resume_id == previous,
+            )
+            .values(resume_id=migrated, updated_at=_now())
+        )
+        with self._session() as s:
+            return s.execute(stmt).rowcount == 1
+
     def clear_operator_session_rows(self, operator: Operator) -> dict[str, int]:
         """只删该账号的会话、工作区登记和记账绑定，用量明细与汇总一律不碰。
 
