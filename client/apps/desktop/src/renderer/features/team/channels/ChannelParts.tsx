@@ -163,6 +163,7 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
                 error={error?.field === f.key ? error.message : undefined}>
                 {(control) => (
                   <Input {...control} autoFocus={i === 0} secret={f.secret} mono value={values[f.key] ?? ''}
+                    secretTipContentClassName="z-[10001]"
                     onChange={(v) => { setValues({ ...values, [f.key]: v }); setError(null); }} />
                 )}
               </FormField>

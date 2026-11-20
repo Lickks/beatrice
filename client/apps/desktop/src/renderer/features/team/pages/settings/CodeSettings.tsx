@@ -439,6 +439,7 @@ function ConnectDialog({ open, base, onOpenChange, onConnected }: {
           error={error?.field === 'token' ? error.message : tokenMissing ? t('code.connectError.tokenRequired') : undefined}>
           {(control) => (
             <Input {...control} secret mono value={form.access_token} onChange={(access_token) => edit({ access_token })}
+              secretTipContentClassName="z-[10001]"
               onBlur={() => setTouched((s) => ({ ...s, token: true }))} />
           )}
         </FormField>
