@@ -4,10 +4,9 @@
 会话一起断。等内核 OOM 动手已经晚了，所以这里按「持续卡在内存回收上」提前判定，
 杀掉沙箱里占内存最多的工具进程。引擎本体和 daemon 不动，它们一死所有会话都断。
 
-判定条件同时满足才动手（见 :func:`under_pressure`）：可用内存低于总量的 15%，且
-最近 10 秒内存 PSI full 不低于 20%。用 10 秒均值不用 60 秒：60 秒均值涨得慢，等它
-过线时可用内存往往已经回升，整段卡顿一次都没出手。内核没有 PSI 时不动手（RHEL 系
-默认关着，要加内核参数 ``psi=1``）。容器设了内存上限
+常规判定要求可用内存低于 15%，且最近 10 秒内存 PSI full 不低于 20%。
+swap 接近耗尽、可用内存已偏低且快速下降时提前处理，避免等到 PSI 飙升才行动。
+容器设了内存上限
 （cgroup v2 ``memory.max``）时，总量、可用和 PSI 都按本容器的 cgroup 算：宿主
 ``/proc/meminfo`` 看不到容器快撞上限，等它告急时容器里的 OOM 早就动手了。
 
@@ -20,8 +19,7 @@
 写的时候降到那个进程自己的 uid/gid：生产容器没有 ``CAP_SYS_PTRACE``，root 打不开
 别的账号进程的 ``/proc/<pid>/fd``。写不成不影响杀。
 
-采样放在独立线程：事件循环卡住时它正是最该工作的时候。每次采样后把最近几条写进
-状态文件，正常退出时删掉；启动时文件还在，说明上次没走完关停，把现场打到日志。
+采样放在独立线程：事件循环卡住时它正是最该工作的时候。另一个线程把最近几条采样写进状态文件，正常退出时删掉；启动时文件还在，说明上次没走完关停，把现场打到日志。
 SIGKILL 和段错误都留不下日志，只能这样事后补。
 """
 
@@ -48,6 +46,9 @@ INTERVAL_S = 15.0
 COOLDOWN_S = 30.0
 AVAILABLE_RATIO = 0.15
 PSI_FULL_AVG10 = 20.0
+EARLY_AVAILABLE_RATIO = 0.25
+EARLY_DROP_RATIO = 0.02
+EARLY_SWAP_FREE_RATIO = 0.05
 #: 账号的工具进程合计比这小，杀了也救不回来，不值得让用户丢一条命令。
 MIN_VICTIM_BYTES = 1024**3
 KEPT_SAMPLES = 20
@@ -141,16 +142,23 @@ def read_sample(proc_root: Path = Path("/proc"), cgroup_dir: Path | None = None)
         if fields:
             mem[key] = int(fields[0]) * 1024
     total, available = mem["MemTotal"], mem["MemAvailable"]
+    swap_total, swap_free = mem.get("SwapTotal", 0), mem.get("SwapFree", 0)
     psi_memory = _read(proc_root / "pressure" / "memory")
     limited = _cgroup_memory(cgroup_dir)
-    if limited is not None:
+    if limited is not None and cgroup_dir is not None:
         total, available, psi_memory = limited
+        swap_limit = (_read(cgroup_dir / "memory.swap.max") or "").strip()
+        if swap_limit.isdigit():
+            swap_current = (_read(cgroup_dir / "memory.swap.current") or "").strip()
+            limit = int(swap_limit)
+            swap_total = min(swap_total, limit)
+            swap_free = min(swap_free, max(0, limit - int(swap_current))) if swap_current.isdigit() else swap_total
     return Sample(
         at=time.time(),
         mem_total=total,
         mem_available=available,
-        swap_total=mem.get("SwapTotal", 0),
-        swap_free=mem.get("SwapFree", 0),
+        swap_total=swap_total,
+        swap_free=swap_free,
         psi_memory_full_avg60=_psi_full(psi_memory),
         psi_io_full_avg60=_psi_full(_read(proc_root / "pressure" / "io")),
         oom_kill=_oom_kill_count(_read(proc_root / "vmstat")),
@@ -164,6 +172,18 @@ def under_pressure(sample: Sample) -> bool:
     return (
         sample.mem_available < sample.mem_total * AVAILABLE_RATIO
         and sample.psi_memory_full_avg10 >= PSI_FULL_AVG10
+    )
+
+
+def _rapid_drop_with_exhausted_swap(sample: Sample, previous: Sample | None) -> bool:
+    return (
+        previous is not None
+        and 0 < sample.at - previous.at <= 2 * INTERVAL_S
+        and previous.mem_total == sample.mem_total
+        and sample.swap_total > 0
+        and sample.swap_free <= sample.swap_total * EARLY_SWAP_FREE_RATIO
+        and sample.mem_available < sample.mem_total * EARLY_AVAILABLE_RATIO
+        and previous.mem_available - sample.mem_available >= sample.mem_total * EARLY_DROP_RATIO
     )
 
 
@@ -321,10 +341,13 @@ class MemoryGuard:
         self.state_path = data_dir / "memory-guard-samples.json"
         self.fatal_path = data_dir / "node-fatal.log"
         self._samples: list[dict[str, Any]] = []
+        self._previous: Sample | None = None
         self.on_sample: Callable[[dict[str, Any]], None] | None = None
         self._next_action_at = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._history_ready = threading.Event()
+        self._history_thread: threading.Thread | None = None
         self._fatal_file: TextIO | None = None
 
     def report_previous_run(self) -> None:
@@ -352,16 +375,38 @@ class MemoryGuard:
         sample = read_sample(self.proc_root, self.cgroup_dir)
         if sample is None:
             return
-        if under_pressure(sample) and time.time() >= self._next_action_at:
+        pressured = under_pressure(sample) or _rapid_drop_with_exhausted_swap(sample, self._previous)
+        self._previous = sample
+        if pressured and time.time() >= self._next_action_at:
             self._next_action_at = time.time() + COOLDOWN_S
             self._relieve(sample)
         latest = asdict(sample)
         self._samples = [*self._samples[-(KEPT_SAMPLES - 1):], latest]
         if on_sample := self.on_sample:
             on_sample(latest)
+        self._history_ready.set()
+
+    def _write_history(self) -> None:
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"samples": self._samples}))
         os.replace(tmp, self.state_path)
+
+    def _persist_history(self) -> None:
+        while True:
+            self._history_ready.wait()
+            self._history_ready.clear()
+            if self._stop.is_set():
+                break
+            try:
+                self._write_history()
+            except OSError:
+                log.exception("memory guard: failed to write sample history")
+        # 只有持久化线程接触这些文件，防止最后一次写入覆盖关停清理。
+        try:
+            self.state_path.with_suffix(".tmp").unlink(missing_ok=True)
+            self.state_path.unlink(missing_ok=True)
+        except OSError:
+            log.exception("memory guard: failed to remove sample history")
 
     def latest(self) -> dict[str, Any] | None:
         """最近一次采样，长轮询时报给控制面决定还能不能放新运行；还没采过或读不到 /proc 时为 ``None``。"""
@@ -417,16 +462,22 @@ class MemoryGuard:
         faulthandler.enable(file=self._fatal_file, all_threads=True)
         sample = read_sample(self.proc_root, self.cgroup_dir)
         if sample is None or sample.psi_memory_full_avg10 is None:
-            log.warning("memory guard: kernel PSI unavailable, guard will not stop processes")
+            log.warning("memory guard: kernel PSI unavailable, using swap and memory trend only")
+        self._history_thread = threading.Thread(target=self._persist_history, name="memory-guard-history", daemon=True)
+        self._history_thread.start()
         self.tick()
         self._thread = threading.Thread(target=self._run, name="memory-guard", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._history_ready.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
         if self._fatal_file is not None:
             faulthandler.disable()
             self._fatal_file.close()
-        self.state_path.unlink(missing_ok=True)
+        if self._history_thread is not None:
+            self._history_thread.join(timeout=2.0)
+            if self._history_thread.is_alive():
+                log.warning("memory guard: sample history cleanup timed out")

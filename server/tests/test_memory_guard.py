@@ -8,6 +8,8 @@ import logging
 import os
 import signal
 import sys
+import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -95,6 +97,61 @@ def test_no_psi_never_counts_as_pressure(proc):
     assert mg.under_pressure(mg.read_sample(proc)) is False
 
 
+@pytest.mark.parametrize(("stable", "expected_index"), [(False, 5), (True, None)])
+def test_replay_swap_exhaustion_before_psi_spikes(tmp_path, proc, monkeypatch, stable, expected_index):
+    # 16:02:25 起，每 15 秒一个样本，按故障现场的 MiB 和 PSI 回放。
+    readings = [(9622, 152, 1.63), (8026, 0, 3.08), (7072, 0, 2.02),
+                (6371, 0, 1.36), (5189, 0, 3.91), (3253, 0, 4.16),
+                (3618, 0, 1.46), (2893, 0, 0.73), (1950, 0, 2.38)]
+    base = mg.read_sample(proc)
+    write_process(proc, 10, rss_kb=4745 * 1024)
+    write_process(proc, 11, rss_kb=3987 * 1024)
+    guard, killed = make_guard(tmp_path, proc)
+    mib = 1024**2
+    for index, (available, swap_free, psi) in enumerate(readings):
+        sample = replace(base, at=1000 + index * 15, mem_total=15474 * mib,
+                         mem_available=(1950 if stable else available) * mib, swap_free=swap_free * mib,
+                         psi_memory_full_avg10=psi)
+        monkeypatch.setattr(mg, "read_sample", lambda *_: sample)
+        guard.tick()
+        if killed:
+            assert index == expected_index
+            assert killed == [(10, signal.SIGKILL)]
+            break
+    else:
+        assert expected_index is None
+
+
+def test_slow_history_write_does_not_hold_up_guard(tmp_path, proc, monkeypatch):
+    write_system(proc, available_kb=6 * GIB_KB)
+    guard, killed = make_guard(tmp_path, proc)
+    write_process(proc, 10, rss_kb=4 * GIB_KB)
+    started = threading.Event()
+    release = threading.Event()
+    original = Path.write_text
+
+    def blocked_write(path, *args, **kwargs):
+        if path == guard.state_path.with_suffix(".tmp"):
+            started.set()
+            assert release.wait(5)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", blocked_write)
+    monkeypatch.setattr(mg, "INTERVAL_S", 0.05)
+    try:
+        guard.start()
+        assert started.wait(2)
+        acted = threading.Event()
+        guard.kill = lambda pid, sig: (killed.append((pid, sig)), acted.set())
+        write_system(proc, available_kb=GIB_KB)
+        assert acted.wait(2)
+        assert killed == [(10, signal.SIGKILL)]
+    finally:
+        release.set()
+        guard.stop()
+    assert not guard.state_path.exists()
+
+
 def test_victim_is_largest_tool_process_counting_swap(proc):
     write_process(proc, 10, rss_kb=2 * GIB_KB)
     write_process(proc, 11, rss_kb=GIB_KB, swap_kb=3 * GIB_KB)
@@ -172,6 +229,18 @@ def test_container_limit_is_judged_by_cgroup_not_host(tmp_path, proc):
     assert mg.under_pressure(sample) is True
 
 
+def test_container_without_swap_ignores_host_swap_exhaustion(tmp_path, proc):
+    meminfo = proc / "meminfo"
+    meminfo.write_text(meminfo.read_text().replace(f"SwapFree: {GIB_KB}", "SwapFree: 0"))
+    cg = write_cgroup(tmp_path / "cg", current=4 * 1024**3, psi_full=1.0)
+    (cg / "memory.swap.max").write_text("0\n")
+    previous = mg.read_sample(proc, cg)
+    (cg / "memory.current").write_text(str(7 * 1024**3))
+    sample = replace(mg.read_sample(proc, cg), at=previous.at + 15)
+    assert not mg._rapid_drop_with_exhausted_swap(sample, previous)
+    assert sample.swap_total == sample.swap_free == 0
+
+
 def test_reclaimable_page_cache_counts_as_available(tmp_path, proc):
     cg = write_cgroup(tmp_path / "cg", current=int(7.5 * 1024**3), inactive_file=4 * 1024**3)
     assert mg.under_pressure(mg.read_sample(proc, cg)) is False
@@ -245,7 +314,7 @@ def test_process_gone_before_kill_does_not_raise(tmp_path, proc):
 
     guard.kill = gone
     guard.tick()
-    assert guard.state_path.exists()
+    assert guard.latest() is not None
 
 
 def test_clean_stop_leaves_nothing_to_report(tmp_path, proc, caplog):
@@ -261,7 +330,8 @@ def test_clean_stop_leaves_nothing_to_report(tmp_path, proc, caplog):
 def test_abnormal_exit_is_reported_on_next_start(tmp_path, proc, caplog):
     write_system(proc, psi_full=1.0, oom_kill=5)
     dead, _ = make_guard(tmp_path, proc)
-    dead.tick()  # 只采样、没收尾，等于进程被硬杀
+    dead.tick()
+    dead._write_history()  # 已保存采样，进程未走关停清理
     dead.fatal_path.write_text("Fatal Python error: Segmentation fault\n")
     write_system(proc, psi_full=1.0, oom_kill=8)
 
@@ -290,6 +360,7 @@ def test_samples_keep_only_recent_window(tmp_path, proc):
     guard, _ = make_guard(tmp_path, proc)
     for _ in range(mg.KEPT_SAMPLES + 5):
         guard.tick()
+    guard._write_history()
     assert len(json.loads(guard.state_path.read_text())["samples"]) == mg.KEPT_SAMPLES
 
 
