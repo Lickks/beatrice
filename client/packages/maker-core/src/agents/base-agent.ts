@@ -1567,6 +1567,7 @@ export interface AgentSessionHandle {
    * 工具结果边界再调用，并对悬挂/失败做有界的 unconfirmed 降级。
    */
   requestGracefulStop?(opts?: { signal?: AbortSignal }): Promise<void>;
+  reconnectTurn?(): void;
 
   /** Provider turn identity when the adapter exposes one (currently Codex). */
   getCurrentTurnId?(): string | null;

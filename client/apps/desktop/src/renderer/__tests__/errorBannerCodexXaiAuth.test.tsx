@@ -133,6 +133,28 @@ describe('ErrorBanner Codex 401 on Beatrice Server (AWB) sessions', () => {
 });
 
 describe('ErrorBanner network retry guidance', () => {
+  it('reconnects the original Codex turn without invoking a send retry', async () => {
+    const onRetry = vi.fn();
+    const onReconnectTurn = vi.fn(async () => {});
+    const props = {
+      error: 'Connection interrupted',
+      retryText: 'previous message',
+      onRetry,
+      onReconnectTurn,
+      isRecoverable: true,
+    };
+    const { rerender } = render(createElement(ErrorBanner, {
+      ...props, errorReason: 'codex-turn-reconnecting',
+    }));
+    expect(screen.getByText('chat.errorBanner.codexTurnReconnecting')).toBeTruthy();
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+    expect(screen.queryByTitle('chat.errorBanner.reconnectTurn')).toBeNull();
+
+    rerender(createElement(ErrorBanner, { ...props, errorReason: 'codex-turn-reconnect-required' }));
+    await act(async () => { fireEvent.click(screen.getByTitle('chat.errorBanner.reconnectTurn')); });
+    expect(onReconnectTurn).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
   it('shows Codex reconnect progress while the turn keeps running', () => {
     render(createElement(ErrorBanner, {
       error: 'Reconnecting... 3/5',

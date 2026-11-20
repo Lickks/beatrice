@@ -27156,6 +27156,82 @@ describe('CodexAgent turn lifecycle', () => {
     await handle.close();
   });
 
+  it.each([
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress' },
+    { workingDir: 'ssh://host/repo', remoteHostId: 'host', status: 'completed' },
+  ] as const)('reconnects an accepted AWB-backed turn ($workingDir, $status) without sending again', async ({
+    workingDir, remoteHostId, status,
+  }) => {
+    const agent = new CodexAgent(createDeps({}, {
+      prepareRemoteCodexSession: async () => ({ config: {} }),
+    }));
+    const existing = { id: 'existing', type: 'agentMessage', text: 'already displayed' };
+    const missed = { id: 'missed', type: 'agentMessage', text: 'saved during disconnect' };
+    const threadId = 'start-thread-id';
+    const turnId = 'turn-1';
+    let finishRead: (() => void) | undefined;
+    const historyBarrier = new Promise<void>((resolve) => { finishRead = resolve; });
+    const host = installFakeHost(agent, async (method, params) => {
+      if (method === Method.TurnStart) return { turn: { id: turnId } };
+      if (method === Method.ThreadResume) return { thread: { id: threadId } };
+      if (method === Method.ThreadTurnsList) {
+        const full = (params as { itemsView: string }).itemsView === 'full';
+        if (full) await historyBarrier;
+        return { data: [{ id: turnId, status, items: full ? [existing, missed] : [] }] };
+      }
+    }, { userAgent: 'mock-codex/0.158.0' });
+    const handle = await agent.startSession({ sessionId: 'reconnect-same-turn', model: 'gpt-5.4', workingDir, remoteHostId });
+    const events: AgentEvent[] = [];
+    const collect = (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+    try {
+      await handle.send({ type: 'user', content: 'original request' });
+      const handlers = host.getThreadHandlers()!;
+      handlers.itemCompleted?.({ threadId, turnId, item: existing });
+      handlers.error?.({
+        threadId, turnId: '', willRetry: false, scope: 'transport',
+        error: { message: 'peer closed ws (code=1006)' },
+      });
+      handle.reconnectTurn?.();
+      handle.reconnectTurn?.();
+      expect(handle.isTurnRunning?.()).toBe(true);
+      await expect(handle.send({ type: 'user', content: 'continue' })).rejects.toThrow('before sending');
+      await expect(handle.steer?.({ type: 'user', content: 'continue' })).rejects.toThrow('before sending');
+      await waitForExpectation(() => expect(host.request).toHaveBeenCalledWith(Method.ThreadTurnsList,
+        expect.objectContaining({ itemsView: 'full' }), expect.anything()));
+      finishRead?.();
+      await waitForExpectation(() => {
+        expect(events).toContainEqual(expect.objectContaining({
+          type: 'text', data: expect.objectContaining({ text: missed.text, isFinal: true }),
+        }));
+      });
+
+      if (status === 'inProgress') {
+        expect(handle.isTurnRunning?.()).toBe(true);
+        const reattached = host.getThreadHandlers()!;
+        reattached.itemCompleted?.({ threadId, turnId, item: missed });
+        reattached.itemCompleted?.({
+          threadId, turnId, item: { id: 'live', type: 'agentMessage', text: 'live output' },
+        });
+        reattached.turnCompleted?.({ threadId, turn: { id: turnId, status: 'completed' } });
+        await waitForExpectation(() => expect(events.some((event) => event.data?.text === 'live output')).toBe(true));
+      }
+      await waitForExpectation(() => expect(events.filter((event) => event.type === 'done')).toHaveLength(1));
+      expect(events.filter((event) => event.type === 'text' && event.data?.isFinal).map((event) => event.data.text))
+        .toEqual(status === 'inProgress' ? [existing.text, missed.text, 'live output'] : [existing.text, missed.text]);
+      expect(events.some((event) => event.type === 'error' && event.data?.isTerminal)).toBe(false);
+      expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(1);
+      expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadTurnsList)).toHaveLength(2);
+      expect(host.subscribeThread).toHaveBeenCalledTimes(2);
+      expect(handle.isTurnRunning?.()).toBe(false);
+    } finally {
+      finishRead?.();
+      await handle.close();
+      await collect;
+    }
+  });
+
   it('re-subscribes before the next send after an idle transport terminal error', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);

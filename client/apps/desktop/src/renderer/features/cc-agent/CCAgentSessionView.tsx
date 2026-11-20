@@ -3473,6 +3473,10 @@ export function CCAgentSessionView({
         toast.warning(awbWorkspaceReadOnlyMessage);
         return false;
       }
+      if (errorReason === 'codex-turn-reconnecting' || errorReason === 'codex-turn-reconnect-required') {
+        toast.warning(t('chat.errorBanner.codexTurnReconnectRequired'));
+        return false;
+      }
       const deliveryMode = opts?.deliveryMode ?? 'queue';
       const navigationRequestVersion =
         !opts?.literalText && matchNavigationCommandName(message)
@@ -3706,6 +3710,7 @@ export function CCAgentSessionView({
       sessionHandoffPreparing,
       awbWorkspaceForeign,
       awbWorkspaceReadOnlyMessage,
+      errorReason,
     ],
   );
 
@@ -4832,6 +4837,7 @@ export function CCAgentSessionView({
                 isRecoverable={errorIsRecoverable}
                 retryText={errorRetryText}
                 onRetry={handleRetry}
+                onReconnectTurn={sessionId ? () => makerChatStore.reconnectTurn(sessionId) : undefined}
                 onContinueAfterError={canContinueError ? handleContinueAfterError : undefined}
                 onSilentStopContinue={handleSilentStopContinue}
                 onContinueAfterUsageReset={

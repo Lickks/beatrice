@@ -935,6 +935,10 @@ export class Session {
     };
   }
 
+  reconnectTurn(): void {
+    this.handle.reconnectTurn?.();
+  }
+
   async requestGracefulStop(): Promise<SessionGracefulStopResult> {
     const reservation = this.sendReservation;
     if (reservation) return this.requestGracefulStopForReservation(reservation);

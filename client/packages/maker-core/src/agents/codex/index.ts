@@ -10863,6 +10863,131 @@ export class CodexAgent extends BaseAgent {
     };
 
     // ── subscribeThread: notification 路由 + approval handlers ─────────────
+    // An AWB socket can close while the daemon keeps executing the accepted turn.
+    const completedAssistantItems = new Set<string>();
+    let disconnectedTurn: {
+      turnId: string;
+      connectionGeneration: number;
+      recovery: Promise<void> | null;
+      completed: TurnCompletedParams | null;
+    } | null = null;
+
+    function recoverDisconnectedTurn(): Promise<void> {
+      const disconnected = disconnectedTurn;
+      if (!disconnected || closed) return Promise.resolve();
+      if (disconnected.recovery) return disconnected.recovery;
+
+      eventQueue.push({
+        type: 'error',
+        data: {
+          message: 'Reconnecting to the current Codex turn.',
+          reason: 'codex-turn-reconnecting',
+          isTerminal: false,
+        },
+        source: 'codex',
+      });
+      disconnected.recovery = Promise.resolve().then(async () => {
+        const timeoutMs = 5_000;
+        const isCurrent = () =>
+          !closed && disconnectedTurn === disconnected && currentTurnId === disconnected.turnId;
+        for (let attempt = 0; attempt < 3 && isCurrent(); attempt += 1) {
+          const connectionGeneration = disconnected.connectionGeneration;
+          const recoveryThreadId = threadId;
+          try {
+            assertCurrentHost('reconnect active Codex turn');
+            await host.ensureStartedWithTimeout(timeoutMs, 'reconnect active Codex turn');
+            if (!isCurrent()) return;
+            if (connectionGeneration !== disconnected.connectionGeneration) continue;
+            resubscribeAfterTransportErrorIfNeeded();
+            const readTurn = async (itemsView: ThreadTurnsListParams['itemsView']) => {
+              const response = await host.request<ThreadTurnsListResponse>(
+                Method.ThreadTurnsList,
+                { threadId: recoveryThreadId, limit: 1, sortDirection: 'desc', itemsView },
+                { timeoutMs },
+              );
+              const turn = response.data.find(({ id }) => id === disconnected.turnId);
+              if (!turn || !['inProgress', 'completed', 'failed', 'interrupted'].includes(turn.status)) {
+                throw new Error('Codex did not confirm the original turn status');
+              }
+              return turn;
+            };
+            const observed = await readTurn('notLoaded');
+            if (!isCurrent()) return;
+            if (connectionGeneration !== disconnected.connectionGeneration) continue;
+            if (observed.status === 'inProgress') {
+              const resumed = await host.request<ThreadResumeResponse>(
+                Method.ThreadResume,
+                {
+                  threadId: recoveryThreadId,
+                  cwd: opts.workingDir,
+                  excludeTurns: true,
+                  config: { beatrice_client_session_id: sid },
+                },
+                { timeoutMs },
+              );
+              if (resumed.thread.id !== recoveryThreadId) {
+                throw new Error('Codex returned a different thread during reconnect');
+              }
+            }
+            if (!isCurrent()) return;
+            if (connectionGeneration !== disconnected.connectionGeneration) continue;
+
+            // Read again after attaching so completion during reconnect cannot be missed.
+            const turn = await readTurn('full');
+            if (!isCurrent()) return;
+            if (connectionGeneration !== disconnected.connectionGeneration) continue;
+            assertCurrentHost('apply reconnected Codex turn');
+            for (const item of turn.items ?? []) {
+              if (typeof item !== 'object' || item === null) continue;
+              const message = item as ItemEnvelope;
+              if (message.type !== 'agentMessage' ||
+                typeof message.id !== 'string' || typeof message.text !== 'string') continue;
+              handlers.itemCompleted?.({
+                threadId: recoveryThreadId, turnId: disconnected.turnId, item: message,
+              });
+            }
+            const completion = disconnected.completed ?? (turn.status === 'inProgress'
+              ? null : { threadId: recoveryThreadId, turn });
+            disconnectedTurn = null;
+            if (completion) {
+              handleTurnCompleted(completion);
+            } else {
+              armUpstreamIdle();
+              eventQueue.push({
+                type: 'status',
+                data: {
+                  status: 'Generating...', ...liveUsageSnapshot(), isRunning: true, codexTurnReconnected: true,
+                },
+                source: 'codex',
+              });
+            }
+            return;
+          } catch (error) {
+            if (!isCurrent()) return;
+            log.warn('could not reconnect the active Codex turn', {
+              threadId: recoveryThreadId,
+              turnId: disconnected.turnId,
+              error: redactSensitiveText(error instanceof Error ? error.message : String(error)),
+            });
+          }
+          if (attempt < 2 && isCurrent()) await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+        }
+        if (!isCurrent()) return;
+        eventQueue.push({
+          type: 'error',
+          data: {
+            message: 'Reconnect to check whether the current Codex turn is still running.',
+            reason: 'codex-turn-reconnect-required',
+            isTerminal: false,
+          },
+          source: 'codex',
+        });
+      }).finally(() => {
+        disconnected.recovery = null;
+      });
+      return disconnected.recovery;
+    }
+
     const handlers: ThreadEventHandlers = {
       mcpStartupStatus: ({ name, status }) => {
         if (status === 'failed' && typeof name === 'string') failedMcpServers.add(name);
@@ -10874,6 +10999,7 @@ export class CodexAgent extends BaseAgent {
       // targetsPendingTurn 要求非空 turnId、wasTurnRunning 不含 overload retry，
       // pending/retry 会话会收不了口（busy 永久卡死）。所以由这里统一收口。
       hostForcedRetire: ({ reason }) => {
+        disconnectedTurn = null;
         sessionHostForceRetired = true;
         subscriptionInvalidatedByTransport = false;
         resetCodexGenerationTiming(translatorRt);
@@ -11198,6 +11324,10 @@ export class CodexAgent extends BaseAgent {
         publishTurnDiff(threadId, params.turnId, params.diff);
       },
       turnCompleted: (params) => {
+        if (disconnectedTurn?.turnId === params.turn.id) {
+          disconnectedTurn.completed ??= params;
+          return;
+        }
         if (ownsManualCompact(params.turn.id)) {
           const message = params.turn.error?.message;
           finishManualCompact(params.turn.status === 'completed' ? undefined : (
@@ -11458,6 +11588,10 @@ export class CodexAgent extends BaseAgent {
           producedOutputTurnIds.add(params.turnId);
         }
         if (interceptAsyncUserInput(params, 'completed')) return;
+        if (awbBacked && params.item.type === 'agentMessage' && currentTurnId === params.turnId) {
+          if (completedAssistantItems.has(params.item.id)) return;
+          completedAssistantItems.add(params.item.id);
+        }
         noteAssistantReplyCandidate(params.turnId, params.item);
         completeActiveToolContext(params.item, params.turnId);
         rememberYieldedExecCells(params.turnId, params.item, 'completed');
@@ -11654,6 +11788,18 @@ export class CodexAgent extends BaseAgent {
         const isTransportError = params.scope === 'transport';
         if (isTransportError) {
           subscriptionInvalidatedByTransport = true;
+          const acceptedTurnId = currentTurnId;
+          if (awbBacked && !reviewMode && !closed && !manualCompact &&
+              !reconnectStallCleanupTurnId && isTurnInFlight && acceptedTurnId) {
+            disconnectedTurn ??= {
+              turnId: acceptedTurnId, connectionGeneration: 0, recovery: null, completed: null,
+            };
+            disconnectedTurn.connectionGeneration += 1;
+            clearReconnectStall();
+            clearUpstreamIdle();
+            void recoverDisconnectedTurn();
+            return;
+          }
           // 订阅已作废(app-server 崩了 / IO 断开)→ 后代通知**永远不会再到**,而 tracker 只靠
           // 后代 turn/completed 写终态。不在这里收口,渲染端会一直留着最后一帧 running:进程
           // 早就死了,子代理卡还在原地转圈(review)。这条路径与 close() / cleanup-failure 是
@@ -11948,6 +12094,7 @@ export class CodexAgent extends BaseAgent {
         // 与 translator 的 terminal 判定保持一致：willRetry=false 或缺省都视为终态。
         if (!isTerminalError) return;
         const terminalTurnId = effectiveParams.turnId || currentTurnId;
+        if (disconnectedTurn?.turnId === terminalTurnId) disconnectedTurn = null;
         if (turnReplayRetryScheduled) {
           // 死掉的 turn **必须**落墓碑：app-server 随后还会为它发正常的
           // turn/completed(failed)，没有墓碑 handleTurnCompleted 就会 emit terminal
@@ -12010,6 +12157,7 @@ export class CodexAgent extends BaseAgent {
     ): Promise<void> {
       if (closed) return;
       closed = true;
+      disconnectedTurn = null;
       finishManualCompact(new Error('Codex session closed during compaction'));
       cancelInteractionContinuation('session_closed', true);
       translatorRt.samplingSegments.clear();
@@ -12089,7 +12237,12 @@ export class CodexAgent extends BaseAgent {
         }
       },
 
+      reconnectTurn() {
+        void recoverDisconnectedTurn();
+      },
+
       async send(message: UserMessage, sendOpts?: SendOptions) {
+        if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before sending');
         if (manualCompact) throw new Error('Cannot send while Codex is compacting');
         if (rejectClosedOrCancelledSend(sendOpts, 'before start')) {
           return;
@@ -12126,6 +12279,7 @@ export class CodexAgent extends BaseAgent {
         // 到达"时会读到上一个 turn 的状态(review #844 codex P1); 按 id 记账后这类乱序
         // 不再影响判定, 也不会再被别的 turn(含被 Stop 的旧 send 的孤儿)污染。
         const mySendGen = ++sendGeneration;
+        completedAssistantItems.clear();
         isTurnStartPending = true;
         usageTracker.beginTurn();
         log.debug('send ▶ user message', {
@@ -12861,6 +13015,7 @@ export class CodexAgent extends BaseAgent {
         if (manualCompact) throw new Error('Cannot steer while Codex is compacting');
         rejectIfCancelled(sendOpts, 'steer');
         assertCurrentHost('turn/steer');
+        if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before sending');
         if (closed) {
           log.warn('steer called on closed session');
           throw new Error('No active Codex turn to steer: session is closed');
@@ -12877,6 +13032,7 @@ export class CodexAgent extends BaseAgent {
         if (closed) {
           throw new Error('No active Codex turn to steer: session is closed');
         }
+        if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before sending');
         if (!isTurnInFlight || currentTurnId !== steeredTurnId) {
           // Conversion can take long enough for a fast turn to finish. Do not
           // silently route a stale 插话 into a later turn; renderer keeps the
@@ -13020,6 +13176,11 @@ export class CodexAgent extends BaseAgent {
       },
 
       async requestGracefulStop(stopOpts) {
+        if (disconnectedTurn) {
+          await recoverDisconnectedTurn();
+          if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before stopping');
+          if (closed || !currentTurnId) return;
+        }
         if (!currentTurnId && interactionContinuation) {
           await handle.abort();
           return;
@@ -13124,6 +13285,11 @@ export class CodexAgent extends BaseAgent {
       },
 
       async abort() {
+        if (disconnectedTurn) {
+          await recoverDisconnectedTurn();
+          if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before stopping');
+          if (closed || !currentTurnId) return;
+        }
         if (manualCompact) {
           manualCompact.cancelled = true;
           if (manualCompact.turnId) {

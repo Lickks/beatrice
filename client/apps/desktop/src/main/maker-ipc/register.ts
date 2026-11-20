@@ -15157,6 +15157,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     async (_e, sessionId: unknown, opts?: unknown) => {
       const sid = requireSessionId(sessionId);
       await assertRemoteInputControlBoundary(sid, isDeviceLinkInvoke(), opts);
+      if (typeof opts === 'object' && opts !== null && 'reconnectTurn' in opts && opts.reconnectTurn === true) {
+        getStableSessionForTurnBoundary(sid)?.reconnectTurn();
+        return inputCoordinator.getProjection(sid);
+      }
       return inputCoordinator.retryLastError(sid);
     },
   );

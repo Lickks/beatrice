@@ -5501,7 +5501,13 @@ export function handleStreamEvent(
     !isTerminalErrorData(event.data) &&
     reconnectAttempt !== null &&
     !isCodexUserActionableRetryError(event.data);
-  const hasCodexReconnectRecoveryOutput = isCodexReconnectRecoveryOutput(event);
+  const waitingForCodexTurn = inputState.errorReason === 'codex-turn-reconnecting' ||
+    inputState.errorReason === 'codex-turn-reconnect-required';
+  const codexTurnReconnected = event.type === 'status' && event.source === 'codex' &&
+    (event.data as { codexTurnReconnected?: boolean } | null)?.codexTurnReconnected === true;
+  const hasCodexReconnectRecoveryOutput = waitingForCodexTurn
+    ? codexTurnReconnected || (event.type === 'done' && !isTurnContinuationBoundaryEvent(event))
+    : isCodexReconnectRecoveryOutput(event);
   const hasCodexReconnectVisibleProgress =
     hasCodexReconnectRecoveryOutput ||
     isCodexReconnectVisibleThinkingProgress(inputState.messages, event);
@@ -14645,6 +14651,13 @@ function clearError(sessionId: string): void {
   });
 }
 
+async function reconnectTurn(sessionId: string): Promise<void> {
+  const boundaryOpts = getRemoteInputClearBoundaryOpts(sessionId);
+  await runAgentDispatchProjectionOperation(sessionId, (input) =>
+    input.retryLastError(sessionId, { ...boundaryOpts, reconnectTurn: true }),
+  );
+}
+
 function retryLastError(sessionId: string): Promise<void> {
   if (!sessionId) return Promise.resolve();
   disposeLiveErrorPersist(sessionId);
@@ -16473,6 +16486,7 @@ export const makerChatStore = {
   disposeLiveErrorPersist,
   /** Retry the typed recovery target owned by main coordinator. */
   retryLastError,
+  reconnectTurn,
   /** silent-stop 耗尽横幅「继续」:清横幅 + 隐藏续跑指令(见函数注释)。 */
   continueAfterSilentStop,
   /** error-tail-banner:忽略会话尾部错误行(乐观 + 持久化 dismissed)。 */

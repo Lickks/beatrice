@@ -65,6 +65,7 @@ interface ErrorBannerProps {
   onRetry: (text: string) => void;
   /** 已停止且有任务上下文，但无原始恢复记录：发送现有隐藏续跑指令。 */
   onContinueAfterError?: () => Promise<void>;
+  onReconnectTurn?: () => Promise<void>;
   onCancel?: () => void;
   /** 仅当前可见且拥有键盘操作权的任务启用。 */
   dismissOnEscape?: boolean;
@@ -145,6 +146,7 @@ export function ErrorBanner({
   retryText,
   onRetry,
   onContinueAfterError,
+  onReconnectTurn,
   onCancel,
   dismissOnEscape = false,
   onSilentStopContinue,
@@ -410,10 +412,12 @@ export function ErrorBanner({
     isCodexAwbAuthMissing ||
     openAiReconnectRequired ||
     isCodexLocalOAuthAuthMissing;
-  const safeRetryText = !hideRetry && retryText ? retryText : null;
-  const retryAction = safeRetryText
+  const reconnectingTurn = errorReason === 'codex-turn-reconnecting';
+  const reconnectRequired = errorReason === 'codex-turn-reconnect-required';
+  const safeRetryText = !reconnectingTurn && !reconnectRequired && !hideRetry && retryText ? retryText : null;
+  const retryAction = reconnectRequired ? onReconnectTurn : safeRetryText
     ? () => onRetry(safeRetryText)
-    : !hideRetry && !isRecoverable && !requiresAgentErrorConfigurationChange(error)
+    : !reconnectingTurn && !hideRetry && !isRecoverable && !requiresAgentErrorConfigurationChange(error)
       ? onContinueAfterError : undefined;
   const retryInFlight = useRef(false);
   const [retrying, setRetrying] = useState(false);
@@ -443,7 +447,11 @@ export function ErrorBanner({
   // else 兜底里翻转的标志, 而不是另写一遍条件取反，保证原始错误只在通用回退时展开。
   let displayError: string;
   let hasSpecialGuidance = true;
-  if (isAwbQuotaStop) {
+  if (reconnectingTurn) {
+    displayError = t('chat.errorBanner.codexTurnReconnecting');
+  } else if (reconnectRequired) {
+    displayError = t('chat.errorBanner.codexTurnReconnectRequired');
+  } else if (isAwbQuotaStop) {
     // Server 给的就是给用户看的原话(用量 / 几点重置 / 找谁调上限),只剥掉外层内部码。
     displayError = quotaRejectionHint ?? error;
   } else if (quotaRejectionHint) {
@@ -856,10 +864,10 @@ export function ErrorBanner({
               disabled={forkStripEncryptedRunning}
               loading={retrying}
               onClick={() => void handleRetry()}
-              title={t('chat.errorBanner.retryTitle')}
+              title={t(reconnectRequired ? 'chat.errorBanner.reconnectTurn' : 'chat.errorBanner.retryTitle')}
             >
               <RotateCcw size={12} />
-              {t('chat.errorBanner.retry')}
+              {t(reconnectRequired ? 'chat.errorBanner.reconnectTurn' : 'chat.errorBanner.retry')}
             </Button>
           )}
           {showInvalidEncryptedContentRecovery && onForkStripEncrypted && (

@@ -492,11 +492,11 @@ export interface ThreadTurnsListParams {
   cursor?: string;
   limit: number;
   sortDirection: 'desc';
-  itemsView: 'notLoaded';
+  itemsView: 'notLoaded' | 'full';
 }
 
 export interface ThreadTurnsListResponse {
-  data: Array<{ id: string; status: string; startedAt?: number | null }>;
+  data: Array<TurnCompletedNotification['params']['turn']>;
   nextCursor: string | null;
 }
 
