@@ -24,6 +24,7 @@ import { SERVER_METHODS, type ApprovalRequestResult } from '../src/protocol.js';
 
 interface Ctx {
   server: ManagerServer;
+  registry: SessionRegistry;
   socketPath: string;
   socket: net.Socket;
   client: RpcClient;
@@ -60,6 +61,10 @@ function buildFakeFactory(): SdkQueryFactory {
           message: { role: 'assistant', content: [{ type: 'text', text: `echo: ${JSON.stringify(userMsg)}` }] },
         };
         yield { type: 'result', subtype: 'success' };
+        const backgroundEvents = (userMsg as { backgroundEvents?: number }).backgroundEvents ?? 0;
+        for (let index = 0; index < backgroundEvents; index += 1) {
+          yield { type: 'system', subtype: 'task_progress', task_id: 'test-background', index };
+        }
       }
     }
     const g = gen();
@@ -125,7 +130,7 @@ beforeEach(async () => {
   });
   const client = new RpcClient(socket);
   await client.hello();
-  ctx = { server, socketPath, socket, client };
+  ctx = { server, registry, socketPath, socket, client };
 });
 
 afterEach(async () => {
@@ -667,6 +672,110 @@ describe('RemoteQuery', () => {
     await remote.close();
     for (const s of extraSockets) s.destroy();
   }, 30_000);
+
+  it('recovers a send whose server accepted it before the reply was lost', async () => {
+    const { client, registry, socket, socketPath } = ctx!;
+    const extraSockets: net.Socket[] = [];
+    let remote: RemoteQuery | undefined;
+    try {
+      remote = await createRemoteQuery({
+        client, sessionId: 's-lost-send-reply',
+        startParams: { cwd: '/w', model: 'm', env: {} },
+        reopen: async () => {
+          const nextSocket = net.connect(socketPath);
+          extraSockets.push(nextSocket);
+          const next = new RpcClient(nextSocket);
+          await next.hello();
+          return next;
+        },
+        rpcTimeoutMs: 5_000,
+      });
+      const stream = remote[Symbol.asyncIterator]();
+      await stream.next();
+      const originalSend = registry.sendMessage.bind(registry);
+      const send = vi.spyOn(registry, 'sendMessage').mockImplementationOnce((...args) => {
+        originalSend(...args);
+        socket.destroy();
+      });
+      await expect(remote.send({ type: 'user', message: 'run once' })).resolves.toBeUndefined();
+      expect(await stream.next()).toMatchObject({ value: { type: 'assistant' } });
+      expect(await stream.next()).toMatchObject({ value: { type: 'result' } });
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      await remote?.close();
+      for (const next of extraSockets) next.destroy();
+    }
+  }, 15_000);
+
+  it.each([false, true])('handles a new send on a destroyed socket (stop before reconnect: %s)', async (stop) => {
+    const { client, registry, socket, socketPath } = ctx!;
+    let reopened: net.Socket | undefined;
+    const remote = await createRemoteQuery({
+      client, sessionId: 's-send-after-drop',
+      startParams: { cwd: '/w', model: 'm', env: {} },
+      reopen: async () => {
+        reopened = net.connect(socketPath);
+        const next = new RpcClient(reopened);
+        await next.hello();
+        return next;
+      },
+      rpcTimeoutMs: 5_000,
+    });
+    try {
+      await collectAgent(remote, 1);
+      const send = vi.spyOn(registry, 'sendMessage');
+      socket.destroy();
+      const sending = remote.send({ type: 'user', message: 'send after disconnect' });
+      if (stop) {
+        await expect(remote.interrupt()).rejects.toThrow('stream closed');
+        await sending;
+        expect(send).not.toHaveBeenCalled();
+        return;
+      }
+      await expect(sending).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledOnce();
+      expect(await collectAgent(remote, 2)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'result', subtype: 'success' }),
+      ]));
+    } finally {
+      await remote.close();
+      reopened?.destroy();
+    }
+  }, 15_000);
+
+  it('keeps the subscription after the replay buffer drops events', async () => {
+    const { client, registry, socket, socketPath } = ctx!;
+    const extraSockets: net.Socket[] = [];
+    const onReplayLossy = vi.fn();
+    let remote: RemoteQuery | undefined;
+    try {
+      remote = await createRemoteQuery({
+        client, sessionId: 's-lossy-replay',
+        onReplayLossy,
+        startParams: { cwd: '/w', model: 'm', env: {} },
+        reopen: async () => {
+          const nextSocket = net.connect(socketPath);
+          extraSockets.push(nextSocket);
+          const next = new RpcClient(nextSocket);
+          await next.hello();
+          return next;
+        },
+        rpcTimeoutMs: 5_000,
+      });
+      const stream = remote[Symbol.asyncIterator]();
+      await stream.next();
+      socket.destroy();
+      registry.sendMessage('s-lossy-replay', {
+        type: 'user', message: 'finished while disconnected', backgroundEvents: 4_001,
+      });
+      await vi.waitFor(() => expect(onReplayLossy).toHaveBeenCalledOnce(), { timeout: 5_000 });
+      expect(await stream.next()).toMatchObject({ value: { type: 'result' } });
+      await expect(remote.send({ type: 'user', message: 'after replay gap' })).resolves.toBeUndefined();
+    } finally {
+      await remote?.close();
+      for (const next of extraSockets) next.destroy();
+    }
+  }, 15_000);
 
   it('iterator ends when RpcClient.dispose() runs', async () => {
     const remote = await createRemoteQuery({

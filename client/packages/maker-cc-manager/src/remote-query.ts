@@ -18,8 +18,9 @@
  * including rewindFiles. supportedModels / mcpServerStatus stay unexposed.
  */
 
+import { randomUUID } from 'node:crypto';
 import { createAsyncQueue } from './async-queue.js';
-import { NOTIFICATIONS, METHODS } from './protocol.js';
+import { NOTIFICATIONS, METHODS, readClaudeInputUuid } from './protocol.js';
 import type {
   ContextUsageSnapshot,
   QueryContextUsageNotification,
@@ -30,7 +31,7 @@ import type {
   SessionAttachResult,
   SessionClosedNotification,
 } from './protocol.js';
-import type { RpcClient } from './client.js';
+import { RpcClientError, type RpcClient } from './client.js';
 
 export interface RemoteQueryOptions {
   /** Connected + hello'd RpcClient. Caller owns lifecycle. */
@@ -149,6 +150,8 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   let closed = false;
   let executionPlanMode: boolean | null = null;
   let connected = false;
+  let reconnectPromise: Promise<SessionAttachResult | null> | null = null;
+  let interruptGeneration = 0;
   let latestContextUsageRevision = 0;
   // round-14: 所有内部 RPC 走同款 timeout 兜底, 跟 cc-manager-client 顶层 RPC
   // 一致 (greptile P2 finding remote-query.ts:172)。daemon hang 时 send/control
@@ -250,54 +253,53 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     void reconnect();
   }
 
-  let reconnecting = false;
+  function reconnect(): Promise<SessionAttachResult | null> {
+    if (!reconnectPromise) {
+      reconnectPromise = performReconnect().then((result) => {
+        reconnectPromise = null;
+        // A new close may arrive between attach completion and this callback.
+        return result && !closed && !connected ? reconnect() : result;
+      });
+    }
+    return reconnectPromise;
+  }
 
-  async function reconnect(): Promise<void> {
-    // 重连期间流又断:当前这轮循环自己会发现(attach 失败或 isClosed),
-    // 不要并发起第二条重连链。
-    if (reconnecting) return;
-    reconnecting = true;
-    try {
-      for (const delay of RECONNECT_BACKOFF_MS) {
-        if (closed) return;
-        await sleep(delay);
-        if (closed) return;
-        try {
-          resubscribe(await opts.reopen!());
-          const result = await client.request<SessionAttachResult>(
-            METHODS.SESSION_ATTACH,
-            {
-              sessionId: opts.sessionId,
-              ...(lastSeq !== undefined ? { sinceSeq: lastSeq } : {}),
-            },
-            rpcOpts,
-          );
-          if (!closed && !client.isClosed() && (lastSeq === undefined || result.currentSeq >= lastSeq)) {
-            executionPlanMode = result.alive && typeof result.executionPlanMode === 'boolean'
-              ? result.executionPlanMode : null;
-            lastSeq = result.currentSeq;
-          }
-          if (result.contextUsage) enqueueContextUsage(result.contextUsage);
-          // 缓冲被冲掉 / 会话真没了 —— 续不上,别再重试。
-          if (result.replayLossy) {
-            opts.onReplayLossy?.(result);
-            break;
-          }
-          if (!result.alive) break;
-          // 刚续上就又断了 → 不能 return(close 回调此刻被 reconnecting 挡着),
-          // 继续下一轮退避。检查与 finally 之间没有 await,不存在竞态窗口。
-          if (!client.isClosed()) {
-            connected = true;
-            return;
-          }
-        } catch {
-          /* 这一轮没连上,退避后再试 */
+  async function performReconnect(): Promise<SessionAttachResult | null> {
+    for (const delay of RECONNECT_BACKOFF_MS) {
+      if (closed) return null;
+      await sleep(delay);
+      if (closed) return null;
+      try {
+        const next = await opts.reopen!();
+        if (closed) {
+          next.dispose();
+          return null;
         }
+        resubscribe(next);
+        const sinceSeq = lastSeq ?? 0;
+        const result = await client.request<SessionAttachResult>(
+          METHODS.SESSION_ATTACH,
+          { sessionId: opts.sessionId, sinceSeq },
+          rpcOpts,
+        );
+        if (closed) return null;
+        if (!result.alive || result.currentSeq < sinceSeq) break;
+        if (client.isClosed()) continue;
+        if (lastSeq === undefined || result.currentSeq >= lastSeq) {
+          executionPlanMode = typeof result.executionPlanMode === 'boolean' ? result.executionPlanMode : null;
+          lastSeq = result.currentSeq;
+        }
+        if (result.contextUsage) enqueueContextUsage(result.contextUsage);
+        if (result.replayLossy) opts.onReplayLossy?.(result);
+        connected = true;
+        return result;
+      } catch (error) {
+        if (error instanceof RpcClientError && error.rpcError.code === 'SESSION_NOT_FOUND') break;
+        // Retry an interrupted attach from the last event actually received.
       }
-    } finally {
-      reconnecting = false;
     }
     endStream();
+    return null;
   }
 
   function enqueueContextUsage(snapshot: ContextUsageSnapshot): void {
@@ -343,16 +345,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
       if (result.contextUsage) {
         enqueueContextUsage(result.contextUsage);
       }
-      if (result.replayLossy) {
-        closed = true;
-        unsubscribe();
-        unsubscribeClose();
-        messageQueue.end();
-        opts.onReplayLossy?.(result);
-        throw new Error(
-          `RemoteQuery(${opts.sessionId}) replay buffer is lossy; start a new remote session`,
-        );
-      }
+      if (result.replayLossy) opts.onReplayLossy?.(result);
       if (!result.alive) {
         closed = true;
         messageQueue.end();
@@ -365,11 +358,27 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   }
 
   async function send(message: unknown): Promise<void> {
+    if (!closed && opts.reopen && (!connected || client.isClosed())) {
+      const generation = interruptGeneration;
+      await reconnect();
+      if (generation !== interruptGeneration) return;
+    }
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await client.request(METHODS.QUERY_SEND, {
-      sessionId: opts.sessionId,
-      message,
-    }, rpcOpts);
+
+    const outgoing = opts.reopen && !readClaudeInputUuid(message) &&
+      typeof message === 'object' && message !== null && (message as { type?: unknown }).type === 'user'
+      ? { ...message, uuid: randomUUID() }
+      : message;
+    const inputUuid = readClaudeInputUuid(outgoing);
+    const target = client;
+    try {
+      await target.request(METHODS.QUERY_SEND, { sessionId: opts.sessionId, message: outgoing }, rpcOpts);
+    } catch (error) {
+      if (error instanceof RpcClientError || !opts.reopen || !target.isClosed() || !inputUuid) throw error;
+      // The request may have reached Claude. Reattach and verify its receipt without sending again.
+      const result = await reconnect();
+      if (result?.lastAcceptedInputUuid !== inputUuid) throw error;
+    }
   }
 
   async function setModel(model?: string): Promise<void> {
@@ -405,6 +414,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   }
 
   async function interrupt(): Promise<void> {
+    interruptGeneration += 1;
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
     await client.request(METHODS.QUERY_INTERRUPT, {
       sessionId: opts.sessionId,

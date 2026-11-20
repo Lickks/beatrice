@@ -33,6 +33,7 @@ import {
   isMemoryBundleInvocation,
   isProxyBundleInvocation,
   OPAQUE_WRITE_EVENT,
+  readClaudeInputUuid,
 } from './protocol.js';
 import { randomUUID } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
@@ -297,14 +298,15 @@ interface SessionState {
    * to seq=1 anymore — UI should warn or refresh).
    */
   buffer: BufferedEvent[];
+  lastAcceptedInputUuid: string | null;
+  /** Retain the latest turn boundary even if later background output evicts it. */
+  lastTurnResult: BufferedEvent | null;
   /** Max events buffered before dropping oldest. */
   bufferCapacity: number;
   /** 重放缓冲的总字节数(按 message 的 JSON 字节累计)。 */
   bufferBytes: number;
   /** 重放缓冲的字节上限;超了同样从最旧的开始丢。 */
   bufferByteLimit: number;
-  /** Lowest seq still present in buffer (so client can know if replay covers their sinceSeq). */
-  bufferFirstSeq: number;
   /**
    * 正在向哪个客户端重放缓冲。这期间该客户端的实时事件照旧进 buffer,但不再
    * 直接 notify —— 由重放循环按 seq 顺序补发,避免旧事件和新事件在 socket 上
@@ -872,10 +874,11 @@ export class SessionRegistry {
       attachedNotify: null,
       contextUsage: null,
       buffer: [],
+      lastAcceptedInputUuid: null,
+      lastTurnResult: null,
       bufferCapacity: this.bufferCapacity,
       bufferBytes: 0,
       bufferByteLimit: this.bufferByteLimit,
-      bufferFirstSeq: 1,
       replayingNotify: null,
       usageMeter: this.usageLedgerPath
         ? new SessionUsageMeter((rows) => this.writeUsage(rows), {
@@ -949,6 +952,7 @@ export class SessionRegistry {
         `session ${sessionId} input is closed`,
       );
     }
+    s.lastAcceptedInputUuid = readClaudeInputUuid(message);
     s.lastActivityAtMs = Date.now();
     s.usageMeter?.noteTurnStart();
     const userText = extractUserMessageText(message);
@@ -1189,6 +1193,7 @@ export class SessionRegistry {
     alive: boolean;
     replayedCount: number;
     replayLossy: boolean;
+    lastAcceptedInputUuid: string | null;
     executionPlanMode: boolean | null;
     contextUsage?: ContextUsageSnapshot;
   }> {
@@ -1213,50 +1218,32 @@ export class SessionRegistry {
     } else {
       s.attachedNotify = notify;
     }
-    // Replay buffered events with seq > sinceSeq (if requested).
     let replayedCount = 0;
     let replayLossy = false;
-    if (opts.sinceSeq !== undefined && s.buffer.length > 0) {
-      // If sinceSeq is before bufferFirstSeq, we've dropped events the client needs.
-      // We still replay what we have; client sees a gap (signaled by replayLossy).
-      if (opts.sinceSeq < s.bufferFirstSeq - 1) {
-        replayLossy = true;
-      }
+    if (opts.sinceSeq !== undefined) {
       s.replayingNotify = notify;
       let lastReplayedSeq = opts.sinceSeq;
       try {
-        // 用下标遍历而不是快照:重放期间实时事件还会 append 进 buffer,它们
-        // 会被这个循环按 seq 顺序接着补发(见 publishEvent 的 replaying 判断)。
-        for (let i = 0; i < s.buffer.length; i++) {
-          const ev = s.buffer[i];
-          if (ev.seq <= opts.sinceSeq) continue;
-          // 这客户端在重放途中被别的客户端顶掉 / 被 detach 了:停手。
-          if (s.attachedNotify !== notify) break;
-          // buffer 在重放途中被新事件挤掉了最旧的几条 → seq 出现空洞。
-          if (ev.seq > lastReplayedSeq + 1) replayLossy = true;
-          lastReplayedSeq = ev.seq;
-          const notification: QueryEventNotification = {
-            sessionId,
-            seq: ev.seq,
-            ts: ev.ts,
-            message: ev.message,
-            executionPlanMode: ev.executionPlanMode,
-          };
-          try {
-            // notify 在 socket 背压时返回等 drain 的 promise —— 等它,别把
-            // 后续事件堆进 daemon 内存(httpClient.ts:528 的同款写法)。
-            await notify('event', notification);
-            replayedCount++;
-          } catch (err) {
-            this.logger.warn('replay event throw', {
-              sessionId,
-              seq: ev.seq,
-              error: (err as Error).message,
-            });
+        while (s.attachedNotify === notify) {
+          const firstBufferedSeq = s.buffer[0]?.seq ?? s.nextSeq;
+          const bufferIndex = Math.max(0, lastReplayedSeq - firstBufferedSeq + 1);
+          const result = s.lastTurnResult;
+          const event = result && result.seq > lastReplayedSeq && result.seq < firstBufferedSeq
+            ? result : s.buffer[bufferIndex];
+          if (!event) {
+            replayLossy ||= lastReplayedSeq < s.lastSeq;
+            break;
           }
+          replayLossy ||= event.seq > lastReplayedSeq + 1;
+          // Recompute the index by seq after every await since the live ring may shift.
+          await notify('event', {
+            sessionId, seq: event.seq, ts: event.ts, message: event.message,
+            executionPlanMode: event.executionPlanMode,
+          });
+          lastReplayedSeq = event.seq;
+          replayedCount += 1;
         }
       } finally {
-        // 重放途中换了客户端时,新客户端的重放标记不能被这里清掉。
         if (s.replayingNotify === notify) s.replayingNotify = null;
       }
     }
@@ -1265,6 +1252,7 @@ export class SessionRegistry {
       alive: s.alive,
       replayedCount,
       replayLossy,
+      lastAcceptedInputUuid: s.lastAcceptedInputUuid,
       executionPlanMode: this.getExecutionPlanMode(sessionId),
       ...(s.contextUsage ? { contextUsage: s.contextUsage } : {}),
     };
@@ -1449,7 +1437,9 @@ export class SessionRegistry {
     // Append to ring buffer for replay. Drop oldest when over capacity (条数或字节).
     const executionPlanMode = this.getExecutionPlanMode(session.sessionId);
     const bytes = jsonByteLength(message);
-    session.buffer.push({ seq, ts, message, executionPlanMode, bytes });
+    const event = { seq, ts, message, executionPlanMode, bytes };
+    if (isTurnResult) session.lastTurnResult = bytes <= session.bufferByteLimit ? event : null;
+    session.buffer.push(event);
     session.bufferBytes += bytes;
     while (
       session.buffer.length > session.bufferCapacity ||
@@ -1458,7 +1448,6 @@ export class SessionRegistry {
       const dropped = session.buffer.shift();
       if (!dropped) break;
       session.bufferBytes = Math.max(0, session.bufferBytes - dropped.bytes);
-      session.bufferFirstSeq = dropped.seq + 1;
     }
 
     const notification: QueryEventNotification = {

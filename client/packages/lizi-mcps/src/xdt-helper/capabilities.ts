@@ -92,6 +92,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '新建对话、自动化任务、Worker 创建这几个入口都能选 Claude Code 或 Codex;已经开着的会话也能在输入框上方切引擎,历史上下文保留。',
       '两种引擎的权限档不一样, 不要混着说:Claude 是 ask / acceptEdits / auto / bypassPermissions, Codex 是它自己那套审批与沙箱档位。可选模型也各自独立, 都由 Server 按引擎下发, 用户不需要配供应商或填 key。',
+      '桌面 Claude Code 会话短时断线会接回原轮次。发送回包丢失后，已确认送达的输入继续等原答复，无需另发「继续」。',
       '桌面 Codex 会话运行中断线时会自动核对并接回原任务。若提示无法确认状态，点「重新连接」；恢复前无需再发送「继续」。',
       '用户问"能不能换个引擎"时如实说两种都有、怎么切;问"换个模型档位或推理强度"是另一件事, 查 model-effort-switching。',
     ].join(' '),

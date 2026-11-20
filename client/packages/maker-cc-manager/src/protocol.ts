@@ -514,6 +514,13 @@ export interface SubagentModelAccessResult {
   reason?: string;
 }
 
+/** Identity of an SDK user message, shared by the send client and manager receipt. */
+export function readClaudeInputUuid(message: unknown): string | null {
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) return null;
+  const { type, uuid } = message as { type?: unknown; uuid?: unknown };
+  return type === 'user' && typeof uuid === 'string' && uuid.length > 0 && uuid.length <= 128 ? uuid : null;
+}
+
 export interface QuerySendParams {
   sessionId: string;
   /**
@@ -593,6 +600,8 @@ export interface SessionAttachResult {
   alive: boolean;
   /** True when the retained ring buffer could not cover the requested sinceSeq. */
   replayLossy: boolean;
+  /** UUID of the most recent SDK input accepted by this live session. */
+  lastAcceptedInputUuid: string | null;
   /** Latest authoritative SDK context usage, independent of event replay. */
   contextUsage?: ContextUsageSnapshot;
 }

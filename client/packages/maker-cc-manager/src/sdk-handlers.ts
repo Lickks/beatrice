@@ -455,6 +455,9 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     const p = (params ?? {}) as Partial<SessionAttachParams>;
     if (p.awbSessionId !== undefined) requireString(p.awbSessionId, 'awbSessionId');
     requireString(p.sessionId, 'sessionId');
+    if (p.sinceSeq !== undefined && (!Number.isSafeInteger(p.sinceSeq) || p.sinceSeq < 0)) {
+      throwInvalid('sinceSeq must be a non-negative integer');
+    }
     try {
       // Reject any in-flight approval requests bound to the old ctx before replacing.
       const oldCtx = attachedCtxBySession.get(p.sessionId!);
@@ -474,6 +477,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         currentSeq: r.currentSeq,
         alive: r.alive,
         replayLossy: r.replayLossy,
+        lastAcceptedInputUuid: r.lastAcceptedInputUuid,
         executionPlanMode: r.executionPlanMode,
         ...(r.contextUsage ? { contextUsage: r.contextUsage } : {}),
       };

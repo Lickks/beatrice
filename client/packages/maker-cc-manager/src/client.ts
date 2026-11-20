@@ -131,7 +131,7 @@ export class RpcClient {
     params: unknown,
     opts: RpcRequestOptions = {},
   ): Promise<R> {
-    if (this.disposed || this.closedFired || this.stream.destroyed) {
+    if (this.isClosed()) {
       throw new Error('RpcClient is disposed or stream closed');
     }
     const id = this.nextId++;
@@ -198,14 +198,14 @@ export class RpcClient {
     };
   }
 
-  /** True once the underlying stream closed (or dispose() ran). */
+  /** True once the client can no longer write requests to its stream. */
   isClosed(): boolean {
-    return this.closedFired;
+    return this.disposed || this.closedFired || this.stream.destroyed;
   }
 
   /** Send a notification (fire-and-forget, no response). */
   notify(method: NotificationName | string, params: unknown): void {
-    if (this.disposed || this.closedFired || this.stream.destroyed) {
+    if (this.isClosed()) {
       throw new Error('RpcClient is disposed or stream closed');
     }
     this.stream.write(encodeMessage({ type: 'notification', method, params }));
