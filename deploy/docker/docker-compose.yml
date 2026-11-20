@@ -162,6 +162,7 @@ services:
         PYTHON_PACKAGE_INDEX: ${AWB_BUILD_PYTHON_INDEX:-https://mirrors.aliyun.com/pypi/simple/}
         AWB_SERVER_VERSION: 0.0.0-lab
         NPM_REGISTRY: ${AWB_ENGINE_NPM_REGISTRY:-https://registry.npmmirror.com}
+        OBSCURA_RELEASE_BASE: ${AWB_BUILD_OBSCURA_RELEASE_BASE:-https://ghfast.top/https://github.com/h4ckf0r0day/obscura/releases/download}
     image: beatrice-execution-node:lab
     container_name: beatrice-node-a
     logging: *default-logging

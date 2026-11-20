@@ -277,7 +277,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '执行节点浏览器与 Office 转换',
     oneLiner: '执行节点自带 Chromium、Playwright 和 LibreOffice，可在节点工作区运行。',
     detail: [
-      '节点浏览器适用于用户桌面端离线时的网页工作。在节点终端运行 beatrice-node-browser text URL 读正文，或 beatrice-node-browser screenshot URL output.png 截图。需要操作页面时，用 Node.js require("/usr/local/bin/beatrice-node-browser").launch() 创建 Playwright 浏览器，处理完关闭浏览器。桌面侧的 beatrice_browser 仍使用用户本机的浏览器。',
+      '节点上的 Obscura 无头浏览器适用于用户桌面端离线时的网页工作。在节点终端运行 beatrice-node-browser text URL 读正文，或 beatrice-node-browser screenshot URL output.png 截图。需要操作页面时，用 Node.js require("/usr/local/bin/beatrice-node-browser").launch() 创建 Playwright 浏览器，处理完关闭浏览器。桌面侧的 beatrice_browser 仍使用用户本机的浏览器。',
       '在节点终端运行 beatrice-office pdf 输入文档 输出.pdf 转换后可直接打开 PDF 预览，text 模式提取可识别文本，modern 模式将 doc/ppt/xls 转成对应的 docx/pptx/xlsx。Office 组件可以独立使用。beatrice_docs MCP 仍用于生成 Word、PPT、Excel 和读表。',
       'SSH 项目的文件若还在远端机器，先取到执行节点工作区再用这些命令。',
     ].join(' '),

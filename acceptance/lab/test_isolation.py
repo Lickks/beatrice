@@ -181,17 +181,37 @@ soffice -env:UserInstallation="file://$(mktemp -d)/profile" --headless --convert
 beatrice-office modern acc-office.doc acc-office.docx
 test -s acc-office.docx
 node <<'JS'
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const { once } = require('node:events');
+const { createServer } = require('node:http');
+const { readFileSync } = require('node:fs');
+const { promisify } = require('node:util');
 const { launch } = require('/usr/local/bin/beatrice-node-browser');
+const run = promisify(execFile);
 (async () => {
-  const browser = await launch();
+  const server = createServer((_request, response) => {
+    response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+    response.end('<h1>Beatrice 中文网页</h1><button onclick="this.textContent=\'Done\'">Open</button>');
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/`;
   try {
-    const page = await browser.newPage();
-    await page.setContent('<h1>Beatrice browser</h1><button>Open</button>');
-    await page.getByRole('button', {name:'Open'}).click();
-    await page.getByRole('heading', {name:'Beatrice browser'}).waitFor();
-    await page.screenshot({path:'acc-browser.png'});
+    const { stdout } = await run('beatrice-node-browser', ['text', url]);
+    assert.match(stdout, /Beatrice 中文网页/);
+    await run('beatrice-node-browser', ['screenshot', url, 'acc-browser.png']);
+    assert.equal(readFileSync('acc-browser.png').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    const browser = await launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(url);
+      await page.getByRole('button', {name: 'Open'}).click();
+      await page.getByRole('button', {name: 'Done'}).waitFor();
+    } finally {
+      await browser.close();
+    }
   } finally {
-    await browser.close();
+    server.close();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 JS
