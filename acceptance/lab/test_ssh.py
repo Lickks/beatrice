@@ -294,11 +294,13 @@ def test_editor_save_rejects_retargeted_ssh_link(me: Node, ssh_host: str) -> Non
 def test_ssh_linked_worktree_sends_git_status(me: Node, ssh_host: str) -> None:
     root = f"/home/{TARGET_USER}/{acc_name('git-watch')}"
     try:
+        # The target image supplies SSH and the file service. Prepare only the
+        # linked checkout metadata required by the watcher on that real host.
+        metadata = f"{root}/repo/.git/worktrees/linked"
         setup = (
-            f"mkdir -p {root}/repo && git -C {root}/repo init -q"
-            f" && echo initial > {root}/repo/file.txt && git -C {root}/repo add file.txt"
-            f" && git -C {root}/repo -c user.name=Acceptance -c user.email=acc@example.invalid commit -qm initial"
-            f" && git -C {root}/repo worktree add -q -b acc-watch {root}/linked"
+            f"mkdir -p {metadata} {root}/linked"
+            f" && printf 'gitdir: %s\\n' {metadata} > {root}/linked/.git"
+            f" && printf '../..\\n' > {metadata}/commondir"
         )
         rc, output = target_sh(setup)
         assert rc == 0, output
@@ -316,7 +318,7 @@ def test_ssh_linked_worktree_sends_git_status(me: Node, ssh_host: str) -> None:
                 pytest.fail("SSH 工作区没有收到 Git 状态通知")
 
             assert git_update(True)["path"] == f"{root}/linked"
-            rc, output = target_sh(f"git -C {root}/linked rm -q --cached file.txt")
+            rc, output = target_sh(f"printf changed > {metadata}/index")
             assert rc == 0, output
             assert git_update(False) == {"path": f"{root}/linked", "type": "git-status", "relPath": ""}
     finally:
