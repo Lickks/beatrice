@@ -6,11 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorField, actorOption } from '../components/ActorField';
 import { TeamTip } from '../components/TeamTip';
 import { PropertyButton } from '../issues/pickers';
 import { teamQueryClient } from '../query/client';
@@ -60,18 +60,14 @@ function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immu
       {value === 'private' && (
         <>
           {canManage && (
-            <SelectField
+            <ActorField
               ariaLabel={t('access.addMember')}
               placeholder={t('access.addMember')}
               value=""
-              size="sm"
-              className="w-full min-w-0"
               disabled={busy}
-              options={members.filter((member) => member.kind !== 'ai' && !listed.includes(member.user_id)).map((member) => ({
-                value: member.user_id,
-                label: member.display_name || member.username,
-              }))}
-              onValueChange={(id) => changeMembers([...listed, id])}
+              options={members.filter((member) => member.kind !== 'ai' && !listed.includes(member.user_id))
+                .map((member) => actorOption('member', member.user_id, member.display_name || member.username, member.user_id))}
+              onChange={(id) => changeMembers([...listed, id])}
             />
           )}
           <ul className="max-h-52 space-y-1 overflow-auto">

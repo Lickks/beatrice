@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 新建项目弹窗的描述：和项目详情同一个富文本编辑器，粘贴文件先放上传占位，没传完不能创建。
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn() }));
@@ -26,7 +26,6 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
 }
 
 beforeEach(() => {
-  Element.prototype.scrollIntoView ??= () => {};
   teamQueryClient.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   api.get.mockResolvedValue({ issues: [] });
@@ -78,18 +77,26 @@ describe('CreateProjectDialog description', () => {
 });
 
 describe('CreateProjectDialog submit', () => {
-  it('adds a person to a private project through the app picker', async () => {
+  it('adds a person to a private project through the shared actor picker', async () => {
     api.get.mockImplementation(async (path: string) => path.endsWith('/members') ? [
       { user_id: 'person', username: 'alice', display_name: 'Alice', kind: 'user' },
+      { user_id: 'other', username: 'bob', display_name: 'Bob', kind: 'user' },
       { user_id: 'employee', username: 'bot', display_name: 'Bot', kind: 'ai' },
     ] : { issues: [] });
     open();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
     fireEvent.click(screen.getByRole('button', { name: 'access.label' }));
     fireEvent.click(await screen.findByRole('radio', { name: 'access.private' }));
-    const members = screen.getByRole('combobox', { name: 'access.addMember' });
-    fireEvent.keyDown(members, { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('option', { name: 'Alice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'access.addMember' }));
+    const options = within(screen.getByRole('listbox', { hidden: true }));
+    const alice = await options.findByText('Alice');
+    expect(alice.closest('[role="option"]')?.querySelector('[data-avatar]')).toBeTruthy();
+    expect(options.getByText('Bob')).toBeTruthy();
+    expect(options.queryByText('Bot')).toBeNull();
+    const search = screen.getByPlaceholderText('picker.search');
+    fireEvent.change(search, { target: { value: 'ali' } });
+    expect(options.queryByText('Bob')).toBeNull();
+    fireEvent.keyDown(search, { key: 'Enter' });
     await screen.findByText('Alice');
     fireEvent.click(screen.getByLabelText('field.title'));
     fireEvent.click(create());
