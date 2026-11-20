@@ -519,7 +519,7 @@ USER_TOOLS = frozenset({
     "issue_metadata_delete", "issue_metadata_get", "issue_metadata_list", "issue_metadata_set",
     "issue_pull_request_diff", "issue_pull_requests", "issue_reorder", "issue_rerun", "issue_run_messages", "issue_runs", "issue_search",
     "issue_status", "issue_subscriber_add", "issue_subscriber_list", "issue_subscriber_remove", "issue_timeline", "issue_update", "issue_usage",
-    "inbox_list",
+    "inbox_list", "inbox_update", "issue_inbox_snooze",
     "issue_comment_add", "issue_comment_delete", "issue_comment_list", "issue_comment_resolve",
     "issue_comment_unresolve", "issue_comment_update",
     "issue_label_add", "issue_label_list", "issue_label_remove", "label_create", "label_delete", "label_get",

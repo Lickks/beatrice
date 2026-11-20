@@ -420,7 +420,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务, 一次最多 100 条, 返回的 next_offset 不为空就带它当 offset 接着取。',
       '「我的任务 → 我创建的」含本人创建和在私聊或快速创建中直接请数字员工代建的任务。任务详情显示实际创建者及请求人，issue_list 的 created_by_user_id 可按这套口径筛选。',
       '收件箱按通知组分页，按项目等条件筛选时覆盖全部通知，也可在任务详情按 H 延后通知，到期显示期间新增动态数；项目详情可订阅整个项目。Solo 可用 project_subscription 和 issue_inbox_snooze 处理本人的订阅与延后。团队对话的后台回复提醒可在通知设置开关。',
-      'beatrice_team 的 inbox_list 可按项目、类型只读查询本人的当前或归档通知。数字员工只有在本轮运行的可信上游发起人是员工所有者时，才能读取该所有者的通知。issue_subscriber_list 返回真人订阅者的通知强度。',
+      'beatrice_team 的 inbox_list 可按项目、类型和已读状态查询本人的当前或归档通知。个人模式可用 inbox_update 将选中的通知标为已读、未读、归档或恢复，归档与恢复同一任务的一组通知。action 填 archive-all-read 可归档最新一条已读的所有通知组，project 可限定项目。数字员工只有在本轮运行的可信上游发起人是员工所有者时，才能读取该所有者的通知。issue_subscriber_list 返回真人订阅者的通知强度。',
       'Team 对话可以对数字员工已完成的回复加批注，随下一条发送；对话导航支持一键全部已读。任务评论或回复里敲斜杠，能选快捷操作或不唤醒员工的 /note；继续输入技能名会即时列出当前接收员工已启用的技能，选中后随评论送给该员工。对话输入框也可用斜杠选技能。',
       'Team 在宽窗口底栏点「问 Beatrice」可打开浮窗新建数字员工对话，从浮窗标题下拉查看最近对话。窄窗口使用右下角的圆形对话按钮。团队空间设置 → 偏好设置可选快捷对话助手，再用 Ctrl+Shift+J（macOS 为 ⌘⇧J）打开新浮动对话。运行中的私聊默认把纯文字交给当前运行，文件和斜杠技能等当前运行结束。提示会显示发给哪一轮，没送达的文字自动排回队列。',
       'Team 对话里的数字员工可用 chat_wakeup_create 在原对话约定后续。支持到点提醒，也可以在任务状态变化、子任务完成、运行结束、成员回复或已同步的合并请求变化时跟进，还可以限期定期检查。替用户请求答复、评审、决定或交办后，若用户需要结果就在答复前安排跟进。chat_wakeup_list / chat_wakeup_update / chat_wakeup_cancel 管当前对话，定期检查用 chat_wakeup_checkin / chat_wakeup_finish。用户在原对话看进度、取消或重试失败的汇报。',
@@ -436,6 +436,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'MR 卡片: 任务详情右栏"合并请求"里开着的 MR 显示改动了几个文件和合并状态(可合并 / 有冲突 / 落后目标分支 / 暂不能合并), Beatrice 每次收到这个 MR 的 GitLab 事件后去查一次, 推了新提交后要等查完才显示; beatrice_team 的 issue_pull_requests 返回同样的 changed_files 和 merge_status。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
       '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
+      '任务侧栏的唤醒历史可重新启用关闭的子任务系统规则。自动化 → 唤醒展示空间默认规则, 所有者和管理员可从这里进入现有设置。',
     ].join(' '),
   },
   {

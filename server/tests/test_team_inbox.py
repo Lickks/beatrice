@@ -537,6 +537,11 @@ def test_inbox_mcp_reads_stored_recipient_for_verified_live_and_delegated_runs()
         assert listed.status_code == 200
         names = {tool["name"] for tool in listed.json()["result"]["tools"]}
         assert ("inbox_list" in names) is is_allowed
+        assert "inbox_update" not in names
+        call = e.h.client.post("/team/node/v1/tool", headers=headers, json={
+            "token": token, "name": "inbox_update", "args": {"action": "archive-all-read"},
+        })
+        assert call.status_code == 404, call.text
         for is_archived, title in ((False, own["title"]), (True, archived["title"])):
             call = e.h.client.post("/team/node/v1/tool", headers=headers, json={
                 "token": token, "name": "inbox_list", "args": {"archived": is_archived, "type": "issue_assigned"},
@@ -550,6 +555,51 @@ def test_inbox_mcp_reads_stored_recipient_for_verified_live_and_delegated_runs()
     })
     assert archived_after.status_code == 200, archived_after.text
     assert archived_after.json()["result"] == {"items": [], "has_more": False, "next_cursor": None}
+
+
+def test_solo_inbox_updates_own_notifications_and_bulk_archives_read_groups_in_a_project() -> None:
+    e = Env()
+    project = e.req("POST", f"/spaces/{e.space}/projects", e.bob, json={"title": "Release"})
+    first = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], project_id=project["id"])
+    mixed = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], project_id=project["id"])
+    outside = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"])
+    other = e.issue(e.alice, assignee_type="member", assignee_id=e.bob["id"], project_id=project["id"])
+    own_items = {i["issue_id"]: i["id"] for i in e.inbox(e.alice)}
+    first_id, mixed_id, outside_id = (own_items[i["id"]] for i in (first, mixed, outside))
+    other_id = next(i["id"] for i in e.inbox(e.bob) if i["issue_id"] == other["id"])
+    token = e.req("POST", "/me/solo-token", json={"session_id": "personal-inbox-test"})["token"]
+    headers = e.h.default_node["headers"]
+
+    def tool(name: str, status: int = 200, **args: Any) -> Any:
+        response = e.h.client.post("/team/node/v1/tool", headers=headers, json={
+            "token": token, "name": name, "args": {"space": e.space, **args},
+        })
+        assert response.status_code == status, response.text
+        return response.json().get("result")
+
+    tools = e.h.client.post("/team/node/v1/tools/list", headers=headers, json={"token": token, "category": "issue"})
+    assert {"inbox_update", "issue_inbox_snooze"} <= {t["name"] for t in tools.json()["result"]["tools"]}
+    tool("inbox_update", 404, action="read", item_ids=[first_id, other_id])
+    assert {i["id"] for i in tool("inbox_list", read=False)["items"]} == set(own_items.values())
+    assert tool("inbox_update", action="read", item_ids=[first_id, first_id, mixed_id, outside_id])["count"] == 3
+    assert tool("inbox_update", action="read", item_ids=[first_id])["count"] == 0
+    e.comment(mixed["id"], "new unread reply", e.bob)
+    assert tool("inbox_update", action="archive-all-read", project=project["id"])["count"] == 1
+    assert {i["id"] for i in tool("inbox_list", archived=True)["items"]} == {first_id}
+    assert outside_id in {i["id"] for i in tool("inbox_list", read=True)["items"]}
+    assert tool("inbox_update", action="unarchive", item_ids=[first_id])["count"] == 1
+    assert tool("inbox_update", action="unread", item_ids=[first_id])["count"] == 1
+    assert first_id in {i["id"] for i in tool("inbox_list", read=False)["items"]}
+    assert tool("inbox_update", action="archive", item_ids=[first_id])["count"] == 1
+    assert any(i["id"] == other_id and not i["read"] for i in e.inbox(e.bob))
+
+    private = e.req("POST", f"/spaces/{e.space}/projects", e.bob, json={
+        "title": "Private notes", "visibility": "private", "member_ids": [e.alice["id"]],
+    })
+    hidden_issue = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], project_id=private["id"])
+    hidden_item = next(i for i in e.inbox(e.alice) if i["issue_id"] == hidden_issue["id"])
+    e.req("DELETE", f"/projects/{private['id']}/members/{e.alice['id']}", e.bob)
+    tool("inbox_update", 404, action="archive", item_ids=[hidden_item["id"]])
 
 
 def test_archived_page_cursor_filters_and_facets() -> None:

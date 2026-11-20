@@ -134,6 +134,39 @@ def test_register_employee_ssh_host_through_tools(cp: Cp, me: Node) -> None:
         assert host_id not in [h["id"] for h in must(team("GET", f"/employees/{emp['id']}/ssh-hosts", me), "列主机")["hosts"]]
 
 
+@pytest.mark.case("W-1185")
+def test_solo_updates_personal_inbox_through_node(me: Node, tmp_account) -> None:
+    need_docker()
+    account = tmp_account()
+    member = account.login()
+    node_id = str(member.login["node"]["id"])
+    with new_space(me) as space, solo_token(member) as token:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": account.user_id, "role": "member"}), "加临时成员")
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("inbox-project")}), "建项目")
+        assigned = {"title": acc_name("inbox-item"), "assignee_type": "member", "assignee_id": account.user_id}
+        outside = must(team("POST", f"/spaces/{sid}/issues", me, assigned), "建项目外任务")
+        inside = must(team("POST", f"/spaces/{sid}/issues", me, {
+            **assigned, "title": acc_name("inbox-project-item"), "project_id": project["id"],
+        }), "建项目任务")
+
+        def inbox_tool(name: str, **args: Any) -> Any:
+            status, body = call(node_id, token, name, space=sid, **args)
+            assert status == 200, f"{name}: {status} {body!r:.300}"
+            return body["result"]
+
+        items = {i["issue_id"]: i["id"] for i in inbox_tool("inbox_list", read=False)["items"]}
+        assert set(items) == {outside["id"], inside["id"]}
+        item = items[inside["id"]]
+        assert inbox_tool("inbox_update", action="read", item_ids=[item])["count"] == 1
+        assert inbox_tool("inbox_update", action="archive-all-read", project=project["id"])["count"] == 1
+        active = must(team("GET", f"/spaces/{sid}/inbox", member), "读团队收件箱")
+        assert [(i["issue_id"], i["read"]) for i in active["items"]] == [(outside["id"], False)]
+        assert inbox_tool("inbox_update", action="unarchive", item_ids=[item])["count"] == 1
+        assert inbox_tool("inbox_update", action="unread", item_ids=[item])["count"] == 1
+        assert set(i["id"] for i in inbox_tool("inbox_list", read=False)["items"]) == set(items.values())
+
+
 @pytest.mark.case("W-1158")
 def test_manage_employee_through_tools(cp: Cp, me: Node) -> None:
     need_docker()

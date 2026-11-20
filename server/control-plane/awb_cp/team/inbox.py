@@ -893,14 +893,17 @@ def _has_active_snooze() -> Any:
     return exists().where(S.issue_id == T.issue_id, S.recipient_id == T.recipient_id, S.space_id == T.space_id)
 
 
-def _active_rows(session: Session, user_id: str, space_ids: list[str], *, snoozed: bool = False) -> list[tm.TeamInboxItem]:
+def _active_rows(session: Session, user_id: str, space_ids: list[str], *, snoozed: bool = False,
+                 project_id: str | None = None) -> list[tm.TeamInboxItem]:
     if not space_ids:
         return []
-    return list(session.scalars(select(tm.TeamInboxItem).where(
-        tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id.in_(space_ids),
-        tm.TeamInboxItem.archived.is_(False), _visible_notice(user_id),
-        _has_active_snooze() if snoozed else ~_has_active_snooze())
-        .order_by(tm.TeamInboxItem.created_at.desc())))
+    T, I = tm.TeamInboxItem, tm.TeamIssue
+    query = select(T).where(T.recipient_id == user_id, T.space_id.in_(space_ids),
+                            T.archived.is_(False), _visible_notice(user_id),
+                            _has_active_snooze() if snoozed else ~_has_active_snooze())
+    if project_id is not None:
+        query = query.join(I, and_(I.id == T.issue_id, I.space_id == T.space_id)).where(I.project_id == project_id)
+    return list(session.scalars(query.order_by(T.created_at.desc())))
 
 
 def _snooze_view(session: Session, user_id: str, space_id: str) -> list[dict[str, Any]]:
@@ -992,10 +995,13 @@ def unread_summary(session: Session, user_id: str) -> dict[str, int]:
     return {space_id: int(n) for space_id, n in rows}
 
 
-def _load_item(session: Session, item_id: str, user_id: str) -> tm.TeamInboxItem:
-    row = session.scalar(select(tm.TeamInboxItem).where(
-        tm.TeamInboxItem.id == item_id, _visible_notice(user_id)))
-    if row is None or row.recipient_id != user_id or member_role(session, row.space_id, user_id) is None:
+def _load_item(session: Session, item_id: str, user_id: str, *, space_id: str | None = None) -> tm.TeamInboxItem:
+    T = tm.TeamInboxItem
+    query = select(T).where(T.id == item_id, T.recipient_id == user_id, _visible_notice(user_id))
+    if space_id is not None:
+        query = query.where(T.space_id == space_id)
+    row = session.scalar(query)
+    if row is None or member_role(session, row.space_id, user_id) is None:
         raise TeamNotFound("inbox item not found", "team_inbox_not_found")
     return row
 
@@ -1006,6 +1012,39 @@ def _group_rows(session: Session, row: tm.TeamInboxItem) -> list[tm.TeamInboxIte
     return list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == row.recipient_id, tm.TeamInboxItem.space_id == row.space_id,
         tm.TeamInboxItem.issue_id == row.issue_id)))
+
+
+INBOX_ITEM_ACTIONS = ("read", "unread", "archive", "unarchive")
+
+
+def _apply_item_action(session: Session, row: tm.TeamInboxItem, action: str) -> int:
+    user_id = row.recipient_id
+    payload = {"item_id": row.id, "issue_id": row.issue_id}
+    changed = 0
+    if action in ("read", "unread"):
+        if action == "read" and not row.archived and row.issue_id and row.type not in GOAL_CONTRACT_TYPES:
+            issue = session.get(tm.TeamIssue, row.issue_id)
+            if issue is not None:
+                changed = mark_issue_read(session, issue, user_id)
+        read = action == "read"
+        changed += int(row.read != read)
+        row.read = read
+        event = f"inbox:{action}"
+    elif action == "archive":
+        if row.issue_id:
+            changed = _archive_issue_notifications(session, row.issue_id, row.space_id, user_id)
+        else:
+            changed = int(not row.archived)
+            row.archived = True
+        event = "inbox:archived"
+    else:
+        for sibling in _group_rows(session, row):
+            changed += int(sibling.archived)
+            sibling.archived = False
+        event = "inbox:batch"
+        payload["action"] = "unarchive"
+    publish(session, event, payload, space_id=row.space_id, user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return changed
 
 
 def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
@@ -1239,7 +1278,8 @@ def _inbox_recipient(session: Session, ident: RunIdentity) -> str | None:
 
 
 def _list_notifications(session: Session, user_id: str, space_id: str, *, archived: bool,
-                        project_id: str | None, notif_type: str, limit: int, cursor: str | None) -> dict[str, Any]:
+                        project_id: str | None, notif_type: str, limit: int, cursor: str | None,
+                        read: bool | None = None) -> dict[str, Any]:
     T = tm.TeamInboxItem
     I = tm.TeamIssue
     q = select(T, I.project_id).outerjoin(I, and_(I.id == T.issue_id, I.space_id == T.space_id))
@@ -1257,7 +1297,9 @@ def _list_notifications(session: Session, user_id: str, space_id: str, *, archiv
         q = q.where(I.project_id == project_id)
     if notif_type:
         q = q.where(T.type == notif_type)
-    scope = hashlib.sha256(json.dumps([user_id, space_id, archived, project_id, notif_type]).encode()).hexdigest()
+    if read is not None:
+        q = q.where(T.read.is_(read))
+    scope = hashlib.sha256(json.dumps([user_id, space_id, archived, project_id, notif_type, read]).encode()).hexdigest()
     if before := _cursor_position(cursor, scope):
         q = q.where(or_(T.created_at < before[0], and_(T.created_at == before[0], T.id < before[1])))
     rows = session.execute(q.order_by(T.created_at.desc(), T.id.desc()).limit(limit + 1)).all()
@@ -1307,8 +1349,8 @@ def mark_issue_read(session: Session, issue: tm.TeamIssue, user_id: str) -> int:
     return len(rows)
 
 
-def _bulk(session: Session, space_id: str, user_id: str, action: str) -> int:
-    rows = _active_rows(session, user_id, [space_id])
+def _bulk(session: Session, space_id: str, user_id: str, action: str, *, project_id: str | None = None) -> int:
+    rows = _active_rows(session, user_id, [space_id], project_id=project_id)
     if action == "mark-all-read":
         hit = [r for r in rows if not r.read]
         for r in hit:
@@ -1391,12 +1433,14 @@ def _register_tools(ctx: TeamContext) -> None:
             raise TeamError("invalid inbox filter", "INVALID_ARGS")
         project = tl._project(session, ident, project_ref).id if project_ref else None
         return _list_notifications(session, recipient, ident.space_id, archived=args.get("archived", False),
-                                   project_id=project, notif_type=notif_type, limit=limit, cursor=args.get("cursor"))
+                                   project_id=project, notif_type=notif_type, limit=limit, cursor=args.get("cursor"),
+                                   read=args.get("read"))
 
     schema = {"type": "object", "properties": {
         "project": tl._p("string", "Filter by project id or title."),
         "type": tl._p("string", "Match an exact notification type, such as mentioned or task_failed."),
         "archived": tl._p("boolean", "List archived notifications. Defaults to the active inbox."),
+        "read": tl._p("boolean", "Filter individual notifications by read state."),
         "limit": tl._p("integer", "Page size from 1 to 100. Defaults to 50."),
         "cursor": tl._p("string", "The next_cursor from the previous page with the same filters."),
     }, "additionalProperties": False}
@@ -1406,6 +1450,45 @@ def _register_tools(ctx: TeamContext) -> None:
                     "An employee can read its owner's inbox only when that owner is the run's verified upstream human.",
         visible=lambda session, ident: _inbox_recipient(session, ident) is not None,
     )(tl._checked(schema, inbox_list))
+
+    def inbox_update(session: Session, _c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        if ident.actor_type != ACTOR_MEMBER:
+            raise TeamForbidden("inbox writes require a personal session", "team_inbox_forbidden")
+        action = args["action"]
+        user_id, space_id = ident.employee_id, ident.space_id
+        if action == "archive-all-read":
+            if "item_ids" in args:
+                raise TeamError("omit item_ids when archiving all read groups", "INVALID_ARGS")
+            project_ref = args.get("project")
+            if project_ref is not None and (not project_ref.strip() or len(project_ref) > 256):
+                raise TeamError("invalid project reference", "INVALID_ARGS")
+            project = tl._project(session, ident, project_ref).id if project_ref else None
+            return {"count": _bulk(session, space_id, user_id, action, project_id=project)}
+
+        item_ids = args.get("item_ids", [])
+        if ("project" in args or not 1 <= len(item_ids) <= 100
+                or any(not item_id.strip() or len(item_id) > 64 for item_id in item_ids)):
+            raise TeamError("provide 1 to 100 notification ids; project is for archive-all-read only", "INVALID_ARGS")
+        # Resolve and check the whole selection before changing any notification.
+        rows = [_load_item(session, item_id, user_id, space_id=space_id) for item_id in dict.fromkeys(item_ids)]
+        targets = {(_group(row) if action in ("archive", "unarchive") else row.id): row for row in rows}
+        return {"count": sum(_apply_item_action(session, row, action) for row in targets.values())}
+
+    update_schema = {"type": "object", "properties": {
+        "action": {**tl._p("string", "Change selected notifications, or archive all read groups."),
+                   "enum": [*INBOX_ITEM_ACTIONS, "archive-all-read"]},
+        "item_ids": {**tl._p("array", "1 to 100 notification ids from inbox_list. Required for item actions."),
+                     "items": {"type": "string", "maxLength": 64}, "minItems": 1, "maxItems": 100},
+        "project": tl._p("string", "Project id or title. Optional scope for archive-all-read only."),
+    }, "required": ["action"], "additionalProperties": False}
+    ctx.tools.register(
+        "inbox_update", category="issue", input_schema=update_schema,
+        description="Update your own inbox in this team space at the user's request. Read, unread, archive, or restore "
+                    "selected notifications. Archive and restore cover the issue's notification group. Use archive-all-read "
+                    "for groups whose latest active notification is read, optionally constrained to a project. "
+                    "The count reports how many notifications changed.",
+        visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER,
+    )(tl._checked(update_schema, inbox_update))
 
     def reg(name: str, description: str, props: dict[str, Any], fn: Any) -> None:
         schema = {"type": "object", "properties": props, "required": ["issue_id"], "additionalProperties": False}
@@ -1593,31 +1676,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/inbox/{item_id}/{action}")
     def item_action(item_id: str, action: str, user: dict = Depends(current_user)):
-        if action not in ("read", "unread", "archive", "unarchive"):
+        if action not in INBOX_ITEM_ACTIONS:
             raise TeamNotFound("not found", "team_not_found")
         with ctx.session() as session:
             row = _load_item(session, item_id, user["id"])
-            if action in ("read", "unread"):
-                if (action == "read" and not row.archived and row.issue_id and row.type not in GOAL_CONTRACT_TYPES):
-                    issue = session.get(tm.TeamIssue, row.issue_id)
-                    if issue is not None:
-                        mark_issue_read(session, issue, user["id"])
-                row.read = action == "read"
-                event, payload = f"inbox:{action}", {"item_id": row.id, "issue_id": row.issue_id}
-            else:
-                if action == "archive":
-                    if row.issue_id:
-                        _archive_issue_notifications(session, row.issue_id, row.space_id, row.recipient_id)
-                    else:
-                        row.archived = True
-                    event, payload = "inbox:archived", {"item_id": row.id, "issue_id": row.issue_id}
-                else:
-                    for r in _group_rows(session, row):
-                        r.archived = False
-                    event, payload = "inbox:batch", {"action": "unarchive", "item_id": row.id,
-                                                     "issue_id": row.issue_id}
-            publish(session, event, payload, space_id=row.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER,
-                    actor_id=user["id"])
+            _apply_item_action(session, row, action)
             return ok(item_view(session, row))
 
     @router.post("/v1/issues/{issue_id}/inbox/read")
