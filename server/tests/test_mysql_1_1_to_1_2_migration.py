@@ -390,6 +390,8 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
                 "node_credentials",
                 "node_registrations",
                 "platform_settings",
+                "space_cleanup_orders",
+                "token_quota_resets",
             }
             assert "models" not in _table_names(config)
             assert "control_sessions" not in _table_names(config)
@@ -698,7 +700,7 @@ def test_node_v8_to_v9_alter_adds_usage_meter_applied_and_is_rerunnable(tmp_path
         )["version"] == 9
 
 
-def test_node_1_7_to_1_8_alter_adds_usage_turn_bindings_and_is_rerunnable(tmp_path: Path) -> None:
+def test_node_1_7_to_2_0_alter_adds_usage_turn_bindings_and_is_rerunnable(tmp_path: Path) -> None:
     """1.7.x → 1.8.0：新增 usage_turn_bindings，schema 版本不变，脚本可重复跑。"""
     with _temporary_database("beatrice_migration_node_turns") as config:
         _run_sql_file(config, _SQL_DIR / "init-schema-node.sql")
@@ -706,7 +708,7 @@ def test_node_1_7_to_1_8_alter_adds_usage_turn_bindings_and_is_rerunnable(tmp_pa
         drop.write_text("DROP TABLE usage_turn_bindings;")
         _run_sql_file(config, drop)
         assert "usage_turn_bindings" not in _table_names(config)
-        alter = _SQL_DIR / "alter-node-1.7.1-to-1.8.0.sql"
+        alter = _SQL_DIR / "alter-node-1.7.1-to-2.0.0.sql"
         _run_sql_file(config, alter)
         _run_sql_file(config, alter)
         assert "usage_turn_bindings" in _table_names(config)

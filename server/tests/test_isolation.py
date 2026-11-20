@@ -926,16 +926,18 @@ def test_merge_legacy_claude_enabled_plugins_persists_and_keeps_other_fields(
 ) -> None:
     """给了 uid/gid 才落盘——迁移只做一次，第二次调用因为键已经都在新文件里，
     不会再触发写入（幂等）。写完必须把归属交还给 operator：这里断言
-    ``chown_path_to_operator`` 真的带着 uid/gid/mode 被调用过。
+    断言原子替换时传入 operator 的 uid、gid 和 mode。
     """
     import awb_common.isolation as iso
 
     calls: list[tuple[Path, int | None, int | None, int | None]] = []
-    monkeypatch.setattr(
-        iso,
-        "chown_path_to_operator",
-        lambda path, *, uid, gid, mode=None: calls.append((Path(path), uid, gid, mode)),
-    )
+    original_replace = iso.replace_operator_file
+
+    def record_replace(fd, name, data, *, uid, gid, mode):
+        calls.append((Path(os.readlink(f"/proc/self/fd/{fd}")) / name, uid, gid, mode))
+        original_replace(fd, name, data, uid=uid, gid=gid, mode=mode)
+
+    monkeypatch.setattr(iso, "replace_operator_file", record_replace)
 
     home = tmp_path / "home"
     legacy = home / ".claude" / "settings.json"

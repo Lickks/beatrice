@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -126,8 +127,12 @@ def workspace_repair_host(monkeypatch):
     monkeypatch.setattr("awb_common.isolation.ensure_os_tree", ensure)
     monkeypatch.setattr("awb_common.admin.admin_service.doctor_operator", lambda *_a, **_k: {"ok": True})
     monkeypatch.setattr("awb_common.ownership.os.chown", lambda *_a, **_k: None, raising=False)
-    # Windows cannot chmod with follow_symlinks=False. Linux keeps real modes.
+    # Keep marker checks and modes, while emulating the production root account.
     import os
+    if os.name == "posix":
+        monkeypatch.setattr(os, "fchown", lambda *_a, **_k: None)
+        monkeypatch.setattr("awb_common.admin.admin_service.REPAIR_MARKER_OWNER", (os.getuid(), os.getgid()))
+    # Windows cannot chmod with follow_symlinks=False. Linux keeps real modes.
     if os.name == "nt":
         original_chmod = Path.chmod
         monkeypatch.setattr(Path, "chmod", lambda path, mode, **_k: original_chmod(path, mode))
@@ -220,8 +225,9 @@ def test_registered_workspace_child_failure_is_not_missing_root(tmp_path, worksp
     ws = store.create_workspace(op, "default")
     child = Path(ws.path) / "root-written.txt"
     child.write_text("keep", encoding="utf-8")
-    def chown(path, *_args, **_kwargs):
-        if Path(path) == child:
+    def chown(name, *_args, dir_fd=None, **_kwargs):
+        path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / name if dir_fd is not None else Path(name)
+        if path == child:
             raise error_type("recursive child failed")
     monkeypatch.setattr("awb_common.ownership.os.chown", chown, raising=False)
     result = admin.provision_operator(op.id)
@@ -440,6 +446,8 @@ def test_real_recursive_child_failure_never_records_completion_and_retries(tmp_p
 
     def chown(path, uid, gid, **options):
         assert not options.get("follow_symlinks", True)
+        if options.get("dir_fd") is not None:
+            path = Path(os.readlink(f"/proc/self/fd/{options['dir_fd']}")) / path
         touched.append((Path(path), uid, gid))
         if Path(path) == child and denied:
             raise PermissionError("child ownership denied")
@@ -447,6 +455,10 @@ def test_real_recursive_child_failure_never_records_completion_and_retries(tmp_p
     monkeypatch.setattr(isolation, "is_posix", lambda: True)
     monkeypatch.setattr(isolation, "pwd", SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=30001, pw_gid=30001)), raising=False)
     monkeypatch.setattr(isolation.os, "chown", chown, raising=False)
+    monkeypatch.setattr(isolation.os, "fchown", lambda *_a: None, raising=False)
+    if os.name == "posix":
+        monkeypatch.setattr("awb_common.admin.admin_service.REPAIR_MARKER_OWNER", (os.getuid(), os.getgid()))
+
     # Keep real mkdir/walk/repair, patch only POSIX-only link creation and chmod.
     monkeypatch.setattr(Path, "chmod", lambda *_a, **_k: None)
     monkeypatch.setattr(isolation, "_link_claude_home_customizations", lambda *_: None)

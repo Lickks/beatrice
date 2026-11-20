@@ -381,14 +381,17 @@ def test_zip_extract_chowns_only_what_it_wrote(tmp_path: Path, monkeypatch) -> N
 
 def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> None:
     from awb_node.workspace.fs import _mark_plugin_enabled
+    from awb_common.ownership import replace_operator_file
 
     home = tmp_path / "home"
+    home.mkdir()
     seen: list[tuple[Path, int | None, int | None]] = []
 
-    def _fake_chown(path, *, uid, gid, mode=None):
-        seen.append((Path(path), uid, gid))
+    def _record_replace(fd, name, data, *, uid, gid, mode):
+        seen.append((Path(os.readlink(f"/proc/self/fd/{fd}")) / name, uid, gid))
+        replace_operator_file(fd, name, data, uid=uid, gid=gid, mode=mode)
 
-    monkeypatch.setattr("awb_node.workspace.fs.chown_path_to_operator", _fake_chown)
+    monkeypatch.setattr("awb_node.workspace.fs.replace_operator_file", _record_replace)
     _mark_plugin_enabled(home, "demo-plugin", owner_uid=30001, owner_gid=30001)
     # 真正跑起来的 Claude Code 读 $CLAUDE_CONFIG_DIR/settings.json
     # (<home>/.xdt-server/v1/claude-home)，不是 <home>/.claude —— 那份没有桥接
