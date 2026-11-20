@@ -132,11 +132,11 @@ def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving() -> None:
     view = h.client.get(f"/team/v1/employees/{bea['id']}", headers=alice["headers"]).json()["result"]
     assert view["archived_at"] is None and view["owner_id"] == bob["id"], "所有者离开不该带走团队空间的 Amadeus"
 
-    # 删团队空间不被它挡住：员工档案随空间清掉，AI 账号停用，管理端按普通 AI 账号删
+    # 删团队空间不被它挡住：员工档案和对应 AI 账号随空间删除
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
     with h.store._session() as session:  # noqa: SLF001
         assert session.get(tm.TeamEmployee, bea["id"]) is None
-    assert h.store.get_user(bea["id"])["active"] is False
+    assert h.store.get_user(bea["id"]) is None
 
 
 def _tool(h: TeamHarness, token: str, tool: str, **args: Any) -> Any:

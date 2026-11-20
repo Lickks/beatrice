@@ -227,7 +227,10 @@ def test_employee_reads_mcp_but_cannot_write() -> None:
         e.fail(token, name, args, 404, "UNKNOWN_TOOL")  # 员工的工具清单里就没有写入口
     names = {t["name"] for t in e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "mcp"},
                                                 headers=e.h.default_node["headers"]).json()["result"]["tools"]}
-    assert names == {"space_mcp_list", "employee_mcp_list", "my_mcp_list", "my_mcp_set", "my_mcp_remove"}
+    assert names == {
+        "space_mcp_list", "employee_mcp_list", "employee_local_mcp_list", "employee_own_mcp_list",
+        "my_mcp_list", "my_mcp_set", "my_mcp_remove",
+    }
     assert len(e.ok(owner, "space_mcp_list")["servers"]) == 1
 
 
