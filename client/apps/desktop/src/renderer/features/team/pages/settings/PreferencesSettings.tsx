@@ -14,7 +14,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
-import { ActorFace } from '../../avatar/ActorAvatar';
+import { ActorField, actorOption } from '../../components/ActorField';
 import { setFloatingChatEmployee, setFloatingChatEnabled, useFloatingChatEmployee, useFloatingChatState } from '../../chat/floatingChatStore';
 import { usableEmployees } from '../../chat/useChatData';
 import { setComposerPrefs, useComposerPrefs, type RunningReply } from '../../comments/composerPrefs';
@@ -142,21 +142,18 @@ function CommentsAndChatSection() {
         </div>
         <div className={SETTINGS_ROW_CLASS} data-settings-anchor="quick-chat-employee">
           <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.quickEmployee')}</div>
-          <SelectField
-            ariaLabel={t('floating.quickEmployee')}
-            value={selected}
-            options={[
-              { value: '', label: t('floating.autoEmployee') },
-              ...available.map((employee) => ({
-                value: employee.id,
-                label: employee.name,
-                icon: <ActorFace type="employee" id={employee.id} name={employee.name} size="xs" />,
-              })),
-            ]}
-            disabled={!enabled || !available.length}
-            className="w-44"
-            onValueChange={(id) => setFloatingChatEmployee(spaceId, id || null)}
-          />
+          <div className="w-44 min-w-0">
+            <ActorField
+              ariaLabel={t('floating.quickEmployee')}
+              value={selected}
+              options={[
+                { value: '', label: t('floating.autoEmployee') },
+                ...available.map((employee) => actorOption('employee', employee.id, employee.name, employee.id)),
+              ]}
+              disabled={!enabled || !available.length}
+              onChange={(id) => setFloatingChatEmployee(spaceId, id || null)}
+            />
+          </div>
         </div>
       </div>
     </SettingsSection>

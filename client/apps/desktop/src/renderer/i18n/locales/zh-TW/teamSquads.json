@@ -61,7 +61,6 @@
     "search": "搜索成員或數字員工…",
     "members": "成員",
     "employees": "數字員工",
-    "empty": "未找到結果",
     "role": "角色（可選）",
     "rolePlaceholder": "角色（可選），例如：審查者、前端負責人",
     "add": "添加"

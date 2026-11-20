@@ -413,9 +413,16 @@ describe('SquadDetailPage', () => {
     // 添加成员：已在队里的不出现，调用不了的私有员工不出现（普通成员）
     fireEvent.click(screen.getByRole('button', { name: 'members.add' }));
     const dialog = await screen.findByRole('dialog');
-    const bots = within(dialog).getByRole('listbox', { name: 'addMember.employees' });
-    expect(within(bots).getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual(['Newbie']);
-    fireEvent.click(within(bots).getByRole('option', { name: 'Newbie' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'create.membersPlaceholder' }));
+    const picker = within(dialog).getByRole('listbox', { name: 'create.membersPlaceholder', hidden: true });
+    const bots = picker.querySelectorAll('[role="option"][data-value^="employee:"]');
+    expect([...bots].map((option) => option.getAttribute('data-value'))).toEqual(['employee:e-new']);
+    const search = within(dialog).getByPlaceholderText('addMember.search');
+    fireEvent.change(search, { target: { value: 'newb' } });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/squads/q1/members', expect.anything());
+    expect(within(dialog).getByRole('button', { name: 'create.membersPlaceholder' }).textContent).toContain('Newbie');
     fireEvent.change(within(dialog).getByLabelText('addMember.role'), { target: { value: 'qa' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'addMember.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/squads/q1/members',

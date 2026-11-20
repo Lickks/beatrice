@@ -38,6 +38,7 @@ import {
   setFloatingChatEmployee,
   setFloatingChatEnabled,
   setFloatingChatOpen,
+  useFloatingChatEmployee,
   useFloatingChatState,
 } from '../floatingChatStore';
 import type { TeamChat } from '../model';
@@ -183,6 +184,26 @@ describe('floating chat visibility', () => {
     fireEvent.click(sw);
     expect(screen.getByTestId('enabled').textContent).toBe('false');
     expect(localStorage.getItem('beatrice.team.floatingChat.enabled')).toBe('0');
+  });
+
+  it('uses the shared actor picker to search and choose a shortcut assistant, then restore automatic selection', async () => {
+    serve();
+    render(<MemoryRouter><SpaceCatalogProvider><PreferencesSettings /></SpaceCatalogProvider></MemoryRouter>);
+    const configured = renderHook(() => useFloatingChatEmployee('s1'));
+    const trigger = screen.getByRole('button', { name: 'floating.quickEmployee' });
+    await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+    fireEvent.click(trigger);
+    const list = screen.getByRole('listbox', { name: 'floating.quickEmployee', hidden: true });
+    expect(within(list).getByText('floating.autoEmployee')).toBeTruthy();
+    const search = screen.getByPlaceholderText('picker.search');
+    fireEvent.change(search, { target: { value: 'max' } });
+    expect(within(list).queryByText('Eve')).toBeNull();
+    expect(within(list).getByText('Max').closest('[role=option]')?.querySelector('[data-avatar]')).toBeTruthy();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(configured.result.current).toBe('e2');
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'floating.quickEmployee', hidden: true })).getByText('floating.autoEmployee'));
+    expect(configured.result.current).toBeNull();
   });
 });
 

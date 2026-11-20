@@ -6,21 +6,19 @@
  *
  *   <SubscribeButton issueId={issue.id} />
  */
-import { Bell, BellOff, Check, Users } from 'lucide-react';
+import { Bell, BellOff, Users } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
-import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { matchesPinyin } from '../employees/activity';
+import { actorOption } from '../components/ActorField';
+import { OptionsPicker } from '../issues/pickers';
 import { teamSettingsPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueChildrenOptions, issueDetailKeys, issueSubscribersOptions } from '../query/issueDetail';
@@ -66,7 +64,6 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
   const subsQ = useQuery(issueSubscribersOptions(issueId), teamQueryClient);
   const childrenQ = useQuery(issueChildrenOptions(issueId), teamQueryClient);
   const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
-  const [search, setSearch] = useState('');
   // 取回来之前不显示按钮（免得点出反效果）；取失败同样保持 null
   const subscribers: IssueSubscriber[] | null = subsQ.data ?? null;
   const setSubscribers = (next: IssueSubscriber[] | null) =>
@@ -117,36 +114,16 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
     }
   };
 
-  const q = search.trim().toLowerCase();
-  const humans = members.filter((m) => m.kind !== 'ai' && [m.display_name || m.username].some((n) => n.toLowerCase().includes(q) || matchesPinyin(n, q)));
-  const bots = employees.filter((e) => e.name.toLowerCase().includes(q) || matchesPinyin(e.name, q));
-  const subbed = (id: string) => !!subscribers?.some((s) => s.user_id === id);
-
-  const row = (id: string, type: 'member' | 'employee', name: string) => {
-    const on = subbed(id);
-    return (
-      <button
-        key={`${type}-${id}`}
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={on}
-        disabled={subscribers === null}
-        onClick={() => void call(on ? 'unsubscribe' : 'subscribe', id)}
-        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-13 hover:bg-sidebar-item-hover disabled:opacity-50"
-      >
-        <span
-          className={cn(
-            'flex size-4 shrink-0 items-center justify-center rounded border border-[var(--border-default)]',
-            on && 'border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]',
-          )}
-        >
-          {on && <Check size={11} strokeWidth={3} />}
-        </span>
-        <ActorAvatar type={type} id={id} name={name} size="sm" />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-      </button>
-    );
-  };
+  const options = [
+    ...members.filter((m) => m.kind !== 'ai').map((m) => actorOption('member', m.user_id, m.display_name || m.username, m.user_id, {
+      group: t('subscribe.members_group'),
+      disabled: subscribers === null,
+    })),
+    ...employees.map((e) => actorOption('employee', e.id, e.name, e.id, {
+      group: t('subscribe.employees_group'),
+      disabled: subscribers === null,
+    })),
+  ];
 
   return (
     <div className="flex items-center gap-2">
@@ -203,8 +180,15 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <Popover onOpenChange={(open) => !open && setSearch('')}>
-        <PopoverTrigger asChild>
+      <OptionsPicker
+        multiple
+        ariaLabel={t('subscribe.subscribers')}
+        searchPlaceholder={t('subscribe.add_placeholder')}
+        align="end"
+        options={options}
+        selected={subscribers?.map((subscriber) => subscriber.user_id) ?? []}
+        onSelect={(id) => void call(subscribers?.some((subscriber) => subscriber.user_id === id) ? 'unsubscribe' : 'subscribe', id)}
+        trigger={(
           <button
             type="button"
             aria-label={t('subscribe.subscribers')}
@@ -229,36 +213,8 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
               </span>
             )}
           </button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-64 p-2">
-          <Input
-            value={search}
-            onChange={setSearch}
-            size="sm"
-            placeholder={t('subscribe.add_placeholder')}
-            ariaLabel={t('subscribe.add_placeholder')}
-          />
-          <div className="mt-2 max-h-64 overflow-y-auto">
-            {humans.length === 0 && bots.length === 0 && (
-              <p className="px-2 py-3 text-center text-12 text-muted-foreground">{t('subscribe.no_results')}</p>
-            )}
-            {humans.length > 0 && (
-              <>
-                <div className="px-2 pb-1 pt-1.5 text-11 font-medium text-muted-foreground">{t('subscribe.members_group')}</div>
-                {humans.map((m) => row(m.user_id, 'member', m.display_name || m.username))}
-              </>
-            )}
-            {bots.length > 0 && (
-              <>
-                <div className="px-2 pb-1 pt-1.5 text-11 font-medium text-muted-foreground">
-                  {t('subscribe.employees_group')}
-                </div>
-                {bots.map((e) => row(e.id, 'employee', e.name))}
-              </>
-            )}
-          </div>
-        </PopoverContent>
-      </Popover>
+        )}
+      />
     </div>
   );
 }

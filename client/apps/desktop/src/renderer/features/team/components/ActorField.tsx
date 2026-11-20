@@ -29,6 +29,8 @@ export function ActorField({
   placeholder,
   disabled,
   triggerClassName,
+  searchPlaceholder,
+  portalContainer,
 }: {
   id?: string;
   ariaLabel: string;
@@ -40,10 +42,14 @@ export function ActorField({
   disabled?: boolean;
   /** 换掉默认的 SelectField 外框，跟所在面板里的其它下拉一致（如工作流编辑器） */
   triggerClassName?: string;
+  searchPlaceholder?: string;
+  portalContainer?: HTMLElement | null;
 }) {
   const current = options.find((o) => o.value === value);
   return (
     <OptionsPicker
+      portalContainer={portalContainer}
+      searchPlaceholder={searchPlaceholder}
       ariaLabel={ariaLabel}
       options={options}
       selected={[value]}

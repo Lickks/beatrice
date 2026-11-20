@@ -972,14 +972,24 @@ describe('SubscribeButton', () => {
       throw new Error(`unexpected ${path}`);
     });
 
-  it('subscribes me, and adds another member from the popover', async () => {
+  it('subscribes me and keeps the shared picker open to select other subscribers by keyboard', async () => {
     serve([]);
     render(<MemoryRouter><SubscribeButton issueId="i1" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'subscribe.subscribe' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', {}));
     fireEvent.click(screen.getByRole('button', { name: 'subscribe.subscribers' }));
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Bot/ }));
+    const list = await screen.findByRole('listbox', { name: 'subscribe.subscribers', hidden: true });
+    expect(list.getAttribute('aria-multiselectable')).toBe('true');
+    const search = screen.getByPlaceholderText('subscribe.add_placeholder');
+    fireEvent.change(search, { target: { value: 'bot' } });
+    await within(list).findByText('Bot');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', { user_id: 'e1' }));
+    expect(screen.getByPlaceholderText('subscribe.add_placeholder')).toBe(search);
+    fireEvent.change(search, { target: { value: 'bob' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', { user_id: 'u-bob' }));
   });
 
   it('flips to 取消订阅 before the server answers, and flips back with a toast when it fails', async () => {

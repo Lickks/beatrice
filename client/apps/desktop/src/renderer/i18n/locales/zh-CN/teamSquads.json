@@ -61,7 +61,6 @@
     "search": "搜索成员或数字员工…",
     "members": "成员",
     "employees": "数字员工",
-    "empty": "未找到结果",
     "role": "角色（可选）",
     "rolePlaceholder": "角色（可选），例如：审查者、前端负责人",
     "add": "添加"

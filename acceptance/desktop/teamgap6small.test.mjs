@@ -119,7 +119,10 @@ test(acc.case('D-1744', '小队详情「添加成员」弹窗的搜索框输入�
   await go(page, `#/team/${space.id}/squads/${squad.id}`);
   await press(page.getByRole('button', { name: '添加成员', exact: true }));
   const dialog = page.getByRole('dialog', { name: '添加成员' });
-  const option = (emp) => dialog.getByRole('option', { name: emp.name });
+  const picker = dialog.getByRole('button', { name: '选择团队空间成员或数字员工', exact: true });
+  await press(picker);
+  const list = dialog.getByRole('listbox', { name: '选择团队空间成员或数字员工', exact: true });
+  const option = (emp) => list.getByRole('option').filter({ hasText: emp.name });
   await option(zs).waitFor();
   await option(ls).waitFor();
 
@@ -131,6 +134,10 @@ test(acc.case('D-1744', '小队详情「添加成员」弹窗的搜索框输入�
   await search.fill('acc-ls');
   await option(ls).waitFor();
   await option(zs).waitFor({ state: 'detached' });
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await list.waitFor({ state: 'hidden' });
+  await picker.getByText(ls.name, { exact: true }).waitFor();
 });
 
 test(acc.case('D-1745', '泳道按项目分道：抓泳道标题把最后一条项目泳道拖到最前，顺序当场变、刷新后还在；「无项目」泳道固定在最后、不能拖'), async () => {

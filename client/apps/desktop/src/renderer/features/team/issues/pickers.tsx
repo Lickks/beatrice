@@ -91,6 +91,7 @@ export function OptionsPicker({
   onSelect,
   multiple = false,
   searchable = true,
+  searchPlaceholder,
   ariaLabel,
   footer,
   onSearchChange,
@@ -112,6 +113,7 @@ export function OptionsPicker({
   onSelect: (value: string) => void;
   multiple?: boolean;
   searchable?: boolean;
+  searchPlaceholder?: string;
   ariaLabel?: string;
   /** 列表下方的附加区（如「新建标签」），拿到当前搜索词 */
   footer?: (query: string, close: () => void) => ReactNode;
@@ -189,7 +191,8 @@ export function OptionsPicker({
         <input
           autoFocus={!submenu}
           className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
-          placeholder={t('picker.search')}
+          placeholder={searchPlaceholder ?? t('picker.search')}
+          aria-label={searchPlaceholder}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -209,6 +212,7 @@ export function OptionsPicker({
         role="listbox"
         data-picker-keys=""
         aria-label={ariaLabel}
+        aria-multiselectable={multiple || undefined}
         className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,var(--radix-dropdown-menu-content-available-height,100vh))-3rem))] overflow-auto"
       >
         {shown.map((o) => {

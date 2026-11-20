@@ -61,7 +61,6 @@
     "search": "Search members or digital employees…",
     "members": "Members",
     "employees": "Digital employees",
-    "empty": "No results",
     "role": "Role (optional)",
     "rolePlaceholder": "Role (optional), e.g. Reviewer, Frontend Lead",
     "add": "Add"
