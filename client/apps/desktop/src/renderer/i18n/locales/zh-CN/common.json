@@ -1,4 +1,28 @@
 {
+  "trayPanel": {
+    "mine": "我的额度",
+    "quota": "额度概览",
+    "updated": "{{time}} 更新",
+    "refresh": "刷新",
+    "resetAt": "{{time}} 重置",
+    "noQuota": "暂无可显示的额度",
+    "shared": "Claude Code、Codex 为节点共享额度",
+    "activity": "任务动态",
+    "unread": "未读",
+    "running": "进行中",
+    "today": "今日用量",
+    "noUnread": "没有未读任务",
+    "noRunning": "没有进行中的任务",
+    "noToday": "今天还没有用量记录",
+    "last30": "近 30 天 · 个人用量",
+    "expand": "用量历史",
+    "open": "打开 {{brand}}",
+    "settings": "设置",
+    "loading": "加载中…",
+    "unavailable": "暂时无法获取数据",
+    "partial": "部分用量暂时不可用",
+    "untitled": "未命名任务"
+  },
   "quickChat": {
     "currentPage": "当前页面",
     "closeTab": "关闭标签 {{title}}",

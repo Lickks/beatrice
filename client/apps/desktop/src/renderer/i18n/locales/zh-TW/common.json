@@ -1,4 +1,28 @@
 {
+  "trayPanel": {
+    "mine": "我的額度",
+    "quota": "額度概覽",
+    "updated": "{{time}} 更新",
+    "refresh": "重新整理",
+    "resetAt": "{{time}} 重設",
+    "noQuota": "暫無可顯示的額度",
+    "shared": "Claude Code、Codex 為節點共用額度",
+    "activity": "任務動態",
+    "unread": "未讀",
+    "running": "進行中",
+    "today": "今日用量",
+    "noUnread": "沒有未讀任務",
+    "noRunning": "沒有進行中的任務",
+    "noToday": "今天還沒有用量記錄",
+    "last30": "近 30 天 · 個人用量",
+    "expand": "用量歷史",
+    "open": "開啟 {{brand}}",
+    "settings": "設定",
+    "loading": "載入中…",
+    "unavailable": "暫時無法取得資料",
+    "partial": "部分用量暫時無法取得",
+    "untitled": "未命名任務"
+  },
   "quickChat": {
     "currentPage": "目前頁面",
     "closeTab": "關閉標籤 {{title}}",

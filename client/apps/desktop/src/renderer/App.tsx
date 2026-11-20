@@ -72,6 +72,8 @@ import {
 import type { Effort } from '@/lib/userPreferences.types';
 
 import { router } from './router';
+import { WindowsTrayPanelHost } from '@/components/tray-panel/WindowsTrayPanelHost';
+import { isAwbProductModeEnabled } from '../shared/awbProductMode';
 
 /**
  * LoginHandoffProvider 的 auth 接线壳:LoginHandoffContext 模块本身不 import
@@ -145,6 +147,9 @@ function OwnerScopedRouter() {
   return (
     <FeedbackUpdatesProvider key={ownerKey} enabled={isAuthenticated && !!dataOwnerId}>
       <RouterProvider router={router} />
+      {window.electronAPI?.platform === 'win32' && isAwbProductModeEnabled() && (
+        <WindowsTrayPanelHost ownerId={isAuthenticated ? dataOwnerId : null} router={router} />
+      )}
     </FeedbackUpdatesProvider>
   );
 }

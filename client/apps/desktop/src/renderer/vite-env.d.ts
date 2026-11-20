@@ -1228,6 +1228,12 @@ interface ElectronAPI {
     }) => Promise<boolean>;
     onNavigate: (callback: (route: string) => void) => () => void;
   };
+  windowsTrayPanel: {
+    onOpen: (callback: () => void) => () => void;
+    onClosed: (callback: () => void) => () => void;
+    ready: () => void;
+    activate: () => void;
+  };
   onApplicationMenuCommand: (callback: (command: ApplicationMenuCommand) => void) => () => void;
   setApplicationMenuLocale: (locale: ApplicationMenuLocale) => Promise<{ ok: true }>;
   billing: import('../shared/billing').BillingRendererApi;

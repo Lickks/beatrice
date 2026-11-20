@@ -178,7 +178,7 @@ export function toUsageTaskRows(raw: unknown, sessions: readonly Session[]): Usa
  * 打开、用量入账或恢复连接时读取。读不到（未配置 Server / 网络失败）时 history 保持 null、refreshing=false，
  * 页面走上游的「加载失败」态。
  */
-export function useAwbUsageHistory(): {
+export function useAwbUsageHistory(days = AWB_USAGE_HISTORY_DAYS): {
   history: UsageHistoryPayload | null; refreshing: boolean; partial: boolean; retry: () => void;
 } {
   const [attempt, setAttempt] = useState(0);
@@ -197,7 +197,7 @@ export function useAwbUsageHistory(): {
         const api = window.electronAPI?.awb;
         const snap = await api?.get();
         if (api?.rpc && snap?.configured) {
-          const res = await api.rpc('personal_usage_history', { days: AWB_USAGE_HISTORY_DAYS });
+          const res = await api.rpc('personal_usage_history', { days });
           const raw = (res as { result?: unknown })?.result ?? res;
           history = toUsageHistoryPayload(raw, localDayKey(new Date()));
           if (!history) throw new Error('invalid usage history');
@@ -211,7 +211,7 @@ export function useAwbUsageHistory(): {
       }));
     })();
     return () => { cancelled = true; };
-  }, [attempt]);
+  }, [attempt, days]);
   return { ...state, retry };
 }
 

@@ -722,6 +722,7 @@ import {
   popUpWindowsTrayMenu,
   requestWindowsTrayQuit,
 } from './windowsTrayLifecycle.js';
+import { WindowsTrayPanel } from './windowsTrayPanel.js';
 import {
   createCloseBehaviorPromptFallbackController,
   requestMainWindowCloseBehavior,
@@ -2310,6 +2311,9 @@ const PAGE_ZOOM_FACTOR_STEP = 0.1;
 // 让窗口 close handler 放行真正的销毁。
 let isQuitting = false;
 let windowsTray: Tray | null = null;
+const windowsTrayPanel = process.platform === 'win32' && isAwbProductModeEnabled()
+  ? new WindowsTrayPanel(focusMainWindow)
+  : null;
 // 当前的托盘菜单。语言切换时置 null,下一次右键按新语言重建。
 let windowsTrayMenu: Menu | null = null;
 // 已弹出的菜单在 native callback 前必须保留,即使语言切换清掉了当前缓存。
@@ -2338,6 +2342,7 @@ function invalidateWindowsTrayMenu(): void {
 }
 
 function openWindowsTrayMenu(): void {
+  windowsTrayPanel?.close();
   // 这条日志是长期诊断留的,不是临时排查: 上游那条弹不出的 bug 是静默失败(不抛错),
   // 所以日志里有没有这一行,是区分 "右键事件没到" 与 "事件到了但菜单没弹" 的唯一依据。
   // 再有用户报 "右键没反应" 时,先让他看这行。
@@ -2395,6 +2400,7 @@ function quitFromWindowsTray(): void {
 }
 
 function destroyWindowsTray(): void {
+  windowsTrayPanel?.close();
   windowsTray?.destroy();
   windowsTray = null;
   windowsTrayMenu = null;
@@ -2410,7 +2416,10 @@ function ensureWindowsTray(): boolean {
     if (icon.isEmpty()) throw new Error(`tray icon is empty: ${iconPath}`);
     tray = new Tray(icon.resize({ width: 16, height: 16 }));
     tray.setToolTip(BRAND_NAME);
-    tray.on('click', () => focusMainWindow());
+    tray.on('click', (_event, bounds) => {
+      if (windowsTrayPanel) windowsTrayPanel.toggle(mainWindowRef, bounds);
+      else focusMainWindow();
+    });
     tray.on('right-click', () => openWindowsTrayMenu());
     windowsTray = tray;
     windowsTrayMenu = null;
@@ -3107,6 +3116,9 @@ const createWindow = () => {
   // Show window only after content is rendered — eliminates theme flash
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    if (windowsTrayPanel && readWindowBehaviorSettings().windowsCloseBehavior === 'tray') {
+      ensureWindowsTray();
+    }
     if (!app.isPackaged) markDesktopDevWindowReady();
     void runComputerUseSmokeIfRequested();
     // 资源用量窗口不应与主窗口首帧争 CPU。主窗口可见后再后台完成 BrowserWindow、
@@ -3193,7 +3205,12 @@ const createWindow = () => {
       shell.openExternal(url);
     }
   });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow.webContents.on('did-create-window', (child, { frameName }) => {
+    windowsTrayPanel?.attach(mainWindow.webContents, child, frameName);
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const trayPanel = windowsTrayPanel?.allow(mainWindow.webContents, url, frameName);
+    if (trayPanel) return trayPanel;
     if (isInternalUrl(url)) return { action: 'allow' };
     const parsed = new URL(url);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
@@ -3730,6 +3747,7 @@ const registerIpcHandlers = () => {
       windowsClosePromptFallback.acknowledge();
       writeWindowsCloseBehavior(behavior);
       if (behavior === 'quit') destroyWindowsTray();
+      else if (windowsTrayPanel) ensureWindowsTray();
       return behavior;
     },
   );

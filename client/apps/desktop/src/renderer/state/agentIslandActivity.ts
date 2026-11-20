@@ -26,6 +26,7 @@ function emit(): void {
 function sameActivity(a: AgentIslandSessionActivity, b: AgentIslandSessionActivity): boolean {
   return (
     a.phase === b.phase &&
+    a.currentTurnActive === b.currentTurnActive &&
     a.recordStatus === b.recordStatus &&
     a.compactDetail === b.compactDetail &&
     a.currentActionSummary === b.currentActionSummary &&
@@ -110,4 +111,9 @@ function subscribe(cb: () => void): () => void {
 export function useAgentIslandActivity(sessionId: string): AgentIslandSessionActivity | null {
   const getSnapshot = useCallback(() => activityMap.get(sessionId) ?? null, [sessionId]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Shared snapshot for surfaces that list all active sessions. */
+export function useAgentIslandActivities(): ReadonlyMap<string, AgentIslandSessionActivity> {
+  return useSyncExternalStore(subscribe, () => activityMap, () => activityMap);
 }

@@ -1,3 +1,4 @@
+import { WINDOWS_TRAY_PANEL_ACTIVATE, WINDOWS_TRAY_PANEL_CLOSED, WINDOWS_TRAY_PANEL_OPEN, WINDOWS_TRAY_PANEL_READY } from '../shared/windowsTrayPanel';
 import type { SoloWebhookConnection, SoloWebhookStatus } from '../shared/soloWebhook.js';
 import type { InterruptedResumeCandidate } from '../shared/interruptedTurn';
 import type { TeamConversationFileInput, TeamConversationFileResult, TeamConversationReplayInput, TeamConversationReplayResult } from '../shared/teamConversation';
@@ -458,6 +459,8 @@ const fanOutAnalyticsSettingsChange = createIpcFanOut(ANALYTICS_SETTINGS_CHANGE_
 // 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门用它兜底 —— backgroundThrottling
 // 关闭时 Renderer 的 document.visibilityState 会一直停在 visible,见 main 侧注释。
 const fanOutWindowHiddenChange = createIpcFanOut('window-hidden-change');
+const fanOutWindowsTrayPanelOpen = createIpcFanOut(WINDOWS_TRAY_PANEL_OPEN);
+const fanOutWindowsTrayPanelClosed = createIpcFanOut(WINDOWS_TRAY_PANEL_CLOSED);
 const fanOutApplicationMenuCommand = createIpcFanOut('app-menu:command');
 // 首登轻量数据迁移(mToc)弹窗阶段推送(confirm / running / done / failed)
 const fanOutLegacyMigrationState = createIpcFanOut('legacy-migration:state');
@@ -943,6 +946,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   appDisplayVersion: appDisplayVersionInfo.display,
   appDisplayVersionDetail: appDisplayVersionInfo.detail,
   getDeviceId: (): Promise<string> => ipcRenderer.invoke('get-device-id'),
+  windowsTrayPanel: {
+    onOpen: fanOutWindowsTrayPanelOpen,
+    onClosed: fanOutWindowsTrayPanelClosed,
+    ready: () => ipcRenderer.send(WINDOWS_TRAY_PANEL_READY),
+    activate: () => ipcRenderer.send(WINDOWS_TRAY_PANEL_ACTIVATE),
+  },
   windowMinimize: () => ipcRenderer.send('window-minimize'),
   windowMaximize: () => ipcRenderer.send('window-maximize'),
   windowClose: () => ipcRenderer.send('window-close'),

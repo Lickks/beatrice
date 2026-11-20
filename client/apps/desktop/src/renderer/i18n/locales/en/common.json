@@ -1,4 +1,28 @@
 {
+  "trayPanel": {
+    "mine": "My allowance",
+    "quota": "Allowance",
+    "updated": "Updated {{time}}",
+    "refresh": "Refresh",
+    "resetAt": "Resets {{time}}",
+    "noQuota": "No allowance data available",
+    "shared": "Claude Code and Codex allowances are shared on the node",
+    "activity": "Activity",
+    "unread": "Unread",
+    "running": "In progress",
+    "today": "Today",
+    "noUnread": "You’re all caught up",
+    "noRunning": "No tasks in progress",
+    "noToday": "No usage recorded today",
+    "last30": "Past 30 days · Personal usage",
+    "expand": "Usage history",
+    "open": "Open {{brand}}",
+    "settings": "Settings",
+    "loading": "Loading…",
+    "unavailable": "Couldn’t load data",
+    "partial": "Some usage data is unavailable",
+    "untitled": "Untitled task"
+  },
   "quickChat": {
     "currentPage": "Current page",
     "closeTab": "Close tab {{title}}",

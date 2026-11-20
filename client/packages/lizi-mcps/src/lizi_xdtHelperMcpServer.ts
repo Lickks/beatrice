@@ -99,7 +99,7 @@ const D_LIST_TOOLS =
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 beatrice_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
-  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。当前个人额度在桌面侧栏「额度」或会话底栏查看；会话底栏的「本任务」读取同一账本，显示最近 30 天已入账的 Token。' +
+  'get_usage_history 查本人跨节点日用量，get_usage_task_ranking 查指定日期的任务排行；返回 errors 时结果不完整，不能报成完整历史。当前个人额度可在桌面侧栏「额度」、会话底栏或 Windows 托盘浮窗查看；会话底栏的「本任务」读取同一账本，显示最近 30 天已入账的 Token。' +
   '获取工具名后用 call_tool({name, args}) 执行。' +
   '(协同 team 工具 start_team / create_worker 等在 beatrice_orca server 直接顶层注册, 不在本入口下。)';
 
@@ -333,7 +333,7 @@ export function createXdtHelperMcpServer(
   if (deps.usageHistory) {
     registry.register({
       name: 'get_usage_history', category: 'beatrice',
-      description: '查询当前登录用户的跨节点日用量，按引擎和模型统计。days 为 1–280 天，默认 280。包括 Claude、Codex 和迁移前的记录。当前个人 5 小时额度在桌面侧栏「额度」或会话底栏查看。返回 errors 非空表示部分历史暂不可用，须明确告知用户。任务排行用 get_usage_task_ranking。',
+      description: '查询当前登录用户的跨节点日用量，按引擎和模型统计。days 为 1–280 天，默认 280。包括 Claude、Codex 和迁移前的记录。Windows 托盘浮窗显示今日和近 30 天用量。当前个人额度可在桌面侧栏「额度」、会话底栏或托盘浮窗查看。返回 errors 非空表示部分历史暂不可用，须明确告知用户。任务排行用 get_usage_task_ranking。',
       inputShape: { days: z.number().int().min(1).max(280).default(280) },
       handler: ({ days }) => usageResult(() => deps.usageHistory!(days)),
     });
@@ -342,7 +342,7 @@ export function createXdtHelperMcpServer(
     const day = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
     registry.register({
       name: 'get_usage_task_ranking', category: 'beatrice',
-      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。会话底栏「本任务」和侧栏任务信息的「Token」使用同一账本，统计最近 30 天已入账的 Token。',
+      description: '查询本人在所选日期内跨节点合计 token 最多的 8 个任务。起止日期都包含，范围最多 280 天，任务数据只覆盖最近约 30 天。Windows 托盘浮窗的「今日用量」显示当日排行。coverage_start 提示明细覆盖边界，errors 非空表示结果不完整。会话底栏「本任务」和侧栏任务信息的「Token」使用同一账本，统计最近 30 天已入账的 Token。',
       inputShape: { start_date: day, end_date: day },
       handler: ({ start_date, end_date }) => usageResult(() => deps.usageTaskRanking!(start_date, end_date)),
     });
