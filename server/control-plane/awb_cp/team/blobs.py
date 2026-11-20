@@ -3,6 +3,7 @@
 - 桌面上传：``POST /team/v1/spaces/{space_id}/blobs``，请求体就是文件字节，
   文件名放 ``X-Filename``（URL 编码），类型放 ``Content-Type``；返回 blob 视图
 - 桌面下载：``GET /team/v1/blobs/{blob_id}``（团队空间成员）
+- 产物小图：``GET /team/v1/blobs/{blob_id}/thumbnail``（同源附件权限）
 - 节点下载：``GET /team/node/v1/blobs/{blob_id}``（只验节点凭证，不看这个节点有没有运行要用它）
 - 数字员工上传 / 下载附件走 MCP 工具（第 7 项），内部调 :func:`save_blob` / :func:`read_blob`
 """
@@ -18,12 +19,13 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive, Scope, Send
 
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
-from awb_cp.team import models as tm, project_access as access
+from awb_cp.team import image_thumbnails, models as tm, project_access as access
 from awb_cp.team.image_metadata import IMAGE_HEADER_LIMIT, image_size, may_have_image_header
 from awb_cp.team.core import (
     ACTOR_MEMBER,
@@ -96,7 +98,20 @@ def read_blob(ctx: TeamContext, blob_id: str) -> bytes:
 
 
 def delete_blob_object(ctx: TeamContext, blob_id: str) -> None:
-    ctx.objects.delete(blob_key(blob_id))
+    key = blob_key(blob_id)
+    with image_thumbnails.thumbnail_lock(blob_id):
+        ctx.objects.delete(key)
+        ctx.objects.delete(image_thumbnails.thumbnail_key(blob_id))
+
+
+def _member_blob(session: Session, blob_id: str, user_id: str) -> tm.TeamBlob:
+    row = session.get(tm.TeamBlob, blob_id)
+    if row is None:
+        raise TeamNotFound("blob not found", "team_blob_not_found")
+    require_member(session, row.space_id, user_id)
+    if not access.allows_blob(session, row, access.member(user_id)):
+        raise TeamNotFound("blob not found", "team_blob_not_found")
+    return row
 
 
 class _DownloadPeerClosed(Exception):
@@ -261,14 +276,29 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/blobs/{blob_id}")
     def download_blob(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            row = session.get(tm.TeamBlob, blob_id)
-            if row is None:
-                raise TeamNotFound("blob not found", "team_blob_not_found")
-            require_member(session, row.space_id, user["id"])
-            if not access.allows_blob(session, row, access.member(user["id"])):
-                raise TeamNotFound("blob not found", "team_blob_not_found")
+            row = _member_blob(session, blob_id, user["id"])
             meta = (row.filename, row.content_type, row.size_bytes)
         return _blob_response(ctx, blob_id, *meta)
+
+    @router.get("/v1/blobs/{blob_id}/thumbnail")
+    async def download_thumbnail(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Response:
+        def eligible() -> bool:
+            with ctx.session() as session:
+                row = _member_blob(session, blob_id, user["id"])
+                return image_thumbnails.candidate(row.filename, row.content_type, row.size_bytes,
+                                                  row.image_width, row.image_height)
+
+        thumbnail = None
+        if await run_in_threadpool(eligible):
+            try:
+                thumbnail = await asyncio.get_running_loop().run_in_executor(
+                    image_thumbnails.WORKERS, image_thumbnails.read_thumbnail, ctx.objects, blob_id, blob_key(blob_id))
+            except ObjectNotFound:
+                raise TeamNotFound("blob not found", "team_blob_not_found") from None
+        if thumbnail is None:
+            raise TeamNotFound("thumbnail not available", "team_thumbnail_unavailable")
+        return Response(thumbnail, media_type=image_thumbnails.THUMBNAIL_TYPE,
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
     @router.get("/node/v1/blobs/{blob_id}")
     def node_download_blob(blob_id: str, request: Request, run_id: str | None = None,

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), patch: vi.fn(), openBlob: vi.fn(), readBlob: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), patch: vi.fn(), openBlob: vi.fn(), readBlob: vi.fn(), readBlobThumbnail: vi.fn() }));
 const nav = vi.hoisted(() => vi.fn());
 
 vi.mock('react-i18next', () => ({
@@ -29,6 +29,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { teamQueryClient } from '../../query/client';
+import { TeamApiError } from '../../api';
 import { DeliverablesSection } from '../detail/DeliverablesSection';
 import { DuplicatesSection, MarkDuplicateDialog } from '../detail/DuplicatesSection';
 import type { TeamIssue } from '../types';
@@ -49,7 +50,10 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of [...Object.values(api), nav]) fn.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
@@ -99,6 +103,52 @@ describe('MarkDuplicateDialog', () => {
 });
 
 describe('DeliverablesSection', () => {
+  function imageDecode() {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:deliverable');
+      static revokeObjectURL = vi.fn();
+    });
+    vi.stubGlobal('Image', class {
+      naturalWidth = 640;
+      naturalHeight = 480;
+      onload?: () => void;
+      set src(_url: string) { queueMicrotask(() => this.onload?.()); }
+    });
+  }
+
+  it('loads the deliverable thumbnail and only reads the original when opened', async () => {
+    imageDecode();
+    const image = { id: 'photo', blob_id: 'b-photo', filename: 'photo.png', size_bytes: 9_000_000, content_type: 'image/png', created_at: '' };
+    api.get.mockResolvedValue({ files: [{ key: 'photo', latest: image, versions: [image], has_thumbnail: true }] });
+    api.readBlobThumbnail.mockResolvedValue(new Uint8Array([1]));
+    api.readBlob.mockResolvedValue(new Uint8Array([2]));
+    wrap(<DeliverablesSection issueId="i1" />);
+
+    const tile = await screen.findByRole('button', { name: 'photo.png' });
+    await waitFor(() => expect(tile.getAttribute('data-thumb')).toBe('ready'));
+    expect(api.readBlobThumbnail).toHaveBeenCalledWith('b-photo', expect.any(AbortSignal));
+    expect(api.readBlob).not.toHaveBeenCalled();
+
+    fireEvent.click(tile);
+    await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b-photo', expect.any(AbortSignal)));
+  });
+
+  it.each([
+    ['team_thumbnail_unavailable', 'b-unavailable', 'ready'],
+    ['team_blob_not_found', 'b-restricted', 'failed'],
+  ])('uses the original only for an unavailable thumbnail (%s)', async (code, blobId, state) => {
+    imageDecode();
+    const image = { id: 'fallback', blob_id: blobId, filename: 'fallback.png', size_bytes: 1_000_000, content_type: 'image/png', created_at: '' };
+    api.get.mockResolvedValue({ files: [{ key: 'fallback', latest: image, versions: [image], has_thumbnail: true }] });
+    api.readBlobThumbnail.mockRejectedValue(new TeamApiError('Cannot read thumbnail', code, 404));
+    api.readBlob.mockResolvedValue(new Uint8Array([2]));
+    wrap(<DeliverablesSection issueId="i1" />);
+
+    const tile = await screen.findByRole('button', { name: 'fallback.png' });
+    await waitFor(() => expect(tile.getAttribute('data-thumb')).toBe(state));
+    expect(api.readBlob).toHaveBeenCalledTimes(state === 'ready' ? 1 : 0);
+  });
+
   it('renders nothing when there are no deliverables', async () => {
     api.get.mockResolvedValue({ files: [] });
     const { container } = wrap(<DeliverablesSection issueId="i1" />);
@@ -109,14 +159,14 @@ describe('DeliverablesSection', () => {
   it('lists the latest version of each file', async () => {
     const att = (id: string, name: string) => ({ id, blob_id: `b-${id}`, filename: name, size_bytes: 2048, content_type: 'text/plain', created_at: '' });
     api.get.mockResolvedValue({
-      files: [{ key: 'k1', latest: att('a2', 'report.md'), versions: [att('a1', 'report.md'), att('a2', 'report.md')] }],
+      files: [{ key: 'k1', latest: att('a2', 'report.md'), versions: [att('a1', 'report.md'), att('a2', 'report.md')], has_thumbnail: false }],
     });
     api.openBlob.mockResolvedValue(undefined);
     api.readBlob.mockResolvedValue(new TextEncoder().encode('# acc'));
     wrap(<DeliverablesSection issueId="i1" />);
     // 点文件是应用内预览最新版，右上角「用系统程序打开」才交给系统
     fireEvent.click(await screen.findByText('report.md'));
-    await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b-a2'));
+    await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b-a2', expect.any(AbortSignal)));
     expect(api.openBlob).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'attachment.openExternal' }));
     expect(api.openBlob).toHaveBeenCalledWith('b-a2', 'report.md');
@@ -126,7 +176,7 @@ describe('DeliverablesSection', () => {
 
   it('folds from its header', async () => {
     const att = { id: 'a1', blob_id: 'b-a1', filename: 'a.zip', size_bytes: 10, content_type: 'application/zip', created_at: '' };
-    api.get.mockResolvedValue({ files: [{ key: 'k', latest: att, versions: [att] }] });
+    api.get.mockResolvedValue({ files: [{ key: 'k', latest: att, versions: [att], has_thumbnail: false }] });
     wrap(<DeliverablesSection issueId="i1" />);
     expect(await screen.findByText('a.zip')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /deliverables.title/ }));

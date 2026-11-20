@@ -117,6 +117,47 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
+test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完整原图'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const name = `${accName('deliverable')}.png`;
+  const blobId = await page.evaluate(async ({ spaceId, filename }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2560;
+    canvas.height = 1800;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'navy';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'white';
+    ctx.fillRect(80, 80, 2000, 60);
+    const base64 = canvas.toDataURL('image/png').split(',')[1];
+    return (await window.electronAPI.team.upload(spaceId, { filename, contentType: 'image/png', base64 })).id;
+  }, { spaceId: space.id, filename: name });
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: 'acc 图片产物', attachment_ids: [blobId] } });
+  await openIssue(space, issue);
+
+  const tile = page.locator('[data-issue-sidebar-section="deliverables"]').getByRole('button', { name, exact: true });
+  await tile.scrollIntoViewIfNeeded();
+  await page.locator(`[data-issue-sidebar-section="deliverables"] [data-thumb="ready"][title="${name}"]`).waitFor();
+  const thumbnailSize = await tile.evaluate(async (el) => {
+    const src = getComputedStyle(el).backgroundImage.match(/^url\("(blob:[^"]+)"\)$/)?.[1];
+    if (!src) throw new Error('产物网格没有可读的小图');
+    const bytes = await (await fetch(src)).blob();
+    const image = await createImageBitmap(bytes);
+    try { return [bytes.type, image.width, image.height]; }
+    finally { image.close(); }
+  });
+  assert.deepEqual(thumbnailSize, ['image/webp', 683, 480]);
+  await press(tile);
+  const viewer = bigImage();
+  await viewer.waitFor();
+  assert.deepEqual(await viewer.evaluate(async (image) => {
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  }), [2560, 1800]);
+  await page.keyboard.press('Escape');
+});
+
 test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不用点开），点缩略图看大图，Esc 关；非图片仍是文件卡片'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
