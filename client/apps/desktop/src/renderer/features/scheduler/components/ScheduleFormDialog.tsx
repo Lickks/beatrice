@@ -281,6 +281,8 @@ export function ScheduleFormDialog({
   // 仅编辑已存在的 project schedule 时才进入"项目自动化"模式（写 schedules.json + 锁项目 + 隐藏模板）；
   // 普通新建（包括项目分组"+"带 workingDir 预填）一律走用户级路径，UI 与顶部"新建自动化"对齐。
   const isProjectAutomationMode = editProjectSchedule;
+  const canChooseWebhook = (awbProduct || Boolean(form.webhookSource)) && !isProjectAutomationMode;
+  const triggerMode = form.webhookSource ? 'webhook' : form.manual ? 'manually' : 'automatic';
   const projectWorkingDir = editProjectSchedule ? (initial?.workingDir ?? null) : null;
   const isTemplateMode = mode === 'gallery' || !!selectedTemplate;
   // script/agent 双执行模式的唯一判别常量——所有条件渲染共用,避免散拷漂移
@@ -440,6 +442,7 @@ export function ScheduleFormDialog({
     if (template.recurring !== undefined) {
       setField('recurring', template.recurring);
       setField('manual', false);
+      setField('webhookSource', undefined);
     }
     applyTemplateAgentFields(template);
     if (template.useWorktree !== undefined) setField('useWorktree', template.useWorktree);
@@ -971,23 +974,20 @@ export function ScheduleFormDialog({
               </div>
             )}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">{t('scheduler.editor.fields.schedule')}</span>
-              {/* 自动/手动 pill：把原先"勾一次才出现 Manually"的隐藏路径显式化。
-                  自动 → manual=false,显示 cron chip + Once;手动 → manual=true,cron 保留占位值不参与调度。 */}
               <div className="flex h-[34px] shrink-0 items-center gap-0.5 rounded-full bg-[var(--chat-input-chip-bg)] p-[3px] dark:border dark:border-[var(--cmd-palette-border)] dark:bg-[var(--cmd-palette-bg)]">
-                {(['automatic', 'manually'] as const).map((m) => {
-                  const isManual = m === 'manually';
-                  const active = form.manual === isManual;
+                {(canChooseWebhook ? ['automatic', 'manually', 'webhook'] as const : ['automatic', 'manually'] as const).map((m) => {
+                  const active = triggerMode === m;
                   return (
                     <button
                       key={m}
                       type="button"
                       onClick={() => {
                         if (active) return;
-                        setField('manual', isManual);
-                        // Manual: no cron requeue. Auto: restore default recurring=true.
-                        setField('recurring', !isManual);
+                        setField('manual', m !== 'automatic');
+                        setField('recurring', m === 'automatic');
+                        setField('webhookSource', m === 'webhook' ? 'github' : undefined);
                       }}
                       aria-pressed={active}
                       className={cn(
@@ -997,7 +997,7 @@ export function ScheduleFormDialog({
                           : 'border-transparent bg-transparent text-[var(--cmd-palette-item-meta)] hover:text-[var(--msg-assistant-text)] dark:text-[var(--settings-section-desc)] dark:hover:text-[var(--msg-assistant-text)]',
                       )}
                     >
-                      {t(`scheduler.editor.fields.${m}`)}
+                      {m === 'webhook' ? 'Webhook' : t(`scheduler.editor.fields.${m}`)}
                     </button>
                   );
                 })}
@@ -1051,6 +1051,32 @@ export function ScheduleFormDialog({
                 </>
               )}
             </div>
+
+            {form.webhookSource && canChooseWebhook && (
+              <div className="flex flex-col gap-2.5 text-xs">
+                <label className="flex flex-wrap items-center gap-2">
+                  {t('scheduler.webhook.sender')}
+                  <select
+                    className="rounded-md border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] px-2 py-1.5"
+                    value={form.webhookSource}
+                    onChange={event => setField('webhookSource', event.target.value === 'github' ? 'github' : 'generic')}
+                  >
+                    <option value="github">{t('scheduler.webhook.github')}</option>
+                    <option value="generic">{t('scheduler.webhook.generic')}</option>
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-col gap-1">
+                  {t('scheduler.webhook.events')}
+                  <input
+                    className="min-w-0 rounded-md border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] px-2 py-1.5"
+                    value={form.webhookEventsText ?? ''}
+                    maxLength={2599}
+                    placeholder={t('scheduler.webhook.eventPlaceholder')}
+                    onChange={event => setField('webhookEventsText', event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
 
             {!isScriptMode && (
             <div className="flex flex-col gap-2.5">

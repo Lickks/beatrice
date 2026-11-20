@@ -169,6 +169,8 @@ export function TaskListCell({
     });
   } else if (s.status === 'paused') {
     subtitle = t('scheduler.cell.subtitlePaused');
+  } else if (s.webhookTrigger) {
+    subtitle = lastText;
   } else if (s.manual) {
     subtitle = lastText ?? t('scheduler.cell.subtitleManual');
   } else if (!s.recurring) {
@@ -412,7 +414,7 @@ export function TaskListCell({
               'border-[var(--cmd-palette-border)] text-[var(--cmd-palette-item-meta)]',
             )}
           >
-            {s.manual ? t('scheduler.cell.tagManual') : t('scheduler.cell.tagOnce')}
+            {s.webhookTrigger ? 'Webhook' : s.manual ? t('scheduler.cell.tagManual') : t('scheduler.cell.tagOnce')}
           </span>
         )}
       </div>

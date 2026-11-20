@@ -8447,6 +8447,52 @@
     "ultra": "Ultra"
   },
   "scheduler": {
+    "webhook": {
+      "sender": "Sender",
+      "github": "GitHub manual setup",
+      "generic": "Generic webhook",
+      "events": "Event filter",
+      "eventPlaceholder": "All events, or comma-separated names such as pull_request.closed",
+      "invalidEvents": "Enter up to 20 event names using letters, digits, dots, underscores, colons, or hyphens",
+      "settings": "Connection settings",
+      "address": "Webhook URL",
+      "copyAddress": "Copy URL",
+      "showSecret": "Show signing secret",
+      "secret": "Signing secret",
+      "copySecret": "Copy secret",
+      "rotate": "Replace URL and secret",
+      "disconnect": "Disconnect",
+      "confirmAction": "Confirm",
+      "cancel": "Cancel",
+      "loading": "Loading connection status…",
+      "disconnected": "Disconnected",
+      "waiting": "Waiting for events",
+      "paused": "Paused",
+      "connectionError": "Webhook status is unavailable. Try again shortly.",
+      "copyError": "Copy failed. Select the text and copy it.",
+      "copied": "Copied",
+      "connect": "Generate webhook URL",
+      "deliveries": "Webhook deliveries",
+      "states": {
+        "queued": "Queued",
+        "ignored": "Ignored",
+        "expired": "Expired",
+        "running": "Running",
+        "success": "Succeeded",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "aborted": "Canceled",
+        "interrupted": "Interrupted"
+      },
+      "guide": {
+        "github": "In the GitHub repository, open Settings → Webhooks and add the URL and secret. Choose application/json and select the events to send.",
+        "generic": "Send a JSON POST with id, event, and optional action. Sign the raw body with HMAC-SHA256 and send the hexadecimal digest prefixed with sha256= in X-Hub-Signature-256."
+      },
+      "confirm": {
+        "rotate": "Replacing the URL invalidates the old URL and secret immediately.",
+        "disconnect": "Disconnecting invalidates the URL and secret and clears queued events."
+      }
+    },
     "presentation": {
       "status": {
         "active": "Active",

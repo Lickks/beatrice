@@ -215,6 +215,8 @@ export interface SlackHookMcpDeps {
  */
 export interface SchedulerMcpDeps {
   getScheduler(): import('@cindy/maker-scheduler').Scheduler;
+  canConfigureWebhook?(): boolean;
+  readWebhookStatus?(schedule: import('@cindy/maker-scheduler').Schedule): Promise<unknown>;
   /**
    * 前置检查脚本(preRunHook)统一安装服务(host 注入,desktop 实现为
    * scheduler-host/hook-script-generator.installHookScript):落盘路径规范、

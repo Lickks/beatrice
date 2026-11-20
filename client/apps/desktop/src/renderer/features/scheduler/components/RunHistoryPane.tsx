@@ -1,3 +1,4 @@
+import { SoloWebhookPanel } from './SoloWebhookPanel';
 import { shouldShowOpenPathError } from '../../../../shared/openPathResult';
 /**
  * RunHistoryPane — 右侧执行历史面板
@@ -207,7 +208,7 @@ export function RunHistoryPane({
   // 用 summarizeConfig 复用创建对话框那套语义化摘要（"Daily at 09:00" / "Hourly" / "Weekly on Mon, Wed at 14:30" ...），
   // 跟 chip 文案 100% 对齐；不再用 cronToHuman 的 "At 09:00" 风格。
   // manual schedule 不参与 cron，cron 字段是占位 → header 显示 "Manual trigger"。
-  const cronText = s.manual
+  const cronText = s.webhookTrigger ? 'Webhook' : s.manual
     ? t('scheduler.detail.manualTrigger')
     : summarizeConfig(cronToConfig(s.cronExpr), t);
   const agentText = humanizeAgentKind(s.agentKind);
@@ -300,6 +301,8 @@ export function RunHistoryPane({
           )}
         </div>
       </header>
+
+      {s.webhookTrigger && <SoloWebhookPanel key={s.id} schedule={s} />}
 
       {/* Recent runs label —— 跟下面的列表区一起挂载/卸载，避免数字 0→N 跳变。
           count 与逐 run 卡片数量一致；持续会话也不再按 sessionId 折叠。 */}

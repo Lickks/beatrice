@@ -9,3 +9,4 @@ export * from './interfaces/schedule-runner.js';
 export * from './interfaces/notifier.js';
 export * from './interfaces/clock.js';
 export * from './interfaces/logger.js';
+export * from './webhook-trigger.js';

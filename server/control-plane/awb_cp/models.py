@@ -379,3 +379,38 @@ class SpaceCleanupOrder(ControlBase):
     client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class SoloWebhook(ControlBase):
+    __tablename__ = "solo_webhooks"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "device_id", "schedule_id", name="uq_solo_webhook_schedule"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    address: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    schedule_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    events: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    last_dispatch_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
+class SoloWebhookDelivery(ControlBase):
+    __tablename__ = "solo_webhook_deliveries"
+    __table_args__ = (
+        Index("ix_solo_webhook_delivery_history", "webhook_id", "received_at"),
+        Index("ix_solo_webhook_delivery_queue", "webhook_id", "state", "received_at"),
+        {**_TABLE_ARGS},
+    )
+
+    webhook_id: Mapped[str] = mapped_column(ForeignKey("solo_webhooks.id", ondelete="CASCADE"), primary_key=True)
+    delivery_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event: Mapped[str] = mapped_column(String(129), nullable=False)
+    received_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    run_id: Mapped[str | None] = mapped_column(String(36))

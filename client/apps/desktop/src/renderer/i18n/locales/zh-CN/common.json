@@ -8431,6 +8431,52 @@
     "ultra": "极致"
   },
   "scheduler": {
+    "webhook": {
+      "sender": "发送方",
+      "github": "GitHub 手动配置",
+      "generic": "通用 Webhook",
+      "events": "事件筛选",
+      "eventPlaceholder": "全部事件，或输入 pull_request.closed 等名称，用逗号分隔",
+      "invalidEvents": "最多填写 20 个事件，只能使用英文字母、数字、点、下划线、冒号和连字符",
+      "settings": "连接设置",
+      "address": "接收地址",
+      "copyAddress": "复制地址",
+      "showSecret": "显示签名密钥",
+      "secret": "签名密钥",
+      "copySecret": "复制密钥",
+      "rotate": "更换地址和密钥",
+      "disconnect": "断开连接",
+      "confirmAction": "确认",
+      "cancel": "取消",
+      "loading": "正在读取连接状态…",
+      "disconnected": "未连接",
+      "waiting": "等待事件",
+      "paused": "已暂停",
+      "connectionError": "暂时无法读取 Webhook 状态，请稍后重试",
+      "copyError": "复制失败，请选中文本后复制",
+      "copied": "已复制",
+      "connect": "生成接收地址",
+      "deliveries": "Webhook 投递",
+      "states": {
+        "queued": "排队中",
+        "ignored": "已忽略",
+        "expired": "已过期",
+        "running": "运行中",
+        "success": "运行成功",
+        "failed": "运行失败",
+        "skipped": "已跳过",
+        "aborted": "已取消",
+        "interrupted": "已中断"
+      },
+      "guide": {
+        "github": "在 GitHub 仓库的 Settings → Webhooks 中添加地址和密钥，Content type 选 application/json，再选要发送的事件。",
+        "generic": "发送 JSON POST，正文含 id、event 和可选的 action。用密钥对原始正文做 HMAC-SHA256，将 sha256= 加十六进制签名放入 X-Hub-Signature-256。"
+      },
+      "confirm": {
+        "rotate": "更换会使旧地址和密钥立即失效。",
+        "disconnect": "断开会使地址和密钥失效，并清除待运行事件。"
+      }
+    },
     "presentation": {
       "status": {
         "active": "启用",

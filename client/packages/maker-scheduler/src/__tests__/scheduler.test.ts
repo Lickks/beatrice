@@ -211,6 +211,60 @@ function makeHarness(opts?: {
   return { scheduler, storage, clock, runner, fireCalls };
 }
 
+describe('Scheduler webhook runs', () => {
+  it('keeps the event-only schedule off the clock across pause and resume', async () => {
+    const { scheduler, clock, runner } = makeHarness();
+    const schedule = await scheduler.create({
+      ...baseInput, manual: true, webhookTrigger: { source: 'github', events: ['push'] },
+    });
+    await scheduler.start();
+    await scheduler.pause(schedule.id);
+    const resumed = await scheduler.resume(schedule.id);
+    expect(resumed.nextFireAt).toBeUndefined();
+    expect(resumed.updatedAt).toBeGreaterThan(schedule.updatedAt);
+    clock.advance(120_000);
+    await scheduler.tick();
+    expect(runner.fire).not.toHaveBeenCalled();
+
+    const claim = vi.fn(async () => true);
+    expect(await scheduler.runWebhook(schedule.id, 'stale-id', schedule.updatedAt, claim)).toBeUndefined();
+    expect(claim).not.toHaveBeenCalled();
+    expect(await scheduler.runWebhook(schedule.id, 'webhook-run', resumed.updatedAt, claim)).toBe('success');
+    expect(claim).toHaveBeenCalledOnce();
+    expect(await scheduler.listRuns(schedule.id)).toMatchObject([
+      { id: 'webhook-run', fireSource: 'webhook', status: 'success' },
+    ]);
+    const cron = await scheduler.update(schedule.id, { manual: false });
+    expect(cron.webhookTrigger).toBeUndefined();
+    expect(cron.nextFireAt).toBeDefined();
+    await scheduler.stop();
+  });
+
+  it('does not claim a delivery while its schedule is already in flight', async () => {
+    let finishRun!: () => void;
+    const waiting = new Promise<void>(resolve => { finishRun = resolve; });
+    const { scheduler, runner } = makeHarness({ runnerImpl: async () => {
+      await waiting;
+      return { sessionId: 's' };
+    } });
+    const schedule = await scheduler.create({
+      ...baseInput, manual: true, webhookTrigger: { source: 'generic', events: [] },
+    });
+    await scheduler.start();
+    const first = scheduler.runWebhook(schedule.id, 'webhook-first', schedule.updatedAt, async () => true);
+    const secondClaim = vi.fn(async () => true);
+    try {
+      expect(await scheduler.runWebhook(schedule.id, 'webhook-second', schedule.updatedAt, secondClaim)).toBeUndefined();
+      expect(secondClaim).not.toHaveBeenCalled();
+    } finally {
+      finishRun();
+      await first;
+      await scheduler.stop();
+    }
+    expect(runner.fire).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Scheduler automatic deadlines', () => {
   it('arms the next deadline after creation and runs without a manual tick', async () => {
     vi.useFakeTimers();

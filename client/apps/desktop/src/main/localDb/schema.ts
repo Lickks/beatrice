@@ -1,3 +1,4 @@
+import type { ScheduleWebhookTrigger } from '@cindy/maker-scheduler';
 /**
  * chat-data-localization F1：本地 SQLite schema 定义（drizzle-orm）。
  *
@@ -913,11 +914,12 @@ export const schedules = sqliteTable(
     timezone: text('timezone').notNull(),
     recurring: integer('recurring', { mode: 'boolean' }).notNull().default(true),
     /**
-     * 手动触发模式：true 时引擎不算 nextFireAt，永不自动 fire；只能通过 runNow 触发。
+     * 手动触发模式：true 时引擎不算 nextFireAt；事件触发配置独立持久化。
      * 跟 recurring 正交，但通常 manual=true 配 recurring=false（"创建一个任务存着，
      * 想跑就 Run now，不想跑就放着"）。引擎在 create / start / update 处分支跳过。
      */
     manual: integer('manual', { mode: 'boolean' }).notNull().default(false),
+    webhookTrigger: text('webhook_trigger', { mode: 'json' }).$type<ScheduleWebhookTrigger>(),
     /**
      * Interval 模式间隔毫秒。NULL = 走 cron 槽位语义；非 NULL = 走 "上次完成 + N" 语义。
      * 新建任务时 UI 的 "Every N minutes / Hourly / Every N hours" 这几个 preset 会回填本字段，
@@ -1115,6 +1117,7 @@ export const scheduleRuns = sqliteTable(
     sessionId: text('session_id').references(() => sessions.id, {
       onDelete: 'set null',
     }),
+    fireSource: text('fire_source', { enum: ['webhook'] }),
     firedAt: integer('fired_at').notNull(),
     finishedAt: integer('finished_at'),
     status: text('status', {

@@ -1,3 +1,4 @@
+import { MAX_WEBHOOK_EVENTS, WEBHOOK_EVENT_PATTERN } from '@cindy/maker-scheduler/webhook-trigger';
 /**
  * scheduleFormLogic — Schedule 表单的纯函数层(无 React / window 依赖)
  * ---------------------------------------------------------------------------
@@ -175,6 +176,9 @@ export interface ScheduleFormState {
   recurring: boolean;
   /** 手动模式:true → 创建后永不自动 fire,只能 Run now。UI 上需要 recurring=false 才能勾。 */
   manual: boolean;
+  hadWebhookTrigger?: boolean;
+  webhookSource?: NonNullable<Schedule['webhookTrigger']>['source'];
+  webhookEventsText?: string;
   agentKind: 'claude-code' | 'codex';
   modelAgentKind?: 'claude-code' | 'codex';
   /** The bound task's baseline, independent of the editable model choice. Form-only. */
@@ -587,6 +591,15 @@ export function scheduleAgentKindForForm(form: ScheduleFormState): ScheduleFormS
     ? form.boundAgent.agentKind : form.agentKind;
 }
 
+function parseWebhookEvents(text: string | undefined): string[] {
+  return (text ?? '').split(/[,，\s]+/).filter(Boolean);
+}
+
+export function validWebhookEvents(text: string | undefined): boolean {
+  const events = parseWebhookEvents(text);
+  return events.length <= MAX_WEBHOOK_EVENTS && events.every(event => WEBHOOK_EVENT_PATTERN.test(event));
+}
+
 export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput {
   const isHeartbeat = !!form.targetSessionId.trim();
   const isScript = (form.executionMode ?? 'agent') === 'script';
@@ -602,6 +615,9 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     expireAt: parseScheduleDeadline(form.deadline ?? '', form.sourceExpireAt),
     recurring: form.recurring,
     manual: form.manual,
+    ...(form.webhookSource ? {
+      webhookTrigger: { source: form.webhookSource, events: parseWebhookEvents(form.webhookEventsText) },
+    } : form.hadWebhookTrigger ? { webhookTrigger: null } : {}),
     // 恒带 key：编辑 Cron 任务时 undefined 会沿 storage patch 契约清空旧 intervalMs；
     // 相对间隔任务则原样保留权威值，不能从可能陈旧的 cronExpr 重新推导。
     intervalMs: form.intervalMs,
@@ -685,6 +701,7 @@ export function scheduleToUserCreateInput(
     expireAt: schedule.expireAt,
     recurring: schedule.recurring,
     manual: schedule.manual,
+    ...(schedule.webhookTrigger ? { webhookTrigger: schedule.webhookTrigger } : {}),
     intervalMs: schedule.intervalMs,
     agentKind: schedule.modelAgentKind ?? schedule.agentKind,
     modelAgentKind: schedule.modelAgentKind,

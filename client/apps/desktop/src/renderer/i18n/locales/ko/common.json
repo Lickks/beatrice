@@ -8429,6 +8429,52 @@
     "ultra": "극한"
   },
   "scheduler": {
+    "webhook": {
+      "sender": "발신자",
+      "github": "GitHub 수동 설정",
+      "generic": "일반 웹훅",
+      "events": "이벤트 필터",
+      "eventPlaceholder": "모든 이벤트 또는 pull_request.closed 같은 이름을 쉼표로 구분",
+      "invalidEvents": "이벤트는 20개까지 입력할 수 있으며 영문, 숫자, 점, 밑줄, 콜론, 하이픈을 사용할 수 있습니다",
+      "settings": "연결 설정",
+      "address": "수신 URL",
+      "copyAddress": "URL 복사",
+      "showSecret": "서명 비밀 키 표시",
+      "secret": "서명 비밀 키",
+      "copySecret": "비밀 키 복사",
+      "rotate": "URL 및 비밀 키 변경",
+      "disconnect": "연결 해제",
+      "confirmAction": "확인",
+      "cancel": "취소",
+      "loading": "연결 상태를 불러오는 중…",
+      "disconnected": "연결되지 않음",
+      "waiting": "이벤트 대기 중",
+      "paused": "일시 정지됨",
+      "connectionError": "웹훅 상태를 읽을 수 없습니다. 잠시 후 다시 시도하세요",
+      "copyError": "복사하지 못했습니다. 텍스트를 선택해 복사하세요",
+      "copied": "복사됨",
+      "connect": "수신 URL 생성",
+      "deliveries": "웹훅 전송 기록",
+      "states": {
+        "queued": "대기 중",
+        "ignored": "무시됨",
+        "expired": "만료됨",
+        "running": "실행 중",
+        "success": "성공",
+        "failed": "실패",
+        "skipped": "건너뜀",
+        "aborted": "취소됨",
+        "interrupted": "중단됨"
+      },
+      "guide": {
+        "github": "GitHub 저장소의 Settings → Webhooks에서 URL과 비밀 키를 추가하고 Content type을 application/json으로 설정한 뒤 이벤트를 선택하세요.",
+        "generic": "id, event 및 선택 사항인 action을 포함한 JSON을 POST하세요. 원본 본문을 HMAC-SHA256으로 서명하고 sha256= 뒤에 16진수 서명을 붙여 X-Hub-Signature-256에 넣으세요."
+      },
+      "confirm": {
+        "rotate": "변경하면 이전 URL과 비밀 키가 즉시 무효화됩니다.",
+        "disconnect": "연결을 해제하면 URL과 비밀 키가 무효화되고 대기 중인 이벤트가 삭제됩니다."
+      }
+    },
     "presentation": {
       "status": {
         "active": "활성",

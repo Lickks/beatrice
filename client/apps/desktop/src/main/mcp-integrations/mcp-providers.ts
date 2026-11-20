@@ -1,3 +1,4 @@
+import { canConfigureSoloWebhook, readSoloWebhookStatus } from '../scheduler-host/soloWebhook.js';
 import { getPersonalUsageHistory, getPersonalUsageTaskRanking } from '../awb/controlPlane.js';
 import { getDeviceId } from '../authManager.js';
 import { buildHistorySessionDeepLink } from '../deepLink.js';
@@ -250,6 +251,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     },
     scheduler: {
       getScheduler: () => getScheduler(),
+      canConfigureWebhook: canConfigureSoloWebhook,
+      readWebhookStatus: readSoloWebhookStatus,
       checkModel: checkAwbScheduleModel,
       // 前置检查脚本统一安装服务:落盘路径/协议/自测与 UI「AI 生成」共用同一实现
       // (hook-script-generator)。lazy import:该链上有 electron app 依赖,且 maker

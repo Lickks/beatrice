@@ -1,9 +1,10 @@
 // 自动化：D-23 SSH 项目上建自动化任务、D-24 AWB 项目上建自动化任务并到点执行。
 // 自动化任务和运行记录只存在桌面本地，Server 没有对外接口可查，只能看界面。
 import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
 import {
   WEEKLY, acc, accName, after, app, automationCell, before, closeMenus, deleteAutomation, detach, ensureFixtureProject,
-  ensureFixtureSshProject, go, press, test,
+  ensureFixtureSshProject, fake, go, press, test,
 } from './desktop.mjs';
 
 let page;
@@ -79,4 +80,56 @@ test(acc.case('D-24', '在 AWB 项目上建自动化任务 → 保存成功，�
   // 选中后等第一次到点运行成功（每分钟一次，给 3 分钟）。
   await cell.click();
   await page.getByLabel('状态：成功').first().waitFor({ timeout: 180_000 });
+});
+
+test(acc.case('D-2294', '外部签名 Webhook 触发 Solo 自动化，投递状态关联运行历史'), async () => {
+  const project = await ensureFixtureProject(page);
+  const name = accName('solo-webhook');
+  const dialog = await newAutomation(name, project);
+  await dialog.locator('textarea').fill(fake({ text: 'acc-webhook-result' }));
+  await press(dialog.getByRole('button', { name: 'Webhook', exact: true }));
+  await dialog.getByLabel('发送方').selectOption('generic');
+  await dialog.getByLabel('事件筛选').fill('build.completed');
+  const cell = await create(dialog, name);
+  await cell.click();
+  let url;
+  try {
+    await page.getByRole('button', { name: '连接设置', exact: true }).click();
+    await page.getByRole('button', { name: '生成接收地址', exact: true }).click();
+    const address = page.getByRole('textbox', { name: '接收地址', exact: true });
+    await address.waitFor();
+    url = await address.inputValue();
+    const secret = await page.getByRole('textbox', { name: '签名密钥', exact: true }).inputValue();
+    const body = JSON.stringify({ id: `acc-${randomUUID()}`, event: 'build', action: 'completed' });
+    const send = () => fetch(url, {
+      method: 'POST',
+      body,
+      headers: { 'X-Hub-Signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const response = await send();
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { status: 'queued' });
+    assert.deepEqual(await (await send()).json(), { status: 'duplicate' });
+    await page.getByLabel('状态：成功').first().waitFor({ timeout: 120_000 });
+    await page.getByText('运行成功', { exact: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByText('Webhook 投递', { exact: true }).click();
+    await page.getByText('build.completed', { exact: true }).waitFor();
+    const result = await page.evaluate(async (taskName) => {
+      const api = window.electronAPI.maker.schedule;
+      const automation = (await api.list()).find(item => item.name === taskName);
+      const [deliveries, runs] = await Promise.all([api.getWebhookStatus(automation.id), api.listRuns(automation.id, 10)]);
+      return { deliveries: deliveries.deliveries, runs };
+    }, name);
+    assert.equal(result.runs.length, 1);
+    assert.equal(result.runs[0].fireSource, 'webhook');
+    assert.equal(result.runs[0].status, 'success');
+    assert.equal(result.deliveries[0].run_id, result.runs[0].id);
+  } finally {
+    if (url) {
+      const id = await page.evaluate(async (taskName) =>
+        (await window.electronAPI.maker.schedule.list()).find(item => item.name === taskName)?.id, name);
+      if (id) await page.evaluate((scheduleId) => window.electronAPI.maker.schedule.disconnectWebhook(scheduleId), id);
+    }
+  }
 });

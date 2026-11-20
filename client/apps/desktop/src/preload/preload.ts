@@ -1,3 +1,4 @@
+import type { SoloWebhookConnection, SoloWebhookStatus } from '../shared/soloWebhook.js';
 import type { InterruptedResumeCandidate } from '../shared/interruptedTurn';
 import type { TeamConversationFileInput, TeamConversationFileResult, TeamConversationReplayInput, TeamConversationReplayResult } from '../shared/teamConversation';
 import { TEAM_CONVERSATION_READ_FILE_CHANNEL, TEAM_CONVERSATION_REPLAY_CHANNEL } from '../shared/teamConversation';
@@ -6994,6 +6995,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       delete: (id: string): Promise<void> => ipcRenderer.invoke('maker:schedule:delete', id),
       pause: (id: string): Promise<unknown> => ipcRenderer.invoke('maker:schedule:pause', id),
       resume: (id: string): Promise<unknown> => ipcRenderer.invoke('maker:schedule:resume', id),
+      getWebhookStatus: (id: string): Promise<SoloWebhookStatus | null> =>
+        ipcRenderer.invoke('maker:schedule:webhook-status', id),
+      connectWebhook: (id: string, rotate: boolean): Promise<SoloWebhookConnection> =>
+        ipcRenderer.invoke('maker:schedule:webhook-connect', id, rotate),
+      disconnectWebhook: (id: string): Promise<void> =>
+        ipcRenderer.invoke('maker:schedule:webhook-disconnect', id),
       runNow: (id: string): Promise<{ runId: string }> =>
         ipcRenderer.invoke('maker:schedule:run-now', id),
       /** script 任务能力选择器:各能力的运行时可用性(依赖意识的装入/唤醒态)。 */

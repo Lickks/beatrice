@@ -67,6 +67,7 @@ import {
   installHookScript,
   stabilizeHookCommand,
 } from '../scheduler-host/hook-script-generator.js';
+import { canConfigureSoloWebhook, connectSoloWebhook, disconnectSoloWebhook, readSoloWebhookStatus } from '../scheduler-host/soloWebhook.js';
 import { resolveScriptCapabilityStatuses } from '../scheduler-host/script-capability-status.js';
 import { getGhostManager } from '../beatrice-brain/index.js';
 import { throwIpcError, requireString, requireObject } from '../utils/ipcValidate.js';
@@ -340,8 +341,9 @@ export function registerScheduleHandlers(getMaker?: () => Maker | null): void {
     return withScheduler(({ scheduler }) => scheduler.get(scheduleId));
   });
 
-  ipcMain.handle(MAKER_INVOKE.SCHEDULE_CREATE, async (_e, input: unknown) => {
+  ipcMain.handle(MAKER_INVOKE.SCHEDULE_CREATE, async (event, input: unknown) => {
     requireObject(input, 'input');
+    if ((input as CreateScheduleInput).webhookTrigger != null) requireWebhookRenderer(event);
     return withScheduler(async ({ scheduler }) => {
       const normalized = await stabilizePreRunHookForCreate(
         normalizeNullableIntervalMs(input as CreateScheduleInput & { intervalMs?: number | null }),
@@ -351,9 +353,10 @@ export function registerScheduleHandlers(getMaker?: () => Maker | null): void {
     });
   });
 
-  ipcMain.handle(MAKER_INVOKE.SCHEDULE_UPDATE, async (_e, id: unknown, patch: unknown) => {
+  ipcMain.handle(MAKER_INVOKE.SCHEDULE_UPDATE, async (event, id: unknown, patch: unknown) => {
     const scheduleId = requireString(id, 'id');
     requireObject(patch, 'patch');
+    if ((patch as UpdateScheduleInput).webhookTrigger != null) requireWebhookRenderer(event);
     return withScheduler(({ scheduler }) =>
       scheduler.updateFromCurrent(scheduleId, (existing) =>
         stabilizePreRunHookForUpdate(
@@ -408,6 +411,33 @@ export function registerScheduleHandlers(getMaker?: () => Maker | null): void {
   ipcMain.handle(MAKER_INVOKE.SCHEDULE_RESUME, async (_e, id: unknown) => {
     const scheduleId = requireString(id, 'id');
     return withScheduler(({ scheduler }) => scheduler.resume(scheduleId));
+  });
+
+  function requireWebhookRenderer(event: Electron.IpcMainInvokeEvent): void {
+    if (isDeviceLinkInvoke() || !isTrustedAppRendererEvent(event) || !canConfigureSoloWebhook()) {
+      throwIpcError('INVALID_PARAMS', '请在登录后的桌面端配置个人自动化 Webhook');
+    }
+  }
+
+  ipcMain.handle(MAKER_INVOKE.SCHEDULE_WEBHOOK_STATUS, (event, id: unknown) => {
+    requireWebhookRenderer(event);
+    const scheduleId = requireString(id, 'id');
+    return withScheduler(async ({ scheduler }) => {
+      const schedule = await scheduler.get(scheduleId);
+      return schedule ? readSoloWebhookStatus(schedule) : null;
+    });
+  });
+
+  ipcMain.handle(MAKER_INVOKE.SCHEDULE_WEBHOOK_CONNECT, (event, id: unknown, rotate: unknown) => {
+    requireWebhookRenderer(event);
+    const scheduleId = requireString(id, 'id');
+    if (typeof rotate !== 'boolean') throwIpcError('INVALID_PARAMS', 'rotate must be a boolean');
+    return withScheduler(({ scheduler }) => connectSoloWebhook(scheduler, scheduleId, rotate));
+  });
+
+  ipcMain.handle(MAKER_INVOKE.SCHEDULE_WEBHOOK_DISCONNECT, (event, id: unknown) => {
+    requireWebhookRenderer(event);
+    return disconnectSoloWebhook(requireString(id, 'id'));
   });
 
   ipcMain.handle(MAKER_INVOKE.SCHEDULE_RUN_NOW, async (_e, id: unknown) => {

@@ -187,12 +187,13 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '按 cron 规则自动跑任务(定期分析、工单分拣等),含执行历史,agent 也能通过 MCP 工具自助管理。',
     detail: [
       '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
+      'Solo 自动化可选择 Webhook 触发，支持 GitHub 手动配置和通用签名 Webhook。用 schedule_create 或 schedule_update 保存 manual:true 和 webhookTrigger 后，请用户在桌面任务详情的连接设置中复制地址与签名密钥。用户在详情查看投递和运行历史。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
       'Solo 侧栏的「整理侧边栏 → 分组 → 自动化归为一组」把自动化生成的运行任务集中到可折叠的「自动化」组。',
       'agent 也能通过 beatrice_scheduler 的 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
       '保存自动化时校验显式模型和绑定任务。脚本失败的运行详情保留标准错误末尾。',
       '任务用的项目从已有的 Server 工作区里选,引擎可以是 Claude Code 或 Codex;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
-      '调度数据存在桌面本地 SQLite,有独立 Scheduler Host 进程管理生命周期:客户端没开着的时段不会触发。',
+      '调度数据在桌面本地。Webhook 在桌面离线时先在控制面暂存，到该桌面重新登录启动调度器后派发，待处理事件保留 24 小时。',
     ].join(' '),
   },
   {

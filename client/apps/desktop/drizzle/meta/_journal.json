@@ -834,6 +834,13 @@
       "when": 1795092542387,
       "tag": "0118_solo_project_icon",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1795138436008,
+      "tag": "0119_solo_webhook_trigger",
+      "breakpoints": true
     }
   ]
 }

@@ -216,6 +216,11 @@ export async function getNodeUsage(params: Record<string, unknown>): Promise<unk
   return response.result;
 }
 
+export function createAwbPersonalControlClient(): AwbHttpClient {
+  if (scopedEmployeeTicket()) throw new AwbHttpError('个人自动化仅供登录用户本人使用', 'forbidden', 403);
+  return createAccountClient((current) => resolveAwbControlPlaneUrl(current));
+}
+
 export function createAwbNodeClient(): AwbHttpClient {
   // 员工工位作用域里（ADR-0028）连员工归属节点、带那张工位票
   const scoped = scopedEmployeeTicket();

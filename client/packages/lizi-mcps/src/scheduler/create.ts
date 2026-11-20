@@ -14,6 +14,7 @@
  */
 
 import { z } from 'zod';
+import { webhookTriggerSchema } from './webhook.js';
 
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
 import {
@@ -48,6 +49,8 @@ export function registerScheduleCreateTool(
       '(9) **参数缺失时先问用户，禁止盲猜**：用户主动让你建任务时，凡是用户没说清、又会实质影响任务行为的参数——触发时间/频率、用哪个 agent（及模型）执行、prompt 里的关键实体（城市/仓库/监控对象等）、通知渠道、是否静默运行、要不要前置检查（轮询型才需要）——一律先用 AskUserQuestion（或一句话追问）确认后再创建，**不要自作主张填默认值再事后告知**。用户已明确说了的不重复问；由既有流程/脚本自动化创建（无人在线）的场景才允许用文档默认值。' +
       '(10) **仅运行脚本模式（零 token）**：executionMode="script" 时不启动 agent，宿主直接执行 scriptConfig.command（cwd=workingDir，必填本地项目目录）；脚本经 stdout/stdin 的 cindy-script/1 JSONL 协议回调宿主受限能力，能力按 scriptConfig.capabilities 白名单授予（默认全拒）。script 模式不需要 prompt（可省），不支持 useWorktree / persistentSession。单任务跟进应传 bindToCurrentSession=true 或 targetSessionId：它是脚本的生命周期绑定及唯一投递目标，目标归档、删除或不存在时自动暂停，恢复任务不会自动恢复调度。未绑定脚本保留独立任务语义。与 preRunHook 的分工：preRunHook 只是"要不要跑"的闸门，script 模式是"任务本体就是脚本"。',
     inputShape: {
+      manual: z.boolean().optional().describe('true 关闭定时。可手动运行，或通过已连接的 webhookTrigger 触发。'),
+      webhookTrigger: webhookTriggerSchema.optional().describe('事件触发配置，须与 manual:true 一起保存。在 Solo 自动化详情连接发送方，签名密钥由用户在桌面端管理。'),
       name: z.string().min(1).describe('展示名（GUI / 通知里出现）'),
       prompt: z
         .string()
@@ -171,6 +174,9 @@ export function registerScheduleCreateTool(
           bindToCurrentSession?: boolean;
         };
         let input = rest as CreateScheduleInput;
+        if (input.webhookTrigger && !deps.canConfigureWebhook?.()) {
+          throw new Error('invalid request: 请登录桌面端后配置个人自动化 Webhook');
+        }
         // script 模式工具层前置校验(引擎也校验,这里保证报错落 INVALID_PARAMS 且
         // 消息可直接指导模型自纠;agent 模式则补回 prompt 非空校验——schema 里
         // prompt 已放宽为 optional 以兼容 script 模式)。

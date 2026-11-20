@@ -631,6 +631,7 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     timezone: row.timezone,
     recurring: !!row.recurring,
     manual: !!row.manual,
+    webhookTrigger: row.webhookTrigger ?? undefined,
     intervalMs: row.intervalMs ?? undefined,
     agentKind: row.agentKind as SchedulerAgentKind,
     modelAgentKind: row.modelAgentKind ?? undefined,
@@ -683,6 +684,7 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     timezone: s.timezone,
     recurring: s.recurring,
     manual: s.manual,
+    webhookTrigger: s.webhookTrigger ?? null,
     intervalMs: s.intervalMs ?? null,
     agentKind: s.agentKind,
     modelAgentKind: s.modelAgentKind ?? null,
@@ -737,6 +739,7 @@ export function schedulePatchToRow(patch: Partial<Schedule>): Partial<ScheduleIn
   if (hasKey(patch, 'timezone')) out.timezone = patch.timezone as string;
   if (hasKey(patch, 'recurring')) out.recurring = patch.recurring as boolean;
   if (hasKey(patch, 'manual')) out.manual = patch.manual as boolean;
+  if (hasKey(patch, 'webhookTrigger')) out.webhookTrigger = patch.webhookTrigger ?? null;
   // intervalMs：undefined → null（清空，回退到 cron 槽位语义）；数字原样写
   if (hasKey(patch, 'intervalMs')) out.intervalMs = patch.intervalMs ?? null;
   if (hasKey(patch, 'agentKind')) out.agentKind = patch.agentKind as ScheduleInsert['agentKind'];
@@ -848,6 +851,7 @@ export function scheduleRunToCamel(row: ScheduleRunRow): ScheduleRun {
     id: row.id,
     scheduleId: row.scheduleId,
     sessionId: row.sessionId ?? undefined,
+    fireSource: row.fireSource ?? undefined,
     firedAt: row.firedAt,
     finishedAt: row.finishedAt ?? undefined,
     status: row.status as RunStatus,
@@ -870,6 +874,7 @@ export function scheduleRunCreateToRow(r: ScheduleRun): ScheduleRunInsert {
     id: r.id,
     scheduleId: r.scheduleId,
     sessionId: r.sessionId || null,
+    fireSource: r.fireSource ?? null,
     firedAt: r.firedAt,
     finishedAt: r.finishedAt ?? null,
     status: r.status,

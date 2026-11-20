@@ -466,6 +466,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": "value is too long or out of range",
                                                           "code": "value_out_of_range"})
 
+    from awb_cp.solo_webhooks import mount_solo_webhooks
+
+    mount_solo_webhooks(app, service, _result, _bearer)
+
     def _tctx() -> Any:
         return app.state.team  # mount_team 在 create_app 末尾挂上，请求到来时早已就绪
 

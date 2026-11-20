@@ -1,3 +1,4 @@
+import { startSoloWebhookWorker } from './soloWebhook.js';
 import type { Effort } from '@cindy/maker-core';
 import { ensureAwbModelCatalogSnapshot } from '../awb/serverAgentModels.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
@@ -86,6 +87,7 @@ export interface StartSchedulerDeps {
 let _scheduler: Scheduler | null = null;
 let _storage: DrizzleScheduleStorage | null = null;
 let _loader: ProjectAutomationLoader | null = null;
+let stopSoloWebhookWorker: (() => void) | undefined;
 // Reset increments this before awaiting stop(). A start that was already
 // blocked in scheduler.start() must not publish its stale instance after the
 // account boundary has moved on.
@@ -291,6 +293,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     },
   });
   _scheduler = scheduler;
+  if (!passive) stopSoloWebhookWorker = startSoloWebhookWorker(scheduler, deps.logger);
   startRewoundSchedulerPromptCleanup({ logger: deps.logger });
   _loader = loader;
   deps.logger.info?.(`[scheduler-host] started${passive ? ' (passive: auto-fire disabled)' : ''}`);
@@ -338,6 +341,8 @@ export function getProjectAutomationLoader(): ProjectAutomationLoader {
  */
 export async function resetScheduler(): Promise<void> {
   stopRewoundSchedulerPromptCleanup();
+  stopSoloWebhookWorker?.();
+  stopSoloWebhookWorker = undefined;
   _startupGeneration++;
   const pendingStartup = _startupPromise;
   if (pendingStartup) {

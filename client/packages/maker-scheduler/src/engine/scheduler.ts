@@ -1,7 +1,9 @@
+import { normalizeWebhookTrigger } from '../webhook-trigger.js';
 import { EventEmitter } from 'node:events';
 import type {
   Schedule,
   ScheduleRun,
+  RunStatus,
   CreateScheduleInput,
   UpdateScheduleInput,
   ListFilter,
@@ -57,6 +59,12 @@ function assertScheduleMutationGuard(expected: ScheduleMutationGuard | undefined
 }
 
 const SCRIPT_CAPABILITY_SET: ReadonlySet<ScriptCapability> = new Set(SCRIPT_CAPABILITIES);
+
+function assertWebhookSchedule(schedule: Schedule): void {
+  if (schedule.webhookTrigger && (!schedule.manual || schedule.source === 'project')) {
+    throw new Error('invalid webhookTrigger: requires a personal schedule with manual: true');
+  }
+}
 
 function normalizeScriptConfig(
   config: ScriptExecutionConfig | null | undefined,
@@ -1186,7 +1194,28 @@ export class Scheduler extends EventEmitter {
       phase: 'loading',
     });
     try {
-      return await this.runNowInner(id, runId, { assertOwner: this.captureFireOwner?.() });
+      await this.runNowInner(id, runId, { assertOwner: this.captureFireOwner?.() });
+      return { runId };
+    } finally {
+      this.finishInflightAttempt(runId);
+    }
+  }
+
+  async runWebhook(
+    id: string,
+    runId: string,
+    revision: number,
+    claim: () => Promise<boolean>,
+  ): Promise<RunStatus | 'deferred' | undefined> {
+    if (!this.started || this.passive || this.countSlotsInUse() >= this.maxConcurrentRuns
+      || [...this.inflightAttempts.values()].some(attempt => attempt.scheduleId === id)) return undefined;
+    this.beginInflightAttempt({ scheduleId: id, runId, source: 'webhook', phase: 'loading' });
+    try {
+      return (await this.runNowInner(id, runId, {
+        assertOwner: this.captureFireOwner?.(),
+        deferToCaller: true,
+        webhook: { revision, claim },
+      })).status;
     } finally {
       this.finishInflightAttempt(runId);
     }
@@ -1197,44 +1226,58 @@ export class Scheduler extends EventEmitter {
     runId: string,
     options?: {
       deferToCaller?: boolean;
-      expectedSchedule?: ScheduleMutationGuard;
+      webhook?: { revision: number; claim: () => Promise<boolean> };
       assertOwner?: () => void;
     },
-  ): Promise<{ runId: string }> {
+  ): Promise<{ runId: string; status?: RunStatus | 'deferred' }> {
     const assertOwner = options?.assertOwner;
-    const schedule = await this.storage.get(id);
-    assertOwner?.();
-    if (!schedule) throw new Error(`Schedule not found: ${id}`);
-    this.updateInflightAttempt(runId, 'persisting', schedule);
-    const firedAt = this.clock.now();
-    const initialRun: ScheduleRun = {
-      id: runId,
-      scheduleId: schedule.id,
-      firedAt,
-      status: 'running',
-      costAttribution: schedule.executionMode === 'script' ? 'zero' : 'unavailable',
-      heartbeatAt: firedAt,
-    };
-    await this.storage.insertRun(initialRun);
-    // 立刻把 lastFiredAt 落到 schedule row —— 不等 finished，让 UI 列表立刻反映
-    // "刚跑了一次"。同时若 activeSchedules 里有这条，同步内存副本。
-    await this.storage.update(schedule.id, { lastFiredAt: firedAt });
-    const cached = this.activeSchedules.get(schedule.id);
-    if (cached) this.activeSchedules.set(schedule.id, { ...cached, lastFiredAt: firedAt });
-    // stop() 竞态守卫,与 fireOneInner 同款(codex review P1):storage.get/insertRun/
-    // update 期间 stop() 清掉 attempt 后不得再登记 controller/索引。runNow 契约上
-    // 以抛错收场(调用方显式动作,静默吞掉会让"没跑"看起来像"跑了")。
-    if (!this.inflightAttempts.has(runId)) {
-      this.logger?.info?.('scheduler: attempt released during pre-register await (stopped); dropping runNow', {
-        schedulerInstanceId: this.schedulerInstanceId,
-        processId: this.processId,
-        runId,
+    const prepare = async () => {
+      const schedule = await this.storage.get(id);
+      assertOwner?.();
+      if (options?.webhook) {
+        if (schedule?.status !== 'active' || !schedule.manual || !schedule.webhookTrigger
+          || schedule.updatedAt !== options.webhook.revision || hasExpired(schedule, this.clock.now())) return undefined;
+        if (!await options.webhook.claim()) return undefined;
+        assertOwner?.();
+        if (!this.inflightAttempts.has(runId)) return undefined;
+      }
+      if (!schedule) throw new Error(`Schedule not found: ${id}`);
+      this.updateInflightAttempt(runId, 'persisting', schedule);
+      const firedAt = this.clock.now();
+      const initialRun: ScheduleRun = {
+        id: runId,
         scheduleId: schedule.id,
-      });
-      throw new Error(`scheduler stopped while starting runNow (scheduleId=${schedule.id})`);
-    }
-    const controller = new AbortController();
-    this.registerInflight(schedule.id, runId, controller);
+        firedAt,
+        status: 'running',
+        ...(options?.webhook ? { fireSource: 'webhook' as const } : {}),
+        costAttribution: schedule.executionMode === 'script' ? 'zero' : 'unavailable',
+        heartbeatAt: firedAt,
+      };
+      await this.storage.insertRun(initialRun);
+      // 立刻把 lastFiredAt 落到 schedule row —— 不等 finished，让 UI 列表立刻反映
+      // "刚跑了一次"。同时若 activeSchedules 里有这条，同步内存副本。
+      await this.storage.update(schedule.id, { lastFiredAt: firedAt });
+      const cached = this.activeSchedules.get(schedule.id);
+      if (cached) this.activeSchedules.set(schedule.id, { ...cached, lastFiredAt: firedAt });
+      // stop() 竞态守卫,与 fireOneInner 同款(codex review P1):storage.get/insertRun/
+      // update 期间 stop() 清掉 attempt 后不得再登记 controller/索引。runNow 契约上
+      // 以抛错收场(调用方显式动作,静默吞掉会让"没跑"看起来像"跑了")。
+      if (!this.inflightAttempts.has(runId)) {
+        this.logger?.info?.('scheduler: attempt released during pre-register await (stopped); dropping runNow', {
+          schedulerInstanceId: this.schedulerInstanceId,
+          processId: this.processId,
+          runId,
+          scheduleId: schedule.id,
+        });
+        throw new Error(`scheduler stopped while starting runNow (scheduleId=${schedule.id})`);
+      }
+      const controller = new AbortController();
+      this.registerInflight(schedule.id, runId, controller);
+      return { schedule, firedAt, controller };
+    };
+    const prepared = options?.webhook ? await this.serializeScheduleMutation(id, prepare) : await prepare();
+    if (!prepared) return { runId };
+    const { schedule, firedAt, controller } = prepared;
     if (schedule.silentWhenIdle) {
       this.silencedRuns.add(runId);
     }
@@ -1261,6 +1304,7 @@ export class Scheduler extends EventEmitter {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
       assertOwner?.();
+      if (options?.webhook) controller.signal.throwIfAborted();
       const result = await this.runner.fire(schedule, {
         runId,
         firedAt,
@@ -1325,7 +1369,7 @@ export class Scheduler extends EventEmitter {
       // 'deferred' 配对先前的 'fired'(清 UI running 态、不留可见 run);'changed' revalidate。
       this.emitEvent({ type: 'deferred', scheduleId: schedule.id, runId });
       this.emitEvent({ type: 'changed', scheduleId: schedule.id });
-      return { runId };
+      return { runId, status: 'deferred' };
     }
 
     if (stallAborted) {
@@ -1416,7 +1460,8 @@ export class Scheduler extends EventEmitter {
     // 'changed' tells UI to revalidate the run-history view (a new ScheduleRun row exists,
     // even though the schedule's nextFireAt/lastFiredAt are intentionally untouched).
     this.emitEvent({ type: 'changed', scheduleId: schedule.id });
-    return { runId };
+    return { runId, status: stallAborted ? 'failed' : wasAborted ? 'aborted'
+      : runError !== undefined ? 'failed' : skipped ? 'skipped' : 'success' };
   }
 
   // ---------- CRUD ----------
@@ -1477,6 +1522,7 @@ export class Scheduler extends EventEmitter {
       executionMode: input.executionMode ?? 'agent',
       scriptConfig: normalizeScriptConfig(input.scriptConfig),
       manual,
+      webhookTrigger: normalizeWebhookTrigger(input.webhookTrigger),
       persistentSession: input.persistentSession ?? false,
       silentWhenIdle: input.silentWhenIdle ?? false,
       expireAt: normalizeExpireAt(input.expireAt),
@@ -1485,6 +1531,7 @@ export class Scheduler extends EventEmitter {
       updatedAt: now,
       nextFireAt: hasExpired(input, now) ? undefined : beforeDeadline(input, firstFireAt),
     };
+    assertWebhookSchedule(schedule);
     validateScheduleExecutionShape(schedule);
     if (schedule.targetSessionId) {
       await this.validateTargetSession?.(schedule.targetSessionId, 'create', schedule);
@@ -1524,8 +1571,12 @@ export class Scheduler extends EventEmitter {
       const guardRow = await this.storage.get(id);
       if (guardRow) assertScheduleMutationGuard(expected, guardRow);
     }
+    const existing = await this.storage.get(id);
+    if (!existing) throw new Error(`Schedule not found: ${id}`);
     patch = this.normalizeManagedWorkingDir(patch);
-    const now = this.clock.now();
+    const currentTime = this.clock.now();
+    const now = existing.webhookTrigger || patch.webhookTrigger
+      ? Math.max(currentTime, existing.updatedAt + 1) : currentTime;
     const updates = { ...patch, updatedAt: now } as Partial<Schedule>;
     const expiryChanged = Object.prototype.hasOwnProperty.call(patch, 'expireAt');
     if (expiryChanged) updates.expireAt = normalizeExpireAt(patch.expireAt);
@@ -1537,8 +1588,6 @@ export class Scheduler extends EventEmitter {
     if (Object.prototype.hasOwnProperty.call(patch, 'preRunHook') && patch.preRunHook === null) {
       updates.preRunHook = undefined;
     }
-    const existing = await this.storage.get(id);
-    if (!existing) throw new Error(`Schedule not found: ${id}`);
     // 改成 script 模式时静默运行不适用:script 不会调 schedule_notify_current_run,
     // 留着旧值会让脚本每轮成功都被永久静默、用户再也看不到任何反馈。只在调用方没
     // 显式给 silentWhenIdle 时才纠正,不覆盖显式意图。
@@ -1564,7 +1613,13 @@ export class Scheduler extends EventEmitter {
       }
       if (!Object.prototype.hasOwnProperty.call(patch, 'fastMode')) updates.fastMode = false;
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'webhookTrigger')) {
+      updates.webhookTrigger = normalizeWebhookTrigger(patch.webhookTrigger);
+    } else if (patch.manual === false && existing.webhookTrigger) {
+      updates.webhookTrigger = undefined;
+    }
     const candidate: Schedule = { ...existing, ...updates };
+    assertWebhookSchedule(candidate);
     validateScheduleExecutionShape(
       candidate,
       {
@@ -1699,7 +1754,10 @@ export class Scheduler extends EventEmitter {
     // exemptRunId:调用方自己所在的 run(agent 在任务内 pause 自己的 schedule)不 abort,
     // 让它自然跑完 —— 语义与豁免理由见 abortInflightAndWait。
     await this.abortInflightAndWait(id, opts?.exemptRunId);
-    const updated = await this.storage.update(id, { status: 'paused', updatedAt: this.clock.now() });
+    const schedule = await this.storage.get(id);
+    const now = this.clock.now();
+    const updatedAt = schedule?.webhookTrigger ? Math.max(now, schedule.updatedAt + 1) : now;
+    const updated = await this.storage.update(id, { status: 'paused', updatedAt });
     if (!updated) throw new Error(`Schedule not found: ${id}`);
     this.invalidScheduleIds.delete(id);
     this.activeSchedules.delete(id);
@@ -1715,14 +1773,15 @@ export class Scheduler extends EventEmitter {
     const existing = await this.storage.get(id);
     if (!existing) throw new Error(`Schedule not found: ${id}`);
     assertScheduleMutationGuard(expected, existing);
-    const now = this.clock.now();
+    const currentTime = this.clock.now();
+    const now = existing.webhookTrigger ? Math.max(currentTime, existing.updatedAt + 1) : currentTime;
     // 与 create/update 对齐：恢复 interval 任务前也验证它保留的 cron 元数据，不能
     // 重新激活一条未来清 interval 后必坏的记录。
     nextCronOrMonthlyFire(existing.cronExpr, now, existing.timezone);
     // resume 视作冷启动：interval 模式起新一轮 N 倒计时（从 now 起算，与 update() 一致）；
     // cron 模式找下一个壁钟槽位。不要复用 nextIntervalFire —— 它按 lastFinishedAt+N 尊重原
     // 节奏（restart 语义），会让「上次完成不到一个 N 就 resume」比冷启动更早触发。
-    const next =
+    const next = existing.manual ? undefined :
       existing.intervalMs !== undefined
         ? now + existing.intervalMs
         : nextCronOrMonthlyFire(existing.cronExpr, now, existing.timezone);

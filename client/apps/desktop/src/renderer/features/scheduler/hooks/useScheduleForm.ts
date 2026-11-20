@@ -21,6 +21,7 @@ import {
   applyRunMode,
   buildScheduleInput,
   captureBinding,
+  validWebhookEvents,
   sessionAgentKindToScheduleAgentKind,
   toFormAgentKind,
   PENDING_SESSION_ID,
@@ -223,6 +224,9 @@ export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
     sourceExpireAt: s.expireAt,
     recurring: s.recurring,
     manual: s.manual,
+    hadWebhookTrigger: Boolean(s.webhookTrigger),
+    webhookSource: s.webhookTrigger?.source,
+    webhookEventsText: s.webhookTrigger?.events.join(', '),
     agentKind: toFormAgentKind(s.modelAgentKind ?? s.agentKind),
     modelAgentKind: s.modelAgentKind && toFormAgentKind(s.modelAgentKind),
     boundAgent: s.targetSessionId
@@ -399,6 +403,9 @@ export function useScheduleForm(initial: Schedule | null = null): UseScheduleFor
   }, []);
 
   const validate = useCallback((): { key: string; values?: Record<string, string> } | null => {
+    if (form.webhookSource && !validWebhookEvents(form.webhookEventsText)) {
+      return { key: 'scheduler.webhook.invalidEvents' };
+    }
     if (Number.isNaN(parseScheduleDeadline(form.deadline ?? '', form.sourceExpireAt))) {
       return { key: 'scheduler.deadline.invalid' };
     }

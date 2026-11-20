@@ -1626,6 +1626,36 @@ CREATE TABLE IF NOT EXISTS team_workflows (
 
 -- END TEAM TABLES
 
+
+-- Solo 自动化 Webhook 接收地址与投递记录。
+CREATE TABLE IF NOT EXISTS solo_webhooks (
+    id VARCHAR(36) PRIMARY KEY,
+    address VARCHAR(36) NOT NULL UNIQUE,
+    owner_id VARCHAR(64) NOT NULL,
+    device_id VARCHAR(64) NOT NULL,
+    schedule_id VARCHAR(36) NOT NULL,
+    revision BIGINT NOT NULL,
+    source VARCHAR(16) NOT NULL,
+    events JSON NOT NULL,
+    enabled BOOL NOT NULL,
+    last_dispatch_at BIGINT NOT NULL,
+    UNIQUE KEY uq_solo_webhook_schedule (owner_id, device_id, schedule_id),
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_webhook_deliveries (
+    webhook_id VARCHAR(36) NOT NULL,
+    delivery_id VARCHAR(64) NOT NULL,
+    event VARCHAR(129) NOT NULL,
+    received_at BIGINT NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    run_id VARCHAR(36),
+    PRIMARY KEY (webhook_id, delivery_id),
+    KEY ix_solo_webhook_delivery_history (webhook_id, received_at),
+    KEY ix_solo_webhook_delivery_queue (webhook_id, state, received_at),
+    FOREIGN KEY (webhook_id) REFERENCES solo_webhooks(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

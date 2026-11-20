@@ -154,6 +154,8 @@ interface Harness {
 
 async function makeHarness(opts?: {
   schedulerNotReady?: boolean;
+  canConfigureWebhook?: () => boolean;
+  readWebhookStatus?: (schedule: Schedule) => Promise<unknown>;
   checkModel?: (agentKind: string, model: string) => Promise<string | null>;
 }): Promise<Harness> {
   const storage = new InMemoryStorage();
@@ -176,6 +178,8 @@ async function makeHarness(opts?: {
       return scheduler;
     },
     ...(opts?.checkModel ? { checkModel: opts.checkModel } : {}),
+    canConfigureWebhook: opts?.canConfigureWebhook,
+    readWebhookStatus: opts?.readWebhookStatus,
   });
 
   const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();
@@ -688,6 +692,34 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     expect((okEnv.data as Schedule).targetSessionId).toBeUndefined();
 
     await h.cleanup();
+  });
+});
+
+describe('schedule Webhook MCP configuration', () => {
+  it('supports event-only mode and reads connection status without a secret', async () => {
+    const h = await makeHarness({
+      canConfigureWebhook: () => true,
+      readWebhookStatus: async () => ({ url: 'https://example.com/hooks/acc', enabled: true }),
+    });
+    const call = async (name: string, args: Record<string, unknown>) => parseToolResult(
+      await h.client.callTool({ name, arguments: args }) as { content: unknown[]; isError?: boolean },
+    );
+    try {
+      const { envelope } = await call('schedule_create', {
+        ...baseCreate, manual: true, webhookTrigger: { source: 'github', events: ['pull_request.closed'] },
+      });
+      expect(envelope).toMatchObject({ ok: true });
+      if (!envelope.ok) throw new Error(envelope.message);
+      const { id, nextFireAt } = envelope.data as Schedule;
+      expect(nextFireAt).toBeUndefined();
+      expect((await call('schedule_get', { id })).envelope).toMatchObject({
+        ok: true, data: { webhookStatus: { url: 'https://example.com/hooks/acc' } },
+      });
+      expect((await call('schedule_update', { id, manual: false })).envelope).toMatchObject({
+        ok: true, data: { manual: false, nextFireAt: expect.any(Number) },
+      });
+      expect((await h.scheduler.get(id))?.webhookTrigger).toBeUndefined();
+    } finally { await h.cleanup(); }
   });
 });
 

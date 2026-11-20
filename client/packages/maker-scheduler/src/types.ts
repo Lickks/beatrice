@@ -12,7 +12,13 @@ export type ScriptCapability = 'jira.read' | 'jira.comment' | 'sessions.dispatch
 export const SCHEDULER_RUN_ID_VENDOR_OPTION = '__cindySchedulerRunId';
 
 /** 一次调度执行由自动到点触发，还是由用户显式 runNow 触发。 */
-export type ScheduleFireSource = 'automatic' | 'run-now';
+export type ScheduleFireSource = 'automatic' | 'run-now' | 'webhook';
+
+export interface ScheduleWebhookTrigger {
+  source: 'github' | 'generic';
+  /** Empty accepts every authenticated event from the selected sender. */
+  events: string[];
+}
 
 /**
  * Scheduler 内部执行阶段。阶段只用于运行期诊断，不持久化到 schedule_runs。
@@ -198,11 +204,11 @@ export interface Schedule {
   timezone: string;
   recurring: boolean;
   /**
-   * 手动触发模式：true 表示这条 schedule 不参与 cron 自动调度，
-   * 永远只能通过 `runNow()` 触发。`cronExpr` 仍然保留（创建时仍要求合法）但不会被
+   * true 表示不参与 cron 调度。配置 webhookTrigger 时可接收外部事件，仍可立即运行。`cronExpr` 仍然保留（创建时仍要求合法）但不会被
    * 引擎读来计算 nextFireAt — 视作占位。`runNow` 不受影响。
    */
   manual: boolean;
+  webhookTrigger?: ScheduleWebhookTrigger;
   /**
    * Interval-mode 间隔毫秒。设了就走"上次完成 + intervalMs"语义（不再按 cron 槽位），
    * 引擎在 fireOne / start / resume / create 里都会优先检查本字段。
@@ -288,6 +294,7 @@ export interface Schedule {
 export interface ScheduleRun {
   id: string;
   scheduleId: string;
+  fireSource?: 'webhook';
   sessionId?: string;
   firedAt: number;
   finishedAt?: number;
@@ -347,8 +354,10 @@ export interface CreateScheduleInput {
   cronExpr: string;
   timezone: string;
   recurring: boolean;
-  /** 默认 false。true → 永不自动触发，只能 runNow。详见 Schedule.manual。 */
+  /** Default false. Use true with webhookTrigger for event-only scheduling. */
   manual?: boolean;
+  /** null clears the event trigger when editing a schedule. */
+  webhookTrigger?: ScheduleWebhookTrigger | null;
   /** Interval 语义间隔（毫秒）。详见 Schedule.intervalMs。 */
   intervalMs?: number;
   agentKind: AgentKind;

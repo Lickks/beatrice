@@ -567,6 +567,9 @@ export const MAKER_INVOKE = {
   SCHEDULE_DELETE: 'maker:schedule:delete',
   SCHEDULE_PAUSE: 'maker:schedule:pause',
   SCHEDULE_RESUME: 'maker:schedule:resume',
+  SCHEDULE_WEBHOOK_STATUS: 'maker:schedule:webhook-status',
+  SCHEDULE_WEBHOOK_CONNECT: 'maker:schedule:webhook-connect',
+  SCHEDULE_WEBHOOK_DISCONNECT: 'maker:schedule:webhook-disconnect',
   SCHEDULE_RUN_NOW: 'maker:schedule:run-now',
   /** 表单「测试运行」按钮:立即执行一次前置检查脚本,返回 exit code / 输出 / 耗时。 */
   SCHEDULE_TEST_PRE_RUN_HOOK: 'maker:schedule:test-pre-run-hook',

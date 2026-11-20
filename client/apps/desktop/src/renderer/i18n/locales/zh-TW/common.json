@@ -8836,6 +8836,52 @@
     "verificationNotice": "刪除驗證碼將透過{{channel}}傳送至 {{target}}。"
   },
   "scheduler": {
+    "webhook": {
+      "sender": "傳送來源",
+      "github": "GitHub 手動設定",
+      "generic": "通用 Webhook",
+      "events": "事件篩選",
+      "eventPlaceholder": "所有事件，或輸入 pull_request.closed 等名稱，以逗號分隔",
+      "invalidEvents": "最多可填 20 個事件，只能使用英文字母、數字、句點、底線、冒號和連字號",
+      "settings": "連線設定",
+      "address": "接收網址",
+      "copyAddress": "複製網址",
+      "showSecret": "顯示簽署密鑰",
+      "secret": "簽署密鑰",
+      "copySecret": "複製密鑰",
+      "rotate": "更換網址和密鑰",
+      "disconnect": "中斷連線",
+      "confirmAction": "確認",
+      "cancel": "取消",
+      "loading": "正在讀取連線狀態…",
+      "disconnected": "尚未連線",
+      "waiting": "等候事件",
+      "paused": "已暫停",
+      "connectionError": "暫時無法讀取 Webhook 狀態，請稍後再試",
+      "copyError": "複製失敗，請選取文字後複製",
+      "copied": "已複製",
+      "connect": "產生接收網址",
+      "deliveries": "Webhook 傳送紀錄",
+      "states": {
+        "queued": "排隊中",
+        "ignored": "已略過",
+        "expired": "已逾期",
+        "running": "執行中",
+        "success": "執行成功",
+        "failed": "執行失敗",
+        "skipped": "已跳過",
+        "aborted": "已取消",
+        "interrupted": "已中斷"
+      },
+      "guide": {
+        "github": "在 GitHub 儲存庫的 Settings → Webhooks 新增網址和密鑰，Content type 選 application/json，再選擇要傳送的事件。",
+        "generic": "傳送 JSON POST，內文包含 id、event 和選填的 action。以密鑰對原始內文做 HMAC-SHA256，把 sha256= 和十六進位簽章放在 X-Hub-Signature-256。"
+      },
+      "confirm": {
+        "rotate": "更換後，舊網址及密鑰會立即失效。",
+        "disconnect": "中斷連線會停用網址和密鑰並清除待執行事件。"
+      }
+    },
     "presentation": {
       "weekday": {
         "full": {

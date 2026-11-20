@@ -8429,6 +8429,52 @@
     "ultra": "究極"
   },
   "scheduler": {
+    "webhook": {
+      "sender": "送信元",
+      "github": "GitHub 手動設定",
+      "generic": "汎用 Webhook",
+      "events": "イベントの絞り込み",
+      "eventPlaceholder": "すべてのイベント、または pull_request.closed などをカンマ区切りで入力",
+      "invalidEvents": "イベントは最大 20 件です。英数字、ピリオド、アンダースコア、コロン、ハイフンを使用できます",
+      "settings": "接続設定",
+      "address": "受信 URL",
+      "copyAddress": "URL をコピー",
+      "showSecret": "署名シークレットを表示",
+      "secret": "署名シークレット",
+      "copySecret": "シークレットをコピー",
+      "rotate": "URL とシークレットを変更",
+      "disconnect": "接続解除",
+      "confirmAction": "確認",
+      "cancel": "キャンセル",
+      "loading": "接続状態を読み込み中…",
+      "disconnected": "未接続",
+      "waiting": "イベントを待機中",
+      "paused": "一時停止中",
+      "connectionError": "Webhook の状態を取得できませんでした。しばらくしてから再試行してください",
+      "copyError": "コピーできませんでした。テキストを選択してコピーしてください",
+      "copied": "コピーしました",
+      "connect": "受信 URL を生成",
+      "deliveries": "Webhook の配信履歴",
+      "states": {
+        "queued": "待機中",
+        "ignored": "対象外",
+        "expired": "期限切れ",
+        "running": "実行中",
+        "success": "成功",
+        "failed": "失敗",
+        "skipped": "スキップ済み",
+        "aborted": "キャンセル済み",
+        "interrupted": "中断"
+      },
+      "guide": {
+        "github": "GitHub リポジトリの Settings → Webhooks で URL とシークレットを追加し、Content type を application/json に設定してイベントを選択します。",
+        "generic": "id、event、任意の action を含む JSON を POST します。本文を HMAC-SHA256 で署名し、sha256= に 16 進数の署名を続けて X-Hub-Signature-256 に設定します。"
+      },
+      "confirm": {
+        "rotate": "変更すると以前の URL とシークレットは直ちに無効になります。",
+        "disconnect": "接続を解除すると URL とシークレットが無効になり、待機中のイベントが削除されます。"
+      }
+    },
     "presentation": {
       "status": {
         "active": "有効",
