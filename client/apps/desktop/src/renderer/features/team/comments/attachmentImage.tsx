@@ -78,7 +78,7 @@ export const previewFile = (blobId: string, filename: string): PreviewFile => ({
 const TOOL_BTN = 'flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 const TOOLBAR_MIDDLEWARE = [
   offset(4),
-  flip({ altBoundary: true, padding: 4 }),
+  flip({ altBoundary: true, padding: 4, crossAxis: false, flipAlignment: false }),
   shift({ altBoundary: true, padding: 4, crossAxis: true }),
   hide(),
 ];
