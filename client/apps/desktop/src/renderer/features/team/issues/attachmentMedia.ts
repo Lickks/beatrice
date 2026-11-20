@@ -66,24 +66,36 @@ export function useImageThumb(
     let gone = false;
     let objectUrl: string | null = null;
     setThumb({ state: 'loading' });
-    const loadOriginal = () => blobObjectUrl(blobId, contentType);
-    const loadUrl = thumbnail
+    const measure = async (url: string) => {
+      if (gone) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      objectUrl = url;
+      try {
+        return { url, ...(await probe(url)) };
+      } catch (error) {
+        if (objectUrl === url) {
+          URL.revokeObjectURL(url);
+          objectUrl = null;
+        }
+        throw error;
+      }
+    };
+    const loadOriginal = () => blobObjectUrl(blobId, contentType).then(measure);
+    const load = thumbnail
       ? teamApi.readBlobThumbnail(blobId, controller.signal)
         .then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/webp' })))
+        .then(measure)
         .catch((error) => {
-          if (fallbackToOriginal && decodeTeamError(error).code === 'team_thumbnail_unavailable') return loadOriginal();
+          const { status, code } = decodeTeamError(error);
+          if (fallbackToOriginal && !gone && (status === 0 || status >= 500 || code === 'team_thumbnail_unavailable')) {
+            return loadOriginal();
+          }
           throw error;
         })
       : loadOriginal();
-    loadUrl
-      .then(async (url) => {
-        if (gone) {
-          URL.revokeObjectURL(url);
-          return null;
-        }
-        objectUrl = url;
-        return { url, ...(await probe(url)) };
-      })
+    load
       .then(
         (ready) => {
           if (ready) !gone && setThumb({ state: 'ready', ...ready });
@@ -94,6 +106,7 @@ export function useImageThumb(
       gone = true;
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
     };
   }, [blobId, contentType, visible, enabled, thumbnail, fallbackToOriginal]);
   return { ref, thumb };

@@ -103,16 +103,19 @@ describe('MarkDuplicateDialog', () => {
 });
 
 describe('DeliverablesSection', () => {
-  function imageDecode() {
+  function imageDecode(brokenThumbnail = false) {
+    const createObjectURL = vi.fn(() => 'blob:deliverable');
+    if (brokenThumbnail) createObjectURL.mockReturnValueOnce('blob:broken');
     vi.stubGlobal('URL', class extends URL {
-      static createObjectURL = vi.fn(() => 'blob:deliverable');
+      static createObjectURL = createObjectURL;
       static revokeObjectURL = vi.fn();
     });
     vi.stubGlobal('Image', class {
       naturalWidth = 640;
       naturalHeight = 480;
       onload?: () => void;
-      set src(_url: string) { queueMicrotask(() => this.onload?.()); }
+      onerror?: () => void;
+      set src(url: string) { queueMicrotask(() => url === 'blob:broken' ? this.onerror?.() : this.onload?.()); }
     });
   }
 
@@ -136,11 +139,14 @@ describe('DeliverablesSection', () => {
   it.each([
     ['team_thumbnail_unavailable', 'b-unavailable', 'ready'],
     ['team_blob_not_found', 'b-restricted', 'failed'],
-  ])('uses the original only for an unavailable thumbnail (%s)', async (code, blobId, state) => {
-    imageDecode();
+    ['team_space_not_found', 'b-left-space', 'failed'],
+    ['decode failure', 'b-undecodable', 'ready'],
+  ])('falls back to the original for thumbnail failures within the same permission (%s)', async (code, blobId, state) => {
+    imageDecode(code === 'decode failure');
     const image = { id: 'fallback', blob_id: blobId, filename: 'fallback.png', size_bytes: 1_000_000, content_type: 'image/png', created_at: '' };
     api.get.mockResolvedValue({ files: [{ key: 'fallback', latest: image, versions: [image], has_thumbnail: true }] });
-    api.readBlobThumbnail.mockRejectedValue(new TeamApiError('Cannot read thumbnail', code, 404));
+    if (code === 'decode failure') api.readBlobThumbnail.mockResolvedValue(new Uint8Array([1]));
+    else api.readBlobThumbnail.mockRejectedValue(new TeamApiError('Cannot read thumbnail', code, 404));
     api.readBlob.mockResolvedValue(new Uint8Array([2]));
     wrap(<DeliverablesSection issueId="i1" />);
 
