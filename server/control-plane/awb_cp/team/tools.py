@@ -328,7 +328,8 @@ _ISSUE_WRITE_PROPS = {
                              "are never assigned to a member: set them blocked with who must do what instead"),
     "assignee_id": _p("string", "Assignee id (member user id, employee id or squad id)"),
     "parent": _p(["string", "null"], "Parent issue (S-12 or id); empty string or null clears it"),
-    "stage": _p(["integer", "null"], "Sub-issue stage (>= 1); sub-issues of one parent run stage by stage"),
+    "stage": _p(["integer", "null"], "Sub-issue stage (>= 1); sub-issues of one parent run stage by stage. "
+                 "Adding or reopening a sub-issue updates progress without firing the stage-completion wakeup."),
     "project": _p(["string", "null"], "Project id or title; empty string or null clears it"),
     "start_date": _p(["string", "null"], "YYYY-MM-DD"),
     "due_date": _p(["string", "null"], "YYYY-MM-DD"),

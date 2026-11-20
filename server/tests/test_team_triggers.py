@@ -545,6 +545,39 @@ def test_child_done_wakes_parent_assignee_per_stage_once() -> None:
     assert len(wakes()) == 3
 
 
+def test_child_done_updates_progress_without_waking_when_adding_or_reopening() -> None:
+    e = Env()
+    employee = e.employee()
+    parent = e.issue(assignee_type="employee", assignee_id=employee)
+    phase1 = e.issue(parent_id=parent["id"], stage=1)
+    e.cancel_all(parent["id"])
+
+    def wakes() -> list[str]:
+        return [r.context_json["fingerprint"] for r in e.runs_of(parent["id"], trigger_source="child_done")]
+
+    e.patch(phase1["id"], status="done")
+    assert wakes() == ["all"]
+    e.cancel_all(parent["id"])
+
+    phase2 = e.issue(parent_id=parent["id"], stage=2, status="backlog")
+    assert wakes() == ["all"]
+    e.patch(phase2["id"], status="done")
+    assert wakes() == ["all", "all"]
+    e.cancel_all(parent["id"])
+
+    e.patch(phase2["id"], status="todo")
+    assert wakes() == ["all", "all"]
+    e.patch(phase2["id"], status="done")
+    assert wakes() == ["all", "all", "all"]
+    e.cancel_all(parent["id"])
+
+    phase3 = e.issue(status="backlog")
+    e.patch(phase3["id"], parent_id=parent["id"], stage=3)
+    assert wakes() == ["all", "all", "all"]
+    e.patch(phase3["id"], parent_id=None)
+    assert wakes() == ["all", "all", "all", "all"]
+
+
 def test_child_done_backlog_hold_disable_squad_and_member() -> None:
     e = Env()
     emp = e.employee()
