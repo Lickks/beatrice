@@ -266,6 +266,23 @@ describe('Scheduler webhook runs', () => {
     } finally { await scheduler.stop(); }
   });
 
+  it('records a skip when the schedule expires during relay claim', async () => {
+    const { scheduler, clock, runner } = makeHarness();
+    const schedule = await scheduler.create({
+      ...baseInput, manual: true, webhookTrigger: { source: 'generic', events: [] },
+      expireAt: clock.now() + 1_000,
+    });
+    await scheduler.start();
+    try {
+      const result = await scheduler.runWebhook(schedule.id, 'webhook-expired', schedule.webhookTrigger!, async () => {
+        clock.advance(2_000);
+        return true;
+      });
+      expect(result).toBe('skipped');
+      expect(runner.fire).not.toHaveBeenCalled();
+    } finally { await scheduler.stop(); }
+  });
+
   it('does not claim a delivery while its schedule is already in flight', async () => {
     let finishRun!: () => void;
     const waiting = new Promise<void>(resolve => { finishRun = resolve; });

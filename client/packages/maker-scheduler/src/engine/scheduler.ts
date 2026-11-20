@@ -1317,26 +1317,38 @@ export class Scheduler extends EventEmitter {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
       assertOwner?.();
-      if (options?.webhook) controller.signal.throwIfAborted();
-      const result = await this.runner.fire(schedule, {
-        runId,
-        firedAt,
-        assertOwner,
-        signal: controller.signal,
-        onSessionBound: this.buildOnSessionBound(schedule.id, runId),
-        onPreRunHookCompleted: this.buildOnPreRunHookCompleted(runId),
-        onTurnActive: this.buildOnTurnActive(runId),
-        createChildRun: this.buildCreateChildRun(schedule.id, firedAt),
-        onQueueWaitStart: this.buildOnQueueWaitStart(runId),
-        endQueueWait: this.buildEndQueueWait(runId),
-        onRunnerNotified: this.buildOnRunnerNotified(runId),
-        onProgress: this.buildOnProgress(runId),
-      });
-      runSessionId = result.sessionId;
-      runResultText = result.resultText;
-      deferred = result.deferred ?? false;
-      deferRetryMs = result.deferRetryMs;
-      skipped = result.skipped ?? false;
+      let canDispatch = true;
+      if (options?.webhook) {
+        const current = await this.storage.get(id);
+        assertOwner?.();
+        controller.signal.throwIfAborted();
+        canDispatch = current?.status === 'active' && !hasExpired(current, this.clock.now()) &&
+          current.webhookTrigger?.connectionId === options.webhook.connectionId &&
+          current.webhookTrigger.revision === options.webhook.revision;
+      }
+      if (!canDispatch) {
+        skipped = true;
+      } else {
+        const result = await this.runner.fire(schedule, {
+          runId,
+          firedAt,
+          assertOwner,
+          signal: controller.signal,
+          onSessionBound: this.buildOnSessionBound(schedule.id, runId),
+          onPreRunHookCompleted: this.buildOnPreRunHookCompleted(runId),
+          onTurnActive: this.buildOnTurnActive(runId),
+          createChildRun: this.buildCreateChildRun(schedule.id, firedAt),
+          onQueueWaitStart: this.buildOnQueueWaitStart(runId),
+          endQueueWait: this.buildEndQueueWait(runId),
+          onRunnerNotified: this.buildOnRunnerNotified(runId),
+          onProgress: this.buildOnProgress(runId),
+        });
+        runSessionId = result.sessionId;
+        runResultText = result.resultText;
+        deferred = result.deferred ?? false;
+        deferRetryMs = result.deferRetryMs;
+        skipped = result.skipped ?? false;
+      }
     } catch (err) {
       runError = err instanceof Error ? err.message : String(err);
     } finally {
