@@ -269,7 +269,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self._rpc(self.alice_token, "fs_mkdir", {"workspace": "proj", "path": "meta_dir"}).status_code, 200)
         seen: list[bool] = []
 
-        async def fake_bridge(_host, websocket, *, operator_id, root, hide_meta_files=True):
+        async def fake_bridge(_host, websocket, *, operator_id, root, workspace_root, hide_meta_files=True):
+            self.assertEqual(root, workspace_root / "meta_dir")
             seen.append(hide_meta_files)
             await websocket.accept()
             await websocket.close()
