@@ -701,7 +701,7 @@ def test_node_v8_to_v9_alter_adds_usage_meter_applied_and_is_rerunnable(tmp_path
 
 
 def test_node_1_7_to_2_0_alter_adds_usage_turn_bindings_and_is_rerunnable(tmp_path: Path) -> None:
-    """1.7.x → 1.8.0：新增 usage_turn_bindings，schema 版本不变，脚本可重复跑。"""
+    """1.7.x → 2.0.0：新增 usage_turn_bindings，schema 版本不变，脚本可重复跑。"""
     with _temporary_database("beatrice_migration_node_turns") as config:
         _run_sql_file(config, _SQL_DIR / "init-schema-node.sql")
         drop = tmp_path / "drop.sql"
