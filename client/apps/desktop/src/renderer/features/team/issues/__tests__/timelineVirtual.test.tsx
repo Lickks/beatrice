@@ -38,6 +38,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { Timeline } from '../detail/Timeline';
+import { DeferredTimelineReply } from '../detail/DeferredTimelineReply';
 import { timelineMatches } from '../detail/IssueFind';
 import { CommentFocusContext } from '../detail/commentFocus';
 import { jumpToTimelineComment, registerTimelineNav } from '../detail/timelineNav';
@@ -162,6 +163,34 @@ describe('Timeline render modes', () => {
       expect(placeholder().style.height).toBe('240px');
     } finally {
       rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps an open reply editor when new content first makes the thread virtual', () => {
+    let observeVisibility: ((intersects: boolean) => void) | undefined;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) {
+        observeVisibility = (intersects) => callback([{ isIntersecting: intersects }] as IntersectionObserverEntry[], this as unknown as IntersectionObserver);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const scroller = document.createElement('div');
+      const view = (virtualize: boolean) => (
+        <DeferredTimelineReply id="live-editor" revision={1} targeted={false} scroller={scroller} virtualize={virtualize}>
+          <div contentEditable suppressContentEditableWarning data-testid="reply-editor" />
+        </DeferredTimelineReply>
+      );
+      const reply = render(view(false));
+      const editor = screen.getByTestId('reply-editor');
+      editor.textContent = 'draft reply';
+      reply.rerender(view(true));
+      act(() => observeVisibility?.(false));
+      expect(screen.getByTestId('reply-editor')).toBe(editor);
+      expect(editor.textContent).toBe('draft reply');
+    } finally {
       vi.unstubAllGlobals();
     }
   });

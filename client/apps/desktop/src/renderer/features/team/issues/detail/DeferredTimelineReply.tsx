@@ -41,25 +41,30 @@ function restoreReadingPosition(scroller: HTMLElement) {
 
 /** 长讨论只在视口附近挂载回复正文，继续为未挂载的回复保留跳转位置。 */
 export function DeferredTimelineReply({
-  id, revision, scroller, targeted, children, className,
+  id, revision, scroller, virtualize, targeted, children, className,
 }: {
   id: string;
   revision: number;
   scroller?: HTMLElement | null;
+  virtualize: boolean;
   targeted: boolean;
   children: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [nearby, setNearby] = useState(false);
-  const deferred = Boolean(scroller) && typeof IntersectionObserver !== 'undefined';
+  const deferred = virtualize && Boolean(scroller) && typeof IntersectionObserver !== 'undefined';
+  const [nearby, setNearby] = useState(!deferred);
   const mounted = !deferred || targeted || nearby;
   // 新版本或列宽下旧行高不再可靠。每个宽度分开记录，来回滚动仍能沿用之前的测量。
   const heightKey = `${id}:${revision}:${scroller?.clientWidth ?? 0}`;
 
   useEffect(() => {
     const node = ref.current;
-    if (!scroller || !node || typeof IntersectionObserver === 'undefined') return;
+    if (!deferred || !scroller || !node) {
+      // 实时收到长回复时保留已经挂载的正文，由观察器逐行决定哪些可以卸载。
+      setNearby(true);
+      return;
+    }
     const observer = new IntersectionObserver(([entry]) => {
       const engaged = node.contains(document.activeElement) || Boolean(node.querySelector('[contenteditable="true"], [aria-expanded="true"]'));
       if (entry.isIntersecting && !node.firstElementChild) recordReadingPosition(scroller, node);
@@ -67,7 +72,7 @@ export function DeferredTimelineReply({
     }, { root: scroller, rootMargin: REPLY_OVERSCAN });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, [deferred, scroller]);
 
   useLayoutEffect(() => {
     if (scroller && mounted) restoreReadingPosition(scroller);
