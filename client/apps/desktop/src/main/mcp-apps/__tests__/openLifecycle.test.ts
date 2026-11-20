@@ -26,16 +26,36 @@ function fixture() {
   hosts.push(host);
   return { host, resource, disposeDocument, connection };
 }
-async function initialize(host: McpAppsHost, viewId: string) {
-  await host.dispatch('device:phone', 'task', viewId, {
+async function initialize(host: McpAppsHost, viewId: string, caller = 'device:phone') {
+  await host.dispatch(caller, 'task', viewId, {
     jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {
       protocolVersion: '2026-01-26', appInfo: { name: 'link-test', version: '1' }, appCapabilities: {},
     },
   });
-  await host.dispatch('device:phone', 'task', viewId, { jsonrpc: '2.0', method: 'ui/notifications/initialized' });
+  await host.dispatch(caller, 'task', viewId, { jsonrpc: '2.0', method: 'ui/notifications/initialized' });
   await vi.advanceTimersByTimeAsync(0);
 }
 describe('MCP App open cancellation', () => {
+  it('delivers queued view requests after the same card returns to the viewport', async () => {
+    const { host } = fixture();
+    const caller = 'renderer:1';
+    const { viewId } = await host.open(caller, 'task', 'card', {});
+    vi.useFakeTimers();
+    await initialize(host, viewId, caller);
+    const before = await host.poll(caller, 'task', viewId, 0);
+    const cursor = before.at(-1)!.seq;
+
+    await host.setVisible(caller, 'task', viewId, false);
+    await host.dispatch(caller, 'task', viewId, { jsonrpc: '2.0', id: 2, method: 'ping' });
+    await expect(host.poll(caller, 'task', viewId, cursor)).resolves.toEqual([]);
+
+    await host.setVisible(caller, 'task', viewId, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await host.poll(caller, 'task', viewId, cursor)).toContainEqual(expect.objectContaining({
+      message: { jsonrpc: '2.0', id: 2, result: {} },
+    }));
+  });
+
   it('reserves a pending link before its original timeout and accepts its delayed result once', async () => {
     const f = fixture();
     const doc = await f.host.open('device:phone', 'task', 'card', {});

@@ -527,7 +527,11 @@ async function initStore(store: FileTreeStore): Promise<void> {
       }
       for (const path of pathsThroughAliases(store, event.relPath)) {
         queueEventRefresh(store, path);
-        if (store.snapshot.expanded.has(path)) void fetchDir(store, path);
+        for (const directory of store.snapshot.expanded) {
+          if (directory === path || directory.startsWith(`${path}/`)) {
+            store.pendingEventParents.add(directory);
+          }
+        }
       }
     });
   }

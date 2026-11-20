@@ -158,6 +158,10 @@ interface View {
   viewState?: ViewStateAccess;
   initialized: boolean;
   suspended?: boolean;
+  tearingDown?: boolean;
+  drainingDeferred?: boolean;
+  deferredRequests?: Array<{ message: JSONRPCMessage; bytes: number }>;
+  deferredBytes?: number;
   visibilityRevision?: number;
   inputSent: boolean;
   resultSent: boolean;
@@ -841,13 +845,30 @@ export class McpAppsHost {
   }
 
   async dispatch(caller: string, sessionId: string, id: string, input: unknown): Promise<void> {
-    if (JSON.stringify(input).length > MCP_APPS_MAX_BYTES)
+    return this.dispatchMessage(caller, sessionId, id, input);
+  }
+
+  private async dispatchMessage(
+    caller: string, sessionId: string, id: string, input: unknown, fromDeferred = false,
+  ): Promise<void> {
+    const bytes = Buffer.byteLength(JSON.stringify(input) ?? '');
+    if (bytes > MCP_APPS_MAX_BYTES)
       throw new Error('MCP_APP_MESSAGE_TOO_LARGE');
     const view = this.view(caller, sessionId, id);
     let message = JSONRPCMessageSchema.parse(input);
-    if (view.suspended && 'method' in message &&
-      !['ui/initialize', 'ui/notifications/initialized'].includes(message.method)) {
+    if ('method' in message && (view.tearingDown ||
+      ((view.suspended || (view.drainingDeferred && !fromDeferred)) &&
+        !['ui/initialize', 'ui/notifications/initialized'].includes(message.method)))) {
       if ('id' in message) {
+        if (!view.tearingDown) {
+          const deferred = view.deferredRequests ??= [];
+          const buffered = (view.deferredBytes ?? 0) + bytes;
+          if (deferred.length < 256 && buffered <= MCP_APPS_MAX_BYTES) {
+            deferred.push({ message, bytes });
+            view.deferredBytes = buffered;
+            return;
+          }
+        }
         await view.transport.send({
           jsonrpc: '2.0', id: message.id,
           error: { code: -32000, message: 'MCP_APP_VIEW_SUSPENDED' },
@@ -935,11 +956,12 @@ export class McpAppsHost {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('MCP_APP_INVALID_CURSOR');
     const view = this.view(caller, sessionId, id);
     if (after > view.transport.seq) throw new Error('MCP_APP_INVALID_CURSOR');
+    if (view.suspended && !view.tearingDown) return [];
     await this.assertCurrentView(id, view);
-    if (view.suspended) return [];
+    if (view.suspended && !view.tearingDown) return [];
     const events = await view.transport.poll(after);
     await this.assertCurrentView(id, view);
-    return view.suspended ? [] : events;
+    return view.suspended && !view.tearingDown ? [] : events;
   }
 
   async setVisible(caller: string, sessionId: string, id: string, visible: boolean): Promise<void> {
@@ -951,7 +973,19 @@ export class McpAppsHost {
       return;
     }
     await this.assertCurrentView(id, view);
-    if (view.visibilityRevision === revision) view.suspended = false;
+    if (view.visibilityRevision !== revision || view.tearingDown) return;
+    view.suspended = false;
+    if (view.drainingDeferred) return;
+    view.drainingDeferred = true;
+    try {
+      while (!view.suspended && !view.tearingDown && view.deferredRequests?.length) {
+        const next = view.deferredRequests.shift()!;
+        view.deferredBytes = (view.deferredBytes ?? 0) - next.bytes;
+        await this.dispatchMessage(caller, sessionId, id, next.message, true);
+      }
+    } finally {
+      view.drainingDeferred = false;
+    }
   }
 
   context(caller: string, sessionId: string, id: string, patch: McpUiHostContext): void {
@@ -1023,6 +1057,7 @@ export class McpAppsHost {
   ): Promise<void> {
     const view = this.view(caller, sessionId, id);
     // The controller keeps its iframe mounted until this bounded handshake finishes.
+    view.tearingDown = true;
     try {
       if (view.initialized && !alreadyNotified)
         await view.bridge.teardownResource({}, { timeout: 1_000 });
@@ -1035,6 +1070,7 @@ export class McpAppsHost {
   private async disposeView(id: string, view: View, notify = false): Promise<void> {
     if (this.views.get(id) !== view) return;
     if (notify && view.initialized) {
+      view.tearingDown = true;
       try {
         await view.bridge.teardownResource({}, { timeout: 1_000 });
       } catch {

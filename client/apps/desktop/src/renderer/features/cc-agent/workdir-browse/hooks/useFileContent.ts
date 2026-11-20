@@ -135,6 +135,9 @@ export function useFileContent(
   });
   // refresh 计数器:bump 一次触发下面 effect 重跑(包含 IPC 重读)。
   const [refreshTick, setRefreshTick] = useState(0);
+  const lastRead = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   // 内容缓存的作用域键:远程会话必须把传输端点编进 key——不同 SSH 主机 /
   // 被控设备可能暴露相同绝对路径 workdir,仅按 workdir|relPath 会串缓存
@@ -146,6 +149,7 @@ export function useFileContent(
       : workdir;
 
   useEffect(() => {
+    const read = ++lastRead.current;
     if (!workdir || !relPath) {
       setState({ workdir, relPath: null, content: { kind: 'empty' } });
       return;
@@ -174,7 +178,7 @@ export function useFileContent(
         ): Promise<void> => {
           setState({ workdir, relPath, content: { kind: 'fetching', received: 0, total: size } });
           const progress = observeFileTransferProgress((e) => {
-            if (cancelled) return;
+            if (cancelled || read !== lastRead.current) return;
             setState({
               workdir,
               relPath,
@@ -192,7 +196,7 @@ export function useFileContent(
               deviceId,
               requestId: progress.requestId,
             });
-            if (cancelled) return;
+            if (cancelled || read !== lastRead.current) return;
             if (res.ok) {
               setState({
                 workdir,
@@ -216,11 +220,11 @@ export function useFileContent(
         if (isAwbRemoteHostId(remoteHostId) && isPlayableVideoPath(relPath)) {
           // AWB 视频不整读、不落缓存:只取 stat,FileBodyView 按播放进度向 Server 要 Range。
           const stat = await fileBrowserApiFor(deviceId).stat({ workdir, relPath, remoteHostId });
-          if (!cancelled) setState({ workdir, relPath, content: { kind: 'binary', stat } });
+          if (!cancelled && read === lastRead.current) setState({ workdir, relPath, content: { kind: 'binary', stat } });
           return;
         }
         const result = await fileBrowserApiFor(deviceId).readFile({ workdir, relPath, remoteHostId });
-        if (cancelled) return;
+        if (cancelled || read !== lastRead.current) return;
         if (result.ok) {
           if (result.data.truncated && (remoteHostId || deviceId)) {
             // 远程截断文本:自动取回完整文件(本地会话维持原截断视图,不取)。
@@ -282,7 +286,7 @@ export function useFileContent(
           // Need stat for the placeholder card (size + mtime).
           try {
             const stat = await fileBrowserApiFor(deviceId).stat({ workdir, relPath, remoteHostId });
-            if (cancelled) return;
+            if (cancelled || read !== lastRead.current) return;
             if (remoteHostId || deviceId) {
               // 远程二进制(图片/视频/任意文件):走取回管线,缓存副本可预览
               // (图片/PDF/视频)或占位卡本地打开;失败回落远程占位。
@@ -291,7 +295,7 @@ export function useFileContent(
             }
             setState({ workdir, relPath, content: { kind: 'binary', stat } });
           } catch (err) {
-            if (!cancelled)
+            if (!cancelled && read === lastRead.current)
               setState({ workdir, relPath, content: { kind: 'error', message: String(err) } });
           }
           return;
@@ -306,7 +310,7 @@ export function useFileContent(
         });
       } catch (err) {
         log.warn('readFile threw', err);
-        if (cancelled) return;
+        if (cancelled || read !== lastRead.current) return;
         // 远程读失败(断线等):尝试用本地历史缓存副本兜底展示(main 侧按路径
         // 身份前缀捞最近副本;size/mtime 传 0,identity 校验由 stale 分支跳过)。
         if (remoteHostId || deviceId) {
@@ -319,7 +323,7 @@ export function useFileContent(
               remoteHostId,
               deviceId,
             });
-            if (!cancelled && res.ok) {
+            if (!cancelled && read === lastRead.current && res.ok) {
               setState({
                 workdir,
                 relPath,
@@ -337,7 +341,7 @@ export function useFileContent(
             // 兜底失败 → 落原错误态
           }
         }
-        if (!cancelled) setState({ workdir, relPath, content: { kind: 'error', message: String(err) } });
+        if (!cancelled && read === lastRead.current) setState({ workdir, relPath, content: { kind: 'error', message: String(err) } });
       }
     })();
 
@@ -390,14 +394,14 @@ export function useFileContent(
         for (const path of affected) invalidateCachedFile(contentCacheScope, path, true);
       }
       const selected = relPathRef.current;
-      if (selected && contentMayHaveChanged && selected !== event.relPath &&
+      if (selected && contentMayHaveChanged &&
         affected.some(path => selected === path || selected.startsWith(`${path}/`))) {
-        // Use the regular read lifecycle to discard an earlier read from an old link target.
-        setRefreshTick((tick) => tick + 1);
-        return;
-      }
-      if (contentMayHaveChanged && event.relPath === relPathRef.current) {
-        const targetRelPath = event.relPath;
+        const read = ++lastRead.current;
+        if (stateRef.current.content.kind === 'loading' || stateRef.current.content.kind === 'fetching') {
+          setRefreshTick((tick) => tick + 1);
+          return;
+        }
+        const targetRelPath = selected;
         void (async () => {
           try {
             const result = await fileBrowserApiFor(deviceId).readFile({
@@ -408,6 +412,7 @@ export function useFileContent(
             // race 守卫:重读期间用户可能切走了(文件或端点), ref 已变就丢弃。
             if (relPathRef.current !== targetRelPath) return;
             if (contentCacheScopeRef.current !== contentCacheScope) return;
+            if (read !== lastRead.current) return;
             if (!result.ok) {
               // BINARY_FILE 等罕见状态:就保留当前显示, 不主动降级。
               return;
