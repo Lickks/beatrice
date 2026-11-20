@@ -82,7 +82,7 @@ test(acc.case('D-24', '在 AWB 项目上建自动化任务 → 保存成功，�
   await page.getByLabel('状态：成功').first().waitFor({ timeout: 180_000 });
 });
 
-test(acc.case('D-2294', '外部签名 Webhook 触发 Solo 自动化，投递状态关联运行历史'), async () => {
+test(acc.case('D-2296', '外部签名 Webhook 触发 Solo 自动化，投递状态关联运行历史'), async () => {
   const project = await ensureFixtureProject(page);
   const name = accName('solo-webhook');
   const dialog = await newAutomation(name, project);
