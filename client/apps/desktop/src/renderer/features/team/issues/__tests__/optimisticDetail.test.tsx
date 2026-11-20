@@ -15,7 +15,10 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 // 页面的其余部分和这条用例无关：这里只看改属性时详情页先变后同步、失败回滚
 vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
-vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
+vi.mock('../detail/Timeline', () => ({
+  Timeline: ({ unreadRunId }: { unreadRunId?: string | null }) => <div data-testid="timeline" data-unread-run={unreadRunId} />,
+  mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }),
+}));
 vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
 vi.mock('../detail/IssueProperties', () => ({
   IssueProperties: ({ issue, onChange }: { issue: { priority: string; status: string; assignee_id?: string | null }; onChange: (p: Record<string, unknown>) => void }) => (
@@ -77,6 +80,22 @@ it('links to the requesting member under the creator of a delegated issue', asyn
   const requester = await screen.findByRole('link', { name: 'field.requestedOnBehalfOf|Alice' });
   expect(requester.getAttribute('href')).toBe('/team/s1/members/u1');
   expect(requester.parentElement?.parentElement?.textContent).toContain('Eve');
+});
+
+it('passes a visible unread run from the issue URL to the timeline', async () => {
+  get.mockImplementation(async (path: string) => {
+    if (path === '/team/v1/issues/i1') return ISSUE;
+    if (path.endsWith('/timeline')) return { entries: [] };
+    if (path.endsWith('/runs')) return [{ id: 'r1', status: 'completed' }];
+    if (path.endsWith('/children')) return { issues: [], groups: [] };
+    return [];
+  });
+  render(
+    <MemoryRouter initialEntries={['/team/s1/issues/i1?run=r1']}>
+      <IssueDetailBody issueId="i1" />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(screen.getByTestId('timeline').getAttribute('data-unread-run')).toBe('r1'));
 });
 
 afterEach(() => {

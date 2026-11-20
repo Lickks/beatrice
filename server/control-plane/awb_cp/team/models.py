@@ -640,6 +640,8 @@ class TeamIssueUnread(ControlBase):
     user_id: Mapped[str] = _id(primary=True)
     issue_id: Mapped[str] = _id(primary=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    #: 最近一轮未读运行。升级前的未读没有记录对应运行，保留圆点。
+    run_id: Mapped[str | None] = _id(nullable=True)
 
 
 class TeamPin(ControlBase):

@@ -714,3 +714,10 @@ CREATE TABLE IF NOT EXISTS feedback_updates (
     INDEX idx_feedback_updates_unread (user_id, project_key, read_at, occurred_at),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- BEGIN TEAM ISSUE UNREAD RUN
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issue_unread' AND COLUMN_NAME = 'run_id'),
+                'DO 0', 'ALTER TABLE team_issue_unread ADD COLUMN run_id VARCHAR(64) NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+-- END TEAM ISSUE UNREAD RUN

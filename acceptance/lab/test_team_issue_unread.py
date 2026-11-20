@@ -20,8 +20,12 @@ def pins(node: Node, sid: str) -> list[dict]:
     return must(team("GET", f"/spaces/{sid}/pins", node), "列置顶")
 
 
+def issue_pin(node: Node, sid: str, issue_id: str) -> dict:
+    return next(p for p in pins(node, sid) if p["item_type"] == "issue" and p["item_id"] == issue_id)
+
+
 def unread_of(node: Node, sid: str, issue_id: str) -> bool:
-    return next(p["unread"] for p in pins(node, sid) if p["item_type"] == "issue" and p["item_id"] == issue_id)
+    return issue_pin(node, sid, issue_id)["unread"]
 
 
 def pin_issue(node: Node, sid: str, issue_id: str) -> None:
@@ -48,9 +52,11 @@ def test_finished_run_marks_subscribed_member_unread(cp: Cp, me: Node, tmp_accou
         pin_issue(b, sid, x["id"])
         pin_issue(b, sid, y["id"])
         assert unread_of(b, sid, x["id"]) is False
-        assert wait_run(me, x["id"])["status"] == "completed"
+        run = wait_run(me, x["id"])
+        assert run["status"] == "completed"
         wait_run(me, y["id"])
-        assert unread_of(b, sid, x["id"]) is True  # 订阅了的成员：亮
+        pinned = issue_pin(b, sid, x["id"])
+        assert pinned["unread"] is True and pinned["unread_landing"]["run_id"] == run["id"]
         assert unread_of(b, sid, y["id"]) is False  # 没订阅：不亮
 
 
@@ -67,12 +73,14 @@ def test_opening_clears_unread_and_next_run_marks_again(cp: Cp, me: Node, tmp_ac
         wait_run(me, x["id"])
         assert unread_of(b, sid, x["id"]) is True
         assert must(team("POST", f"/issues/{x['id']}/unread/read", b), "打开任务")["count"] == 1
-        assert unread_of(b, sid, x["id"]) is False
+        cleared = issue_pin(b, sid, x["id"])
+        assert cleared["unread"] is False and cleared["unread_landing"] is None
         assert must(team("POST", f"/issues/{x['id']}/unread/read", b), "再打开一次")["count"] == 0
         assert team("POST", f"/issues/{x['id']}/unread/read", outsider).status == 404
         must(team("POST", f"/issues/{x['id']}/rerun", me), "重跑")
-        wait_run(me, x["id"], after=1)
-        assert unread_of(b, sid, x["id"]) is True
+        next_run = wait_run(me, x["id"], after=1)
+        pinned = issue_pin(b, sid, x["id"])
+        assert pinned["unread"] is True and pinned["unread_landing"]["run_id"] == next_run["id"]
 
 
 @pytest.mark.case("W-1075")

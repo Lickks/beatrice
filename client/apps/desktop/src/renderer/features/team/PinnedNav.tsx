@@ -37,6 +37,7 @@ export interface TeamPinItem {
   title?: string;
   /** 任务：我有未读（数字员工跑完、我还没打开），行右侧画圆点 */
   unread?: boolean;
+  unread_landing?: { run_id: string; comment_id: string | null } | null;
   /** 任务：状态 key / 分类 / 颜色 */
   status?: string;
   status_category?: StatusCategory | null;
@@ -50,9 +51,14 @@ export interface TeamPinItem {
 export const PINNED_PREVIEW_LIMIT = 5;
 
 /** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
-export function pinPath(pin: TeamPinItem): string {
+export function pinPath(pin: TeamPinItem, openUnread = false): string {
   const id = encodeURIComponent(pin.item_id);
   if (pin.item_type === 'view') return `${pin.view_scope === 'my' ? 'my-issues' : 'issues'}?view=${id}`;
+  if (pin.item_type === 'issue' && openUnread && pin.unread && pin.unread_landing) {
+    const { comment_id, run_id } = pin.unread_landing;
+    const target = comment_id ? `comment=${encodeURIComponent(comment_id)}` : `run=${encodeURIComponent(run_id)}`;
+    return `issues/${id}?${target}`;
+  }
   return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
 }
 
@@ -161,7 +167,7 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
       <TruncatedTooltip content={pin.title || pin.item_id} side="right">
         {viewActive === null ? (
           <TeamNavLink
-            to={teamPath(spaceId, pinPath(pin))}
+            to={teamPath(spaceId, pinPath(pin, true))}
             draggable={false}
             className={cn(ctx.at && 'bg-sidebar-item-hover')}
           >

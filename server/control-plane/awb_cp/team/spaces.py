@@ -40,9 +40,9 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
 from awb_cp import avatar_store, ldap_auth, models as cm
@@ -288,7 +288,8 @@ def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
 
 def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
     """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。
-    侧栏按类型画图标：任务带 ``status`` / ``status_category`` / ``status_color``，项目带 ``icon``。"""
+    侧栏按类型画图标：任务带 ``status`` / ``status_category`` / ``status_color``，项目带 ``icon``。
+    任务未读时可以带一个落点，指向当前用户可访问的运行及其最后一条未删评论。"""
     rows = [row for row in rows if _pin_visible(session, row.item_type, row.item_id, row.user_id)]
     issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
     project_ids = [r.item_id for r in rows if r.item_type == "project"]
@@ -327,12 +328,31 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
         for view in saved.values():
             titles[view.id] = view.name
             extra[view.id] = {"view_scope": "my" if (view.config_json or {}).get("scope") == "my" else "issues"}
-    unread = set(session.execute(
-        select(tm.TeamIssueUnread.user_id, tm.TeamIssueUnread.issue_id)
-        .where(tm.TeamIssueUnread.user_id.in_({r.user_id for r in rows}), tm.TeamIssueUnread.issue_id.in_(issue_ids))
-    ).tuples().all()) if issue_ids else set()
+    unread = _pin_unread(session, rows, issue_ids) if issue_ids else {}
     return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {}),
-             **({"unread": (r.user_id, r.item_id) in unread} if r.item_type == "issue" else {})} for r in rows]
+             **({"unread": (r.user_id, r.item_id) in unread, "unread_landing": unread.get((r.user_id, r.item_id))}
+                if r.item_type == "issue" else {})} for r in rows]
+
+
+def _pin_unread(session: Session, pins: list[tm.TeamPin], issue_ids: list[str]) -> dict[tuple[str, str], dict[str, Any] | None]:
+    mark, issue, run, comment = tm.TeamIssueUnread, tm.TeamIssue, tm.TeamRun, tm.TeamComment
+    last_reply = (select(comment.id)
+                  .where(comment.issue_id == run.issue_id, comment.space_id == run.space_id,
+                         comment.source_run_id == run.id, comment.deleted_at.is_(None))
+                  .order_by(comment.created_at.desc(), comment.id.desc()).limit(1).correlate(run).scalar_subquery())
+    results = session.execute(
+        select(mark.user_id, mark.issue_id, run, last_reply)
+        .join(issue, issue.id == mark.issue_id)
+        .outerjoin(run, and_(run.id == mark.run_id, run.issue_id == issue.id, run.space_id == issue.space_id,
+                            run.status.in_(("completed", "failed"))))
+        .options(load_only(run.id, run.issue_id, run.space_id, run.kind, run.autopilot_run_id, run.context_json))
+        .where(mark.user_id.in_({p.user_id for p in pins if p.item_type == "issue"}), mark.issue_id.in_(issue_ids))
+    )
+    return {
+        (user_id, issue_id): {"run_id": row.id, "comment_id": comment_id}
+        if row is not None and access.allows_run(session, row, access.member(user_id)) else None
+        for user_id, issue_id, row, comment_id in results
+    }
 
 
 def _pin_visible(session: Session, kind: str, item_id: str, user_id: str) -> bool:

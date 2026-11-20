@@ -401,7 +401,8 @@ function TeamShell() {
     const item = items.find((i) => pathname.startsWith(teamPath(spaceId, i.page)));
     return item && t(`nav.${item.label}`);
   };
-  const currentPin = pins.find((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)));
+  const currentPin = pins.find((pin) =>
+    (pin.item_type === 'issue' ? pathname : `${pathname}${search}`) === teamPath(spaceId, pinPath(pin)));
 
   return (
     <div className="flex h-screen flex-col">

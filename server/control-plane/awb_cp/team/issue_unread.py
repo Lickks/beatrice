@@ -2,9 +2,10 @@
 
 - 写：运行结束（完成，或最终失败、不再自动重试）时，给这条任务上每个生效的真人订阅者记一行 ``team_issue_unread``。
   代理人订阅（reason=delegated，数字员工替人建的子任务）不记，照 Multica；数字员工、非成员不记。
+  新的运行结果替换原来未读的定位目标。
 - 清：``POST /team/v1/issues/{id}/unread/read`` 删掉我这条任务的行；任务删了、我离开团队空间时一并删。
 - 有行即未读。没有「手动标未读」。
-- 读：:func:`unread_issue_ids` 给任务列表的 ``read_state`` 筛选、置顶视图的 ``unread`` 字段用。
+- 读：任务列表按 ``read_state`` 筛选。置顶视图带未读标记及仍可见的落点。
 - 事件：``issue_unread:changed``，个人事件，payload ``{issue_id, unread}``。
 
 和收件箱通知不是一回事：收件箱里的未读由评论、状态、指派等很多事件产生，这里只认运行结束。
@@ -17,6 +18,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy import delete, select
 
+from awb_common.db import upsert
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_MEMBER,
@@ -24,7 +26,6 @@ from awb_cp.team.core import (
     TeamContext,
     TeamNotFound,
     iso,
-    insert_if_absent,
     ok,
     publish,
     require_member,
@@ -60,12 +61,21 @@ def on_run_status_changed(session: Any, run: tm.TeamRun, prev_status: str | None
     subscribers = session.scalars(select(tm.TeamSubscriber).where(
         tm.TeamSubscriber.issue_id == issue.id, tm.TeamSubscriber.unsubscribed_at.is_(None),
         tm.TeamSubscriber.reason != "delegated"))
-    for sub in subscribers:
-        if not _eligible(session, issue.space_id, sub.user_id):
-            continue
-        insert_if_absent(session, tm.TeamIssueUnread(user_id=sub.user_id, issue_id=issue.id, created_at=iso()))
+    projects = access.run_projects(session, run)
+    recipients = sorted(sub.user_id for sub in subscribers
+                        if _eligible(session, issue.space_id, sub.user_id)
+                        and all(access.allows(session, issue.space_id, pid, access.member(sub.user_id))
+                                for pid in projects))
+    if not recipients:
+        return
+    stamp = iso()
+    upsert(session, tm.TeamIssueUnread, [
+        {"user_id": user_id, "issue_id": issue.id, "run_id": run.id, "created_at": stamp}
+        for user_id in recipients
+    ], ("run_id", "created_at"))
+    for user_id in recipients:
         publish(session, "issue_unread:changed", {"issue_id": issue.id, "unread": True},
-                space_id=issue.space_id, user_id=sub.user_id, actor_type=ACTOR_SYSTEM)
+                space_id=issue.space_id, user_id=user_id, actor_type=ACTOR_SYSTEM)
 
 
 def on_issue_deleted(session: Any, issue: tm.TeamIssue, **_: Any) -> None:

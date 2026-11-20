@@ -17,11 +17,11 @@ def run_of(e: Env, issue_id: str) -> tm.TeamRun:
         return s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
 
 
-def finish(e: Env, issue_id: str, outcome: str) -> None:
+def finish(e: Env, issue_id: str, outcome: str, *, run_id: str | None = None) -> None:
     """让这条任务上的运行结束：completed 直接落状态，failed 走失败路径（reason 不可重试，一次到底）。"""
     runs = e.h.ctx.services["runs"]
     with e.h.ctx.session() as s:
-        run = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
+        run = s.get(tm.TeamRun, run_id) if run_id else s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
         if outcome == "completed":
             runs._set_status(s, run, "completed", result_output="", completed_at=iso())
         else:
@@ -53,6 +53,69 @@ def test_finished_run_marks_real_subscribers_only() -> None:
     # 数字员工自己不是真人，不记；非成员不记
     assert e.req("GET", f"/spaces/{e.space}/pins", e.carol) == []
     assert any(ev["payload"] == {"issue_id": issue["id"], "unread": True} for ev in e.events(e.bob["id"], "issue_unread:"))
+
+
+def test_latest_unread_pin_prefers_its_last_live_comment_and_falls_back_to_the_run() -> None:
+    e = Env()
+    emp = e.employee()
+    issue_id = e.issue(assignee_type="employee", assignee_id=emp)["id"]
+    pin(e, issue_id, e.alice)
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamIssueUnread(issue_id=issue_id, user_id=e.alice["id"], created_at=iso()))
+
+    def pinned() -> dict:
+        row, = e.req("GET", f"/spaces/{e.space}/pins")
+        return row
+
+    assert pinned()["unread"] and pinned()["unread_landing"] is None
+    first = run_of(e, issue_id).id
+    finish(e, issue_id, "completed", run_id=first)
+    assert pinned()["unread_landing"] == {"run_id": first, "comment_id": None}
+
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:
+        latest = runs.enqueue(s, employee_id=emp, trigger_source="rerun", issue_id=issue_id)["run_id"]
+    earlier, later, unrelated = (e.comment(issue_id, text)["id"] for text in ("first reply", "last reply", "later unrelated"))
+    with e.h.ctx.session() as s:
+        for comment_id, at, source_run_id in (
+            (earlier, "2026-11-04T10:00:01Z", latest),
+            (later, "2026-11-04T10:00:02Z", latest),
+            (unrelated, "2026-11-04T10:00:03Z", first),
+        ):
+            comment = s.get(tm.TeamComment, comment_id)
+            comment.created_at, comment.source_run_id = at, source_run_id
+    finish(e, issue_id, "completed", run_id=latest)
+    assert pinned()["unread_landing"] == {"run_id": latest, "comment_id": later}
+    e.req("DELETE", f"/comments/{later}")
+    assert pinned()["unread_landing"] == {"run_id": latest, "comment_id": earlier}
+    e.req("DELETE", f"/comments/{earlier}")
+    assert pinned()["unread_landing"] == {"run_id": latest, "comment_id": None}
+    e.req("POST", f"/issues/{issue_id}/unread/read")
+    assert not pinned()["unread"] and pinned()["unread_landing"] is None
+
+
+def test_pin_landing_does_not_reveal_run_from_a_project_the_member_lost() -> None:
+    e = Env()
+    emp = e.employee()
+    private = e.req("POST", f"/spaces/{e.space}/projects", json={
+        "title": "P", "visibility": "private", "member_ids": [e.bob["id"]],
+    })
+    issue_id = e.issue(assignee_type="employee", assignee_id=emp)["id"]
+    e.req("POST", f"/issues/{issue_id}/subscribe", json={"user_id": e.bob["id"]})
+    pin(e, issue_id, e.bob)
+    run_id = run_of(e, issue_id).id
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).context_json = {"access_project_ids": [private["id"]]}
+    finish(e, issue_id, "completed", run_id=run_id)
+
+    def landing() -> dict | None:
+        row, = e.req("GET", f"/spaces/{e.space}/pins", e.bob)
+        return row["unread_landing"]
+
+    assert landing() == {"run_id": run_id, "comment_id": None}
+    e.req("DELETE", f"/projects/{private['id']}/members/{e.bob['id']}")
+    assert landing() is None
+    assert not e.req("GET", f"/issues/{issue_id}/runs", e.bob)
 
 
 def test_delegated_subscriber_is_not_marked() -> None:

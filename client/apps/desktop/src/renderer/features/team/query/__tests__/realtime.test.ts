@@ -8,7 +8,7 @@ import type { TeamChat } from '../../chat/model';
 import type { TeamEvent } from '../../events';
 import { createTeamQueryClient } from '../client';
 import { createRealtimeSync, applyChatEvent, type RealtimeSync } from '../realtime';
-import { chatKeys, issueListKeys, projectKeys, projectListOptions } from '../queries';
+import { chatKeys, issueListKeys, pinKeys, projectKeys, projectListOptions } from '../queries';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
@@ -92,6 +92,23 @@ describe('前缀映射', () => {
     vi.advanceTimersByTime(100);
     const lists = invalidated().filter((k) => k?.startsWith('["issues"'));
     expect(lists).toEqual([JSON.stringify(subscribed)]);
+  });
+
+  it('置顶未读定位只在命中的运行发新评论或目标评论被删时刷新', () => {
+    const pins = pinKeys.all('S');
+    qc.setQueryData(pins, [{ item_id: 'i1', unread_landing: { run_id: 'r1', comment_id: 'c1' } }]);
+    for (const [type, payload, shouldRefresh] of [
+      ['comment:created', { comment: { id: 'new', source_run_id: 'other' } }, false],
+      ['comment:created', { comment: { id: 'new', source_run_id: 'r1' } }, true],
+      ['comment:updated', { comment: { id: 'c1', source_run_id: 'r1' } }, false],
+      ['comment:updated', { comment: { id: 'c1', deleted_at: '2026-11-20T00:00:00Z' } }, true],
+      ['comment:deleted', { comment_id: 'c1' }, true],
+    ] as const) {
+      invalidate.mockClear();
+      sync.handle(ev(type, 'S', payload));
+      vi.advanceTimersByTime(100);
+      expect(invalidated().includes(JSON.stringify(pins))).toBe(shouldRefresh);
+    }
   });
 
   it('收件箱只刷指向变动对象的那几份：主列表、已归档分页命中才刷，已归档命中时筛选计数一起刷', () => {

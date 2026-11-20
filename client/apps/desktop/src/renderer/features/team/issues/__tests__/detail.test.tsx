@@ -275,6 +275,19 @@ describe('Timeline', () => {
     fireEvent.click(screen.getByText('comment.collapse'));
     expect(document.querySelector('[data-resolved-bar]')).toBeTruthy();
   });
+
+  it('opens the resolved thread for a pinned unread run that left no comment or output', () => {
+    const root = comment({ id: 'root', thread_root_id: 'root', resolved_at: '2026-10-24T11:00:00Z' });
+    const completed = run({ id: 'r-no-reply', status: 'completed', trigger_comment_id: 'root' });
+    const timeline = (unreadRunId?: string) =>
+      <Timeline issue={ISSUE} entries={[root]} runs={[completed]} unreadRunId={unreadRunId} supplements={{}} onChanged={() => {}} />;
+    const view = render(timeline());
+    expect(document.querySelector('[data-resolved-bar]')).toBeTruthy();
+    expect(document.querySelector('[data-inline-run]')).toBeNull();
+    view.rerender(timeline(completed.id));
+    expect(document.querySelector('[data-resolved-bar]')).toBeNull();
+    expect(document.querySelector('[data-thread="root"] [data-inline-run="r-no-reply"]')).toBeTruthy();
+  });
 });
 
 describe('Timeline workflow & quick actions', () => {

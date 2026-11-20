@@ -46,7 +46,7 @@ def render() -> str:
         if table.name in {"team_attachments", "team_blobs", "team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
                           "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers",
                           "team_project_members", "team_project_preferences",
-                          "team_chat_guidance", "team_chat_wakeups", "team_members"}:
+                          "team_chat_guidance", "team_chat_wakeups", "team_issue_unread", "team_members"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
         parts.append(rendered)
     parts.append(END)
@@ -164,6 +164,17 @@ def image_sizes_upgrade() -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def issue_unread_upgrade() -> str:
+    """存量未读标记保留，未知的定位目标留空。"""
+    return """-- BEGIN TEAM ISSUE UNREAD RUN
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_issue_unread' AND COLUMN_NAME = 'run_id'),
+                'DO 0', 'ALTER TABLE team_issue_unread ADD COLUMN run_id VARCHAR(64) NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+-- END TEAM ISSUE UNREAD RUN
+"""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
@@ -182,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE REQUESTERS", issue_requester_upgrade()),
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM PROJECT ACCESS", project_access_upgrade()),
         ("alter-control-1.7.1-to-1.8.0.sql", "TEAM IMAGE SIZES", image_sizes_upgrade()),
+        ("alter-control-1.7.1-to-1.8.0.sql", "TEAM ISSUE UNREAD RUN", issue_unread_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")

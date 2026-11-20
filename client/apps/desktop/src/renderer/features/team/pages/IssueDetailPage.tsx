@@ -334,6 +334,8 @@ export function IssueDetailBody({
   const write = useIssueWriter();
   const [params] = useSearchParams();
   const requestedComment = highlightCommentId ?? params.get('comment');
+  const pinnedRun = highlightRunId ? null : params.get('run');
+  const requestedRun = highlightRunId ?? pinnedRun;
   const [searchSelection, setSearchSelection] = useState<{ issueId: string; commentId: string } | null>(null);
   const searchTarget = searchSelection?.issueId === issueId ? searchSelection.commentId : null;
   const selectSearchComment = useCallback((commentId: string | null) => {
@@ -359,7 +361,9 @@ export function IssueDetailBody({
   const [scroller, setScroller] = useScrollParent<HTMLDivElement>();
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
   const find = useIssueFind(findRoot, scroller, issueId, selectSearchComment, detail.entries, detail.runs);
-  const focusTarget = commentLandingTarget(requestedComment, detail.entries);
+  const postedComment = pinnedRun ? detail.entries.findLast((entry) =>
+    entry.type === 'comment' && !entry.deleted_at && entry.source_run_id === pinnedRun)?.id : undefined;
+  const focusTarget = commentLandingTarget(requestedComment ?? postedComment, detail.entries);
   const hasLandingComment = detail.entries.some((e) => e.id === focusTarget);
   const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open, landingAttempt);
   const navigationTarget = searchTarget ?? (!find.open ? focusTarget : null);
@@ -378,19 +382,19 @@ export function IssueDetailBody({
     });
     return () => cancelAnimationFrame(frame);
   }, [issueId, navigationTarget, hasNavigationTarget, scroller, landingAttempt]);
-  const hasLandingRun = detail.runs.some((run) => run.id === highlightRunId);
+  const landingRun = !hasLandingComment && detail.runs.some((run) => run.id === requestedRun) ? requestedRun : null;
   useEffect(() => {
-    if (!highlightRunId || !hasLandingRun || !detail.timelineLoaded || !scroller) return;
+    if (!landingRun || !detail.timelineLoaded || !scroller) return;
     let frame = requestAnimationFrame(() => {
       const timeline = scroller.querySelector('[data-timeline-find]')?.getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
       if (timeline && timeline.top >= view.bottom) scroller.scrollTop += timeline.top - view.top;
-      frame = requestAnimationFrame(() => jumpToRun(issueId, highlightRunId));
+      frame = requestAnimationFrame(() => jumpToRun(issueId, landingRun));
     });
     return () => cancelAnimationFrame(frame);
-  }, [issueId, highlightRunId, hasLandingRun, detail.timelineLoaded, scroller, landingAttempt]);
+  }, [issueId, landingRun, detail.timelineLoaded, scroller, landingAttempt]);
   // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
-  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget || hasLandingRun));
+  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget || landingRun));
   /** 正在从这条评论创建子任务 */
   const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
   const createdToast = useIssueCreatedToast(spaceId);
@@ -716,6 +720,7 @@ export function IssueDetailBody({
                     entries={detail.entries}
                     runs={detail.runs}
                     runsLoaded={detail.runsLoaded}
+                    unreadRunId={pinnedRun === landingRun ? landingRun : null}
                     supplements={detail.supplements}
                     onChanged={detail.loadTimeline}
                     onComment={detail.addComment}

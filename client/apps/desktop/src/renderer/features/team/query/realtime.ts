@@ -102,6 +102,23 @@ const pinnedChanged: KeysFor = (spaceId, event, qc) => {
   return hit ? [pinKeys.all(spaceId)] : [];
 };
 
+/** 未读落点的评论被删或这轮又发表回复时才刷新置顶。 */
+const pinnedReplyChanged: KeysFor = (spaceId, event, qc) => {
+  if (!spaceId) return [];
+  const { comment_id, comment } = payloadOf(event) as {
+    comment_id?: string; comment?: { id?: string; source_run_id?: string | null; deleted_at?: string | null };
+  };
+  const removedId = event.type === 'comment:deleted' ? comment_id : comment?.deleted_at ? comment.id : undefined;
+  const addedRun = event.type === 'comment:created' ? comment?.source_run_id : undefined;
+  if (!removedId && !addedRun) return [];
+  const hit = qc.getQueriesData<Array<{ unread_landing?: { comment_id: string | null; run_id: string } | null }>>({
+    queryKey: pinKeys.all(spaceId),
+  }).some(([, list]) => list?.some(({ unread_landing: target }) => target && (
+    (removedId && target.comment_id === removedId) || (addedRun && target.run_id === addedRun)
+  )));
+  return hit ? [pinKeys.all(spaceId)] : [];
+};
+
 type InboxRow = { issue_id?: string | null; goal_id?: string | null; details?: Record<string, unknown> };
 
 /** 收件箱各份缓存里的行：主列表是数组，已归档是分页，深链接单查的一组是一页 */
@@ -282,6 +299,7 @@ export const REFRESH_MAP: Rule[] = [
       ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],
   },
   { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
+  { prefix: 'comment:', keys: pinnedReplyChanged },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
   // 项目统计和派活次数按相应字段失效。项目最近活动单独合并刷新。
   {

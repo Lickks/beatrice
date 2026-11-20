@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from awb_cp.team.schema_sql import BEGIN, END, SQL_DIR, TARGETS, image_sizes_upgrade, issue_requester_upgrade, project_access_upgrade, render
+from awb_cp.team.schema_sql import (
+    BEGIN, END, SQL_DIR, TARGETS, image_sizes_upgrade, issue_requester_upgrade, issue_unread_upgrade,
+    project_access_upgrade, render,
+)
 
 
 def test_generated_team_tables_match_orm() -> None:
@@ -16,6 +19,24 @@ def test_generated_team_tables_match_orm() -> None:
     assert issue_requester_upgrade() in upgrade
     assert image_sizes_upgrade() in upgrade
     assert project_access_upgrade() in upgrade
+    assert issue_unread_upgrade() in upgrade
+
+
+def test_startup_keeps_unread_without_a_saved_run() -> None:
+    from sqlalchemy import create_engine, text
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamIssueUnread
+
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_issue_unread DROP COLUMN run_id"))
+        conn.execute(text("INSERT INTO team_issue_unread (user_id, issue_id, created_at) VALUES ('u', 'i', 't')"))
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        mark = session.get(TeamIssueUnread, ("u", "i"))
+        assert mark is not None and mark.run_id is None and mark.created_at == "t"
 
 
 def test_startup_backfills_direct_issue_requesters_without_attributing_channels() -> None:

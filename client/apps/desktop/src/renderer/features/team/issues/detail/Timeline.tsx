@@ -950,6 +950,7 @@ const Thread = memo(function Thread({
   supplements,
   repeat,
   liveRuns,
+  runTargeted,
   onChanged,
   scroller,
 }: {
@@ -959,6 +960,7 @@ const Thread = memo(function Thread({
   runs: TeamRun[];
   /** 由这一串里某条评论叫起来、该在回复框上方画运行块的运行 */
   liveRuns: TeamRun[];
+  runTargeted?: boolean;
   supplements: Record<string, TeamSupplement>;
   /** 首条是合并过的运行报错时，它一共出现了几次 */
   repeat?: number;
@@ -993,9 +995,9 @@ const Thread = memo(function Thread({
   const resolved = Boolean(root.resolved_at);
   const thread = resolveThreadVisibility(resolved, expanded, root.conclusion_comment_id, Boolean(root.quick_action_id));
   // 直接打开某条历史评论时可以临时展开它所在的讨论。查找只在可见范围中选择。
-  const targeted = Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
+  const targeted = runTargeted || Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
   const targetHidden = targeted && (thread.summaryOnly
-    || (target !== root.id && thread.onlyReplyId !== undefined && target !== thread.onlyReplyId));
+    || (thread.onlyReplyId !== undefined && (runTargeted || (target !== root.id && target !== thread.onlyReplyId))));
   const folded = threadFolded && !targeted;
   const barFolded = thread.summaryOnly && !targetHidden;
   const onlyReplyId = targetHidden ? undefined : thread.onlyReplyId;
@@ -1188,6 +1190,7 @@ export const Timeline = memo(function Timeline({
   onUpdate,
   scroller,
   runsLoaded = true,
+  unreadRunId,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
@@ -1205,6 +1208,8 @@ export const Timeline = memo(function Timeline({
   scroller?: HTMLElement | null;
   /** 运行列表第一次取回来了：没取回来时不记「已知运行」，免得首批当成新到 */
   runsLoaded?: boolean;
+  /** 置顶未读链接指向一轮没有跟帖的运行，即使它没有输出，也给出可定位的运行块。 */
+  unreadRunId?: string | null;
 }) {
   const newRunIds = useNewRunIds(issue.id, runsLoaded ? runs : undefined);
   const edits = useMemo(() => ({ upsert: onComment, update: onUpdate }), [onComment, onUpdate]);
@@ -1249,7 +1254,7 @@ export const Timeline = memo(function Timeline({
     }
     const byThread = new Map<string, TeamRun[]>();
     const loose: TeamRun[] = [];
-    for (const r of inlineRunsOf(runs, sourceRunIds)) {
+    for (const r of inlineRunsOf(runs, sourceRunIds, unreadRunId)) {
       const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
       if (root && roots.has(root)) {
         const list = byThread.get(root);
@@ -1259,7 +1264,7 @@ export const Timeline = memo(function Timeline({
       else loose.push(r);
     }
     return { byThread: (byThreadCache.current = reuseGroups(byThreadCache.current, byThread)), loose };
-  }, [entries, runs, blocks]);
+  }, [entries, runs, blocks, unreadRunId]);
   const toggleActivity = useCallback(
     (id: string) => setToggled((m) => ({ ...m, [id]: !(m[id] ?? id === lastActivities) })),
     [lastActivities],
@@ -1296,13 +1301,14 @@ export const Timeline = memo(function Timeline({
             supplements={supplements}
             repeat={merged.repeats.get(b.root.id)}
             liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
+            runTargeted={Boolean(unreadRunId && byThread.get(b.root.id)?.some((run) => run.id === unreadRunId))}
             onChanged={onChanged}
             scroller={scroller}
           />
         </div>
       );
     },
-    [toggled, lastActivities, toggleActivity, onChanged, replies, issue, runs, supplements, merged, byThread, scroller],
+    [toggled, lastActivities, toggleActivity, onChanged, replies, issue, runs, supplements, merged, byThread, scroller, unreadRunId],
   );
   const virtuoso = useRef<VirtuosoHandle>(null);
   const virtual = Boolean(scroller);

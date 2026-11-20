@@ -64,7 +64,7 @@ function stepSummary(items: TranscriptItem[], t: (key: string) => string): strin
  * 失败的只在时间线里没有对应「运行报错」系统评论、且是该数字员工最近一次运行时才画（要给重试）。
  * 完成后没有发出评论、仍有最终输出的运行也出现在时间线。
  */
-export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>): TeamRun[] {
+export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>, unreadRunId?: string | null): TeamRun[] {
   const newest = new Map<string, string>();
   for (const r of runs) {
     const cur = newest.get(r.employee_id);
@@ -72,6 +72,7 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>)
   }
   return runs
     .filter((r) => {
+      if (r.id === unreadRunId) return true;
       if (r.status === 'completed') return Boolean(r.timeline_output) && !sourceRunIds.has(r.id);
       if (r.status === 'failed') return !sourceRunIds.has(r.id) && newest.get(r.employee_id) === r.created_at;
       return r.status !== 'deferred' && isActiveRun(r);
