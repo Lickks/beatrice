@@ -224,7 +224,8 @@ def test_body_images_upload_into_the_outer_space_or_fail_loudly(tmp_path: Path) 
     created = payload(out[1])["args"]
     assert created["description"] == "看 ![图](attachment://blob-1)"
     uploads = [b["args"] for p, b in node.requests if b.get("name") == "attachment_upload"]
-    assert uploads[0]["space"] == "A"
+    # MCP tool calls can run concurrently, so the failed upload may arrive first.
+    assert sorted(upload.get("space", "") for upload in uploads) == ["", "A"]
     failed = out[2]["result"]
     assert failed["isError"] and payload(out[2])["code"] == "SPACE_REQUIRED"
     assert not [b for _, b in node.requests if b.get("name") == "issue_comment_add"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,8 @@ class WorkspaceDeleteGuardTests(unittest.TestCase):
             display_name="Alice",
             personal_root="/tmp/awb-alice",
             created_at="t",
+            unix_uid=os.getuid() if hasattr(os, "getuid") else None,
+            unix_gid=os.getgid() if hasattr(os, "getgid") else None,
         )
         self.ctx = AuthContext(kind="operator", operator=self.operator)
 
@@ -97,7 +100,11 @@ class WorkspaceDeleteRpcTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.store = store_for_test(base / "operators")
-        self.alice = self.store.create_operator("alice")
+        self.alice = self.store.create_operator(
+            "alice",
+            unix_uid=os.getuid() if hasattr(os, "getuid") else None,
+            unix_gid=os.getgid() if hasattr(os, "getgid") else None,
+        )
         self.bob = self.store.create_operator("bob")
         self.ctx = AuthContext(kind="operator", operator=self.alice)
         self.router = RpcRouter(self.store)
