@@ -3779,6 +3779,7 @@ export class CodexAgent extends BaseAgent {
      * "有没有 start 在飞"一律由 `inFlightStarts.size` 派生, 不再有第二份真相。
      */
     const inFlightStarts = new Map<number, {
+      acceptedBeforeDisconnect?: true;
       quarantined: boolean;
       terminalSettled: boolean;
       capabilitySelectionText: string;
@@ -10874,7 +10875,7 @@ export class CodexAgent extends BaseAgent {
     } | null = null;
 
     function deferReconnectingText(turnId: string, apply: () => void): boolean {
-      if (disconnectedTurn?.turnId !== turnId || !disconnectedTurn.recovery) return false;
+      if (disconnectedTurn?.turnId !== turnId) return false;
       // History and completed snapshots restore text missed beyond this buffer.
       if (disconnectedTurn.streamedText.length < 4_096) disconnectedTurn.streamedText.push(apply);
       return true;
@@ -11854,6 +11855,9 @@ export class CodexAgent extends BaseAgent {
               turnId: acceptedTurnId, connectionGeneration: 0, recovery: null, completed: null, streamedText: [],
             };
             disconnectedTurn.connectionGeneration += 1;
+            const startSeq = turnOriginByTurnId.get(acceptedTurnId)?.startSeq;
+            const start = startSeq == null ? undefined : inFlightStarts.get(startSeq);
+            if (start && !start.quarantined && !start.terminalSettled) start.acceptedBeforeDisconnect = true;
             clearReconnectStall();
             clearUpstreamIdle();
             void recoverDisconnectedTurn();
@@ -12855,9 +12859,7 @@ export class CodexAgent extends BaseAgent {
             throw e;
           }
           const turnStartError = String(e);
-          const recoveringTurnId = disconnectedTurn?.turnId;
-          const recoveringStart = recoveringTurnId ? turnOriginByTurnId.get(recoveringTurnId) : undefined;
-          if (isRecoverableAppServerTransportError(e) && recoveringStart?.startSeq === initialStartSeq) {
+          if (isRecoverableAppServerTransportError(e) && inFlightStarts.get(initialStartSeq)?.acceptedBeforeDisconnect) {
             // turn/started already associated this request with the live turn.
             // A lost response cannot justify sending the same request again.
             markTurnConfigAccepted();
