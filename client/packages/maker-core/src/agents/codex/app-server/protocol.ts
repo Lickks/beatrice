@@ -565,6 +565,8 @@ export interface ThreadReadParams {
  */
 export interface CodexThreadMetadata {
   id: string;
+  status?: ThreadStatus;
+  turns?: Array<TurnCompletedNotification['params']['turn']>;
   /** AgentControl spawn 的子代理代号;顶层会话为 null。 */
   agentNickname?: string | null;
   /** 规范 agent path(`/root/<task_name>`)。 */

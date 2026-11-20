@@ -43,27 +43,37 @@ def test_t26_reconnect_to_original_codex_turn(me: Node, workspace: str, reattach
         reconnected.initialize()
         history_params = {"threadId": thread_id, "limit": 2, "sortDirection": "desc"}
         if reattach_while_running:
-            observed = reconnected.request("thread/turns/list", {**history_params, "itemsView": "notLoaded"})
-            assert [(turn["id"], turn["status"]) for turn in observed["data"]] == [(turn_id, "inProgress")]
+            thread = reconnected.request("thread/read", {"threadId": thread_id, "includeTurns": False})["thread"]
+            assert thread["status"]["type"] == "active"
             resumed = reconnected.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
             assert resumed["thread"]["id"] == thread_id
+            observed = reconnected.request("thread/read", {"threadId": thread_id, "includeTurns": True})
+            assert [(turn["id"], turn["status"]) for turn in observed["thread"]["turns"]] == [(turn_id, "inProgress")]
             streamed = reconnected.drain_turn(timeout=30)
             assert streamed["raw_turn"]["id"] == turn_id
             assert streamed["status"] == "completed"
             assert answer in streamed["text"]
 
         deadline = time.monotonic() + 30
-        while True:
-            history = reconnected.request("thread/turns/list", {**history_params, "itemsView": "full"})
-            assert [turn["id"] for turn in history["data"]] == [turn_id]
-            turn = history["data"][0]
-            if turn["status"] != "inProgress":
+        while not reattach_while_running:
+            thread = reconnected.request("thread/read", {"threadId": thread_id, "includeTurns": False})["thread"]
+            if thread["status"]["type"] != "active":
                 break
             assert time.monotonic() < deadline, "原轮次在断开客户端后一直没有完成"
             time.sleep(0.25)
+        history = reconnected.request("thread/turns/list", {**history_params, "itemsView": "full"})
+        assert [turn["id"] for turn in history["data"]] == [turn_id]
+        turn = history["data"][0]
         assert turn["status"] == "completed"
         assert sum(item["type"] == "userMessage" for item in turn["items"]) == 1
-        assert any(item["type"] == "agentMessage" and answer in item["text"] for item in turn["items"])
+        saved = {item["id"] for item in turn["items"] if item["type"] == "agentMessage" and answer in item["text"]}
+        assert saved
+        if reattach_while_running:
+            live = {
+                notice["params"]["item"]["id"] for notice in streamed["notifications"]
+                if notice["method"] == "item/completed" and notice["params"]["item"]["type"] == "agentMessage"
+            }
+            assert saved == live
     finally:
         try:
             reconnected.request("thread/archive", {"threadId": thread_id})

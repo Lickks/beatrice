@@ -27157,10 +27157,11 @@ describe('CodexAgent turn lifecycle', () => {
   });
 
   it.each([
-    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress' },
-    { workingDir: 'ssh://host/repo', remoteHostId: 'host', status: 'completed' },
-  ] as const)('reconnects an accepted AWB-backed turn ($workingDir, $status) without sending again', async ({
-    workingDir, remoteHostId, status,
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress', lostAck: true, historyUnavailable: false },
+    { workingDir: 'ssh://host/repo', remoteHostId: 'host', status: 'completed', lostAck: false, historyUnavailable: false },
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'completed', lostAck: false, historyUnavailable: true },
+  ] as const)('reconnects an accepted AWB-backed turn ($workingDir, $status, lost ACK=$lostAck, history unavailable=$historyUnavailable) without sending again', async ({
+    workingDir, remoteHostId, status, lostAck, historyUnavailable,
   }) => {
     const agent = new CodexAgent(createDeps({}, {
       prepareRemoteCodexSession: async () => ({ config: {} }),
@@ -27171,12 +27172,27 @@ describe('CodexAgent turn lifecycle', () => {
     const turnId = 'turn-1';
     let finishRead: (() => void) | undefined;
     const historyBarrier = new Promise<void>((resolve) => { finishRead = resolve; });
+    let rejectStart: ((error: Error) => void) | undefined;
     const host = installFakeHost(agent, async (method, params) => {
-      if (method === Method.TurnStart) return { turn: { id: turnId } };
+      if (method === Method.TurnStart) {
+        if (lostAck) return new Promise((_resolve, reject) => { rejectStart = reject; });
+        return { turn: { id: turnId } };
+      }
+      if (method === Method.ThreadRead) {
+        return { thread: {
+          id: threadId, status: { type: status === 'inProgress' ? 'active' : 'idle' },
+          turns: (params as { includeTurns: boolean }).includeTurns ? [{ id: turnId, status }] : [],
+        } };
+      }
       if (method === Method.ThreadResume) return { thread: { id: threadId } };
       if (method === Method.ThreadTurnsList) {
         const full = (params as { itemsView: string }).itemsView === 'full';
-        if (full) await historyBarrier;
+        if (full) {
+          await historyBarrier;
+          if (historyUnavailable) throw new Error('response exceeds max line size');
+        } else if (lostAck) {
+          throw new Error('list_turns is not supported yet');
+        }
         return { data: [{ id: turnId, status, items: full ? [existing, missed] : [] }] };
       }
     }, { userAgent: 'mock-codex/0.158.0' });
@@ -27186,13 +27202,21 @@ describe('CodexAgent turn lifecycle', () => {
       for await (const event of handle.events()) events.push(event);
     })();
     try {
-      await handle.send({ type: 'user', content: 'original request' });
+      const sending = handle.send({ type: 'user', content: 'original request' });
       const handlers = host.getThreadHandlers()!;
+      if (lostAck) {
+        await waitForExpectation(() => expect(rejectStart).toBeDefined());
+        handlers.turnStarted?.({ threadId, turn: { id: turnId } });
+      } else {
+        await sending;
+      }
       handlers.itemCompleted?.({ threadId, turnId, item: existing });
       handlers.error?.({
         threadId, turnId: '', willRetry: false, scope: 'transport',
         error: { message: 'peer closed ws (code=1006)' },
       });
+      rejectStart?.(new Error('codex app-server transport closed: peer closed ws (code=1006)'));
+      await sending;
       handle.reconnectTurn?.();
       handle.reconnectTurn?.();
       expect(handle.isTurnRunning?.()).toBe(true);
@@ -27200,26 +27224,27 @@ describe('CodexAgent turn lifecycle', () => {
       await expect(handle.steer?.({ type: 'user', content: 'continue' })).rejects.toThrow('before sending');
       await waitForExpectation(() => expect(host.request).toHaveBeenCalledWith(Method.ThreadTurnsList,
         expect.objectContaining({ itemsView: 'full' }), expect.anything()));
-      finishRead?.();
-      await waitForExpectation(() => {
-        expect(events).toContainEqual(expect.objectContaining({
-          type: 'text', data: expect.objectContaining({ text: missed.text, isFinal: true }),
-        }));
-      });
-
       if (status === 'inProgress') {
-        expect(handle.isTurnRunning?.()).toBe(true);
         const reattached = host.getThreadHandlers()!;
         reattached.itemCompleted?.({ threadId, turnId, item: missed });
         reattached.itemCompleted?.({
           threadId, turnId, item: { id: 'live', type: 'agentMessage', text: 'live output' },
         });
-        reattached.turnCompleted?.({ threadId, turn: { id: turnId, status: 'completed' } });
-        await waitForExpectation(() => expect(events.some((event) => event.data?.text === 'live output')).toBe(true));
+        expect(events.some((event) => event.data?.text === 'live output')).toBe(false);
+      }
+      finishRead?.();
+      if (status === 'inProgress') {
+        await waitForExpectation(() => expect(events.some((event) => event.data?.codexTurnReconnected)).toBe(true));
+        expect(handle.isTurnRunning?.()).toBe(true);
+        host.getThreadHandlers()!.turnCompleted?.({ threadId, turn: { id: turnId, status: 'completed' } });
       }
       await waitForExpectation(() => expect(events.filter((event) => event.type === 'done')).toHaveLength(1));
       expect(events.filter((event) => event.type === 'text' && event.data?.isFinal).map((event) => event.data.text))
-        .toEqual(status === 'inProgress' ? [existing.text, missed.text, 'live output'] : [existing.text, missed.text]);
+        .toEqual([
+          existing.text,
+          ...(historyUnavailable ? [] : [missed.text]),
+          ...(status === 'inProgress' ? ['live output'] : []),
+        ]);
       expect(events.some((event) => event.type === 'error' && event.data?.isTerminal)).toBe(false);
       expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(1);
       expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadTurnsList)).toHaveLength(2);
