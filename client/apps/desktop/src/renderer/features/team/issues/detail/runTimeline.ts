@@ -34,11 +34,6 @@ export interface TokenTotals {
   total: number;
 }
 
-export interface TokenShare {
-  key: string;
-  tokens: number;
-}
-
 export interface RunTimeline {
   /** 最早的在前 */
   runs: TimelineRun[];
@@ -52,16 +47,12 @@ export interface RunTimeline {
   failedCount: number;
   cancelledCount: number;
   activeCount: number;
-  /** 每次已结束运行完成后的累计 token，按完成先后 */
-  cumulative: { t: number; tokens: number }[];
+  /** 每次已结束运行完成后的累计用量，按完成先后 */
+  cumulative: { t: number; tokens: number; cost: number; work: number }[];
   maxRunTokens: number;
   /** 单次用 token 最多、且够显眼的那次 */
   peak: TimelineRun | null;
-  tokensByEmployee: TokenShare[];
-  tokensByModel: TokenShare[];
 }
-
-const sortShares = (m: Map<string, number>): TokenShare[] => [...m].map(([key, tokens]) => ({ key, tokens })).sort((a, b) => b.tokens - a.tokens);
 
 export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTimeline {
   const runs: TimelineRun[] = [];
@@ -87,8 +78,6 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
   runs.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
   const tokens: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-  const byEmployee = new Map<string, number>();
-  const byModel = new Map<string, number>();
   let totalCost = 0;
   let pricedCount = 0;
   let agentMs = 0;
@@ -107,8 +96,6 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
       tokens.cacheRead += u.cache_read_tokens;
       tokens.cacheWrite += u.cache_creation_tokens;
       tokens.total += r.tokens;
-      byEmployee.set(r.run.employee_name, (byEmployee.get(r.run.employee_name) ?? 0) + r.tokens);
-      if (r.run.model) byModel.set(r.run.model, (byModel.get(r.run.model) ?? 0) + r.tokens);
     }
     if (r.workedMs != null) agentMs += r.workedMs;
     if (r.run.status === 'failed') failedCount += 1;
@@ -116,12 +103,15 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
     else if (r.active) activeCount += 1;
   }
 
-  // 累计 token 按完成先后叠加（同一时刻的运行按开始先后）
-  const cumulative: { t: number; tokens: number }[] = [];
-  let acc = 0;
-  for (const r of runs.filter((x) => !x.active && x.priced).sort((a, b) => a.endMs - b.endMs || a.startMs - b.startMs)) {
-    acc += r.tokens;
-    cumulative.push({ t: r.endMs, tokens: acc });
+  const cumulative: RunTimeline['cumulative'] = [];
+  let tokensSoFar = 0;
+  let costSoFar = 0;
+  let workSoFar = 0;
+  for (const r of runs.filter((x) => !x.active && (x.priced || x.workedMs != null)).sort((a, b) => a.endMs - b.endMs || a.startMs - b.startMs)) {
+    tokensSoFar += r.tokens;
+    costSoFar += r.cost;
+    workSoFar += r.workedMs ?? 0;
+    cumulative.push({ t: r.endMs, tokens: tokensSoFar, cost: costSoFar, work: workSoFar });
   }
   const peak = runs.reduce<TimelineRun | null>((best, r) => (r.priced && (!best || r.tokens > best.tokens) ? r : best), null);
 
@@ -138,8 +128,6 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
     cumulative,
     maxRunTokens,
     peak: peak && tokens.total > 0 && peak.tokens / tokens.total >= PEAK_MIN_SHARE && pricedCount > 1 ? peak : null,
-    tokensByEmployee: sortShares(byEmployee),
-    tokensByModel: sortShares(byModel),
   };
 }
 

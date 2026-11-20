@@ -53,7 +53,7 @@ import { teamQueryClient } from '../../query/client';
 import { issueRunsOptions, runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 import { RunSkillVersions } from '../../skills/RunSkillVersions';
-import { fmtCost, fmtTokens, type IssueUsage } from '../../usage/model';
+import { fmtCost, fmtTokens } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
@@ -352,10 +352,11 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * 正文：进行中的运行在上；下面 已花费 / Token / 数字员工工作 三项合计、每次运行的迷你费用柱、最近 3 次已结束的运行，
  * 还有更早的写「打开时间线 · 还有 N 次」。最近一次运行失败时它就在最上面，不用再点开。
  */
-export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, onChanged }: {
+export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, issueLabel, onChanged }: {
   runs: TeamRun[];
   issueId?: string;
   hasChildren?: boolean;
+  issueLabel?: string;
   onChanged: () => void;
 }) {
   const { t } = useTranslation('teamRuns');
@@ -386,16 +387,6 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
   // 日志里用到的合计、迷你柱都不随时间变（进行中的运行用量结束前是 0），不跟每秒的计时走
   const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
-  // 弹窗底部「没配单价的模型」：打开时才取
-  const issueId = currentIssueId || ownRuns[0]?.issue_id;
-  const usage = useQuery(
-    {
-      queryKey: ['team-issue-usage', issueId, ownRuns.length],
-      queryFn: () => teamApi.get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId ?? '')}/usage`),
-      enabled: runsOpen && !!issueId && !dialogAggregate,
-    },
-    teamQueryClient,
-  );
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
   const summary = [t('summaryRuns', { count: runs.length }), timeline.tokens.total > 0 && fmtTokens(timeline.tokens.total)].filter(Boolean).join(' · ');
@@ -479,7 +470,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
       <RunsDialog
         open={runsOpen}
         runs={dialogAggregate ? subtree.data ?? [] : ownRuns}
-        unpriced={dialogAggregate ? [] : usage.data?.unpriced_models ?? []}
+        subject={issueLabel}
         scope={hasChildren ? {
           includeChildren: dialogIncludesChildren,
           onChange: setDialogIncludesChildren,

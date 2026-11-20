@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildRunTimeline } from '../detail/runTimeline';
-import { makeRun } from './runFixtures';
+import { makeRun, pricedUsage } from './runFixtures';
 
-const usage = (cost: number, tokens = 100) => ({ input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost });
 const ended = (id: string, start: string, end: string, cost: number, over = {}) =>
-  makeRun({ id, status: 'completed', started_at: start, completed_at: end, usage: cost ? usage(cost, cost * 100) : undefined, ...over });
+  makeRun({ id, status: 'completed', started_at: start, completed_at: end, usage: cost ? pricedUsage(cost * 100, 0, cost) : undefined, ...over });
 
 describe('buildRunTimeline', () => {
   const NOW = Date.parse('2026-10-24T12:00:00Z');
@@ -26,9 +25,8 @@ describe('buildRunTimeline', () => {
     expect(tl.maxRunTokens).toBe(300);
     expect(tl.agentMs).toBe(16 * 60_000);
     expect(tl.runs[2].priced).toBe(false);
-    expect(tl.cumulative.map((p) => p.tokens)).toEqual([100, 400]);
-    expect(tl.tokensByModel).toEqual([{ key: 'm1', tokens: 300 }, { key: 'm2', tokens: 100 }]);
-    expect(tl.tokensByEmployee[0]).toEqual({ key: 'Eve', tokens: 300 });
+    expect(tl.cumulative.map((p) => p.tokens)).toEqual([100, 400, 400]);
+    expect(tl.cumulative.map((p) => [p.cost, p.work])).toEqual([[1, 300_000], [4, 900_000], [4, 960_000]]);
     // 300 / 400 的 token 占比够显眼，点名它
     expect(tl.peak?.run.id).toBe('b');
   });

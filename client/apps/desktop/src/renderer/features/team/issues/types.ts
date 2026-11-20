@@ -344,6 +344,7 @@ export interface TeamRun {
   trigger_comment_id: string | null;
   coalesced_comment_ids?: string[];
   trigger_summary: string | null;
+  trigger_actor?: { id: string; type: string };
   attempt: number;
   failure_reason: string | null;
   /** 排队原因：node_busy 是节点内存不足；employee_busy 是负责人没有空闲并发名额 */
@@ -392,6 +393,13 @@ export interface TeamRunUsage {
   cache_read_tokens: number;
   cache_creation_tokens: number;
   cost_usd: number;
+  cost_breakdown: {
+    input_usd: number;
+    output_usd: number;
+    cache_read_usd: number;
+    cache_write_usd: number;
+    cache_savings_usd: number;
+  } | null;
 }
 
 export interface TeamSupplement {

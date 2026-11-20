@@ -145,15 +145,43 @@ def price(model: str | None) -> tuple[float, float, float, float] | None:
     return next((MODEL_PRICING[c] for c in candidates(model) if c in MODEL_PRICING), None) if model else None
 
 
+def _cost_parts(tokens: tuple[int, int, int, int], rates: tuple[float, float, float, float]) -> tuple[float, ...]:
+    return tuple(n * r / 1_000_000 for n, r in zip(tokens, rates))
+
+
 def estimate_cost(model: str | None, input_tokens: int, output_tokens: int, cache_read_tokens: int,
                   cache_write_tokens: int) -> float:
-    rate = price(model)
-    if rate is None:
-        return 0.0
-    tokens = (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-    return sum(n * r for n, r in zip(tokens, rate)) / 1_000_000
+    rates = price(model)
+    return sum(_cost_parts((input_tokens, output_tokens, cache_read_tokens, cache_write_tokens), rates)) if rates else 0.0
+
+
+def _run_tokens(run: tm.TeamRun) -> tuple[int, int, int, int]:
+    return (int(run.input_tokens or 0), int(run.output_tokens or 0),
+            int(run.cache_read_tokens or 0), int(run.cache_creation_tokens or 0))
 
 
 def run_cost(run: tm.TeamRun) -> float:
-    return estimate_cost(run.model, int(run.input_tokens or 0), int(run.output_tokens or 0),
-                         int(run.cache_read_tokens or 0), int(run.cache_creation_tokens or 0))
+    return estimate_cost(run.model, *_run_tokens(run))
+
+
+def run_usage_view(run: tm.TeamRun) -> dict:
+    tokens = _run_tokens(run)
+    rates = price(run.model)
+    total = 0.0
+    breakdown = None
+    if rates is not None:
+        parts = _cost_parts(tokens, rates)
+        total = sum(parts)
+        input_cost, output_cost, read_cost, write_cost = parts
+        # 按 Multica：命中的缓存读与同量普通输入比较。
+        uncached_cost = tokens[2] * rates[0] / 1_000_000
+        breakdown = {
+            "input_usd": input_cost, "output_usd": output_cost,
+            "cache_read_usd": read_cost, "cache_write_usd": write_cost,
+            "cache_savings_usd": uncached_cost - read_cost,
+        }
+    return {
+        "input_tokens": tokens[0], "output_tokens": tokens[1],
+        "cache_read_tokens": tokens[2], "cache_creation_tokens": tokens[3],
+        "cost_usd": round(total, 6), "cost_breakdown": breakdown,
+    }

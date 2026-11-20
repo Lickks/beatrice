@@ -60,7 +60,8 @@ vi.mock('../../issues/detail/ExecutionLog', () => ({
 
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
 import { fallbackPreset } from '@/components/avatar/library';
-import { plainSummary, splitRuns } from '../EmployeeRuns';
+import { splitRuns } from '../EmployeeRuns';
+import { plainSummary } from '../../issues/mentions';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';

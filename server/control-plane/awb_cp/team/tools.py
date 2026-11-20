@@ -877,7 +877,9 @@ def _visible_run(session: Session, ident: RunIdentity, run_id: Any) -> tm.TeamRu
     return run
 
 
-@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. timeline_output "
+@_tool("issue_runs", "issue", "Run history of an issue and optionally its sub-issues, newest first. usage includes the token counts "
+       "and estimated USD breakdown (null cost_breakdown when the model is unpriced). trigger_actor identifies "
+       "the author of a visible trigger comment when available. timeline_output "
        "is the redacted final output shown in Activity when it could not be posted as a comment. Queued wait_reason "
        "distinguishes employee_busy (no employee slot) and node_busy (node memory pressure). A deferred Beatrice quota "
        "retry can start before fire_at when the payer's quota recovers after an admin increase or usage reset.", {

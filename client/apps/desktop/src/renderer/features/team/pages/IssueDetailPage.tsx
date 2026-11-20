@@ -531,7 +531,7 @@ export function IssueDetailBody({
         { id: 'svn', label: t('sidebar.svn'), content: <SvnCommitsSection issueId={issue.id} /> },
         { id: 'deliverables', label: t('sidebar.deliverables'), content: <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} /> },
         { id: 'execution', label: t('sidebar.execution'), content: (
-          <ExecutionLog key={issue.id} issueId={issue.id} hasChildren={detail.children.groups.some((g) => g.total > 0)}
+          <ExecutionLog key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
             runs={detail.runs} onChanged={detail.loadRuns} />
         ) },
         { id: 'details', label: t('detail.details'), content: <DetailsSection issue={issue} locale={i18n.language} /> },

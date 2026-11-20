@@ -1,4 +1,4 @@
-import type { TeamRun } from '../types';
+import type { TeamRun, TeamRunUsage } from '../types';
 
 /** 执行日志 / 头部 chip / 评论里的运行块这几组用例共用的运行桩 */
 export function makeRun(over: Partial<TeamRun> = {}): TeamRun {
@@ -23,5 +23,14 @@ export function makeRun(over: Partial<TeamRun> = {}): TeamRun {
     started_at: null,
     completed_at: null,
     ...over,
+  };
+}
+
+
+// Small priced usage records for timeline fixtures.
+export function pricedUsage(input: number, output: number, cost: number): TeamRunUsage {
+  return {
+    input_tokens: input, output_tokens: output, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost,
+    cost_breakdown: { input_usd: cost, output_usd: 0, cache_read_usd: 0, cache_write_usd: 0, cache_savings_usd: 0 },
   };
 }

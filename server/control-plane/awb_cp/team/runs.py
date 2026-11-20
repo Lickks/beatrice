@@ -63,7 +63,7 @@ from awb_cp.team.core import (
     wake_job,
 )
 from awb_cp.team.mcp import employee_mcp_servers
-from awb_cp.team.pricing import run_cost
+from awb_cp.team.pricing import run_usage_view
 from awb_cp.team import solo_tokens
 from awb_cp.team.solo_tokens import SOLO_TOKEN_PREFIX
 from awb_cp.team.statuses import PRIORITY_INT, effective_status
@@ -374,13 +374,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "cancelled_by_type": run.cancelled_by_type,
         "cancelled_by_id": run.cancelled_by_id,
         "cancelled_by_name": display_name(session, run.cancelled_by_id) if run.cancelled_by_type == ACTOR_MEMBER else "",
-        "usage": {
-            "input_tokens": int(run.input_tokens or 0),
-            "output_tokens": int(run.output_tokens or 0),
-            "cache_read_tokens": int(run.cache_read_tokens or 0),
-            "cache_creation_tokens": int(run.cache_creation_tokens or 0),
-            "cost_usd": round(run_cost(run), 6),
-        },
+        "usage": run_usage_view(run),
         "fire_at": run.fire_at,
         "created_at": run.created_at,
         "dispatched_at": run.dispatched_at,
@@ -1907,6 +1901,30 @@ class RunService:
         )
 
 
+def run_history_views(session: Session, rows: list[tm.TeamRun]) -> list[dict[str, Any]]:
+    """运行历史用同一批查询补触发评论作者，已删评论的内容不出现在历史里。"""
+    C = tm.TeamComment
+    comment_ids = {r.trigger_comment_id for r in rows if r.trigger_comment_id}
+    trigger_comments = {c.id: c for c in session.execute(
+        select(C.id, C.issue_id, C.space_id, C.author_type, C.author_id)
+        .where(C.id.in_(comment_ids), C.deleted_at.is_(None))
+    )} if comment_ids else {}
+    views = []
+    for row in rows:
+        view = run_view(session, row)
+        trigger = trigger_comments.get(row.trigger_comment_id)
+        if trigger and trigger.issue_id == row.issue_id and trigger.space_id == row.space_id:
+            view["trigger_actor"] = {"id": trigger.author_id, "type": trigger.author_type}
+        elif row.trigger_comment_id:
+            view["trigger_summary"] = None
+        else:
+            # 评论硬删时引用会被清空。只有运行自身的触发摘要（如定时唤醒）可以继续展示。
+            summary = (row.context_json or {}).get("trigger_summary")
+            view["trigger_summary"] = summary[:200] if isinstance(summary, str) else None
+        views.append(view)
+    return views
+
+
 def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descendants: bool = False,
                       include_supplements: bool = False, limit: int | None = None,
                       principals: access.Principals = None) -> list[dict[str, Any]]:
@@ -1922,7 +1940,7 @@ def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descenda
     query = select(R).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
     if limit is not None:
         query = query.limit(limit)
-    rows = list(session.scalars(query))
+    rows = [row for row in session.scalars(query) if access.allows_run(session, row, principals)]
     preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
     sups: dict[str, list[dict[str, Any]]] = {}
     if include_supplements and rows:
@@ -1932,17 +1950,13 @@ def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descenda
     sources = {child.id: child for child in session.scalars(select(I).where(
         I.space_id == issue.space_id, I.id.in_(source_ids)))} if source_ids else {}
     space = session.get(tm.TeamSpace, issue.space_id)
-    views = []
-    for row in rows:
-        if not access.allows_run(session, row, principals):
-            continue
-        view = run_view(session, row)
+    views = run_history_views(session, rows)
+    for row, view in zip(rows, views):
         if include_supplements:
             view["supplements"] = sups.get(row.id, [])
         if child := sources.get(row.issue_id):
             view["source_issue"] = {"id": child.id, "title": child.title,
                                     "identifier": f"{space.issue_prefix if space else ''}-{child.number}"}
-        views.append(view)
     return views
 
 

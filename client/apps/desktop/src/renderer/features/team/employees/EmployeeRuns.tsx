@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
-import { MENTION_RE, mentionText } from '../issues/mentions';
+import { plainSummary } from '../issues/mentions';
 import { useNow } from '../issues/detail/runTime';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
@@ -45,14 +45,6 @@ export function splitRuns(runs: EmployeeRun[]): { active: EmployeeRun[]; done: E
     .filter((r) => !isActive(r))
     .sort((a, b) => (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at));
   return { active, done };
-}
-
-/** 提及链接换成「@名字」，换行压成空格：一行能看懂 */
-export function plainSummary(text: string): string {
-  return text
-    .replace(MENTION_RE, (_all, label: string, kind: string) => mentionText(kind, label))
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function runTitle(run: EmployeeRun, t: TFunction): string {

@@ -92,7 +92,7 @@ def test_comment_triggers_coalesce_into_one_queued_run() -> None:
     h = TeamHarness()
     x = setup(h)
     c1 = add_comment(h, x.alice["id"])
-    c2 = add_comment(h, x.alice["id"], root=c1)  # 同一线程里的连续评论合并（Multica 按线程根去重）
+    c2 = add_comment(h, x.bob["id"], "merged reply", root=c1)  # 同一线程里的连续评论合并（Multica 按线程根去重）
     a = enqueue(h, x, trigger_source="mention", trigger_comment_id=c1, originator_user_id=x.alice["id"])
     b = enqueue(h, x, trigger_source="mention", trigger_comment_id=c2)
     assert a["status"] == "queued" and b == {"status": "coalesced", "run_id": a["run_id"], "reason": "coalesced"}
@@ -100,6 +100,15 @@ def test_comment_triggers_coalesce_into_one_queued_run() -> None:
         run = s.get(tm.TeamRun, a["run_id"])
         assert run.trigger_comment_id == c2 and run.coalesced_comment_ids_json == [c1]
         assert run.originator_user_id is None
+
+    path = "/team/v1/issues/tis/runs"
+    (row,) = h.client.get(path, headers=x.alice["headers"]).json()["result"]
+    assert row["trigger_summary"] == "merged reply"
+    assert row["trigger_actor"] == {"id": x.bob["id"], "type": "member"}
+    assert h.client.delete(f"/team/v1/comments/{c2}", headers=x.bob["headers"]).status_code == 200
+    (row,) = h.client.get(path, headers=x.alice["headers"]).json()["result"]
+    assert row["trigger_summary"] is None and "trigger_actor" not in row
+
 
 
 def test_claim_dispatch_payload_and_same_issue_serialized() -> None:

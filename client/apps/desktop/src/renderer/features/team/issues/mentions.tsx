@@ -33,6 +33,14 @@ export const isThingMention = (kind: string) => kind === 'issue' || kind === 'pr
 export const mentionText = (kind: string, label: string) =>
   kind === 'skill' ? `/${label.replace(/^\//, '')}` : isThingMention(kind) ? label : `@${label.replace(/^@/, '')}`;
 
+/** 提及链接换成「@名字」，换行压成空格：一行能看懂 */
+export function plainSummary(text: string): string {
+  return text
+    .replace(MENTION_RE, (_all, label: string, kind: string) => mentionText(kind, label))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 对话输入框里选的技能：`[/名字](slash://skill/<id>)` */
 export const SLASH_SKILL_RE = /\[\/((?:[^\]\\]|\\.)+)\]\(slash:\/\/skill\/([0-9A-Za-z_-]+)\)/g;
 

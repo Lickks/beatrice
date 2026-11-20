@@ -354,12 +354,12 @@ def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
 def goal_runs(session: Session, goal: tm.TeamGoal, limit: int | None = None,
               principals: access.Principals = None) -> list[dict[str, Any]]:
     """目标下的运行（和 goal_usage 同一口径：目标自己的加挂在它任务上的），新的在前。"""
-    from awb_cp.team.runs import run_view
+    from awb_cp.team.runs import run_history_views
 
     q = select(tm.TeamRun).where(*_goal_run_conds(goal)).order_by(tm.TeamRun.created_at.desc())
     rows = session.scalars(q.limit(limit) if limit else q).all()
     preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
-    return [run_view(session, r) for r in rows if access.allows_run(session, r, principals)]
+    return run_history_views(session, [r for r in rows if access.allows_run(session, r, principals)])
 
 
 def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
@@ -1157,7 +1157,8 @@ def register_tools(ctx: TeamContext) -> None:
                            access.for_identity(session, ident))
 
     @tool("goal_runs", "Runs (executions) that count toward the goal's usage: the goal's own runs plus runs on its "
-          "issues, newest first, each with status, employee, model and tokens.",
+          "issues, newest first, each with status, employee, model, token counts and estimated USD breakdown "
+          "(null cost_breakdown when the model is unpriced).",
           {"goal_id": goal_ref, "limit": p("integer", "Max runs (default 50)", minimum=1)})
     def goal_runs_tool(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)

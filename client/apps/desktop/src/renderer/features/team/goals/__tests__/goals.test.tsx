@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pricedUsage } from '../../issues/__tests__/runFixtures';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -338,7 +339,7 @@ describe('GoalDetailPage', () => {
     id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', kind: 'issue', issue_id: 'i1', status, trigger_source: 'assign',
     trigger_comment_id: null, trigger_summary: null, attempt: 1, failure_reason: null, error: null, cancelled_by_type: null,
     cancelled_by_id: null, cancelled_by_name: '', created_at: at, started_at: at, completed_at: at,
-    usage: { input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0.1 },
+    usage: pricedUsage(tokens, 0, 0.1),
   });
 
   it('aside: properties, progress jumping to its section, budget & usage with per-run bars opening the run history', async () => {
@@ -380,6 +381,10 @@ describe('GoalDetailPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog.querySelector('[data-stat="tokens"]')?.textContent).toContain('budgetLimit');
     fireEvent.click(within(dialog).getByText('viewCumulative'));
+    expect(dialog.querySelector('[data-budget-line]')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'history.cost' }));
+    expect(dialog.querySelector('[data-budget-line]')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'history.tokens' }));
     expect(dialog.querySelector('[data-budget-line]')).toBeTruthy();
     // 标签不再带「（tokens）」折成两行
     expect(within(usage).queryByText('field.tokenBudget')).toBeNull();

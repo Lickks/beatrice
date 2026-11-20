@@ -253,6 +253,18 @@ def test_cost_is_estimated_from_the_price_table_and_unpriced_models_are_listed()
     assert out["unpriced_models"] == ["gateway/acme-large"]
 
 
+    runs = {r["model"]: r["usage"] for r in e.call("GET", f"/issues/{issue}/runs")}
+    priced = runs["claude-sonnet-4-5-20250929"]
+    breakdown = priced["cost_breakdown"]
+    assert breakdown == {
+        "input_usd": 3, "output_usd": 15, "cache_read_usd": 0.3, "cache_write_usd": 3.75,
+        "cache_savings_usd": 2.7,
+    }
+    assert sum(breakdown[field] for field in ("input_usd", "output_usd", "cache_read_usd", "cache_write_usd")) == priced["cost_usd"]
+    assert runs["gateway/acme-large"]["cost_breakdown"] is None
+    assert runs["gateway/acme-large"]["input_tokens"] == 500
+
+
 def test_price_lookup_tolerances_follow_multica() -> None:
     opus = pricing.MODEL_PRICING["claude-opus-4-7"]
     for model in ("claude-opus-4-7", "claude-opus-4.7", "anthropic/claude-opus-4.7", "custom:anthropic/claude-opus-4.7",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 右栏执行日志（参考 Multica #9659）：已结束的运行压成一行，排队中的两条以上折成一组
+import { pricedUsage } from './runFixtures';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ const run = (over: Partial<TeamRun> & { id: string }): TeamRun => ({
   trigger_comment_id: null, trigger_summary: null, attempt: 1, failure_reason: null, error: null, cancelled_by_type: null,
   cancelled_by_id: null, cancelled_by_name: '', created_at: '2026-10-01T00:00:00Z', started_at: '2026-10-01T00:00:01Z',
   completed_at: '2026-10-01T00:05:00Z',
-  usage: { input_tokens: 1000, output_tokens: 1000, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 },
+  usage: pricedUsage(1000, 1000, 2),
   ...over,
 } as TeamRun);
 
@@ -51,7 +52,8 @@ it('includes descendants only on request and links each run to its source', asyn
 
 it('lets the history dialog change scope without changing the sidebar setting', async () => {
   const own = run({ id: 'scope-own', issue_id: 'scope' });
-  const child = run({ id: 'scope-child', issue_id: 'child', source_issue: { id: 'child', title: 'Child task', identifier: 'S-2' } });
+  const child = run({ id: 'scope-child', issue_id: 'child', source_issue: { id: 'child', title: 'Child task', identifier: 'S-2' }, model: 'acme-unpriced',
+      usage: { ...own.usage!, cost_usd: 0, cost_breakdown: null } });
   vi.mocked(teamApi.get).mockImplementation(async (url) => url.endsWith('include_descendants=true') ? [own, child] : { unpriced_models: [] });
   render(<MemoryRouter><ExecutionLog runs={[own]} issueId="scope" hasChildren onChanged={() => {}} /></MemoryRouter>);
   const sidebar = screen.getByRole('region', { name: 'title' });
@@ -61,10 +63,35 @@ it('lets the history dialog change scope without changing the sidebar setting', 
   expect(selector.checked).toBe(false);
   fireEvent.click(selector);
   const source = await within(dialog).findByRole('link', { name: 'S-2' });
+  expect(dialog.textContent).toContain('history.unpriced');
+  expect(source.closest('[data-timeline-run]')?.textContent).toContain('2.0k');
   expect(source.getAttribute('href')).toBe('/team/s1/issues/child');
   fireEvent.click(within(dialog).getByRole('button', { name: 'close' }));
   expect((within(sidebar).getByRole('checkbox', { name: 'includeChildren' }) as HTMLInputElement).checked).toBe(false);
   expect(within(sidebar).queryByRole('link', { name: /S-2/ })).toBeNull();
+});
+
+it('expands a run from its Token bar and shows the split, trigger, branch and daily total', () => {
+  const chosen = run({
+    id: 'expanded', trigger_summary: 'Check the mobile homepage', branch_name: 'agent/frontend/demo-1',
+    usage: {
+      input_tokens: 10, output_tokens: 20, cache_read_tokens: 90, cache_creation_tokens: 5, cost_usd: 0.4,
+      cost_breakdown: { input_usd: .1, output_usd: .2, cache_read_usd: .06, cache_write_usd: .04, cache_savings_usd: .21 },
+    },
+  });
+  renderLog([chosen]);
+  fireEvent.click(document.querySelector('[data-runs-total]')!);
+  const dialog = screen.getByRole('dialog', { name: 'timelineTitle' });
+  expect(dialog.querySelector('[data-run-day-total]')?.textContent).toContain('$0.40');
+  expect(within(dialog).getByRole('button', { name: /Check the mobile homepage/ }).getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(dialog.querySelector('[data-bar-status]')!);
+  const detail = dialog.querySelector('[data-run-details]')!;
+  expect(detail.querySelector('[data-usage-part="cacheRead"]')?.textContent).toContain('90$0.0615%');
+  expect(detail.textContent).toContain('agent/frontend/demo-1');
+  expect(detail.textContent).toContain('$0.21');
+  expect(within(dialog).getByRole('button', { name: 'transcript' })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'history.collapse' }));
+  expect(dialog.querySelector('[data-run-details]')).toBeNull();
 });
 
 describe('执行日志：已结束的运行一行', () => {

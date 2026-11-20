@@ -48,6 +48,8 @@ export const runTokens = (u: TeamRunUsage) => u.input_tokens + u.output_tokens +
 /** 这次运行有没有用量记录：没有就是「没数据」，不是「免费」 */
 export const hasUsage = (run: TeamRun) => Boolean(run.usage && runTokens(run.usage) > 0);
 
+export const hasRunCost = (run: TeamRun) => hasUsage(run) && run.usage?.cost_breakdown != null;
+
 /** 右栏执行日志的锚点：头部「N 个数字员工工作中」点了滚过去 */
 export const EXECUTION_LOG_ID = 'team-issue-execution-log';
 

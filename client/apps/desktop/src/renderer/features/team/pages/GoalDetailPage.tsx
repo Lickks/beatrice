@@ -260,7 +260,7 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
       <RunsDialog
         open={runsOpen}
         runs={runs}
-        unpriced={usage?.unpriced_models ?? []}
+        subject={goal.title}
         budget={goal.token_budget}
         onClose={() => setRunsOpen(false)}
         onTranscript={setTranscript}

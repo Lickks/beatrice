@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pricedUsage } from './runFixtures';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -968,7 +969,7 @@ describe('label activity, run chip and system comments', () => {
 describe('run log layout', () => {
   it('lists the latest 3 ended runs and points to the timeline for the rest; the header sums runs and tokens', () => {
     const ended = (id: string, at: string, cost = 0) =>
-      run({ id, status: 'completed', created_at: at, started_at: at, completed_at: at, usage: cost ? { input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost } : undefined });
+      run({ id, status: 'completed', created_at: at, started_at: at, completed_at: at, usage: cost ? pricedUsage(100, 50, cost) : undefined });
     render(
       <ExecutionLog
         runs={[
@@ -1003,11 +1004,10 @@ describe('run log layout', () => {
     vi.useRealTimers();
   });
 
-  it('opens the run history from the header total and from a cost bar', async () => {
-    get.mockResolvedValue({ unpriced_models: ['foo-model'] });
+  it('opens the run history from the header total and switches the cumulative metric', async () => {
     render(
       <ExecutionLog
-        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', model: 'anthropic/foo-model-20250101', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 } })]}
+        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', model: 'anthropic/foo-model-20250101', usage: pricedUsage(10, 5, 2) })]}
         onChanged={() => {}}
       />,
     );
@@ -1017,16 +1017,19 @@ describe('run log layout', () => {
     expect(screen.getByRole('dialog').textContent).toContain('timelineTitle');
     expect(document.querySelector('[data-stat="spent"]')?.textContent).toContain('$2.00');
     expect(document.querySelector('[data-timeline-run="a"]')?.textContent).toContain('foo-model');
-    await waitFor(() => expect(document.body.textContent).toContain('noteUnmapped|foo-model'));
     fireEvent.click(screen.getByText('viewCumulative'));
+    fireEvent.click(screen.getByRole('button', { name: 'history.cost' }));
+    expect(screen.getByRole('button', { name: 'history.cost' }).getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-view-panel="cumulative"]')?.textContent).toContain('$2.00');
+    fireEvent.click(screen.getByRole('button', { name: 'history.work' }));
+    expect(document.querySelector('[data-view-panel="cumulative"]')?.textContent).not.toContain('$2.00');
     expect(document.querySelector('[data-view-panel="cumulative"] svg')).toBeTruthy();
   });
 
   it('the run history opens with tokens as its first stat, and the header total is in tokens', async () => {
-    get.mockResolvedValue({ unpriced_models: [] });
     render(
       <ExecutionLog
-        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 } })]}
+        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', usage: pricedUsage(10, 5, 2) })]}
         onChanged={() => {}}
       />,
     );
