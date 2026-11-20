@@ -124,6 +124,47 @@ describe('Timeline render modes', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('defers a short list of long replies and restores a measured height after remount', () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      disconnect() {}
+    });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 500, this.dataset.replyAnchor === 'long-reply-11' ? 386 : 50);
+    });
+    try {
+      const scroller = document.createElement('div');
+      const root = comment('long-root');
+      const replies = Array.from({ length: 12 }, (_, index): TimelineEntry => ({
+        ...comment(`long-reply-${index}`) as TeamComment,
+        type: 'comment',
+        comment_type: 'comment',
+        parent_id: 'long-root',
+        thread_root_id: 'long-root',
+        content: 'a'.repeat(2_000),
+      }));
+      const view = (target: string | null, entries = [root, ...replies]) => (
+        <CommentFocusContext.Provider value={{ target, highlighted: null }}>
+          <Timeline {...props} entries={entries} scroller={scroller} />
+        </CommentFocusContext.Provider>
+      );
+      const first = render(view('long-reply-11'));
+      expect(document.querySelectorAll('[data-reply-anchor] [data-comment-content]')).toHaveLength(1);
+      first.unmount();
+
+      const remounted = render(view(null));
+      const placeholder = () => document.querySelector<HTMLElement>('[data-reply-anchor="long-reply-11"]')!;
+      expect(placeholder().style.height).toBe('386px');
+      expect(document.querySelectorAll('[data-reply-anchor] [data-comment-content]')).toHaveLength(0);
+      const edited = { ...replies[11], revision: 2 } as TimelineEntry;
+      remounted.rerender(view(null, [root, ...replies.slice(0, -1), edited]));
+      expect(placeholder().style.height).toBe('240px');
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('timeline find', () => {

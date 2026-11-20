@@ -2,6 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 const REPLY_OVERSCAN = '800px 0px';
 const DEFAULT_REPLY_HEIGHT = 240;
+const MAX_MEASURED_REPLIES = 1_000;
+const replyHeights = new Map<string, number>();
+
+function saveReplyHeight(key: string, height: number) {
+  replyHeights.delete(key);
+  if (replyHeights.size >= MAX_MEASURED_REPLIES) replyHeights.delete(replyHeights.keys().next().value!);
+  replyHeights.set(key, height);
+}
 
 type ReadingPosition = { anchor: HTMLElement; top: number; observer?: ResizeObserver };
 const readingPositions = new WeakMap<HTMLElement, ReadingPosition>();
@@ -33,19 +41,21 @@ function restoreReadingPosition(scroller: HTMLElement) {
 
 /** 长讨论只在视口附近挂载回复正文，继续为未挂载的回复保留跳转位置。 */
 export function DeferredTimelineReply({
-  id, scroller, targeted, children, className,
+  id, revision, scroller, targeted, children, className,
 }: {
   id: string;
+  revision: number;
   scroller?: HTMLElement | null;
   targeted: boolean;
   children: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const measuredHeight = useRef(DEFAULT_REPLY_HEIGHT);
   const [nearby, setNearby] = useState(false);
   const deferred = Boolean(scroller) && typeof IntersectionObserver !== 'undefined';
   const mounted = !deferred || targeted || nearby;
+  // 新版本或列宽下旧行高不再可靠。每个宽度分开记录，来回滚动仍能沿用之前的测量。
+  const heightKey = `${id}:${revision}:${scroller?.clientWidth ?? 0}`;
 
   useEffect(() => {
     const node = ref.current;
@@ -68,18 +78,18 @@ export function DeferredTimelineReply({
     if (!deferred || !mounted || !node) return;
     const measure = () => {
       const height = node.getBoundingClientRect().height;
-      if (height > 0) measuredHeight.current = height;
+      if (height > 0) saveReplyHeight(`${id}:${revision}:${scroller?.clientWidth ?? 0}`, height);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [deferred, mounted]);
+  }, [deferred, id, mounted, revision, scroller]);
 
   return (
     <div ref={ref} data-reply-anchor={id} className={className}
-      style={mounted ? undefined : { height: measuredHeight.current }}>
+      style={mounted ? undefined : { height: replyHeights.get(heightKey) ?? DEFAULT_REPLY_HEIGHT }}>
       {mounted && children}
     </div>
   );

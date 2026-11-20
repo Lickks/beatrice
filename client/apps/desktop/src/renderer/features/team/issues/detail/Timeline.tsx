@@ -1000,6 +1000,8 @@ const Thread = memo(function Thread({
   const barFolded = thread.summaryOnly && !targetHidden;
   const onlyReplyId = targetHidden ? undefined : thread.onlyReplyId;
   const shown = onlyReplyId === undefined ? replies : replies.filter((r) => r.id === onlyReplyId);
+  const deferReplies = shown.length > 12 || shown.reduce((length, reply) =>
+    length + (reply.deleted_at ? 0 : reply.content.length), 0) >= 12_000;
   const shownRuns = onlyReplyId === undefined ? liveRuns
     : liveRuns.filter((r) => r.trigger_comment_id === root.id || r.trigger_comment_id === onlyReplyId);
   const hidden = replies.length - shown.length;
@@ -1062,8 +1064,8 @@ const Thread = memo(function Thread({
               {shown.length > 0 && (
                 <div className="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
                   {shown.map((c) => (
-                    <DeferredTimelineReply key={c.id} id={c.id} className={pad}
-                      targeted={target === c.id} scroller={shown.length > 12 ? scroller : null}>
+                    <DeferredTimelineReply key={c.id} id={c.id} revision={c.revision} className={pad}
+                      targeted={target === c.id} scroller={deferReplies ? scroller : null}>
                       {card(c)}
                     </DeferredTimelineReply>
                   ))}
