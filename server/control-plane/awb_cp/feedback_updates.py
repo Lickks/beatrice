@@ -1,28 +1,29 @@
 """Private updates for feedback submitted through Beatrice."""
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import hmac
-import json
+import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Annotated, Any, Literal
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Iterator, Literal
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Header, Request
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from awb_cp.models import FeedbackUpdate, User
-from awb_cp.team.core import TeamContext, TeamError, iso, ok, user_dependency
+from awb_cp.team.core import TeamContext, TeamError, iso, now_dt, ok, user_dependency
+from awb_cp.team.vcs import GitLabHTTPError, gitlab_request, normalize_instance_url
 
-WEBHOOK_PATH = "/hooks/feedback"
-SETTINGS_KEY = "gitlab.feedback_webhook_secret"
+log = logging.getLogger(__name__)
+
+SYNC_INTERVAL_SECONDS = 30 * 60
+SYNC_OVERLAP = timedelta(minutes=5)
+PAGE_SIZE = 100
 CHANGED_EVENT = "feedback_updates:changed"
-MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
 OWNER_LABEL = re.compile(r"awb-operator:([\w.-]{1,64})", re.ASCII | re.IGNORECASE)
 EventID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 
@@ -66,64 +67,75 @@ def _timestamp(value: Any) -> str | None:
     if not isinstance(value, str) or len(value) > 40:
         return None
     try:
-        parsed = datetime.fromisoformat(value.removesuffix(" UTC"))
+        parsed = datetime.fromisoformat(value.removesuffix(" UTC").replace("Z", "+00:00"))
         utc = parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
     return utc.isoformat(timespec="microseconds")
 
 
-def _parse(body: dict[str, Any], delivery_id: str | None) -> IncomingUpdate | None:
-    attrs = _fields(body.get("object_attributes"))
-    kind = body.get("object_kind")
-    note_id = None
-    if kind == "note":
-        if (
-            body.get("event_type") == "confidential_note"
-            or attrs.get("noteable_type") != "Issue"
-            or attrs.get("action") not in (None, "create")
-            or attrs.get("system")
-            or attrs.get("internal")
-            or attrs.get("confidential")
-        ):
-            return None
-        issue = _fields(body.get("issue"))
-        note_id = _positive_id(attrs.get("id"))
-        if note_id is None:
-            return None
-        change = "reply"
-        occurred = _timestamp(attrs.get("created_at"))
-        event_key = f"note:{note_id}"
-    elif kind == "issue":
-        action = attrs.get("action")
-        if action not in ("close", "reopen"):
-            return None
-        issue = attrs
-        change = "closed" if action == "close" else "reopened"
-        occurred = _timestamp(attrs.get("updated_at"))
-        event_key = f"{action}:{occurred}:{delivery_id or ''}"
-    else:
-        return None
-    if issue.get("confidential"):
-        return None
-    # Issue hooks carry labels at the top level; Note hooks carry them on issue.
-    issue = {**issue, "labels": issue.get("labels") or body.get("labels")}
-    owner_id = _owner(issue)
-    number = _positive_id(issue.get("iid"))
-    if owner_id is None or number is None or occurred is None:
-        return None
-    return IncomingUpdate(owner_id, number, change, note_id, occurred, event_key)
+def _pages(base: str, token: str, path: str, **params: str) -> Iterator[list[dict[str, Any]]]:
+    page = 1
+    while True:
+        query = urlencode({**params, "per_page": PAGE_SIZE, "page": page})
+        data = gitlab_request(base, token, "GET", f"{path}?{query}")
+        if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+            raise TeamError("invalid GitLab feedback response", "invalid_gitlab_feedback")
+        yield data
+        if len(data) < PAGE_SIZE:
+            return
+        page += 1
+
+
+def _issue_updates(
+    base: str, token: str, path: str, owner_id: str, number: int, since: str,
+) -> Iterator[IncomingUpdate]:
+    for notes in _pages(base, token, path + "/notes", sort="desc", order_by="created_at"):
+        older_notes = False
+        for note in notes:
+            stamp = _timestamp(note.get("created_at"))
+            if stamp is None:
+                continue
+            if stamp < since:
+                older_notes = True
+                continue
+            note_id = _positive_id(note.get("id"))
+            if note_id is not None and not (note.get("system") or note.get("internal") or note.get("confidential")):
+                yield IncomingUpdate(owner_id, number, "reply", note_id, stamp, f"note:{note_id}")
+        if older_notes:
+            break
+
+    for states in _pages(base, token, path + "/resource_state_events"):
+        for event in states:
+            stamp = _timestamp(event.get("created_at"))
+            event_id = _positive_id(event.get("id"))
+            state = event.get("state")
+            if stamp and stamp >= since and event_id is not None:
+                if state == "closed":
+                    yield IncomingUpdate(owner_id, number, "closed", None, stamp, f"state:{event_id}")
+                elif state == "reopened":
+                    yield IncomingUpdate(owner_id, number, "reopened", None, stamp, f"state:{event_id}")
 
 
 def _publish(ctx: TeamContext, user_id: str) -> None:
     ctx.hub.deliver([{"type": CHANGED_EVENT, "user_id": user_id, "created_at": iso()}])
 
 
-def _project(ctx: TeamContext) -> tuple[str, str]:
-    settings = ctx.service.runtime_config()["settings"]
-    base = (settings.get("gitlab_base_url") or "").rstrip("/")
-    path = (settings.get("gitlab_project_path") or "").strip("/")
-    return (f"{base}/{path}/-/issues" if base and path else "", path)
+@dataclass(frozen=True)
+class FeedbackProject:
+    base: str
+    path: str
+
+    @property
+    def url(self) -> str:
+        return f"{self.base}/{self.path}/-/issues" if self.base and self.path else ""
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> FeedbackProject:
+        return cls(
+            (settings.get("gitlab_base_url") or "").rstrip("/"),
+            (settings.get("gitlab_project_path") or "").strip("/"),
+        )
 
 
 def _hash(value: str) -> str:
@@ -150,41 +162,65 @@ def _record(ctx: TeamContext, project_url: str, event: IncomingUpdate) -> None:
     _publish(ctx, event.owner_id)
 
 
+def sync(ctx: TeamContext, enabled_since: datetime) -> None:
+    settings = ctx.service.runtime_config()["settings"]
+    project = FeedbackProject.from_settings(settings)
+    token = settings.get("gitlab_token")
+    if not project.url or not isinstance(token, str) or not token:
+        return
+
+    cursor_key = f"gitlab.feedback_sync.{_hash(project.url)}"
+    started = now_dt()
+    through = started.isoformat(timespec="microseconds")
+    cursor = ctx.store.get_platform_setting(cursor_key)
+    if cursor is None:
+        # Include feedback received between enabling the sync and its first run.
+        initial = max(enabled_since, started - timedelta(seconds=SYNC_INTERVAL_SECONDS))
+        stamp = initial.isoformat(timespec="microseconds")
+        cursor = {"since": stamp, "through": stamp}
+        ctx.store.set_platform_setting(cursor_key, cursor)
+
+    # The overlap covers timestamps near the scan boundary. Stored GitLab IDs make replay safe.
+    overlap = datetime.fromisoformat(cursor["through"]) - SYNC_OVERLAP
+    since = max(cursor["since"], overlap.isoformat(timespec="microseconds"))
+    path = f"/projects/{quote(project.path, safe='')}/issues"
+    try:
+        base = normalize_instance_url(project.base)
+        pages = _pages(
+            base, token, path, updated_after=since, scope="all", state="all",
+            order_by="created_at", sort="asc",
+        )
+        for issues in pages:
+            for issue in issues:
+                owner_id, number = _owner(issue), _positive_id(issue.get("iid"))
+                if not owner_id or number is None or issue.get("confidential"):
+                    continue
+                try:
+                    for event in _issue_updates(base, token, f"{path}/{number}", owner_id, number, since):
+                        _record(ctx, project.url, event)
+                except GitLabHTTPError as error:
+                    # The issue can be deleted or made private between listing and reading it.
+                    if error.http_status != 404:
+                        raise
+    except TeamError as error:
+        # Keep the cursor until the whole scan succeeds. The scheduler retries on the next run.
+        log.warning("GitLab feedback sync failed (code=%s, upstream_status=%s)",
+                    error.code, getattr(error, "http_status", None))
+        return
+    ctx.store.set_platform_setting(cursor_key, {"since": cursor["since"], "through": through})
+
+
+def register_job(ctx: TeamContext) -> None:
+    enabled_since = now_dt()
+    ctx.jobs.add("gitlab-feedback-sync", SYNC_INTERVAL_SECONDS, lambda: sync(ctx, enabled_since), threaded=True)
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
-    @router.post(WEBHOOK_PATH, status_code=204)
-    async def feedback_hook(
-        request: Request,
-        x_gitlab_token: str | None = Header(default=None),
-    ) -> Response:
-        secret = await asyncio.to_thread(ctx.store.get_platform_setting, SETTINGS_KEY)
-        if not isinstance(secret, str) or not secret or not x_gitlab_token or not hmac.compare_digest(
-            secret.encode(), x_gitlab_token.encode(),
-        ):
-            raise TeamError("invalid feedback webhook token", "invalid_webhook_token", status=401)
-        raw = bytearray()
-        async for chunk in request.stream():
-            if len(raw) + len(chunk) > MAX_PAYLOAD_BYTES:
-                raise TeamError("feedback event is too large", "payload_too_large", status=413)
-            raw.extend(chunk)
-        try:
-            body = _fields(json.loads(raw))
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            raise TeamError("invalid feedback event", "invalid_request") from None
-        project_url, path = await asyncio.to_thread(_project, ctx)
-        if not project_url or _fields(body.get("project")).get("path_with_namespace") != path:
-            raise TeamError("unexpected feedback project", "invalid_request")
-        # GitLab reuses the delivery ID on retries. Recursive events can share an event UUID.
-        delivery_id = request.headers.get("webhook-id") or request.headers.get("idempotency-key")
-        event = _parse(body, delivery_id)
-        if event:
-            await asyncio.to_thread(_record, ctx, project_url, event)
-        return Response(status_code=204)
-
     @router.get("/v1/feedback-updates")
     def unread_feedback(user: dict = Depends(current_user)) -> dict:
-        project_url, _ = _project(ctx)
+        project_url = FeedbackProject.from_settings(ctx.service.runtime_config()["settings"]).url
         with ctx.store._session() as session:
             events = session.scalars(select(FeedbackUpdate).where(
                 FeedbackUpdate.user_id == user["id"],
@@ -202,7 +238,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/feedback-updates/read")
     def read_feedback(body: ReadBody, user: dict = Depends(current_user)) -> dict:
-        project_url, _ = _project(ctx)
+        project_url = FeedbackProject.from_settings(ctx.service.runtime_config()["settings"]).url
         with ctx.store._session() as session:
             result = session.execute(update(FeedbackUpdate).where(
                 FeedbackUpdate.user_id == user["id"],

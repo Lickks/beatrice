@@ -2593,6 +2593,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     service.notify_user_revoked = lambda user_id: team_ctx.hub.deliver([
         {"type": "session:revoked", "user_id": user_id},
     ])
+    from awb_cp import feedback_updates
+
+    feedback_updates.register_job(team_ctx)
     mount_team(app, team_ctx)
 
     # 控制面重启后已有在线节点和升级也有各自的截止时间。

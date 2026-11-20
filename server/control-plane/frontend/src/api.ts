@@ -975,9 +975,6 @@ export type ControlSettings = {
     token_configured?: boolean;
     token_fingerprint?: string | null;
     configured?: boolean;
-    feedback_webhook_configured?: boolean;
-    feedback_webhook_fingerprint?: string | null;
-    feedback_webhook_path?: string;
   };
   model_overrides?: Record<ModelEngine, Record<string, GlobalModelOverride>>;
   // 档位探测结果，按引擎各一份：{claude: {model_id: {...}}, codex: {...}}。
@@ -1018,8 +1015,6 @@ export type ControlSettingsPatch = {
   gitlab_project_path?: string;
   gitlab_token?: string;
   clear_gitlab_token?: boolean;
-  gitlab_feedback_webhook_secret?: string;
-  clear_gitlab_feedback_webhook_secret?: boolean;
 };
 
 export type GlobalModelConnectionTest = {

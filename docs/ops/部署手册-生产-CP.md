@@ -166,6 +166,6 @@ bash prepare-node-deployment.sh /path/to/control-plane.env
 
 ## GitLab 反馈更新
 
-在控制面管理端的「平台设置 → GitLab 反馈」保存 Webhook 密钥。进入配置中的 GitLab 项目，在 Settings → Webhooks 添加管理端显示的地址，把同一密钥填到 Secret token，并勾选 Comments 和 Issues。GitLab 需要能访问控制面对外地址。
+控制面每半小时同步一次反馈项目的回复和状态变更，使用「平台设置 → GitLab 反馈」配置的地址、项目路径和 Project Access Token。控制面需要能访问该 GitLab 地址。
 
-用 Beatrice 提交一条测试反馈，在 GitLab 添加可见回复，确认提交者的「问题反馈」出现未读提示。关闭后重新打开该 Issue，分别确认状态提醒。升级 SQL 新增 `feedback_updates` 表，已提交且保留提交者标签的反馈也会收到启用后的更新。
+用 Beatrice 提交一条测试反馈，在 GitLab 添加可见回复。下一次同步后，提交者的「问题反馈」会出现未读提示。关闭后重新打开该 Issue，可分别验证状态提醒。反馈表结构包含在控制面的初始化和升级 SQL 中。
