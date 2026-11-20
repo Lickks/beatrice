@@ -73,7 +73,7 @@ def _timestamp(value: Any) -> str | None:
     return utc.isoformat(timespec="microseconds")
 
 
-def _parse(body: dict[str, Any], event_uuid: str | None) -> IncomingUpdate | None:
+def _parse(body: dict[str, Any], delivery_id: str | None) -> IncomingUpdate | None:
     attrs = _fields(body.get("object_attributes"))
     kind = body.get("object_kind")
     note_id = None
@@ -101,7 +101,7 @@ def _parse(body: dict[str, Any], event_uuid: str | None) -> IncomingUpdate | Non
         issue = attrs
         change = "closed" if action == "close" else "reopened"
         occurred = _timestamp(attrs.get("updated_at"))
-        event_key = f"{action}:{event_uuid or occurred}"
+        event_key = f"{action}:{occurred}:{delivery_id or ''}"
     else:
         return None
     if issue.get("confidential"):
@@ -157,7 +157,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     async def feedback_hook(
         request: Request,
         x_gitlab_token: str | None = Header(default=None),
-        x_gitlab_event_uuid: str | None = Header(default=None),
     ) -> Response:
         secret = await asyncio.to_thread(ctx.store.get_platform_setting, SETTINGS_KEY)
         if not isinstance(secret, str) or not secret or not x_gitlab_token or not hmac.compare_digest(
@@ -176,7 +175,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         project_url, path = await asyncio.to_thread(_project, ctx)
         if not project_url or _fields(body.get("project")).get("path_with_namespace") != path:
             raise TeamError("unexpected feedback project", "invalid_request")
-        event = _parse(body, x_gitlab_event_uuid)
+        # GitLab reuses the delivery ID on retries. Recursive events can share an event UUID.
+        delivery_id = request.headers.get("webhook-id") or request.headers.get("idempotency-key")
+        event = _parse(body, delivery_id)
         if event:
             await asyncio.to_thread(_record, ctx, project_url, event)
         return Response(status_code=204)

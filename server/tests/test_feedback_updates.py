@@ -31,10 +31,11 @@ def test_feedback_delivery_and_read_are_private_and_idempotent() -> None:
         assert response.status_code == 200
         return response.json()["result"]["events"]
 
-    def deliver(body, token=SECRET, uuid="event-123"):
+    def deliver(body, token=SECRET, uuid="event-123", delivery_id="delivery-123"):
         return h.client.post(HOOK, json=body, headers={
             "X-Gitlab-Token": token,
             "X-Gitlab-Event-UUID": uuid,
+            "Idempotency-Key": delivery_id,
         }).status_code
 
     labels = [{"title": "bug"}, {"title": f"awb-operator:{owner['id']}"}]
@@ -58,7 +59,7 @@ def test_feedback_delivery_and_read_are_private_and_idempotent() -> None:
     assert deliver(note) == 204
     assert deliver(note, uuid="retried-note") == 204
     assert deliver(close) == 204
-    assert deliver(close) == 204
+    assert deliver(close, uuid="retried-close") == 204
     assert [event["kind"] for event in unread()] == ["closed", "reply"]
     assert unread()[-1]["noteId"] == 177
     old_ids = [event["id"] for event in unread()]
@@ -69,7 +70,7 @@ def test_feedback_delivery_and_read_are_private_and_idempotent() -> None:
 
     reopen = deepcopy(close)
     reopen["object_attributes"].update(action="reopen", updated_at="2026-11-20T12:00:00Z")
-    assert deliver(reopen, uuid="event-456") == 204
+    assert deliver(reopen, delivery_id="delivery-456") == 204
     other_device = {"headers": {"Authorization": f"Bearer {h.token_for(owner['id'])}"}}
     assert h.client.post(UNREAD + "/read", headers=other_device["headers"], json={"ids": old_ids}).status_code == 200
     assert deliver(note) == 204
