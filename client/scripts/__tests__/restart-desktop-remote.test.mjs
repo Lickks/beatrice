@@ -673,7 +673,7 @@ test("devEnvPrefix passes Beatrice product mode and control plane URL to Desktop
 		"win32",
 	);
 	assert.match(prefix, /set "AWB_PRODUCT_MODE=1"/);
-	assert.match(prefix, /set "AWB_CONTROL_PLANE_URL=http:\/\/10\.0\.9\.217:8788"/);
+	assert.match(prefix, /set "AWB_CONTROL_PLANE_URL=http:\/\/10\.0\.9\.227:8788"/);
 	assert.match(prefix, /set "AWB_ACC_NO_BACKGROUND_THROTTLE=1"/);
 });
 
