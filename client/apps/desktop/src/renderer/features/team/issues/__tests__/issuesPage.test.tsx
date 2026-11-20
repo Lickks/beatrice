@@ -165,7 +165,7 @@ describe('IssueBoardView', () => {
     confirmThree.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
     function Board() {
       const update = useUpdateIssue('s1');
-      return <IssueBoardView issues={[assigned]} onOpen={() => {}} onMove={() => {}}
+      return <IssueBoardView reorderable issues={[assigned]} onOpen={() => {}} onMove={() => {}}
         onPatch={(i, fields) => void update(i, fields, fields as Partial<TeamIssue>)} />;
     }
     render(<Board />);
@@ -265,7 +265,7 @@ describe('CreateIssueDialog drafts', () => {
       defaults={{ status: 'todo', parent_id: 'i-parent' }} />);
     const title = screen.getByLabelText('field.title');
     fireEvent.change(title, { target: { value: 'Keep this draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'field.parent', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'field.parent' }));
     await screen.findByRole('listbox', { name: 'field.parent' });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     fireEvent.pointerDown(document.querySelector('.modal-scrim')!, { pointerType: 'mouse', button: 0 });

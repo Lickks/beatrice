@@ -164,7 +164,7 @@ describe('侧栏置顶任务的状态圈（#9756）', () => {
   });
 });
 
-const PROJECT_PIN = (n: number): TeamPinItem => ({ id: `pp${n}`, item_type: 'project', item_id: `proj${n}`, title: `acc- 项目${n}`, status: '', status_category: '', status_color: '' });
+const PROJECT_PIN = (n: number): TeamPinItem => ({ id: `pp${n}`, item_type: 'project', item_id: `proj${n}`, title: `acc- 项目${n}`, status: '', status_category: null, status_color: '' });
 
 function LocProbe() {
   return <div data-testid="loc">{useLocation().pathname}</div>;
@@ -213,7 +213,7 @@ describe('侧栏置顶行的取消置顶与状态圈', () => {
 });
 
 describe('侧栏置顶的选中态与状态圈', () => {
-  const VIEW = (id: string, title: string): TeamPinItem => ({ id: `pv-${id}`, item_type: 'view', item_id: id, title, status: '', status_category: '', status_color: '' });
+  const VIEW = (id: string, title: string): TeamPinItem => ({ id: `pv-${id}`, item_type: 'view', item_id: id, title, status: '', status_category: null, status_color: '' });
 
   it('几个置顶视图只差 ?view=：只有当前这个是选中，普通任务列表时一个都不选中', () => {
     const pins = [VIEW('v1', 'acc- 视图一'), VIEW('v2', 'acc- 视图二')];

@@ -308,7 +308,7 @@ describe('comment tray uploads (acc)', () => {
   it('a reply box: a file dropped on its outer ring goes to the reply tray, the body stays AB, and the reply goes out as a plain attachment', async () => {
     upload.mockResolvedValue(blob('r1', 'acc-reply-ring.txt'));
     render(<CommentComposer issue={ISSUE} runs={[]} parentId="c1" />);
-    const box = screen.getByLabelText(/^comment\.replyPlaceholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    const box = screen.getByLabelText(/^comment\.replyPlaceholder/) as HTMLElement & { editor: { getJSON: () => unknown; commands: { insertContent: (t: string) => void } } };
     act(() => box.editor.commands.insertContent('AB'));
     const zone = document.querySelector('[data-comment-draft]') as HTMLElement;
     fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'acc-reply-ring.txt', { type: 'text/plain' })] } });

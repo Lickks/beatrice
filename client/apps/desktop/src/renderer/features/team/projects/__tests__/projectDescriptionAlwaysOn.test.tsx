@@ -45,7 +45,7 @@ describe('project description is always an editor', () => {
     const box = await screen.findByLabelText('detail.descriptionPlaceholder');
     expect(box.getAttribute('role')).toBe('textbox');
     for (const name of ['编辑', '保存', '取消', '编辑描述', 'detail.edit', 'detail.save', 'detail.cancel']) {
-      expect(screen.queryByRole('button', { name, exact: true })).toBeNull();
+      expect(screen.queryByRole('button', { name })).toBeNull();
     }
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });

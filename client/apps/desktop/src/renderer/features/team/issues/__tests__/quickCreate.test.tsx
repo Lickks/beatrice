@@ -61,7 +61,7 @@ const parent = {
   start_date: '2026-11-24',
   due_date: '2026-11-28',
   properties: { schedule: 'weekly', owner: 'member:removed' },
-} as TeamIssue;
+} as unknown as TeamIssue;
 
 // 编辑器聚焦会量光标位置，jsdom 没有布局
 const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };

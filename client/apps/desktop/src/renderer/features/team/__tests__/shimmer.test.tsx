@@ -83,7 +83,7 @@ describe('详情头部「N 个数字员工工作中」', () => {
 
 describe('子任务标题旁的「N 个数字员工在工作」', () => {
   it('子任务上有人在跑时扫光', () => {
-    const issue = { id: 'p1', space_id: 's1', identifier: 'ACM-1', labels: [] } as TeamIssue;
+    const issue = { id: 'p1', space_id: 's1', identifier: 'ACM-1', labels: [] } as unknown as TeamIssue;
     const c1 = { id: 'c1', space_id: 's1', identifier: 'C1', title: 'child', status: 'todo', status_category: 'unstarted', priority: 'high', labels: [], properties: {}, assignee_type: null, assignee_id: null, project_id: null } as unknown as TeamIssue;
     const { getByTestId } = render(
       <MemoryRouter>

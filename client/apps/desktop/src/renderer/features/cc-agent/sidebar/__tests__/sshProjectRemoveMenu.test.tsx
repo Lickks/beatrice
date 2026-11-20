@@ -55,7 +55,7 @@ const awbProject = { ...sshProject, projectKey: 'awb:app', workingDir: 'awb://ap
 
 function openMenuOn(name: string) {
   fireEvent.contextMenu(screen.getByText(name));
-  return screen.queryByRole('menuitem', { name: 'ccAgent.sidebar.projectAction.removeSshProject', exact: true });
+  return screen.queryByRole('menuitem', { name: 'ccAgent.sidebar.projectAction.removeSshProject' });
 }
 
 describe('sidebar project menu: remove an SSH project', () => {
@@ -72,7 +72,7 @@ describe('sidebar project menu: remove an SSH project', () => {
     render(<MemoryRouter><ProjectNode {...props(localProject)} /></MemoryRouter>);
     expect(openMenuOn('app')).toBeNull();
     // 对照：菜单确实打开了（本机项目的「从侧栏移除」在）
-    expect(screen.getByRole('menuitem', { name: 'ccAgent.sidebar.projectAction.removeFromSidebar', exact: true })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'ccAgent.sidebar.projectAction.removeFromSidebar' })).toBeTruthy();
   });
 });
 

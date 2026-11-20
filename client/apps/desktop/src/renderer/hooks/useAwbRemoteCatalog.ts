@@ -304,7 +304,7 @@ export function useAwbRemoteCatalog(
     };
     entry.listeners.add(onEvent);
     const team = window.electronAPI?.team;
-    if (entry.listeners.size === 1 && team?.onEvent && team?.startEvents) {
+    if (entry.listeners.size === 1 && typeof team?.onEvent === 'function' && typeof team?.startEvents === 'function') {
       entry.unsubscribeChanges = subscribeTeamEvents(event => {
         if (entryKey(resolvedAgent, currentIdentity()) !== entryKeyStr) return;
         if (event.type === 'model_catalog:changed' || (event.type === 'connection' && event.state === 'open')) {

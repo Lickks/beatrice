@@ -46,14 +46,14 @@ const update = (totalTokens: number): AgentTaskUpdate => ({
 
 describe('AgentTaskCard token 数随进度更新', () => {
   it('每来一次进度就显示最新的累计值，不停在第一次的数', () => {
-    const view = render(<AgentTaskCard toolCall={spawn} result={null} update={update(1_200)} />);
+    const view = render(<AgentTaskCard toolCall={spawn} update={update(1_200)} />);
     expect(view.container.textContent).toContain('chat.agentTask.tokens:{"count":"1.2k"}');
 
-    view.rerender(<AgentTaskCard toolCall={spawn} result={null} update={update(4_800)} />);
+    view.rerender(<AgentTaskCard toolCall={spawn} update={update(4_800)} />);
     expect(view.container.textContent).toContain('chat.agentTask.tokens:{"count":"4.8k"}');
     expect(view.container.textContent).not.toContain('"count":"1.2k"');
 
-    view.rerender(<AgentTaskCard toolCall={spawn} result={null} update={update(9_600)} />);
+    view.rerender(<AgentTaskCard toolCall={spawn} update={update(9_600)} />);
     expect(view.container.textContent).toContain('chat.agentTask.tokens:{"count":"9.6k"}');
   });
 });

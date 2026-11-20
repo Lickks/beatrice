@@ -132,7 +132,7 @@ describe('goal model', () => {
 
   it('builds the issue tree; orphans whose parent is outside the goal become roots', () => {
     const issue = (id: string, parent_id: string | null) =>
-      ({ id, identifier: id, title: id, status: 'todo', parent_id, creator_type: 'employee', creator_id: 'e1', assignee_type: null, assignee_id: null }) as const;
+      ({ id, identifier: id, title: id, status: 'todo', parent_id, creator_type: 'employee', creator_id: 'e1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' }) as const;
     const tree = buildIssueTree([issue('a', null), issue('b', 'a'), issue('c', 'b'), issue('d', 'outside')]);
     expect(tree.map((n) => n.issue.id)).toEqual(['a', 'd']);
     expect(tree[0].children[0].issue.id).toBe('b');
@@ -325,7 +325,7 @@ describe('GoalDetailPage', () => {
     blockers: [],
     issues: [
       { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'in_progress', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: 'employee', assignee_id: 'e1' },
-      { id: 'i2', identifier: 'S-2', title: 'Lint', status: 'todo', parent_id: 'i1', creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
+      { id: 'i2', identifier: 'S-2', title: 'Lint', status: 'todo', parent_id: 'i1', creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' },
     ],
     updates: [
       { id: 'u1', goal_id: 'g1', kind: 'comment', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'round 1 comment', event: '', created_at: '2026-10-02T00:00:00Z' },
@@ -349,9 +349,9 @@ describe('GoalDetailPage', () => {
       due_date: '2099-01-01',
       token_budget: 10000,
       issues: [
-        { id: 'i1', identifier: 'S-1', title: 'A', status: 'done', status_category: 'done', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
-        { id: 'i2', identifier: 'S-2', title: 'B', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
-        { id: 'i3', identifier: 'S-3', title: 'C', status: 'cancelled', status_category: 'closed', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
+        { id: 'i1', identifier: 'S-1', title: 'A', status: 'done', status_category: 'done', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' },
+        { id: 'i2', identifier: 'S-2', title: 'B', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' },
+        { id: 'i3', identifier: 'S-3', title: 'C', status: 'cancelled', status_category: 'closed', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' },
       ],
     }),
     '/team/v1/goals/g1/runs': [
@@ -465,7 +465,7 @@ describe('GoalDetailPage', () => {
   });
 
   it('renders the platform sentences of the timeline from their details; old ones without details keep their text', async () => {
-    const sys = { kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null };
+    const sys = { kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null } as const;
     respond({ '/team/v1/goals/g1': detail({ updates: [
       { id: 'p1', goal_id: 'g1', ...sys, content: 'Paused by a person. Resume it to go on.', details: { text: 'pause.manual' },
         event: 'paused', created_at: '2026-10-05T00:00:00Z' },
@@ -806,7 +806,7 @@ describe('GoalDetailPage', () => {
     const run = (id: string, over: Record<string, unknown>) => ({ ...goalRun(id, 'completed', '2026-10-01T00:00:00Z', 10), ...over });
     respond({
       '/team/v1/goals/g1': detail({
-        issues: [{ id: 'i1', identifier: 'S-1', title: 'Write tests', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: null, assignee_id: null }],
+        issues: [{ id: 'i1', identifier: 'S-1', title: 'Write tests', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: null, assignee_id: null, created_at: '2026-10-01T00:00:00Z' }],
         iterations: [
           iteration({ id: 'it2', seq: 2, phase: 'work', run_id: 'lead2', progress: null, started_at: '2026-10-02T00:00:00Z' }),
           iteration({ id: 'it1', seq: 1, run_id: 'lead1', evaluation_run_id: 'ev1', passed: 2, total: 2, started_at: '2026-10-01T00:00:00Z',

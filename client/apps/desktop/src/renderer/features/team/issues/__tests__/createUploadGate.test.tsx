@@ -162,7 +162,7 @@ describe('new issue dialog: the paperclip and drops outside the editor go to the
     upload.mockResolvedValueOnce({ id: 'f2', filename: 'ring.png', size_bytes: 1, content_type: 'image/png' });
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
-    const ed = (await screen.findByLabelText('create.descriptionPlaceholder')) as Ed & { editor: { commands: { setTextSelection: (n: number) => void } } };
+    const ed = (await screen.findByLabelText('create.descriptionPlaceholder')) as Ed & { editor: { commands: { insertContent: (text: string) => void; setTextSelection: (n: number) => void } } };
     act(() => ed.editor.commands.insertContent('AB'));
     act(() => ed.editor.commands.setTextSelection(2));
     pickFile(new File(['x'], 'clip.txt', { type: 'text/plain' }));

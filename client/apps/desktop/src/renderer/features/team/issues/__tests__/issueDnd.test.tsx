@@ -128,7 +128,7 @@ describe('看板拖拽（手动排序）', () => {
     expect(inCol('in_progress')).toEqual(['c', 'd', 'a']);
     expect(inCol('todo')).toEqual(['b']);
     // 新数据到了就按数据画
-    const moved = mk().map((i) => (i.id === 'a' ? { ...i, status: 'in_progress', status_category: 'started', position: 6 } : i));
+    const moved = mk().map((i) => (i.id === 'a' ? { ...i, status: 'in_progress', status_category: 'started' as const, position: 6 } : i));
     rerender(<IssueBoardView {...props} issues={moved} />);
     expect(inCol('in_progress')).toEqual(['c', 'a', 'd']);
   });

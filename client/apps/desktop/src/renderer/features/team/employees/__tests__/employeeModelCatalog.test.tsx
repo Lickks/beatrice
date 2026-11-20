@@ -66,7 +66,7 @@ vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
 
 import { useState } from 'react';
 
-import type { EmployeeDraft } from '../../api';
+import type { EmployeeDraft } from '../types';
 import { EngineModelFields, RuntimeFields } from '../EmployeeForm';
 
 afterEach(() => cleanup());

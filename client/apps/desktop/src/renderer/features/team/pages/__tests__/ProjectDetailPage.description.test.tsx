@@ -73,7 +73,7 @@ describe('ProjectDetailPage description', () => {
     expect(editor.getAttribute('role')).toBe('textbox');
     await waitFor(() => expect(editor.querySelector('h2')?.textContent).toBe('目标'));
     for (const name of ['编辑', '保存', '取消', '编辑描述', 'detail.edit', 'detail.save', 'detail.cancel', 'action.edit', 'action.save']) {
-      expect(screen.queryByRole('button', { name, exact: true })).toBeNull();
+      expect(screen.queryByRole('button', { name })).toBeNull();
     }
   });
 });

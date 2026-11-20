@@ -24,7 +24,7 @@ const session = {
   messageCount: 3,
 } as unknown as Session;
 
-const pill = () => screen.queryByRole('button', { name: '归档', exact: true });
+const pill = () => screen.queryByRole('button', { name: '归档' });
 
 function renderRow(onAction = vi.fn()) {
   render(
@@ -90,7 +90,7 @@ describe('侧栏会话行的归档确认', () => {
       />,
     );
     expect(pill()).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '取消归档', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: '取消归档' }));
     expect(onAction).toHaveBeenCalledWith('s1', 'unarchive');
   });
 });

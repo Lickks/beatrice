@@ -216,7 +216,7 @@ function IssueMenuItems({
   onDeleted,
 }: {
   issue: TeamIssue;
-  change: (patch: Record<string, unknown>) => Promise<void>;
+  change: (patch: Record<string, unknown>) => Promise<TeamIssue | null>;
   open: (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create') => void;
   /** 进入的状态会交接：先确认 */
   onStatus: (status: string) => void;
@@ -438,7 +438,7 @@ function AssigneeSubMenu({
   current: currentLabel,
 }: {
   issue: TeamIssue;
-  change: (patch: Record<string, unknown>) => Promise<void>;
+  change: (patch: Record<string, unknown>) => Promise<TeamIssue | null>;
   /** 侧栏精简菜单在触发行右边写当前负责人 */
   current?: string;
 }) {
@@ -512,7 +512,7 @@ function SidebarMenuItems({
   onStopRun,
 }: {
   issue: TeamIssue;
-  change: (patch: Record<string, unknown>) => Promise<void>;
+  change: (patch: Record<string, unknown>) => Promise<TeamIssue | null>;
   onStatus: (status: string) => void;
   onStopRun?: (run: TeamRun) => void;
 }) {

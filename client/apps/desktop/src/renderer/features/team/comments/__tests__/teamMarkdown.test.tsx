@@ -42,7 +42,7 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     const inventory = [descriptionImage, ...oldAttachments, recent];
     const entry = (first: TimelineAttachment, attachments: TimelineAttachment[]) => ({
       id: first.comment_id!, created_at: first.comment_created_at!, content: first.comment_content!, attachments,
-    }) as TeamComment;
+    }) as unknown as TeamComment;
     const description = { content: '![Cover](attachment://description)', attachments: [descriptionImage] };
     const ids = (comments: TeamComment[]) => collectIssuePreviewSequence(description, comments, inventory).map((file) => file.blob_id);
     const expected = ['description', 'old-second', 'old', 'attachment-card', 'removed-from-body', 'recent'];
@@ -118,7 +118,7 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
 
 describe('评论里的表格', () => {
   it('展开后可排序、筛选，复制为 CSV / Markdown', () => {
-    const writeText = vi.fn(async () => {});
+    const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const table = '| 名称 | 数量 |\n| --- | --- |\n| acc-b | 10 |\n| acc-a | 9 |\n| acc-c |  |\n| acc-d | 2 |';
     render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={table} /></IssueCatalogProvider>);

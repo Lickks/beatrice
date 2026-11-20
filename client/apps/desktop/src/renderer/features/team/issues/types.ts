@@ -263,6 +263,7 @@ export type TimelineEntry = ActivityEntry | (TeamComment & { comment_type: TeamC
 
 export interface TeamMember {
   user_id: string;
+  kind?: 'human' | 'ai';
   role: 'owner' | 'admin' | 'member';
   username: string;
   display_name: string;

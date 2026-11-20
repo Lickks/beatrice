@@ -483,7 +483,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         const result = await fileBrowserApiFor(deviceId).writeFile({
           workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: targetId,
         });
-        return result.ok ? { ...result, data: { ...result.data, targetId } } : result;
+        return result.ok ? { ...result, targetId } : result;
       },
       committed: (next, changed, result, options) => {
         // Always advance this file's baseline, even after unmount: a queued

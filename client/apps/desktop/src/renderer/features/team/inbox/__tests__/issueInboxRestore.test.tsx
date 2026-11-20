@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(async () => ({})) }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(async (_path: string) => ({})) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast }));

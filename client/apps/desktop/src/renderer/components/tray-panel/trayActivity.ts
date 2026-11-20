@@ -32,7 +32,7 @@ export function useSoloTrayActivity(open: OpenRoute) {
     if (state?.phase === 'running' || state?.currentTurnActive) running.push(row);
   }
   const common = { loading: isLoading, failed: !!error };
-  return { unread: { ...common, rows: unread }, running: { ...common, rows: running }, refresh: () => void refreshSessions() };
+  return { unread: { ...common, rows: unread }, running: { ...common, rows: running }, refresh: (): void => { void refreshSessions(); } };
 }
 
 export function useTeamTrayActivity(spaceId: string, open: OpenRoute) {

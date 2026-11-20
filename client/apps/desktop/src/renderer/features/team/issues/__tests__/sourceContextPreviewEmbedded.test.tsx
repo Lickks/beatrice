@@ -39,8 +39,11 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { TeamApiError } from '../../api';
+import { CommentFocusContext, type CommentFocus } from '../detail/commentFocus';
+import { Timeline } from '../detail/Timeline';
+import type { TeamComment, TeamIssue, TimelineEntry } from '../types';
 
-const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as unknown as TeamIssue;
 
 // 编辑器自动聚焦会量光标位置，jsdom 没有布局
 const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };

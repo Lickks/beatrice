@@ -32,7 +32,7 @@ describe('awaitsReplyFrom', () => {
     expect(awaitsReplyFrom(wait({ filter_actor_type: null, filter_actor_id: null }), 'me')).toBe(false); // 等任意人
     expect(awaitsReplyFrom(wait({ filter_actor_type: 'employee' }), 'me')).toBe(false);
     expect(awaitsReplyFrom(wait({ event_types: ['comment.created', 'issue.updated'] }), 'me')).toBe(false);
-    expect(awaitsReplyFrom(wait({ kind: 'schedule' } as Partial<Wakeup>), 'me')).toBe(false);
+    expect(awaitsReplyFrom(wait({ kind: 'at' }), 'me')).toBe(false);
   });
 });
 
