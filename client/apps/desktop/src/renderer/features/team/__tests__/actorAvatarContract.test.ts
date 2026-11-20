@@ -6,7 +6,7 @@
  * 这里静态守住三条：
  * 1. 团队页面画成员 / 数字员工 / 小队头像一律走 `ActorAvatar` / `ActorFace`，不直接用 `<Avatar>` / `<AvatarFace>`；
  * 2. `ActorAvatar` / `ActorFace` 必须同时给 `type` 和 `id`；
- * 3. 字典只挂在两个外壳上（主窗口、独立任务窗口，都用 `SpaceCatalogProvider`），页面不自己包；
+ * 3. 团队外壳提供字典，外壳外的团队入口按所在空间挂字典，团队页面不自己包；
  * 4. 服务端数据只缓存在 `teamQueryClient` 里（实时事件按 key 失效），不另起模块级缓存：
  *    自己存的 Map 收不到改名、换头像、改状态的事件，只能等 TTL 过期。
  */
@@ -26,13 +26,17 @@ const DIRECT_AVATAR_ALLOWED = new Map<string, string>([
   ['templates/TemplateDetail.tsx', '模板里的员工 / 小队是模板自带的定义，不是空间里的对象，没有 id；新建空间引导页（外壳外）也用它'],
 ]);
 
-// 设置页里团队空间那一块（TeamSettingsSection）不在 Team 外壳里，自己挂字典
-const CATALOG_SHELLS = new Set(['TeamLayout.tsx', 'TeamIssueWindowLayout.tsx', 'issues/catalog.tsx', 'pages/settings/TeamSettingsSection.tsx']);
+const CATALOG_SHELLS = new Set([
+  'TeamLayout.tsx', 'TeamIssueWindowLayout.tsx', 'issues/catalog.tsx',
+  'pages/settings/TeamSettingsSection.tsx', // Team 设置可能在 Solo 外壳打开
+  'comments/TeamRefChip.tsx', // Solo 对话里按引用所属空间读取团队字典
+]);
 
 // 模块级缓存的例外：存的不是会被别人改掉的服务端数据
 const MODULE_CACHE_ALLOWED = new Map<string, string>([
   ['issues/createFields.ts', '本机 localStorage 里的建任务表单偏好'],
   ['issues/issueRefs.ts', '任务编号 → 任务 id，编号不会换任务'],
+  ['issues/detail/IssueFind.tsx', 'Markdown 字符串到可见文字的纯计算，不按任务 ID 缓存服务端记录'],
   ['comments/richCode.tsx', '编辑器文档节点 → 代码高亮结果，纯本地计算'],
 ]);
 

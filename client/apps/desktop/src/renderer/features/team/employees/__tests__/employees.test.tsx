@@ -925,7 +925,7 @@ describe('EmployeeDetailPage', () => {
     const options = await screen.findAllByRole('option');
     expect(options).toHaveLength(1);
     expect(options[0].textContent).toContain('Bob');
-    fireEvent.click(screen.getByRole('option', { name: 'Bob' }));
+    fireEvent.click(options[0]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'transfer.confirm' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/transfer', { owner_id: 'u2' }));
   });

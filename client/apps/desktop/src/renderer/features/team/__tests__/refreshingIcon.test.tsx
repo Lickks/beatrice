@@ -8,7 +8,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }
 import { TeamPage } from '../components/TeamPage';
 
 const page = (refreshing: boolean) => (
-  <TeamPage title="t" icon={ListTodo} refreshing={refreshing}>
+  <TeamPage title="t" icon={ListTodo} refreshing={refreshing} headerVariant="list">
     body
   </TeamPage>
 );

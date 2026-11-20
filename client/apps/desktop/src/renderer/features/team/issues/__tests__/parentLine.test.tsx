@@ -42,7 +42,7 @@ describe('ParentLine', () => {
     expect(screen.getByText('ACM-7')).toBeTruthy();
     expect(screen.getByText('Ship it')).toBeTruthy();
     await waitFor(() => expect(document.querySelector('[data-parent-progress]')?.textContent).toBe('2/4'));
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/p1/children');
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/p1/children', expect.any(AbortSignal));
     fireEvent.click(document.querySelector('[data-parent-line]')!);
     expect(screen.getByTestId('where').textContent).toMatch(/issues\/p1$/);
   });

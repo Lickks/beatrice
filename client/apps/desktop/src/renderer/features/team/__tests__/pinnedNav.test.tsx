@@ -120,6 +120,7 @@ describe('侧栏置顶任务的右键菜单（#9749）', () => {
       'detail.openInWindow',
       'detail.unpin',
       'menu.copyIdentifier',
+      'menu.copyTitleLink',
     ]);
     expect(screen.queryByText('menu.rename')).toBeNull();
     expect(screen.queryByText('detail.delete')).toBeNull();
@@ -155,7 +156,7 @@ describe('侧栏置顶任务的状态圈（#9756）', () => {
   it('点状态圈直接在原地弹出状态列表，选一个就写服务端，不打开任务', async () => {
     renderPins();
     fireEvent.click(screen.getByRole('button', { name: 'field.status' }));
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1', expect.any(AbortSignal)));
     // 系统状态的名字走 statusName.<key>（测试里 t 原样返回 key）
     const option = await screen.findByText('statusName.done');
     fireEvent.click(option);

@@ -273,7 +273,7 @@ describe('TeamSearch', () => {
       return Promise.resolve([]);
     });
     const input = await open();
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/projects'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.any(AbortSignal)));
     fireEvent.change(input, { target: { value: 'login' } });
     await screen.findByRole('option', { name: /ACM-2/ });
     expect(options()).toEqual(['🚀Login revampstatus.planned', 'ACM-2login new', 'ACM-1login old']);
