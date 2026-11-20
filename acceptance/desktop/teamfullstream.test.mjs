@@ -1,6 +1,6 @@
 // 完整共享信息流 D-1958..D-1961、D-2022（计划清单置顶胶囊）、D-2110（两个窗口同看一段聊天）。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, openTeamQuickChat, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
 
 let page;
 let browser;
@@ -63,7 +63,7 @@ async function fixture(engine, kind, run) {
     await api('POST', `/projects/${project.id}/resources`, resource);
     // 从真实浮窗发首条消息，建立它的「上次对话」和公开任务引用，供停靠窗继续同一聊天。
     await go(page, `#/team/${space.id}/inbox`);
-    await press(page.locator('[data-floating-chat="fab"]'));
+    await openTeamQuickChat(page);
     await input(floating()).waitFor();
     await press(floating().getByRole('button', { name: '添加', exact: true }));
     await press(page.getByRole('menuitem', { name: '项目上下文', exact: true }));
@@ -103,7 +103,7 @@ async function send(ctx, text, expected, view = page) {
 }
 async function openFloating(ctx) {
   await go(page, `#/team/${ctx.space.id}/inbox`);
-  await press(page.locator('[data-floating-chat="fab"]'));
+  await openTeamQuickChat(page, ctx.chat.id);
   await input(floating()).waitFor();
   await stream(floating()).getByText(ctx.ready, { exact: true }).waitFor();
   return floating();

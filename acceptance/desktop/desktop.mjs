@@ -177,6 +177,22 @@ export async function press(locator, { retries = 3 } = {}) {
   throw lastError;
 }
 
+export function quickChatEntry(page) {
+  return page.getByTestId('quick-chat-bar').getByRole('button', { name: '问 Beatrice', exact: true })
+    .or(page.locator('[data-floating-chat="fab"]'));
+}
+
+export async function openTeamQuickChat(page, chatId) {
+  await quickChatEntry(page).waitFor();
+  const history = page.getByTestId('quick-chat-bar').getByRole('button', { name: '最近对话', exact: true });
+  if (chatId && await history.isVisible()) {
+    await press(history);
+    await press(page.locator(`[role="menuitem"][data-quick-chat-id="${chatId}"]`));
+    return;
+  }
+  await press(quickChatEntry(page));
+}
+
 /** 自绘下拉（SelectField）：点开触发器，再点选项。pick 用 { value } 按选项值选，或 { label } 按显示文案选。 */
 export async function pickOption(trigger, pick) {
   await press(trigger);

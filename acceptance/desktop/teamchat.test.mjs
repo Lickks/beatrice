@@ -6,13 +6,13 @@
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行第二行扫光「正在回复…」、保留时间，运行行转圈计秒；D-393 「私聊」任务 chip 只写编号、停靠和抽屉同一种底色。
 // D-1323 滚到顶自动补更早的消息。
 // D-1364 侧栏「对话」行的未读数。
-// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「私聊」开着时让开、偏好设置可关）。
+// D-1921 Team / Solo 共用的快捷对话底栏，Team 对话页或打开「私聊」时让位。
 // D-1980 浮动面板 / 「私聊」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标。
 // D-2247 回复里裸写的任务编号变成任务卡片；D-2258 连问 5 个列任务的问题，回复里卡片旁不再重复任务标题。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, openTeamQuickChat, PASSWORD, press, quickChatEntry, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -614,18 +614,20 @@ test(acc.case('D-1521', '对话列表行悬停：置顶 / 归档图标直接点�
   assert.equal(await row.getByRole('button', { name: '置顶', exact: true }).count(), 0, '已归档的行不该有「置顶」');
 });
 
-const fab = () => page.locator('[data-floating-chat="fab"]');
+const teamQuickChat = () => quickChatEntry(page);
 const floatPanel = () => page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
 
-test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、接着上次对话，对话页和「私聊」开着时让开，偏好设置可关'), async () => {
+test(acc.case('D-1921', 'Team 和 Solo 共用底栏，Team 能新建并从历史继续对话'), async () => withViewport(1440, 900, async () => {
   const { space, emp } = await spaceWithEmployee();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('float'), status: 'backlog', suppress_run: true } });
-  const toggle = () => page.getByRole('switch', { name: '显示右下角对话按钮', exact: true });
+  const toggle = () => page.getByRole('switch', { name: '显示快捷对话', exact: true });
   try {
     await go(page, `#/team/${space.id}/inbox`);
-    await press(fab());
+    const bar = page.getByTestId('quick-chat-bar');
+    await bar.waitFor();
+    const teamBar = await bar.boundingBox();
+    await openTeamQuickChat(page);
     await floatPanel().waitFor();
-    assert.equal(await fab().count(), 0, '面板开着时浮钮应收起');
     assert.ok((await floatPanel().locator('[data-chat-identity]').first().textContent()).startsWith(emp.name), '默认员工不是空间里的数字员工');
     await floatPanel().getByRole('textbox', { name: '消息', exact: true }).fill('acc-浮动对话');
     await press(floatPanel().getByRole('button', { name: '发送', exact: true }));
@@ -635,43 +637,49 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
 
     await press(floatPanel().getByRole('button', { name: '最小化', exact: true }));
     await floatPanel().waitFor({ state: 'detached' });
-    await press(fab());
+    await openTeamQuickChat(page, chat.id);
     await floatPanel().locator('[data-role="user"]').getByText('acc-浮动对话').waitFor();
 
     await press(floatPanel().getByRole('button', { name: '在对话页打开', exact: true }));
     await page.locator(`[data-chat-id="${chat.id}"]`).first().waitFor();
-    assert.equal(await fab().count() + await floatPanel().count(), 0, '对话页不该有浮动对话');
+    assert.equal(await teamQuickChat().count() + await floatPanel().count(), 0, '对话页不该有浮动对话');
     await go(page, `#/team/${space.id}/inbox`);
-    await fab().waitFor();
+    await teamQuickChat().waitFor();
     assert.equal(await floatPanel().count(), 0, '从对话页回来面板不该自己弹出');
 
     await go(page, `#/team/${space.id}/issues/${issue.id}`);
-    await fab().waitFor();
+    await teamQuickChat().waitFor();
     await press(askButton());
     await dock().waitFor();
-    await fab().waitFor({ state: 'detached' });
+    await teamQuickChat().waitFor({ state: 'detached' });
     await press(dock().getByRole('button', { name: '关闭', exact: true }));
-    await fab().waitFor();
+    await teamQuickChat().waitFor();
 
     await go(page, `#/settings?space=${space.id}&team=preferences`);
-    assert.equal(await toggle().getAttribute('aria-checked'), 'true', '默认应显示浮动对话按钮');
+    assert.equal(await toggle().getAttribute('aria-checked'), 'true', '默认应显示快捷对话');
     await press(toggle());
     await go(page, `#/team/${space.id}/inbox`);
     await page.waitForTimeout(1000);
-    assert.equal(await fab().count(), 0, '关掉之后不该有浮钮');
+    assert.equal(await teamQuickChat().count(), 0, '关掉之后不该有快捷对话入口');
     await go(page, `#/settings?space=${space.id}&team=preferences`);
     await press(toggle());
     await go(page, `#/team/${space.id}/inbox`);
-    await fab().waitFor();
+    await teamQuickChat().waitFor();
 
-    await go(page, '#/cc-agent');
-    await page.waitForTimeout(1000);
-    assert.equal(await fab().count(), 0, 'Solo 模式不该有浮动对话按钮');
+    await go(page, '#/cc-agent/new');
+    await bar.waitFor();
+    assert.deepEqual(await bar.boundingBox(), teamBar, '两种模式的底栏位置和高度应一致');
+    await press(bar.getByRole('button', { name: '问 Beatrice', exact: true }));
+    const soloPanel = page.getByTestId('solo-quick-chat-panel');
+    await soloPanel.locator('[contenteditable="true"]').first().waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '#/cc-agent/new', 'Solo 浮动输入框不离开当前页面');
+    await press(soloPanel.getByRole('button', { name: '最小化', exact: true }));
+    await soloPanel.waitFor({ state: 'hidden' });
   } finally {
     await go(page, `#/settings?space=${space.id}&team=preferences`);
     if ((await toggle().getAttribute('aria-checked')) !== 'true') await press(toggle());
   }
-});
+}));
 
 test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「标题 ▾」历史对话下拉，能切换、记住、归档后切到相邻的'), async () => {
   const { space, emp } = await spaceWithEmployee();
@@ -680,7 +688,7 @@ test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「�
   const history = () => floatPanel().getByRole('button', { name: '历史对话', exact: true });
   const titleOf = () => floatPanel().locator('header [data-chat-title]').textContent();
   await go(page, `#/team/${space.id}/inbox`);
-  await press(fab());
+  await openTeamQuickChat(page);
   await press(floatPanel().getByRole('button', { name: '新对话', exact: true }));
   await until(async () => (await titleOf()) === '新对话', '浮动面板没有回到新对话');
   await press(history());
@@ -690,7 +698,7 @@ test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「�
   await press(row(x));
   await until(async () => (await titleOf()) === x.title, '点历史里的 X 后头部标题没换成 X');
   await press(floatPanel().getByRole('button', { name: '最小化', exact: true }));
-  await press(fab());
+  await openTeamQuickChat(page, x.id);
   await until(async () => (await titleOf()) === x.title, '关掉再打开没有接着 X');
 
   await press(history());

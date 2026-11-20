@@ -1,7 +1,7 @@
 // Team · 浮动对话冷开（桌面）：D-2066。参考 Multica #9737。
 // 团队空间经控制面对外接口准备；收尾删团队空间。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, openTeamQuickChat, PASSWORD, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -44,15 +44,22 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-2066', '重新打开桌面后第一次进 acc- 团队空间的收件箱，直接点右下角对话按钮 → 浮动面板头部「新对话」「标题 ▾」和关闭按钮立刻可见，消息区先是骨架；列表回来后接着上次的对话'), async () => {
+test(acc.case('D-2066', '重新打开桌面后第一次进 acc- 团队空间的收件箱，直接点「问 Beatrice」 → 浮动面板立即可最小化，列表回来后可开始新对话'), async () => {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  const employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('float-employee'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: employee.username });
+  });
   await go(page, `#/team/${space.id}/inbox`);
   // 刷新会清掉内存里的查询缓存，等同于冷开
   await page.reload();
-  await press(page.locator('[data-floating-chat="fab"]'));
+  await openTeamQuickChat(page);
   const panel = page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
-  await seen(panel.getByRole('button', { name: '关闭', exact: true }), '浮动面板的关闭按钮没有立刻出现', 1_500);
-  await seen(panel.getByRole('button', { name: '新对话' }).first(), '浮动面板头部没有「新对话」', 1_500);
+  await seen(panel.getByRole('button', { name: '最小化', exact: true }), '浮动面板的最小化按钮没有立刻出现', 1_500);
+  await seen(panel.getByRole('button', { name: '新对话' }).first(), '数据加载后浮动面板头部没有「新对话」');
 });

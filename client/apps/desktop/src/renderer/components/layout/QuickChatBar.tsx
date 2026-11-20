@@ -85,7 +85,7 @@ export function QuickChatActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="max-h-[50vh] w-72 overflow-y-auto">
         {items.length ? items.map((chat) => (
-          <DropdownMenuItem key={chat.id} onSelect={() => onSelect(chat.id)} title={status(chat) ? status(chat) + ' · ' + chat.title : chat.title}>
+          <DropdownMenuItem key={chat.id} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)} title={status(chat) ? status(chat) + ' · ' + chat.title : chat.title}>
             {activity(chat)}
             <span className="min-w-0 flex-1 truncate">{chat.title}</span>
             {status(chat) && <span className="shrink-0 text-xs text-muted-foreground">{status(chat)}</span>}
