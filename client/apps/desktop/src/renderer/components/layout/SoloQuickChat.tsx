@@ -1,4 +1,4 @@
-import { ExternalLink, MessageCircle, Minus } from 'lucide-react';
+import { ChevronDown, Expand, ExternalLink, MessageCircle, Minus, Plus, Shrink } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -11,44 +11,60 @@ import { useRunningSessionIds } from '@/hooks/useSessionRunningStatus';
 import { resolveAgentIslandVisibleSessionIdFromPath } from '@/lib/agentIslandVisibleSessionRoute';
 import { isOrcaWorkerSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { cn } from '@/lib/utils';
-import { clearSessionAttention, useSessionAttentionSnapshot } from '@/lib/sessionAttentionStore';
+import { clearSessionAttention, useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import { setFloatingChatExpanded, setFloatingChatSize, useFloatingChatState } from '@/features/team/chat/floatingChatStore';
 import { shortcutLayerOpen } from '@/features/team/useTeamShortcut';
 import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 
-import { QuickChatActions, QuickChatBar, useQuickChatRecents } from './QuickChatBar';
+import { QuickChatResizeHandles, useQuickChatPanelSize } from './QuickChatPanelSize';
+import { QuickChatActions, QuickChatBar, QuickChatHistory, useQuickChatRecents } from './QuickChatBar';
 
-export function SoloQuickChat({ narrow }: { narrow: boolean }) {
+export function SoloQuickChat({ narrow, contentWidth }: { narrow: boolean; contentWidth?: number }) {
   const { dataOwnerId } = useAuth();
-  return <SoloQuickChatForOwner key={dataOwnerId ?? 'anonymous'} narrow={narrow} owner={dataOwnerId ?? 'anonymous'} />;
+  return <SoloQuickChatForOwner key={dataOwnerId ?? 'anonymous'} narrow={narrow} contentWidth={contentWidth} owner={dataOwnerId ?? 'anonymous'} />;
 }
 
-function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: string }) {
+function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolean; contentWidth?: number; owner: string }) {
   const { t } = useTranslation();
+  const { t: tChat } = useTranslation('teamChat');
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const mainSessionId = resolveAgentIslandVisibleSessionIdFromPath(pathname) ?? undefined;
   const { sessions } = useCCSessions();
   const runningSessionIds = useRunningSessionIds();
-  const notifications = useSessionAttentionSnapshot();
-  const { ids: visited, remember } = useQuickChatRecents('solo:' + owner);
+  const attention = useSessionAttentionKinds();
+  const { ids: visited, remember, forget } = useQuickChatRecents('solo:' + owner);
+  const { ids: readErrors, remember: readError, forget: resetReadError } = useQuickChatRecents('solo-read-error:' + owner, Infinity);
+  const { size, expanded } = useFloatingChatState();
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const draftRequest = useRef(0);
   const draftScope = useId().replace(/[^a-z0-9_-]/gi, '');
   const [hasDraft, setHasDraft] = useState(false);
+  const resize = useQuickChatPanelSize(narrow || !open ? null : panel, size, expanded, setFloatingChatSize, setFloatingChatExpanded);
+  const viewingId = open && sessionId ? sessionId : mainSessionId;
+  const seenError = viewingId && attention.get(viewingId) === 'error' ? viewingId : undefined;
+  useEffect(() => {
+    for (const id of readErrors) {
+      if (id !== seenError && (attention.get(id) !== 'error')) resetReadError(id);
+    }
+    if (seenError && !readErrors.includes(seenError)) readError(seenError);
+  }, [attention, readError, readErrors, resetReadError, seenError]);
   const conversations = sessions
     .filter((session) => session.status === 'active' && session.source !== 'side-chat' && !isOrcaWorkerSession(session))
     .map((session) => ({
       id: session.id,
       title: session.title || t('quickChat.untitled'),
       running: runningSessionIds.has(session.id),
-      unread: notifications.has(session.id),
+      unread: attention.has(session.id) &&
+        (attention.get(session.id) !== 'error' || (session.id !== seenError && !readErrors.includes(session.id))),
     }));
 
   const close = () => setOpen(false);
   const selected = sessionId ? sessions.find((session) => session.id === sessionId) : null;
-  const onNew = () => {
-    if (open && !sessionId) {
+  const onNew = (toggle = true) => {
+    if (open && !sessionId && toggle) {
       close();
       return;
     }
@@ -59,15 +75,20 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
     setSessionId(null);
     setOpen(true);
   };
-  const onSelect = (id: string) => {
+  const onSelect = (id: string, toggle = true) => {
     if (mainSessionId === id || (open && sessionId === id)) {
-      close();
+      if (toggle || mainSessionId === id) close();
       return;
     }
     clearSessionAttention(id);
+    if (attention.get(id) === 'error') readError(id);
     remember(id);
     setSessionId(id);
     setOpen(true);
+  };
+  const onForget = (id: string) => {
+    forget(id);
+    if (open && sessionId === id) close();
   };
   const request = draftRequest.current;
   const onSessionCreated = useCallback((id: string) => {
@@ -85,11 +106,14 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
   return (
     <>
       {(hasDraft || (open && sessionId && sessionId !== mainSessionId)) && (
-        <aside data-testid="solo-quick-chat-panel" aria-label={t('quickChat.ask')}
+        <div className={cn('pointer-events-none absolute inset-x-0 top-0', narrow ? 'bottom-0' : 'bottom-[29px] left-auto w-full')}
+          style={narrow ? undefined : { width: contentWidth || undefined }}>
+        <aside ref={setPanel} data-testid="solo-quick-chat-panel" aria-label={t('quickChat.ask')}
+          style={narrow ? undefined : { width: resize.width, height: resize.height }}
           className={cn(
-            'absolute right-0 top-[46px] bottom-0 z-40 flex min-h-0 flex-col overflow-hidden border-sidebar-border bg-[var(--surface)] shadow-xl',
-            narrow ? 'w-[min(460px,calc(100%_-_48px))] border-l'
-              : 'bottom-[45px] right-4 top-auto h-[min(660px,calc(100%_-_100px))] w-[min(520px,calc(100%_-_32px))] rounded-xl border',
+            'absolute right-0 top-[46px] bottom-0 z-40 flex min-h-0 flex-col overflow-hidden pointer-events-auto border-sidebar-border bg-[var(--surface)] shadow-xl',
+            narrow ? 'w-[min(420px,calc(100%_-_48px))] border-l'
+              : 'bottom-4 right-4 top-auto max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] rounded-xl border',
             !open && 'hidden',
           )}
           onKeyDown={(event) => {
@@ -98,8 +122,18 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
           }}
           tabIndex={-1}
         >
-          <div className="flex h-10 shrink-0 items-center gap-1 border-b border-sidebar-border px-3 text-sm">
-            <span className="min-w-0 flex-1 truncate" title={selected?.title}>{selected?.title || t('quickChat.ask')}</span>
+          {!narrow && <QuickChatResizeHandles resize={resize} />}
+          <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--border-default)] px-3 text-sm">
+            <button type="button" aria-label={tChat('window.newChat')} title={tChat('window.newChat')}
+              className="shrink-0 rounded-md p-1.5 hover:bg-sidebar-item-hover" onClick={() => onNew(false)}>
+              <Plus size={16} aria-hidden />
+            </button>
+            <QuickChatHistory label={tChat('dock.history')} side="bottom" conversations={conversations}
+              onSelect={(id) => onSelect(id, false)} className="shrink">
+              <span className="min-w-0 truncate" title={selected?.title}>{selected?.title || tChat('window.newChat')}</span>
+              <ChevronDown size={13} aria-hidden className="shrink-0" />
+            </QuickChatHistory>
+            <div className="flex-1" />
             {sessionId && (
               <button type="button" aria-label={t('quickChat.openFull')} title={t('quickChat.openFull')}
                 className="rounded-md p-1.5 hover:bg-sidebar-item-hover"
@@ -110,11 +144,18 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
                 <ExternalLink size={14} aria-hidden />
               </button>
             )}
+            {!narrow && (
+              <button type="button" aria-label={tChat(resize.expanded ? 'floating.restore' : 'floating.expand')}
+                title={tChat(resize.expanded ? 'floating.restore' : 'floating.expand')}
+                className="shrink-0 rounded-md p-1.5 hover:bg-sidebar-item-hover" onClick={resize.toggleExpand}>
+                {resize.expanded ? <Shrink size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
+              </button>
+            )}
             <button type="button" aria-label={t('quickChat.minimize')} title={t('quickChat.minimize')}
               className="rounded-md p-1.5 hover:bg-sidebar-item-hover" onClick={close}>
               <Minus size={16} aria-hidden />
             </button>
-          </div>
+          </header>
           <div className={cn('min-h-0 flex-1', sessionId && 'chat-rail-compact')}>
             {sessionId && open && sessionId !== mainSessionId && (
               <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
@@ -126,6 +167,7 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
             )}
           </div>
         </aside>
+        </div>
       )}
       {narrow ? (
         !open && <button type="button" aria-label={t('quickChat.ask')} title={t('quickChat.ask')}
@@ -139,7 +181,7 @@ function SoloQuickChatForOwner({ narrow, owner }: { narrow: boolean; owner: stri
       ) : (
         <QuickChatBar leading={<SidebarQuotaEntry inFooter />}>
           <QuickChatActions conversations={conversations} visited={visited} openId={open ? sessionId : null}
-            newOpen={open && !sessionId} onNew={onNew} onSelect={onSelect} />
+            newOpen={open && !sessionId} onNew={() => onNew()} onSelect={onSelect} onForget={onForget} />
         </QuickChatBar>
       )}
     </>

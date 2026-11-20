@@ -8,21 +8,13 @@
  *   拖动边缘就退出展开
  */
 import { useSyncExternalStore } from 'react';
+import { FLOATING_CHAT_DEFAULT, type FloatingChatSize } from '@/components/layout/QuickChatPanelSize';
 
 const ENABLED_KEY = 'beatrice.team.floatingChat.enabled';
 const QUICK_EMPLOYEE_KEY = (spaceId: string) => `beatrice.team.floatingChat.employee:${spaceId}`;
 const LAST_CHAT_KEY = (spaceId: string) => `beatrice.team.floatingChat.last:${spaceId}`;
 const SIZE_KEY = 'beatrice.team.floatingChat.size';
 const EXPANDED_KEY = 'beatrice.team.floatingChat.expanded';
-
-/** 照 Multica CHAT_MIN_W / CHAT_MIN_H / CHAT_DEFAULT_W / CHAT_DEFAULT_H */
-export const FLOATING_CHAT_MIN = { width: 360, height: 480 };
-export const FLOATING_CHAT_DEFAULT = { width: 380, height: 600 };
-
-export interface FloatingChatSize {
-  width: number;
-  height: number;
-}
 
 interface FloatingChatState {
   enabled: boolean;

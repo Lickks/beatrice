@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SoloQuickChat } from '../SoloQuickChat';
 
@@ -19,7 +19,7 @@ vi.mock('@/features/team/useTeamShortcut', () => ({ shortcutLayerOpen: () => fal
 vi.mock('@/hooks/useSessionRunningStatus', () => ({ useRunningSessionIds: () => new Set(['running-chat']) }));
 vi.mock('@/lib/sessionAttentionStore', () => ({
   clearSessionAttention: vi.fn(),
-  useSessionAttentionSnapshot: () => new Set(['unread-chat']),
+  useSessionAttentionKinds: () => new Map([['unread-chat', 'done'], ['error-chat', 'error']]),
 }));
 vi.mock('@/lib/orcaSessionIdentity', () => ({
   isOrcaWorkerSession: () => false,
@@ -30,6 +30,7 @@ vi.mock('@/hooks/useCCSessions', () => ({
     { id: 'new-chat', title: 'First chat', status: 'active' },
     { id: 'running-chat', title: 'Running chat', status: 'active' },
     { id: 'unread-chat', title: 'Unread chat', status: 'active' },
+    { id: 'error-chat', title: 'Error chat', status: 'active' },
     { id: 'archived-chat', title: 'Archived chat', status: 'archived' },
   ] }),
 }));
@@ -38,9 +39,15 @@ function CurrentPage() {
   return <span>{useLocation().pathname}</span>;
 }
 
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+});
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 describe('Solo quick chat', () => {
@@ -59,11 +66,41 @@ describe('Solo quick chat', () => {
     expect(screen.getByText('/cc-agent/scheduled')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'quickChat.minimize' }));
     expect(screen.queryByTestId('solo-quick-chat-panel')).toBeNull();
-    fireEvent.click(footer.getByRole('button', { name: 'First chat' }));
+    fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.more' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'First chat' }));
     expect(screen.getByText('Chat new-chat')).toBeTruthy();
     fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.recent' }), { key: 'Enter' });
     expect(screen.getByRole('menuitem', { name: 'First chat' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: 'Archived chat' })).toBeNull();
+  });
+
+  it('switches conversations from the floating header and exposes the shared resize controls', () => {
+    render(<MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>);
+    fireEvent.click(within(screen.getByTestId('quick-chat-bar')).getByRole('button', { name: 'quickChat.ask' }));
+    const panel = screen.getByTestId('solo-quick-chat-panel');
+    const controls = within(panel);
+    expect(panel.querySelector('[data-floating-chat-resize="corner"]')).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'floating.expand' }));
+    expect(controls.getByRole('button', { name: 'floating.restore' })).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'floating.restore' }));
+    fireEvent.keyDown(controls.getByRole('button', { name: 'dock.history' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'First chat' }));
+    expect(controls.getByText('Chat new-chat')).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'window.newChat' }));
+    expect(controls.getByRole('button', { name: 'Send first message' })).toBeTruthy();
+  });
+
+  it('clears the error unread dot once seen and can close the tab while leaving it in history', () => {
+    render(<MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>);
+    const footer = within(screen.getByTestId('quick-chat-bar'));
+    const errorTab = footer.getByRole('button', { name: 'Error chat' });
+    expect(errorTab.querySelector('[data-quick-chat-unread]')).not.toBeNull();
+    fireEvent.click(errorTab);
+    expect(errorTab.querySelector('[data-quick-chat-unread]')).toBeNull();
+    fireEvent.click(footer.getByRole('button', { name: 'quickChat.closeTab' }));
+    expect(footer.queryByRole('button', { name: 'Error chat' })).toBeNull();
+    fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.recent' }), { key: 'Enter' });
+    expect(screen.getByRole('menuitem', { name: 'Error chat' })).toBeTruthy();
   });
 
   it('uses the floating button in narrow windows', () => {

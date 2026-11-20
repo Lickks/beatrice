@@ -383,7 +383,7 @@ function TeamShell() {
   };
   // 右下角浮钮占着角落时，贴右下角的页面元素（预览面板、居中的批量操作条、吸底评论框）按这个距离让位
   const launcherShown = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
-  const { ids: quickChats, remember: rememberQuickChat } = useQuickChatRecents('team:' + spaceId);
+  const { ids: quickChats, remember: rememberQuickChat, forget: forgetQuickChat } = useQuickChatRecents('team:' + spaceId);
   const navRef = useRef<HTMLElement>(null);
   const navFade = useScrollFade(navRef, 24);
   const navRows = (items: NavItem[]) =>
@@ -561,7 +561,7 @@ function TeamShell() {
     </div>
     {!narrow && (
       <QuickChatBar leading={<SidebarQuotaEntry inFooter />}>
-        {launcherShown && <TeamQuickChatActions spaceId={spaceId} visited={quickChats} />}
+        {launcherShown && <TeamQuickChatActions spaceId={spaceId} visited={quickChats} onForget={forgetQuickChat} />}
       </QuickChatBar>
     )}
     </div>

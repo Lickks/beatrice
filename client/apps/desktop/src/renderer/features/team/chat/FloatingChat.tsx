@@ -11,10 +11,11 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Expand, MessageCircle, Shrink } from 'lucide-react';
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
+import { QuickChatResizeHandles, useQuickChatPanelSize } from '@/components/layout/QuickChatPanelSize';
 import { QuickChatActions } from '@/components/layout/QuickChatBar';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
@@ -29,7 +30,6 @@ import { shortcutLayerOpen } from '../useTeamShortcut';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { DOCK_ICON_BUTTON, DockChatPanel } from './DockChatPanel';
 import {
-  FLOATING_CHAT_MIN,
   lastFloatingChat,
   rememberFloatingChat,
   selectFloatingChat,
@@ -87,71 +87,15 @@ function FloatingFab({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** 最大是内容区的 90%（照 Multica MAX_RATIO） */
-const MAX_RATIO = 0.9;
-type DragDir = 'left' | 'top' | 'corner';
-const DRAG_CURSOR: Record<DragDir, string> = { left: 'col-resize', top: 'row-resize', corner: 'nw-resize' };
-const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-
-/** 面板量出来的大小：跟着内容区变，拖边缘改大小（照 Multica useChatResize） */
-function usePanelSize(panel: HTMLElement | null) {
-  const { size, expanded } = useFloatingChatState();
-  const [bounds, setBounds] = useState<{ maxW: number; maxH: number } | null>(null);
-  useEffect(() => {
-    const parent = panel?.parentElement;
-    if (!parent) return;
-    const update = () => {
-      // 量不到（容器还没排版）就先按记下的大小，不把面板压成 0
-      if (!parent.clientWidth || !parent.clientHeight) return;
-      const maxW = Math.floor(parent.clientWidth * MAX_RATIO);
-      const maxH = Math.floor(parent.clientHeight * MAX_RATIO);
-      setBounds((b) => (b && b.maxW === maxW && b.maxH === maxH ? b : { maxW, maxH }));
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(parent);
-    return () => ro.disconnect();
-  }, [panel]);
-  // 内容区比最小尺寸还小时让内容区说了算，不把面板撑出去
-  const maxW = bounds?.maxW ?? size.width;
-  const maxH = bounds?.maxH ?? size.height;
-  const width = expanded ? maxW : Math.min(clamp(size.width, FLOATING_CHAT_MIN.width, maxW), maxW);
-  const height = expanded ? maxH : Math.min(clamp(size.height, FLOATING_CHAT_MIN.height, maxH), maxH);
-  const atMax = !!bounds && width >= maxW && height >= maxH;
-
-  const startDrag = (e: ReactPointerEvent, dir: DragDir) => {
-    e.preventDefault();
-    const start = { x: e.clientX, y: e.clientY, w: width, h: height };
-    const move = (ev: PointerEvent) => {
-      const w = dir === 'top' ? start.w : start.w - (ev.clientX - start.x);
-      const h = dir === 'left' ? start.h : start.h - (ev.clientY - start.y);
-      setFloatingChatSize({ width: clamp(w, FLOATING_CHAT_MIN.width, maxW), height: clamp(h, FLOATING_CHAT_MIN.height, maxH) });
-    };
-    const up = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
-    document.body.style.cursor = DRAG_CURSOR[dir];
-    document.body.style.userSelect = 'none';
-  };
-  // 照 Multica toggleExpand：展开着（或拖到了最大）就还原到最小尺寸
-  const toggleExpand = () => (expanded || atMax ? setFloatingChatSize(FLOATING_CHAT_MIN) : setFloatingChatExpanded(true));
-  return { width, height, expanded: expanded || atMax, startDrag, toggleExpand };
-}
-
 function FloatingPanel({ spaceId, presence, onChatChange }: { spaceId: string; presence: ReturnType<typeof usePresence<string>>; onChatChange: (id: string | null) => void }) {
   const { t } = useTranslation('teamChat');
   const narrow = useNarrowWindow();
   const close = () => setFloatingChatOpen(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const enter = useEntered();
-  const { newChatRequest } = useFloatingChatState();
+  const { newChatRequest, size, expanded } = useFloatingChatState();
   const preferredEmployee = useFloatingChatEmployee(spaceId);
-  const resize = usePanelSize(narrow ? null : panel);
+  const resize = useQuickChatPanelSize(narrow ? null : panel, size, expanded, setFloatingChatSize, setFloatingChatExpanded);
   const expandLabel = resize.expanded ? t('floating.restore') : t('floating.expand');
   return (
     // 不能加 role="dialog"：useTeamShortcut 把页面上有 dialog 当成「有弹窗开着」，单键快捷键会全部让路
@@ -179,16 +123,7 @@ function FloatingPanel({ spaceId, presence, onChatChange }: { spaceId: string; p
           : 'bottom-4 right-4 max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] rounded-xl border shadow-xl',
       )}
     >
-      {!narrow && (
-        <>
-          <div aria-hidden data-floating-chat-resize="left" onPointerDown={(e) => resize.startDrag(e, 'left')}
-            className="absolute bottom-0 left-0 top-4 z-10 w-1 cursor-col-resize" />
-          <div aria-hidden data-floating-chat-resize="top" onPointerDown={(e) => resize.startDrag(e, 'top')}
-            className="absolute left-4 right-0 top-0 z-10 h-1 cursor-row-resize" />
-          <div aria-hidden data-floating-chat-resize="corner" onPointerDown={(e) => resize.startDrag(e, 'corner')}
-            className="absolute left-0 top-0 z-20 size-4 cursor-nw-resize" />
-        </>
-      )}
+      {!narrow && <QuickChatResizeHandles resize={resize} />}
       {enter.entered && <DockChatPanel
         key={newChatRequest}
         preferredEmployee={preferredEmployee}
@@ -242,7 +177,7 @@ export function FloatingChat({ showFab = true, onChatChange }: { showFab?: boole
   );
 }
 
-export function TeamQuickChatActions({ spaceId, visited }: { spaceId: string; visited: string[] }) {
+export function TeamQuickChatActions({ spaceId, visited, onForget }: { spaceId: string; visited: string[]; onForget: (id: string) => void }) {
   const { t } = useTranslation('teamChat');
   const { open } = useFloatingChatState();
   const chats = useQuery(chatListOptions(spaceId), teamQueryClient).data;
@@ -258,7 +193,10 @@ export function TeamQuickChatActions({ spaceId, visited }: { spaceId: string; vi
       unread: chat.has_unread,
     }));
   const last = lastFloatingChat(spaceId);
-  return <QuickChatActions conversations={conversations} visited={last ? [last, ...visited] : visited}
+  return <QuickChatActions conversations={conversations} visited={visited} onForget={(id) => {
+      onForget(id);
+      if (open && last === id) setFloatingChatOpen(false);
+    }}
     openId={open ? last : null} newOpen={open && !last}
     onNew={() => startNewFloatingChat(spaceId)} onSelect={(id) => selectFloatingChat(spaceId, id)} />;
 }

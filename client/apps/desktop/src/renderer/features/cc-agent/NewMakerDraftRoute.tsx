@@ -686,7 +686,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
   // viewport itself remains wide. Keep the draft layout responsive to that
   // actual content width rather than relying on viewport breakpoints.
   const draftContentWidth = inputWidth ?? 800;
-  const isDraftNarrow = draftContentWidth < 560;
+  const isDraftNarrow = floating || draftContentWidth < 560;
   // Keep the full vendor switcher while the composer still has room for it.
   // Icon-only mode is reserved for the tighter toolbar state, not merely a
   // moderately narrow content rail (for example, when attachments are present).
@@ -5293,7 +5293,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
             // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
             // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
             showProviderOnboardingCard && 'overflow-y-auto pb-8',
-            floating ? 'px-1 pt-4' : isDraftNarrow
+            floating ? 'px-1 pb-3 pt-4' : isDraftNarrow
               ? 'px-4 pt-[calc(max(64px,18vh)_+_32px_-_var(--content-header-h,46px))]'
               : showProviderOnboardingCard
                 ? 'px-8 pt-[calc(max(56px,10vh)_+_46px_-_var(--content-header-h,46px))]'
@@ -5301,7 +5301,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           )}
         >
           <div
-            className="relative flex w-full flex-col items-start"
+            className={cn("relative flex w-full flex-col items-start", floating && "mt-auto")}
             // 与进行中对话页同源:内容列宽度跟随 useProportionalWidth 算出的
             // inputWidth(封顶 914+20=934px,见 hook 首参),不再死锁 800——大屏留出
             // 左右呼吸空间、窄屏自适应收窄,且发送后同一个 ChatInput 无宽度跳变。

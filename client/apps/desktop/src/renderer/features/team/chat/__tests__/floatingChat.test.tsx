@@ -426,7 +426,7 @@ describe('floating chat panel', () => {
       <Tooltip.Provider>
         <MemoryRouter initialEntries={['/team/s1/issues']}>
           <SpaceCatalogProvider>
-            <TeamQuickChatActions spaceId="s1" visited={[]} />
+            <TeamQuickChatActions spaceId="s1" visited={[]} onForget={() => {}} />
             <FloatingChat showFab={false} />
           </SpaceCatalogProvider>
         </MemoryRouter>
