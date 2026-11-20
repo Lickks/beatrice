@@ -125,7 +125,14 @@ def test_pull_then_push_adds_changes_and_deletes(env: SimpleNamespace) -> None:
     assert push(env, cp, pull(env, cp))["applied"] == 0 and cp.puts == []
 
 
-def test_conflicting_text_is_merged_and_the_rest_saved_as_copies(env: SimpleNamespace) -> None:
+def test_conflicting_text_is_merged_and_the_rest_saved_as_copies(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The node can see a linked checkout without its host-side Git metadata.
+    checkout = env.ws.parent / "linked-checkout"
+    checkout.mkdir()
+    (checkout / ".git").write_text("gitdir: missing-host-worktree", encoding="utf-8")
+    monkeypatch.chdir(checkout)
     base = b"line1\nline2\nline3\nline4\nline5\n"
     cp = FakeCP({"notes.md": base, "plan.md": b"v1\n", "sheet.xlsx": b"\x00bin1"})
     shared = pull(env, cp)

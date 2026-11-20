@@ -394,7 +394,10 @@ def merge3(mine: bytes, base: bytes, theirs: bytes) -> bytes | None:
             with open(path, "wb") as fh:
                 fh.write(data)
             names.append(path)
-        done = subprocess.run(["git", "merge-file", "-p", *names], capture_output=True, timeout=60, check=False)
+        # git merge-file is standalone. Use the temporary directory so Git
+        # does not try to open the node process's enclosing checkout.
+        done = subprocess.run(["git", "merge-file", "-p", *names], cwd=tmp, env=_env(),
+                              capture_output=True, timeout=60, check=False)
     return done.stdout if done.returncode == 0 else None
 
 
