@@ -130,6 +130,7 @@ beforeEach(() => {
   serve();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   localStorage.clear();
 });
@@ -277,11 +278,16 @@ describe('TeamOnboarding', () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ id: `t${i + 1}`, name: `Kit ${i + 1}`, summary: { employees: 1 } }));
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? many : []));
     renderFlow();
-    fireEvent.click(startPicker());
+    const trigger = startPicker();
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 160, 32));
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(1000);
+    fireEvent.click(trigger);
     await screen.findByRole('option', { name: 'Kit 6' });
     fireEvent.change(screen.getByPlaceholderText('picker.search'), { target: { value: 'kit 4' } });
     const list = within(screen.getByRole('listbox', { name: 'onboarding.startTitle' }));
     expect(list.getAllByRole('option').map((o) => o.textContent)).toEqual(['Kit 4']);
+    expect(screen.queryByRole('option', { name: 'Kit 6' })).toBeNull();
   });
 
   it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {

@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -290,13 +291,17 @@ describe('EmployeesPage · filters, pinyin, batch', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: /scope.all/ }).getAttribute('aria-selected')).toBe('true'));
     expect(screen.getByText('Mine')).toBeTruthy();
     expect(screen.queryByText('Bobs')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'filter.model' }));
+    const modelFilter = screen.getByRole('button', { name: 'filter.model' });
+    vi.spyOn(modelFilter, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 160, 32));
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(1000);
+    fireEvent.click(modelFilter);
     const opus = await screen.findByRole('option', { name: /opus/ });
     expect(opus.textContent).toContain('1');
     fireEvent.click(opus);
     // Alice 且模型 opus：一个都没有
     expect(screen.getByText('noMatches.filtered')).toBeTruthy();
-    fireEvent.click(screen.getByRole('option', { name: /gpt-x/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /gpt-x/ }));
     expect(screen.getByText('Mine')).toBeTruthy();
     // 回到「我的」清空筛选
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });

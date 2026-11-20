@@ -98,7 +98,10 @@ beforeEach(() => {
   get.mockResolvedValue([]);
   patch.mockResolvedValue({});
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('sub-issue rows edit in place', () => {
   it('changes the status from the row without opening the sub-issue', async () => {
@@ -183,13 +186,23 @@ describe('selection and the inline batch toolbar', () => {
     fireEvent.click(within(row('c1')).getByLabelText('selectIssue|C1'));
     expect((screen.getByLabelText('detail.selectAllSubIssues') as HTMLInputElement).indeterminate).toBe(true);
     fireEvent.click(within(row('c2')).getByLabelText('selectIssue|C2'));
-    fireEvent.click(screen.getByText('batch.priority'));
+    const trigger = within(screen.getByRole('toolbar')).getByRole('button', { name: 'field.priority' });
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    // DeferredPopup replaces its closed trigger, so mock both nodes by label.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('aria-label') === 'field.priority'
+        ? new DOMRect(40, 40, 160, 32)
+        : measure.call(this);
+    });
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(1000);
+    fireEvent.click(trigger);
     await screen.findAllByRole('option');
     expect(screen.getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent)).toEqual(['priority.high']);
   });
 
   it('batch-updates the selected sub-issues in one request', async () => {
-    post.mockResolvedValue({ updated: 2 });
+    post.mockResolvedValue({ updated: 2, unchanged: 0, results: ['c1', 'c2'].map((issue_id) => ({ issue_id, outcome: 'updated' })) });
     const onChanged = renderSub();
     fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
     fireEvent.click(screen.getByText('batch.priority'));
@@ -244,7 +257,7 @@ describe('sub-issue display, deferred status menu and batch status（桌面用�
   });
 
   it('勾两条 → 批量改状态「进行中」：两条都改，批量条和勾选都消失', async () => {
-    post.mockResolvedValue({ updated: 2 });
+    post.mockResolvedValue({ updated: 2, unchanged: 0, results: ['c1', 'c2'].map((issue_id) => ({ issue_id, outcome: 'updated' })) });
     renderSub();
     fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
     fireEvent.click(screen.getByText('batch.status'));
