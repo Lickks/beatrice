@@ -1,0 +1,325 @@
+{
+  "schemaVersion": 1,
+  "contentByLocale": {
+    "zh-CN": {
+      "intro": "本次更新带来图文使用指南，并改善了会话续接、额度显示和文件改动预览。请配合 Beatrice 2.0.0 服务端使用。",
+      "topics": [
+        {
+          "id": "team-mode",
+          "category": "feature",
+          "title": "Team 模式"
+        },
+        {
+          "id": "user-guide",
+          "category": "feature",
+          "title": "在浏览器打开 Beatrice 图文使用指南"
+        },
+        {
+          "id": "quota-balance-rounding",
+          "category": "improvement",
+          "title": "会话底栏以整数百分比显示剩余额度"
+        },
+        {
+          "id": "memory-stop-reason",
+          "category": "improvement",
+          "title": "命令因节点内存不足被停止时，在输出中说明原因"
+        },
+        {
+          "id": "idle-session-memory",
+          "category": "improvement",
+          "title": "节点内存不足时提前释放空闲会话，下次发消息仍可接着聊"
+        },
+        {
+          "id": "wallpaper-cards",
+          "category": "improvement",
+          "title": "开启壁纸时，自动化和技能市场的卡片可透出背景"
+        },
+        {
+          "id": "settings-navigation",
+          "category": "improvement",
+          "title": "滚动设置菜单时，返回按钮和搜索框留在顶部"
+        },
+        {
+          "id": "default-display-name",
+          "category": "improvement",
+          "title": "沿用默认显示名的账号会将用户名首字母大写"
+        },
+        {
+          "id": "change-card-speed",
+          "category": "improvement",
+          "title": "Claude Code 一次修改多个文件后，改动卡更快显示"
+        },
+        {
+          "id": "codex-savepoints",
+          "category": "improvement",
+          "title": "Codex 在 Beatrice Git 工作区保存回滚快照时只重读改过的文件"
+        },
+        {
+          "id": "menu-and-toast-motion",
+          "category": "improvement",
+          "title": "优化下拉菜单和提示条的进出场动画"
+        },
+        {
+          "id": "forked-session-resume",
+          "category": "fix",
+          "title": "修复分叉任务和辅助对话在进程重启后丢失上下文的问题"
+        },
+        {
+          "id": "live-wallpaper-flicker",
+          "category": "fix",
+          "title": "修复动态壁纸短暂缓冲时闪回静态背景的问题"
+        },
+        {
+          "id": "sidebar-personal-quota",
+          "category": "fix",
+          "title": "设置了个人 5 小时额度时，侧栏显示该额度的余量"
+        },
+        {
+          "id": "corner-notifications",
+          "category": "fix",
+          "title": "修复 Windows 主窗口最大化后角落通知有声音却不显示的问题"
+        },
+        {
+          "id": "profile-avatar-recovery",
+          "category": "fix",
+          "title": "服务器头像文件丢失时，客户端尝试用本机副本补回"
+        },
+        {
+          "id": "claude-side-chat",
+          "category": "fix",
+          "title": "从 Claude Code 主任务打开辅助对话时，不再误报主任务的后台工作已停止"
+        },
+        {
+          "id": "session-lookup",
+          "category": "fix",
+          "title": "发送时遇到短暂网络错误，保留原会话上下文"
+        },
+        {
+          "id": "change-card-scope",
+          "category": "fix",
+          "title": "Claude Code 改动卡只记录当前工作区中的文件"
+        },
+        {
+          "id": "change-card-queue",
+          "category": "fix",
+          "title": "连续发送消息时，Claude Code 改动卡不再混入下一轮的改动"
+        },
+        {
+          "id": "change-card-large-file",
+          "category": "fix",
+          "title": "修复 Claude Code 大幅重写文件时，生成改动对比可能卡住客户端的问题"
+        },
+        {
+          "id": "goal-model",
+          "category": "fix",
+          "title": "个人目标续跑时使用当前选择的模型"
+        },
+        {
+          "id": "retired-model-fallback",
+          "category": "fix",
+          "title": "原模型下架后，会话发送时改用目录中的可用模型"
+        },
+        {
+          "id": "terminal-shortcuts",
+          "category": "fix",
+          "title": "快捷键可以打开第一个底部终端，也可以关闭当前侧栏终端"
+        },
+        {
+          "id": "browser-settings-state",
+          "category": "fix",
+          "title": "进出设置后，内置浏览器保留原来打开的页面和表单"
+        },
+        {
+          "id": "directory-display-name",
+          "category": "fix",
+          "title": "修改域账号的显示名时，个人资料会提示到公司 AD 修改"
+        },
+        {
+          "id": "disabled-account-connections",
+          "category": "fix",
+          "title": "账号停用后，已经打开的终端和 SSH 连接会断开"
+        },
+        {
+          "id": "early-terminal-close",
+          "category": "fix",
+          "title": "连接完成前关闭远端终端时，终端也会退出"
+        },
+        {
+          "id": "remote-markdown-images",
+          "category": "fix",
+          "title": "修复远程会话的文稿、审查结果、计划卡和右侧面板无法显示 Markdown 图片的问题"
+        },
+        {
+          "id": "goal-quota-resume",
+          "category": "fix",
+          "title": "个人目标在 Beatrice 额度恢复后继续推进"
+        },
+        {
+          "id": "collaboration-context",
+          "category": "fix",
+          "title": "让 AI 在对话中开启协同后，主助手能接着原来的上下文继续"
+        }
+      ]
+    },
+    "en": {
+      "intro": "This update adds an illustrated user guide and improves conversation recovery, quota displays, and change previews. Use it with Beatrice Server 2.0.0.",
+      "topics": [
+        {
+          "id": "team-mode",
+          "category": "feature",
+          "title": "Team mode"
+        },
+        {
+          "id": "user-guide",
+          "category": "feature",
+          "title": "Open the illustrated Beatrice user guide in your browser"
+        },
+        {
+          "id": "quota-balance-rounding",
+          "category": "improvement",
+          "title": "The session status bar shows remaining quota as a whole percentage"
+        },
+        {
+          "id": "memory-stop-reason",
+          "category": "improvement",
+          "title": "Command output explains when a command is stopped because the execution node is low on memory"
+        },
+        {
+          "id": "idle-session-memory",
+          "category": "improvement",
+          "title": "Execution nodes reclaim idle sessions sooner when memory is low. Your next message resumes the conversation"
+        },
+        {
+          "id": "wallpaper-cards",
+          "category": "improvement",
+          "title": "Automation and skill marketplace cards let the wallpaper show through"
+        },
+        {
+          "id": "settings-navigation",
+          "category": "improvement",
+          "title": "The Back button and search box stay visible as you scroll Settings"
+        },
+        {
+          "id": "default-display-name",
+          "category": "improvement",
+          "title": "Default display names now capitalize the first letter of the username"
+        },
+        {
+          "id": "change-card-speed",
+          "category": "improvement",
+          "title": "Change cards appear faster after Claude Code edits several files in one turn"
+        },
+        {
+          "id": "codex-savepoints",
+          "category": "improvement",
+          "title": "Codex rereads only modified files when saving rollback snapshots in Beatrice Git workspaces"
+        },
+        {
+          "id": "menu-and-toast-motion",
+          "category": "improvement",
+          "title": "Dropdowns and toasts animate more smoothly as they appear and disappear"
+        },
+        {
+          "id": "forked-session-resume",
+          "category": "fix",
+          "title": "Fix lost context when forked tasks and side chats resume after a process restart"
+        },
+        {
+          "id": "live-wallpaper-flicker",
+          "category": "fix",
+          "title": "Fix animated wallpapers flashing to the static background during brief buffering"
+        },
+        {
+          "id": "sidebar-personal-quota",
+          "category": "fix",
+          "title": "The sidebar shows the remaining personal five-hour quota when one is configured"
+        },
+        {
+          "id": "corner-notifications",
+          "category": "fix",
+          "title": "Fix corner notifications playing a sound without appearing when the Windows main window is maximized"
+        },
+        {
+          "id": "profile-avatar-recovery",
+          "category": "fix",
+          "title": "If the server loses your profile picture, Beatrice tries to restore it from the copy saved on your device"
+        },
+        {
+          "id": "claude-side-chat",
+          "category": "fix",
+          "title": "Opening a Claude Code side chat no longer incorrectly reports that work in the parent task has stopped"
+        },
+        {
+          "id": "session-lookup",
+          "category": "fix",
+          "title": "Keep the original conversation context when a temporary network error occurs while sending"
+        },
+        {
+          "id": "change-card-scope",
+          "category": "fix",
+          "title": "Claude Code change cards only track files inside the current workspace"
+        },
+        {
+          "id": "change-card-queue",
+          "category": "fix",
+          "title": "Queued messages no longer mix the next Claude Code turn’s edits into the previous change card"
+        },
+        {
+          "id": "change-card-large-file",
+          "category": "fix",
+          "title": "Fix a possible freeze when generating a change preview after Claude Code rewrites a large file"
+        },
+        {
+          "id": "goal-model",
+          "category": "fix",
+          "title": "Personal goals resume with the currently selected model"
+        },
+        {
+          "id": "retired-model-fallback",
+          "category": "fix",
+          "title": "When a model is retired, the next message uses an available model from the catalog"
+        },
+        {
+          "id": "terminal-shortcuts",
+          "category": "fix",
+          "title": "Keyboard shortcuts can open the first bottom terminal and close the current sidebar terminal"
+        },
+        {
+          "id": "browser-settings-state",
+          "category": "fix",
+          "title": "The built-in browser preserves its open pages and forms when you open and leave Settings"
+        },
+        {
+          "id": "directory-display-name",
+          "category": "fix",
+          "title": "Profile settings direct linked domain users to update their display names in Active Directory"
+        },
+        {
+          "id": "disabled-account-connections",
+          "category": "fix",
+          "title": "Existing terminal and SSH connections close when an account is disabled"
+        },
+        {
+          "id": "early-terminal-close",
+          "category": "fix",
+          "title": "Closing a remote terminal while it is connecting also ends the terminal session"
+        },
+        {
+          "id": "remote-markdown-images",
+          "category": "fix",
+          "title": "Fix missing Markdown images in drafts, reviews, plan cards, and the right sidebar of remote sessions"
+        },
+        {
+          "id": "goal-quota-resume",
+          "category": "fix",
+          "title": "Personal goals resume after Beatrice quota becomes available"
+        },
+        {
+          "id": "collaboration-context",
+          "category": "fix",
+          "title": "The lead keeps its conversation context after the AI starts collaboration mid-session"
+        }
+      ]
+    }
+  }
+}
