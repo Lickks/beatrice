@@ -9092,6 +9092,14 @@
     }
   },
   "issueTracker": {
+    "updates": {
+      "unread_other": "{{count}} 条反馈有更新",
+      "reply": "开发者回复了你",
+      "closed": "状态变为已关闭",
+      "reopened": "反馈已重新打开",
+      "newReply": "本次新回复",
+      "unavailableReply": "这条新回复已不可查看"
+    },
     "list": {
       "header": "Issue",
       "newIssueButton": "新建 Issue",

@@ -9090,6 +9090,14 @@
     }
   },
   "issueTracker": {
+    "updates": {
+      "unread_other": "피드백 {{count}}건에 업데이트가 있습니다",
+      "reply": "개발팀에서 답변을 남겼습니다",
+      "closed": "이슈가 닫혔습니다",
+      "reopened": "이슈가 다시 열렸습니다",
+      "newReply": "새 답변",
+      "unavailableReply": "이 새 답변은 더 이상 볼 수 없습니다"
+    },
     "list": {
       "header": "이슈",
       "newIssueButton": "새 이슈",

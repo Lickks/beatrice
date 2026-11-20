@@ -25,7 +25,7 @@ export const SUBMIT_FEEDBACK_DESCRIPTION = [
   `4) ${BRAND_NAME} 官方 Bot 是默认且始终可用的提交身份,不要求用户安装插件或配置 GitLab。不要去找 beatrice_helper 或 GitHub。用户确认身份后,提交失败不会静默切换身份。`,
   '5) errorCode 语义: USER_CANCELLED = 用户主动取消了本次提交,如实告知即可,不要换参数自动重试; CONFIRM_TIMEOUT = 确认卡片超时无人响应(用户可能不在电脑前),告知用户可以再说一声重新发起; AUTH_NOT_READY / NETWORK_ERROR / SERVER_ERROR / HOST_NOT_READY = 提交失败,如实转告原因,不存在任何绕过确认、权限或失败的提交途径。',
   '6) 环境信息(客户端版本 / 版本区域 / OS / Harness / 模型 ID / 界面语言)由系统自动附加;作者就是确认卡片显示的官方 Bot——都无需也无法由你填写。',
-  `7) 提交成功后告诉用户 issue 编号。不要引导用户去配置 MCP。`,
+  `7) 提交成功后告诉用户 issue 编号，并说明可以在 Beatrice 左上角菜单的「问题反馈」中查看回复和状态更新。不要引导用户去配置 MCP。`,
 ].join('\n');
 
 export const SUBMIT_FEEDBACK_TITLE_DOC =

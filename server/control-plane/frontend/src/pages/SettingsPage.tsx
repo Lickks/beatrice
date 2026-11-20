@@ -69,6 +69,8 @@ type FormState = {
   gitlabUrl: string;
   gitlabProject: string;
   gitlabToken: string;
+  gitlabWebhookSecret: string;
+  clearGitlabWebhookSecret: boolean;
   clearGitlabToken: boolean;
   /** LDAP 走自己的接口存，绑定密码留空 = 沿用已存的 */
   ldap: LdapSettingsPatch;
@@ -106,6 +108,8 @@ function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = nu
     gitlabUrl: settings?.gitlab?.base_url || "",
     gitlabProject: settings?.gitlab?.project_path || "",
     gitlabToken: "",
+    gitlabWebhookSecret: "",
+    clearGitlabWebhookSecret: false,
     clearGitlabToken: false,
     ldap: toLdapForm(ldap),
     channels: { dingtalk: channels?.dingtalk === true, weaver: channels?.weaver === true },
@@ -118,7 +122,7 @@ const SECTION_KEYS: Record<Exclude<SectionId, "overview">, (keyof FormState)[]> 
   auth: ["authMode", "codexAuthMode"],
   ldap: ["ldap"],
   channels: ["channels", "weaverBridgeToken"],
-  gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken"],
+  gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken", "gitlabWebhookSecret", "clearGitlabWebhookSecret"],
   session: ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"],
 };
 
@@ -137,6 +141,7 @@ function SecretInput({
   onClear,
   onUndoClear,
   label,
+  maxLength,
 }: {
   value: string;
   configured: boolean;
@@ -147,6 +152,7 @@ function SecretInput({
   onClear?: () => void;
   onUndoClear?: () => void;
   label: string;
+  maxLength?: number;
 }) {
   const [show, setShow] = useState(false);
   if (clearing) {
@@ -159,7 +165,7 @@ function SecretInput({
   }
   return (
     <div className="srow-secret">
-      <input type={show ? "text" : "password"} autoComplete="off" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "填写新值以更换" : "未配置"} />
+      <input type={show ? "text" : "password"} autoComplete="off" aria-label={label} value={value} maxLength={maxLength} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "填写新值以更换" : "未配置"} />
       <button type="button" className="secondary" disabled={!value} onClick={() => setShow((v) => !v)}>{show ? "隐藏" : "显示"}</button>
       {configured && onClear && <button type="button" className="danger" onClick={onClear}>清除</button>}
     </div>
@@ -212,7 +218,7 @@ export default function SettingsPage() {
   const { settings, setSettings, loadError, loading, reload } = useControlSettings(token);
   const [form, setForm] = useState<FormState>(() => toForm(null));
   const [busy, setBusy] = useState(false);
-  const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
+  const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | "gitlabWebhook" | null>(null);
   const [release, setRelease] = useState<ClientRelease | null>(null);
   const [releaseError, setReleaseError] = useState("");
   const [ldap, setLdap] = useState<LdapSettings | null>(null);
@@ -273,6 +279,7 @@ export default function SettingsPage() {
   const keyChanged = (key: keyof FormState) => {
     if (key === "gatewayKey") return form.gatewayKey.trim() !== "";
     if (key === "gitlabToken") return form.gitlabToken.trim() !== "";
+    if (key === "gitlabWebhookSecret") return form.gitlabWebhookSecret.trim() !== "";
     if (key === "weaverBridgeToken") return form.weaverBridgeToken.trim() !== "";
     if (key === "ldap") return JSON.stringify(form.ldap) !== JSON.stringify(saved.ldap);
     if (key === "channels") return JSON.stringify(form.channels) !== JSON.stringify(saved.channels);
@@ -302,6 +309,10 @@ export default function SettingsPage() {
     }
     if (keyChanged("gitlabToken") && !form.clearGitlabToken) patch.gitlab_token = form.gitlabToken.trim();
     if (form.clearGitlabToken) patch.clear_gitlab_token = true;
+    if (keyChanged("gitlabWebhookSecret") && !form.clearGitlabWebhookSecret) {
+      patch.gitlab_feedback_webhook_secret = form.gitlabWebhookSecret.trim();
+    }
+    if (form.clearGitlabWebhookSecret) patch.clear_gitlab_feedback_webhook_secret = true;
     if (dirtyMap.session) {
       patch.sessions_idle_ms = Math.round(positiveNumber(form.sessionIdleMinutes, "会话闲置回收时长") * 60_000);
       patch.upload_max_bytes = Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024);
@@ -611,6 +622,23 @@ export default function SettingsPage() {
               onUndoClear={() => setField("clearGitlabToken", false)}
             />
           </SettingsRow>
+          <SettingsRow label="反馈 Webhook" desc="在反馈项目的 GitLab Webhook 中填写此地址，开启 Comments 和 Issues 事件。">
+            <code className="mono" style={{ overflowWrap: "anywhere" }}>{settings?.gitlab?.feedback_webhook_path
+              ? (settings.public_base_url || window.location.origin) + settings.gitlab.feedback_webhook_path
+              : ""}</code>
+          </SettingsRow>
+          <SettingsRow label="Webhook 密钥" desc={secretDesc(settings?.gitlab?.feedback_webhook_configured, settings?.gitlab?.feedback_webhook_fingerprint)}>
+            <SecretInput
+              label="Webhook 密钥"
+              maxLength={255}
+              value={form.gitlabWebhookSecret}
+              configured={Boolean(settings?.gitlab?.feedback_webhook_configured)}
+              clearing={form.clearGitlabWebhookSecret}
+              onChange={(value) => setField("gitlabWebhookSecret", value)}
+              onClear={() => setConfirmClearSecret("gitlabWebhook")}
+              onUndoClear={() => setField("clearGitlabWebhookSecret", false)}
+            />
+          </SettingsRow>
         </Section>
       )}
 
@@ -644,13 +672,14 @@ export default function SettingsPage() {
 
       <ConfirmDialog
         open={confirmClearSecret !== null}
-        title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"}
+        title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : confirmClearSecret === "gitlabWebhook" ? "清除反馈 Webhook 密钥？" : "清除 GitLab Token？"}
         body={<p className="muted">清除后依赖该凭据的全局能力会不可用。点底部「保存」后生效，保存前可以撤销。</p>}
         confirmLabel="确认清除"
         danger
         onConfirm={() => {
           if (confirmClearSecret === "gateway") setField("clearGatewayKey", true);
           if (confirmClearSecret === "gitlab") setField("clearGitlabToken", true);
+          if (confirmClearSecret === "gitlabWebhook") setField("clearGitlabWebhookSecret", true);
           setConfirmClearSecret(null);
         }}
         onCancel={() => setConfirmClearSecret(null)}

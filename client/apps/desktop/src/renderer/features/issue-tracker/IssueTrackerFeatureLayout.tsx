@@ -22,19 +22,22 @@
  * 时左栏空白,详见 useRegisterCCAgentSidebar)。
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, ExternalLink, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import type { AwbIssueDetail, MyIssueItem, MyIssuesResult } from '@/../shared/myIssues';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { cn } from '@/lib/utils';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { useRegisterCCAgentSidebar } from '@/features/cc-agent/useRegisterCCAgentSidebar';
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
+import { useFeedbackUpdates, type FeedbackUpdate } from './FeedbackUpdatesProvider';
 import { MyIssueList } from './MyIssueList';
+import { formatFeedbackTime } from './lib/formatFeedbackTime';
 import { useMyIssues } from './hooks/useMyIssues';
 import { canTrustEmptyList, selectMyIssuesNotices } from './lib/myIssuesNotices';
 import { prefillIssueCommandDraft } from './lib/startIssueChat';
@@ -47,14 +50,59 @@ export function IssueTrackerFeatureLayout() {
   const awbProduct = isAwbProductModeEnabled();
   // 沿用 cc-agent 侧栏;冷启动直接进 /issues 时也能播种,不留空白左栏。
   useRegisterCCAgentSidebar();
-  const { data, hasFreshData, loading, refreshing, error, refresh } = useMyIssues();
+  const { data, hasFreshData, loading, refreshing, error, refresh: refreshIssues } = useMyIssues();
+  const { events, projectUrl, refresh: refreshUpdates, markRead } = useFeedbackUpdates();
   const [detailNumber, setDetailNumber] = useState<number | null>(null);
   const [detail, setDetail] = useState<AwbIssueDetail | null>(null);
   const [detailError, setDetailError] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const items = data?.items ?? [];
+  const [shownUpdates, setShownUpdates] = useState<FeedbackUpdate[]>([]);
+  const readDuringVisit = useRef(new Set<string>());
+  const pendingAtOpen = useRef(new Set<string>());
+  const detailRequest = useRef(0);
+  const updatesByUrl = useMemo(() => {
+    const byUrl = new Map<string, FeedbackUpdate[]>();
+    for (const event of events) {
+      const url = `${projectUrl}/${event.number}`;
+      const updates = byUrl.get(url);
+      if (updates) updates.push(event);
+      else byUrl.set(url, [event]);
+    }
+    return byUrl;
+  }, [events, projectUrl]);
+  // A new update can belong to an issue older than the first page of submissions.
+  const items = [...(data?.items ?? [])];
+  const listed = new Set(items.map((item) => item.url));
+  for (const [url, [latest]] of updatesByUrl) {
+    if (latest && !listed.has(url)) {
+      items.push({
+        number: latest.number, url, title: `Issue #${latest.number}`, type: null, state: 'unknown',
+        createdAt: '', updatedAt: null, commentCount: null, sources: [],
+      });
+    }
+  }
   const hasItems = items.length > 0;
+
+  useEffect(() => {
+    if (!detail) return;
+    const updates = updatesByUrl.get(detail.item.url);
+    if (!updates) return;
+    const noteIds = new Set(detail.comments.map((comment) => comment.id));
+    const visible = updates.filter((event) => !readDuringVisit.current.has(event.id) &&
+      (event.kind !== 'reply' || noteIds.has(event.noteId ?? undefined) || pendingAtOpen.current.has(event.id)));
+    if (!visible.length) return;
+    for (const event of visible) readDuringVisit.current.add(event.id);
+    setShownUpdates((previous) => [...previous, ...visible]);
+    void markRead(visible.map((event) => event.id)).catch(() => {
+      // Unacknowledged events stay unread and can be retried when the detail is opened again.
+    });
+  }, [detail, markRead, updatesByUrl]);
+
+  const refresh = () => {
+    refreshUpdates();
+    refreshIssues();
+  };
 
   // 预填草稿 + 跳新建页,不自动发送 —— 用户还要在那条命令后面补描述。
   const startIssueChat = useCallback(() => {
@@ -67,15 +115,22 @@ export function IssueTrackerFeatureLayout() {
       if (item.url) void window.electronAPI.openExternal(item.url);
       return;
     }
+    const request = ++detailRequest.current;
+    const owner = getDataOwnerGeneration();
+    const isCurrent = () => request === detailRequest.current && isDataOwnerGenerationCurrent(owner);
+    readDuringVisit.current.clear();
+    pendingAtOpen.current = new Set(updatesByUrl.get(item.url)?.map((event) => event.id));
+    setShownUpdates([]);
     setDetailNumber(item.number);
     setDetail(null);
     setDetailError(false);
     setDetailLoading(true);
     try {
       const res = await window.electronAPI.awb.rpc('issue_get', { number: item.number });
+      if (!isCurrent()) return;
       const body = (res as { result?: Record<string, unknown> })?.result ?? {};
       const mapped = body.item as MyIssueItem | undefined;
-      if (!mapped?.number) throw new Error('missing issue');
+      if (mapped?.number !== item.number || mapped.url !== item.url) throw new Error('missing issue');
       setDetail({
         item: {
           ...mapped,
@@ -97,11 +152,11 @@ export function IssueTrackerFeatureLayout() {
         webUrl: typeof body.web_url === 'string' ? body.web_url : mapped.url,
       });
     } catch {
-      setDetailError(true);
+      if (isCurrent()) setDetailError(true);
     } finally {
-      setDetailLoading(false);
+      if (isCurrent()) setDetailLoading(false);
     }
-  }, [awbProduct]);
+  }, [awbProduct, updatesByUrl]);
 
   return (
     <div className="relative flex h-full w-full flex-col bg-content-area">
@@ -148,7 +203,10 @@ export function IssueTrackerFeatureLayout() {
             loading={detailLoading}
             error={detailError}
             detail={detail}
+            updates={shownUpdates}
             onBack={() => {
+              detailRequest.current += 1;
+              if (shownUpdates.length) refresh();
               setDetailNumber(null);
               setDetail(null);
               setDetailError(false);
@@ -162,7 +220,7 @@ export function IssueTrackerFeatureLayout() {
           <>
             {error ? <RefreshFailedNotice onRetry={refresh} busy={refreshing} /> : null}
             <Notices data={data} />
-            <MyIssueList items={items} onOpenItem={awbProduct ? openDetail : undefined} />
+            <MyIssueList items={items} updatesByUrl={updatesByUrl} onOpenItem={awbProduct ? openDetail : undefined} />
           </>
         ) : (
           <>
@@ -304,14 +362,18 @@ function IssueDetailPane({
   loading,
   error,
   detail,
+  updates,
   onBack,
 }: {
   loading: boolean;
   error: boolean;
   detail: AwbIssueDetail | null;
+  updates: FeedbackUpdate[];
   onBack: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const newNoteIds = new Set(updates.filter((event) => event.kind === 'reply').map((event) => event.noteId));
+  const hasUnavailableReply = [...newNoteIds].some((id) => !detail?.comments.some((comment) => comment.id === id));
   return (
     <div className="flex flex-col gap-3 px-3 py-2">
       <button
@@ -331,6 +393,7 @@ function IssueDetailPane({
           <p className="text-12 text-sidebar-muted">
             #{detail.item.number}
             {detail.item.type ? ` · ${t(`issueTracker.type.${detail.item.type}`)}` : ''}
+            {detail.item.state === 'unknown' ? '' : ` · ${t(`issueTracker.status.${detail.item.state}`)}`}
           </p>
           <div className="text-13 leading-relaxed text-foreground">
             {detail.item.description?.trim() ? (
@@ -339,11 +402,32 @@ function IssueDetailPane({
               t('issueTracker.detail.noDescription')
             )}
           </div>
+          {updates.filter((event) => event.kind !== 'reply').map((event) => (
+            <p key={event.id} className="flex items-center gap-2 text-12 text-sidebar-muted">
+              <span aria-hidden className="size-1.5 rounded-full bg-blue-500" />
+              {t(`issueTracker.updates.${event.kind}`)}
+              <time dateTime={event.occurredAt}>{formatFeedbackTime(event.occurredAt, i18n.language)}</time>
+            </p>
+          ))}
+          {hasUnavailableReply && (
+            <p className="text-12 text-sidebar-muted">{t('issueTracker.updates.unavailableReply')}</p>
+          )}
           {detail.comments.length > 0 ? (
             <div className="flex flex-col gap-2 border-t border-border pt-3">
               {detail.comments.map((comment) => (
                 <div key={comment.id ?? `${comment.author}-${comment.createdAt}`} className="flex flex-col gap-1">
-                  <span className="text-11 text-sidebar-muted">{comment.author}</span>
+                  <div className="flex flex-wrap items-center gap-x-2 text-11 text-sidebar-muted">
+                    <span>{comment.author}</span>
+                    {comment.createdAt && (
+                      <time dateTime={comment.createdAt}>{formatFeedbackTime(comment.createdAt, i18n.language)}</time>
+                    )}
+                    {comment.id !== undefined && newNoteIds.has(comment.id) && (
+                      <span className="inline-flex items-center gap-1.5 text-foreground">
+                        <span aria-hidden className="size-1.5 rounded-full bg-blue-500" />
+                        {t('issueTracker.updates.newReply')}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-13 text-foreground">
                     {comment.body.trim() ? (
                       <MarkdownRenderer content={comment.body} workingDir="" />

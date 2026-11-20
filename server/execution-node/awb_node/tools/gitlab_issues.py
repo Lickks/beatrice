@@ -216,16 +216,19 @@ def get_issue(operator: Operator, number: int) -> dict[str, Any]:
     item = _map_item(raw, base_url=base, project_path=project)
     if not _owned_by(item["labels"], operator.name):
         raise _rpc_error("GitLab issue or project not found", "not_found", 404)
-    notes = _request(
-        "GET",
-        _project_api(base, project, f"/issues/{int(number)}/notes"),
-        token,
-        params={"sort": "asc", "per_page": 50, "page": 1},
-    )
     comments: list[dict[str, Any]] = []
-    if isinstance(notes, list):
+    page = 1
+    while True:
+        notes = _request(
+            "GET",
+            _project_api(base, project, f"/issues/{int(number)}/notes"),
+            token,
+            params={"order_by": "created_at", "sort": "asc", "per_page": LIST_PAGE_SIZE, "page": page},
+        )
+        if not isinstance(notes, list):
+            break
         for note in notes:
-            if not isinstance(note, dict) or note.get("system"):
+            if not isinstance(note, dict) or note.get("system") or note.get("internal") or note.get("confidential"):
                 continue
             author = note.get("author") if isinstance(note.get("author"), dict) else {}
             comments.append(
@@ -236,6 +239,9 @@ def get_issue(operator: Operator, number: int) -> dict[str, Any]:
                     "author": author.get("username") or author.get("name") or "gitlab",
                 }
             )
+        if len(notes) < LIST_PAGE_SIZE:
+            break
+        page += 1
     return {
         "item": {k: v for k, v in item.items() if k != "labels"},
         "comments": comments,

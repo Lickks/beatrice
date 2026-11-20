@@ -1768,6 +1768,9 @@ class ControlPlaneService:
         values = runtime["settings"]
         gateway_secret = self._secret_view(values.get("gateway_api_key"))
         gitlab_secret = self._secret_view(values.get("gitlab_token"))
+        from awb_cp.feedback_updates import SETTINGS_KEY, WEBHOOK_PATH
+
+        feedback_secret = self._secret_view(self.store.get_platform_setting(SETTINGS_KEY))
         return {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
@@ -1815,6 +1818,9 @@ class ControlPlaneService:
                 "project_path": values.get("gitlab_project_path"),
                 "token_configured": gitlab_secret["configured"],
                 "token_fingerprint": gitlab_secret["fingerprint"],
+                "feedback_webhook_configured": feedback_secret["configured"],
+                "feedback_webhook_fingerprint": feedback_secret["fingerprint"],
+                "feedback_webhook_path": "/team" + WEBHOOK_PATH,
                 "configured": bool(values.get("gitlab_base_url") and values.get("gitlab_project_path") and gitlab_secret["configured"]),
             },
             "model_overrides": {
@@ -1841,8 +1847,17 @@ class ControlPlaneService:
         }
 
     def apply_platform_settings(self, params: dict[str, Any]) -> None:
-        """把设置页一次提交拆成两摊：public_base_url 与其余运行时配置。"""
+        """应用控制面平台设置，并将运行时配置下发给节点。"""
+        from awb_cp.feedback_updates import SETTINGS_KEY
+
         runtime_patch = dict(params)
+        feedback_secret = runtime_patch.pop("gitlab_feedback_webhook_secret", None)
+        clear_feedback_secret = runtime_patch.pop("clear_gitlab_feedback_webhook_secret", False)
+        if feedback_secret is not None and (
+            not isinstance(feedback_secret, str) or not 16 <= len(feedback_secret) <= 255
+            or not feedback_secret.isascii() or any(not 33 <= ord(char) <= 126 for char in feedback_secret)
+        ):
+            raise ControlPlaneError("GitLab Webhook 密钥须为 16–255 个可见 ASCII 字符")
         public_base_url = runtime_patch.pop("public_base_url", None)
         if public_base_url is not None:
             normalized = str(public_base_url).strip().rstrip("/")
@@ -1862,6 +1877,8 @@ class ControlPlaneService:
             )
         if runtime_patch:
             self.update_runtime_settings(runtime_patch)
+        if clear_feedback_secret or feedback_secret is not None:
+            self.store.set_platform_setting(SETTINGS_KEY, None if clear_feedback_secret else feedback_secret, updated_by="admin")
 
     # ---- cross-node rollups ---------------------------------------------
 

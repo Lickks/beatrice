@@ -23,7 +23,7 @@ vi.mock('react-i18next', () => ({
 function item(over: Partial<MyIssueItem> = {}): MyIssueItem {
   return {
     number: 1061,
-    url: 'https://github.com/makecindy/cindy/issues/1061',
+    url: `https://github.com/makecindy/cindy/issues/${over.number ?? 1061}`,
     title: '内置浏览器翻译按钮',
     type: 'feature',
     state: 'open',

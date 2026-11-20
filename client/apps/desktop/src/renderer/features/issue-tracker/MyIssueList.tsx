@@ -13,17 +13,20 @@ import { useTranslation } from 'react-i18next';
 
 import type { MyIssueItem } from '@/../shared/myIssues';
 import { cn } from '@/lib/utils';
+import type { FeedbackUpdate } from './FeedbackUpdatesProvider';
+import { formatFeedbackTime } from './lib/formatFeedbackTime';
 
 interface MyIssueListProps {
   items: MyIssueItem[];
+  updatesByUrl?: ReadonlyMap<string, FeedbackUpdate[]>;
   onOpenItem?: (item: MyIssueItem) => void;
 }
 
-export function MyIssueList({ items, onOpenItem }: MyIssueListProps) {
+export function MyIssueList({ items, updatesByUrl, onOpenItem }: MyIssueListProps) {
   return (
     <ul className="flex flex-col">
       {items.map((row) => (
-        <MyIssueRow key={row.number} item={row} onOpenItem={onOpenItem} />
+        <MyIssueRow key={row.url} item={row} updates={updatesByUrl?.get(row.url)} onOpenItem={onOpenItem} />
       ))}
     </ul>
   );
@@ -31,17 +34,24 @@ export function MyIssueList({ items, onOpenItem }: MyIssueListProps) {
 
 function MyIssueRow({
   item,
+  updates,
   onOpenItem,
 }: {
   item: MyIssueItem;
+  updates?: FeedbackUpdate[];
   onOpenItem?: (item: MyIssueItem) => void;
 }) {
   const { t, i18n } = useTranslation();
 
+  const latest = updates?.[0];
+  const statusUpdate = updates?.find((event) => event.kind !== 'reply');
+  const status = statusUpdate && (!item.updatedAt || Date.parse(statusUpdate.occurredAt) >= Date.parse(item.updatedAt))
+    ? statusUpdate.kind === 'closed' ? 'closed' : 'open'
+    : item.state;
   const statusLabel =
-    item.state === 'open'
+    status === 'open'
       ? t('issueTracker.status.open')
-      : item.state === 'closed'
+      : status === 'closed'
         ? t('issueTracker.status.closed')
         : t('issueTracker.mine.statusUnknown');
 
@@ -73,27 +83,40 @@ function MyIssueRow({
         title={t(onOpenItem ? 'issueTracker.mine.openDetail' : 'issueTracker.mine.openOnGithub')}
         className={cn(
           'group flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left',
+          latest && 'max-w-[52rem]',
           'transition-colors hover:bg-sidebar-item-hover',
         )}
       >
-        <StatusDot state={item.state} />
+        <StatusDot state={status} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span
             className={cn(
               'truncate text-13 text-foreground',
               // 已关闭的降一档存在感,但不靠它承载语义(状态文字在元信息里)。
-              item.state === 'closed' && 'text-sidebar-muted',
+              latest ? 'font-medium' : status === 'closed' && 'text-sidebar-muted',
             )}
           >
             {item.title}
           </span>
           <span className="truncate text-11 text-sidebar-muted">{meta.join(' · ')}</span>
         </span>
-        <ExternalLink
-          size={13}
-          className="mt-0.5 shrink-0 text-sidebar-muted opacity-0 transition-opacity group-hover:opacity-100"
-          aria-hidden
-        />
+        {latest ? (
+          <span className="flex max-w-[45%] shrink-0 flex-col items-end gap-1 text-right text-11">
+            <span className="flex items-baseline gap-1.5">
+              <span aria-hidden className="size-1.5 shrink-0 self-center rounded-full bg-blue-500" />
+              {t(`issueTracker.updates.${latest.kind}`)}
+            </span>
+            <time dateTime={latest.occurredAt} className="text-sidebar-muted">
+              {formatFeedbackTime(latest.occurredAt, i18n.language)}
+            </time>
+          </span>
+        ) : (
+          <ExternalLink
+            size={13}
+            className="mt-0.5 shrink-0 text-sidebar-muted opacity-0 transition-opacity group-hover:opacity-100"
+            aria-hidden
+          />
+        )}
       </button>
     </li>
   );

@@ -69,6 +69,9 @@ def mount_team(app: FastAPI, ctx: TeamContext, *, start_jobs: bool | None = None
     router = APIRouter(prefix="/team")
     for name in MODULES:
         importlib.import_module(f"awb_cp.team.{name}").register(router, ctx)
+    from awb_cp import feedback_updates
+
+    feedback_updates.register(router, ctx)
     app.include_router(router)
 
     async def _team_error(_request: Request, error: Exception) -> Any:

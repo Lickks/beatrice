@@ -1,3 +1,4 @@
+import { FeedbackUpdatesProvider } from '@/features/issue-tracker/FeedbackUpdatesProvider';
 import { RouterProvider } from 'react-router-dom';
 
 import { useEffect } from 'react';
@@ -139,9 +140,13 @@ function MakerBootstrap() {
 }
 
 function OwnerScopedRouter() {
-  const { dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
+  const { dataOwnerId, dataOwnerRecoveryEpoch, isAuthenticated } = useAuth();
   const ownerKey = `${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`;
-  return <RouterProvider key={ownerKey} router={router} />;
+  return (
+    <FeedbackUpdatesProvider key={ownerKey} enabled={isAuthenticated && !!dataOwnerId}>
+      <RouterProvider router={router} />
+    </FeedbackUpdatesProvider>
+  );
 }
 
 export function App() {

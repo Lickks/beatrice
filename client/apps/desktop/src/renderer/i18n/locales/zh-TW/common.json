@@ -9616,6 +9616,14 @@
     "disabledNextChat": "已停用 {{name}}，下次開始新對話時生效"
   },
   "issueTracker": {
+    "updates": {
+      "unread_other": "{{count}} 則回饋有更新",
+      "reply": "開發者回覆了你",
+      "closed": "狀態變更為已關閉",
+      "reopened": "回饋已重新開啟",
+      "newReply": "本次新回覆",
+      "unavailableReply": "這則新回覆已無法查看"
+    },
     "mine": {
       "emptyTitle": "還沒有提交過 Issue",
       "viewerGithub": "GitHub 帳號 @{{login}}",

@@ -9090,6 +9090,14 @@
     }
   },
   "issueTracker": {
+    "updates": {
+      "unread_other": "{{count}} 件のフィードバックに更新があります",
+      "reply": "開発チームからの返信",
+      "closed": "クローズされました",
+      "reopened": "再オープンされました",
+      "newReply": "新しい返信",
+      "unavailableReply": "この返信は表示できません"
+    },
     "list": {
       "header": "問題",
       "newIssueButton": "新規 Issue",

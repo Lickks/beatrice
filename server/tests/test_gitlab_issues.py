@@ -83,3 +83,23 @@ def test_description_uses_username_not_user_id() -> None:
     )
     assert "**Beatrice operator**: `marcus`" in text
     assert "cmxk3q9r0000abcd" not in text
+
+
+def test_feedback_detail_reads_later_pages_and_excludes_internal_notes(monkeypatch) -> None:
+    from awb_node.tools import gitlab_issues
+
+    monkeypatch.setattr(gitlab_issues, "_require_config", lambda: ("https://git.example", "beatrice/feedback", "token"))
+    monkeypatch.setattr(gitlab_issues, "LIST_PAGE_SIZE", 2)
+    calls = []
+
+    def request(method, url, token, *, params=None):
+        calls.append(params)
+        if params is None:
+            return {"iid": 7, "labels": ["awb-operator:alice"]}
+        if params["page"] == 1:
+            return [{"id": 10, "system": True}, {"id": 11, "internal": True, "body": "private"}]
+        return [{"id": 12, "body": "public reply"}]
+
+    monkeypatch.setattr(gitlab_issues, "_request", request)
+    assert [comment["id"] for comment in gitlab_issues.get_issue(_operator(), 7)["comments"]] == [12]
+    assert [page["page"] for page in calls if page] == [1, 2]

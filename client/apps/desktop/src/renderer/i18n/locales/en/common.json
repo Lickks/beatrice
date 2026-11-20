@@ -9108,6 +9108,15 @@
     }
   },
   "issueTracker": {
+    "updates": {
+      "unread_one": "{{count}} feedback item has updates",
+      "unread_other": "{{count}} feedback items have updates",
+      "reply": "New reply from the team",
+      "closed": "Issue closed",
+      "reopened": "Issue reopened",
+      "newReply": "New reply",
+      "unavailableReply": "This new reply is no longer available"
+    },
     "list": {
       "header": "Issues",
       "newIssueButton": "New Issue",

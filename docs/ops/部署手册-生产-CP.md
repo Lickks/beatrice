@@ -163,3 +163,9 @@ bash prepare-node-deployment.sh /path/to/control-plane.env
 
 - 每名数字员工对应一个 E10 组织级机器人。在机器人设置里，「自定义回调」地址填 `<对外访问地址>/team/hooks/weaver/callback`，再设一个回调密钥（至少 8 位，每个机器人各用各的，不能重复）。员工所有者在客户端填机器人 Token 和这个回调密钥。
 - 验收：插件启动后，日志里有 `beatrice bridge starting`。客户端里数字员工的泛微连接显示「已连接」。如果显示「连接出错」，悬停能看到原因，一般是插件没有在轮询：查 `beatrice.bridge.url` 能不能访问到，以及令牌是否一致。
+
+## GitLab 反馈更新
+
+在控制面管理端的「平台设置 → GitLab 反馈」保存 Webhook 密钥。进入配置中的 GitLab 项目，在 Settings → Webhooks 添加管理端显示的地址，把同一密钥填到 Secret token，并勾选 Comments 和 Issues。GitLab 需要能访问控制面对外地址。
+
+用 Beatrice 提交一条测试反馈，在 GitLab 添加可见回复，确认提交者的「问题反馈」出现未读提示。关闭后重新打开该 Issue，分别确认状态提醒。升级 SQL 新增 `feedback_updates` 表，已提交且保留提交者标签的反馈也会收到启用后的更新。

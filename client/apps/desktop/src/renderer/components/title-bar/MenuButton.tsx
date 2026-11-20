@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Tip } from '@/components/ui/tooltip';
+import { useFeedbackUpdates } from '@/features/issue-tracker/FeedbackUpdatesProvider';
 import { useSettingsPath } from '@/features/team/nav';
 import { cn } from '@/lib/utils';
 import { checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
@@ -24,6 +25,9 @@ export function MenuButton() {
   // 在团队空间里打开这个空间的设置，和左下角账号卡同一个去处
   const settingsPath = useSettingsPath();
   const [menuOpen, setMenuOpen] = useState(false);
+  const { events } = useFeedbackUpdates();
+  const unread = new Set(events.map((event) => event.number)).size;
+  const unreadLabel = unread ? t('issueTracker.updates.unread', { count: unread }) : '';
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -33,16 +37,17 @@ export function MenuButton() {
               与折叠态标题行图标(「…」h-7 / 15)视觉重量一致。 */}
           <button
             className={cn(
-              'flex items-center justify-center',
+              'relative flex items-center justify-center',
               'h-7 w-7 rounded-md',
               'text-titlebar-icon',
               'transition-colors',
               'hover:bg-titlebar-button-hover',
               'focus-visible:outline-none',
             )}
-            aria-label={t('titleBar.menu')}
+            aria-label={[t('titleBar.menu'), unreadLabel].filter(Boolean).join(' · ')}
           >
             <Menu size={15} />
+            {unread > 0 && <span aria-hidden className="absolute right-[3px] top-1 size-1.5 rounded-full bg-blue-500" />}
           </button>
         </Tip>
       </DropdownMenuTrigger>
@@ -72,14 +77,6 @@ export function MenuButton() {
         >
           {t('titleBar.menuItems.help')}
         </DropdownMenuItem>
-        {/* Issue 页入口:与 macOS 系统菜单「帮助 → 问题反馈」等价,但此处常驻应用内左上角
-            菜单,Windows / Linux(无系统菜单)也能访问 —— 否则非 mac 平台无可见入口。
-            navigate('/issues') 与 MainLayout 的 'open-issues' 系统菜单命令同一行为。
-
-            标签**刻意不是术语**「Issue」:菜单项回答的是「点这里能干什么」,而它的邻居
-            全是动作短语(帮助 / 检查更新);夹一个英文名词既断了风格,也让不熟悉 GitHub
-            的用户不知道该不该点。术语裁决(i18n/GLOSSARY.md)管的是指代那类对象的位置
-            —— 页面标题与正文仍写 Issue,因为点进去就跳 GitHub,名字必须对得上。 */}
         <DropdownMenuItem
           onSelect={() => {
             log.info('Issues clicked');
@@ -87,6 +84,11 @@ export function MenuButton() {
           }}
         >
           {t('titleBar.menuItems.issues')}
+          {unread > 0 && (
+            <span aria-label={unreadLabel} className="ml-auto rounded-full bg-blue-500/15 px-1.5 text-11 tabular-nums text-blue-500 dark:text-blue-400">
+              {unread}
+            </span>
+          )}
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => { void checkForUpdateWithToast(t); }}

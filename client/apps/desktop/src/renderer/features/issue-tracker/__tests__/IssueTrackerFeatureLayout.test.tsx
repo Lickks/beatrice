@@ -7,12 +7,18 @@
  * 但 error 分支一旦优先于 hasItems,用户点一次刷新就会丢失整页内容。
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MyIssueItem, MyIssuesResult } from '@/../shared/myIssues';
 
 const useMyIssuesMock = vi.fn();
+const useFeedbackUpdatesMock = vi.fn();
+const awbProduct = { enabled: false };
+
+vi.mock('../FeedbackUpdatesProvider', () => ({
+  useFeedbackUpdates: () => useFeedbackUpdatesMock(),
+}));
 
 vi.mock('../hooks/useMyIssues', () => ({
   useMyIssues: () => useMyIssuesMock(),
@@ -30,7 +36,7 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({
 }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../../../../shared/awbProductMode', () => ({
-  isAwbProductModeEnabled: () => false,
+  isAwbProductModeEnabled: () => awbProduct.enabled,
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -86,6 +92,8 @@ function state(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   useMyIssuesMock.mockReset();
+  awbProduct.enabled = false;
+  useFeedbackUpdatesMock.mockReset().mockReturnValue({ events: [], projectUrl: '', refresh: vi.fn() });
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
     value: { openExternal: vi.fn() },
@@ -238,4 +246,36 @@ describe('IssueTrackerFeatureLayout 内容区分支', () => {
     );
     expect(screen.queryByText('issueTracker.mine.emptyTitle')).toBeNull();
   });
+});
+
+
+it('shows issue updates and only marks replies that were available for the opened detail', async () => {
+  awbProduct.enabled = true;
+  const projectUrl = 'https://git.example/beatrice/feedback/-/issues';
+  const issue = item({ url: `${projectUrl}/1061`, sources: ['awb-bot'] });
+  const markRead = vi.fn().mockResolvedValue(undefined);
+  const refresh = vi.fn();
+  const event = { id: 'first-reply', number: 1061, kind: 'reply', noteId: 12, occurredAt: '2026-11-19T11:20:10Z' };
+  const close = { ...event, id: 'closed', kind: 'closed', noteId: null };
+  const nextReply = { ...event, id: 'next-reply', noteId: 13 };
+  useFeedbackUpdatesMock.mockReturnValue({ events: [event, close], projectUrl, refresh, markRead });
+  useMyIssuesMock.mockReturnValue(state({ data: result([issue]) }));
+  const rpc = vi.fn().mockResolvedValue({
+    result: { item: issue, comments: [{ id: 12, body: '正在修复', author: 'Developer' }] },
+  });
+  Object.defineProperty(window, 'electronAPI', { configurable: true, value: { awb: { rpc } } });
+  const view = render(<IssueTrackerFeatureLayout />);
+  expect(screen.getByText('issueTracker.updates.reply')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: /已经加载出来的那条 issue/ }));
+  expect(await screen.findByText('正在修复')).toBeTruthy();
+  await waitFor(() => expect(markRead).toHaveBeenCalledWith(['first-reply', 'closed']));
+  expect(screen.getByText('issueTracker.updates.newReply')).toBeTruthy();
+  expect(screen.getByText('issueTracker.updates.closed')).toBeTruthy();
+
+  useFeedbackUpdatesMock.mockReturnValue({ events: [nextReply], projectUrl, refresh, markRead });
+  await act(async () => view.rerender(<IssueTrackerFeatureLayout />));
+  expect(markRead).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('issueTracker.detail.backToList'));
+  expect(screen.getByText('issueTracker.updates.reply')).toBeTruthy();
 });

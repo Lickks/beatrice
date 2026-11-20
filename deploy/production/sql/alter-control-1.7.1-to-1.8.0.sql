@@ -700,3 +700,17 @@ CREATE TABLE IF NOT EXISTS solo_webhook_deliveries (
     KEY ix_solo_webhook_delivery_queue (webhook_id, state, received_at),
     FOREIGN KEY (webhook_id) REFERENCES solo_webhooks(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS feedback_updates (
+    id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    project_key VARCHAR(64) NOT NULL,
+    issue_number BIGINT NOT NULL,
+    kind VARCHAR(16) NOT NULL,
+    note_id BIGINT NULL,
+    occurred_at VARCHAR(40) NOT NULL,
+    read_at VARCHAR(40) NULL,
+    PRIMARY KEY (id),
+    INDEX idx_feedback_updates_unread (user_id, project_key, read_at, occurred_at),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

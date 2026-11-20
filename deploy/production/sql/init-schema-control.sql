@@ -1660,3 +1660,17 @@ CREATE TABLE IF NOT EXISTS solo_webhook_deliveries (
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
+
+CREATE TABLE IF NOT EXISTS feedback_updates (
+    id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    project_key VARCHAR(64) NOT NULL,
+    issue_number BIGINT NOT NULL,
+    kind VARCHAR(16) NOT NULL,
+    note_id BIGINT NULL,
+    occurred_at VARCHAR(40) NOT NULL,
+    read_at VARCHAR(40) NULL,
+    PRIMARY KEY (id),
+    INDEX idx_feedback_updates_unread (user_id, project_key, read_at, occurred_at),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

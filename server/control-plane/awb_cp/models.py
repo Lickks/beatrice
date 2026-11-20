@@ -415,3 +415,20 @@ class SoloWebhookDelivery(ControlBase):
     received_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     run_id: Mapped[str | None] = mapped_column(String(36))
+
+
+class FeedbackUpdate(ControlBase):
+    __tablename__ = "feedback_updates"
+    __table_args__ = (
+        Index("idx_feedback_updates_unread", "user_id", "project_key", "read_at", "occurred_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    project_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    issue_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    note_id: Mapped[int | None] = mapped_column(BigInteger)
+    occurred_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    read_at: Mapped[str | None] = mapped_column(String(40))
