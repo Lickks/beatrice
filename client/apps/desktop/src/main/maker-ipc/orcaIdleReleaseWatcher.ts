@@ -18,6 +18,7 @@ export interface OrcaIdleReleaseSession {
   isTurnRunning(): boolean;
   getTurnGeneration?(): number;
   listBackgroundTasks?(): readonly unknown[];
+  hasLiveBackgroundWork?(): Promise<boolean>;
 }
 
 /** Timer handle abstraction keeps the watcher deterministic under fake timers. */
@@ -91,7 +92,8 @@ export function createOrcaIdleReleaseWatcher(
             // Sends and releases share this lock. Re-read the live session only after
             // acquiring it so a newly accepted turn cannot be closed by this scan.
             const generation = session.getTurnGeneration?.();
-            if (session.isTurnRunning() || (session.listBackgroundTasks?.().length ?? 0) > 0) {
+            if (session.isTurnRunning() || (session.listBackgroundTasks?.().length ?? 0) > 0 ||
+              await session.hasLiveBackgroundWork?.() === true) {
               await deps.touchWorker(candidate.id, deps.now());
               return;
             }
@@ -103,7 +105,8 @@ export function createOrcaIdleReleaseWatcher(
               return;
             }
 
-            if (deps.getSession(candidate.sessionId) !== session || session.getTurnGeneration?.() !== generation) return;
+            if (deps.getSession(candidate.sessionId) !== session || session.getTurnGeneration?.() !== generation ||
+              session.isTurnRunning()) return;
             if (await deps.closeSession(candidate.sessionId) === false) {
               await deps.touchWorker(candidate.id, deps.now());
               return;

@@ -166,17 +166,21 @@ def _effort_ids_from_capability_object(raw: Any) -> list[str] | None:
     """
     if not isinstance(raw, dict):
         return None
+    if raw.get("supported") is False:
+        return []
     out: list[str] = []
+    declared = False
     for eid in ("minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
         val = raw.get(eid)
         if isinstance(val, dict):
+            declared = declared or isinstance(val.get("supported"), bool)
             if val.get("supported") is True:
                 out.append(eid)
-        elif val is True:
-            out.append(eid)
-    if not out and raw.get("supported") is False:
-        return []
-    return out or None
+        elif isinstance(val, bool):
+            declared = True
+            if val:
+                out.append(eid)
+    return out if declared else None
 
 
 def _efforts_from_gateway_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> list[str] | None:
@@ -191,21 +195,15 @@ def _efforts_from_gateway_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> list[
     if isinstance(caps, dict):
         official = _effort_ids_from_capability_object(caps.get("effort"))
         if official is not None:
-            filtered = _valid_efforts(official, engine=engine)
-            if filtered:
-                return filtered
+            return _valid_efforts(official, engine=engine)
         for key in ("efforts", "effort_levels"):
             val = caps.get(key)
             if isinstance(val, list):
-                filtered = _valid_efforts(val, engine=engine)
-                if filtered:
-                    return filtered
+                return _valid_efforts(val, engine=engine)
     for key in ("efforts", "effort_levels", "supported_reasoning_levels"):
         val = raw.get(key)
         if isinstance(val, list):
-            filtered = _valid_efforts(val, engine=engine)
-            if filtered:
-                return filtered
+            return _valid_efforts(val, engine=engine)
     return None
 
 
@@ -323,7 +321,7 @@ def _effective_efforts(
     reported_efforts = (
         _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
     )
-    if reported_efforts:
+    if reported_efforts is not None:
         return reported_efforts
     probe = _probe_efforts(model_id, engine)
     if probe and probe.get("efforts"):
@@ -701,7 +699,7 @@ def _effort_source(
     reported_efforts = (
         _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
     )
-    if reported_efforts:
+    if reported_efforts is not None:
         return {"source": "reported"}
     probe = _probe_efforts(model_id, engine)
     if probe and probe.get("efforts"):
@@ -1325,7 +1323,7 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
             "id": m["id"],
             "displayName": m.get("display_name") or m.get("name") or m["id"],
             "contextWindow": int(m.get("context_window") or DEFAULT_CONTEXT_WINDOW),
-            "efforts": m.get("efforts") or ["low", "medium", "high"],
+            "efforts": m.get("efforts", ["low", "medium", "high"]),
             "defaultEffort": m.get("default_effort") or "medium",
             "mode": m.get("mode") or "chat",
             "group": "china" if "deepseek" in m["id"].lower() else "ungrouped",

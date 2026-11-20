@@ -94,7 +94,7 @@ import {
   type DocModeSwitchProject,
 } from './lib/docModeSwitchProjects';
 import { buildNormalFileSelectionParams } from './lib/fileSelectionParams';
-import { toOsAbsolutePath } from './lib/fileMeta';
+import { filePathForClipboard, toOsAbsolutePath } from './lib/fileMeta';
 import { SearchPanel } from './search/SearchPanel';
 import { useProjectSearch } from './search/hooks/useProjectSearch';
 
@@ -751,7 +751,7 @@ export function WorkdirBrowseSidebar({
   // 但本应用是桌面端,几乎不会出现)。
   const handleCopyFilePath = useCallback(
     async (entry: DirEntry) => {
-      const abs = toOsAbsolutePath(workdir, entry.relPath);
+      const abs = filePathForClipboard(workdir, entry.relPath, remoteHostId);
       try {
         await navigator.clipboard.writeText(abs);
         toast.success(t('ccAgent.workdirBrowse.pathCopied'));
@@ -760,7 +760,7 @@ export function WorkdirBrowseSidebar({
         toast.warning(t('ccAgent.workdirBrowse.copyFailed'));
       }
     },
-    [workdir, t],
+    [workdir, remoteHostId, t],
   );
 
   const handleCopyRelativePath = useCallback(

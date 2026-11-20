@@ -90,8 +90,9 @@ function toMtimeMs(mtime: unknown): number {
 
 export async function sshListDir(workdir: string, relPath = ''): Promise<AwbDirEntry[]> {
   const scope = parseSshWorkdir(workdir);
+  const rootPrefix = scope.root === '/' ? '/' : `${scope.root}/`;
   const res = await getAwbClientOrThrow().rpc<{
-    entries?: Array<{ name: string; type: string; size: number; mtime: number }>;
+    entries?: Array<{ name: string; type: string; size: number; mtime: number; symlinkTarget?: string }>;
   } | null>('ssh_fs_list', { host: scope.host, path: absPath(scope, relPath) });
   const entries = Array.isArray(res?.entries) ? res!.entries! : [];
   return entries
@@ -105,6 +106,8 @@ export async function sshListDir(workdir: string, relPath = ''): Promise<AwbDirE
       type: e.type === 'dir' ? 'directory' : 'file',
       size: Number(e.size) || 0,
       mtimeMs: toMtimeMs(e.mtime),
+      ...(typeof e.symlinkTarget === 'string' && (e.symlinkTarget === scope.root || e.symlinkTarget.startsWith(rootPrefix))
+        ? { symlinkTarget: e.symlinkTarget === scope.root ? '' : e.symlinkTarget.slice(rootPrefix.length) } : {}),
     }))
     .sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;

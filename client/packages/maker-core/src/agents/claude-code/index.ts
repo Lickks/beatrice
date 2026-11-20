@@ -825,8 +825,14 @@ export class ClaudeCodeAgent extends BaseAgent {
     const supported = serverEfforts === undefined
       ? this.capabilities.availableModels.find((m) => m.id === model)?.efforts
       : serverEfforts;
-    if (supported && supported.length === 0) return undefined;
-    return clampEffortForClaude(effort);
+    const chosen = clampEffortForClaude(effort);
+    if (!supported) return chosen;
+    const allowed = new Set(supported.map(clampEffortForClaude));
+    if (allowed.has(chosen)) return chosen;
+    const levels: readonly ClaudeSdkEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+    const requested = levels.indexOf(chosen);
+    return levels.slice(0, requested).findLast((level) => allowed.has(level))
+      ?? levels.find((level) => allowed.has(level));
   }
 
   private sdkMaxEffortFallbackForModel(
@@ -7003,6 +7009,8 @@ export class ClaudeCodeAgent extends BaseAgent {
         pendingRewindTo = priorAssistantUuid;
         rewindTransitionQueries.add(q);
         recordCanceledQueryClose(q, 'commitRewindFiles');
+        runningBackgroundTasks.clear();
+        terminalBackgroundTaskIds.clear();
         log.debug('commitRewindFiles: q.close() recorded');
         // turn 没在跑了, 清守卫标记 (rewind 必然在 idle 时调, 但兜底一把)
         turnInFlight = false;

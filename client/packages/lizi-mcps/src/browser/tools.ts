@@ -6,7 +6,7 @@ import {
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
 import { z } from 'zod';
-import { buildPageTextFnSource, type PageTextSpec } from '@cindy/browser-control-runtime/dom-read';
+import { buildPageTextFnSource, type PageText, type PageTextSpec } from '@cindy/browser-control-runtime/dom-read';
 
 import {
   INLINE_IMAGE_TARGET_BYTES,
@@ -252,6 +252,144 @@ function limitAfterSnapshot(result: BrowserControlResult, maxChars: number): Bro
       hint: '快照正文已截断；若缺少所需内容，请缩小 selector 范围或单独 snapshot 补读，不要重复已成功的动作。',
     },
   };
+}
+
+const PAGE_CONTENT_TIMEOUT_MS = 5000;
+const PAGE_CONTENT_POLL_MS = 250;
+/**
+ * A finished document with at least this much text is taken as is; less has to stop changing first. Measured:
+ * a page that renders from scripts shows its header and footer (a few hundred characters) well before its
+ * content, and a short finished page costs one more probe.
+ */
+const PAGE_CONTENT_ENOUGH_CHARS = 1500;
+/**
+ * In a document that is still loading, text shorter than this is usually a frame around content that has not
+ * arrived (seen: 114 characters of menu on a search page 0.5 s before its results), so it has to hold still
+ * for this many probes, not two. A finished document that short is simply a short page.
+ */
+const PAGE_CONTENT_SPARSE_CHARS = 200;
+const PAGE_CONTENT_SPARSE_PROBES = 4;
+/** How long a finished document may stay without text before it is treated as a page that has none. */
+const PAGE_CONTENT_BLANK_MS = 2000;
+/**
+ * A few words that say the content is still on its way ("Loading assignments…", "Just a moment..."). Such a
+ * page is finished and holds still, so nothing else tells it from a short page; it is given this long to
+ * turn into something else.
+ */
+const PAGE_CONTENT_LOADING_TEXT = /loading|please wait|just a moment|redirecting|加载|載入|请稍|請稍|正在|読み込み|(?:…|\.\.\.)\s*$/i;
+const PAGE_CONTENT_LOADING_MS = 3000;
+/** What a new tab shows before the requested document arrives: finished, empty and not what was asked for. */
+const PAGE_CONTENT_PLACEHOLDER = /^(about|chrome|chrome-search|edge|brave|devtools):/;
+/** A probe fails while a navigation replaces the document; this many in a row is a page that cannot be probed. */
+const PAGE_CONTENT_MAX_PROBE_FAILURES = 6;
+
+type PageTextRead = { state: 'ok'; page: PageText } | { state: 'failed'; message: string } | { state: 'unsupported' };
+
+/**
+ * One read of what a tab shows as text. It goes through the runtime's fixed DOM reader where the backend
+ * has one (no interaction, so none of the waiting that follows a page script there) and is a plain page
+ * script elsewhere. `unsupported` is a backend that can do neither (My browser with an older extension).
+ */
+async function readPageText(
+  runtime: BrowserControlRuntime,
+  profile: string | undefined,
+  targetId: string | undefined,
+  spec: PageTextSpec,
+  timeoutMs?: number,
+): Promise<PageTextRead> {
+  let result: BrowserControlResult;
+  try {
+    result = await runtime.call({
+      action: 'act',
+      profile,
+      targetId,
+      request: { kind: 'evaluate', fn: buildPageTextFnSource(spec), domRead: { kind: 'text', text: spec }, ...(timeoutMs ? { timeoutMs } : {}) },
+    } as BrowserControlRequest);
+  } catch (err) {
+    return { state: 'failed', message: err instanceof Error ? err.message : String(err) };
+  }
+  if (!result.ok) {
+    return result.errorCode === 'BROWSER_RUNTIME_INVALID_REQUEST'
+      ? { state: 'unsupported' }
+      : { state: 'failed', message: result.message ?? 'the page could not be read' };
+  }
+  const data = result.data as { result?: Partial<PageText>; url?: unknown } | undefined;
+  const page = data?.result;
+  if (!page || typeof page.length !== 'number' || typeof page.text !== 'string') {
+    return { state: 'failed', message: 'the page could not be read' };
+  }
+  return { state: 'ok', page: {
+    ok: page.ok !== false,
+    ...(typeof page.error === 'string' ? { error: page.error } : {}),
+    url: typeof page.url === 'string' ? page.url : typeof data?.url === 'string' ? data.url : '',
+    title: typeof page.title === 'string' ? page.title : '',
+    readyState: typeof page.readyState === 'string' ? page.readyState : 'complete',
+    found: page.found !== false,
+    length: page.length,
+    ...(page.capped === true ? { capped: true } : {}),
+    text: page.text,
+  } };
+}
+
+/**
+ * `open` returns as soon as the tab exists and `navigate` as soon as the document loaded, which for a page
+ * that renders from scripts is before it shows anything. A read in the same call then comes back empty and
+ * costs the model another round. Wait, bounded, until the page shows text that has stopped growing.
+ *
+ * After `navigate` the requested document is already there, so any text settles it. A tab that was just
+ * opened still shows its placeholder (the new tab page), whose snapshot is not empty and whose load state
+ * is "complete" while the tab already reports the requested address; only the page itself can tell which
+ * document it is, so the probe asks the page for its own address. Best effort: when the page cannot be
+ * probed, or nothing appears in time, the caller reads what is there.
+ */
+async function waitForPageContent(
+  runtime: BrowserControlRuntime,
+  profile: string | undefined,
+  targetId: string | undefined,
+  opened: boolean,
+): Promise<void> {
+  const deadline = Date.now() + PAGE_CONTENT_TIMEOUT_MS;
+  let previousLength = -1;
+  let sameLength = 0;
+  let blankSince: number | undefined;
+  let loadingSince: number | undefined;
+  let failures = 0;
+  for (;;) {
+    const probedAt = Date.now();
+    // A probe waits for the document it lands in; it must not outlast the whole wait (seen: 6 s on a slow page).
+    const probe = await readPageText(runtime, profile, targetId, { maxChars: PAGE_CONTENT_SPARSE_CHARS }, Math.max(deadline - probedAt, PAGE_CONTENT_POLL_MS));
+    if (probe.state === 'unsupported') return;
+    if (probe.state === 'ok') {
+      failures = 0;
+      const { url, readyState, length } = probe.page;
+      const loading = length > 0 && length < PAGE_CONTENT_SPARSE_CHARS && PAGE_CONTENT_LOADING_TEXT.test(probe.page.text);
+      if (loading && Date.now() - (loadingSince ??= Date.now()) < PAGE_CONTENT_LOADING_MS) {
+        // Still announcing its content: keep looking.
+      } else if (!PAGE_CONTENT_PLACEHOLDER.test(url) && readyState !== 'loading') {
+        if (!opened && length > 0) return;
+        if (length >= PAGE_CONTENT_ENOUGH_CHARS) return;
+        sameLength = length === previousLength ? sameLength + 1 : 1;
+        if (length > 0 && sameLength >= (readyState !== 'complete' && length < PAGE_CONTENT_SPARSE_CHARS ? PAGE_CONTENT_SPARSE_PROBES : 2)) return;
+        if (length === 0 && readyState === 'complete') {
+          blankSince ??= Date.now();
+          if (Date.now() - blankSince >= PAGE_CONTENT_BLANK_MS) return;
+        } else {
+          blankSince = undefined;
+        }
+        previousLength = length;
+      } else {
+        // Not the requested document yet, or it is still arriving: nothing seen so far counts.
+        previousLength = -1;
+        sameLength = 0;
+        blankSince = undefined;
+      }
+    } else if (++failures >= PAGE_CONTENT_MAX_PROBE_FAILURES) {
+      return;
+    }
+    const rest = PAGE_CONTENT_POLL_MS - (Date.now() - probedAt);
+    if (Date.now() + Math.max(rest, 0) >= deadline) return;
+    if (rest > 0) await new Promise<void>((resolve) => setTimeout(resolve, rest));
+  }
 }
 
 function resultText(value: unknown, maxChars = MAX_RESULT_BYTES): string {
@@ -1136,18 +1274,38 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           }
           const urls = args.pages ?? (args.url ? [args.url] : []);
           if (urls.some(url => !isHttpUrl(url))) return errorResult('read', 'read 只打开 HTTP(S) 地址');
-          const readTab = async (targetId?: string) => {
-            const text: PageTextSpec = {
+          const readTab = async (targetId?: string, opened = false) => {
+            const spec: PageTextSpec = {
               selector: args.selector,
               offset: args.offset ?? 0,
               maxChars: Math.min(args.maxChars ?? 12_000, 20_000),
             };
-            return runtime.call({
-              action: 'act',
-              profile: args.profile,
-              targetId,
-              request: { kind: 'evaluate', fn: buildPageTextFnSource(text), domRead: { kind: 'text', text } },
-            } as BrowserControlRequest);
+            await waitForPageContent(runtime, args.profile, targetId, opened);
+            let read = await readPageText(runtime, args.profile, targetId, spec, args.timeoutMs);
+            const unmatched = Boolean(spec.selector && read.state === 'ok' && read.page.ok && !read.page.found);
+            if (unmatched) {
+              const whole = await readPageText(runtime, args.profile, targetId, { ...spec, selector: undefined }, args.timeoutMs);
+              if (whole.state === 'ok' && whole.page.ok) read = whole;
+            }
+            if (read.state !== 'ok') return { ok: false, message: read.state === 'failed' ? read.message : '当前浏览器无法读取页面正文' };
+            if (!read.page.ok) return { ok: false, url: read.page.url, message: read.page.error ?? '无法读取页面正文' };
+            const page = read.page;
+            const end = (spec.offset ?? 0) + page.text.length;
+            const hint = unmatched
+              ? `选择器 ${JSON.stringify(spec.selector)} 没有匹配到元素，已尝试读取整页文字。`
+              : page.length === 0
+                ? '页面没有可见文字。查看画面可用 screenshot，查看页面结构可用 snapshot。'
+                : page.capped ? '当前浏览器只读到了文字开头，可以用选择器读取具体区域。' : undefined;
+            return {
+              ok: true,
+              url: page.url,
+              title: page.title,
+              text: page.text,
+              chars: page.length,
+              ...(page.capped || end < page.length ? { truncated: true } : {}),
+              ...(!page.capped && end < page.length ? { nextOffset: end } : {}),
+              ...(hint ? { hint } : {}),
+            };
           };
           const items = urls.length === 0 ? [await readTab(args.targetId)] : await Promise.all(
             urls.map(async url => {
@@ -1156,15 +1314,16 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               if (!targetId)
                 return { ...opened, ok: false, message: opened.message ?? '没有取得临时标签页 ID' };
               try {
-                return await readTab(targetId);
+                return { requested: url, ...await readTab(targetId, true) };
               } finally {
                 await runtime.call({ action: 'close', profile: args.profile, targetId }).catch(() => {});
               }
             }),
           );
-          const ok = items.every(item => item.ok);
+          const failed = items.filter(item => !item.ok).length;
+          const ok = failed < items.length;
           return {
-            content: [{ type: 'text', text: resultText({ ok, action: 'read', data: items }) }],
+            content: [{ type: 'text', text: resultText({ ok, action: 'read', data: items, ...(failed && ok ? { failed } : {}) }) }],
             isError: !ok,
           };
         }
@@ -1248,8 +1407,31 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         // error so the agent sees + acts on the embedded hint.
         const inner = (result.data as { result?: { ok?: boolean } } | undefined)?.result;
         const extractFailed = args.action === 'extract' && inner?.ok === false;
+        let recommendedRecipes: string[] = [];
+        if (result.ok && ['open', 'navigate', 'snapshot'].includes(args.action)) {
+          const pageUrl = (result.data as { url?: string } | undefined)?.url ?? args.url;
+          if (pageUrl && isHttpUrl(pageUrl)) {
+            try {
+              const url = new URL(pageUrl);
+              const segments = url.pathname.split('/').filter(Boolean);
+              recommendedRecipes = [...recipeRegistryFrom(await resolveUserLayer(deps)).values()]
+                .filter(({ recipe }) => recipe.access === 'read' && recipe.validation?.state !== 'suspended' &&
+                  recipe.match?.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`)) &&
+                  recipe.recommendationPaths?.some(prefix => {
+                    const parts = prefix.split('/').filter(Boolean);
+                    return parts.length <= segments.length &&
+                      parts.every((part, index) => part.startsWith(':') || part === segments[index]);
+                  }))
+                .map(({ recipe }) => recipe.id).slice(0, 5);
+            } catch {
+              // Recipe discovery is advisory. Keep the successful browser result.
+            }
+          }
+        }
         return {
-          content: [{ type: 'text', text: resultText(result) }],
+          content: [{ type: 'text', text: resultText(recommendedRecipes.length
+            ? { ...result, recommendedRecipes }
+            : result) }],
           isError: !result.ok || extractFailed,
         };
       } catch (err) {

@@ -376,7 +376,7 @@ function ccLiveStatus(
       openStartedAt: ctx.rt.generation.startedAt,
       reliable: ctx.rt.generation.reliable,
     }),
-    generationRate: ctx.rt.generation.reliable ? ctx.rt.generation.speed.snapshot()?.rate ?? null : null,
+    tokenSpeed: ctx.rt.generation.reliable ? ctx.rt.generation.speed.snapshot() ?? null : null,
     cacheStats: ctx.tracker.getCacheStats(),
     isRunning,
   };
@@ -2316,7 +2316,7 @@ function handleResult(
   );
   const liveGeneration = ctx.rt.generation;
   liveGeneration.speed.stop(liveTurnOutput);
-  const finalGenerationRate = liveGeneration.reliable ? liveGeneration.speed.snapshot()?.average ?? null : null;
+  const finalTokenSpeed = liveGeneration.reliable ? liveGeneration.speed.snapshot() ?? null : null;
 
   // turn end usage 锁定: Claude Code result.usage 语义对 SDK 是 session aggregate,
   // 但某些第三方网关(如 AWB deepseek 网关)报的是本轮上下文; 统一按"兜底"对待:
@@ -2673,7 +2673,7 @@ function handleResult(
         openStartedAt: null,
         reliable: liveGeneration.reliable,
       }),
-      generationRate: finalGenerationRate,
+      tokenSpeed: finalTokenSpeed,
       cacheStats: endCacheStats,
       isRunning: false,
     },

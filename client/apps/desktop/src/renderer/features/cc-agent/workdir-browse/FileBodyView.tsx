@@ -164,6 +164,7 @@ export interface FileBodyViewProps {
    */
   onSaved?: (data: {
     content: string;
+    targetId?: string;
     size: number;
     mtimeMs: number;
     truncated: boolean;
@@ -252,11 +253,13 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 原生 !==,归一化成本挪到基准写入时(setBaseline)一次性支付。
   const initialContentNormalizedRef = useRef('');
   const latestDiskContentRef = useRef('');
+  const editorTargetRef = useRef<string | undefined>(undefined);
 
   /** dirty 比对基准的唯一写入口:同步维护原文与归一化两份。 */
-  const setBaseline = useCallback((raw: string) => {
+  const setBaseline = useCallback((raw: string, loaded?: { targetId?: string }) => {
     initialContentRef.current = raw;
     initialContentNormalizedRef.current = normalizeBaseline(raw);
+    if (loaded) editorTargetRef.current = loaded.targetId;
   }, []);
 
   // markdown 静默自动保存调度器。writeToDisk 是 useCallback、身份随 deps 变,
@@ -422,10 +425,10 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     // 走 setValue 的同时, getValue 比对决定要不要真 dispatch。
     const normalize = (s: string) => s.replace(/\r\n/g, '\n');
     if (normalize(editor.getValue()) === normalize(content.content)) {
-      setBaseline(content.content);
+      setBaseline(content.content, content);
       return;
     }
-    setBaseline(content.content);
+    setBaseline(content.content, content);
     editor.setValue(content.content);
   }, [content, editMode, dirty, alwaysEdit, setBaseline]);
 
@@ -442,7 +445,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (content.kind !== 'text') return;
     if (lastInitRelPathRef.current === relPath) return;
     lastInitRelPathRef.current = relPath;
-    setBaseline(content.content);
+    setBaseline(content.content, content);
     setDirty(false);
     setEditMode(true);
   }, [alwaysEdit, content, relPath, setBaseline]);
@@ -465,8 +468,6 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 写盘成功后同步推进 initialContentRef = next,这样下一次 setDirty 比对的基
   // 准就是磁盘最新内容 —— 用户继续敲字的 dirty 判定才正确。
   // 返回值:true = 已保存且当前输入无新增差异；false = IO 失败或仍有新输入。
-  const editorTargetRef = useRef<string | undefined>(undefined);
-  if (!dirty && content.kind === 'text') editorTargetRef.current = content.targetId;
   const saveCallbacksRef = useRef({ onSaved, t });
   saveCallbacksRef.current = { onSaved, t };
   const saveCoordinatorRef = useRef<ReturnType<typeof createFileSaveCoordinator> | null>(null);
@@ -477,11 +478,17 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         baseline: initialContentRef.current,
         external: latestDiskContentRef.current,
       }),
-      write: (next) => fileBrowserApiFor(deviceId).writeFile({ workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: editorTargetRef.current }),
+      write: async (next) => {
+        const targetId = editorTargetRef.current;
+        const result = await fileBrowserApiFor(deviceId).writeFile({
+          workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: targetId,
+        });
+        return result.ok ? { ...result, data: { ...result.data, targetId } } : result;
+      },
       committed: (next, changed, result, options) => {
         // Always advance this file's baseline, even after unmount: a queued
         // markdown unload flush must compare against the preceding write.
-        setBaseline(next);
+        setBaseline(next, result);
         latestDiskContentRef.current = next;
         dirtyRef.current = changed;
         if (!mountedRef.current || discardedRef.current) return;
@@ -490,7 +497,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         // old baseline. The completed write changed that baseline, so re-arm
         // trailing autosave if the current markdown now differs from disk.
         if (changed && isMarkdownRef.current) autosave.schedule();
-        saveCallbacksRef.current.onSaved?.({ content: next, size: result.size, mtimeMs: result.mtimeMs, truncated: false });
+        saveCallbacksRef.current.onSaved?.({ content: next, size: result.size, mtimeMs: result.mtimeMs, truncated: false, targetId: result.targetId });
         if (!options.silent) toast.success(saveCallbacksRef.current.t('ccAgent.workdirBrowse.fileBody.saved'));
       },
       failed: (message) => {

@@ -80,6 +80,25 @@ class FsWatchTest(unittest.IsolatedAsyncioTestCase):
         }))
         self.assertEqual(events, [[{"type": "git-status", "relPath": ""}]])
 
+    def test_watch_keeps_directory_link_path_and_rejects_external_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            workspace = root / "workspace"
+            workspace.mkdir()
+            target = workspace / "target"
+            target.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+            alias = workspace / "alias"
+            alias.symlink_to(target, target_is_directory=True)
+            self.assertEqual(
+                _relative_event(workspace, Change.added, str(alias)),
+                {"type": "add", "relPath": "alias"},
+            )
+            alias.unlink()
+            alias.symlink_to(outside, target_is_directory=True)
+            self.assertIsNone(_relative_event(workspace, Change.added, str(alias)))
+
     async def test_bridge_sends_ready_then_batched_relative_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

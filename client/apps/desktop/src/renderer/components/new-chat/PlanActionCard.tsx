@@ -27,6 +27,8 @@ import { CornerDownLeft, Pencil } from 'lucide-react';
 
 import { shouldCardShortcutYield } from '@/lib/editableKeyboardTarget';
 import { cn } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
+import { SendButton } from './SendButton';
 import { ListComposerTextarea } from './ListComposerTextarea';
 
 // ---------------------------------------------------------------------------
@@ -185,61 +187,48 @@ export function PlanActionCard({ requestId, onRespond, onCancel }: PlanActionCar
 
       {/* Feedback Row */}
       {isEditing ? (
-        <div className="flex items-start gap-[10px] px-[16px] py-[14px]">
-          <Pencil
-            size={16}
-            className="mt-[2px] shrink-0 text-[var(--plan-action-fb-icon)]"
-          />
-          <ListComposerTextarea
-            ref={inputRef}
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-            onInput={handleFeedbackInput}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleSubmitFeedback();
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setIsEditing(false);
-                setFeedback('');
-              }
-            }}
-            onBlur={() => {
-              // Keep editing state even on blur — users may click back in.
-              // Only collapse when there is no content at all.
-              if (!feedback) setIsEditing(false);
-            }}
-            placeholder={t('newChat.planReview.feedbackPlaceholder')}
-            rows={1}
-            disabled={submitted}
-            className={cn(
-              'flex-1 resize-none bg-transparent text-14 outline-none',
-              'text-[var(--plan-action-fb-text)]',
-              'placeholder:text-[var(--plan-action-fb-placeholder)]',
-              // 22 ÷ 14:与 text-14 等比,随 UI 字号缩放(auto-grow 上限按计算值取)
-              'leading-[1.571]',
-              submitted && 'cursor-not-allowed opacity-60',
-            )}
-          />
-          {/* 发送 ⏎:有文字才出现,且是真按钮(点击即发送)。textarea 的 onBlur 在
-               mousedown 后、click 前触发会把空文本行折叠掉,但有文字时行保持展开,
-               点击顺序安全。 */}
-          {hasFeedbackText && (
-            <button
-              type="button"
-              onClick={handleSubmitFeedback}
+        <div className="p-3">
+          <div data-testid="interaction-answer-composer" className="flex w-full min-w-0 flex-col gap-2 rounded-[8px] border border-[var(--plan-card-border)] bg-[var(--chat-input-bg)] p-3 focus-within:border-[var(--chat-input-border-focus)]">
+            <ListComposerTextarea
+              ref={inputRef}
+              value={feedback}
+              onChange={(e) => setFeedback(e.target.value)}
+              onInput={handleFeedbackInput}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleSubmitFeedback();
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsEditing(false);
+                  setFeedback('');
+                }
+              }}
+              onBlur={() => {
+                // Keep editing state even on blur — users may click back in.
+                // Only collapse when there is no content at all.
+                if (!feedback) setIsEditing(false);
+              }}
+              placeholder={t('newChat.planReview.feedbackPlaceholder')}
+              rows={1}
               disabled={submitted}
-              aria-label={t('newChat.planReview.submitFeedbackAria')}
-              className="ml-auto mt-[2px] shrink-0 rounded p-0 transition-opacity hover:opacity-75"
-            >
-              <CornerDownLeft
-                size={16}
-                className="translate-y-[0.5px] text-[var(--plan-action-approve-text)]"
-              />
-            </button>
-          )}
+              className={cn(
+                'min-h-[44px] w-full min-w-0 resize-none bg-transparent text-14 outline-none',
+                'text-[var(--plan-action-fb-text)]',
+                'placeholder:text-[var(--plan-action-fb-placeholder)]',
+                // 22 ÷ 14:与 text-14 等比,随 UI 字号缩放(auto-grow 上限按计算值取)
+                'leading-[1.571]',
+                submitted && 'cursor-not-allowed opacity-60',
+              )}
+            />
+            <div className="flex w-full items-center justify-end gap-2">
+              <Tip text={t('newChat.planReview.submitFeedbackAria')}>
+                <SendButton onClick={handleSubmitFeedback} disabled={submitted || !hasFeedbackText}
+                  ariaLabel={t('newChat.planReview.submitFeedbackAria')} />
+              </Tip>
+            </div>
+          </div>
         </div>
       ) : (
         <button

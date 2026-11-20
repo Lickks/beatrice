@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
     open: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
     displayMode: ReturnType<typeof vi.fn>;
+    setVisible: ReturnType<typeof vi.fn>;
     message: (message: { method: string; params?: Record<string, unknown> }) => void;
     fail: (error: unknown) => void;
     invoke: (session: string, input: Record<string, unknown>) => Promise<unknown>;
@@ -28,6 +29,7 @@ vi.mock('@cindy/maker-shared/mcp-app-controller', async (importOriginal) => ({
   ...await importOriginal<typeof import('@cindy/maker-shared/mcp-app-controller')>(),
   mcpAppFailureKey: () => 'mcpApps.loadFailed',
   McpAppController: class {
+    setVisible = vi.fn(async () => {});
     open = vi.fn(async () => {
       if (state.openError) throw state.openError;
       return { viewId: `view-${state.controllers.length}`, prefersBorder: true };
@@ -83,7 +85,11 @@ it('releases offscreen history and opens visible cards', async () => {
         if (i) callbacks[i - 1]([{ isIntersecting: false }]);
         callbacks[i]([{ isIntersecting: true }]);
       });
-      if (i) await act(async () => { vi.advanceTimersByTime(5_000); });
+      if (i) {
+        expect(state.controllers[i - 1].setVisible).toHaveBeenLastCalledWith(false);
+        expect(state.controllers[i - 1].close).not.toHaveBeenCalled();
+        await act(async () => { vi.advanceTimersByTime(5_000); });
+      }
       expect(state.controllers).toHaveLength(i + 1);
       expect(state.controllers.filter((controller) => controller.close.mock.calls.length === 0)).toHaveLength(1);
       expect(container.querySelectorAll('iframe')).toHaveLength(1);

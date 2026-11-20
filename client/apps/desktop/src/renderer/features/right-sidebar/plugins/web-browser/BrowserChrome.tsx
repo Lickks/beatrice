@@ -351,11 +351,17 @@ export const BrowserChrome = forwardRef<BrowserChromeHandle, BrowserChromeProps>
         <DropdownMenuContent
           align="end"
           className="min-w-[9rem]"
+          onInteractOutside={() => { pageFocusBeforeMenu.current = null; }}
           onCloseAutoFocus={(event) => {
-            // Presence can finish closing after a rapid return to this task.
-            // Remember the hidden close until the next intentional opening;
-            // ordinary dismissal still restores the visible trigger focus.
-            if (!visible || moreMenuHiddenCloseRef.current) event.preventDefault();
+            const previous = pageFocusBeforeMenu.current;
+            pageFocusBeforeMenu.current = null;
+            if (!visible || moreMenuHiddenCloseRef.current) {
+              event.preventDefault();
+            } else if (previous?.isConnected) {
+              event.preventDefault();
+              if (previous === document.body && onRestorePageFocus) onRestorePageFocus();
+              else previous.focus({ preventScroll: true });
+            }
           }}
         >
           <DropdownMenuItem

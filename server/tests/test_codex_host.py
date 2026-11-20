@@ -883,7 +883,7 @@ def test_chat_text_mentioning_cyber_policy_is_not_detected() -> None:
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> None:
-    """``thread/start``(建新 thread)与 ``turn/start``(开新一轮)都过闸;
+    """``thread/start``、``turn/start`` 与 ``thread/compact/start`` 都过闸。
     ``thread/resume`` / ``thread/fork`` 不新建空 thread、不烧 token,原样放行。
 
     ``thread/start`` 必须一起拦:它是唯一凭空建 thread 的方法,而没跑过轮的
@@ -949,12 +949,16 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> N
                     }
                 )
                 turn_frame = json.dumps({"id": 9, "method": "turn/start", "params": {"threadId": "t1"}})
+                compact_frame = json.dumps({
+                    "id": 10, "method": "thread/compact/start", "params": {"threadId": "t1"},
+                })
                 ws = _OuterWebSocket(
                     [
                         {"type": "websocket.receive", "text": resume_frame},
                         {"type": "websocket.receive", "text": fork_frame},
                         {"type": "websocket.receive", "text": start_frame},
                         {"type": "websocket.receive", "text": turn_frame},
+                        {"type": "websocket.receive", "text": compact_frame},
                     ]
                 )
 
@@ -972,7 +976,7 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> N
                     assert message["params"]["config"]["shell_environment_policy"]["set"][
                         "PATH"
                     ] == "/operator/bin:/usr/bin:/bin"
-                assert len(ws.sent) == 2
+                assert len(ws.sent) == 3
                 start_reply = json.loads(ws.sent[0])
                 assert start_reply["id"] == 5
                 assert start_reply["error"]["data"]["code"] == "codex_quota_exceeded"
@@ -981,6 +985,9 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> N
                 turn_reply = json.loads(ws.sent[1])
                 assert turn_reply["id"] == 9
                 assert turn_reply["error"]["data"]["code"] == "codex_quota_exceeded"
+                compact_reply = json.loads(ws.sent[2])
+                assert compact_reply["id"] == 10
+                assert compact_reply["error"]["data"]["code"] == "codex_quota_exceeded"
 
     asyncio.run(scenario())
 

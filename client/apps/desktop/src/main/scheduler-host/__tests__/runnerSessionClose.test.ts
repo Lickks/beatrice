@@ -113,6 +113,7 @@ function createSessionHarness(opts?: { sendImpl?: SendImpl }): FakeSessionHarnes
       });
     },
     abort: vi.fn(async () => undefined),
+    getTurnGeneration: vi.fn(() => 1),
     close: vi.fn(async () => undefined),
   } as unknown as Session;
 

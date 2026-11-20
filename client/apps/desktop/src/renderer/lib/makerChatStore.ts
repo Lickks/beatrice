@@ -1,5 +1,5 @@
 import { isComposerTypingRecently } from './composerTypingActivity';
-import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
+import { asyncQuestionNeedsSupplement, displayStoredAsyncQuestionReply, formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
 /**
  * makerChatStore — Module-level store for Maker chat (Claude / Codex), sharded by sessionId.
  * ---------------------------------------------------------------------------
@@ -25,6 +25,8 @@ import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement, isAnswered
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 import type { ContextUsageData } from '@cindy/maker-core';
+import { findErrorTailMessage } from './errorTailMessage';
+import { readTokenSpeedSnapshot, type TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -472,6 +474,7 @@ export interface ChatMessage {
   goalBadge?: { updated: boolean };
   /** F7.2: ask_user message fields */
   askUserStatus?: 'pending' | 'answered' | 'expired';
+  askUserWithdrawalReason?: string;
   askUserRequestId?: string;
   askUserReply?: string | null;
   /** All questions in this AskUserQuestion call */
@@ -678,7 +681,7 @@ export interface AgentStatus {
   generationActive?: boolean;
   /** False hides live TPS. Omitted on placeholder status frames. */
   generationReliable?: boolean;
-  generationRate?: number | null;
+  tokenSpeed?: TokenSpeedSnapshot;
   /**
    * Side-channel running (mivo MJ 按钮等不走 LLM 的后台任务)。
    * RunningStatusBar 据此把 token 计数行隐藏掉, 避免显示"上一轮残留 718 tokens"
@@ -706,6 +709,7 @@ export interface PendingAskUser {
   delivery?: 'async';
   persistId?: string;
   resumeOnSubmit?: boolean;
+  withdrawalReason?: string;
 }
 
 export type PluginSetupAction = GhostSetupAllowedAction;
@@ -4093,23 +4097,28 @@ function capUnopenedSessionMessages(
   sessionId: string,
   state: SessionChatState,
 ): SessionChatState {
-  let start = state.messages.length;
+  const retained: ChatMessage[] = [];
+  let count = 0;
   let characters = 0;
-  while (start > 0 && state.messages.length - start < UNOPENED_MESSAGE_CAP) {
-    characters += _messageCharacters(state.messages[start - 1]);
-    if (characters > UNOPENED_CHARACTER_BUDGET) break;
-    start--;
+  for (let index = state.messages.length - 1; index >= 0; index--) {
+    const message = state.messages[index]!;
+    if (!isReloadableMessage(message)) {
+      retained.push(message);
+      continue;
+    }
+    if (count >= UNOPENED_MESSAGE_CAP) continue;
+    const size = _messageCharacters(message);
+    if (characters + size > UNOPENED_CHARACTER_BUDGET) continue;
+    characters += size;
+    count++;
+    retained.push(message);
   }
-  // Keep a contiguous suffix, and preserve any renderer-only or in-flight rows.
-  for (let index = 0; index < start; index++) {
-    if (!isReloadableMessage(state.messages[index])) start = index;
-  }
-  if (start === 0) return state;
+  if (retained.length === state.messages.length) return state;
 
   bumpMessagesEpoch(sessionId);
   return {
     ...state,
-    messages: state.messages.slice(start),
+    messages: retained.reverse(),
     hasMoreMessages: true,
     oldestMessageId: null,
     isLoadingMore: false,
@@ -6259,7 +6268,7 @@ export function handleStreamEvent(
       // switched permissionMode mid-prompt, permission timed out, or session
       // closed). Drop the matching pending prompt so the input is no longer
       // gated and the UI cannot keep showing a stale interaction.
-      const data = event.data as { requestId: string; reason?: string; decision?: unknown };
+      const data = event.data as { requestId: string; reason?: string; decision?: unknown; withdrawalReason?: unknown };
       // reason==='resolved' 且带 decision:交互被某一端答了(本端乐观清 / 对端经此广播收敛)。
       // 据此把被点中的 ask/plan 卡片翻成「已回答」(与答题端、reload 后一致);其它 reason
       // (timeout / mode_changed / session_closed 等真·放弃)resolved 为 null,仍标 expired。
@@ -6316,9 +6325,16 @@ export function handleStreamEvent(
         const askUserReply = answers && !dismissed ? formatAskUserReply(answers) : '';
         const releasesProtectedAsk = data.reason === 'resolved' && !dismissed &&
           state.protectedAskUser?.pending.requestId === data.requestId;
+        const withdrawalReason = data.reason === 'question_withdrawn'
+          ? typeof data.withdrawalReason === 'string' ? data.withdrawalReason.trim().slice(0, 800) : ''
+          : undefined;
+        const protectedQuestion = state.protectedAskUser;
         return {
           ...state,
-          protectedAskUser: releasesProtectedAsk ? undefined : state.protectedAskUser,
+          protectedAskUser: releasesProtectedAsk ? undefined :
+            withdrawalReason !== undefined && protectedQuestion?.pending.requestId === data.requestId
+              ? { ...protectedQuestion, pending: { ...protectedQuestion.pending, withdrawalReason } }
+              : protectedQuestion,
           ...(releasesProtectedAsk ? { askUserViewerState: 'expanded' as const } : {}),
           ...removePendingQuestion(state, data.requestId),
           messages: state.messages.map((m) =>
@@ -6331,7 +6347,8 @@ export function handleStreamEvent(
                     askUserAnswers: answers,
                   }
                 : m.askUserStatus === 'pending'
-                  ? { ...m, askUserStatus: 'expired' as const }
+                  ? { ...m, askUserStatus: 'expired' as const,
+                    ...(withdrawalReason !== undefined ? { askUserWithdrawalReason: withdrawalReason } : {}) }
                   : m
               : m,
           ),
@@ -6806,7 +6823,7 @@ function mergeLiveGenerationStatus(
   previous: AgentStatus,
 ): Pick<
   AgentStatus,
-  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable' | 'generationRate'
+  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable' | 'tokenSpeed'
 > {
   // Turn start drops leftover metrics from the previous turn, then keeps any
   // live fields carried by this same status. A reconnect-shaped first event
@@ -6818,25 +6835,25 @@ function mergeLiveGenerationStatus(
         generationDurationMs: 0,
         generationActive: false,
         generationReliable: true,
-        generationRate: null,
+        tokenSpeed: undefined,
       }
     : previous;
   const hasLiveFields =
     typeof update.outputTokens === 'number' ||
     typeof update.generationDurationMs === 'number' ||
     typeof update.generationActive === 'boolean' ||
-    typeof update.generationReliable === 'boolean' || update.generationRate !== undefined;
+    typeof update.generationReliable === 'boolean' || update.tokenSpeed !== undefined;
   if (!hasLiveFields) {
     return {
       outputTokens: baseline.outputTokens,
       generationDurationMs: baseline.generationDurationMs,
       generationActive: update.isRunning ? baseline.generationActive : false,
       generationReliable: baseline.generationReliable,
-      generationRate: baseline.generationRate,
+      tokenSpeed: update.isRunning || baseline.tokenSpeed?.streaming !== true ? baseline.tokenSpeed : undefined,
     };
   }
   const merged = {
-    generationRate: update.generationRate !== undefined ? update.generationRate : baseline.generationRate,
+    tokenSpeed: update.tokenSpeed === undefined ? baseline.tokenSpeed : readTokenSpeedSnapshot(update.tokenSpeed),
     outputTokens:
       typeof update.outputTokens === 'number' ? update.outputTokens : baseline.outputTokens,
     generationDurationMs:
@@ -6853,7 +6870,7 @@ function mergeLiveGenerationStatus(
         : baseline.generationReliable,
   };
   if (!update.isRunning) {
-    return { ...merged, generationActive: false };
+    return { ...merged, generationActive: false, tokenSpeed: merged.tokenSpeed?.streaming ? undefined : merged.tokenSpeed };
   }
   return merged;
 }
@@ -8192,6 +8209,7 @@ function initGlobalListeners(): void {
       reason?: string;
       resolvedAs?: 'allow' | 'deny';
       decision?: unknown;
+      withdrawalReason?: unknown;
     };
     // reason==='resolved' 时 main 会带上决策内容(ask 的 answers / plan 的 behavior+reason);
     // 透传给 permission_dismissed 处理,让被点中的 ask/plan 卡片翻成「已回答」而非 expired。
@@ -8201,6 +8219,7 @@ function initGlobalListeners(): void {
       reason: dismissPayload.reason ?? 'mode_changed_to_bypassPermissions',
       resolvedAs: dismissPayload.resolvedAs ?? 'deny',
       decision: dismissPayload.decision,
+      withdrawalReason: dismissPayload.withdrawalReason,
     };
     const sessionId = payload.sessionId;
     setState(sessionId, (s) =>
@@ -14510,9 +14529,11 @@ function markLiveErrorRowDisposed(sessionId: string, clientId: string): void {
  * 关闭的错误可能还没落库：尾部仍是同文案的旧行时，这里会把旧行一起标掉(它不在尾部之后
  * 就不再显示，没有可见影响)，真正那一行由 claimDisposedLiveErrorRow 等它落库后补标。
  */
-function persistedTailRowIdForLiveError(state: SessionChatState): string | null {
+export function persistedTailRowIdForLiveError(
+  state: Pick<SessionChatState, 'error' | 'historyLoaded' | 'messages' | 'disposedErrorPersistId'>,
+): string | null {
   if (!state.error || !state.historyLoaded) return null;
-  const tail = state.messages[state.messages.length - 1];
+  const tail = findErrorTailMessage(state.messages, state.disposedErrorPersistId);
   return tail && isUndisposedErrorRowFor(tail, state.error, state.disposedErrorPersistId)
     ? tail.clientId
     : null;
@@ -15307,9 +15328,12 @@ async function sendProtectedQuestionSupplement(sessionId: string, requestId: str
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     const answerId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     if (!current()) return;
-    const queued = buildQueuedMessage(sessionId, text, session.model, session.effort,
+    const displayText = formatAsyncQuestionReplyDisplay(protectedQuestion.pending.questions, answers);
+    const queued = buildQueuedMessage(sessionId, displayText, session.model, session.effort,
       session.permissionMode, session.workingDir, undefined, undefined, undefined,
       { clientId: `question-reply:${requestId}:${answerId}`, createdAt: new Date().toISOString() });
+    queued.text = text;
+    queued.persistedContent = displayText;
     // 与 sendUiTrigger 同口径：AWB 的 sdkSessionId 不是引擎可续接的 id，必须经 claudeResumeSessionId 过滤。
     const resumeSessionId = claudeResumeSessionId(session.sdkSessionId ?? state.sdkSessionId);
     queued.createOpts = { ...queued.createOpts, planMode: false,
@@ -15995,7 +16019,7 @@ function sendUiTriggerCore(sessionId: string, prompt: string, startupInterrupted
     return Promise.reject(new Error('任务已切换到其他设备'));
   }
   const triggerApi = remoteDeviceId ? makerApiForDevice(remoteDeviceId) : makerApiFor(sessionId);
-  const originalTail = state.messages[state.messages.length - 1];
+  const originalTail = findErrorTailMessage(state.messages, state.disposedErrorPersistId);
   const isContinuation = syntheticTriggerKind(prompt) === 'continue';
   const pending = isContinuation && !state.dispatchPending && !state.continuationInFlightClientId &&
     !isDispatchBoundaryBusy(state) && !state.queuePaused &&
@@ -17222,6 +17246,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
         content: displayContent,
         isStreaming: false,
         askUserStatus: resolvedStatus as 'answered' | 'expired',
+        askUserWithdrawalReason: typeof c.withdrawalReason === 'string' ? c.withdrawalReason : undefined,
         askUserRequestId: typeof c.requestId === 'string' ? c.requestId : undefined,
         askUserReply: replySummary,
         askUserQuestions: questions,
@@ -17426,7 +17451,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
       return {
         clientId: m.clientId,
         role: m.role,
-        content: parsed.text,
+        content: displayStoredAsyncQuestionReply(m.clientId, parsed.text),
         isStreaming: false,
         ...(parsed.images.length > 0 && { images: parsed.images }),
         ...(parsed.files.length > 0 && { files: parsed.files }),

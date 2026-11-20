@@ -102,6 +102,18 @@ export function AskUserQuestionBubble({ message }: AskUserQuestionBubbleProps) {
   const { t } = useTranslation();
   const { askUserStatus: status } = message;
 
+  if (message.askUserWithdrawalReason !== undefined) {
+    return (
+      <div className="flex flex-col gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 py-3">
+        <span className="text-13 font-medium">{t('chat.askUserQuestion.withdrawn')}</span>
+        {message.content && <span className="text-13 text-[var(--text-secondary)]">{message.content}</span>}
+        {message.askUserWithdrawalReason && (
+          <span className="whitespace-pre-wrap break-words text-12 text-[var(--text-tertiary)]">{message.askUserWithdrawalReason}</span>
+        )}
+      </div>
+    );
+  }
+
   // Defensive: only the answered state is meant to surface in the stream.
   if (status !== 'answered') return null;
 

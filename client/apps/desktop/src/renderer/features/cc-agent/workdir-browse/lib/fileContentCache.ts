@@ -98,8 +98,16 @@ export function setCachedFileContent(
 }
 
 /** chokidar 'change'/'unlink' 时主动 evict。Key 不存在则 no-op。 */
-export function invalidateCachedFile(workdir: string, relPath: string): void {
+export function invalidateCachedFile(workdir: string, relPath: string, subtree = false): void {
   const key = makeKey(workdir, relPath);
+  if (subtree) {
+    for (const [candidate, entry] of cache) {
+      if (candidate !== key && !candidate.startsWith(`${key}/`)) continue;
+      totalBytes -= entry.byteSize;
+      cache.delete(candidate);
+    }
+    return;
+  }
   const prev = cache.get(key);
   if (!prev) return;
   totalBytes -= prev.byteSize;

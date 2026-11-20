@@ -317,7 +317,8 @@ export function createTeamEngineAdapter(options: {
           }
           if (method === 'turn/diff/updated' && typeof params.diff === 'string' && typeof params.turnId === 'string' &&
             !run.done && !run.childTerminals.has(JSON.stringify([threadId, params.turnId]))) {
-            queue.push(run.diff.project(threadId, run.activeTurn ?? params.turnId, params.diff, run.cwd));
+            queue.push(run.diff.project(threadId, run.activeTurn ?? params.turnId, params.diff, run.cwd,
+              params.cindyOmitted === 'oversized' ? 'oversized' : undefined));
           }
           if (method === 'error') {
             if (params.willRetry !== true && typeof params.turnId === 'string')
@@ -400,7 +401,8 @@ export function createTeamEngineAdapter(options: {
           case 'account/rateLimits/updated': call(translateAccountRateLimitsUpdated); return;
           case 'turn/diff/updated':
             if (!run.done && typeof params.diff === 'string' && typeof params.turnId === 'string')
-              queue.push(run.diff.project(threadId ?? '', params.turnId, params.diff, run.cwd));
+              queue.push(run.diff.project(threadId ?? '', params.turnId, params.diff, run.cwd,
+                params.cindyOmitted === 'oversized' ? 'oversized' : undefined));
             return;
           default: if (run.done && !lateCollab && !isChild) return;
         }

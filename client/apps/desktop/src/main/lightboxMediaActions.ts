@@ -22,6 +22,7 @@ import * as path from 'node:path';
 import { saveMediaStream, type MediaSaveStreamPorts } from './mediaSaveStream';
 import { extractMediaPathQuery, parseRemoteMediaUrl } from '../shared/remoteMediaUrl';
 import { isIpcErrorCode } from '../shared/ipc-errors';
+import { isDangerousAttachmentName } from '../shared/attachmentSafety';
 import { throwIpcError } from './utils/ipcValidate';
 import { normalizeBase64Payload, parseDataUrl } from './cindy-media/dataUrl';
 
@@ -167,6 +168,25 @@ export function suggestSaveFileName(
     return `image-${now}${extForMimeType(source.mimeType)}`;
   }
   return `image-${now}.png`;
+}
+
+function suggestVideoSaveName(url: string | undefined, now: number, extension?: string): string {
+  const fallback = `video-${now}.${extension ?? 'bin'}`;
+  if (!url) return fallback;
+  try {
+    const resource = new URL(url);
+    const originalPath = extractMediaPathQuery(url);
+    const name = originalPath
+      ? originalPath.split(/[\\/]/).pop() ?? ''
+      : decodeURIComponent(resource.pathname.split('/').pop() ?? '');
+    if (name && name !== '.' && name !== '..' && name.length <= 200 &&
+      !/[<>:"|?*\\/\x00-\x1f\x7f]/.test(name) && !/[. ]$/.test(name) &&
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) &&
+      !isDangerousAttachmentName(name)) return name;
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 // ---------------------------------------------------------------------------
@@ -478,7 +498,7 @@ export function createLightboxMediaHandlers(deps: LightboxMediaDeps): LightboxMe
         ? source
         : undefined;
       if (streamSource) {
-        suggested = `video-${deps.now()}.${videoExt ?? 'mp4'}`;
+        suggested = suggestVideoSaveName(streamSource.kind === 'remote-media' ? remoteUrl : streamSource.url, deps.now(), videoExt);
       } else if (source.kind === 'remote-media') {
         try {
           remoteBytes = await deps.fetchRemoteMediaImage(source.url);

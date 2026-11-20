@@ -27,6 +27,7 @@ import {
 } from '../lib/fileContentCache';
 import { isPlayableVideoPath } from '../lib/videoExt';
 import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
+import { fileTreeRelatedPaths } from './useFileTree';
 
 const log = createLogger('useFileContent');
 
@@ -384,8 +385,16 @@ export function useFileContent(
         return;
       }
       const contentMayHaveChanged = event.type === 'add' || event.type === 'change';
+      const affected = fileTreeRelatedPaths(workdir, remoteHostId, deviceId, event.relPath);
       if (contentMayHaveChanged || event.type === 'unlink') {
-        invalidateCachedFile(contentCacheScope, event.relPath);
+        for (const path of affected) invalidateCachedFile(contentCacheScope, path, true);
+      }
+      const selected = relPathRef.current;
+      if (selected && contentMayHaveChanged && selected !== event.relPath &&
+        affected.some(path => selected === path || selected.startsWith(`${path}/`))) {
+        // Use the regular read lifecycle to discard an earlier read from an old link target.
+        setRefreshTick((tick) => tick + 1);
+        return;
       }
       if (contentMayHaveChanged && event.relPath === relPathRef.current) {
         const targetRelPath = event.relPath;
@@ -450,10 +459,9 @@ export function useFileContent(
   }, [contentCacheScope, relPath]);
 
   const setLocal = useCallback(
-    (data: { content: string; size: number; mtimeMs: number; truncated: boolean }) => {
+    (data: { content: string; size: number; mtimeMs: number; truncated: boolean; targetId?: string }) => {
       if (!relPath) return;
-      const previous = getCachedFileContent(contentCacheScope, relPath);
-      const targetId = previous?.kind === 'text' ? previous.targetId : undefined;
+      const { targetId } = data;
       setCachedFileContent(contentCacheScope, {
         content: data.content,
         relPath,

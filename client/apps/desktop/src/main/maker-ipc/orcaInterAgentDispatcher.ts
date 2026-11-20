@@ -72,6 +72,7 @@ export interface DispatchOrcaInterAgentMessageParams {
   senderLabel: string;
   workerId?: string;
   autoBridgeFailure?: boolean;
+  reportDispatchId?: string;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
   imagePaths?: string[];
@@ -453,6 +454,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         senderLabel: await resolveSenderLabel(),
         autoBridgeFailureWorkerId,
         senderWorkerId,
+        reportDispatchId: senderWorkerId ? params.reportDispatchId : undefined,
         createOpts,
         ...(imageFiles.length ? { files: imageFiles } : {}),
       });
@@ -567,8 +569,17 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     }
 
     try {
-      await deps.hydrateActiveOrcaSession?.(params.targetSessionId, meta);
+      try {
+        await deps.hydrateActiveOrcaSession?.(params.targetSessionId, meta);
+      } catch (error) {
+        if (!senderWorkerId) throw error;
+        log.warn('Orca Lead hydration failed before report delivery', { sessionId: params.targetSessionId });
+        return enqueueQueuedMessage('orca report queued after Lead hydration failed');
+      }
       const live = deps.getLiveSession(params.targetSessionId);
+      if (senderWorkerId && !live) {
+        return enqueueQueuedMessage('orca report queued after Lead runtime closed');
+      }
       if (live?.isTurnRunning?.() || deps.hasSendToSessionLock(params.targetSessionId)) {
         return enqueueQueuedMessage('orca inter-agent message queued after runtime preparation');
       }
@@ -595,6 +606,10 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         if (result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_RUNNING') {
           await rollbackAcceptedForRequeue();
           return enqueueQueuedMessage('orca inter-agent message queued after SESSION_RUNNING race');
+        }
+        if (senderWorkerId && !acceptedDidRun && deps.getLiveSession(params.targetSessionId) !== live &&
+          result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_NOT_FOUND') {
+          return enqueueQueuedMessage('orca report queued after Lead runtime changed before acceptance');
         }
         return failureResult(result.dispatchOutcome);
       }
@@ -795,6 +810,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
   senderLabel: string;
   autoBridgeFailureWorkerId?: string;
   senderWorkerId?: string;
+  reportDispatchId?: string;
   createOpts: AgentInputCreateOpts;
   files?: AgentInputSerializedFile[];
 }): AgentInputQueuedMessage {
@@ -822,6 +838,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
       displayText: params.rawContent,
       ...(params.autoBridgeFailureWorkerId ? { autoBridgeFailureWorkerId: params.autoBridgeFailureWorkerId } : {}),
       ...(params.senderWorkerId ? { senderWorkerId: params.senderWorkerId } : {}),
+      ...(params.reportDispatchId ? { reportDispatchId: params.reportDispatchId } : {}),
     },
   };
 }

@@ -262,7 +262,7 @@ export interface SchedulerQueueDeps {
   onAutoResumeFailed?: (
     sessionId: string,
     runId: string,
-    listener: () => void,
+    listener: (detail?: string) => void,
   ) => () => void;
   /** Schedule pause/delete：撤销仍属于该 run 的退避或派发前隐藏续跑。 */
   cancelAutoResume?: (sessionId: string, runId: string) => void;
@@ -658,7 +658,19 @@ export class MakerScheduleRunner implements ScheduleRunner {
       if (!isDataOwnerBroadcastScopeCurrent(holder.ownerScope) ||
         this.deps.maker.getSession(sessionId) !== session) return;
       try {
-        if (holder.closeOnAbort || !busy()) {
+        const generation = session.getTurnGeneration();
+        let providerBusy = false;
+        if (!holder.closeOnAbort && !busy()) {
+          try {
+            providerBusy = await session.hasLiveBackgroundWork?.() === true;
+          } catch {
+            // Retry a failed provider probe before releasing its runtime.
+            providerBusy = true;
+          }
+        }
+        if (!isDataOwnerBroadcastScopeCurrent(holder.ownerScope) ||
+          this.deps.maker.getSession(sessionId) !== session) return;
+        if (holder.closeOnAbort || (!providerBusy && !busy() && session.getTurnGeneration() === generation)) {
           await this.deps.maker.closeSession(sessionId);
           return;
         }
@@ -1307,6 +1319,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     try {
       session = await this.deps.maker.createSession({
         id: sessionId,
+        assertStartCurrent: () => assertFireCurrent(ctx, 'session creation'),
         agentKind: effectiveAgentKind,
         workingDir,
         remoteHostId,
@@ -2130,6 +2143,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
       );
     };
 
+    const stopWatchingPreDispatchResume = sq.onAutoResumeFailed?.(sessionId, ctx.runId, (detail) => {
+      if (detail && !ctx.signal.aborted) failDispatch(new Error(formatAutoResumeFailure(detail)));
+    });
+    if (stopWatchingPreDispatchResume) {
+      void dispatchGate.then(stopWatchingPreDispatchResume, stopWatchingPreDispatchResume);
+    }
     const enqueueResult = await sq.enqueuePrompt({
       sessionId,
       text: promptToSend,
@@ -2273,8 +2292,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // → run 按 aborted 收尾(引擎按 /abort/i 识别错误文案)。
         failDispatch(new Error('queued heartbeat prompt removed before dispatch (aborted)'));
       },
+    }).catch((error: unknown) => {
+      stopWatchingPreDispatchResume?.();
+      throw error;
     });
     if ('retry' in enqueueResult) {
+      stopWatchingPreDispatchResume?.();
       // 崩溃恢复快照尚未成功读回 → 持久化去重做不了,顺延本次 fire(90s 后重试,
       // 届时恢复多半已完成);一次性任务无法顺延,按可见失败收口。
       if (this.canDefer(schedule)) {
@@ -2288,6 +2311,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       throw new Error(errMsg);
     }
     if ('duplicate' in enqueueResult) {
+      stopWatchingPreDispatchResume?.();
       // 权威去重命中(恢复快照读回后发现同任务项)。
       return this.settleDuplicateQueuedFire(schedule, ctx, sessionId);
     }
@@ -3119,7 +3143,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       autoResumeFailureUnsub = this.deps.schedulerQueue?.onAutoResumeFailed?.(
         sessionId,
         options.origin.runId,
-        () => fail(new Error(formatAutoResumeFailure(lastTerminalError))),
+        (detail) => fail(new Error(formatAutoResumeFailure(detail ?? lastTerminalError))),
       );
       stopListeningTurn = (): void => {
         cleanup();
@@ -3227,7 +3251,8 @@ export function buildSilentRunInstruction(): string {
 }
 
 function formatAutoResumeFailure(detail?: string): string {
-  return detail ? `${SCHEDULE_AUTO_RESUME_FAILURE}: ${detail}` : SCHEDULE_AUTO_RESUME_FAILURE;
+  const safeDetail = detail ? redactSensitiveText(detail).slice(0, 1_000) : '';
+  return safeDetail ? `${SCHEDULE_AUTO_RESUME_FAILURE}: ${safeDetail}` : SCHEDULE_AUTO_RESUME_FAILURE;
 }
 
 function extractErr(data: unknown): string {

@@ -233,6 +233,8 @@ export interface AgentInputQueuedMessage {
         autoBridgeFailureWorkerId?: string;
         /** The sending Worker for reports assembled by Main. */
         senderWorkerId?: string;
+        /** The exact Worker dispatch covered by the pending report. */
+        reportDispatchId?: string;
       }
     | {
         /**

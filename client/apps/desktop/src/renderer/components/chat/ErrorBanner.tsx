@@ -803,7 +803,7 @@ export function ErrorBanner({
           {remoteErrorCode === 'AUTO_REVIEW_NO_AVAILABLE_MODEL' && onOpenAutoReviewModelSettings && (
             <Button size="sm" compact type="button" data-split-pane-route-action=""
               onClick={onOpenAutoReviewModelSettings}>
-              {t('settings.tabs.providers')}
+              {t(isAwbSession ? 'chat.errorBanner.chooseAvailableModel' : 'settings.tabs.providers')}
             </Button>
           )}
           {isSilentStopExhausted && onSilentStopContinue && (

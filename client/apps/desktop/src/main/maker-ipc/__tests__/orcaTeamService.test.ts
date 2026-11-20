@@ -2066,6 +2066,34 @@ describe('OrcaTeamService worker queued message control', () => {
     expect(next.origin).toEqual({ kind: 'orca', senderLabel: 'Lead', displayText: '改后的任务' });
   });
 
+  it('keeps one report for the dispatch when the Worker cancels two concurrently', async () => {
+    const origin = {
+      kind: 'orca' as const,
+      senderLabel: 'Worker',
+      senderWorkerId: 'worker-1',
+      reportDispatchId: 'dispatch-1',
+    };
+    let pendingQueue = [queuedItem('q-a', origin), queuedItem('q-b', origin)];
+    const { service } = createDeps({
+      getSessionQueueSnapshot: async () => ({
+        pendingQueue: [...pendingQueue],
+        steeringClientIds: [],
+        consumingClientIds: [],
+      }),
+      removeQueuedMessage: (_sessionId, id) => {
+        pendingQueue = pendingQueue.filter(message => message.clientId !== id);
+        return true;
+      },
+    });
+    const identity = { leadSessionId: 'lead-1', workerId: 'worker-1', workerSessionId: 'worker-session-1' };
+    const results = await Promise.all([
+      service.manageWorkerReportQueue(identity, { action: 'cancel', id: 'q-a' }),
+      service.manageWorkerReportQueue(identity, { action: 'cancel', id: 'q-b' }),
+    ]);
+    expect(results.filter(result => result.ok)).toHaveLength(1);
+    expect(pendingQueue).toHaveLength(1);
+  });
+
   it('refuses to touch entries that are missing, non-lead, or consuming', async () => {
     const removeQueuedMessage = vi.fn(() => true);
     const replaceQueuedMessage = vi.fn(() => true);

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';
 import type { ControlResult } from '../lizi_xdtHelperMcpServer.js';
 import { errorPayload, okPayload } from './_payload.js';
+import type { GetWorkerQueueStatusDeps, WorkerQueuedMessageEntry } from './get_worker_queue_status.js';
 
 /** 协同消息投递方式:queue = 普通直发/排队(缺省),steer = 尝试插进对方当前 turn。 */
 export type OrcaMessageDelivery = 'queue' | 'steer';
@@ -20,6 +21,7 @@ export type SteerFallbackReason = 'STEER_UNSUPPORTED' | 'INPUT_BOUNDARY_BUSY' | 
 export type WorkerFailureNotice = { queuedMessageId: string; text: string };
 
 export interface SendToWorkerDeps {
+  listWorkerQueuedMessages?: GetWorkerQueueStatusDeps['listWorkerQueuedMessages'];
   getSessionContext?: () => {
     sessionId?: string;
   };
@@ -119,6 +121,16 @@ export function registerSendToWorkerTool(
         return errorPayload(result.errorCode, result.message);
       }
 
+      let earlierMessages: WorkerQueuedMessageEntry[] = [];
+      if (result.queuedMessageId && deps.listWorkerQueuedMessages) {
+        const queue = await deps.listWorkerQueuedMessages({
+          callerLeadSessionId: ctx.sessionId, workerRef: target_session_id,
+        }).catch(() => undefined);
+        if (queue?.ok) {
+          const current = queue.messages.find(item => item.queuedMessageId === result.queuedMessageId);
+          if (current) earlierMessages = queue.messages.filter(item => item.position < current.position && item.source === 'lead');
+        }
+      }
       return okPayload({
         target_session_id,
         agent_kind: result.agentKind,
@@ -129,6 +141,9 @@ export function registerSendToWorkerTool(
         target_title: result.targetTitle,
         target_last_user_send_at: result.targetLastUserSendAt,
         ...(result.queuedMessageId ? { queued_message_id: result.queuedMessageId } : {}),
+        ...(earlierMessages.length ? { earlier_queued_messages: earlierMessages.map(item => ({
+          queued_message_id: item.queuedMessageId, position: item.position, content: item.content, consuming: item.consuming,
+        })) } : {}),
         ...(result.steerFallbackReason ? { steer_fallback_reason: result.steerFallbackReason } : {}),
         ...(result.supersededFailureNotices ? { superseded_failure_notices: result.supersededFailureNotices } : {}),
       });

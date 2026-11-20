@@ -460,9 +460,31 @@ async function resolveAwbServerResumeId(
   desktopSessionId: string,
   workdir: string | null | undefined,
   localSdkSessionId?: string | null,
+  requireExisting = false,
 ): Promise<string | undefined> {
   const local = claudeResumeSessionId(localSdkSessionId);
   if (local) return local;
+  if (requireExisting) {
+    const owner = activeOwnerScopeKey();
+    const c = client();
+    const awbSessionId = await readAwbSessionIdBinding(desktopSessionId, { db: localSdkSessionId });
+    if (!awbSessionId) return undefined;
+    try {
+      const workspace = parseAwbWorkdir(awbAttachmentWorkdir(workdir, null) ?? workdir ?? 'default');
+      const session = await c.rpc<{ workspace_name?: string; engine?: string; resume_id?: string | null }>(
+        'session_get', { session_id: awbSessionId },
+      );
+      if (activeOwnerScopeKey() !== owner || isAppSessionBoundaryPending()) {
+        throw new AwbHttpError('Beatrice 账号已切换，请重试', 'account_changed');
+      }
+      if ((session.workspace_name && session.workspace_name !== workspace) ||
+        (session.engine && session.engine !== engine)) return undefined;
+      return claudeResumeSessionId(session.resume_id);
+    } catch (error) {
+      if (isAwbNotFound(error)) return undefined;
+      throw error;
+    }
+  }
   const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
   const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
     session_id: awbSessionId,
@@ -504,8 +526,9 @@ export function resolveAwbClaudeResumeId(
   desktopSessionId: string,
   workdir: string | null | undefined,
   localSdkSessionId?: string | null,
+  requireExisting?: boolean,
 ): Promise<string | undefined> {
-  return resolveAwbServerResumeId('claude', desktopSessionId, workdir, localSdkSessionId);
+  return resolveAwbServerResumeId('claude', desktopSessionId, workdir, localSdkSessionId, requireExisting);
 }
 
 /**
@@ -519,8 +542,9 @@ export function resolveAwbCodexResumeId(
   desktopSessionId: string,
   workdir: string | null | undefined,
   localSdkSessionId?: string | null,
+  requireExisting?: boolean,
 ): Promise<string | undefined> {
-  return resolveAwbServerResumeId('codex', desktopSessionId, workdir, localSdkSessionId);
+  return resolveAwbServerResumeId('codex', desktopSessionId, workdir, localSdkSessionId, requireExisting);
 }
 
 export async function assertAwbSessionWorkspaceAvailable(desktopSessionId: string): Promise<void> {

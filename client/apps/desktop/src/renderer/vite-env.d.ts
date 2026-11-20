@@ -769,7 +769,7 @@ interface CCAgentStatusUpdate {
   generationDurationMs?: number;
   generationActive?: boolean;
   generationReliable?: boolean;
-  generationRate?: number | null;
+  tokenSpeed?: import('@cindy/maker-shared/usage-format').TokenSpeedSnapshot | null;
   isRunning: boolean;
   /** Host-owned SDK boundary claim; a claimed `status(false)` is not product idle. */
   turnContinuationId?: number;

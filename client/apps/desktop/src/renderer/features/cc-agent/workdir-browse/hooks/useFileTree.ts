@@ -61,6 +61,7 @@ export interface DirEntry {
   type: 'file' | 'directory';
   size: number;
   mtimeMs: number;
+  symlinkTarget?: string;
 }
 
 interface UseFileTreeOptions {
@@ -184,6 +185,7 @@ function entriesStructurallyEqual(
     if (x.relPath !== y.relPath) return false;
     if (x.name !== y.name) return false;
     if (x.type !== y.type) return false;
+    if (x.symlinkTarget !== y.symlinkTarget) return false;
   }
   return true;
 }
@@ -240,6 +242,32 @@ interface DirectoryRefresh {
 
 /** 全局 stores 表。key 由 storeKey() 算,同 (workdir, options) 共享同一份。 */
 const stores = new Map<string, FileTreeStore>();
+
+function pathsThroughAliases(store: FileTreeStore, path: string): string[] {
+  const paths = new Set([path]);
+  for (const entries of store.snapshot.entries.values()) {
+    for (const entry of entries) {
+      const target = entry.symlinkTarget;
+      if (target === undefined) continue;
+      if (path === target) paths.add(entry.relPath);
+      else if (!target) paths.add(`${entry.relPath}/${path}`);
+      else if (path.startsWith(`${target}/`)) paths.add(entry.relPath + path.slice(target.length));
+    }
+  }
+  return [...paths];
+}
+
+export function fileTreeRelatedPaths(
+  workdir: string, remoteHostId: string | null | undefined, deviceId: string | null | undefined, path: string,
+): string[] {
+  const paths = new Set([path]);
+  for (const store of stores.values()) {
+    if (store.workdir !== workdir || store.remoteHostId !== (remoteHostId ?? null) ||
+      store.deviceId !== (deviceId ?? null)) continue;
+    for (const matched of pathsThroughAliases(store, path)) paths.add(matched);
+  }
+  return [...paths];
+}
 
 function storeKey(opts: Required<UseFileTreeOptions>): string {
   const remote = opts.remoteHostId ? `::remote=${opts.remoteHostId}` : '';
@@ -497,7 +525,10 @@ async function initStore(store: FileTreeStore): Promise<void> {
         void refresh(store);
         return;
       }
-      queueEventRefresh(store, event.relPath);
+      for (const path of pathsThroughAliases(store, event.relPath)) {
+        queueEventRefresh(store, path);
+        if (store.snapshot.expanded.has(path)) void fetchDir(store, path);
+      }
     });
   }
 

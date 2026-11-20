@@ -38,6 +38,7 @@ import { sql } from '@codemirror/lang-sql';
 import { xml } from '@codemirror/lang-xml';
 import { php } from '@codemirror/lang-php';
 import { csharp as csharpLezer } from '@replit/codemirror-lang-csharp';
+import { graphqlLanguage } from 'cm6-graphql';
 
 import {
   kotlin as legacyKotlin,
@@ -193,6 +194,8 @@ export function getCodeMirrorLanguage(alias: string | undefined): Extension | nu
       return vbnet;
     case 'http':
       return http;
+    case 'graphql':
+      return graphqlLanguage;
 
     default:
       return null;

@@ -792,6 +792,7 @@ def fs_list(
             if personal_root is not None and child is not None:
                 if is_under_operator_state(child, personal_root):
                     continue
+            symlink_target = None
             if is_link and child_resolved and child is not None:
                 # A symlink browses as whatever it points at. The desktop panel
                 # only has file/directory, and a linked directory reported as
@@ -801,13 +802,14 @@ def fs_list(
                 # broken links, symlink loops, and special-file targets so those
                 # stay rejected downstream by resolve_under.
                 try:
-                    child.relative_to(root_real)
+                    child_rel = child.relative_to(root_real)
                     resolved = child.stat()
                 except (ValueError, OSError, RuntimeError):
                     pass
                 else:
                     if stat.S_ISDIR(resolved.st_mode):
                         is_dir, is_link, st = True, False, resolved
+                        symlink_target = child_rel.as_posix()
                     elif stat.S_ISREG(resolved.st_mode):
                         is_link, st = False, resolved
             entries.append(
@@ -816,6 +818,7 @@ def fs_list(
                     "type": "dir" if is_dir else ("link" if is_link else "file"),
                     "size": 0 if is_dir else int(st.st_size),
                     "mtime": int(st.st_mtime),
+                    **({"symlinkTarget": symlink_target} if symlink_target is not None else {}),
                 }
             )
     return {"path": rel or "", "entries": entries}

@@ -85,6 +85,8 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
   modeRef.current = mode;
   const [border, setBorder] = useState(true);
   const [visible, setVisible] = useState(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible || mode === 'fullscreen';
   const [mounted, setMounted] = useState(false);
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const localeRef = useRef(locale);
@@ -116,10 +118,15 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
 
   useEffect(() => {
     if (visible || mode === 'fullscreen') {
+      const controller = controllerRef.current;
+      void controller?.setVisible(true).then(() => {
+        if (controller === controllerRef.current) updateContextRef.current?.();
+      }).catch(() => {});
       setMounted(true);
       return;
     }
     if (!mounted) return;
+    void controllerRef.current?.setVisible(false).catch(() => {});
     const release = () => {
       offscreenViews.delete(retentionKey);
       setMounted(false);
@@ -254,7 +261,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
     const readContext = () => hostContext(localeRef.current, element, modeRef.current === 'fullscreen');
     let lastContext = JSON.stringify(readContext());
     const update = () => {
-      if (disposed || !localViewId || !element.clientWidth) return;
+      if (disposed || !visibleRef.current || !localViewId || !element.clientWidth) return;
       const context = readContext();
       const key = JSON.stringify(context);
       if (key === lastContext) return;

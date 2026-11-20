@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from awb_node.workspace.worktree import (
+    WorktreeError,
     create,
     detect,
     list_branches,
     remove,
+    restore,
     suggest_name,
     validate_worktree_name,
 )
@@ -62,6 +65,47 @@ def test_detect_inside_worktree(git_repo: Path) -> None:
     assert info["is_git_repo"] is True
     assert info["is_inside_worktree"] is True
     assert info["current_branch"] == "beatrice/alpha"
+
+
+def test_restore_reuses_retained_branch_and_commits(git_repo: Path) -> None:
+    created = create(git_repo, "restored", "main")
+    checkout = Path(created["path"])
+    (checkout / "retained.txt").write_text("kept on the worktree branch", encoding="utf-8")
+    _git(checkout, "add", "retained.txt")
+    _git(checkout, "commit", "-m", "keep worktree change")
+    directory = checkout.parent.name
+    assert remove(git_repo, "restored", dir_name=directory)
+    assert restore(git_repo, "restored", dir_name=directory, apply=False) == {
+        "state": "restorable", "branch": "beatrice/restored",
+    }
+    assert not checkout.exists()
+    assert restore(git_repo, "restored", dir_name=directory, apply=True) == {
+        "state": "present", "branch": "beatrice/restored",
+    }
+    assert (checkout / "retained.txt").read_text(encoding="utf-8") == "kept on the worktree branch"
+    assert not (git_repo / "retained.txt").exists()
+
+
+def test_restore_attaches_path_with_stale_git_registration(git_repo: Path) -> None:
+    created = create(git_repo, "stale", "main")
+    checkout = Path(created["path"])
+    shutil.rmtree(checkout)
+    assert restore(git_repo, "stale", dir_name=checkout.parent.name, apply=True) == {
+        "state": "present", "branch": "beatrice/stale",
+    }
+    assert (checkout / "README.md").is_file()
+
+
+def test_restore_rejects_managed_directory_symlink(git_repo: Path, tmp_path: Path) -> None:
+    _git(git_repo, "branch", "beatrice/elsewhere")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    directory = ".beatrice-worktrees"
+    (git_repo / directory).symlink_to(outside, target_is_directory=True)
+    with pytest.raises(WorktreeError) as error:
+        restore(git_repo, "elsewhere", dir_name=directory, apply=True)
+    assert error.value.kind == "fs_path_escape"
+    assert not list(outside.iterdir())
 
 
 def test_list_branches_after_create(git_repo: Path) -> None:

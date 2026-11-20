@@ -82,6 +82,10 @@ export interface CodexRuntimeState {
   reasoningStartedAt: Map<string, number>;
   /** item.id → reasoning 已 emit 文本字符长度 (上次 join 后总长)。 */
   reasoningTextLen: Map<string, number>;
+  reasoningSpeedParts: Map<string, {
+    source: 'summary' | 'content';
+    parts: Map<number, { deltaLength: number; measuredLength: number }>;
+  }>;
   /** item.id → agentMessage 已 emit 文本字符长度(citation 归一化后的空间,见 handleAgentMessage)。 */
   itemTextLen: Map<string, number>;
   /** Current model-active interval start; null while tools/approvals own the turn. */
@@ -93,6 +97,7 @@ export interface CodexRuntimeState {
   generationDurationMs: number;
   /** Model time sampled with the latest accepted output usage. */
   generationOutputDurationMs: number;
+  generationUnpairedOutputTokens: number;
   generationTurnId: string | null;
   /** False when a tool boundary is incomplete/out of order; unreliable TPS is omitted. */
   generationTimingReliable: boolean;
@@ -137,12 +142,16 @@ export function newCodexRuntimeState(): CodexRuntimeState {
     samplingSegments: new Map(),
     reasoningStartedAt: new Map(),
     reasoningTextLen: new Map(),
+    reasoningSpeedParts: new Map(),
     itemTextLen: new Map(),
-    generationSpeed: new CalibratedTokenSpeedMeter({ estimate: estimateWordTokens }),
+    generationSpeed: new CalibratedTokenSpeedMeter({
+      estimate: estimateWordTokens, thinkingScale: 1, summarizedThinking: true,
+    }),
     generationStartedAt: null,
     generationPendingToolIds: new Set(),
     generationDurationMs: 0,
     generationOutputDurationMs: 0,
+    generationUnpairedOutputTokens: 0,
     generationTurnId: null,
     generationTimingReliable: true,
     generationHeartbeatAt: null,
@@ -194,9 +203,11 @@ export function resetCodexGenerationTiming(rt: CodexRuntimeState): void {
   stopCodexGenerationHeartbeat(rt);
   rt.generationStartedAt = null;
   rt.generationSpeed.reset();
+  rt.reasoningSpeedParts.clear();
   rt.generationPendingToolIds.clear();
   rt.generationDurationMs = 0;
   rt.generationOutputDurationMs = 0;
+  rt.generationUnpairedOutputTokens = 0;
   rt.generationTurnId = null;
   rt.generationTimingReliable = true;
 }
@@ -323,6 +334,10 @@ function noteCodexGenerationBoundary(
     // for pause pairing but fail closed for TPS.
     rt.generationTimingReliable = false;
   }
+  if (phase === 'started' && rt.generationPendingToolIds.size === 0) {
+    if (item.type === 'reasoning') rt.generationSpeed.start(receivedAt, 'thinking');
+    if (item.type === 'agentMessage') rt.generationSpeed.start(receivedAt, 'visible');
+  }
   if (
     typeof item.type !== 'string' ||
     !CODEX_GENERATION_PAUSE_ITEM_TYPES.has(item.type)
@@ -353,6 +368,8 @@ interface TranslatorLog {
 export interface CodexTranslateContext {
   rt: CodexRuntimeState;
   log: TranslatorLog;
+  background?: boolean;
+  onItemBoundary?: () => void;
   /** Host denial paired by thread, turn and item; never inferred from empty output. */
   approvalDenialReason?: string;
   /** A failed sample cannot remain the adapter's successful final-text fallback. */
@@ -424,14 +441,41 @@ function failSamplingSegment(rt: CodexRuntimeState, threadId: string, turnId: st
 export function finishCodexSamplingTurn(
   rt: CodexRuntimeState, threadId: string, turnId: string, status: string,
   error?: { message?: string; codexErrorInfo?: Parameters<typeof codexErrorInfoTag>[0] } | null,
+  failedBeforeCompletion = false,
 ) {
   const key = JSON.stringify([threadId, turnId]);
   const segment = rt.samplingSegments.get(key);
   const failure = status !== 'completed' && segment &&
-    (segment.attempt > 1 || (error && isSamplingStreamFailure(codexErrorInfoTag(error.codexErrorInfo), error.message ?? '')))
+    (failedBeforeCompletion || segment.attempt > 1 || (error && isSamplingStreamFailure(codexErrorInfoTag(error.codexErrorInfo), error.message ?? '')))
     ? failSamplingSegment(rt, threadId, turnId) : undefined;
   rt.samplingSegments.delete(key);
   return failure;
+}
+
+export function translateOmittedItem(
+  phase: 'started' | 'completed' | 'updated',
+  notification: { threadId: string; turnId: string; item: { id?: string; type?: string; status?: string } },
+  queue: AsyncQueue<AgentEvent>,
+  ctx: CodexTranslateContext,
+): void {
+  const { item } = notification;
+  noteCodexGenerationBoundary(ctx.rt, phase, item, notification);
+  if (phase !== 'completed' || !item.id) return;
+  const id = item.id;
+  const segmentKey = JSON.stringify([notification.threadId, notification.turnId]);
+  if (item.type && SAMPLING_ACCEPTED_TOOL_TYPES.has(item.type))
+    ctx.rt.samplingSegments.delete(segmentKey);
+  for (const byItem of [
+    ctx.rt.itemTextLen, ctx.rt.itemRawText, ctx.rt.itemDeltaText, ctx.rt.itemSnapshotText,
+    ctx.rt.reasoningStartedAt, ctx.rt.reasoningTextLen,
+    ctx.rt.pendingWebSearchInput, ctx.rt.emittedWebSearchInput,
+  ]) byItem.delete(id);
+  if (!ctx.rt.emittedToolUse.delete(id)) return;
+  const summary = 'Result omitted: too large to display.';
+  queue.push({ type: 'tool_result_full', source: 'codex', data: {
+    toolUseId: id, fullText: summary, outputOmitted: 'oversized', isError: item.status === 'failed',
+  } });
+  queue.push({ type: 'tool_result', source: 'codex', data: { summary, toolUseIds: [id] } });
 }
 
 export function translateItemNotification(
@@ -461,12 +505,13 @@ export function translateItemNotification(
     // side effects must not be invalidated by a later sampling request failing.
     ctx.rt.samplingSegments.delete(JSON.stringify([notification.threadId, notification.turnId]));
   }
-  noteCodexGenerationBoundary(
+  if (!ctx.background) noteCodexGenerationBoundary(
     ctx.rt,
     phase,
     item as { id?: unknown; type?: unknown },
     notification as { turnId?: unknown },
   );
+  ctx.onItemBoundary?.();
 
   switch (itemType) {
     case 'agentMessage':
@@ -1269,6 +1314,9 @@ function emitAgentMessageProgress(
   appendedText?: string,
 ): void {
   const previousRawText = ctx.rt.itemRawText.get(itemId) ?? '';
+  if (!ctx.background && ctx.rt.generationPendingToolIds.size === 0) {
+    ctx.rt.generationSpeed.recordDelta(appendedText ?? rawText.slice(previousRawText.length));
+  }
   // AgentEvent.text 是只能追加的协议。快照和专用 delta 出现乱序或
   // 分叉时不能把另一个版本的尾巴拼进已发正文；completed 的全文会做终态校准。
   if (appendedText === undefined && !rawText.startsWith(previousRawText)) return;
@@ -1460,12 +1508,52 @@ function joinReasoningText(item: ReasoningItem): string {
 // 不 emit start / delta / final 任何一项, renderer 也就不显示空卡片。
 // reasoningStartedAt.has(item.id) 即等价于 "已 emit start", 用作"是否已建块"标志。
 
+function recordReasoningProgress(
+  ctx: CodexTranslateContext, itemId: string, source: 'summary' | 'content',
+  index: number, text: string, cumulative: boolean,
+): void {
+  if (!text || ctx.background) return;
+  let item = ctx.rt.reasoningSpeedParts.get(itemId);
+  if (!item) {
+    item = { source, parts: new Map() };
+    ctx.rt.reasoningSpeedParts.set(itemId, item);
+  }
+  if (item.source !== source) return;
+  let part = item.parts.get(index);
+  if (!part) {
+    part = { deltaLength: 0, measuredLength: 0 };
+    item.parts.set(index, part);
+  }
+  const start = cumulative ? 0 : part.deltaLength;
+  const end = start + text.length;
+  if (!cumulative) part.deltaLength = end;
+  if (end <= part.measuredLength) return;
+  const previousLength = part.measuredLength;
+  part.measuredLength = end;
+  // Consume overlaps even while paused so a later snapshot cannot charge tool output.
+  if (ctx.rt.generationPendingToolIds.size > 0) return;
+  const delta = text.slice(Math.max(0, previousLength - start));
+  if (source === 'summary') {
+    ctx.rt.generationSpeed.setSummarizedThinking(true);
+    ctx.rt.generationSpeed.recordDelta(delta, Date.now(), 'thinking');
+  } else {
+    ctx.rt.generationSpeed.setSummarizedThinking(false);
+    ctx.rt.generationSpeed.recordTokens(estimateWordTokens(delta), Date.now(), 'thinking');
+  }
+}
+
 function handleReasoning(
   phase: ItemPhase,
   item: ReasoningItem,
   queue: AsyncQueue<AgentEvent>,
   ctx: CodexTranslateContext,
 ): void {
+  if (phase === 'completed') {
+    ctx.rt.reasoningSpeedParts.delete(item.id);
+  } else {
+    const source = item.summary?.some(Boolean) ? 'summary' : 'content';
+    item[source]?.forEach((part, index) => recordReasoningProgress(ctx, item.id, source, index, part, true));
+  }
   const text = joinReasoningText(item);
 
   if (phase === 'started') {
@@ -1550,6 +1638,7 @@ export function translateReasoningSummaryTextDelta(
   ctx: CodexTranslateContext,
 ): void {
   if (!params.delta) return;
+  recordReasoningProgress(ctx, params.itemId, 'summary', params.summaryIndex, params.delta, false);
   ensureReasoningStarted(params.itemId, queue, ctx);
   const prevLen = ctx.rt.reasoningTextLen.get(params.itemId) ?? 0;
   ctx.rt.reasoningTextLen.set(params.itemId, prevLen + params.delta.length);
@@ -1584,6 +1673,7 @@ export function translateReasoningTextDelta(
   ctx: CodexTranslateContext,
 ): void {
   if (!params.delta) return;
+  recordReasoningProgress(ctx, params.itemId, 'content', params.contentIndex, params.delta, false);
   ensureReasoningStarted(params.itemId, queue, ctx);
   const prevLen = ctx.rt.reasoningTextLen.get(params.itemId) ?? 0;
   ctx.rt.reasoningTextLen.set(params.itemId, prevLen + params.delta.length);

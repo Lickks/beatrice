@@ -66,6 +66,7 @@ export interface AwbDirEntry {
   type: 'file' | 'directory';
   size: number;
   mtimeMs: number;
+  symlinkTarget?: string;
 }
 
 export interface AwbFileReadResult {
@@ -122,7 +123,7 @@ export async function awbListDirWithContext(
   const path = awbRpcPath(scope, relPath);
   const res = await context.client.rpc<{
     path?: string;
-    entries?: Array<{ name: string; type: string; size: number; mtime: number }>;
+    entries?: Array<{ name: string; type: string; size: number; mtime: number; symlinkTarget?: string }>;
   } | null>('fs_list', { workspace: scope.workspace, path });
   // Defensive: empty_result is thrown by rpc(); still guard in case callers mock rpc.
   const entries = Array.isArray(res?.entries) ? res!.entries! : [];
@@ -134,6 +135,9 @@ export async function awbListDirWithContext(
       type: e.type === 'dir' || e.type === 'directory' ? 'directory' : 'file',
       size: Number(e.size) || 0,
       mtimeMs: (Number(e.mtime) || 0) * (Number(e.mtime) > 1e12 ? 1 : 1000),
+      ...(typeof e.symlinkTarget === 'string' && (!scope.rel || e.symlinkTarget === scope.rel ||
+        e.symlinkTarget.startsWith(`${scope.rel}/`))
+        ? { symlinkTarget: awbDisplayPath(scope, e.symlinkTarget === '.' ? '' : e.symlinkTarget) } : {}),
     }))
     .sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
@@ -252,11 +256,12 @@ export async function awbOpenRangeWithContext(
   workdir: string | null,
   path: string,
   range: string | null,
+  signal?: AbortSignal,
 ): Promise<Response> {
   assertBoundAwbFsContextCurrent(context);
-  if (workdir === null) return context.client.fsDownload(null, path, range);
+  if (workdir === null) return context.client.fsDownload(null, path, range, signal);
   const scope = awbWorkdirScope(workdir);
-  return context.client.fsDownload(scope.workspace, awbRpcPath(scope, path), range);
+  return context.client.fsDownload(scope.workspace, awbRpcPath(scope, path), range, signal);
 }
 
 export async function awbPersonalDownloadWithContext(

@@ -6591,6 +6591,7 @@
     "prevMessageJump": "Jump to previous prompt: {{preview}}",
     "sessionLoading": "Loading task",
     "askUserQuestion": {
+      "withdrawn": "Question withdrawn",
       "cancel": "Cancel",
       "skippedAnswer": "Skipped",
       "pendingTitle": "Question pending",
@@ -6749,6 +6750,7 @@
       "failed": "Couldn't generate the image — try again"
     },
     "errorBanner": {
+      "chooseAvailableModel": "Choose a model",
       "replyFailed": "Could not complete the reply",
       "retryTitle": "Resend the last message",
       "cancelTitle": "Dismiss error",

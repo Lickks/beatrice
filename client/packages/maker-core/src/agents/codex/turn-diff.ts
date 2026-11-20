@@ -265,6 +265,7 @@ function composeTurnDiffBlocks(
 }
 
 export function createCodexTurnDiffProjector(turnDiffSnapshots = new Map<string, string>()) {
+const omittedThreads = new Set<string>();
 const splitTurnDiffBlocks = (diff: string): string[] => diff
   .split(/(?=^diff --git )/m)
   .filter((block) => block.startsWith('diff --git '));
@@ -302,13 +303,19 @@ const mergeTurnDiffSnapshots = (): { diff: string; complete: boolean } => {
   return { diff, complete };
 };
   return {
-    clear() { turnDiffSnapshots.clear(); },
-    project(threadId: string, turnId: string, diff: string, cwd: string): AgentEvent {
+    clear() {
+      turnDiffSnapshots.clear();
+      omittedThreads.clear();
+    },
+    project(threadId: string, turnId: string, diff: string, cwd: string, omitted?: 'oversized'): AgentEvent {
+      if (omitted) omittedThreads.add(threadId);
+      else omittedThreads.delete(threadId);
       if (diff) turnDiffSnapshots.set(threadId, diff);
       else turnDiffSnapshots.delete(threadId);
       const merged = mergeTurnDiffSnapshots();
       return { type: 'turn_diff', source: 'codex', data: {
         turnId, diff: merged.diff, cwd, isComplete: merged.complete,
+        ...(omittedThreads.size > 0 ? { omitted: 'oversized' } : {}),
       } };
     },
   };

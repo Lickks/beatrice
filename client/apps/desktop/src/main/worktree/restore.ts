@@ -35,6 +35,8 @@ import * as store from './worktreeStore';
 import { getDbClient } from '../localDb/client/current';
 import { sessions } from '../localDb/schema';
 import { createLogger } from '../logger';
+import { awbRestoreWorktree } from '../awb/worktree';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap';
 import {
   getBranchName,
   isManagedWorktreeBranchForName,
@@ -346,6 +348,17 @@ async function getWorktreeRestorePlan(sessionId: string): Promise<WorktreeRestor
     return { status: { state: 'no-worktree' } };
   }
   if (!worktreePath) return { status: { state: 'no-worktree' } };
+  if (worktreePath.startsWith('awb://')) {
+    try {
+      const result = await awbRestoreWorktree(worktreePath, false);
+      return { status: result.state === 'gone'
+        ? { state: 'gone', worktreePath }
+        : { state: result.state, worktreePath, hasSnapshot: false } };
+    } catch (error) {
+      log.warn('[restore] could not check the AWB worktree', String(error));
+      return { status: { state: 'no-worktree' } };
+    }
+  }
   const parsed = parseManagedWorktreePath(worktreePath);
   if (!parsed) return { status: { state: 'no-worktree' } };
 
@@ -410,8 +423,25 @@ export async function getWorktreeRestoreStatus(sessionId: string): Promise<Workt
  * 覆盖到同一个 snapshot ref；重试成功后才恢复本地配置并重新登记。
  */
 async function restoreWorktreeForSessionOnce(sessionId: string): Promise<WorktreeRestoreResult> {
+  const owner = captureDataOwnerBroadcastScope();
   const plan = await getWorktreeRestorePlan(sessionId);
   const { status } = plan;
+  if ('worktreePath' in status && status.worktreePath.startsWith('awb://')) {
+    if (!isDataOwnerBroadcastScopeCurrent(owner)) return { ok: false, reason: 'no-worktree' };
+    if (status.state === 'gone') return { ok: false, reason: 'gone' };
+    try {
+      const result = await awbRestoreWorktree(status.worktreePath, status.state === 'restorable');
+      if (!isDataOwnerBroadcastScopeCurrent(owner)) return { ok: false, reason: 'no-worktree' };
+      if (result.state !== 'present' || !result.branch) return { ok: false, reason: 'gone' };
+      await store.set(sessionId, {
+        sessionId, path: status.worktreePath, name: result.name, baseRepo: result.baseRepo,
+        branch: result.branch, sourceBranch: result.branch, createdAt: new Date().toISOString(), ephemeral: false,
+      });
+      return { ok: true, snapshotApplied: true };
+    } catch (error) {
+      return { ok: false, reason: 'git-error', detail: String(error) };
+    }
+  }
   if (status.state === 'present') {
     const parsed = plan.parsed ?? parseManagedWorktreePath(status.worktreePath);
     if (!parsed) return { ok: true, snapshotApplied: true };

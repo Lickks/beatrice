@@ -42,6 +42,7 @@ import { useChatDisplaySnapshot } from '@/components/chat/ChatDisplaySnapshotCon
 import {
   requestCodexAccountRefresh,
   useAccountUsage,
+  useCodexAccountRefreshStatus,
   type RateLimitSnapshot,
 } from '@/hooks/useAccountUsage';
 import {
@@ -772,7 +773,15 @@ function interpolateRemaining(text: string, remaining: React.ReactNode): React.R
   );
 }
 
-function renderSegmentedLabel(segments: React.ReactNode[]): React.ReactNode {
+function renderSegmentedLabel(segments: React.ReactNode[], wrap = false): React.ReactNode {
+  if (wrap) return segments.map((segment, index) => (
+    <span key={index} className="inline-flex min-h-5 items-center whitespace-nowrap tabular-nums">
+      {segment}
+      {index < segments.length - 1 && (
+        <span aria-hidden="true" className="mx-2 inline-block h-3 w-px bg-current opacity-30" />
+      )}
+    </span>
+  ));
   return segments.map((seg, i) => (
     <React.Fragment key={i}>
       {i > 0 && (
@@ -1028,6 +1037,7 @@ export function TodaySpendChip({
     (isAwbClaudeSession && !isSubscriptionBridge) || (isAwbCodexSession && !isCodexXaiProvider),
   );
   const personalStatus = useAwbPersonalQuotaStatus(isAwbCodexSession);
+  const codexRefreshStatus = useCodexAccountRefreshStatus();
   const quotaCardSessionUsage = toQuotaHoverCardSessionUsage(sessionUsage, sessionTokens);
   const taskUsageNote = awbTaskUsage?.failed
     ? t('todaySpend.codex.taskTokensUnavailable')
@@ -1342,7 +1352,7 @@ export function TodaySpendChip({
         {interpolateRemaining(
           text,
           window.alerting ? (
-            <span className="text-[var(--error-fg)]">{remaining}</span>
+            <span className={window.remainingPercent <= 1 ? 'text-[var(--error-fg)]' : 'text-[var(--warning-fg)]'}>{remaining}</span>
           ) : (
             remaining
           ),
@@ -1477,7 +1487,7 @@ export function TodaySpendChip({
     if (sessionSegment) chipSegments.push(sessionSegment);
     labelNode =
       chipSegments.length > 0 ? (
-        renderSegmentedLabel(chipSegments)
+        renderSegmentedLabel(chipSegments, isClaudeSubscription)
       ) : (
         <span className="tabular-nums opacity-60">{DEFAULT_MONEY_SYMBOL}</span>
       );
@@ -1599,20 +1609,22 @@ export function TodaySpendChip({
     account.emptyText = t('todaySpend.codex.noUsageDetail');
   }
 
-  if (isAwbCodexSession && personalStatus.failed) {
+  if (isAwbCodexSession && (personalStatus.failed || codexRefreshStatus.failed)) {
     account.refreshFailure = {
       retry: () => {
         retryAwbPersonalQuota();
         requestCodexAccountRefresh();
       },
-      retrying: personalStatus.refreshing,
+      retrying: personalStatus.refreshing || codexRefreshStatus.refreshing,
     };
   }
 
   // 与 ContextCapacityRing 视觉对齐 (h-5 = 20px) + reset button UA 默认 padding/border。
   // tabular-nums 让 "$306 / $1.2k" 这类数字段的字符宽度等宽, 段间数字落点对齐。
   const buttonClass = cn(
-    'inline-flex h-5 shrink-0 items-center',
+    isClaudeSubscription
+      ? 'inline-flex min-h-5 min-w-0 max-w-full flex-wrap items-center justify-end gap-y-1'
+      : 'inline-flex h-5 shrink-0 items-center',
     'text-12 font-medium leading-none tabular-nums',
     'text-[var(--msg-tool-card-chevron)] hover:text-foreground',
     'border-0 bg-transparent p-0 m-0',
@@ -1623,7 +1635,7 @@ export function TodaySpendChip({
   return (
     <div
       ref={chipRef}
-      className="inline-flex h-5 shrink-0 items-center gap-3"
+      className={cn('inline-flex items-center gap-3', isClaudeSubscription ? 'min-h-5 min-w-0 max-w-full' : 'h-5 shrink-0')}
       onMouseEnter={refreshCodexRateLimits}
       onFocusCapture={refreshCodexRateLimits}
     >

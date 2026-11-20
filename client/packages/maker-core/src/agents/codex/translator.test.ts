@@ -26,6 +26,8 @@ import {
   translateAccountRateLimitsUpdated,
   translateItemNotification,
   translatePlanUpdatedNotification,
+  translateReasoningSummaryTextDelta,
+  translateReasoningTextDelta,
   beginCodexGenerationTurn,
   codexGenerationDurationMs,
   finalizeCodexGenerationTurn,
@@ -49,6 +51,42 @@ function noopLog(): {
 } {
   return { info: (): void => undefined, warn: (): void => undefined, error: (): void => undefined, debug: (): void => undefined };
 }
+
+it.each(['summary', 'content', 'snapshot'] as const)(
+  'measures %s reasoning before usage and counts each part only once',
+  (source) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const rt = newCodexRuntimeState();
+      const q = createAsyncQueue<AgentEvent>();
+      const ctx = { rt, log: noopLog() };
+      const ids = { threadId: 't', turnId: 'turn', itemId: 'r' };
+      const item = { type: 'reasoning' as const, id: 'r', summary: [] as string[], content: [] as string[] };
+      beginCodexGenerationTurn(rt, 'turn', 0);
+      translateItemNotification('started', { ...ids, item }, q, ctx);
+      const chunk = 'word '.repeat(20);
+      for (let n = 1; n <= 14; n++) {
+        vi.setSystemTime(n * 1_000);
+        if (source === 'content') translateReasoningTextDelta({ ...ids, contentIndex: 0, delta: chunk }, q, ctx);
+        if (source === 'summary') translateReasoningSummaryTextDelta({ ...ids, summaryIndex: 0, delta: chunk }, q, ctx);
+        const part = source === 'content' ? 'content' : 'summary';
+        translateItemNotification('updated', { ...ids, item: { ...item, [part]: [chunk.repeat(n)] } }, q, ctx);
+        if (source === 'summary') translateReasoningTextDelta({ ...ids, contentIndex: 0, delta: chunk }, q, ctx);
+      }
+      expect(rt.generationSpeed.hasLiveRate).toBe(true);
+      expect(rt.generationSpeed.snapshot()?.tokens).toBe(280);
+      expect(rt.generationSpeed.snapshot()?.rate).toBeCloseTo(20, 0);
+      translateItemNotification('started', {
+        ...ids,
+        item: { type: 'mcpToolCall', id: 'tool', server: 's', tool: 't', arguments: {} },
+      }, q, ctx);
+      expect(rt.generationSpeed.snapshot()?.streaming).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 function makeCtx(rt: CodexRuntimeState): {
   rt: CodexRuntimeState;

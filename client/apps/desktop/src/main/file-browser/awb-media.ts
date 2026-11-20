@@ -32,7 +32,7 @@ export interface AwbMediaDeps {
   personalStat: (absPath: string) => Promise<MediaStat>;
   personalDownload: (absPath: string, onChunk: OnChunk) => Promise<void>;
   /** 按 Range 直取节点字节;workdir 为 null 时 path 是个人根内的绝对路径。 */
-  openRange: (workdir: string | null, path: string, range: string | null) => Promise<Response>;
+  openRange: (workdir: string | null, path: string, range: string | null, signal?: AbortSignal) => Promise<Response>;
   /** SSH 项目那台机器上的绝对路径(经 Server 的 ssh_fs_* 转发)。 */
   sshStat: (workdir: string, absPath: string) => Promise<MediaStat>;
   sshDownload: (workdir: string, absPath: string, onChunk: OnChunk) => Promise<void>;
@@ -49,7 +49,7 @@ function defaultDeps(): AwbMediaDeps {
       awbDownloadFileWithContext(context, workdir, relPath, onChunk),
     personalStat: (absPath) => awbPersonalStatWithContext(context, absPath),
     personalDownload: (absPath, onChunk) => awbPersonalDownloadWithContext(context, absPath, onChunk),
-    openRange: (workdir, p, range) => awbOpenRangeWithContext(context, workdir, p, range),
+    openRange: (workdir, p, range, signal) => awbOpenRangeWithContext(context, workdir, p, range, signal),
     sshStat: (workdir, absPath) => sshStatAbs(workdir, absPath),
     sshDownload: async (workdir, absPath, onChunk) => {
       await sshDownloadFileAbs(workdir, absPath, onChunk);
@@ -212,14 +212,14 @@ function errorResponse(error: unknown, relPath: string): Response {
  * 工作区外的 Server 绝对路径(scratchpad、~/tmp)走个人根通道,缓存身份与聊天里
  * 点开工作区外文件那一路一致(workdir 空 + 绝对路径作 relPath)。
  */
-function personalSource(absPath: string, deps: AwbMediaDeps): MediaSource {
+function personalSource(absPath: string, deps: AwbMediaDeps, signal?: AbortSignal): MediaSource {
   return {
     endpointId: deps.cacheEndpointId(),
     workdir: '',
     relPath: absPath,
     stat: () => deps.personalStat(absPath),
     download: (onChunk) => deps.personalDownload(absPath, onChunk),
-    openRange: (range) => deps.openRange(null, absPath, range),
+    openRange: (range) => deps.openRange(null, absPath, range, signal),
   };
 }
 
@@ -232,6 +232,7 @@ export async function serveAwbRemoteMedia(
   origUrl: string,
   rangeHeader: string | null,
   deps: AwbMediaDeps = defaultDeps(),
+  signal?: AbortSignal,
 ): Promise<Response> {
   const absPath = extractMediaPathQuery(origUrl);
   if (!absPath) return new Response(null, { status: 400 });
@@ -246,9 +247,9 @@ export async function serveAwbRemoteMedia(
         relPath,
         stat: () => deps.stat(origin.workdir, relPath),
         download: (onChunk) => deps.downloadFile(origin.workdir, relPath, onChunk),
-        openRange: (range) => deps.openRange(origin.workdir, relPath, range),
+        openRange: (range) => deps.openRange(origin.workdir, relPath, range, signal),
       }
-    : personalSource(absPath, deps);
+    : personalSource(absPath, deps, signal);
   try {
     return await serveFromSource(source, mime, rangeHeader, deps);
   } catch (error) {
@@ -266,6 +267,7 @@ export async function serveAwbSshProjectMedia(
   origUrl: string,
   rangeHeader: string | null,
   deps: AwbMediaDeps = defaultDeps(),
+  signal?: AbortSignal,
 ): Promise<Response> {
   const absPath = extractMediaPathQuery(origUrl);
   if (!absPath) return new Response(null, { status: 400 });
@@ -277,9 +279,12 @@ export async function serveAwbSshProjectMedia(
     workdir: '',
     relPath: absPath,
     stat: () => deps.sshStat(origin.workdir, absPath),
-    download: (onChunk) => deps.sshDownload(origin.workdir, absPath, onChunk),
+    download: (onChunk) => deps.sshDownload(origin.workdir, absPath, (chunk) => {
+      signal?.throwIfAborted();
+      return onChunk(chunk);
+    }),
   };
-  const serverSource = personalSource(absPath, deps);
+  const serverSource = personalSource(absPath, deps, signal);
   // 上次从哪边取到的就先用哪边的本机副本,不必再等 SSH 机器那一问。
   const fast =
     (await serveVerifiedCopy(sshSource, mime, rangeHeader, deps)) ??

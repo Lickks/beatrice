@@ -4,11 +4,32 @@ import {
   emptyRateHistory,
   loadCachedRateHistory,
   recordRunningTokenRate,
+  recordTokenSpeed,
   saveCachedRateHistory,
 } from '@/features/cc-agent/lib/runningTokenRateHistory';
 
 const input = { startedAt: 1, outputTokens: 0, generationDurationMs: 0, generationReliable: true };
 const begin = () => recordRunningTokenRate(emptyRateHistory(null), input);
+
+describe('calibrated speed history', () => {
+  it('uses the same live sample for the current rate, curve and peak', () => {
+    const speed = { rate: 115, average: 93, tokens: 139, elapsedMs: 1_500, streaming: true };
+    const live = recordTokenSpeed(begin(), { startedAt: 1, speed, now: 10_000 });
+    expect(live.latestRate).toBe(115);
+    expect(live.samples.at(-1)?.rate).toBe(115);
+    expect(live.peak).toBe(115);
+    const terminal = recordTokenSpeed(live, {
+      startedAt: null, speed: { ...speed, rate: 93, streaming: false, totalOutputTokens: 170 },
+    });
+    expect(terminal.samples).toEqual(live.samples);
+    expect(terminal.peak).toBe(115);
+    const next = recordTokenSpeed(terminal, {
+      startedAt: 2, speed: { ...speed, rate: 0, tokens: 2, elapsedMs: 20 },
+    });
+    expect(next.latestRate).toBeNull();
+    expect(next.peak).toBe(0);
+  });
+});
 
 describe('running speed history', () => {
   it('uses paired deltas rather than the cumulative turn average', () => {

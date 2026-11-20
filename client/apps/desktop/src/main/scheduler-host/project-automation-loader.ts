@@ -16,6 +16,8 @@ import type {
 import { projectAutomationConsents, schedules, sessions } from '../localDb/schema';
 import { projectAutomationConsentToRow } from '../localDb/mapper';
 import { PROJECT_AUTOMATION_REL_SEGMENTS } from '../../shared/projectAutomationPaths';
+import { isAwbBackedWorkdir, parseSshProjectWorkingDir } from '../../shared/awbProfile';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap';
 import { migrateLegacyXdmakerDir } from '../utils/legacyXdmakerMigration';
 import type { DrizzleScheduleStorage, SchedulerDrizzleDb } from './storage';
 
@@ -30,6 +32,7 @@ import type { DrizzleScheduleStorage, SchedulerDrizzleDb } from './storage';
  * consent meaning is deprecated.
  */
 const AUTOMATIONS_REL_PATH = path.join(...PROJECT_AUTOMATION_REL_SEGMENTS);
+const AUTOMATIONS_REMOTE_PATH = PROJECT_AUTOMATION_REL_SEGMENTS.join('/');
 const CACHE_TTL_MS = 5_000;
 const PROJECT_SCHEDULE_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -89,7 +92,7 @@ export type ProjectAutomationEvent = {
 type CachedRead =
   | { kind: 'loaded'; content: string; configHash: string; schedules: ProjectScheduleConfig[] }
   | { kind: 'missing' }
-  | { kind: 'parse-error' }
+  | { kind: 'parse-error'; content?: string }
   | { kind: 'migration-incomplete' };
 
 type Listener = (event: ProjectAutomationEvent) => void;
@@ -97,7 +100,9 @@ type Listener = (event: ProjectAutomationEvent) => void;
 export class ProjectAutomationLoader {
   private readonly cache = new Map<string, { value: CachedRead; ts: number }>();
   private readonly inflight = new Map<string, Promise<CachedRead>>();
+  private cacheOwnerKey: string | undefined;
   private readonly listeners = new Set<Listener>();
+  private readonly projectMutations = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly deps: {
@@ -144,13 +149,36 @@ export class ProjectAutomationLoader {
       });
   }
 
-  async reconcile(workingDir: string): Promise<ReconcileResult> {
+  private mutateProject<T>(workingDir: string, task: (assertCurrent: () => void) => Promise<T>): Promise<T> {
+    const key = projectDirectoryKey(workingDir);
+    const scope = captureDataOwnerBroadcastScope();
+    const assertCurrent = () => {
+      if (!isDataOwnerBroadcastScopeCurrent(scope)) throw new Error('账号已切换，请重新打开项目自动化。');
+    };
+    const previous = this.projectMutations.get(key) ?? Promise.resolve();
+    const pending = previous.catch(() => undefined).then(() => {
+      assertCurrent();
+      return task(assertCurrent);
+    });
+    this.projectMutations.set(key, pending);
+    return pending.finally(() => {
+      if (this.projectMutations.get(key) === pending) this.projectMutations.delete(key);
+    });
+  }
+
+  reconcile(workingDir: string): Promise<ReconcileResult> {
+    return this.mutateProject(workingDir, (assertCurrent) => this.reconcileProject(workingDir, assertCurrent));
+  }
+
+  private async reconcileProject(workingDir: string, assertCurrent: () => void): Promise<ReconcileResult> {
     const read = await this.readProjectAutomations(workingDir);
+    assertCurrent();
     if (read.kind === 'migration-incomplete') {
       return { workingDir, inserted: 0, updated: 0, deleted: 0, skipped: 'migration-incomplete' };
     }
     if (read.kind !== 'loaded') {
       const lastReconciledHash = await this.getLastHash(workingDir);
+      assertCurrent();
       const deleted = await this.deleteProjectSchedules(workingDir);
       if (lastReconciledHash !== null) {
         await this.deleteLastHash(workingDir);
@@ -176,6 +204,7 @@ export class ProjectAutomationLoader {
     }
 
     const lastReconciledHash = await this.getLastHash(workingDir);
+    assertCurrent();
     const hashChanged = lastReconciledHash !== read.configHash;
 
     const existing = (await this.deps.storage.list()).filter(
@@ -193,6 +222,7 @@ export class ProjectAutomationLoader {
     let deleted = 0;
 
     for (const config of read.schedules) {
+      assertCurrent();
       const current = byConfigId.get(config.id);
       if (!current) {
         await this.deps.scheduler.create(
@@ -211,6 +241,7 @@ export class ProjectAutomationLoader {
     }
 
     for (const schedule of existing) {
+      assertCurrent();
       if (!schedule.projectConfigId || !configIds.has(schedule.projectConfigId)) {
         await this.deps.scheduler.delete(schedule.id);
         deleted += 1;
@@ -224,6 +255,7 @@ export class ProjectAutomationLoader {
       deleted,
       skipped: null,
     };
+    assertCurrent();
     await this.saveConsent(workingDir, read.configHash);
     this.emit({
       type: 'reconciled',
@@ -247,7 +279,18 @@ export class ProjectAutomationLoader {
     if (!PROJECT_SCHEDULE_ID_RE.test(config.id)) {
       throwInvalidParams('project schedule id must be kebab-case ascii');
     }
+    return this.mutateProject(workingDir, (assertCurrent) => this.upsertProjectSchedule(workingDir, config, assertCurrent));
+  }
+
+  private async upsertProjectSchedule(
+    workingDir: string,
+    config: ProjectScheduleConfig,
+    assertCurrent: () => void,
+  ): Promise<ReconcileResult> {
     const read = await this.readProjectAutomationsFromDisk(workingDir);
+    assertCurrent();
+    if (read.kind === 'migration-incomplete' || (read.kind === 'parse-error' && read.content === undefined))
+      throwInvalidParams('无法读取项目自动化配置');
     const schedules = read.kind === 'loaded' ? read.schedules : [];
     const next: ProjectAutomationsFile = {
       version: 1,
@@ -256,24 +299,51 @@ export class ProjectAutomationLoader {
         config,
       ],
     };
-    await this.writeProjectAutomationsFile(workingDir, next);
-    return this.reconcileAfterWrite(workingDir);
+    const current = (await this.deps.storage.list()).find((schedule) =>
+      schedule.source === 'project' && sameWorkingDir(schedule.workingDir, workingDir) &&
+      schedule.projectConfigId === config.id,
+    );
+    const inserted = current ? 0 : 1;
+    const updated = current && schedulesDiffer(current, config, workingDir) ? 1 : 0;
+    const lastReconciledHash = await this.getLastHash(workingDir);
+    assertCurrent();
+    const written = await this.writeProjectAutomationsFile(workingDir, next);
+    try {
+      assertCurrent();
+      if (!current) {
+        await this.deps.scheduler.create(scheduleConfigToCreateInput(config, workingDir) as ProjectCreateScheduleInput);
+      } else if (updated) {
+        await this.deps.scheduler.update(current.id, scheduleConfigToUpdateInput(config, workingDir) as ProjectUpdateScheduleInput);
+      }
+    } catch (error) {
+      assertCurrent();
+      await this.restoreRejectedScheduleWrite(workingDir, read, written, assertCurrent);
+      throw error;
+    }
+    assertCurrent();
+    if (read.kind === 'missing' || (read.kind === 'loaded' && read.configHash === lastReconciledHash))
+      await this.saveConsent(workingDir, this.computeHash(written));
+    this.emit({ type: 'reconciled', workingDir, inserted, updated, deleted: 0,
+      isFirstTime: !current, hashChanged: true });
+    return { workingDir, inserted, updated, deleted: 0, skipped: null };
   }
 
   async removeSchedule(workingDir: string, id: string): Promise<ReconcileResult> {
     if (!id.trim()) {
       throwInvalidParams('project schedule id is required');
     }
-    const read = await this.readProjectAutomationsFromDisk(workingDir);
-    if (read.kind !== 'loaded') {
-      return this.reconcileAfterWrite(workingDir);
-    }
-    const next: ProjectAutomationsFile = {
-      version: 1,
-      schedules: read.schedules.filter((item) => item.id !== id),
-    };
-    await this.writeProjectAutomationsFile(workingDir, next);
-    return this.reconcileAfterWrite(workingDir);
+    return this.mutateProject(workingDir, async (assertCurrent) => {
+      const read = await this.readProjectAutomationsFromDisk(workingDir);
+      assertCurrent();
+      if (read.kind === 'loaded') {
+        const next: ProjectAutomationsFile = {
+          version: 1,
+          schedules: read.schedules.filter((item) => item.id !== id),
+        };
+        await this.writeProjectAutomationsFile(workingDir, next);
+      }
+      return this.reconcileAfterWrite(workingDir, assertCurrent);
+    });
   }
 
   async reconcileAll(): Promise<void> {
@@ -304,7 +374,14 @@ export class ProjectAutomationLoader {
     options: { force?: boolean } = {},
   ): Promise<CachedRead> {
     if (!workingDir) return { kind: 'missing' };
-    const key = path.resolve(workingDir);
+    const owner = captureDataOwnerBroadcastScope();
+    const ownerKey = owner.ownerScopeKey ?? JSON.stringify(owner.ownerStamp ?? null);
+    if (this.cacheOwnerKey !== ownerKey) {
+      this.cacheOwnerKey = ownerKey;
+      this.cache.clear();
+      this.inflight.clear();
+    }
+    const key = projectDirectoryKey(workingDir);
     const now = Date.now();
     const cached = this.cache.get(key);
     if (!options.force && cached && now - cached.ts < CACHE_TTL_MS) {
@@ -316,27 +393,33 @@ export class ProjectAutomationLoader {
     if (!pending || options.force) {
       pending = this.readProjectAutomationsFromDisk(workingDir);
       this.inflight.set(key, pending);
-      pending.finally(() => this.inflight.delete(key));
+      const clear = () => {
+        if (this.inflight.get(key) === pending) this.inflight.delete(key);
+      };
+      void pending.then(clear, clear);
     }
     const value = await pending;
+    if (!isDataOwnerBroadcastScopeCurrent(owner)) throw new Error('账号已切换，请重新打开项目自动化。');
     this.cache.set(key, { value, ts: Date.now() });
     return value;
   }
 
-  private async reconcileAfterWrite(workingDir: string): Promise<ReconcileResult> {
+  private async reconcileAfterWrite(workingDir: string, assertCurrent: () => void): Promise<ReconcileResult> {
     await this.readProjectAutomations(workingDir, { force: true });
-    return this.reconcile(workingDir);
+    return this.reconcileProject(workingDir, assertCurrent);
   }
 
   private async readProjectAutomationsFromDisk(workingDir: string): Promise<CachedRead> {
-    const migration = await migrateLegacyXdmakerDir(workingDir);
-    if (!migration.complete) return { kind: 'migration-incomplete' };
-    const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
+    if (!isAwbBackedWorkdir(workingDir)) {
+      const migration = await migrateLegacyXdmakerDir(workingDir);
+      if (!migration.complete) return { kind: 'migration-incomplete' };
+    }
     let content: string;
     try {
-      content = await fs.readFile(filePath, 'utf8');
+      content = await readProjectFileContent(workingDir);
     } catch (err) {
-      if (isNodeError(err) && err.code === 'ENOENT') return { kind: 'missing' };
+      if (isProjectFileMissing(err)) return { kind: 'missing' };
+      if (isAwbBackedWorkdir(workingDir)) throw err;
       this.deps.logger.warn?.('[project-automation] read failed', {
         workingDir,
         error: err instanceof Error ? err.message : String(err),
@@ -350,7 +433,7 @@ export class ProjectAutomationLoader {
         this.deps.logger.warn?.('[project-automation] invalid schedules.json schema', {
           workingDir,
         });
-        return { kind: 'parse-error' };
+        return { kind: 'parse-error', content };
       }
       return {
         kind: 'loaded',
@@ -363,28 +446,48 @@ export class ProjectAutomationLoader {
         workingDir,
         error: err instanceof Error ? err.message : String(err),
       });
-      return { kind: 'parse-error' };
+      return { kind: 'parse-error', content };
     }
   }
 
   private async writeProjectAutomationsFile(
     workingDir: string,
     file: ProjectAutomationsFile,
-  ): Promise<void> {
-    const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = path.join(dir, `schedules.json.tmp.${randomUUID()}`);
+  ): Promise<string> {
     const content = `${JSON.stringify(file, null, 2)}\n`;
-    await fs.writeFile(tmpPath, content, 'utf8');
-    await fs.rename(tmpPath, filePath);
+    await writeProjectFileContent(workingDir, content);
+    this.cache.delete(projectDirectoryKey(workingDir));
+    return content;
+  }
+
+  private async restoreRejectedScheduleWrite(
+    workingDir: string,
+    before: CachedRead,
+    written: string,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    try {
+      if (await readProjectFileContent(workingDir) !== written) return;
+      assertCurrent();
+      const previous = before.kind === 'loaded' || before.kind === 'parse-error' ? before.content : undefined;
+      if (previous !== undefined) await writeProjectFileContent(workingDir, previous);
+      else if (before.kind === 'missing') await deleteProjectFile(workingDir);
+    } catch (error) {
+      if (!isProjectFileMissing(error)) {
+        this.deps.logger.warn?.('[project-automation] failed to restore rejected save', {
+          workingDir, error: String(error),
+        });
+      }
+    } finally {
+      this.cache.delete(projectDirectoryKey(workingDir));
+    }
   }
 
   private async listKnownWorkingDirs(): Promise<string[]> {
     const found = new Map<string, string>();
     const add = (workingDir: string | null | undefined) => {
       if (!workingDir) return;
-      found.set(path.resolve(workingDir), workingDir);
+      found.set(projectDirectoryKey(workingDir), workingDir);
     };
 
     const projectSchedules = await this.deps.getDb()
@@ -532,13 +635,77 @@ export const __testing = {
   scheduleConfigToUpdateInput,
 };
 
+function projectDirectoryKey(workingDir: string): string {
+  if (isAwbBackedWorkdir(workingDir)) return workingDir.trim().replace(/\/+$/, '');
+  const key = path.resolve(workingDir);
+  return process.platform === 'win32' ? key.toLowerCase() : key;
+}
+
+async function readProjectFileContent(workingDir: string): Promise<string> {
+  if (!isAwbBackedWorkdir(workingDir)) return fs.readFile(path.join(workingDir, AUTOMATIONS_REL_PATH), 'utf8');
+  const owner = captureDataOwnerBroadcastScope();
+  const read = parseSshProjectWorkingDir(workingDir)
+    ? (await import('../awb/sshFsBridge')).sshReadFile
+    : (await import('../awb/fsBridge')).awbReadFile;
+  assertProjectFileOwner(owner);
+  const file = await read(workingDir, AUTOMATIONS_REMOTE_PATH);
+  assertProjectFileOwner(owner);
+  if (file.truncated) throw new Error('项目自动化配置文件过大');
+  return file.content;
+}
+
+async function writeProjectFileContent(workingDir: string, content: string): Promise<void> {
+  const owner = captureDataOwnerBroadcastScope();
+  if (parseSshProjectWorkingDir(workingDir)) {
+    const { sshWriteFile } = await import('../awb/sshFsBridge');
+    assertProjectFileOwner(owner);
+    return sshWriteFile(workingDir, AUTOMATIONS_REMOTE_PATH, content);
+  }
+  if (isAwbBackedWorkdir(workingDir)) {
+    const { awbUploadBytes } = await import('../awb/fsBridge');
+    assertProjectFileOwner(owner);
+    await awbUploadBytes(workingDir, AUTOMATIONS_REMOTE_PATH, Buffer.from(content, 'utf8'));
+    return;
+  }
+  const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const temporary = `${filePath}.tmp.${randomUUID()}`;
+  try {
+    await fs.writeFile(temporary, content, 'utf8');
+    await fs.rename(temporary, filePath);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
+async function deleteProjectFile(workingDir: string): Promise<void> {
+  const owner = captureDataOwnerBroadcastScope();
+  if (parseSshProjectWorkingDir(workingDir)) {
+    const { sshDeleteEntry } = await import('../awb/sshFsBridge');
+    assertProjectFileOwner(owner);
+    return sshDeleteEntry(workingDir, AUTOMATIONS_REMOTE_PATH);
+  }
+  if (isAwbBackedWorkdir(workingDir)) {
+    const { awbDeleteEntry } = await import('../awb/fsBridge');
+    assertProjectFileOwner(owner);
+    return awbDeleteEntry(workingDir, AUTOMATIONS_REMOTE_PATH);
+  }
+  await fs.rm(path.join(workingDir, AUTOMATIONS_REL_PATH), { force: true });
+}
+
+function assertProjectFileOwner(owner: ReturnType<typeof captureDataOwnerBroadcastScope>): void {
+  if (!isDataOwnerBroadcastScopeCurrent(owner)) throw new Error('账号已切换，请重新打开项目自动化。');
+}
+
+function isProjectFileMissing(error: unknown): boolean {
+  const info = error as { code?: string; status?: number; message?: string } | null;
+  return info?.status === 404 || ['ENOENT', 'NOT_FOUND', 'FS_NOT_FOUND'].includes(info?.code?.toUpperCase() ?? '') ||
+    /^remote file not found: /.test(info?.message ?? '');
+}
+
 function sameWorkingDir(a: string | undefined, b: string): boolean {
   if (!a) return false;
-  const left = path.resolve(a);
-  const right = path.resolve(b);
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
+  return projectDirectoryKey(a) === projectDirectoryKey(b);
 }
 
 function isProjectAutomationsFile(value: unknown): value is ProjectAutomationsFile {

@@ -115,8 +115,8 @@ export default function HookTaskCard({ im, userText, threadContext }: HookTaskCa
               <div className="flex flex-col gap-0.5 pl-[18px]">
                 {entries.map((entry, i) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: 消息内容不可变,index 稳定。
-                  <div key={i} className="text-12 leading-[1.5] text-[var(--text-tertiary)] break-words">
-                    <span className="font-semibold">[{entry.author}]</span> {entry.text}
+                  <div key={i} className="chat-content-text whitespace-pre-wrap text-12 leading-[1.5] text-[var(--text-tertiary)] break-words">
+                    <bdi className="font-semibold">[{entry.author}]</bdi> {entry.text}
                   </div>
                 ))}
               </div>

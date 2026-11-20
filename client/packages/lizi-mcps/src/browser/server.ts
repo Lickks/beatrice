@@ -17,7 +17,8 @@ const RULES: Record<string, string> = {
 const D_LIST_TOOLS =
   '探索浏览器自动化可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
   '传 category=browser → 返回浏览器操作工具。获取工具名后用 call_tool({name, args}) 执行。' +
-  '跟网页 DOM/JS/站点登录态打交道用这个;要操作桌面 GUI(启动应用、点原生窗口、截图)用 beatrice_computer。';
+  '跟网页 DOM/JS/站点登录态打交道用这个;要操作桌面 GUI(启动应用、点原生窗口、截图)用 beatrice_computer。' +
+  '回答依赖网页图片内容时，读取图片或用截图查看；正文已足够时直接回答。访问公开站点时，可以先用 siteguide 查看免登录配方。';
 
 const D_CALL_TOOL =
   '调用具体浏览器自动化工具。先用 list_tools 拿工具名 + 简介;参数错误会返回 JSON Schema 用于自我修正。';

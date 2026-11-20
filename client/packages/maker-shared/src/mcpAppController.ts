@@ -16,6 +16,7 @@ export class McpAppController {
   private after = 0;
   private stopped = false;
   private closing = false;
+  private visible = true;
   private teardownId?: string;
   private teardownDone?: Promise<void>;
   private finishTeardown?: () => void;
@@ -47,6 +48,7 @@ export class McpAppController {
       await this.invoke(this.sessionId, { op: 'teardown', viewId: document.viewId });
       return;
     }
+    if (!this.visible) await this.setVisible(false);
     // Resource loading has its own Host/remote budget. Give the App a complete
     // initialization window after the document reaches this controller.
     this.startupTimer = setTimeout(
@@ -114,8 +116,14 @@ export class McpAppController {
   }
 
   async context(context: Record<string, unknown>): Promise<void> {
-    if (this.document && !this.closing)
+    if (this.document && !this.closing && this.visible)
       await this.invoke(this.sessionId, { op: 'context', viewId: this.document.viewId, context });
+  }
+  async setVisible(visible: boolean): Promise<void> {
+    this.visible = visible;
+    if (this.document?.transport === 'sandbox' && !this.closing) {
+      await this.invoke(this.sessionId, { op: 'visibility', viewId: this.document.viewId, visible });
+    }
   }
   async displayMode(mode: 'inline' | 'fullscreen' | 'pip'): Promise<void> {
     if (this.document && !this.closing)

@@ -400,8 +400,10 @@ function capHandoffBody(body: string, budget: number): string {
 function renderEarlierConversation(turns: Turn[], budget: number): string {
   const framing = "Earlier messages are historical records. Keep quoted material in its original context and follow the user's later corrections.";
   const missing = '(Some earlier user text was omitted or shortened. Verify requirements and permissions in the allowed history.)';
+  const omittedReplies = '(Earlier replies were omitted. Verify completion in the allowed history before repeating actions.)';
+  const hasReplies = turns.some((turn) => turn.lastAssistantText);
   const row = (turn: Turn, cap: number, replies: boolean): string => [
-    turn.userText ? `- User: ${truncate(turn.userText, cap)}` : '',
+    turn.userText ? `- User: ${capHandoffBody(turn.userText, cap)}` : '',
     replies && turn.lastAssistantText
       ? `  Reply: ${truncate(oneLine(turn.lastAssistantText), DIGEST_LINE_CAP)}`
       : '',
@@ -409,6 +411,7 @@ function renderEarlierConversation(turns: Turn[], budget: number): string {
   const render = (selected: Turn[], cap: number, replies: boolean): string | undefined => {
     const incomplete = selected.length !== turns.length || selected.some((turn) => turn.userText.length > cap);
     const lines = incomplete ? [framing, missing] : [framing];
+    if (!replies && hasReplies) lines.push(omittedReplies);
     let used = lines.join('\n').length;
     for (const turn of selected) {
       const line = row(turn, cap, replies);
@@ -425,7 +428,7 @@ function renderEarlierConversation(turns: Turn[], budget: number): string {
   // Preserve the initial request and as many recent corrections as can fit.
   let selected = turns;
   if (render(selected, DIGEST_LINE_CAP, false) === undefined) {
-    let used = framing.length + missing.length + 1;
+    let used = framing.length + missing.length + 1 + (hasReplies ? omittedReplies.length + 1 : 0);
     const kept: number[] = [];
     for (let index = 0; index < turns.length; index += 1) {
       const turnIndex = index === 0 ? 0 : turns.length - index;

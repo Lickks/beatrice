@@ -30,6 +30,10 @@ export function runQueued(command, args, { lockPath, env = process.env, log = co
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const coverage = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'check-typecheck-shards.mjs')], {
+    stdio: 'inherit',
+  });
+  if (coverage.status !== 0) process.exit(coverage.status ?? 1);
   const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
   const options = {
     lockPath: join(homedir(), '.cache', 'beatrice', 'desktop-typecheck.lock'),

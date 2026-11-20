@@ -280,6 +280,66 @@ def create(
     }
 
 
+def restore(
+    root: Path,
+    name: str,
+    *,
+    dir_name: str,
+    apply: bool,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
+    """Locate a retained managed branch and optionally attach its original directory."""
+    root = root.resolve()
+    wt_path = resolve_managed_worktree_path(root, name, dir_name=dir_name)
+    expected = root / dir_name / name
+    if expected.parent.is_symlink() or expected.is_symlink() or wt_path != expected:
+        raise WorktreeError("工作副本路径必须在仓库的托管目录中", "fs_path_escape")
+    branches = [f"{prefix}/{name}" for prefix in ("beatrice", "cindy", "xdt")]
+    if wt_path.exists():
+        if not wt_path.is_dir():
+            return {"state": "gone"}
+        try:
+            branch = _git(wt_path, "symbolic-ref", "--short", "HEAD", uid=uid, gid=gid).stdout.strip()
+        except WorktreeError:
+            return {"state": "gone"}
+        return {"state": "present", "branch": branch} if branch in branches else {"state": "gone"}
+    if not root.is_dir():
+        return {"state": "gone"}
+    local_refs = [f"refs/heads/{branch}" for branch in branches]
+    origin_refs = [f"refs/remotes/origin/{branch}" for branch in branches]
+    refs = set(_git(root, "for-each-ref", "--format=%(refname)", *local_refs, *origin_refs,
+                    uid=uid, gid=gid).stdout.splitlines())
+    local = [branch for branch, ref in zip(branches, local_refs) if ref in refs]
+    remote = [branch for branch, ref in zip(branches, origin_refs) if ref in refs]
+    candidates = local or remote
+    if len(candidates) != 1:
+        return {"state": "gone"}
+    branch = candidates[0]
+    if not apply:
+        return {"state": "restorable", "branch": branch}
+    if local:
+        registrations = _git(root, "worktree", "list", "--porcelain", "-z", uid=uid, gid=gid).stdout
+        stale = False
+        for record in registrations.split("\0\0"):
+            fields = record.split("\0")
+            if f"branch refs/heads/{branch}" not in fields:
+                continue
+            if fields[0] != f"worktree {wt_path}" or not any(
+                field.startswith("prunable ") for field in fields
+            ):
+                raise WorktreeError("工作副本分支已在其他检出中使用", "git_error")
+            stale = True
+        # The operator's Git handles a stale registration for this exact path.
+        # Do not prune other registrations or remove files in the restore flow.
+        flags = ["--force"] if stale else []
+        _git(root, "worktree", "add", *flags, str(wt_path), branch, uid=uid, gid=gid)
+    else:
+        _git(root, "worktree", "add", "--track", "-b", branch, str(wt_path),
+             f"refs/remotes/origin/{branch}", uid=uid, gid=gid)
+    return {"state": "present", "branch": branch}
+
+
 def remove(
     root: Path,
     name: str,

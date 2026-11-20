@@ -69,7 +69,7 @@ export interface AutoResumeBookkeepingDeps {
   /** 清 coordinator 的接管态；带 message 时把红横幅回落出来。 */
   abandonTakeover: (sessionId: string, message?: string, attemptToken?: number) => void;
   /** 已接管的自动续跑最终没能继续；Schedule runner 用它结束同一个逻辑 run。 */
-  onAutoResumeFailed?: (sessionId: string, attemptToken?: number) => void;
+  onAutoResumeFailed?: (sessionId: string, attemptToken?: number, detail?: string) => void;
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -474,12 +474,13 @@ export class AutoResumeBookkeeping {
         if (surfaceError) this.deps.surfaceSuppressedError?.(sessionId, detail);
       }
     }
+    if (detail?.message) this.deps.onAutoResumeFailed?.(sessionId, token, detail.message);
+    else this.deps.onAutoResumeFailed?.(sessionId, token);
     this.deps.abandonTakeover(
       sessionId,
       surfaceError ? detail?.message : undefined,
       token,
     );
-    this.deps.onAutoResumeFailed?.(sessionId, token);
     if (entryAttemptToken !== null) this.releaseAttemptIfUnowned(sessionId, entryAttemptToken);
     if (token !== undefined) this.releaseAttemptIfUnowned(sessionId, token);
     return true;

@@ -56,6 +56,22 @@ export function formatAsyncQuestionReplyDisplay(questions: readonly AskQuestion[
   return readableQuestionReplies(questionReplies(questions, answers));
 }
 
+/** Read stored native replies without displaying transport markup in chat. */
+export function displayStoredAsyncQuestionReply(clientId: string, content: string): string {
+  if (!clientId.startsWith(ASYNC_QUESTION_REPLY_PREFIX) || !content.startsWith(NATIVE_REPLY_OPEN)) return content;
+  const end = content.indexOf(NATIVE_REPLY_CLOSE, NATIVE_REPLY_OPEN.length);
+  if (end < 0) return content;
+  try {
+    const replies: unknown = JSON.parse(content.slice(NATIVE_REPLY_OPEN.length, end));
+    if (!Array.isArray(replies) || !replies.length || !replies.every(reply =>
+      reply && typeof reply.question === 'string' && typeof reply.answer === 'string'
+    )) return content;
+    return readableQuestionReplies(replies);
+  } catch {
+    return content;
+  }
+}
+
 export function formatAsyncQuestionSupplement(
   questions: readonly AskQuestion[],
   answers: Record<string, string>,

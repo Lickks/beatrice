@@ -141,11 +141,13 @@ def _resolved_relative_event(root_path: Path, change: Change, raw_path: str) -> 
     try:
         path = Path(raw_path)
         if not path.is_absolute():
-            path = (root_path / path).resolve()
-        else:
-            path = path.resolve()
-        rel = path.relative_to(root_path).as_posix()
-    except (ValueError, OSError):
+            path = root_path / path
+        path.resolve().relative_to(root_path)
+        relative = path.relative_to(root_path)
+        if ".." in relative.parts:
+            return None
+        rel = relative.as_posix()
+    except (ValueError, OSError, RuntimeError):
         return None
     if not rel or rel == "." or rel.startswith("../"):
         return None

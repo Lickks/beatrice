@@ -26,7 +26,7 @@
  * useSessionSpend 同惯例 (它也 inline { sessionId, totalCostUsd })。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { getAwbUsageGeneration, useAwbUsageGeneration, watchAwbUsageIdentity } from './awbUsageIdentity';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
@@ -325,6 +325,23 @@ export function splitCodexAccountUsagePayload(incoming: RateLimitSnapshot): {
   return { appServer: incoming };
 }
 
+let codexRefreshStatus = { failed: false, refreshing: false };
+const codexRefreshListeners = new Set<() => void>();
+function setCodexRefreshStatus(failed: boolean, refreshing: boolean): void {
+  if (codexRefreshStatus.failed === failed && codexRefreshStatus.refreshing === refreshing) return;
+  codexRefreshStatus = { failed, refreshing };
+  for (const listener of codexRefreshListeners) listener();
+}
+
+function subscribeCodexRefreshStatus(listener: () => void): () => void {
+  codexRefreshListeners.add(listener);
+  return () => { codexRefreshListeners.delete(listener); };
+}
+
+export function useCodexAccountRefreshStatus() {
+  return useSyncExternalStore(subscribeCodexRefreshStatus, () => codexRefreshStatus, () => codexRefreshStatus);
+}
+
 function applyCodexAccountUsageSnapshot(
   incoming: unknown,
   onApplied: () => void,
@@ -335,10 +352,15 @@ function applyCodexAccountUsageSnapshot(
     lastCodexAccountUsage = { appServer: null, appServerBuckets: emptyBucketTable(), web: null };
     lastCodexAppServerBucketKey = null;
     codexBucketTableGeneration += 1;
+    setCodexRefreshStatus(false, false);
     onApplied();
     return;
   }
   if (!isRateLimitSnapshot(incoming)) return;
+  if (isPlainRecord(incoming) && typeof incoming.refreshFailed === 'boolean') {
+    setCodexRefreshStatus(incoming.refreshFailed, false);
+    if (incoming.refreshFailed && incoming.appServer === null) return;
+  }
   const parts = splitCodexAccountUsagePayload(incoming);
   // 键存在即生效: 快照 → 槽内 merge; null → 显式清空(组合 payload 是权威全量,
   // 见 splitCodexAccountUsagePayload); 键缺失 → 保留现值(裸快照只带自己的槽)。
@@ -418,13 +440,19 @@ function ensureModuleSubscription(): void {
  * 主动催一次 Codex 账号用量刷新(chip 悬念期用: 倒计时归零等新快照时)。
  * main 侧 USAGE_ACCOUNT('codex') 即 cached-first + WHAM 后台刷新(10s 节流 +
  * in-flight 去重), 重复调用安全;新快照经 usage:codex-account-changed push 回流,
- * 这里不消费返回值。
+ * 用返回值记录这次刷新是否失败。
  */
 export function requestCodexAccountRefresh(): void {
   const api = readUsageApi();
-  if (!api?.getAccount) return;
-  void api.getAccount('codex').catch(() => {
-    /* Best-effort nudge; push 更新仍会刷新 chip。 */
+  if (!api?.getAccount || codexRefreshStatus.refreshing) return;
+  const generation = getAwbUsageGeneration();
+  setCodexRefreshStatus(codexRefreshStatus.failed, true);
+  void api.getAccount('codex').then((incoming) => {
+    if (generation !== getAwbUsageGeneration()) return;
+    const failed = isPlainRecord(incoming) && incoming.refreshFailed === true;
+    setCodexRefreshStatus(failed, false);
+  }).catch(() => {
+    if (generation === getAwbUsageGeneration()) setCodexRefreshStatus(true, false);
   });
 }
 

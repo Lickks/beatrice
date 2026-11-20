@@ -9,9 +9,11 @@ import {
   emptyRateHistory,
   loadCachedRateHistory,
   recordRunningTokenRate,
+  recordTokenSpeed,
   saveCachedRateHistory,
   RATE_SAMPLE_FRESH_MS,
   type RateHistory,
+  type TokenSpeedSnapshot,
 } from './lib/runningTokenRateHistory';
 
 export function useRunningTokenRateHistory(input: {
@@ -21,8 +23,9 @@ export function useRunningTokenRateHistory(input: {
   outputTokens: number;
   generationDurationMs: number;
   generationReliable: boolean;
+  tokenSpeed?: TokenSpeedSnapshot;
 }) {
-  const { sessionKey, startedAt, outputTokens, generationDurationMs, generationReliable } = input;
+  const { sessionKey, startedAt, outputTokens, generationDurationMs, generationReliable, tokenSpeed } = input;
   // 挂载时从按会话的进程内缓存播种：RunningStatusBar 以 sessionId 为 key，
   // 切走再切回是全新挂载，历史从缓存恢复而不是从零开始。
   const [history, setHistory] = useState<RateHistory>(() => {
@@ -34,14 +37,16 @@ export function useRunningTokenRateHistory(input: {
   });
   useEffect(() => {
     setHistory((previous) =>
-      recordRunningTokenRate(previous, {
-        startedAt,
-        outputTokens,
-        generationDurationMs,
-        generationReliable,
-      }),
+      tokenSpeed && generationReliable
+        ? recordTokenSpeed(previous, { startedAt, speed: tokenSpeed })
+        : recordRunningTokenRate(previous, {
+            startedAt,
+            outputTokens,
+            generationDurationMs,
+            generationReliable,
+          }),
     );
-  }, [startedAt, outputTokens, generationDurationMs, generationReliable]);
+  }, [startedAt, outputTokens, generationDurationMs, generationReliable, tokenSpeed]);
   useEffect(() => {
     if (sessionKey) saveCachedRateHistory(sessionKey, history);
   }, [sessionKey, history]);
@@ -155,7 +160,7 @@ export function RunningTokenRatePopover({
           <div className="flex items-center gap-2">
             <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.observedPeak')}</dt>
             <dd className="font-medium">
-              {samples.length > 0
+              {history.peak > 0 || samples.length > 0
                 ? t('chat.runningStatus.tokenRate', {
                     rate: formatRecentOutputTokenRate(history.peak),
                   })

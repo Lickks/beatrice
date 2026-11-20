@@ -18,6 +18,7 @@ import { isModelDisabled, isProviderDisabled } from '@cindy/model-providers';
 import { isProviderRouteMutationInProgress } from '../maker-host/provider-route.js';
 import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { AwbHttpError } from '../awb/httpClient.js';
 import { readCustomProviderKey } from '../secrets/providerSecretStore.js';
 import { getUtilityModelChainProfiles } from './UtilityModelSelection.js';
 import { getUtilityModelProfile, isUtilityModelProviderKind } from '../../shared/utilityModelProfiles.js';
@@ -286,10 +287,11 @@ async function requestAwbServerText(
       model: model || null,
       error: error instanceof Error ? error.message : String(error),
     });
+    const modelUnavailable = error instanceof AwbHttpError && error.code === 'model_not_found';
     return {
       ok: false,
-      reason: 'all_candidates_failed',
-      attempts: [{ ...attemptBase, status: 'failed', reason: 'request_failed' }],
+      reason: modelUnavailable ? 'no_candidate' : 'all_candidates_failed',
+      attempts: [{ ...attemptBase, status: 'failed', reason: modelUnavailable ? 'model_unavailable' : 'request_failed' }],
     };
   }
 }

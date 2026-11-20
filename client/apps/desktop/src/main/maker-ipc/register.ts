@@ -1105,7 +1105,7 @@ const pendingSchedulerAutoResumeRunBySession = new Map<
   string,
   { runId: string; attemptToken: number }
 >();
-const schedulerAutoResumeFailureListeners = new Map<string, Set<() => void>>();
+const schedulerAutoResumeFailureListeners = new Map<string, Set<(detail?: string) => void>>();
 
 function schedulerAutoResumeRunKey(sessionId: string, runId: string): string {
   return JSON.stringify([sessionId, runId]);
@@ -1133,6 +1133,7 @@ function notifySchedulerAutoResumeFailed(
   sessionId: string,
   runId: string,
   attemptToken?: number,
+  detail?: string,
 ): void {
   const current = pendingSchedulerAutoResumeRunBySession.get(sessionId);
   if (
@@ -1148,17 +1149,17 @@ function notifySchedulerAutoResumeFailed(
   if (!listeners) return;
   for (const listener of listeners) {
     try {
-      listener();
+      listener(detail);
     } catch {
       // Runner listener failures must not break chat recovery cleanup.
     }
   }
 }
 
-function failPendingSchedulerAutoResume(sessionId: string, attemptToken?: number): void {
+function failPendingSchedulerAutoResume(sessionId: string, attemptToken?: number, detail?: string): void {
   const current = pendingSchedulerAutoResumeRunBySession.get(sessionId);
   if (!current || (attemptToken !== undefined && current.attemptToken !== attemptToken)) return;
-  notifySchedulerAutoResumeFailed(sessionId, current.runId, attemptToken);
+  notifySchedulerAutoResumeFailed(sessionId, current.runId, attemptToken, detail);
 }
 
 export function isSchedulerAutoResumePending(sessionId: string, runId: string): boolean {
@@ -1168,7 +1169,7 @@ export function isSchedulerAutoResumePending(sessionId: string, runId: string): 
 export function onSchedulerAutoResumeFailed(
   sessionId: string,
   runId: string,
-  listener: () => void,
+  listener: (detail?: string) => void,
 ): () => void {
   const key = schedulerAutoResumeRunKey(sessionId, runId);
   let listeners = schedulerAutoResumeFailureListeners.get(key);
@@ -1216,8 +1217,8 @@ const autoResumeBookkeeping = new AutoResumeBookkeeping({
   // holder 是可变绑定,必须懒读(模块初始化时 coordinator 还没建)。
   abandonTakeover: (sessionId, message, attemptToken) =>
     agentInputCoordinatorHolder?.abandonAutoResume(sessionId, message, attemptToken),
-  onAutoResumeFailed: (sessionId, attemptToken) =>
-    failPendingSchedulerAutoResume(sessionId, attemptToken),
+  onAutoResumeFailed: (sessionId, attemptToken, detail) =>
+    failPendingSchedulerAutoResume(sessionId, attemptToken, detail),
   log: (message, fields) => log.debug(message, fields),
 });
 
@@ -3016,10 +3017,28 @@ let historyRuntime: (<T>(
   sessionId: string,
   action: () => Promise<T>,
   keepClaudeRewind: boolean,
+  assertCurrent: () => void,
 ) => Promise<T>) | undefined;
 
-export function withRewindHistoryRuntime<T>(sessionId: string, action: () => Promise<T>, keepClaudeRewind = false): Promise<T> {
-  return historyRuntime ? historyRuntime(sessionId, action, keepClaudeRewind) : action();
+export function withRewindHistoryRuntime<T>(
+  sessionId: string,
+  action: () => Promise<T>,
+  keepClaudeRewind = false,
+  assertOwner?: () => void,
+): Promise<T> {
+  const generation = getActiveAppSession().generation;
+  const assertCurrent = () => {
+    assertOwner?.();
+    if (getActiveAppSession().generation !== generation)
+      throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
+  };
+  const scopedAction = async () => {
+    assertCurrent();
+    const result = await action();
+    assertCurrent();
+    return result;
+  };
+  return historyRuntime ? historyRuntime(sessionId, scopedAction, keepClaudeRewind, assertCurrent) : scopedAction();
 }
 
 /**
@@ -3029,6 +3048,7 @@ export function withRewindHistoryRuntime<T>(sessionId: string, action: () => Pro
 export async function withSessionInputStoppedForRewind<T>(
   sessionId: string,
   action: () => Promise<T>,
+  assertCurrent?: () => void,
 ): Promise<T> {
   const coordinator = agentInputCoordinatorHolder;
   let releaseInputLockOnExit = true;
@@ -3042,6 +3062,7 @@ export async function withSessionInputStoppedForRewind<T>(
   rewindInputSessions.add(sessionId);
   try {
     await coordinator.ensureQueueRestored(sessionId).catch(() => undefined);
+    assertCurrent?.();
     if (!coordinator.isQueueRestored(sessionId)) {
       throwIpcError('INTERNAL', 'Failed to restore queued input before rewind');
     }
@@ -3052,6 +3073,7 @@ export async function withSessionInputStoppedForRewind<T>(
     if (coordinator.hasActiveTurnForRewind(sessionId)) {
       // Pause /goal before abort so the terminal event cannot auto-resume it.
       await goalStopObserver?.(sessionId);
+      assertCurrent?.();
       coordinator.stop(sessionId, { keepQueue: true, pauseQueue: true });
     } else {
       coordinator.pausePendingQueueForRewind(sessionId);
@@ -4246,7 +4268,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       }
       const broadcastEvent = redactEventForRenderer(attributedEvent);
       if (event.type === 'interaction_dismissed') {
-        const data = event.data as { requestId?: unknown; reason?: unknown };
+        const data = event.data as { requestId?: unknown; reason?: unknown; withdrawalReason?: unknown };
         if (typeof data.requestId === 'string') {
           handleAgentIslandInteractionDismissed(session.id, data.requestId);
           const entry = clearPendingInteraction(data.requestId);
@@ -4261,7 +4283,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               entry.persistId,
               entry.kind,
               entry.request,
-              decision,
+              entry.kind === 'ask_user_question' && data.reason === 'question_withdrawn'
+                ? { ...decision, withdrawalReason: typeof data.withdrawalReason === 'string'
+                  ? data.withdrawalReason.trim().slice(0, 800) : '' }
+                : decision,
             );
           }
         }
@@ -7540,7 +7565,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return verdict.kind === 'reroute' ? verdict.providerId : undefined;
   }
 
-  async function bootstrapSession(o: CreateOpts, assertCurrent?: OrcaTaskActionGuard): Promise<{
+  async function bootstrapSession(o: CreateOpts, assertCurrent?: OrcaTaskActionGuard, assertStartCurrent?: () => void): Promise<{
     session: Awaited<ReturnType<typeof maker.createSession>>;
     didInjectOrcaInstructions: boolean;
     didInjectProjectContext: boolean;
@@ -7599,7 +7624,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
     markPhase('modelRoute');
     await assertCurrent?.();
-    const session = await maker.createSession(o);
+    const session = await maker.createSession({ ...o, ...(assertStartCurrent ? { assertStartCurrent } : {}) });
     try {
     await assertCurrent?.();
     markPhase('createSession');
@@ -15948,12 +15973,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return written;
   });
 
-  historyRuntime = (sessionId, action, keepClaudeRewind) => withSendToSessionLock(sessionId, async () => {
-    const generation = getActiveAppSession().generation;
-    const assertCurrent = () => {
-      if (getActiveAppSession().generation !== generation)
-        throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
-    };
+  historyRuntime = (sessionId, action, keepClaudeRewind, assertCurrent) => withSendToSessionLock(sessionId, async () => {
+    assertCurrent();
     if (maker.getSession(sessionId)) return action();
     const [row] = await getDbClient().drizzle.select().from(sessions)
       .where(eq(sessions.id, sessionId)).limit(1);
@@ -15963,8 +15984,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const agentKind = dbToMakerAgentKind(row.agentKind);
     if (agentKind !== 'claude-code' && agentKind !== 'codex')
       throwIpcError('PRECONDITION_FAILED', 'History action is unavailable for this engine');
+    const awbBacked = isAwbBackedSession(row.workingDir, row.remoteHostId);
+    const historyWorkdir = reconstructSshProjectWorkingDir(row.workingDir, row.remoteHostId) ?? row.workingDir;
     let resumeSessionId = claudeResumeSessionId(row.sdkSessionId);
-    if (isAwbBackedSession(row.workingDir, row.remoteHostId)) {
+    if (awbBacked) {
       const { readAwbNativeHistoryResumeId } = await import('../awb/chatTransport.js');
       assertCurrent();
       resumeSessionId = await readAwbNativeHistoryResumeId(
@@ -15976,8 +15999,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (!resumeSessionId || resumeSessionId.startsWith('<'))
       throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const createOpts = buildCreateOptsWithStderr({
-      id: sessionId, agentKind, workingDir: row.workingDir,
-      model: row.model ?? undefined, providerId: row.providerId,
+      id: sessionId, agentKind, workingDir: historyWorkdir,
+      model: row.model ?? undefined, providerId: row.providerId ?? (awbBacked ? AWB_PROVIDER_ID : null),
       permissionMode: permissionModeOrAsk(row.permissionMode), planMode: row.planModeEnabled === true,
       effort: row.effort as CreateOpts['effort'], fastMode: row.fastMode === true,
       title: row.title ?? undefined, remoteHostId: row.remoteHostId ?? undefined,
@@ -15992,7 +16015,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     assertCurrent();
     await ensureRemoteReadyForSessionStart({ createOpts });
     assertCurrent();
-    const { session } = await bootstrapSession(createOpts, async () => assertCurrent());
+    const { session } = await bootstrapSession(createOpts, async () => assertCurrent(), assertCurrent);
     let committed = false;
     try {
       assertCurrent();

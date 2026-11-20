@@ -158,6 +158,7 @@ import {
   translateErrorNotification,
   userFacingAppServerTransportErrorMessage,
   translateItemNotification,
+  translateOmittedItem,
   beginCodexGenerationTurn,
   finishCodexSamplingTurn,
   pauseCodexGeneration,
@@ -2981,12 +2982,15 @@ export class CodexAgent extends BaseAgent {
     const eventQueue: AsyncQueue<AgentEvent> = createAsyncQueue<AgentEvent>();
     const usageTracker = new UsageTracker();
     const translatorRt: CodexRuntimeState = newCodexRuntimeState();
-    const speedReasoningKinds = new Map<string, 'summary' | 'raw'>();
-    let speedReasoningTurn: string | undefined;
+    const codexTokenSpeedSnapshot = () => {
+      if (!translatorRt.generationTimingReliable) return null;
+      const speed = translatorRt.generationSpeed.snapshot();
+      if (!speed) return null;
+      const unpaired = translatorRt.generationUnpairedOutputTokens;
+      return unpaired > 0 ? { ...speed, totalOutputTokens: speed.tokens + unpaired } : speed;
+    };
     const liveUsageSnapshot = () => ({
-      generationRate: translatorRt.generationTimingReliable
-        ? translatorRt.generationSpeed.snapshot()?.rate ?? null
-        : null,
+      tokenSpeed: codexTokenSpeedSnapshot(),
       ...attachLiveGeneration(usageTracker.snapshot(), {
         outputTokens: usageTracker.getTurnUsage().output,
         durationMs: translatorRt.generationOutputDurationMs,
@@ -3063,8 +3067,8 @@ export class CodexAgent extends BaseAgent {
     // retain each thread's latest snapshot and publish one merged diff.
     const turnDiffSnapshots = new Map<string, string>();
     const turnDiffProjector = createCodexTurnDiffProjector(turnDiffSnapshots);
-    const publishTurnDiff = (threadKey: string, turnId: string, diff: string): void => {
-      eventQueue.push(turnDiffProjector.project(threadKey, turnId, diff, opts.workingDir));
+    const publishTurnDiff = (threadKey: string, turnId: string, diff: string, omitted?: 'oversized'): void => {
+      eventQueue.push(turnDiffProjector.project(threadKey, turnId, diff, opts.workingDir, omitted));
     };
     let isTurnInFlight = false;
     const yieldedExecCellsByTurnId = new Map<string, Map<string, YieldedExecCell[]>>();
@@ -5235,7 +5239,7 @@ export class CodexAgent extends BaseAgent {
         }
       }
       if (method === 'turn/diff/updated') {
-        const diffParams = params as { turnId?: unknown; diff?: unknown } | null;
+        const diffParams = params as { turnId?: unknown; diff?: unknown; cindyOmitted?: unknown } | null;
         if (
           currentTurnId
           && !descendantTurnIsTerminal
@@ -5243,7 +5247,8 @@ export class CodexAgent extends BaseAgent {
           && typeof diffParams.turnId === 'string'
           && typeof diffParams.diff === 'string'
         ) {
-          publishTurnDiff(childThreadId, currentTurnId, diffParams.diff);
+          publishTurnDiff(childThreadId, currentTurnId, diffParams.diff,
+            diffParams.cindyOmitted === 'oversized' ? 'oversized' : undefined);
         }
       }
       const update = subagentLiveCards.handleDescendantNotification(childThreadId, method, params);
@@ -6827,6 +6832,11 @@ export class CodexAgent extends BaseAgent {
             return 'accept';
           } else if (decision.verdict === 'block') {
             denialReason = formatPermissionDenial('auto', decision.reason);
+            if (kind === 'mcpServerElicitation' && decision.policyReason === 'missing_evidence' && decision.reason) {
+              emitAutoReviewRuntimeNotice(
+                `[MCP_APPROVAL_AUTO_BLOCKED] Automatic approval review blocked this tool call. No user rejection was received. ${decision.reason}`,
+              );
+            }
             // 模型判定动作有更安全的做法 —— 按 Auto 本意保持静默。
             // (审阅器故障已在 resolveAutoReviewDecision 降级成 ask,不会走到这里。)
             return 'decline';
@@ -7266,7 +7276,7 @@ export class CodexAgent extends BaseAgent {
       if (!isNewTurn) return;
 
       beginCodexConversationTurn(translatorRt);
-      turnDiffSnapshots.clear();
+      turnDiffProjector.clear();
       proposedPlanText = null;
       turnRetryTracker.reset();
       turnStartGeneration += 1;
@@ -7559,6 +7569,7 @@ export class CodexAgent extends BaseAgent {
         upstreamIdleLastEventAt > 0 ? Date.now() - upstreamIdleLastEventAt : null;
       const turnId = currentTurnId ?? pendingTurnId;
       const modelUnavailable = opts?.reason === CODEX_MODEL_UNAVAILABLE_REASON;
+      if (modelUnavailable && turnId && reconnectStallCleanupTurnId === turnId) return;
       const deferTurnCleanupUntilInterrupt = modelUnavailable || opts?.reason === 'codex_reconnect_stalled';
       if (deferTurnCleanupUntilInterrupt && !pendingTurnId && turnId) {
         // Keep Session.isTurnRunning() true until the interrupt ACK (or the
@@ -7576,27 +7587,34 @@ export class CodexAgent extends BaseAgent {
       });
       // 先立终态墓碑:下面合成的本地收口据此走 suppressTerminalUi 分支(只清状态、
       // 不再推一遍终态 UI),迟到的 item / error 也一并被 stale guard 拦住。
-      if (turnId) terminalErroredTurnIds.add(turnId);
-      eventQueue.push({
-        type: 'error',
-        data: {
-          // reason 与 claude-code 侧共用同一稳定 key(renderer i18n 映射,规则 18);
-          // message 仅作非 renderer 消费方(IM / orca / 日志)的英文兜底。
-          reason: opts?.reason ?? 'upstream_response_idle_timeout',
-          message: opts?.message ??
-            (`The upstream response has been silent for ${Math.round(idleMs / 1000)}s; ` +
-              'the turn was interrupted automatically to avoid hanging forever. ' +
-              'You can send the next message to continue.'),
-          isTerminal: true,
-          ...(opts?.errorStatus === undefined ? {} : { errorStatus: opts.errorStatus }),
-          ...(modelUnavailable ? { willRetry: false } : {
-            idleMs,
-            lastEventType: upstreamIdleLastEventType,
-            msSinceLastEvent: msSinceLast,
-          }),
-        },
-        source: 'codex',
-      });
+      const publishTerminalError = () => {
+        const assistantAttemptFailure = modelUnavailable && turnId
+          ? finishCodexSamplingTurn(translatorRt, threadId, turnId, 'failed', undefined, true)
+          : undefined;
+        if (turnId) terminalErroredTurnIds.add(turnId);
+        eventQueue.push({
+          type: 'error',
+          data: {
+            // reason 与 claude-code 侧共用同一稳定 key(renderer i18n 映射,规则 18);
+            // message 仅作非 renderer 消费方(IM / orca / 日志)的英文兜底。
+            reason: opts?.reason ?? 'upstream_response_idle_timeout',
+            message: opts?.message ??
+              (`The upstream response has been silent for ${Math.round(idleMs / 1000)}s; ` +
+                'the turn was interrupted automatically to avoid hanging forever. ' +
+                'You can send the next message to continue.'),
+            isTerminal: true,
+            ...(opts?.errorStatus === undefined ? {} : { errorStatus: opts.errorStatus }),
+            ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
+            ...(modelUnavailable ? { willRetry: false } : {
+              idleMs,
+              lastEventType: upstreamIdleLastEventType,
+              msSinceLastEvent: msSinceLast,
+            }),
+          },
+          source: 'codex',
+        });
+      };
+      if (!modelUnavailable) publishTerminalError();
       if (pendingTurnId) {
         // 重连提示可能早于 turnStarted 到达。此时 turn/start 仍在飞，不能只清掉
         // 看门狗：迟到的 response / turnStarted 必须被隔离，否则用户已经看到终态后
@@ -7667,6 +7685,16 @@ export class CodexAgent extends BaseAgent {
         const interrupted = await interruptTurnForPermissionTighten(turnId, {
           suppressFailureEvent: true,
         });
+        if (modelUnavailable) {
+          const finished: TurnCompletedParams | null = reconnectStallDeferredTurnCompletion;
+          if (finished?.turn.status === 'completed') {
+            settleReconnectStallCleanup(turnId);
+            return;
+          }
+          if (!closed && isTurnInFlight && currentTurnId === turnId && turnStartGeneration === turnGenBeforeInterrupt) {
+            publishTerminalError();
+          }
+        }
         if (interrupted) {
           if (!settleReconnectStallCleanup(turnId, {
               threadId,
@@ -7828,14 +7856,23 @@ export class CodexAgent extends BaseAgent {
         kind: 'permission',
         requestId,
         toolUseId: params.itemId,
-        toolName: 'exec',
-        input: commandExecutionDisplayInput(params.command ?? '', params.cwd ?? ''),
-        title: 'Allow Codex to run this command?',
+        toolName: params.kind === 'writeStdin' ? 'write_stdin' : 'exec',
+        input: {
+          ...commandExecutionDisplayInput(params.command ?? '', params.cwd ?? ''),
+          ...(params.kind ? { approvalKind: params.kind } : {}),
+          ...(params.environmentId ? { environmentId: params.environmentId } : {}),
+          ...(params.networkApprovalContext ? { networkApprovalContext: params.networkApprovalContext } : {}),
+        },
+        title: params.kind === 'writeStdin' ? 'Allow Codex to send input to this terminal?' : 'Allow Codex to run this command?',
         description: params.reason ?? undefined,
         suggestions: commandSupportsAcceptForSession(params) ? codexSessionApprovalSuggestions() : undefined,
         metadata: params.reason ? { reason: params.reason } : undefined,
       }, {
-        autoReviewAction: {
+        autoReviewAction: params.kind === 'writeStdin' || params.environmentId || params.networkApprovalContext
+          ? { kind: 'other', description: JSON.stringify({
+            kind: params.kind ?? 'command', command: params.command, cwd: params.cwd,
+            environmentId: params.environmentId, networkApprovalContext: params.networkApprovalContext,
+          }) } : {
           kind: 'exec',
           command: params.command ?? '',
           // 空串/空白 cwd 表示 server 上报了但内容不可用 → 按**未知**处理,不得回落成 workingDir
@@ -8086,6 +8123,11 @@ export class CodexAgent extends BaseAgent {
         const url = params.mode === 'url' ? mcpElicitationUrl(params.url) : undefined;
         if (!form && !url) {
           log.warn('unsupported MCP server elicitation', { serverName: params.serverName, mode: params.mode });
+          eventQueue.push({ type: 'error', source: 'codex', data: {
+            reason: 'mcp_elicitation_unsupported',
+            message: '无法在此会话中显示 MCP 请求的表单或链接。',
+            isTerminal: false,
+          } });
           return cancelledElicitation();
         }
         // A request for information requires a direct user decision, independent of tool approval mode.
@@ -8957,14 +8999,17 @@ export class CodexAgent extends BaseAgent {
     // 由 renderer 显示最新一条, react batch 自然消化中间抖动。
     let lastStatusText = 'Working…';
     let lastUsageRefreshAt = 0;
+    let publishedLiveRate = false;
     const USAGE_REFRESH_MIN_MS = 500;
 
     function pushStatus(text: string): void {
       lastStatusText = text;
       lastUsageRefreshAt = Date.now();
+      const usage = liveUsageSnapshot();
+      publishedLiveRate = Boolean(usage.tokenSpeed?.streaming && usage.tokenSpeed.rate > 0);
       eventQueue.push({
         type: 'status',
-        data: { status: text, ...liveUsageSnapshot(), isRunning: true },
+        data: { status: text, ...usage, isRunning: true },
         source: 'codex',
       });
     }
@@ -8975,35 +9020,9 @@ export class CodexAgent extends BaseAgent {
       // next event from tests / terminal error sequences. Real turns always
       // pushStatus or send() first, which stamps lastUsageRefreshAt.
       if (lastUsageRefreshAt === 0) return;
-      if (now - lastUsageRefreshAt < USAGE_REFRESH_MIN_MS) return;
-      lastUsageRefreshAt = now;
-      eventQueue.push({
-        type: 'status',
-        data: { status: lastStatusText, ...liveUsageSnapshot(), isRunning: true },
-        source: 'codex',
-      });
-    }
-
-    function recordCodexSpeed(
-      params: { turnId: string; itemId: string; delta?: string },
-      reasoning?: 'summary' | 'raw',
-    ): void {
-      if (translatorRt.generationPendingToolIds.size || translatorRt.generationTurnId !== params.turnId) return;
-      if (speedReasoningTurn !== params.turnId) {
-        speedReasoningTurn = params.turnId;
-        speedReasoningKinds.clear();
-      }
-      if (reasoning) {
-        const seen = speedReasoningKinds.get(params.itemId);
-        if (seen && seen !== reasoning) return;
-        speedReasoningKinds.set(params.itemId, reasoning);
-        translatorRt.generationSpeed.setSummarizedThinking(reasoning === 'summary');
-      }
-      const speed = translatorRt.generationSpeed;
-      const hadLive = speed.hasLiveRate;
-      const refresh = speed.recordDelta(params.delta ?? '', Date.now(), reasoning ? 'thinking' : 'visible');
-      if (!hadLive && speed.hasLiveRate && lastUsageRefreshAt !== 0) pushStatus(lastStatusText);
-      else if (refresh) maybePushUsageRefresh();
+      const firstRate = !publishedLiveRate && translatorRt.generationTimingReliable &&
+        translatorRt.generationSpeed.hasLiveRate;
+      if (firstRate || now - lastUsageRefreshAt >= USAGE_REFRESH_MIN_MS) pushStatus(lastStatusText);
     }
 
     function pushItemStatus(item: { type?: string; command?: string; tool?: string }): void {
@@ -9831,10 +9850,8 @@ export class CodexAgent extends BaseAgent {
       // usage 用它, 不用 contextTokens 降级值 (那是整个上下文快照, 不是本 turn 增量)。
       // 必须在 endTurn 之前取: endTurn 会用降级 aggregate 覆盖后 reset。
       const realTurnUsage = usageTracker.getTurnUsage();
-      translatorRt.generationSpeed.stop(realTurnUsage.output);
-      const finalGenerationRate = translatorRt.generationTimingReliable
-        ? translatorRt.generationSpeed.snapshot()?.average ?? null
-        : null;
+      translatorRt.generationSpeed.stop(Math.max(0, realTurnUsage.output - translatorRt.generationUnpairedOutputTokens));
+      const finalTokenSpeed = codexTokenSpeedSnapshot();
       const codexDoneUsage = captureCodexDoneUsage(usageTracker, translatorRt, turn);
       usageTracker.endTurn({
         inputTokens: lastSnap.contextTokens ?? 0,
@@ -10058,7 +10075,7 @@ export class CodexAgent extends BaseAgent {
           type: 'status',
           data: {
             status: 'Done',
-            generationRate: finalGenerationRate,
+            tokenSpeed: finalTokenSpeed,
             ...attachLiveGeneration(endSnap, {
               outputTokens: realTurnUsage.output,
               durationMs: translatorRt.generationOutputDurationMs,
@@ -11288,6 +11305,7 @@ export class CodexAgent extends BaseAgent {
         const previousTotal =
           previousCursor?.generation === usageExecutionGeneration ? previousCursor.total : undefined;
         const turnServiceTier = turnOriginByTurnId.get(params.turnId)?.serviceTier;
+        const previousDurationMs = translatorRt.generationOutputDurationMs;
         const isNewUsageSegment = ingestCodexUsage(
           params, usageTracker, translatorRt, acceptedUsageTotalByThread,
           usageExecutionGeneration,
@@ -11296,14 +11314,24 @@ export class CodexAgent extends BaseAgent {
             ? 'priority' : 'standard',
         );
         if (isNewUsageSegment) {
-          if (!manual && translatorRt.generationTurnId === params.turnId) {
-            translatorRt.generationSpeed.settle(
-              usageTracker.getTurnUsage().output,
-              Date.now(),
-              last.reasoningOutputTokens,
-            );
+          if (!manual && translatorRt.generationTurnId === params.turnId && last.outputTokens > 0) {
+            const now = Date.now();
+            const responseWallMs = translatorRt.generationOutputDurationMs - previousDurationMs;
+            if (responseWallMs <= 0) {
+              translatorRt.generationUnpairedOutputTokens += last.outputTokens;
+              translatorRt.generationSpeed.discardRequest(now);
+            } else {
+              translatorRt.generationSpeed.settle(
+                usageTracker.getTurnUsage().output - translatorRt.generationUnpairedOutputTokens,
+                now,
+                last.reasoningOutputTokens,
+                responseWallMs,
+              );
+            }
+            if (translatorRt.generationPendingToolIds.size > 0 && lastUsageRefreshAt !== 0) {
+              pushStatus(lastStatusText);
+            } else maybePushUsageRefresh();
           }
-          maybePushUsageRefresh();
           // Maker Memory flush 观察 (A 轻版: 只打日志). makerMemoryEnabled 关时 controller 为 null。
           if (memoryFlushController) {
             const snap = usageTracker.snapshot();
@@ -11362,7 +11390,8 @@ export class CodexAgent extends BaseAgent {
       turnDiffUpdated: (params) => {
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.turnDiffUpdated?.(params))) return;
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
-        publishTurnDiff(threadId, params.turnId, params.diff);
+        publishTurnDiff(threadId, params.turnId, params.diff,
+          params.cindyOmitted === 'oversized' ? 'oversized' : undefined);
       },
       turnCompleted: (params) => {
         if (disconnectedTurn?.turnId === params.turn.id) {
@@ -11412,7 +11441,10 @@ export class CodexAgent extends BaseAgent {
         if (params.phase === 'completed') {
           completeActiveToolContext(params.item, params.turnId);
           noteToolItemLifecycle(params.item, 'completed');
+        } else if (params.phase === 'started') {
+          noteToolItemLifecycle(params.item, 'started');
         }
+        translateOmittedItem(params.phase, params, eventQueue, { rt: translatorRt, log });
       },
       itemStarted: (params) => {
         if (params.item.type === 'agentMessage' && deferReconnectingText(
@@ -11530,11 +11562,11 @@ export class CodexAgent extends BaseAgent {
           params.turnId,
           'started',
         );
-        pushItemStatus(translatedItem);
         translateItemNotification('started', translatedParams, eventQueue, {
           rt: translatorRt,
           log,
           onCompactBoundary: handleCompactBoundary,
+          onItemBoundary: () => pushItemStatus(translatedItem),
         });
         // 重放帧后发:translator 刚推的 running 帧不得把已重放出的终态盖回去。
         if (replayedSubagentUpdate) emitSubagentCardUpdate(replayedSubagentUpdate);
@@ -11586,6 +11618,7 @@ export class CodexAgent extends BaseAgent {
           log,
           onCompactBoundary: handleCompactBoundary,
         });
+        if (translatedItem.type === 'agentMessage' || translatedItem.type === 'reasoning') maybePushUsageRefresh();
         if (replayedSubagentUpdateOnUpdated) {
           emitSubagentCardUpdate(replayedSubagentUpdateOnUpdated);
         }
@@ -11690,6 +11723,7 @@ export class CodexAgent extends BaseAgent {
           rt: translatorRt,
           log,
           approvalDenialReason,
+          background: isLateCollabTerminal,
           onCompactBoundary: handleCompactBoundary,
         });
         // A late V1 spawn completion is the spawn tool closing, not necessarily
@@ -11728,8 +11762,8 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params);
         translateAgentMessageDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       turnPlanUpdated: (params) => {
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.turnPlanUpdated?.(params))) return;
@@ -11744,8 +11778,8 @@ export class CodexAgent extends BaseAgent {
         // thinking 流也算产出：模型已经在这一轮里工作了，整体重放不再等价。
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params, 'summary');
         translateReasoningSummaryTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       reasoningSummaryPartAdded: (params) => {
         // thinking 流同样算产出(与非缓冲路径一致)。
@@ -11761,8 +11795,8 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
-        recordCodexSpeed(params, 'raw');
         translateReasoningTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       accountRateLimitsUpdated: (params) =>
         translateAccountRateLimitsUpdated(params, eventQueue, { rt: translatorRt, log }),
@@ -11829,12 +11863,12 @@ export class CodexAgent extends BaseAgent {
         }
       },
       error: (params) => {
-        if (manualCompact && (params.scope === 'transport' || manualCompact.turnId === params.turnId)) {
+        if (manualCompact && (params.scope === 'transport' || !params.turnId || ownsManualCompact(params.turnId))) {
           const error = new Error(redactSensitiveText(params.error?.message ?? 'Codex compaction failed'));
           if (params.scope === 'transport') {
             subscriptionInvalidatedByTransport = true;
             failUnconfirmedCompact(error);
-          } else {
+          } else if (!params.willRetry) {
             manualCompact.error = error;
           }
           return;
@@ -12363,6 +12397,7 @@ export class CodexAgent extends BaseAgent {
         }
         lastStatusText = turnStartPick.text;
         lastUsageRefreshAt = Date.now();
+        publishedLiveRate = false;
         eventQueue.push({
           type: 'status',
           data: {
@@ -13807,6 +13842,18 @@ export class CodexAgent extends BaseAgent {
           tailTurnsToDrop,
         });
         return sdkSessionId ? { sdkSessionId } : {};
+      },
+
+      async hasLiveBackgroundWork() {
+        if (closed) return false;
+        if (subagentLiveCards.hasRunning || yieldedExecCellsByTurnId.size > 0) return true;
+        assertCurrentHost(Method.ThreadBackgroundTerminalsList);
+        const response = await host.request<{ data?: unknown[] }>(
+          Method.ThreadBackgroundTerminalsList,
+          { threadId, limit: 1 },
+          { timeoutMs: 5_000 },
+        );
+        return !Array.isArray(response?.data) || response.data.length > 0;
       },
 
       async compactSession(instructions?: string): Promise<ManualCompactResult> {

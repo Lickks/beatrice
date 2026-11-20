@@ -86,6 +86,7 @@ export interface RemoteEntry {
   type: RemoteEntryType;
   size: number;
   mtime: number;
+  symlinkTarget?: string;
 }
 
 export interface RemoteTreeItem {
@@ -241,6 +242,11 @@ async function listDirViaSftp(
     return Promise.all(
       raw.map(async (item) => {
         const type = typeFromMode(item.attrs?.mode);
+        const fullPath = `${dir.replace(/\/+$/, '')}/${item.filename}`;
+        const followed = type === 'link' ? await followLinkType(sftp, fullPath) : type;
+        const symlinkTarget = type === 'link' && followed === 'dir'
+          ? await sftpCall<string>((cb) => sftp.realpath(fullPath, cb as never)).catch(() => undefined)
+          : undefined;
         return {
           name: item.filename,
           // A symlink browses as whatever it points at. The desktop panel only
@@ -248,10 +254,8 @@ async function listDirViaSftp(
           // directory right-clicked for download was planned as one file and
           // the remote read failed. Only symlinks pay the extra follow-up
           // stat, so the no-per-entry-stat rule still holds for the common case.
-          type:
-            type === 'link'
-              ? await followLinkType(sftp, `${dir.replace(/\/+$/, '')}/${item.filename}`)
-              : type,
+          type: followed,
+          ...(symlinkTarget !== undefined ? { symlinkTarget } : {}),
           size: Number(item.attrs?.size ?? 0),
           mtime: Math.floor(Number(item.attrs?.mtime ?? 0)),
         };

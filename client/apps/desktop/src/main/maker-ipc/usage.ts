@@ -257,7 +257,13 @@ export function registerMakerUsageIpc(maker: Maker): void {
 
   registerMakerUsageHandlers(createElectronIpcHandlerRegistry(), {
     readAgentTodayUsage,
-    readCodexAccountUsageSnapshot: codexAccountUsageReader,
+    readCodexAccountUsageSnapshot: isAwbProductModeEnabled()
+      ? async () => {
+        const isCurrent = readAwbCodexAccountUsageSnapshot.captureIdentity();
+        const appServer = await readAwbCodexAccountUsageSnapshot();
+        return isCurrent() ? { appServer, refreshFailed: readAwbCodexAccountUsageSnapshot.refreshFailed() } : null;
+      }
+      : codexAccountUsageReader,
     // Bind recovery confirmation to the exact owner, marker and OAuth credential observed before
     // this account-level RPC. A stale response still returns its usage payload but cannot consume a
     // newer recovery state.

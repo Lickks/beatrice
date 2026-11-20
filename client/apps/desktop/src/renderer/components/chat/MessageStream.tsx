@@ -1832,7 +1832,7 @@ export function buildRenderItems(
     // questions have no user selection to show. Only the answered state surfaces
     // in the stream — rendered by AskUserQuestionBubble so the choice the user
     // made stays visible after the agent moves on.
-    if (msg.role === 'ask_user' && msg.askUserStatus !== 'answered') {
+    if (msg.role === 'ask_user' && msg.askUserStatus !== 'answered' && msg.askUserWithdrawalReason === undefined) {
       i++;
       continue;
     }
@@ -3295,11 +3295,15 @@ function CompleteMessageStream({
 
   const [renderWindowView] = useState(() => Symbol());
   const renderWindowFloor = useMemo(() => {
-    const first = visibleRenderItems[0];
-    if (!first) return null;
-    if (first.type === 'agent_plan') return first.sourceClientIds[0] ?? null;
-    if (first.type === 'ghost_card') return first.toolCall.clientId;
-    return collectDeleteAnchorClientIds([first])[0] ?? null;
+    for (const item of visibleRenderItems) {
+      const anchor = item.type === 'agent_plan'
+        ? item.sourceClientIds[0]
+        : item.type === 'ghost_card'
+          ? item.toolCall.clientId
+          : collectDeleteAnchorClientIds([item])[0];
+      if (anchor) return anchor;
+    }
+    return null;
   }, [visibleRenderItems]);
 
   const visibleMetadataItems = visibleMetadataProjection(visibleRenderItems);
