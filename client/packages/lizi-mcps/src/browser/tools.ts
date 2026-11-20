@@ -141,7 +141,9 @@ function readsPageState(request: BrowserControlRequest): boolean {
   return request.action === 'act' && (act?.kind === 'evaluate' || (act?.kind === 'wait' && act.fn !== undefined));
 }
 
-function getRuntime(deps: BrowserMcpDeps, onDispatch?: () => void): BrowserControlRuntime {
+function getRuntime(
+  deps: BrowserMcpDeps, onDispatch?: () => void, requireExactTarget = false,
+): BrowserControlRuntime {
   const runtime = deps.getRuntime();
   const restricted = deps.pageReadsRestricted;
   if (!restricted && !onDispatch) return runtime;
@@ -164,7 +166,7 @@ function getRuntime(deps: BrowserMcpDeps, onDispatch?: () => void): BrowserContr
       // This is the sole boundary after host preflight and before execution;
       // callers must count attempts here, including throws/timeouts afterwards.
       onDispatch?.();
-      return runtime.call(request);
+      return runtime.call(requireExactTarget && request.targetId ? { ...request, requireExactTarget } : request);
     },
   };
 }
@@ -686,10 +688,11 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       const tabs = (listing.data as { tabs?: Array<{
         targetId: string; tabId?: string; suggestedTargetId?: string; label?: string;
       }> } | undefined)?.tabs ?? [];
-      const candidates = tabs.filter(tab => tab.targetId === targetId);
+      const lookup = targetId;
+      const candidates = tabs.filter(tab => tab.targetId === lookup);
       const matched = candidates.length ? candidates : tabs.filter(tab =>
-        [tab.tabId, tab.suggestedTargetId, tab.label].includes(targetId) ||
-        (typeof tab.targetId === 'string' && tab.targetId.startsWith(targetId!)),
+        [tab.tabId, tab.suggestedTargetId, tab.label].includes(lookup) ||
+        (typeof tab.targetId === 'string' && tab.targetId.startsWith(lookup)),
       );
       if (matched.length !== 1 || !matched[0].targetId) {
         return errorResult('batch', '请通过 tabs 选择一个有效且唯一的标签页');
@@ -711,12 +714,16 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       const ok = result.isError !== true;
       results.push({ step: index + 1, action: step.action, ok, result: JSON.parse(resultText(detail, 20_000)) });
       if (!ok) break;
-      if (step.action === 'open' || step.action === 'navigate') {
-        targetId = readTargetId(detail) ?? targetId;
-        if (!targetId) {
-          stopReason = '没有取得新标签页的 ID，请先查看 tabs';
-          break;
-        }
+      const returnedTarget = readTargetId(detail);
+      if (step.action === 'open') {
+        targetId = returnedTarget;
+        if (targetId) continue;
+        stopReason = '没有取得新标签页的 ID，请先查看 tabs';
+        break;
+      }
+      if (step.action === 'navigate' && returnedTarget && returnedTarget !== targetId) {
+        stopReason = '导航后原标签页已变化，请先查看 tabs 再继续';
+        break;
       }
     }
     const ok = !stopReason && results.length === steps.length && results.every(step => step.ok);
@@ -797,7 +804,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         const runtime = getRuntime(deps, () => {
           assertBatchActive?.();
           onRecipeDispatch?.();
-        });
+        }, Boolean(assertBatchActive));
         // Block non-web schemes at the boundary: navigate/open to file:// /
         // chrome:// / data: would let the agent reach local files or browser
         // internals. Only the scheme is constrained — localhost/private HTTP
@@ -1209,7 +1216,8 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           // Keep observation separate: a successful upload/click must never be
           // reported as failed (and replayed) because its follow-up read failed.
           const snapshotOptions = args.afterSnapshot;
-          const targetId = readTargetId(result) ?? args.request?.targetId ?? args.targetId;
+          const targetId = assertBatchActive && args.targetId
+            ? args.targetId : readTargetId(result) ?? args.request?.targetId ?? args.targetId;
           let afterSnapshot: BrowserControlResult;
           try {
             afterSnapshot = await runtime.call({

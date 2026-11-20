@@ -1,3 +1,4 @@
+import { exactBrowserTarget } from './target-scope.js';
 /**
  * Real browser-control runtime.
  *
@@ -290,12 +291,13 @@ export function createBrowserControlRuntime(
         };
       }
       try {
-        const res = await dispatchBrowserControlRequest({
+        const target = request.requireExactTarget ? (request.request?.targetId ?? request.targetId) : undefined;
+        const res = await exactBrowserTarget.run(target, () => dispatchBrowserControlRequest({
           method: plan.method,
           path: plan.path,
           query: plan.query,
           body: plan.body,
-        });
+        }));
         const ok = res.status < 400;
         return {
           ok,

@@ -9,6 +9,7 @@
  */
 import crypto from "node:crypto";
 import path from "node:path";
+import { exactBrowserTarget } from "../../../../target-scope.js";
 import { getBrowserControlState } from "../browser-control-state.js";
 import { isManagedLocalCdpConnection } from "../../../../shim/cdp-locality.js";
 import {
@@ -1151,6 +1152,9 @@ async function findPageByTargetId(
       return page;
     }
   }
+  if (exactBrowserTarget.getStore()) {
+    return null;
+  }
   if (cdpUrl) {
     try {
       return await findPageByTargetIdViaTargetList(pages, targetId, cdpUrl, ssrfPolicy);
@@ -1205,6 +1209,10 @@ async function getPageForTargetIdOnce(opts: {
     throw new Error("No pages available in the connected browser.");
   }
   const first = accessible[0];
+  const exactTarget = exactBrowserTarget.getStore();
+  if (exactTarget && opts.targetId !== exactTarget) {
+    throw new BrowserTabNotFoundError();
+  }
   if (!opts.targetId) {
     return first;
   }
@@ -1220,7 +1228,7 @@ async function getPageForTargetIdOnce(opts: {
     return found;
   }
   // If Playwright only exposes a single Page total, use it as a best-effort fallback.
-  if (pages.length === 1) {
+  if (!exactTarget && pages.length === 1) {
     return first;
   }
   throw new BrowserTabNotFoundError();

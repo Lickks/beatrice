@@ -114,6 +114,8 @@ export interface BrowserControlRequest {
   url?: string;
   /** Host-only override for user-initiated pages. Agent opens default to background. */
   background?: boolean;
+  /** An internal caller pinned the actual tab ID and forbids fallback selection. */
+  requireExactTarget?: boolean;
   targetId?: string;
   label?: string;
   limit?: number;

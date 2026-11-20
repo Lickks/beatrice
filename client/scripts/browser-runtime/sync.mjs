@@ -1637,6 +1637,31 @@ export async function quarantineTargetWithoutClosing(opts: {
         ["  return { accessible, blockedCount };\n}\n\n", "  return { accessible, blockedCount };\n}\n\n/**\n * Chrome can leave `Target.attachToTarget` unanswered for a tab in the middle of\n * a redirect (seen: a 308 to the address another open tab already shows), and\n * Playwright sets no deadline on it. Every page lookup probes every tab, so one\n * silent tab used to stall read, snapshot and act on all tabs indefinitely.\n * Every caller already treats a failed probe as \"unknown\"; a session that\n * attaches after the deadline is detached instead of leaking.\n */\nconst PAGE_TARGET_ID_TIMEOUT_MS = 3_000;\n\n"],
       ]),
     },
+    {
+      desc: 'require an exact Playwright target for a browser batch',
+      transform: (source) => applyExactReplacements(source, [
+        [`import path from "node:path";`, `import path from "node:path";
+import { exactBrowserTarget } from "../../../../target-scope.js";`],
+        [`  if (cdpUrl) {
+    try {
+      return await findPageByTargetIdViaTargetList`, `  if (exactBrowserTarget.getStore()) {
+    return null;
+  }
+  if (cdpUrl) {
+    try {
+      return await findPageByTargetIdViaTargetList`],
+        [`  const first = accessible[0];
+  if (!opts.targetId)`, `  const first = accessible[0];
+  const exactTarget = exactBrowserTarget.getStore();
+  if (exactTarget && opts.targetId !== exactTarget) {
+    throw new BrowserTabNotFoundError();
+  }
+  if (!opts.targetId)`],
+        [`  if (pages.length === 1) {
+    return first;`, `  if (!exactTarget && pages.length === 1) {
+    return first;`],
+      ]),
+    },
   ],
   'extension/src/browser/ssrf-policy-helpers.ts': [
     {

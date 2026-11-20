@@ -46,10 +46,10 @@ async function makeHarness(
 
 describe('createBrowserMcpServer', () => {
 
-  it('binds a batch to the opened tab and adopts its replacement after navigation', async () => {
+  it('binds a batch to the opened tab across navigation', async () => {
     const h = await makeHarness({}, (request) => {
       if (request.action === 'open') return { tabId: 'first-tab' };
-      if (request.action === 'navigate') return { targetId: 'next-tab' };
+      if (request.action === 'navigate') return { targetId: 'first-tab' };
       return undefined;
     });
     try {
@@ -64,14 +64,35 @@ describe('createBrowserMcpServer', () => {
       } });
       expect(result.isError).toBe(false);
       expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({
-        ok: true, targetId: 'next-tab', completedSteps: 4,
+        ok: true, targetId: 'first-tab', completedSteps: 4,
       });
       expect(h.calls).toMatchObject([
         { action: 'open', profile: 'selected' },
         { action: 'navigate', profile: 'selected', targetId: 'first-tab' },
-        { action: 'act', profile: 'selected', targetId: 'next-tab', request: { kind: 'select' } },
-        { action: 'act', profile: 'selected', targetId: 'next-tab', request: { domRead: { kind: 'extract' } } },
+        { action: 'act', profile: 'selected', targetId: 'first-tab', request: { kind: 'select' } },
+        { action: 'act', profile: 'selected', targetId: 'first-tab', request: { domRead: { kind: 'extract' } } },
       ]);
+    } finally { await h.cleanup(); }
+  });
+
+  it('does not follow a guessed replacement after navigation', async () => {
+    const h = await makeHarness({}, (request) => request.action === 'open'
+      ? { targetId: 'old-tab' } : request.action === 'navigate' ? { targetId: 'other-tab' } : {});
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: {
+        name: 'browser', args: { action: 'batch', steps: [
+          { action: 'open', url: 'https://example.com' },
+          { action: 'navigate', url: 'https://example.com/list', afterSnapshot: {} },
+          { action: 'act', request: { kind: 'click', ref: 'e1' } },
+        ] },
+      } });
+      expect(result.isError).toBe(true);
+      expect(h.calls).toMatchObject([
+        { action: 'open' },
+        { action: 'navigate', targetId: 'old-tab', requireExactTarget: true },
+        { action: 'snapshot', targetId: 'old-tab', requireExactTarget: true },
+      ]);
+      expect(h.calls).toHaveLength(3);
     } finally { await h.cleanup(); }
   });
 
