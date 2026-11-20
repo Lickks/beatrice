@@ -310,7 +310,7 @@ describe('InboxPage', () => {
     // 已读的那条再选不再请求
     api.post.mockClear();
     fireEvent.click(rows[1]);
-    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -386,6 +386,90 @@ describe('InboxPage', () => {
     await screen.findByTestId('issue-detail');
     expect(navigating.calls).toContain(true);
     expect(navigating.calls.at(-1)).toBe(false);
+  });
+
+  it('keeps the displayed row and its shortcuts while the next issue and its target discussion load', async () => {
+    let releaseIssue!: (issue: { id: string }) => void;
+    const nextIssue = new Promise<{ id: string }>((resolve) => { releaseIssue = resolve; });
+    let archived = false;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/issues/i1') return { id: 'i1' };
+      if (path === '/team/v1/issues/i2') return nextIssue;
+      const first = item({ id: 'n1', read: true });
+      const next = item({ id: 'n2', issue_id: 'i2', issue_title: 'Next', landing: { kind: 'comment', id: 'c2' } });
+      return path.includes('/inbox') ? (archived ? [next] : [first, next]) : [];
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/inbox/n1/archive') archived = true;
+      return {};
+    });
+    renderPage();
+    const [first, next] = await liveRows();
+    fireEvent.click(first);
+    await screen.findByTestId('issue-detail');
+    fireEvent.click(next);
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(first.getAttribute('aria-current')).toBe('true');
+    expect(next.hasAttribute('aria-current')).toBe(false);
+    expect(navigating.calls.at(-1)).toBe(true);
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i2/timeline/thread/c2');
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/inbox/n2/read');
+
+    const snooze = within(screen.getByTestId('issue-detail').parentElement!).getByRole('button', { name: 'snooze.action' });
+    fireEvent.keyDown(window, { key: 'h', code: 'KeyH' });
+    expect(snooze.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(await screen.findByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    // Radix 关闭后把焦点还给按钮，先离开它的快捷键提示浮层再按 E。
+    act(() => first.focus());
+    await waitFor(() => expect(document.querySelector('[data-radix-popper-content-wrapper]')).toBeNull());
+    fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
+    expect(screen.queryByTestId('issue-detail')).toBeNull();
+    fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/inbox/n2/archive');
+
+    await act(async () => releaseIssue({ id: 'i2' }));
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i2');
+    expect(screen.getByTestId('issue-detail').dataset.commentTarget).toBe('c2');
+    expect(screen.getByTestId('inbox-row').getAttribute('aria-current')).toBe('true');
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n2/read'));
+  });
+
+  it('only opens the latest choice and keeps the old detail on a network failure until retry succeeds', async () => {
+    let releaseSkipped!: (issue: { id: string }) => void;
+    const skipped = new Promise<{ id: string }>((resolve) => { releaseSkipped = resolve; });
+    let failed = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/issues/i1') return { id: 'i1' };
+      if (path === '/team/v1/issues/i2') return skipped;
+      if (path === '/team/v1/issues/i3') {
+        if (failed) throw new Error('network down');
+        return { id: 'i3' };
+      }
+      return path.includes('/inbox') ? [
+        item({ id: 'n1', read: true }),
+        item({ id: 'n2', issue_id: 'i2', issue_title: 'Skipped' }),
+        item({ id: 'n3', issue_id: 'i3', issue_title: 'Retry' }),
+      ] : [];
+    });
+    renderPage();
+    const [first, second, third] = await liveRows();
+    fireEvent.click(first);
+    await screen.findByTestId('issue-detail');
+    fireEvent.click(second);
+    fireEvent.click(third);
+    await act(async () => releaseSkipped({ id: 'i2' }));
+    const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 5000 });
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(first.getAttribute('aria-current')).toBe('true');
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/inbox/n2/read');
+
+    failed = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i3'));
+    expect(third.getAttribute('aria-current')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'state.retry' })).toBeNull();
   });
 
   it('selects the row named by ?issue= (system notification banner click)', async () => {
@@ -725,9 +809,9 @@ describe('InboxPage layout & recovery', () => {
         created_at: '2026-10-24T09:00:01Z', failed: true, failure_text: 'API Error: 500' }),
     ]);
     renderAt();
-    const rows = await screen.findAllByTestId('inbox-row');
+    const rows = await liveRows();
     fireEvent.click(rows[0]);
-    expect(rows[0].className).toContain('bg-[var(--surface-chip)]');
+    await waitFor(() => expect(rows[0].className).toContain('bg-[var(--surface-chip)]'));
     expect(rows[1].className).not.toContain('bg-[var(--surface-chip)]');
     expect(within(rows[1]).getByTestId('inbox-failed-badge').textContent).toBe('list.failed_badge');
     expect(rows[1].textContent).toContain('failure.model_api');
@@ -777,11 +861,29 @@ describe('InboxPage layout & recovery', () => {
     const [row] = await liveRows();
     expect(row.closest('.hidden')).toBeNull();
     fireEvent.click(row);
-    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i1');
     expect(row.closest('.hidden')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'back:page.title' }));
     expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
     expect(screen.queryByTestId('issue-detail')).toBeNull();
+  });
+
+  it('can go back from a cold detail on a narrow page before marking it read', async () => {
+    resize.width = 800;
+    let release!: (issue: { id: string }) => void;
+    const loading = new Promise<{ id: string }>((resolve) => { release = resolve; });
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/issues/i1' ? loading : path.includes('/inbox') ? [item({})] : [],
+    );
+    renderAt();
+    const [row] = await liveRows();
+    fireEvent.click(row);
+    expect(row.closest('.hidden')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'page.title' }));
+    await act(async () => release({ id: 'i1' }));
+    expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
+    expect(screen.queryByTestId('issue-detail')).toBeNull();
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/inbox/n1/read');
   });
 
   it('a goal notification (no issue) shows the goal title and type, and embeds the goal detail', async () => {
@@ -798,7 +900,7 @@ describe('InboxPage layout & recovery', () => {
     expect(row.textContent).not.toContain('passed its verifier');
     expect(row.textContent).toContain('goal_achieved'); // 桩 t 没译文时退回类型名
     fireEvent.click(row);
-    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl1');
+    expect((await screen.findByTestId('goal-detail')).textContent).toBe('s1/tgl1');
     fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
     expect(screen.getByTestId('goal-page').textContent).toBe('tgl1 from /team/s1/inbox?issue=g1');
   });
@@ -826,7 +928,7 @@ describe('InboxPage layout & recovery', () => {
     renderAt();
     const rows = await screen.findAllByTestId('inbox-row');
     fireEvent.click(rows[1]);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.open_issue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.open_issue' }));
     expect(screen.getByTestId('from').textContent).toBe('/team/s1/inbox?issue=i2');
     fireEvent.click(screen.getByRole('button', { name: 'go-back' }));
     await waitFor(() =>
@@ -849,7 +951,7 @@ describe('InboxPage layout & recovery', () => {
     const row = (await screen.findAllByTestId('inbox-row')).find((r) => r.textContent?.includes('Dock')) as HTMLElement;
     expect(row.textContent).toContain('labels.goal_paused.deadline'); // 第二行写原因（桩 t 退回 key）
     fireEvent.click(row);
-    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl2');
+    expect((await screen.findByTestId('goal-detail')).textContent).toBe('s1/tgl2');
     fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
     expect(screen.getByTestId('goal-page').textContent).toBe('tgl2 from /team/s1/inbox?issue=g2');
     fireEvent.click(screen.getByRole('button', { name: 'go-back' }));
@@ -867,7 +969,7 @@ describe('InboxPage layout & recovery', () => {
     const row = await screen.findByTestId('inbox-row');
     expect(row.textContent).toContain('labels.unblock_request');
     fireEvent.click(row);
-    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i1');
   });
 });
 

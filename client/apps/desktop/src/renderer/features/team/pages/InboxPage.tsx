@@ -1,6 +1,6 @@
 /**
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
- * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。选中即标已读；「标为未读」后即使开着也保持未读。
+ * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。详情打开即标已读；「标为未读」后即使开着也保持未读。
  * 运行失败的任务行带红色「执行失败」，第二行是归纳后的原因。归档后提示条可「撤销」。
  * 底部进「已归档」视图（恢复）：按组分页、滚到底加载更早的，筛选在服务端做、覆盖全部归档（照 Multica archived/page）。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
@@ -25,7 +25,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
@@ -50,7 +50,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { Skeleton } from '../components/LoadStates';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { ShimmerText, TOAST_ACTION_MS, useReportNavigating, useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
@@ -89,7 +89,8 @@ import { matches, useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamSettingsPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { issueChildrenOptions, issueSubscribersOptions } from '../query/issueDetail';
+import { issueChildrenOptions, issueDetailKeys, issueDetailOptions, issueSubscribersOptions, issueTimelineThreadOptions, type TimelineData } from '../query/issueDetail';
+import { goalDetailOptions } from '../query/pageQueries';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
 import {
@@ -777,9 +778,20 @@ export function InboxPage() {
 
 const inboxKey = (_: number, item: InboxItem) => groupKey(item);
 
+/** 有待处理的目标通知优先打开目标，即使通知同时关联了任务。 */
+function detailGoalId(item: InboxItem | null): string {
+  if (!item) return '';
+  return GOAL_CONTRACT_TYPES.has(item.type) ? (goalIdOf(item) ?? '') : (!item.issue_id ? (item.goal_id ?? '') : '');
+}
+
+type InboxSelection = { key: string; landing: InboxLanding | null; attempt?: number };
+
 function InboxBody() {
   const { t: rawT, i18n } = useTranslation('teamInbox');
-  const loadingLabel = useTranslation('team').t('state.loading');
+  const { t: teamT } = useTranslation('team');
+  const loadingLabel = teamT('state.loading');
+  const { t: issueT } = useTranslation('teamIssues');
+  const { t: goalT } = useTranslation('teamGoals');
   const resizeLabel = useTranslation('teamChat').t('dock.resize');
   const t = rawT as unknown as T;
   const spaceId = useTeamSpaceId();
@@ -788,20 +800,20 @@ function InboxBody() {
   const urlIssue = params.get('issue') ?? '';
   const viewParam = params.get('view');
   const view: InboxView = viewParam === 'archived' || viewParam === 'snoozed' ? viewParam : 'inbox';
-  const [selectedKey, setSelectedKey] = useState(urlIssue);
-  const [chosenLanding, setChosenLanding] = useState<{ key: string; landing: InboxLanding | null; attempt: number } | null>(null);
-  const [openSelection, setOpenSelection] = useState<{ key: string; filters: InboxFilters } | null>(null);
+  const [requestedKey, setRequestedKey] = useState(urlIssue);
+  const [chosenLanding, setChosenLanding] = useState<InboxSelection | null>(null);
+  const [displayed, setDisplayed] = useState<(InboxSelection & { scope: string; filters: InboxFilters }) | null>(null);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [pinnedIdleKey, setPinnedIdleKey] = useState('');
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
-  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const [snoozeMenuKey, setSnoozeMenuKey] = useState('');
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
+  const scope = `${spaceId}:${view}:${navKey}`;
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
-  useEffect(() => { setSelectedKey(urlIssue); setChosenLanding(null); setOpenSelection(null); }, [urlIssue, navKey]);
+  useLayoutEffect(() => { setRequestedKey(urlIssue); setChosenLanding(null); setSnoozeMenuKey(''); }, [urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -824,21 +836,20 @@ function InboxBody() {
 
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
-  const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey === selectedKey ? pinnedIdleKey : '', view === 'archived');
+  const previous = displayed?.scope === scope ? displayed : null;
+  const keptKey = previous?.filters === filters ? previous.key : '';
+  const pinnedIdleKey = effectiveFilters.idleOnly ? keptKey : '';
+  const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey, view === 'archived');
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
   const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup } = useInboxList(
     spaceId,
     view,
     query,
-    selectedKey,
+    requestedKey,
     groupKey,
     filtersOpen,
+    keptKey,
   );
-  const holdOpenGroup = useCallback((item: InboxItem) => {
-    if (view !== 'inbox') return;
-    rememberOpenGroup(item);
-    setOpenSelection({ key: groupKey(item), filters });
-  }, [view, rememberOpenGroup, filters]);
   // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -851,67 +862,106 @@ function InboxBody() {
 
   // 服务端已按任务合并成一行（每组最新一条）
   const grouped = raw;
-  const openGroupKey = view === 'inbox' && openSelection?.key === selectedKey && openSelection.filters === filters
-    ? selectedKey
-    : undefined;
+  const openGroupKey = view === 'inbox' && keptKey ? keptKey : undefined;
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
   const visible = useMemo(
     () =>
       filterItems(grouped, effectiveFilters, {
         activeIssueIds,
-        pinnedIdleKey: pinnedIdleKey === selectedKey ? selectedKey : null,
+        pinnedIdleKey: pinnedIdleKey || null,
         openGroupKey,
       }),
-    [grouped, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey, openGroupKey],
+    [grouped, effectiveFilters, activeIssueIds, pinnedIdleKey, openGroupKey],
   );
-  useEffect(() => {
-    if (!effectiveFilters.idleOnly || !selectedKey) setPinnedIdleKey('');
-    else if (visible.some((i) => groupKey(i) === selectedKey)) setPinnedIdleKey(selectedKey);
-  }, [effectiveFilters.idleOnly, selectedKey, visible]);
-  const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
-  // 归档后自动打开的下一条和通过链接打开的通知，也要在离开当前筛选前保留。
+  const requested = visible.find((item) => groupKey(item) === requestedKey) ?? null;
+  const requestedGoal = detailGoalId(requested);
+  const requestedIssue = requestedGoal ? '' : (requested?.issue_id ?? '');
+  const issueQ = useQuery(issueDetailOptions(requestedIssue), teamQueryClient);
+  const goalQ = useQuery(goalDetailOptions(spaceId, requestedGoal), teamQueryClient);
+  const requestedDetail = requestedIssue ? issueQ : requestedGoal ? goalQ : null;
+  const requestedLanding = chosenLanding?.key === requestedKey ? chosenLanding : null;
+  const target = requestedLanding ? requestedLanding.landing : requested?.landing;
+  // 冷通知取基础详情时也并行发出目标讨论查询，保住评论直达的速度。
+  const commentId = requestedIssue && target?.kind === 'comment' ? target.id : '';
+  const timeline = teamQueryClient.getQueryData<TimelineData>(issueDetailKeys.timeline(requestedIssue));
+  useQuery({ ...issueTimelineThreadOptions(requestedIssue, commentId),
+    enabled: !!commentId && !timeline?.pages.some((page) => page.entries.some((entry) => entry.id === commentId)),
+  }, teamQueryClient);
+
+  // 同一条通知同时决定高亮、详情、标题栏和快捷键。冷请求完成前保留仍可见的上一条。
+  const failedStatus = requestedDetail?.isError ? decodeTeamError(requestedDetail.error).status : undefined;
+  const detailMissing = failedStatus === 403 || failedStatus === 404;
+  const detailReady = !requestedDetail || (requestedDetail.data != null && !detailMissing);
+  const switching = !!requested && !detailReady && (!requestedDetail?.isError || requestedDetail.isFetching);
+  const detailFailed = !!requested && !detailReady && !switching;
+  const previousItem = previous?.key !== requestedKey ? visible.find((item) => groupKey(item) === previous?.key) : undefined;
+  const shown = detailReady ? requested : previousItem ?? null;
+  const shownKey = shown ? groupKey(shown) : '';
+  const shownSelection = shownKey && detailReady && requestedLanding ? requestedLanding : previous?.key === shownKey ? previous : null;
+  const landing = shownSelection ? shownSelection.landing : shown?.landing;
+  const landingAttempt = shownSelection?.attempt;
+  const shownGoal = detailGoalId(shown);
+  useReportNavigating(switching);
   useLayoutEffect(() => {
-    if (selected && openGroupKey !== selectedKey) holdOpenGroup(selected);
-  }, [selected, selectedKey, openGroupKey, holdOpenGroup]);
-  // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
-  const shown = useDeferredValue(selected);
-  const landing = shown && chosenLanding?.key === groupKey(shown) ? chosenLanding.landing : shown?.landing;
-  // 详情还没切过去的这段，顶部进度条亮着（按 key 比：列表重取换了对象不算在切）
-  useReportNavigating((shown && groupKey(shown)) !== (selected && groupKey(selected)));
+    if (!shown || (previous?.key === shownKey && previous.filters === filters && previous.attempt === landingAttempt)) return;
+    rememberOpenGroup(shown);
+    setDisplayed({ scope, filters, key: shownKey, landing: landing ?? null, attempt: landingAttempt });
+  }, [shown, previous, shownKey, filters, landing, landingAttempt, rememberOpenGroup, scope]);
+  useLayoutEffect(() => {
+    setSnoozeMenuKey((key) => key === shownKey ? key : '');
+  }, [shownKey]);
   const blank = loaded && grouped.length === 0 && filterCount(effectiveFilters) === 0;
   const statusName = useStatusName();
   const catalog = useIssueCatalog();
-  const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language, catalog.actorName) : '';
-  const detailOnly = narrow && !!(selected && (selected.issue_id || goalIdOf(selected)));
+  const shownLabel = shown ? detailLabel(t, shown, statusName, i18n?.language, catalog.actorName) : '';
+  const detailOnly = narrow && !!(shown ? shown.issue_id || shownGoal : requestedIssue || requestedGoal);
+  const failedTitle = requestedGoal ? requested?.goal_title : requested?.issue_title;
+  const failedMessage = detailMissing ? (requestedGoal ? goalT('detail.notFound') : issueT('detail.notFound')) : teamT('state.loadFailed');
   // 切到别的页再回来，列表回到离开时的位置（Virtuoso 用的是这个外层滚动容器，直接滚它）
   useScrollRestore(`inbox:${spaceId}:${view}`, listEl, loaded);
 
   // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）；行还没画出来（在窗口外）就让 Virtuoso 滚到它
-  const selectedIndex = selected ? visible.findIndex((i) => groupKey(i) === selectedKey) : -1;
+  const selectedIndex = shown ? visible.findIndex((i) => groupKey(i) === shownKey) : -1;
   useEffect(() => {
-    if (!selectedKey || !loaded) return;
+    if (!shownKey || !loaded) return;
     const row = listRef.current?.querySelector('[data-testid="inbox-row"][aria-current="true"]');
     if (row) row.scrollIntoView({ block: 'nearest' });
     else if (selectedIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: selectedIndex, align: 'center' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中 / 加载好 / 版式变化时滚，行序变动不重滚
-  }, [selectedKey, loaded, detailOnly, selectedIndex >= 0]);
+  }, [shownKey, loaded, detailOnly, selectedIndex >= 0]);
 
-  const run = async (path: string, errorKey: string) => {
+  const run = useCallback(async (path: string, errorKey: string) => {
     try {
       await teamApi.post(path);
     } catch {
       toast.error(t(errorKey));
     }
     refresh();
-  };
+  }, [refresh, t]);
 
-  const patchLocal = (item: InboxItem, change: Partial<InboxItem>) =>
-    patch((list) => list.map((i) => (i.id === item.id ? { ...i, ...change } : i)));
+  const patchLocal = useCallback((item: InboxItem, change: Partial<InboxItem>) =>
+    patch((list) => list.map((i) => (i.id === item.id ? { ...i, ...change } : i))), [patch]);
+
+  // 等这条详情真的打开才记已读。连点略过的通知留在未读，标回未读后也不会再改回去。
+  const readSelection = useRef<InboxSelection | null>(null);
+  useEffect(() => {
+    if (!chosenLanding || chosenLanding === readSelection.current || !shown || chosenLanding.key !== shownKey) return;
+    readSelection.current = chosenLanding;
+    if (view !== 'inbox' || shown.read) return;
+    patchLocal(shown, { read: true });
+    void run(`/team/v1/inbox/${encodeURIComponent(shown.id)}/read`, 'errors.mark_read_failed');
+  }, [chosenLanding, shown, shownKey, view, patchLocal, run]);
+
+  const dropDisplayed = (key: string) => {
+    setDisplayed((current) => current?.key === key ? null : current);
+    setSnoozeMenuKey((current) => current === key ? '' : current);
+  };
 
   const onIssueDeleted = (item: InboxItem) => {
     const key = groupKey(item);
+    dropDisplayed(key);
     patch((list) => list.filter((row) => groupKey(row) !== key));
-    setSelectedKey((current) => (current === key ? '' : current));
+    setRequestedKey((current) => (current === key ? '' : current));
     if (urlIssue === key) {
       const next = new URLSearchParams(params);
       next.delete('issue');
@@ -921,21 +971,17 @@ function InboxBody() {
 
   const select = (item: InboxItem) => {
     const key = groupKey(item);
-    holdOpenGroup(item);
-    setSelectedKey(key);
+    setRequestedKey(key);
     setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
-    if (view === 'inbox' && !item.read) {
-      patchLocal(item, { read: true });
-      void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');
-    }
   };
 
   const selectAdjacent = (item: InboxItem) => {
     const key = groupKey(item);
-    if (key !== selectedKey) return;
+    dropDisplayed(key);
+    if (key !== requestedKey) return;
     const index = visible.findIndex((i) => groupKey(i) === key);
     const next = visible[index + 1] ?? visible[index - 1];
-    setSelectedKey((current) => current === key ? (next ? groupKey(next) : '') : current);
+    setRequestedKey((current) => current === key ? (next ? groupKey(next) : '') : current);
   };
 
   const changeSnooze = async (item: InboxItem, until: string | null, undo = false) => {
@@ -1023,10 +1069,10 @@ function InboxBody() {
     }
   };
 
-  // 选中的这条按 E 归档（已归档里是恢复，照 Multica archiveInboxItem）；焦点在输入框、有弹层时不抢
-  useTeamShortcut('team-archive-inbox', selected ? () => actions.onToggleArchive(selected) : null);
-  useTeamShortcut('team-snooze-inbox', shown?.issue_id && view !== 'archived' && !customSnooze
-    ? () => setSnoozeMenuOpen(true) : null);
+  // E、H 和标题栏都操作此刻所见的通知。
+  useTeamShortcut('team-archive-inbox', shown ? () => actions.onToggleArchive(shown) : null);
+  useTeamShortcut('team-snooze-inbox', shown?.issue_id && !shownGoal && view !== 'archived' && !customSnooze
+    ? () => setSnoozeMenuKey(shownKey) : null);
 
   /** 列表里上下选（默认 ↑ ↓，「应用设置 → 键盘快捷键」可改） */
   const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -1034,14 +1080,19 @@ function InboxBody() {
     const step = matches('team-inbox-next') ? 1 : matches('team-inbox-prev') ? -1 : 0;
     if (!step || visible.length === 0) return;
     e.preventDefault();
-    const cur = visible.findIndex((i) => groupKey(i) === selectedKey);
+    const cur = visible.findIndex((i) => groupKey(i) === requestedKey);
     const next = cur < 0 ? (step === 1 ? 0 : visible.length - 1) : Math.min(Math.max(cur + step, 0), visible.length - 1);
     if (next !== cur) select(visible[next]);
   };
 
+  const backToList = () => {
+    setRequestedKey('');
+    setDisplayed(null);
+    setChosenLanding(null);
+    setSnoozeMenuKey('');
+  };
   const switchView = (next: InboxView) => {
-    setSnoozeMenuOpen(false);
-    setSelectedKey('');
+    backToList();
     resetExtra();
     setParams((current) => {
       const query = new URLSearchParams(current);
@@ -1053,8 +1104,8 @@ function InboxBody() {
   };
 
   /** 能恢复当前选中的收件箱地址（「在任务页打开」后返回用） */
-  const returnTo = selectedKey
-    ? `${pathname}?issue=${encodeURIComponent(selectedKey)}${view !== 'inbox' ? `&view=${view}` : ''}`
+  const returnTo = shownKey
+    ? `${pathname}?issue=${encodeURIComponent(shownKey)}${view !== 'inbox' ? `&view=${view}` : ''}`
     : pathname;
 
   const archivedEntry = (
@@ -1091,7 +1142,7 @@ function InboxBody() {
     <InboxRow
       item={item}
       view={view}
-      selected={groupKey(item) === selectedKey}
+      selected={groupKey(item) === shownKey}
       onSelect={select}
       onContextMenu={openRowMenu}
       actions={actions}
@@ -1270,22 +1321,37 @@ function InboxBody() {
       </div>
 
       {/* 列表在左边时详情不贴窗口左缘，不用给收起导航后浮着的按钮让位 */}
-      <div className="flex min-w-0 flex-1" style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
-        {!loaded ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" aria-busy={switching || undefined}
+        style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
+        {detailOnly && !shown && (
+          <div className="flex h-[46px] shrink-0 items-center px-4" style={WINDOW_DRAG_STYLE}>
+            <button type="button" className="flex items-center gap-1 text-sm" style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
+              <ArrowLeft size={15} />{t('page.title')}
+            </button>
+          </div>
+        )}
+        {detailFailed && (
+          <LoadFailed
+            className={shown ? 'shrink-0 flex-row border-b border-[var(--border-default)] p-2' : 'flex-1'}
+            message={[failedTitle || requested?.title, failedMessage].filter(Boolean).join(' · ')}
+            onRetry={detailMissing ? undefined : () => void requestedDetail?.refetch()}
+          />
+        )}
+        {!loaded || (switching && !shown) ? (
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+            {!detailOnly && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
             <div className="p-6">
               <Skeleton className="h-6 w-48" />
               <Skeleton className="mt-4 h-4 w-32" />
             </div>
           </div>
-        ) : shown && GOAL_CONTRACT_TYPES.has(shown.type) && goalIdOf(shown) ? (
+        ) : shownGoal ? (
           <div className="flex min-h-0 min-w-0 flex-1">
             <GoalDetailEmbed
-              key={goalIdOf(shown)}
-              goalId={goalIdOf(shown) as string}
+              key={shownGoal}
+              goalId={shownGoal}
               returnTo={returnTo}
-              onBack={detailOnly ? () => setSelectedKey('') : undefined}
+              onBack={detailOnly ? backToList : undefined}
             />
           </div>
         ) : shown?.issue_id ? (
@@ -1294,14 +1360,15 @@ function InboxBody() {
             issueId={shown.issue_id}
             commentId={landing?.kind === 'comment' ? landing.id : undefined}
             runId={landing?.kind === 'run' ? landing.id : undefined}
-            landingAttempt={chosenLanding?.key === groupKey(shown) ? chosenLanding.attempt : undefined}
+            landingAttempt={landingAttempt}
             returnTo={returnTo}
-            onBack={detailOnly ? () => setSelectedKey('') : undefined}
+            onBack={detailOnly ? backToList : undefined}
             onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
             extraActions={view !== 'archived' && (<>
               {shown.can_unsubscribe_archive && <UnsubscribeArchiveHeader item={shown} actions={actions} t={t} />}
-              <DropdownMenu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+              <DropdownMenu open={snoozeMenuKey === shownKey}
+                onOpenChange={(open) => setSnoozeMenuKey((key) => open ? shownKey : key === shownKey ? '' : key)}>
                 <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
                     <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
@@ -1315,44 +1382,37 @@ function InboxBody() {
               </DropdownMenu>
             </>)}
           />
-        ) : shown?.goal_id ? (
-          <GoalDetailEmbed
-            key={shown.goal_id}
-            goalId={shown.goal_id}
-            returnTo={returnTo}
-            onBack={detailOnly ? () => setSelectedKey('') : undefined}
-          />
-        ) : (
+        ) : detailFailed && !shown ? null : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
             {/* 收件箱 / 已归档整个是空的：空状态只在列表栏里放一份，这里留白 */}
             {!blank && (
               <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
                 <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />
-                <p className="text-13">{selected ? selectedLabel : t('detail.select_prompt')}</p>
+                <p className="text-13">{shown ? shownLabel : t('detail.select_prompt')}</p>
                 {/* 快速创建失败：照 Multica 给出原话，可「保留上下文重试」（带来源上下文的）或「在完整表单中编辑」 */}
-                {selected?.type === 'quick_create_failed' && (
+                {shown?.type === 'quick_create_failed' && (
                   <>
-                    {selected.details?.original_prompt && (
+                    {shown.details?.original_prompt && (
                       <div
                         className="mt-3 w-full max-w-[480px] rounded-md border border-[var(--border-subtle)] px-3 py-2 text-left"
                         data-testid="quick-create-original"
                       >
                         <p className="text-12 text-[var(--text-tertiary)]">{t('detail.original_input')}</p>
                         <p className="mt-1 whitespace-pre-wrap break-words text-13 text-[var(--text-primary)]">
-                          {String(selected.details.original_prompt)}
+                          {String(shown.details.original_prompt)}
                         </p>
                       </div>
                     )}
                     <div className="mt-3 flex gap-2">
-                      {selected.details?.source_context_id && selected.details?.run_id && (
+                      {shown.details?.source_context_id && shown.details?.run_id && (
                         <Button
                           variant="secondary"
                           size="sm"
                           data-testid="retry-source-context"
                           onClick={() =>
                             void teamApi
-                              .post(`/team/v1/runs/${selected.details.run_id}/retry-source-context`)
+                              .post(`/team/v1/runs/${shown.details.run_id}/retry-source-context`)
                               .then(() => toast.success(t('toast.source_context_retry_started')))
                               .catch((e) =>
                                 toast.error(
@@ -1374,9 +1434,9 @@ function InboxBody() {
                         onClick={() =>
                           setManualDraft({
                             status: 'todo',
-                            description: String(selected.details?.original_prompt ?? ''),
-                            ...(selected.details?.employee_id
-                              ? { assignee_type: 'employee' as const, assignee_id: String(selected.details.employee_id) }
+                            description: String(shown.details?.original_prompt ?? ''),
+                            ...(shown.details?.employee_id
+                              ? { assignee_type: 'employee' as const, assignee_id: String(shown.details.employee_id) }
                               : {}),
                           })
                         }

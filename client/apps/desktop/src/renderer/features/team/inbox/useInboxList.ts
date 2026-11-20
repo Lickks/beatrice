@@ -69,7 +69,7 @@ export function getInboxPage(base: string, query: string, cursor?: string | null
 
 export function useInboxList(
   spaceId: string, view: InboxView, query: string, selectedKey: string,
-  groupKeyOf: (i: InboxItem) => string, filtersOpen: boolean,
+  groupKeyOf: (i: InboxItem) => string, filtersOpen: boolean, displayedKey = '',
 ) {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
   const archived = view === 'archived';
@@ -107,31 +107,35 @@ export function useInboxList(
   // 深链接到还没翻到的组，单独取一组。
   const [extraKeys, setExtraKeys] = useState<string[]>([]);
   const activeSelectedKey = view === 'inbox' ? selectedKey : '';
-  const selectedOnPage = baseItems.some((item) => groupKeyOf(item) === activeSelectedKey);
-  const groups = activeSelectedKey && !extraKeys.includes(activeSelectedKey)
-    ? [...extraKeys, activeSelectedKey]
-    : extraKeys;
+  const activeDisplayedKey = view === 'inbox' ? displayedKey : '';
+  const groups = [...new Set([...extraKeys, activeSelectedKey, activeDisplayedKey].filter(Boolean))];
+  const pageKeys = useMemo(() => new Set(baseItems.map(groupKeyOf)), [baseItems, groupKeyOf]);
   const extra = useQueries({
     queries: groups.map((key) => ({
       queryKey: archived ? inboxListKeys.group(spaceId, key) : inboxListKeys.activeGroup(spaceId, key),
       queryFn: ({ signal }) => getInboxPage(pageUrl, '', null, key, signal),
-      enabled: !snoozed && (key !== activeSelectedKey || (loaded && !selectedOnPage)),
+      enabled: !snoozed && ((key !== activeSelectedKey && key !== activeDisplayedKey) || (loaded && !pageKeys.has(key))),
     })),
     combine: groupItems,
   }, teamQueryClient);
   const raw = useMemo(() => {
     if (snoozed || extra.length === 0) return baseItems;
-    const seen = new Set(baseItems.map(groupKeyOf));
-    const additions = extra.filter((item) => !seen.has(groupKeyOf(item)));
-    const openIndex = additions.findIndex((item) => groupKeyOf(item) === activeSelectedKey);
-    if (openIndex < 0) return [...baseItems, ...additions];
-    const [opened] = additions.splice(openIndex, 1);
-    // 分页按通知组时间倒序，保留组也回到它的原位置，归档时仍能找到正确的下一条。
-    const following = baseItems.findIndex((item) => item.created_at < opened.created_at ||
-      (item.created_at === opened.created_at && item.id < opened.id));
-    const at = following < 0 ? baseItems.length : following;
-    return [...baseItems.slice(0, at), opened, ...baseItems.slice(at), ...additions];
-  }, [snoozed, baseItems, extra, groupKeyOf, activeSelectedKey]);
+    const items = [...baseItems];
+    const seen = new Set(pageKeys);
+    for (const item of extra) {
+      const key = groupKeyOf(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // 当前详情与准备打开的组都留在原位置，归档时还能找到正确的下一条。
+      const following = key === activeSelectedKey || key === activeDisplayedKey
+        ? items.findIndex((other) => other.created_at < item.created_at
+          || (other.created_at === item.created_at && other.id < item.id))
+        : -1;
+      if (following < 0) items.push(item);
+      else items.splice(following, 0, item);
+    }
+    return items;
+  }, [snoozed, baseItems, extra, groupKeyOf, pageKeys, activeSelectedKey, activeDisplayedKey]);
 
   const needsGroup = !snoozed && loaded && !!selectedKey && !extraKeys.includes(selectedKey)
     && !raw.some((i) => groupKeyOf(i) === selectedKey);
