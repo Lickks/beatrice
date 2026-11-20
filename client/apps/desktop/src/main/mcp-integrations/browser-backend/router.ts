@@ -34,6 +34,11 @@ export class BackendRouter implements BrowserBackend {
   }
 
   private current: BrowserBackend;
+  private revision = 0;
+
+  getRevision(): number {
+    return this.revision;
+  }
 
   constructor(initial: BrowserBackend, private readonly logger: RouterLogger) {
     this.current = initial;
@@ -70,6 +75,7 @@ export class BackendRouter implements BrowserBackend {
     if (this.current === next) return;
     const previous = this.current;
     this.current = next;
+    this.revision++;
     this.logger.info('browser backend switched', {
       from: previous.kind,
       to: next.kind,
@@ -103,6 +109,7 @@ export class BackendRouter implements BrowserBackend {
       this.logger.warn('restarted backend dispose threw (ignored)', err);
     }
     this.current = next;
+    this.revision++;
     this.logger.info('browser backend restarted', { kind: next.kind });
   }
 

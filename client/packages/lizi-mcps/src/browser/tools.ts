@@ -13,7 +13,7 @@ import {
   type BrowserMcpDeps,
   type ResolvedBrowserScreenshot,
 } from '../types.js';
-import type { BrowserToolRegistry } from './tool-registry.js';
+import type { BrowserToolRegistry, BrowserToolResult } from './tool-registry.js';
 import {
   buildExtractFnSource,
   collectSelectors,
@@ -98,7 +98,24 @@ const ACTIONS = [
   'recipe',
   'siteguide',
   'saveRecipe',
+  'batch',
 ] as const;
+
+const batchFields: Partial<Record<(typeof ACTIONS)[number], readonly string[]>> = {
+  open: ['action', 'url', 'afterSnapshot'],
+  navigate: ['action', 'url', 'afterSnapshot', 'timeoutMs'],
+  snapshot: ['action', 'selector', 'frame', 'maxChars', 'interactive', 'compact', 'depth', 'snapshotFormat', 'refs'],
+  act: ['action', 'request', 'afterSnapshot'],
+  extract: ['action', 'extract', 'timeoutMs'],
+  read: ['action', 'selector', 'maxChars', 'offset'],
+};
+
+const batchActFields: Partial<Record<(typeof ACT_KINDS)[number], readonly string[]>> = {
+  click: ['kind', 'ref', 'query', 'timeoutMs'],
+  select: ['kind', 'ref', 'query', 'values', 'timeoutMs'],
+  type: ['kind', 'ref', 'query', 'text', 'timeoutMs'],
+  wait: ['kind', 'selector', 'timeMs', 'textGone', 'loadState', 'timeoutMs'],
+};
 
 const ACT_KINDS = [
   'click',
@@ -207,7 +224,8 @@ function elementQuerySchema(deps: BrowserMcpDeps) {
 const MAX_RESULT_BYTES = 200_000;
 
 function readTargetId(result: { data?: unknown }): string | undefined {
-  const id = (result.data as { targetId?: unknown } | undefined)?.targetId;
+  const data = result.data as { targetId?: unknown; tabId?: unknown } | undefined;
+  const id = data?.targetId ?? data?.tabId;
   return typeof id === 'string' && id ? id : undefined;
 }
 
@@ -234,12 +252,12 @@ function limitAfterSnapshot(result: BrowserControlResult, maxChars: number): Bro
   };
 }
 
-function resultText(value: unknown): string {
+function resultText(value: unknown, maxChars = MAX_RESULT_BYTES): string {
   const json = JSON.stringify(value);
   // JSON.stringify returns undefined only for undefined/function inputs; callers
   // here always pass objects, but guard so the return type stays string.
   if (json === undefined) return 'null';
-  if (json.length <= MAX_RESULT_BYTES) return json;
+  if (json.length <= maxChars) return json;
   // The preview is re-escaped by the OUTER JSON.stringify (every " / \ doubles),
   // so slicing `json` to MAX_RESULT_BYTES and embedding it can yield a final
   // string ~2x the cap for quote-heavy content — defeating this backstop. Size
@@ -248,15 +266,15 @@ function resultText(value: unknown): string {
   const base = {
     truncated: true as const,
     bytes: json.length,
-    limit: MAX_RESULT_BYTES,
+    limit: maxChars,
     hint: '结果过大已截断;请用 limit / maxChars 缩小范围,或用 extract 精确取字段。preview 为截断后的前缀。',
   };
   const overhead = JSON.stringify({ ...base, preview: '' }).length;
-  let take = MAX_RESULT_BYTES - overhead;
+  let take = maxChars - overhead;
   let out = JSON.stringify({ ...base, preview: json.slice(0, Math.max(0, take)) });
   // Converges in 1–2 passes: cutting N escaped chars removes ≥ N from the output.
-  while (out.length > MAX_RESULT_BYTES && take > 0) {
-    take -= out.length - MAX_RESULT_BYTES;
+  while (out.length > maxChars && take > 0) {
+    take -= out.length - maxChars;
     out = JSON.stringify({ ...base, preview: json.slice(0, Math.max(0, take)) });
   }
   return out;
@@ -480,130 +498,238 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
   }
   const actKind = actKindSchema(deps);
   const elementQuery = elementQuerySchema(deps);
-  registry.register({
+  const inputShape = {
+    action: z.enum(ACTIONS).describe('浏览器操作类型'),
+    steps: z.array(z.record(z.string(), z.unknown())).min(1).max(8).optional()
+      .describe('仅 batch 使用。步骤支持 open、navigate、snapshot、act、extract、read。先 open 或在批次参数提供 targetId。'),
+    backend: z
+      .enum(['external', 'rsb-webview'])
+      .optional()
+      .describe('仅 action=setBackend: 切换全局自动化目标并保存设置; 会影响其他任务,两种模式的登录态与标签页不互通'),
+    proxyServer: z.string().optional().describe(
+      'action=start 时使用的代理 URL（如 http://host:port）。**不支持带用户名/密码的认证代理**，带 userinfo 会被直接拒绝',
+    ),
+    proxyAllowedHostnames: z.array(z.string()).min(1).max(32).optional().describe(
+      'action=start 且启用代理时允许导航的公网 DNS 名称或 *.example.com 模式；代理模式默认禁止导航',
+    ),
+    profile: z.string().optional().describe('浏览器 profile 名;省略则使用默认隔离 profile'),
+    target: z.enum(['sandbox', 'host', 'node']).optional(),
+    node: z.string().optional(),
+    targetUrl: z.string().optional(),
+    url: z.string().optional().describe('navigate/open/read 等操作使用的 URL'),
+    pages: z.array(z.string()).min(1).max(4).optional().describe('仅 read 使用，临时打开的 HTTP(S) 地址'),
+    offset: z.number().int().nonnegative().optional().describe('仅 read 使用，可见文本起始字符'),
+    targetId: z.string().optional().describe('tab 引用;优先使用 tabs/open 返回的 suggestedTargetId/tabId/label'),
+    label: z.string().optional().describe('tab label'),
+    limit: z.number().int().positive().optional(),
+    maxChars: z.number().int().nonnegative().optional(),
+    mode: z.enum(['efficient']).optional(),
+    snapshotFormat: z.enum(['aria', 'ai']).optional(),
+    refs: z.enum(['role', 'aria']).optional(),
+    interactive: z.boolean().optional(),
+    compact: z.boolean().optional(),
+    depth: z.number().int().nonnegative().optional(),
+    selector: z.string().optional(),
+    frame: z.string().optional(),
+    afterSnapshot: z.strictObject({
+      selector: z.string().trim().min(1).optional(),
+      frame: z.string().trim().min(1).optional(),
+      interactive: z.boolean().optional(),
+      depth: z.number().int().nonnegative().optional(),
+      maxChars: z.number().int().min(1).max(20_000).optional(),
+    }).optional().describe('动作成功后读取精简快照，正文默认最多 4000 字符；只读失败不改变动作的成功状态，不要重复动作'),
+    labels: z.boolean().optional(),
+    urls: z.boolean().optional(),
+    fullPage: z.boolean().optional(),
+    ref: z.string().optional().describe('snapshot 返回的元素 ref'),
+    element: z.string().optional(),
+    type: z.enum(['png', 'jpeg']).optional(),
+    level: z.string().optional(),
+    paths: z.array(z.string()).optional(),
+    inputRef: z.string().optional(),
+    query: elementQuery
+      .optional()
+      .describe('action=upload 时定位文件输入框；字段语义与 act.request.query 一致'),
+    timeoutMs: z.number().int().positive().optional(),
+    dialogId: z.string().optional(),
+    accept: z.boolean().optional(),
+    promptText: z.string().optional(),
+    filter: z.string().optional().describe('action=requests 时按 URL 子串过滤已捕获的请求'),
+    clear: z.boolean().optional().describe('action=requests 时读取后清空缓冲'),
+    extract: ExtractSpecSchema.optional().describe(
+      'action=extract: 按字段 schema 从 DOM 提结构化数据(精确字段时比全页 snapshot 省 token)。' +
+        'fields 的值:string=**纯 CSS 选择器**(取 textContent),取属性/链接用对象 {selector,attr} 或 {selector,type:"href"}。' +
+        '例:{ from:"article.product_pod", multiple:true, fields:{ title:{selector:"h3 a",attr:"title"}, price:".price_color" } }。' +
+        '不要把属性拼进选择器(如 "h3 a@title" 非法);不确定结构先用 snapshot 看 DOM。',
+    ),
+    recipeId: z.string().optional().describe('action=recipe: 要执行的站点配方 id(可先用 siteguide 查可用配方)'),
+    inputs: z.record(z.string(), z.unknown()).optional().describe('action=recipe: 配方输入变量'),
+    site: z.string().optional().describe('action=siteguide / saveRecipe: 站点 host。siteguide 带 site 返回该站指南;**siteguide 省略 site 则列出全部内置站点+可用配方目录**(用于发现有哪些现成配方)。saveRecipe 写到该站的本地层'),
+    recipeDraft: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe('action=recipe: 带 site 试跑候选配方；成功后 action=saveRecipe 保存相同 site 和 recipeDraft。需要 guard 页面校验和末步 expect 结果校验。'),
+    siteGuideDraft: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe('action=saveRecipe: 可选,一并保存的站点指南对象(site/entry/recipes/notes…)'),
+    request: z
+      .object({
+        kind: actKind,
+        targetId: z.string().optional(),
+        ref: z.string().optional(),
+        query: elementQuery
+          .optional()
+          .describe(
+            '语义元素查询，可组合 role/name/text/label/placeholder/testId/css；' +
+              '默认要求唯一匹配，多项结果时用 index 明确选择。',
+          ),
+        doubleClick: z.boolean().optional(),
+        button: z.string().optional(),
+        modifiers: z.array(z.string()).optional(),
+        x: z.number().finite().optional(),
+        y: z.number().finite().optional(),
+        text: z.string().optional(),
+        submit: z.boolean().optional(),
+        slowly: z.boolean().optional(),
+        key: z.string().optional(),
+        delayMs: z.number().int().nonnegative().optional(),
+        startRef: z.string().optional(),
+        endRef: z.string().optional(),
+        values: z.array(z.string()).optional(),
+        fields: z.array(z.record(z.string(), z.unknown())).optional(),
+        width: z.number().int().positive().optional(),
+        height: z.number().int().positive().optional(),
+        timeMs: z.number().int().nonnegative().optional(),
+        selector: z.string().optional(),
+        url: z.string().optional().describe('saveResource 时使用 snapshot(urls:true) 返回的资源 URL'),
+        loadState: z.string().optional(),
+        textGone: z.string().optional(),
+        timeoutMs: z.number().int().positive().optional(),
+        fn: z.string().optional(),
+      })
+      .optional()
+      .describe('action=act 时的具体动作请求'),
+  };
+  const inputSchema = z.strictObject(inputShape);
+  type Args = z.infer<typeof inputSchema>;
+
+  function validateBatchStep(raw: Record<string, unknown>, index: number): Args | string {
+    const parsed = inputSchema.safeParse(raw);
+    if (!parsed.success) return parsed.error.issues.map(issue =>
+      `${issue.path.join('.') || '参数'} ${issue.message}`).join('；');
+    const step = parsed.data;
+    if (Object.keys(raw).some(key => !batchFields[step.action]?.includes(key))) {
+      return '该步骤包含批次不支持的操作或参数';
+    }
+    if (step.action === 'open' && index !== 0) return 'open 只能作为第一步';
+    if ((step.action === 'open' || step.action === 'navigate') && (!step.url || !isHttpUrl(step.url))) {
+      return '请输入 HTTP(S) 地址';
+    }
+    if (step.action === 'extract') {
+      if (!step.extract) return 'extract 需要字段提取规则';
+      const attrMistake = collectSelectors(step.extract as ExtractSpec).find(selector => selector.includes('@'));
+      if (attrMistake) return EXTRACT_FIELD_HINT;
+    }
+    if (step.action === 'act') {
+      const request = step.request;
+      if (!request || !batchActFields[request.kind]
+        || Object.keys(raw.request as object).some(key => !batchActFields[request.kind]?.includes(key))) {
+        return '批次的 act 仅支持 click、select、type 和 wait，并使用对应动作的参数';
+      }
+      if (request.kind === 'wait') {
+        if (!request.selector && !request.textGone && !request.loadState && request.timeMs === undefined) {
+          return 'wait 需要 selector、textGone、loadState 或 timeMs';
+        }
+        if (request.timeMs !== undefined && request.timeMs > 15_000) return '单步等待最多 15 秒';
+        if (request.loadState && !['load', 'domcontentloaded', 'networkidle'].includes(request.loadState)) {
+          return 'loadState 只能是 load、domcontentloaded 或 networkidle';
+        }
+      } else if (!request.ref?.trim() && !request.query) {
+        return '交互步骤需要当前页面的 ref 或 query';
+      }
+      if (request.kind === 'select' && !request.values?.length) return 'select 需要 values';
+      if (request.kind === 'type' && request.text === undefined) return 'type 需要 text';
+    }
+    if ((step.timeoutMs ?? step.request?.timeoutMs ?? 0) > 15_000) return '单步 timeoutMs 最多 15000';
+    return step;
+  }
+
+  async function runBatch(args: Args, signal?: AbortSignal): Promise<BrowserToolResult> {
+    if (!args.steps || Object.entries(args).some(([key, value]) =>
+      value !== undefined && !['action', 'steps', 'profile', 'targetId'].includes(key))) {
+      return errorResult('batch', 'batch 需要 steps，可指定整个批次的 profile 和 targetId');
+    }
+    const steps: Args[] = [];
+    for (const [index, raw] of args.steps.entries()) {
+      const step = validateBatchStep(raw, index);
+      if (typeof step === 'string') return errorResult('batch', `第 ${index + 1} 步：${step}`);
+      steps.push(step);
+    }
+    let targetId = args.targetId?.trim();
+    if ((steps[0].action === 'open') === Boolean(targetId)) {
+      return errorResult('batch', '先 open 新标签页，或指定已有标签页的 targetId');
+    }
+
+    const revision = deps.getBackendRevision?.();
+    const deadline = Date.now() + 60_000;
+    const assertBatchActive = () => {
+      signal?.throwIfAborted();
+      if (Date.now() >= deadline) throw new Error('批次已到执行时限，请确认已完成的步骤');
+      if (revision !== deps.getBackendRevision?.()) throw new Error('浏览器模式已切换或重启，请确认当前标签页');
+    };
+    const results: Array<{ step: number; action: string; ok: boolean; result: unknown }> = [];
+    let stopReason: string | undefined;
+    for (const [index, step] of steps.entries()) {
+      try {
+        assertBatchActive();
+      } catch (err) {
+        stopReason = err instanceof Error ? err.message : String(err);
+        break;
+      }
+      const result = await tool.handler({ ...step, profile: args.profile, targetId }, signal, assertBatchActive);
+      const block = result.content[0];
+      const detail = block?.type === 'text' ? JSON.parse(block.text) : {};
+      const ok = result.isError !== true;
+      results.push({ step: index + 1, action: step.action, ok, result: JSON.parse(resultText(detail, 20_000)) });
+      if (!ok) break;
+      if (step.action === 'open' || step.action === 'navigate') {
+        targetId = readTargetId(detail) ?? targetId;
+        if (!targetId) {
+          stopReason = '没有取得新标签页的 ID，请先查看 tabs';
+          break;
+        }
+      }
+    }
+    const ok = !stopReason && results.length === steps.length && results.every(step => step.ok);
+    const failedStep = ok ? undefined : results.find(step => !step.ok)?.step ?? Math.min(results.length + 1, steps.length);
+    return {
+      isError: !ok,
+      content: [{ type: 'text', text: resultText({
+        ok, action: 'batch', targetId, completedSteps: results.filter(step => step.ok).length,
+        failedStep, results, message: stopReason,
+        ...(!ok ? { hint: '先检查已完成步骤及页面状态，从未执行的步骤继续。' } : {}),
+      }) }],
+    };
+  }
+
+  const tool = {
     name: 'browser',
-    category: 'browser',
+    category: 'browser' as const,
     description:
       '浏览器自动化统一入口。通过 action 选择 status/start/tabs/navigate/snapshot/screenshot/act 等操作; ' +
       'status 返回实际浏览器模式; setBackend 切换并保存全局浏览器模式(内置 rsb-webview / 外置 external)。' +
       '两种浏览器直连时均可访问用户电脑可达的内网 HTTP(S) 地址。' +
+      'batch 在同一标签页顺序执行最多 8 个已知步骤，任一步失败即停止。' +
       '优先使用 snapshot 返回的 ref 执行 click/type/press,不要猜测 CSS selector。' +
       'act/open/navigate/upload 可带 afterSnapshot:{}，一次返回动作结果和精简快照；可用 selector 限定区域。' +
       '注意:直接调用本工具时,wait/evaluate/saveResource 不是顶层 action(会报 INVALID_ARGS),它们只能作为 act 的 request.kind 子操作(配方 steps 里仅 wait/evaluate 是合法 DSL action,saveResource 在配方中同样不可用)。',
     rules: ['browser-workflow', 'recipe-author'],
-    inputShape: {
-      action: z.enum(ACTIONS).describe('浏览器操作类型'),
-      backend: z
-        .enum(['external', 'rsb-webview'])
-        .optional()
-        .describe('仅 action=setBackend: 切换全局自动化目标并保存设置; 会影响其他任务,两种模式的登录态与标签页不互通'),
-      proxyServer: z.string().optional().describe(
-        'action=start 时使用的代理 URL（如 http://host:port）。**不支持带用户名/密码的认证代理**，带 userinfo 会被直接拒绝',
-      ),
-      proxyAllowedHostnames: z.array(z.string()).min(1).max(32).optional().describe(
-        'action=start 且启用代理时允许导航的公网 DNS 名称或 *.example.com 模式；代理模式默认禁止导航',
-      ),
-      profile: z.string().optional().describe('浏览器 profile 名;省略则使用默认隔离 profile'),
-      target: z.enum(['sandbox', 'host', 'node']).optional(),
-      node: z.string().optional(),
-      targetUrl: z.string().optional(),
-      url: z.string().optional().describe('navigate/open/read 等操作使用的 URL'),
-      pages: z.array(z.string()).min(1).max(4).optional().describe('仅 read 使用，临时打开的 HTTP(S) 地址'),
-      offset: z.number().int().nonnegative().optional().describe('仅 read 使用，可见文本起始字符'),
-      targetId: z.string().optional().describe('tab 引用;优先使用 tabs/open 返回的 suggestedTargetId/tabId/label'),
-      label: z.string().optional().describe('tab label'),
-      limit: z.number().int().positive().optional(),
-      maxChars: z.number().int().nonnegative().optional(),
-      mode: z.enum(['efficient']).optional(),
-      snapshotFormat: z.enum(['aria', 'ai']).optional(),
-      refs: z.enum(['role', 'aria']).optional(),
-      interactive: z.boolean().optional(),
-      compact: z.boolean().optional(),
-      depth: z.number().int().nonnegative().optional(),
-      selector: z.string().optional(),
-      frame: z.string().optional(),
-      afterSnapshot: z.strictObject({
-        selector: z.string().trim().min(1).optional(),
-        frame: z.string().trim().min(1).optional(),
-        interactive: z.boolean().optional(),
-        depth: z.number().int().nonnegative().optional(),
-        maxChars: z.number().int().min(1).max(20_000).optional(),
-      }).optional().describe('动作成功后读取精简快照，正文默认最多 4000 字符；只读失败不改变动作的成功状态，不要重复动作'),
-      labels: z.boolean().optional(),
-      urls: z.boolean().optional(),
-      fullPage: z.boolean().optional(),
-      ref: z.string().optional().describe('snapshot 返回的元素 ref'),
-      element: z.string().optional(),
-      type: z.enum(['png', 'jpeg']).optional(),
-      level: z.string().optional(),
-      paths: z.array(z.string()).optional(),
-      inputRef: z.string().optional(),
-      query: elementQuery
-        .optional()
-        .describe('action=upload 时定位文件输入框；字段语义与 act.request.query 一致'),
-      timeoutMs: z.number().int().positive().optional(),
-      dialogId: z.string().optional(),
-      accept: z.boolean().optional(),
-      promptText: z.string().optional(),
-      filter: z.string().optional().describe('action=requests 时按 URL 子串过滤已捕获的请求'),
-      clear: z.boolean().optional().describe('action=requests 时读取后清空缓冲'),
-      extract: ExtractSpecSchema.optional().describe(
-        'action=extract: 按字段 schema 从 DOM 提结构化数据(精确字段时比全页 snapshot 省 token)。' +
-          'fields 的值:string=**纯 CSS 选择器**(取 textContent),取属性/链接用对象 {selector,attr} 或 {selector,type:"href"}。' +
-          '例:{ from:"article.product_pod", multiple:true, fields:{ title:{selector:"h3 a",attr:"title"}, price:".price_color" } }。' +
-          '不要把属性拼进选择器(如 "h3 a@title" 非法);不确定结构先用 snapshot 看 DOM。',
-      ),
-      recipeId: z.string().optional().describe('action=recipe: 要执行的站点配方 id(可先用 siteguide 查可用配方)'),
-      inputs: z.record(z.string(), z.unknown()).optional().describe('action=recipe: 配方输入变量'),
-      site: z.string().optional().describe('action=siteguide / saveRecipe: 站点 host。siteguide 带 site 返回该站指南;**siteguide 省略 site 则列出全部内置站点+可用配方目录**(用于发现有哪些现成配方)。saveRecipe 写到该站的本地层'),
-      recipeDraft: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe('action=recipe: 带 site 试跑候选配方；成功后 action=saveRecipe 保存相同 site 和 recipeDraft。需要 guard 页面校验和末步 expect 结果校验。'),
-      siteGuideDraft: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe('action=saveRecipe: 可选,一并保存的站点指南对象(site/entry/recipes/notes…)'),
-      request: z
-        .object({
-          kind: actKind,
-          targetId: z.string().optional(),
-          ref: z.string().optional(),
-          query: elementQuery
-            .optional()
-            .describe(
-              '语义元素查询，可组合 role/name/text/label/placeholder/testId/css；' +
-                '默认要求唯一匹配，多项结果时用 index 明确选择。',
-            ),
-          doubleClick: z.boolean().optional(),
-          button: z.string().optional(),
-          modifiers: z.array(z.string()).optional(),
-          x: z.number().finite().optional(),
-          y: z.number().finite().optional(),
-          text: z.string().optional(),
-          submit: z.boolean().optional(),
-          slowly: z.boolean().optional(),
-          key: z.string().optional(),
-          delayMs: z.number().int().nonnegative().optional(),
-          startRef: z.string().optional(),
-          endRef: z.string().optional(),
-          values: z.array(z.string()).optional(),
-          fields: z.array(z.record(z.string(), z.unknown())).optional(),
-          width: z.number().int().positive().optional(),
-          height: z.number().int().positive().optional(),
-          timeMs: z.number().int().nonnegative().optional(),
-          selector: z.string().optional(),
-          url: z.string().optional().describe('saveResource 时使用 snapshot(urls:true) 返回的资源 URL'),
-          loadState: z.string().optional(),
-          textGone: z.string().optional(),
-          timeoutMs: z.number().int().positive().optional(),
-          fn: z.string().optional(),
-        })
-        .optional()
-        .describe('action=act 时的具体动作请求'),
-    },
-    handler: async (args) => {
+    inputShape,
+    handler: async (args: Args, signal?: AbortSignal, assertBatchActive?: () => void): Promise<BrowserToolResult> => {
       try {
+        if (args.action === 'batch') return await runBatch(args, signal);
+        if (args.steps !== undefined) return errorResult(args.action, 'steps 仅用于 batch');
         if (args.afterSnapshot && (!['act', 'open', 'navigate', 'upload'].includes(args.action)
           || (args.action === 'act' && args.request?.kind === 'close'))) {
           return errorResult(args.action, 'afterSnapshot 仅用于 act（不含 close）、open、navigate、upload');
@@ -650,7 +776,10 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           }
         }
         let onRecipeDispatch: (() => void) | undefined;
-        const runtime = getRuntime(deps, () => onRecipeDispatch?.());
+        const runtime = getRuntime(deps, () => {
+          assertBatchActive?.();
+          onRecipeDispatch?.();
+        });
         // Block non-web schemes at the boundary: navigate/open to file:// /
         // chrome:// / data: would let the agent reach local files or browser
         // internals. Only the scheme is constrained — localhost/private HTTP
@@ -1117,5 +1246,6 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         };
       }
     },
-  });
+  };
+  registry.register(tool);
 }

@@ -93,7 +93,7 @@ function registerCallToolEntry(server: McpServer, registry: BrowserToolRegistry)
       name: z.string().describe('工具名,从 list_tools 获取(如 browser)'),
       args: jsonObjectArg('工具参数(JSON 对象)。不确定 schema 时可先传 {} 触发错误反馈。'),
     },
-    async ({ name, args }) => registry.call(name, args),
+    async ({ name, args }, { signal }) => registry.call(name, args, signal),
   );
 }
 

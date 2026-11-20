@@ -566,6 +566,8 @@ export interface ResolvedBrowserScreenshot {
 /** Browser automation MCP host deps. Core browser execution is injected by host. */
 export interface BrowserMcpDeps {
   getRuntime(): BrowserControlRuntime;
+  /** Increments when the host replaces the active backend. */
+  getBackendRevision?(): number;
   /**
    * Resolve a successful screenshot runtime result into verified image bytes.
    * The host owns file-system access so this package never receives a generic

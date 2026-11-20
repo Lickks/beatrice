@@ -14,6 +14,7 @@ export interface BrowserToolResult {
 
 export type BrowserToolHandler<T = Record<string, unknown>> = (
   args: T,
+  signal?: AbortSignal,
 ) => Promise<BrowserToolResult>;
 
 export interface BrowserToolDef {
@@ -89,7 +90,7 @@ export class BrowserToolRegistry {
     return Array.from(set);
   }
 
-  async call(name: string, rawArgs: unknown): Promise<BrowserToolResult> {
+  async call(name: string, rawArgs: unknown, signal?: AbortSignal): Promise<BrowserToolResult> {
     const def = this.tools.get(name);
     if (!def) {
       return {
@@ -143,6 +144,6 @@ export class BrowserToolRegistry {
       };
     }
 
-    return def.handler(parsed.data as Record<string, unknown>);
+    return def.handler(parsed.data as Record<string, unknown>, signal);
   }
 }

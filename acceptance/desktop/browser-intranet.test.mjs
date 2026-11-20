@@ -62,3 +62,44 @@ for (const [backend, name] of [['rsb-webview', '侧边栏内置浏览器'], ['ex
     }
   });
 }
+
+test(acc.case('D-2295', '一次浏览器调用打开页面、筛选并读取结果'), async () => {
+  const marker = `acc-batch-${randomUUID()}`;
+  const originalBackend = await page.evaluate(() => window.electronAPI.browserBackend.getState());
+  const site = await serveHtml(`<label for="state">Status</label><select id="state"><option value="">All</option>
+    <option value="open">Open</option></select><ul><li id="result">Unfiltered</li></ul>
+    <script>document.querySelector('#state').addEventListener('change', (event) => {
+      if (event.target.value === 'open') document.querySelector('#result').textContent = '${marker}';
+    });</script>`);
+  let sessionId;
+  try {
+    await page.evaluate(() => window.electronAPI.browserBackend.setKind('rsb-webview'));
+    await openNewDraftForProject(page, project);
+    await chooseEngine(page, 'Claude');
+    await chooseModel(page, 'glm-5.3-flash');
+    await choosePermission(page, '完全访问');
+    const callBrowser = (args) => ({ tool: 'beatrice_browser__call_tool', input: { name: 'browser', args } });
+    await sendChatMessage(page, fake(
+      callBrowser({ action: 'batch', steps: [
+        { action: 'open', url: site.url },
+        { action: 'act', request: { kind: 'select', query: { css: '#state' }, values: ['open'] } },
+        { action: 'extract', extract: { fields: { result: '#result' } } },
+      ] }),
+      { recall: 'acc-batch-[0-9a-f-]{36}' },
+    ));
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    sessionId = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    await page.locator('.msg-stream-items > :not([data-message-placeholder])').last()
+      .getByText(marker, { exact: true }).waitFor({ timeout: 110_000 });
+    await waitSessionIdle(page, sessionId, 20_000);
+  } finally {
+    try {
+      if (sessionId) await deleteSession(page, sessionId);
+    } finally {
+      await site.close();
+      await page.evaluate((state) => state.isOverride
+        ? window.electronAPI.browserBackend.setKind(state.active)
+        : window.electronAPI.browserBackend.reset(), originalBackend);
+    }
+  }
+});

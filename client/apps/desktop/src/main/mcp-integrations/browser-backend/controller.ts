@@ -41,6 +41,10 @@ export class BrowserBackendController implements BrowserBackend {
     return this.router.call(request);
   }
 
+  getRevision(): number {
+    return this.router.getRevision();
+  }
+
   getCurrentBackendKind(): BackendKind {
     return this.router.getCurrentBackendKind();
   }

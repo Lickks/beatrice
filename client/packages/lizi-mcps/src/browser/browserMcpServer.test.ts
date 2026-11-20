@@ -46,6 +46,78 @@ async function makeHarness(
 
 describe('createBrowserMcpServer', () => {
 
+  it('binds a batch to the opened tab and adopts its replacement after navigation', async () => {
+    const h = await makeHarness({}, (request) => {
+      if (request.action === 'open') return { tabId: 'first-tab' };
+      if (request.action === 'navigate') return { targetId: 'next-tab' };
+      return undefined;
+    });
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: {
+        name: 'browser',
+        args: { action: 'batch', profile: 'selected', steps: [
+          { action: 'open', url: 'https://example.com' },
+          { action: 'navigate', url: 'https://example.com/list' },
+          { action: 'act', request: { kind: 'select', query: { label: 'Status' }, values: ['open'] } },
+          { action: 'extract', extract: { multiple: true, from: '.row', fields: { title: 'h2' }, limit: 5 } },
+        ] },
+      } });
+      expect(result.isError).toBe(false);
+      expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({
+        ok: true, targetId: 'next-tab', completedSteps: 4,
+      });
+      expect(h.calls).toMatchObject([
+        { action: 'open', profile: 'selected' },
+        { action: 'navigate', profile: 'selected', targetId: 'first-tab' },
+        { action: 'act', profile: 'selected', targetId: 'next-tab', request: { kind: 'select' } },
+        { action: 'act', profile: 'selected', targetId: 'next-tab', request: { domRead: { kind: 'extract' } } },
+      ]);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each([
+    { action: 'navigate', url: 'file:///somewhere' },
+    { action: 'act', request: { kind: 'evaluate', fn: '() => 1' } },
+    { action: 'act', request: { kind: 'wait', selector: '. ready', fn: '() => true' } },
+    { action: 'act', request: { kind: 'click', ref: 'e1', targetId: 'other-tab' } },
+    { action: 'act', request: { kind: 'select', ref: 'e1' } },
+    { action: 'extract' },
+  ])('rejects an invalid later batch step without opening the page (%j)', async (step) => {
+    const h = await makeHarness();
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: {
+        name: 'browser', args: { action: 'batch', steps: [{ action: 'open', url: 'https://example.com' }, step] },
+      } });
+      expect(result.isError).toBe(true);
+      expect(h.calls).toEqual([]);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each(['backend changed', 'page restricted'])('stops a batch before later steps if %s', async (cause) => {
+    let revision = 0;
+    const h = await makeHarness({
+      getBackendRevision: () => revision,
+      pageReadsRestricted: async () => cause === 'page restricted',
+    }, () => {
+      if (cause === 'backend changed') revision++;
+      return { targetId: 'new-tab' };
+    });
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: {
+        name: 'browser', args: { action: 'batch', steps: [
+          { action: 'open', url: 'https://example.com' },
+          { action: 'read' },
+          { action: 'snapshot' },
+        ] },
+      } });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({
+        ok: false, failedStep: 2, completedSteps: 1,
+      });
+      expect(h.calls).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+
   // Live Google Play role snapshots exceeded maxChars. Verify the production
   // MCP response bounds text and removes hidden refs, while preserving success.
   it.each([undefined, 64])('bounds post-action snapshots even when the runtime ignores maxChars (%s)', async (maxChars) => {

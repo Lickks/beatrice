@@ -2,6 +2,8 @@
 
 只要浏览器操作超出"打开一个页面看一眼",就按下面这个环来做,避免盲点、空转和把上下文撑爆。
 
+已知页面和定位条件时，可用 `browser({action:"batch",steps:[...]})` 一次完成打开、筛选和读取，最多 8 步。第一步 `open` 会把余下步骤固定到新标签页。操作已有页面时使用批次顶层的 `targetId`。步骤可用 `open`、`navigate`、`snapshot`、`act`（click、select、type、wait）、`extract`、`read`。例如对已知筛选框使用内置浏览器的 `act.request.query`，然后用 `extract` 只读取结果区。页面未知时先单独 `snapshot` 取得 ref。失败时查看 `completedSteps` 和 `failedStep`，核对页面后从未执行的步骤继续。
+
 #### 第 0 步:先判断该不该用浏览器
 
 浏览器是**最贵**的通道,动手前先按内容性质选路:
