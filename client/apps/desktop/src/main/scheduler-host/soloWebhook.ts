@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { app } from 'electron';
 import type { Logger, Schedule, Scheduler } from '@cindy/maker-scheduler';
-import { getDeviceId } from '../authManager.js';
 import { captureAwbAccount, createAwbPersonalControlClient } from '../awb/controlPlane.js';
 import { scopedEmployeeTicket } from '../awb/nodeScope.js';
 import { AwbHttpError } from '../awb/httpClient.js';
@@ -27,11 +26,13 @@ function withConnectionOrder<T>(fn: () => Promise<T>): Promise<T> {
 function captureConnection() {
   const readAccount = captureAwbAccount();
   const baseUrl = resolveAwbControlPlaneUrl(readAccount());
-  const deviceId = createHash('sha256').update(getDeviceId()).update('\0').update(app.getPath('userData')).digest('hex');
+  const deviceId = import('../authManager.js').then(({ getDeviceId }) =>
+    createHash('sha256').update(getDeviceId()).update('\0').update(app.getPath('userData')).digest('hex'));
+  void deviceId.catch(() => {});
   const client = createAwbPersonalControlClient();
   const call = async <T>(path: string, method: string, body?: Record<string, unknown>): Promise<T> => {
     readAccount();
-    const response = await client.requestJson<{ result: T }>(`/me/solo-webhooks/${deviceId}${path}`, {
+    const response = await client.requestJson<{ result: T }>(`/me/solo-webhooks/${await deviceId}${path}`, {
       method, body, authenticated: true, timeoutMs: TIMEOUT_MS,
     });
     readAccount();
