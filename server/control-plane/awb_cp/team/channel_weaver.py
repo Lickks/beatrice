@@ -804,11 +804,12 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             _learn_robot(ctx, inst_id, payload)
         cb = parse_callback(payload, inst_id)
         if cb is not None:
-            context, quoted, files = build_context(BRIDGE, cb)
-            cb.msg.context, cb.msg.has_selected_context = context, quoted
-            if files:  # 身份、成员、调用权限都过了引擎才取（multica fork mediaResolver）
-                cb.msg.pending_media = len(files)
-                cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, *spec) for spec in files) if m is not None]
+            if not ce.is_help_command(cb.msg.command_text):
+                context, quoted, files = build_context(BRIDGE, cb)
+                cb.msg.context, cb.msg.has_selected_context = context, quoted
+                if files:  # 身份、成员、调用权限都过了引擎才取（multica fork mediaResolver）
+                    cb.msg.pending_media = len(files)
+                    cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, *spec) for spec in files) if m is not None]
             engine.handle(cb.msg)
         return {"code": 0}
 

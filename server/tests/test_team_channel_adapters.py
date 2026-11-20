@@ -200,6 +200,13 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         assert weaver["bot_name"] == "小E" and weaver["config"]["robot_uid"] == "r1"
         r = c.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"})
         assert r.status_code == 200, r.text
+        # /help 直接回到原群，不要求桥接插件先取聊天记录或引用。
+        before = len(plugin.commands)
+        help_callback = _cb("8", "@小E /help", msgSource=1, groupId=900, msgIds=[103], msg={"rmsg": {"id": 99}})
+        assert c.post("/team/hooks/weaver/callback", json=help_callback, headers={"secret": SECRET}).status_code == 200
+        help_commands = plugin.commands[before:]
+        assert [cmd["url"] for cmd in help_commands] == [wv.IM_SEND_GROUP]
+        assert ce.HELP_TEXT in help_commands[0]["param"]["txt"]
         # 群里 @ 它、引用一条消息、带一张图：上下文、附件进对话
         cb = _cb("8", "@小E 看看这个", msgSource=1, groupId=900, msgIds=[102],
                  msg={"dt": [{"txt": {"v": "@小E 看看这个"}}, {"img": {"src": 55}}], "rmsg": {"id": 99}})

@@ -357,6 +357,10 @@ def parse_issue_command(body: str) -> tuple[str, str] | None:
     return first.strip(), others.rstrip(" \t\n")
 
 
+def is_help_command(body: str) -> bool:
+    return _leading_command(body, "/help") is not None
+
+
 _SENDER_ESCAPES = {"\\": "\\\\", "*": "\\*", "_": "\\_", "[": "\\[", "]": "\\]", "`": "\\`", "<": "&lt;", ">": "&gt;",
                    "&": "&amp;"}
 
@@ -395,6 +399,7 @@ ISSUE_USAGE, AGENT_OFFLINE, AGENT_ARCHIVED, INVOKE_DENIED = (
     "issue_usage", "agent_offline", "agent_archived", "invoke_denied")
 TARGET_UNAVAILABLE, SSH_DISABLED, COMMAND_PENDING, INTERNAL_ERROR = (
     "target_unavailable", "ssh_disabled", "command_pending", "internal_error")
+HELP = "help"
 
 
 @dataclass
@@ -451,6 +456,14 @@ COMMAND_PENDING_TEXT = "⚠️ 数字员工还在处理上一条操作，这条�
 CHAT_INTERNAL_ERROR_TEXT = "⚠️ 内部出错，这条消息没能处理，请再试一次。"
 FRESH_PENDING_TEXT = "✅ 已清空上下文，下一条消息会重新开始。"
 CHAT_STARTED_TEXT = "✅ 已开始新的 Beatrice 对话，下一条消息会进入这个对话。"
+HELP_TEXT = (
+    "**Beatrice 机器人命令**\n\n"
+    "- `/help` 查看命令。\n"
+    "- `/new [消息]` 新开对话，可把消息作为第一条发送。\n"
+    "- `/clear [消息]` 清空数字员工的当前对话上下文，保留聊天记录。\n"
+    "- `/issue <标题>` 创建任务并交给这名数字员工。任务描述可另起一行。\n\n"
+    "群聊中请先 @ 机器人。"
+)
 ISSUE_USAGE_TEXT = "请带上任务标题：\n\n`/issue <标题>`\n\n`[描述]`（可选，另起一行）"
 ISSUE_USAGE_WITH_MEDIA_TEXT = "请加上标题，连同图片重新发送（*图片放在命令前面或后面都可以*）：\n\n`/issue <标题>`\n\n`[描述]`（可选）"
 INVOKE_DENIED_TEXT = "⚠️ 你没有权限运行这名数字员工。如需使用，请联系它的所有者。"
@@ -473,6 +486,8 @@ def binding_prompt(channel_type: str, url: str) -> str:
 
 def reply_text(res: Result, channel_type: str, command_text: str) -> str:
     """引擎对这条消息的处理结论要不要先回一句（运行结果另由 :meth:`Router.on_run_status_changed` 发）。"""
+    if res.outcome == HELP:
+        return HELP_TEXT
     if res.outcome == NEEDS_BINDING:
         return binding_prompt(channel_type, res.binding_url) if res.binding_url else NO_PUBLIC_URL_TEXT
     if res.outcome == INVOKE_DENIED:
@@ -642,6 +657,10 @@ class Router:
         if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
             _audit(session, inst, msg, "invoke_denied")
             return Result(INVOKE_DENIED, "invoke_denied"), None
+
+        # /new 或 /clear 后的正文是发给员工的消息，哪怕它以 /help 开头。
+        if not start_chat and not msg.force_fresh and is_help_command(msg.command_text):
+            return Result(HELP), None
 
         # 7. /issue：建任务指派给这名员工，不进对话（Multica：命令本身不出现在 Chat 里）
         command = None if start_chat else parse_issue_command(msg.command_text)

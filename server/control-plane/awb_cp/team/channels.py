@@ -298,7 +298,8 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
         return user_id
 
     @tool("employee_channel_list", "Chat-app connections of a digital employee (people talk to it from that chat "
-          "app), plus the channel types the administrator has turned on and the config fields each one needs.",
+          "app), plus the channel types the administrator has turned on and the config fields each one needs. "
+          "In DingTalk and Weaver, connected members can send /help to the bot to see its commands.",
           {"employee_id": _EMPLOYEE_REF}, ("employee_id",))
     def employee_channel_list(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
         emp = _employee(session, ident, args["employee_id"])

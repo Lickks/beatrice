@@ -445,6 +445,35 @@ def test_group_needs_mention_and_belongs_to_installer() -> None:
     assert outbox(x)[-1]["direct_user_id"] == "u-new"
 
 
+def test_help_replies_once_without_creating_or_changing_a_chat() -> None:
+    x = setup()
+    assert inbound(x, "/help")["outcome"] == "needs_binding"
+    bind(x, "u-alice", x.alice)
+    assert inbound(x, "/help", chat="g", chat_type="group")["drop_reason"] == "not_addressed"
+    assert inbound(x, "/help", chat="g", chat_type="group", addressed=True, mid="help-g")["outcome"] == "help"
+    assert inbound(x, "/help", chat="g", chat_type="group", addressed=True, mid="help-g")["drop_reason"] == "duplicate"
+    replies = [r for r in outbox(x) if r["text"] == ce.HELP_TEXT]
+    assert len(replies) == 1 and replies[0]["reply_to"] == "help-g"
+    assert all(command in replies[0]["text"] for command in ("/help", "/new", "/clear", "/issue"))
+    with x.h.ctx.session() as s:
+        assert s.scalar(select(tm.TeamChat)) is None
+        assert s.scalar(select(tm.TeamRun)) is None
+
+    started = inbound(x, "/new /help 写进新对话")
+    assert started["outcome"] == "ingested"
+    assert inbound(x, "/clear")["outcome"] == "fresh_pending"
+    assert inbound(x, "/help")["outcome"] == "help"
+    with x.h.ctx.session() as s:
+        binding = s.scalars(select(tm.TeamChannelChatBinding)).one()
+        assert binding.chat_id == started["chat_id"] and binding.pending_fresh
+        message = s.scalars(select(tm.TeamChatMessage)).one()
+        assert message.content == "/help 写进新对话"
+    followed = inbound(x, "/helper")
+    assert followed["outcome"] == "ingested" and followed["chat_id"] == started["chat_id"]
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, followed["run_id"]).force_fresh_session
+
+
 def test_new_and_clear_commands() -> None:
     x = setup()
     bind(x, "u-alice", x.alice)
