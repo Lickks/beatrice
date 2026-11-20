@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useMenuExitSelection } from '@/components/ui/useMenuExitSelection';
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { cn } from '@/lib/utils';
 
@@ -16,6 +17,7 @@ import { TeamTip } from '../components/TeamTip';
 import type { ContextMenuState } from '../components/contextMenu';
 
 export function ProjectMenu({
+  projectId,
   pinned,
   onRename,
   onTogglePin,
@@ -26,6 +28,7 @@ export function ProjectMenu({
   className,
   ctx,
 }: {
+  projectId: string;
   pinned: boolean;
   onRename: () => void;
   onTogglePin: () => void;
@@ -38,9 +41,15 @@ export function ProjectMenu({
   ctx?: ContextMenuState;
 }) {
   const { t } = useTranslation('teamProjects');
+  const renameMenu = useMenuExitSelection<'rename'>(projectId, onRename);
+  const onCloseAutoFocus = (event: Event) => {
+    // Other actions can open a confirmation while this menu is still fading out.
+    event.preventDefault();
+    renameMenu.onCloseAutoFocus(event);
+  };
   const items = (
     <>
-      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => setTimeout(onRename)}>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => renameMenu.queueSelection('rename')}>
         {t('action.rename')}
       </DropdownMenuItem>
       <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={onTogglePin}>
@@ -61,7 +70,7 @@ export function ProjectMenu({
       )}
     </>
   );
-  if (ctx) return ctx.menu(items, { className: 'min-w-[160px]' });
+  if (ctx) return ctx.menu(items, { className: 'min-w-[160px]', onCloseAutoFocus });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -75,8 +84,7 @@ export function ProjectMenu({
           </button>
         </TeamTip>
       </DropdownMenuTrigger>
-      {/* 关菜单不把焦点还给 ⋮，不然「重命名项目」刚出来的输入框会立刻失焦 */}
-      <DropdownMenuContent align="end" className="min-w-[160px]" onCloseAutoFocus={(e) => e.preventDefault()}>
+      <DropdownMenuContent align="end" className="min-w-[160px]" onCloseAutoFocus={onCloseAutoFocus}>
         {items}
       </DropdownMenuContent>
     </DropdownMenu>

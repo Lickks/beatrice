@@ -37,6 +37,7 @@ import { useNavigate } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useMenuExitSelection } from '@/components/ui/useMenuExitSelection';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
@@ -770,6 +771,10 @@ export function CreateIssueDialog({
   const shown = (f: ManualCreateField) => listed.includes(f) || holds[f] || revealed.has(f);
   const defaultOpen = (f: ManualCreateField) => opening === f;
   const hiddenFields = (agent ? QUICK_CREATE_FIELDS : MANUAL_CREATE_FIELDS).filter((f) => !shown(f));
+  const fieldMenu = useMenuExitSelection(open ? `${spaceId}:${mode}` : null, (field: ManualCreateField) => {
+    setRevealed((cur) => new Set(cur).add(field));
+    setOpening(field);
+  });
   const menuIcon: Record<ManualCreateField, ReactNode> = {
     status: <StatusIcon status={catalog.status(draft.status)} />,
     priority: <PriorityIcon priority="none" />,
@@ -792,14 +797,11 @@ export function CreateIssueDialog({
           </button>
         </TeamTip>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="z-[10001] min-w-40" onCloseAutoFocus={(e) => e.preventDefault()}>
+      <DropdownMenuContent align="start" className="z-[10001] min-w-40" onCloseAutoFocus={fieldMenu.onCloseAutoFocus}>
         {hiddenFields.map((f) => (
           <DropdownMenuItem
             key={f}
-            onSelect={() => {
-              setRevealed((cur) => new Set(cur).add(f));
-              setOpening(f);
-            }}
+            onSelect={() => fieldMenu.queueSelection(f)}
           >
             {menuIcon[f]}
             {t(`field.${f === 'due_date' ? 'dueDate' : f === 'start_date' ? 'startDate' : f}`)}

@@ -9,6 +9,7 @@ import { teamQueryClient } from '../query/client';
 import { projectKeys } from '../query/queries';
 import { projectDetailKeys } from '../query/pageQueries';
 import { recentItems, rememberRecent } from '../search/recent';
+import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAnimation';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -260,19 +261,29 @@ describe('ProjectsPage', () => {
   });
 
   it('row menu says 置顶 / 重命名 / 删除 like Solo; rename edits the name in place', async () => {
+    const animate = simulateMenuExitAnimation();
     respond('owner');
     api.patch.mockResolvedValue({ ...PROJECT, title: 'Tapeout 2' });
     renderAt('/team/s1/projects');
     await screen.findByText('Tapeout');
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    animate(menu, 'start');
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual([
       'action.rename',
       'action.pin',
       'action.archiveProject',
       'action.deleteProject',
     ]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
+    const rename = screen.getByRole('menuitem', { name: 'action.rename' });
+    fireEvent.click(rename);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(menu.isConnected).toBe(true);
+    expect(screen.queryByLabelText('field.title')).toBeNull();
+    fireEvent.pointerMove(rename, { pointerType: 'mouse' });
+    animate(menu, 'end');
     const input = await screen.findByLabelText('field.title');
+    expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: 'Tapeout 2' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout 2' }));
@@ -290,6 +301,8 @@ describe('ProjectsPage', () => {
       'action.deleteProject',
     ]);
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
+    expect(await screen.findByLabelText('field.title')).toBe(document.activeElement);
   });
 
   const SECOND = { ...PROJECT, id: 'p2', title: 'Alpha', status: 'planned', priority: 'low', lead_type: null, lead_id: null,

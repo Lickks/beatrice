@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useMenuExitSelection } from '@/components/ui/useMenuExitSelection';
 
 import { teamApi } from '../api';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
@@ -29,6 +30,8 @@ import { ProjectAccessDraft } from './ProjectAccess';
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
+type ExtraProperty = 'lead' | 'start' | 'due';
+const PICKER_KEYS = { lead: 0, start: 0, due: 0 };
 
 export function CreateProjectDialog({
   open,
@@ -55,7 +58,8 @@ export function CreateProjectDialog({
   const [lead, setLead] = useState('');
   const [visibility, setVisibility] = useState<ProjectVisibility>('workspace');
   const [members, setMembers] = useState<string[]>([]);
-  const [extra, setExtra] = useState<'lead' | 'start' | 'due' | null>(null);
+  const [extra, setExtra] = useState<ExtraProperty | null>(null);
+  const [pickerKeys, setPickerKeys] = useState(PICKER_KEYS);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [resources, setResources] = useState<ResourceInput[]>([]);
@@ -65,6 +69,11 @@ export function CreateProjectDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null);
+  const extraMenu = useMenuExitSelection(open ? spaceId : null, (field: ExtraProperty) => {
+    // defaultOpen is read on mount, including when the user picks the same item after Escape.
+    setPickerKeys((keys) => ({ ...keys, [field]: keys[field] + 1 }));
+    setExtra(field);
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -78,6 +87,7 @@ export function CreateProjectDialog({
     setVisibility('workspace');
     setMembers([]);
     setExtra(null);
+    setPickerKeys(PICKER_KEYS);
     setStartDate(null);
     setDueDate(null);
     setResources([]);
@@ -221,20 +231,20 @@ export function CreateProjectDialog({
               memberIds={members} onMembersChange={setMembers}
               requiredIds={[myId, parseLeadKey(lead).lead_type === 'member' ? parseLeadKey(lead).lead_id : null]
                 .filter((id): id is string => Boolean(id))} />
-            {(lead || extra === 'lead') && <LeadPicker actors={actors} value={lead} defaultOpen={extra === 'lead'}
+            {(lead || extra === 'lead') && <LeadPicker key={`lead-${pickerKeys.lead}`} actors={actors} value={lead} defaultOpen={extra === 'lead'}
               onChange={(value) => { setLead(value); setExtra(null); }} />}
-            {(startDate || extra === 'start') && <DateChip start label={t('field.startDate')} value={startDate}
+            {(startDate || extra === 'start') && <DateChip key={`start-${pickerKeys.start}`} start label={t('field.startDate')} value={startDate}
               defaultOpen={extra === 'start'} onChange={(value) => { setStartDate(value); setExtra(null); }} />}
-            {(dueDate || extra === 'due') && <DateChip label={t('field.dueDate')} value={dueDate}
+            {(dueDate || extra === 'due') && <DateChip key={`due-${pickerKeys.due}`} label={t('field.dueDate')} value={dueDate}
               defaultOpen={extra === 'due'} onChange={(value) => { setDueDate(value); setExtra(null); }} />}
             {(!lead || !startDate || !dueDate || !resources.length) && <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="secondary" tone="quiet" size="sm" compact aria-label={t('create.moreProperties')}><Ellipsis size={15} /></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="z-[10001]" onCloseAutoFocus={(event) => event.preventDefault()}>
-                {!lead && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('lead'))}>{t('field.lead')}</DropdownMenuItem>}
-                {!startDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('start'))}>{t('field.startDate')}</DropdownMenuItem>}
-                {!dueDate && <DropdownMenuItem onSelect={() => setTimeout(() => setExtra('due'))}>{t('field.dueDate')}</DropdownMenuItem>}
+              <DropdownMenuContent align="start" className="z-[10001]" onCloseAutoFocus={extraMenu.onCloseAutoFocus}>
+                {!lead && <DropdownMenuItem onSelect={() => extraMenu.queueSelection('lead')}>{t('field.lead')}</DropdownMenuItem>}
+                {!startDate && <DropdownMenuItem onSelect={() => extraMenu.queueSelection('start')}>{t('field.startDate')}</DropdownMenuItem>}
+                {!dueDate && <DropdownMenuItem onSelect={() => extraMenu.queueSelection('due')}>{t('field.dueDate')}</DropdownMenuItem>}
                 {!resources.length && <DropdownMenuItem onSelect={() => setAddingResource(true)}>{t('resource.add')}</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>}

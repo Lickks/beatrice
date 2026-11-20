@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAnimation';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -129,9 +130,15 @@ describe('IssueProperties progressive disclosure', () => {
   });
 
   it('picking a field adds its row and opens its editor right away', async () => {
+    const animate = simulateMenuExitAnimation();
     mount(issue());
     await openAddField();
+    const menu = screen.getByRole('menu');
+    animate(menu, 'start');
     fireEvent.click(screen.getByRole('menuitem', { name: 'field.dueDate' }));
+    expect(menu.isConnected).toBe(true);
+    expect(document.querySelector('[data-date-picker]')).toBeNull();
+    animate(menu, 'end');
     await waitFor(() => expect(screen.getByText('field.dueDate')).toBeTruthy());
     // 日历已经弹出来了（不用再点一次）
     await waitFor(() => expect(document.querySelector('[data-date-picker]')).toBeTruthy());

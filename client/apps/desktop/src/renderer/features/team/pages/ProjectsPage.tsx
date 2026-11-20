@@ -414,6 +414,7 @@ export function ProjectsPage() {
 
   const rowMenu = (p: TeamProject, ctxMenu?: typeof ctx) => (
     <ProjectMenu
+      projectId={p.id}
       ctx={ctxMenu}
       pinned={pinned.has(p.id)}
       onRename={() => setRenaming(p.id)}

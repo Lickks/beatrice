@@ -16,6 +16,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { teamQueryClient } from '../query/client';
+import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAnimation';
 
 type Ed = HTMLElement & { editor: { commands: { focus: (at: string) => void; insertContent: (t: string) => void }; getText: () => string } };
 
@@ -37,7 +38,8 @@ const create = () => screen.getByRole('button', { name: 'action.create' }) as HT
 const open = () =>
   render(
     <IssueCatalogProvider spaceId="s1">
-      <CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />
+      <CreateProjectDialog open onOpenChange={() => {}} spaceId="s1"
+        actors={[{ type: 'member', id: 'alice', name: 'Alice' }]} onCreated={() => {}} />
     </IssueCatalogProvider>,
   );
 const paste = (target: Element, files: File[]) => {
@@ -77,6 +79,55 @@ describe('CreateProjectDialog description', () => {
 });
 
 describe('CreateProjectDialog submit', () => {
+  it('opens the lead picker after More exits and lets the user reopen it after Escape', async () => {
+    const animate = simulateMenuExitAnimation();
+    open();
+    const more = screen.getByRole('button', { name: 'create.moreProperties' });
+    const selectLeadFromMore = async (keyboard: boolean) => {
+      if (keyboard) fireEvent.keyDown(more, { key: 'Enter' });
+      else fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+      const menu = await screen.findByRole('menu');
+      animate(menu, 'start');
+      const item = within(menu).getByRole('menuitem', { name: 'field.lead' });
+      if (keyboard) fireEvent.keyDown(item, { key: 'Enter' });
+      else fireEvent.click(item);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(menu.isConnected).toBe(true);
+      expect(menu.getAttribute('data-state')).toBe('closed');
+      expect(screen.queryByPlaceholderText('picker.search')).toBeNull();
+      fireEvent.pointerMove(item, { pointerType: 'mouse' });
+      animate(menu, 'end');
+      const search = await screen.findByPlaceholderText('picker.search');
+      expect(document.activeElement).toBe(search);
+      return search;
+    };
+
+    const search = await selectLeadFromMore(false);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByPlaceholderText('picker.search')).toBeNull());
+    const reopened = await selectLeadFromMore(true);
+    fireEvent.change(reopened, { target: { value: 'Alice' } });
+    fireEvent.keyDown(reopened, { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    fireEvent.click(create());
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects',
+      expect.objectContaining({ lead_type: 'member', lead_id: 'alice' })));
+  });
+
+  it.each(['startDate', 'dueDate'])('opens the %s calendar after More exits', async (field) => {
+    const animate = simulateMenuExitAnimation();
+    open();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'create.moreProperties' }), { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole('menu');
+    animate(menu, 'start');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: `field.${field}` }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(menu.isConnected).toBe(true);
+    expect(document.querySelector('[data-date-picker]')).toBeNull();
+    animate(menu, 'end');
+    await waitFor(() => expect(document.querySelector('[data-date-picker]')).toBeTruthy());
+  });
+
   it('searches and toggles people for a private project while keeping the creator selected', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/me') return { id: 'creator' };

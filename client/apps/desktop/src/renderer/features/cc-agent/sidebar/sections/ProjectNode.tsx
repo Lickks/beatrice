@@ -37,6 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useMenuExitSelection } from '@/components/ui/useMenuExitSelection';
 import { toast } from '@/lib/toast';
 import { buildProjectDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
@@ -210,6 +211,7 @@ export const ProjectNode = memo(function ProjectNode({
     committedRef.current = false;
     setIsEditingName(true);
   }, [project.displayName]);
+  const renameMenu = useMenuExitSelection<'rename'>(project.projectKey, beginRename);
 
   const commitRename = useCallback(async () => {
     if (committedRef.current) return;
@@ -504,13 +506,12 @@ export const ProjectNode = memo(function ProjectNode({
         <DropdownMenuContent
           align="start"
           sideOffset={2}
+          onCloseAutoFocus={renameMenu.onCloseAutoFocus}
           // 统一菜单 surface(menuStyles):与 SessionItem / Dialogue / 自动化 等同款
           className="min-w-[160px] overflow-hidden"
         >
           <DropdownMenuItem
-            onClick={() => {
-              beginRename();
-            }}
+            onSelect={() => renameMenu.queueSelection('rename')}
             className={MENU_ITEM_CLASS}
           >
             {t('ccAgent.sidebar.projectAction.rename')}

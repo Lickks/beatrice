@@ -23,6 +23,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useMenuExitSelection } from '@/components/ui/useMenuExitSelection';
 import { cn } from '@/lib/utils';
 
 import { PropertyGrid, PropertyRow as Row } from '../../components/PropertyRow';
@@ -284,8 +285,9 @@ export function IssueProperties({
   const allKeys = [...OPTIONAL_KEYS, ...properties.map((p) => `prop:${p.id}`)];
   const visible = (key: string) => mine.keys.has(key) || isSet(issue, key);
   const opens = (key: string) => mine.opening === key;
-  const reveal = (key: string) =>
+  const fieldMenu = useMenuExitSelection(folded ? null : issue.id, (key: string) => {
     setShown({ id: issue.id, keys: new Set([...mine.keys, key]), opening: key });
+  });
   useEffect(() => {
     const missing = allKeys.filter((k) => isSet(issue, k) && !mine.keys.has(k));
     if (missing.length) setShown({ ...mine, keys: new Set([...mine.keys, ...missing]) });
@@ -432,10 +434,10 @@ export function IssueProperties({
               <DropdownMenuContent
                 align="start"
                 className="z-[10001] min-w-44"
-                onCloseAutoFocus={(e) => e.preventDefault()}
+                onCloseAutoFocus={fieldMenu.onCloseAutoFocus}
               >
                 {addable.map((k) => (
-                  <DropdownMenuItem key={k} onSelect={() => reveal(k)}>
+                  <DropdownMenuItem key={k} onSelect={() => fieldMenu.queueSelection(k)}>
                     {k.startsWith('prop:') ? (
                       <SlidersHorizontal className="h-3.5 w-3.5" />
                     ) : (

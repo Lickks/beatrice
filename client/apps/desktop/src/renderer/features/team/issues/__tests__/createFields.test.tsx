@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAnimation';
 
 const { post, get, toastSuccess, toastWarning, navigate } = vi.hoisted(() => ({
   post: vi.fn(), get: vi.fn(), toastSuccess: vi.fn(), toastWarning: vi.fn(), navigate: vi.fn(),
@@ -73,15 +74,21 @@ describe('new issue dialog toolbar fields', () => {
   });
 
   it('moves unticked fields into the menu, and picking one puts it back on the toolbar with its picker open', async () => {
+    const animate = simulateMenuExitAnimation();
     setCreateFieldVisible('s1', 'manual', 'labels', false);
     setCreateFieldVisible('s1', 'manual', 'start_date', false);
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
     expect(toolbar()).not.toContain('field.labels');
     expect(toolbar()).not.toContain('field.startDate');
     openMore();
+    const menu = await screen.findByRole('menu');
+    animate(menu, 'start');
     expect(await screen.findByRole('menuitem', { name: 'field.labels' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'field.startDate' })).toBeTruthy();
     fireEvent.click(screen.getByRole('menuitem', { name: 'field.labels' }));
+    expect(menu.isConnected).toBe(true);
+    expect(document.querySelector('[role="listbox"][aria-label="field.labels"]')).toBeNull();
+    animate(menu, 'end');
     expect(await screen.findByRole('listbox', { name: 'field.labels' })).toBeTruthy();
     expect(toolbar()).toContain('field.labels');
   });
