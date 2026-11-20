@@ -342,7 +342,7 @@
     "failure": "失败原因",
     "timeRange": "起止时间",
     "cacheHit": "缓存命中率",
-    "cacheSavings": "预计缓存节省",
+    "cacheSavingsValue": "预计节省 {{cost}}",
     "branch": "分支",
     "input": "输入",
     "output": "输出",

@@ -342,7 +342,7 @@
     "failure": "失敗原因",
     "timeRange": "起訖時間",
     "cacheHit": "快取命中率",
-    "cacheSavings": "預估快取節省",
+    "cacheSavingsValue": "預估節省 {{cost}}",
     "branch": "分支",
     "input": "輸入",
     "output": "輸出",

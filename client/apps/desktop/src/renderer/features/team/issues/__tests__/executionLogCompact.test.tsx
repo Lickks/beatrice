@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.count !== undefined ? `${k}:${o.count}` : k), i18n: { language: 'zh-CN' } }),
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.count !== undefined ? `${k}:${o.count}` : o?.cost !== undefined ? `${k} ${o.cost}` : k), i18n: { language: 'zh-CN' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
@@ -88,7 +88,10 @@ it('expands a run from its Token bar and shows the split, trigger, branch and da
   const detail = dialog.querySelector('[data-run-details]')!;
   expect(detail.querySelector('[data-usage-part="cacheRead"]')?.textContent).toContain('90$0.0615%');
   expect(detail.textContent).toContain('agent/frontend/demo-1');
-  expect(detail.textContent).toContain('$0.21');
+  expect(detail.textContent).toContain('history.cacheHit86% · history.cacheSavingsValue $0.21');
+  const segments = [...detail.querySelectorAll<HTMLElement>('.rounded-full > span')];
+  expect(segments).toHaveLength(4);
+  expect(segments.reduce((sum, segment) => sum + Number(segment.style.flexGrow), 0)).toBeCloseTo(1);
   expect(within(dialog).getByRole('button', { name: 'transcript' })).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', { name: 'history.collapse' }));
   expect(dialog.querySelector('[data-run-details]')).toBeNull();

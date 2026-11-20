@@ -46,28 +46,35 @@ function RunDetails({ row, id, onTranscript }: { row: TimelineRun; id: string; o
   const promptTokens = usage ? usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens : 0;
   const costParts = TOKEN_PARTS.map((part) => breakdown?.[part.cost] ?? 0);
   const costTotal = costParts.reduce((total, n) => total + n, 0);
-  const when = new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: viewerTz() });
+  const crossesDays = dayKey(row.startMs) !== dayKey(row.endMs);
+  const when = new Intl.DateTimeFormat(i18n.language, {
+    ...(crossesDays && run.completed_at ? { month: 'short', day: 'numeric' } : {}),
+    hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: viewerTz(),
+  });
   const time = [when.format(row.startMs), run.completed_at && when.format(row.endMs)].filter(Boolean).join(' – ');
-  const elapsed = row.workedMs != null ? formatSessionDuration(row.workedMs, tc) : '—';
+  const cache = [
+    promptTokens > 0 && usage ? `${percentOf(usage.cache_read_tokens, promptTokens)}%` : '',
+    breakdown && breakdown.cache_savings_usd > 0
+      ? t('history.cacheSavingsValue', { cost: historyCost(breakdown.cache_savings_usd) }) : '',
+  ].filter(Boolean).join(' · ');
   const info = [
     [t('history.status'), t(`status.${run.status}`, { defaultValue: run.status })],
     ...(run.status === 'failed' ? [[t('history.failure'), failure(run.failure_reason, run.error).label]] : []),
-    [t('history.model'), run.model || '—'],
+    [t('history.model'), run.model || '—', 'sm:hidden'],
+    ...(cache ? [[t('history.cacheHit'), cache]] : []),
     [t('history.timeRange'), time],
-    [t('history.duration'), elapsed],
-    ...(promptTokens > 0 && usage ? [[t('history.cacheHit'), `${percentOf(usage.cache_read_tokens, promptTokens)}%`]] : []),
-    ...(breakdown && breakdown.cache_savings_usd > 0 ? [[t('history.cacheSavings'), historyCost(breakdown.cache_savings_usd)]] : []),
+    [t('history.duration'), row.workedMs != null ? formatSessionDuration(row.workedMs, tc) : '—', 'lg:hidden'],
     ...(run.branch_name ? [[t('history.branch'), run.branch_name]] : []),
   ];
   return (
-    <div id={id} data-run-details className="grid gap-4 rounded-b-md bg-[var(--surface-hover)] px-3 py-3 sm:grid-cols-2 lg:pl-16">
+    <div id={id} data-run-details className="grid gap-4 rounded-b-md bg-[var(--surface-hover)] px-3 py-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-6 lg:pl-[4.375rem]">
       <section className="min-w-0">
         <h3 className="mb-2 font-medium">{t('history.breakdown')}</h3>
         {row.priced && usage ? (
           <>
             {costTotal > 0 && (
               <div className="mb-2 flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-                {costParts.map((value, i) => value > 0 && <span key={i} style={{ flex: value, background: historyColor(i) }} />)}
+                {costParts.map((value, i) => value > 0 && <span key={i} style={{ flexGrow: value / costTotal, flexBasis: 0, background: historyColor(i) }} />)}
               </div>
             )}
             <table className="w-full text-xs tabular-nums">
@@ -107,10 +114,10 @@ function RunDetails({ row, id, onTranscript }: { row: TimelineRun; id: string; o
       <section className="min-w-0">
         <h3 className="mb-2 font-medium">{t('history.runInfo')}</h3>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-          {info.map(([key, value]) => (
-            <div key={key} className="contents">
+          {info.map(([key, value, visibility]) => (
+            <div key={key} className={cn('contents', visibility)}>
               <dt className={cn('break-words', secondary)}>{key}</dt>
-              <dd className="break-words" title={value}>{value}</dd>
+              <dd className={cn('break-words', key === t('history.status') && run.status === 'completed' && STATE.green.icon)} title={value}>{value}</dd>
             </div>
           ))}
         </dl>
@@ -210,7 +217,7 @@ export function RunHistoryList({ rows, now, expandedId, onToggle, onTranscript }
   const today = dayKey(now);
   const yesterday = dayKey(now - 86_400_000);
   return (
-    <div aria-label={t('runList')} className="min-h-40 flex-1 overflow-y-auto px-3 sm:px-5">
+    <div aria-label={t('runList')} className="min-h-40 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 sm:px-5">
       <div className={cn(columns, 'sticky top-0 z-10 border-b bg-[var(--confirm-bg)] py-2 text-[11px]', secondary, divider)} aria-hidden>
         <span className="hidden sm:block">{t('history.time')}</span>
         <span>{t('history.trigger')}</span>

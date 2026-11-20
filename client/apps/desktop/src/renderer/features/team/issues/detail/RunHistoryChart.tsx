@@ -79,7 +79,7 @@ function ShareBand({ title, shares, total, format }: {
     <section aria-label={title} className="min-w-0">
       <p className="text-xs text-[var(--text-secondary)]">{title}</p>
       <div className="my-1.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-        {rows.map((row, i) => <span key={row.key} style={{ flex: row.value, background: historyColor(i) }} />)}
+        {rows.map((row, i) => <span key={row.key} style={{ flexGrow: row.value / total, flexBasis: 0, background: historyColor(i) }} />)}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {rows.map((row, i) => (

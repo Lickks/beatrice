@@ -342,7 +342,7 @@
     "failure": "失敗理由",
     "timeRange": "開始・終了時刻",
     "cacheHit": "キャッシュヒット率",
-    "cacheSavings": "キャッシュによる推定節約額",
+    "cacheSavingsValue": "推定 {{cost}} 節約",
     "branch": "ブランチ",
     "input": "入力",
     "output": "出力",
