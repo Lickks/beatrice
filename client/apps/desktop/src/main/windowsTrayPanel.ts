@@ -98,7 +98,6 @@ export class WindowsTrayPanel {
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     child.webContents.on('will-navigate', event => event.preventDefault());
     child.webContents.on('will-attach-webview', event => event.preventDefault());
-    child.webContents.setZoomFactor(1);
     child.on('blur', () => {
       if (this.child === child) this.close();
     });

@@ -24,7 +24,7 @@ function fixture() {
   } as unknown as WebContents;
   const main = { webContents: sender, isDestroyed: () => false } as BrowserWindow;
   const child = Object.assign(new EventEmitter(), {
-    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), setZoomFactor: vi.fn() }),
+    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() }),
     show: vi.fn(), isVisible: () => true, isDestroyed: () => false,
     destroy: vi.fn(() => child.emit('closed')),
   });
