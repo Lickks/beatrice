@@ -160,8 +160,16 @@ else
       BUILD_ARGS+=(--build-arg "$proxy_arg")
     fi
   done
+  NODE_BUILD_ARGS=("${BUILD_ARGS[@]}")
+  if [[ -n ${AWB_BUILD_OBSCURA_ARCHIVE:-} ]]; then
+    [[ -f $AWB_BUILD_OBSCURA_ARCHIVE && -r $AWB_BUILD_OBSCURA_ARCHIVE ]] || die "Obscura archive is not readable"
+    expected=$(sed -n 's/^ARG OBSCURA_SHA256=//p' "$REPO_ROOT/deploy/docker/Dockerfile")
+    actual=$(sha256sum < "$AWB_BUILD_OBSCURA_ARCHIVE")
+    [[ ${actual%% *} == "$expected" ]] || die "Obscura archive SHA256 does not match the Dockerfile pin"
+    NODE_BUILD_ARGS+=(--secret "id=obscura_archive,src=$AWB_BUILD_OBSCURA_ARCHIVE")
+  fi
   docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
-  docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
+  docker build --provenance=false "${NODE_BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 fi
 
 EXPECTED_CLAUDE_CODE_VERSION=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' "$REPO_ROOT/deploy/docker/Dockerfile")

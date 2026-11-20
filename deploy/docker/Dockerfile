@@ -170,9 +170,14 @@ RUN apt-get update \
 ARG OBSCURA_RELEASE_BASE=https://github.com/h4ckf0r0day/obscura/releases/download
 ARG OBSCURA_VERSION=0.2.7
 ARG OBSCURA_SHA256=11b53d27cd743e00e196e216920e7f3f794cf378e3f1792b8d25d3beabaf9cad
-RUN case "$OBSCURA_RELEASE_BASE" in https://*) ;; *) echo "OBSCURA_RELEASE_BASE must use HTTPS" >&2; exit 1 ;; esac \
-    && curl -fsSL --connect-timeout 20 --max-time 600 --retry 2 -o /tmp/obscura.tar.gz \
-         "${OBSCURA_RELEASE_BASE%/}/v${OBSCURA_VERSION}/obscura-x86_64-linux.tar.gz" \
+RUN --mount=type=secret,id=obscura_archive \
+    if [ -f /run/secrets/obscura_archive ]; then \
+      cp /run/secrets/obscura_archive /tmp/obscura.tar.gz; \
+    else \
+      case "$OBSCURA_RELEASE_BASE" in https://*) ;; *) echo "OBSCURA_RELEASE_BASE must use HTTPS" >&2; exit 1 ;; esac \
+      && curl -fsSL --connect-timeout 20 --max-time 600 --retry 2 -o /tmp/obscura.tar.gz \
+           "${OBSCURA_RELEASE_BASE%/}/v${OBSCURA_VERSION}/obscura-x86_64-linux.tar.gz"; \
+    fi \
     && echo "${OBSCURA_SHA256}  /tmp/obscura.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/obscura.tar.gz -C /usr/local/bin obscura \
     && chmod 0755 /usr/local/bin/obscura \
