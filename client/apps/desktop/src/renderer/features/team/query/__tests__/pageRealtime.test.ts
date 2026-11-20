@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PAGE_RULES } from '../pageRealtime';
 import { employeeKeys, savedViewKeys, usageKeys, wakeupKeys } from '../pageQueries';
+import { workspaceKeys } from '../queries';
 
 const qc = new QueryClient();
 const rule = (type: string) => PAGE_RULES.filter((r) => type.startsWith(r.prefix));
@@ -54,6 +55,19 @@ describe('页面规则：项目详情', () => {
 describe('页面规则：唤醒', () => {
   it('wakeup 事件刷整个唤醒前缀（清单、卡片小标、任务上的规则）', () => {
     expect(keysOf('wakeup:updated')).toEqual([wakeupKeys.all('S')]);
+  });
+
+  it('空间默认开关或指令有变化才刷新唤醒缓存', () => {
+    qc.setQueryData(workspaceKeys.detail('S'), { settings: { system_wakeup_child_done: false } });
+    try {
+      expect(keysOf('space:updated', { space: { settings: { system_wakeup_child_done: false, auto_archive_days: 7 } } }))
+        .toEqual([]);
+      expect(keysOf('space:updated', { space: { settings: {} } })).toEqual([wakeupKeys.all('S')]);
+      expect(keysOf('space:updated', { space: { settings: { system_wakeup_child_done: false, system_wakeup_child_done_instruction: 'Review the result.' } } }))
+        .toEqual([wakeupKeys.all('S')]);
+    } finally {
+      qc.removeQueries({ queryKey: workspaceKeys.detail('S') });
+    }
   });
 
   it('运行属于哪条任务就刷那条任务的规则，且走 1s 合并；没带任务 id 不刷', () => {

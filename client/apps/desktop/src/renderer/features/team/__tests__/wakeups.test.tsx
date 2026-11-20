@@ -7,10 +7,12 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 const me = vi.hoisted(() => ({ current: null as { id: string } | null }));
 const spaceRole = vi.hoisted(() => ({ current: 'owner' }));
+const spaceSettings = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 
 const pick = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown' });
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (orig) => ({
+  ...(await orig<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k),
     i18n: { language: 'en' },
@@ -20,10 +22,14 @@ vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => me.current }));
-vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = '') => `/team/${s}/${p}` }));
+vi.mock('../nav', async (orig) => ({
+  ...(await orig<typeof import('../nav')>()),
+  useTeamSpaceId: () => 's1',
+  teamPath: (s: string, p = '') => `/team/${s}/${p}`,
+}));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../spaces/useSpace', () => ({
-  useSpace: () => ({ space: { id: 's1', role: spaceRole.current, settings: {} }, refresh: vi.fn() }),
+  useSpace: () => ({ space: { id: 's1', role: spaceRole.current, settings: spaceSettings.current }, refresh: vi.fn() }),
 }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: unknown }) => children,
@@ -95,6 +101,8 @@ beforeEach(() => {
   api.patch.mockResolvedValue({});
   confirm.mockClear();
   me.current = null;
+  spaceRole.current = 'owner';
+  spaceSettings.current = {};
 });
 
 afterEach(() => {
@@ -253,6 +261,40 @@ describe('WakeupsSection', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/disable'));
     fireEvent.click(screen.getByRole('switch', { name: 'system.toggle' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: false }));
+  });
+
+  it('opens wakeup history when the child rule is turned off and restores it from there', async () => {
+    let enabled = true;
+    api.get.mockImplementation(async (path: string) => path.endsWith('/system-wakeups/child_done')
+      ? { enabled, space_enabled: true, instruction: '', observed: { total: 2, closed: 1 } }
+      : []);
+    api.put.mockImplementation(async (_path: string, body: { enabled: boolean }) => {
+      enabled = body.enabled;
+    });
+    render(<WakeupsSection issueId="i1" />);
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'system.toggle' }));
+    const history = await screen.findByRole('button', { name: 'ended(1)' });
+    expect(history.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'title0' })).toBeTruthy();
+    expect(screen.getByText('system.turned_off')).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'system.toggle' }));
+    await screen.findByRole('button', { name: 'title1' });
+    expect(screen.queryByRole('button', { name: 'ended(1)' })).toBeNull();
+    expect(api.put).toHaveBeenLastCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: true });
+  });
+
+  it('does not count a child rule held off by the space setting', async () => {
+    api.get.mockImplementation(async (path: string) => path.endsWith('/system-wakeups/child_done')
+      ? { enabled: true, space_enabled: false, instruction: '', observed: { total: 1, closed: 0 } }
+      : []);
+    render(<WakeupsSection issueId="i1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ended(1)' }));
+    expect(screen.getByRole('button', { name: 'title0' })).toBeTruthy();
+    expect(screen.getByText('system.default_off')).toBeTruthy();
+    expect((await screen.findByRole('switch', { name: 'system.toggle' })).getAttribute('aria-checked')).toBe('true');
   });
 
   it('只触发一次且已经触发过的规则不给「立即唤醒」', async () => {
@@ -422,6 +464,7 @@ describe('WorkspaceWakeups', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getAllByTestId('wakeup-inventory-row')).toHaveLength(2));
+    expect(screen.getByText('system.default_on')).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50');
     fireEvent.click(screen.getByLabelText('inventory.select_page'));
     fireEvent.click(screen.getByRole('button', { name: 'inventory.disable_selected' }));
@@ -429,6 +472,20 @@ describe('WorkspaceWakeups', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w2/disable');
     fireEvent.click(screen.getByRole('tab', { name: /inventory.scopes.paused/ }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=paused&offset=0&limit=50'));
+  });
+
+  it.each(['owner', 'admin', 'member'])('shows the space default to %s with a settings link for editors', async (role) => {
+    api.get.mockResolvedValue({ wakeups: [], total: 0, counts: { active: 0, paused: 0, ended: 0 }, offset: 0, limit: 50 });
+    spaceRole.current = role;
+    spaceSettings.current = { system_wakeup_child_done: false };
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+
+    await screen.findByText('inventory.empty');
+    const summary = screen.getByRole('region', { name: 'settings.child_done' });
+    expect(within(summary).getByText('system.default_off')).toBeTruthy();
+    const link = within(summary).queryByRole('link', { name: 'settings.open' });
+    if (role === 'member') expect(link).toBeNull();
+    else expect(link?.getAttribute('href')).toBe('/settings?space=s1&team=wakeups');
   });
 });
 

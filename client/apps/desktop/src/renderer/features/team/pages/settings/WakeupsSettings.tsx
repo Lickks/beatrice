@@ -18,13 +18,11 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { useTeamSpaceId } from '../../nav';
-import { teamQueryClient } from '../../query/client';
-import { spaceChildDoneOptions } from '../../query/pageQueries';
+import { refreshTeamQueries, teamQueryClient } from '../../query/client';
+import { spaceChildDoneOptions, wakeupKeys } from '../../query/pageQueries';
 import { useSpace } from '../../spaces/useSpace';
+import { CHILD_DONE_ENABLED_SETTING, CHILD_DONE_INSTRUCTION_SETTING } from '../../wakeups/model';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
-
-const ON = 'system_wakeup_child_done';
-const INSTRUCTION = 'system_wakeup_child_done_instruction';
 
 export function WakeupsSettings() {
   const { t } = useTranslation('teamWakeups');
@@ -32,17 +30,19 @@ export function WakeupsSettings() {
   const { space, refresh } = useSpace(spaceId);
   const defaults = useQuery(spaceChildDoneOptions(spaceId), teamQueryClient).data ?? null;
   const settings = space?.settings ?? {};
-  const saved = typeof settings[INSTRUCTION] === 'string' ? (settings[INSTRUCTION] as string) : '';
-  const [draft, setDraft] = useState(saved);
+  const saved = settings[CHILD_DONE_INSTRUCTION_SETTING];
+  const savedInstruction = typeof saved === 'string' ? saved : '';
+  const [draft, setDraft] = useState(savedInstruction);
   const [error, setError] = useState(false);
   const [showBuiltin, setShowBuiltin] = useState(false);
-  useEffect(() => setDraft(saved), [saved]);
+  useEffect(() => setDraft(savedInstruction), [savedInstruction]);
   const canEdit = space?.role === 'owner' || space?.role === 'admin';
 
   const patch = async (values: Record<string, unknown>) => {
     try {
       await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, { settings: values });
       refresh();
+      void refreshTeamQueries({ queryKey: wakeupKeys.all(spaceId) });
     } catch {
       toast.error(t('settings.save_error'));
     }
@@ -54,10 +54,10 @@ export function WakeupsSettings() {
       setError(true);
       return;
     }
-    void patch({ [INSTRUCTION]: next || null });
+    void patch({ [CHILD_DONE_INSTRUCTION_SETTING]: next || null });
   };
 
-  const dirty = draft.trim() !== saved.trim();
+  const dirty = draft.trim() !== savedInstruction.trim();
 
   return (
     <SettingsTab>
@@ -71,11 +71,11 @@ export function WakeupsSettings() {
               )}
             </div>
             <Switch
-              checked={settings[ON] !== false}
+              checked={settings[CHILD_DONE_ENABLED_SETTING] !== false}
               disabled={!space || !canEdit}
               aria-label={t('settings.enabled')}
               // null 删掉这个键 = 回到默认开启
-              onCheckedChange={(checked) => void patch({ [ON]: checked ? null : false })}
+              onCheckedChange={(checked) => void patch({ [CHILD_DONE_ENABLED_SETTING]: checked ? null : false })}
             />
           </div>
           {/* 默认指令要手动保存：取消 / 保存在输入框下面，不放标题行 */}
@@ -120,7 +120,7 @@ export function WakeupsSettings() {
             {canEdit && (
               <div className="flex justify-end gap-2">
                 <Button size="sm" variant="secondary" disabled={!dirty} onClick={() => {
-                  setDraft(saved);
+                  setDraft(savedInstruction);
                   setError(false);
                 }}>
                   {t('settings.cancel')}

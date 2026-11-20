@@ -71,7 +71,7 @@ const autopilot = (over: Record<string, unknown> = {}) => ({
 
 function serve(routes: Record<string, unknown>) {
   api.get.mockImplementation(async (path: string) => {
-    if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+    if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member', settings: {} };
     if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
     if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Bot', avatar: '', owner_id: 'u-bob', can_invoke: true, archived_at: null }];
     if (path === '/team/v1/spaces/s1/squads' || path === '/team/v1/spaces/s1/projects') return [];
@@ -251,6 +251,7 @@ describe('AutopilotsPage', () => {
     expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'page.tabWakeups' }));
     expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
+    expect(await screen.findByText('system.default_on')).toBeTruthy();
   });
 
   it('shows the last run as status dot + time, says why it failed on hover and opens its issue', async () => {

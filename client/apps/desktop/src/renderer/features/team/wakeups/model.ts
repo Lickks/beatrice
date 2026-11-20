@@ -100,6 +100,8 @@ export interface Inventory {
 export const WAKEUP_INSTRUCTION_MAX_BYTES = 12000;
 /** 子任务全部结束规则的指令字节上限，与 Server triggers.CHILD_DONE_INSTRUCTION_MAX 一致 */
 export const CHILD_DONE_INSTRUCTION_MAX_BYTES = 4000;
+export const CHILD_DONE_ENABLED_SETTING = 'system_wakeup_child_done';
+export const CHILD_DONE_INSTRUCTION_SETTING = 'system_wakeup_child_done_instruction';
 
 export interface SystemChildDone {
   id: string | null;

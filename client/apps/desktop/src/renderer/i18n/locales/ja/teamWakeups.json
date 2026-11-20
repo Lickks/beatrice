@@ -295,6 +295,7 @@
   },
   "settings": {
     "title": "ウェイクアップ",
+    "open": "ウェイクアップ設定を開く",
     "child_done": "サブタスクが終了したとき",
     "instruction": "デフォルトの指示",
     "instruction_placeholder": "空欄の場合は組み込みの指示を使用します",

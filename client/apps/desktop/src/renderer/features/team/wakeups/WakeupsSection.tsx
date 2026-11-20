@@ -1,7 +1,7 @@
 /**
  * 任务详情侧栏的「唤醒」区（照 Multica issues/components/wakeups-section.tsx）：
  * 当前规则 + 折叠的历史；每行是触发与目标摘要、执行状态，右侧开关 / 取消本次执行 / 再次启用 / 重新设置时间；
- * 点开是详情弹层（指令编辑、触发记录、立即唤醒、删除）。有子任务时顶上是系统规则「子任务结束时唤醒负责人」。
+ * 点开是详情弹层（指令编辑、触发记录、立即唤醒、删除）。有子任务时显示系统规则「子任务结束时唤醒负责人」，关闭时归入历史。
  *
  *   <WakeupsSection issueId={issue.id} closed={isTerminal} defaultEmployeeId={assigneeEmployeeId} />
  *
@@ -433,7 +433,12 @@ function WakeupRow({
 }
 
 /** 系统规则：子任务（某一阶段）全部结束时唤醒负责人。只能在任务上开关、改指令。 */
-function SystemRow({ issueId, rule, onChanged }: { issueId: string; rule: SystemChildDone; onChanged: () => void }) {
+function SystemRow({ issueId, rule, onChanged, onTurnedOff }: {
+  issueId: string;
+  rule: SystemChildDone;
+  onChanged: () => void;
+  onTurnedOff?: () => void;
+}) {
   const { t } = useTranslation('teamWakeups');
   const [draft, setDraft] = useState<string | null>(null);
   const tooLong = draft !== null && new TextEncoder().encode(draft).length > CHILD_DONE_INSTRUCTION_MAX_BYTES;
@@ -519,7 +524,10 @@ function SystemRow({ issueId, rule, onChanged }: { issueId: string; rule: System
         </PopoverContent>
       </Popover>
       <div className="flex min-h-8 shrink-0 items-center pr-1">
-        <Switch checked={rule.enabled} aria-label={t('system.toggle')} onCheckedChange={(enabled) => void put({ enabled })} />
+        <Switch checked={rule.enabled} aria-label={t('system.toggle')} onCheckedChange={(enabled) => {
+          if (!enabled) onTurnedOff?.();
+          void put({ enabled });
+        }} />
       </div>
     </div>
   );
@@ -556,13 +564,16 @@ export function WakeupsSection({
   if (closed && rules.length === 0 && !failed) return null;
   const current = rules.filter(isCurrentWakeup);
   const history = rules.filter((w) => !isCurrentWakeup(w));
-  const showSystem = !closed && system && system.observed.total > 0;
+  const systemRule = !closed && system && system.observed.total > 0 ? system : null;
+  const currentSystem = systemRule?.enabled && systemRule.space_enabled ? systemRule : null;
+  const historicalSystem = currentSystem ? null : systemRule;
+  const historyCount = history.length + (historicalSystem ? 1 : 0);
 
   return (
     <section id={WAKEUPS_SECTION_ID} aria-label={t('title')}>
       <SidebarSectionHeader
         title={t('title')}
-        count={current.length + (showSystem ? 1 : 0)}
+        count={current.length + (currentSystem ? 1 : 0)}
         open={open}
         onToggle={() => setOpen(!open)}
         actions={!closed && <WakeupCreate issueId={issueId} defaultEmployeeId={defaultEmployeeId} onCreated={load} />}
@@ -575,11 +586,13 @@ export function WakeupsSection({
             </button>
           )}
           {closed && <p className="px-2 text-12 text-[var(--text-tertiary)]">{t('closed_hint')}</p>}
-          {showSystem && system && <SystemRow issueId={issueId} rule={system} onChanged={load} />}
+          {currentSystem && (
+            <SystemRow issueId={issueId} rule={currentSystem} onChanged={load} onTurnedOff={() => setHistoryOpen(true)} />
+          )}
           {current.map((w) => (
             <WakeupRow key={w.id} wakeup={w} closed={closed} onChanged={load} />
           ))}
-          {history.length > 0 && (
+          {historyCount > 0 && (
             <>
               <button
                 type="button"
@@ -588,9 +601,10 @@ export function WakeupsSection({
                 className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-12 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
               >
                 <ChevronRight size={12} className={cn(CHEVRON_MOTION, historyOpen && 'rotate-90')} aria-hidden />
-                {t('ended', { count: history.length })}
+                {t('ended', { count: historyCount })}
               </button>
               <Collapse open={historyOpen}>
+                {historicalSystem && <SystemRow issueId={issueId} rule={historicalSystem} onChanged={load} />}
                 {history.map((w) => (
                   <WakeupRow key={w.id} wakeup={w} closed={closed} onChanged={load} />
                 ))}

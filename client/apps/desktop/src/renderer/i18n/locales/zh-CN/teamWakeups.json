@@ -295,6 +295,7 @@
   },
   "settings": {
     "title": "唤醒",
+    "open": "打开唤醒设置",
     "child_done": "子任务结束时",
     "instruction": "默认指令",
     "instruction_placeholder": "留空则使用内置指令",

@@ -295,6 +295,7 @@
   },
   "settings": {
     "title": "Wakeups",
+    "open": "Open wakeup settings",
     "child_done": "When sub-issues end",
     "instruction": "Default instruction",
     "instruction_placeholder": "Leave empty to use the built-in instruction",

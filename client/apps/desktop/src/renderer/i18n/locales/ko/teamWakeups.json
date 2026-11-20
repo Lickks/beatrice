@@ -295,6 +295,7 @@
   },
   "settings": {
     "title": "웨이크업",
+    "open": "웨이크업 설정 열기",
     "child_done": "하위 이슈가 끝날 때",
     "instruction": "기본 지시",
     "instruction_placeholder": "비워 두면 내장 지시를 사용합니다",

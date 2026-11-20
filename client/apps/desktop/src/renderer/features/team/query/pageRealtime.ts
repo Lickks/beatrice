@@ -6,8 +6,10 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { projectKeys } from './queries';
+import { projectKeys, workspaceKeys } from './queries';
 import { autopilotKeys, channelKeys, employeeKeys, goalKeys, quickActionKeys, savedViewKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
+import type { SpaceDetail } from '../spaces/useSpace';
+import { CHILD_DONE_ENABLED_SETTING, CHILD_DONE_INSTRUCTION_SETTING } from '../wakeups/model';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -74,6 +76,20 @@ export const PAGE_RULES: Rule[] = [
   { prefix: 'issue_view:', keys: (s) => inSpace(s, savedViewKeys.all) },
   // 唤醒：清单、卡片上的小标、任务上的规则 / 触发记录一起刷
   { prefix: 'wakeup:', keys: (s) => inSpace(s, wakeupKeys.all) },
+  {
+    prefix: 'space:updated',
+    keys: (spaceId, event, queryClient) => {
+      const settings = (payloadOf(event) as { space?: Pick<SpaceDetail, 'settings'> }).space?.settings;
+      if (!spaceId || !settings) return [];
+      const previous = queryClient.getQueryData<SpaceDetail>(workspaceKeys.detail(spaceId))?.settings;
+      if (previous) {
+        const sameEnabled = (previous[CHILD_DONE_ENABLED_SETTING] !== false) === (settings[CHILD_DONE_ENABLED_SETTING] !== false);
+        const sameInstruction = (previous[CHILD_DONE_INSTRUCTION_SETTING] ?? '') === (settings[CHILD_DONE_INSTRUCTION_SETTING] ?? '');
+        if (sameEnabled && sameInstruction) return [];
+      }
+      return [wakeupKeys.all(spaceId)];
+    },
+  },
   // 任务上的规则：这次运行属于该任务 / 任务自己或其父任务变了（子任务开关、挂摘、换负责人都会改系统规则在等什么）
   {
     prefix: 'run:',

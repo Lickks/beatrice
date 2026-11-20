@@ -3,14 +3,14 @@
  * 范围 进行中 / 已暂停 / 已结束；来源 / 触发 / 唤醒对象筛选 + 搜索（任务编号、标题、数字员工）；
  * 列 规则 / 任务 / 触发 / 目标 / 来源 / 状态 / 运行状态 / 近 7 天运行；
  * 每行悬停出铅笔（原地改指令），行尾直接是开关 / 取消本次执行 / 再次启用 / 重新设置时间，系统规则也能开关；
- * 页头「新建唤醒」先挑任务、再填同一份表单；也能批量停用勾选的规则（逐条调停用接口，失败的保留勾选可重试）。每 10 秒再取一次（照 Multica，下次触发时间、剩余时间靠它走）。
+ * 页头「新建唤醒」先挑任务、再填同一份表单；批量停用失败的规则保留勾选，可重试。清单跟随实时事件更新。
  * 范围是表格上方的筛选 chip（和任务列表同款），表格和「自动化」页签是同一种卡片表格。
  */
-import { ChevronDown, ChevronLeft, Pencil, Plus, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ListChecks, Pencil, Plus, Search } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
@@ -27,10 +27,12 @@ import { IssueSearchList } from '../issues/detail/IssueSearchList';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
-import { teamPath, useTeamSpaceId } from '../nav';
+import { teamPath, teamSettingsPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueWakeupsOptions, wakeupInventoryOptions, wakeupKeys } from '../query/pageQueries';
+import { useSpace } from '../spaces/useSpace';
 import {
+  CHILD_DONE_ENABLED_SETTING,
   childDonePath,
   describeTrigger,
   wakeupPath,
@@ -235,6 +237,7 @@ export function WorkspaceWakeups(props: { onTotal?: (total: number) => void } = 
 function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }) {
   const { t } = useTranslation('teamWakeups');
   const spaceId = useTeamSpaceId();
+  const { space } = useSpace(spaceId);
   const navigate = useNavigate();
   const { confirm } = useConfirmDialog();
   const names = useConditionNames();
@@ -329,6 +332,30 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
 
   return (
     <div className="flex flex-col gap-3" data-testid="workspace-wakeups">
+      {space && (
+        <section
+          aria-label={t('settings.child_done')}
+          className={cn(SETTINGS_CARD_CLASS, 'flex-row flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5')}
+        >
+          <div className="flex min-w-0 flex-auto items-start gap-2">
+            <ListChecks size={16} className="mt-0.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+            <div className="min-w-0">
+              <h2 className="text-13 font-medium">{t('settings.child_done')}</h2>
+              <p className="text-12 text-[var(--text-secondary)]">
+                {t(space.settings[CHILD_DONE_ENABLED_SETTING] === false ? 'system.default_off' : 'system.default_on')}
+              </p>
+            </div>
+          </div>
+          {(space.role === 'owner' || space.role === 'admin') && (
+            <Link
+              to={teamSettingsPath(spaceId, 'wakeups')}
+              className="shrink-0 rounded-sm text-12 text-[var(--text-primary)] hover:underline focus-visible:outline-2"
+            >
+              {t('settings.open')}
+            </Link>
+          )}
+        </section>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="tablist">
           {SCOPES.map((s) => (
