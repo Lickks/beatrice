@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新带来图文使用指南，并改善了会话续接、额度显示和文件改动预览。请配合 Beatrice 2.0.0 服务端使用。",
+      "intro": "本次更新开放 Team 模式，带来「问 Beatrice」、Windows 托盘和图文使用指南，并改善了断线续接和文件预览。请配合 Beatrice 2.0.0 服务端使用。",
       "topics": [
         {
           "id": "team-mode",
@@ -13,6 +13,31 @@
           "id": "user-guide",
           "category": "feature",
           "title": "在浏览器打开 Beatrice 图文使用指南"
+        },
+        {
+          "id": "ask-beatrice",
+          "category": "feature",
+          "title": "在个人和团队模式的底栏打开「问 Beatrice」浮窗"
+        },
+        {
+          "id": "windows-tray",
+          "category": "feature",
+          "title": "在 Windows 托盘查看额度、任务动态和用量，并选择显示的额度来源"
+        },
+        {
+          "id": "solo-webhooks",
+          "category": "feature",
+          "title": "个人自动化可以用签名 Webhook 接收外部事件"
+        },
+        {
+          "id": "manual-pr-links",
+          "category": "feature",
+          "title": "把对话里的 PR 或 MR 加到任务顶栏，随时查看状态和详情"
+        },
+        {
+          "id": "feedback-notifications",
+          "category": "feature",
+          "title": "反馈收到回复或状态更新时，左上角菜单会提醒"
         },
         {
           "id": "quota-balance-rounding",
@@ -58,6 +83,21 @@
           "id": "menu-and-toast-motion",
           "category": "improvement",
           "title": "优化下拉菜单和提示条的进出场动画"
+        },
+        {
+          "id": "mcp-draft",
+          "category": "improvement",
+          "title": "返回任务后，交互卡片会恢复填写到一半的表单"
+        },
+        {
+          "id": "running-follow-up",
+          "category": "improvement",
+          "title": "可设置运行期间发出的后续消息默认排队或插话"
+        },
+        {
+          "id": "browser-page-reading",
+          "category": "improvement",
+          "title": "浏览器工具能连续打开、操作并读取同一标签页的正文"
         },
         {
           "id": "forked-session-resume",
@@ -158,11 +198,21 @@
           "id": "collaboration-context",
           "category": "fix",
           "title": "让 AI 在对话中开启协同后，主助手能接着原来的上下文继续"
+        },
+        {
+          "id": "connection-recovery",
+          "category": "fix",
+          "title": "会话短暂断线后接回原来一轮的输出"
+        },
+        {
+          "id": "updater-stall",
+          "category": "fix",
+          "title": "更新包下载持续过慢时换连接并从断点继续"
         }
       ]
     },
     "en": {
-      "intro": "This update adds an illustrated user guide and improves conversation recovery, quota displays, and change previews. Use it with Beatrice Server 2.0.0.",
+      "intro": "This update opens Team mode, adds Ask Beatrice, a Windows tray panel, and an illustrated user guide, and improves reconnection and file previews. Use it with the Beatrice 2.0.0 server.",
       "topics": [
         {
           "id": "team-mode",
@@ -173,6 +223,31 @@
           "id": "user-guide",
           "category": "feature",
           "title": "Open the illustrated Beatrice user guide in your browser"
+        },
+        {
+          "id": "ask-beatrice",
+          "category": "feature",
+          "title": "Open Ask Beatrice from the bottom bar in Solo and Team mode"
+        },
+        {
+          "id": "windows-tray",
+          "category": "feature",
+          "title": "View quotas, task activity, and usage in the Windows tray and choose which quota sources appear"
+        },
+        {
+          "id": "solo-webhooks",
+          "category": "feature",
+          "title": "Trigger Solo automations with signed webhooks from external services"
+        },
+        {
+          "id": "manual-pr-links",
+          "category": "feature",
+          "title": "Add pull requests or merge requests from a conversation to the task header to track their status and details"
+        },
+        {
+          "id": "feedback-notifications",
+          "category": "feature",
+          "title": "See when your feedback gets a reply or status update in the top-left menu"
         },
         {
           "id": "quota-balance-rounding",
@@ -218,6 +293,21 @@
           "id": "menu-and-toast-motion",
           "category": "improvement",
           "title": "Dropdowns and toasts animate more smoothly as they appear and disappear"
+        },
+        {
+          "id": "mcp-draft",
+          "category": "improvement",
+          "title": "Resume filling in an interactive card when you return to a task"
+        },
+        {
+          "id": "running-follow-up",
+          "category": "improvement",
+          "title": "Choose whether follow-up messages queue by default or reach a running task directly"
+        },
+        {
+          "id": "browser-page-reading",
+          "category": "improvement",
+          "title": "The browser tool can open, interact with, and read a page in the same tab"
         },
         {
           "id": "forked-session-resume",
@@ -318,6 +408,16 @@
           "id": "collaboration-context",
           "category": "fix",
           "title": "The lead keeps its conversation context after the AI starts collaboration mid-session"
+        },
+        {
+          "id": "connection-recovery",
+          "category": "fix",
+          "title": "Reconnect to the original response after a brief connection drop"
+        },
+        {
+          "id": "updater-stall",
+          "category": "fix",
+          "title": "Resume a slow update download over a new connection"
         }
       ]
     }
