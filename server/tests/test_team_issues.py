@@ -73,8 +73,8 @@ def test_numbering_prefix_defaults_and_status_validation() -> None:
     custom = e.patch(b["id"], status="qa").json()["result"]
     assert (custom["status_category"], custom["status_name"]) == ("started", "QA")
     statuses = e.req("GET", f"/spaces/{e.space}/statuses").json()["result"]
-    assert [s["key"] for s in statuses] == ["backlog", "todo", "in_progress", "in_review", "blocked", "done",
-                                            "cancelled", "qa"]
+    assert [s["key"] for s in statuses] == ["backlog", "todo", "in_progress", "in_review", "blocked", "qa",
+                                            "done", "cancelled"]
     # 新任务排在同状态列最前
     c = e.create(title="third")
     assert c["position"] < a["position"]
