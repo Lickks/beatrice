@@ -22,7 +22,7 @@ const triggerClass = 'inline-flex h-6 min-w-0 shrink-0 items-center gap-1.5 roun
 
 export function QuickChatBar({ children, leading }: { children?: ReactNode; leading?: ReactNode }) {
   return (
-    <footer data-testid="quick-chat-bar" className="relative z-40 flex h-[29px] shrink-0 items-center justify-between gap-3 border-t border-sidebar-border bg-sidebar px-3 text-xs text-[var(--text-secondary)]">
+    <footer data-testid="quick-chat-bar" className="relative z-40 flex h-[29px] shrink-0 items-center justify-between gap-3 border-t border-sidebar-border bg-transparent px-3 text-xs text-[var(--text-secondary)]">
       <div className="min-w-0">{leading}</div>
       {children}
     </footer>
@@ -150,7 +150,7 @@ export function QuickChatActions({
   return (
     <div className="flex min-w-0 items-center justify-end gap-1">
       {tabs.slice(0, 3).map((chat) => (
-        <div key={chat.id} className="group flex min-w-0 max-w-40 items-center rounded-md bg-[var(--surface-chip)]">
+        <div key={chat.id} className="group flex min-w-0 max-w-40 items-center rounded-md">
           <button type="button" aria-pressed={chat.id === openId}
             title={status(chat) ? status(chat) + ' · ' + chat.title : chat.title}
             className={cn(triggerClass, 'shrink aria-pressed:text-[var(--text-primary)]')}
