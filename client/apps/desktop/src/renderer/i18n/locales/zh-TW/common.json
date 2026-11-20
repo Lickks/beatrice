@@ -1,5 +1,9 @@
 {
   "trayPanel": {
+    "back": "返回",
+    "traySettings": "系統匣設定",
+    "sources": "顯示的額度來源",
+    "sourcesHidden": "已隱藏所有額度來源",
     "mine": "我的額度",
     "quota": "額度概覽",
     "updated": "{{time}} 更新",

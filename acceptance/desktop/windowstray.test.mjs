@@ -22,6 +22,10 @@ if (-not $process) { throw '找不到 Beatrice-dev 主窗口' }
 $process.MainWindowHandle.ToInt64()
 return
 ` : ''}
+${action === 'assert-visible' ? `
+if (-not [TrayTest.Mouse]::IsWindowVisible([IntPtr]${mainHandle})) { throw '托盘左键未打开主窗口' }
+return
+` : ''}
 ${action === 'assert-hidden' ? `
 if ([TrayTest.Mouse]::IsWindowVisible([IntPtr]${mainHandle})) { throw '托盘操作恢复了主窗口' }
 return
@@ -84,9 +88,9 @@ if (-not $open -or -not $quit) { throw '托盘右键菜单缺少打开或退出'
   });
 }
 
-async function showPanel(page, action = 'click') {
+async function showPanel(page) {
   const popup = page.context().waitForEvent('page', { timeout: 7000 });
-  trayAction(action);
+  trayAction('hover');
   const child = await popup;
   await child.getByRole('heading', { name: '额度概览' }).waitFor({ timeout: 7000 });
   await child.getByRole('button', { name: '今日用量' }).waitFor();
@@ -118,10 +122,14 @@ test(acc.case('D-2297', 'Windows 托盘浮窗在 Solo / Team 打开、关闭和�
     assert.ok(Number.isSafeInteger(mainHandle) && mainHandle !== 0);
     await close();
     trayAction('away');
-    panel = await showPanel(page, 'hover');
+    panel = await showPanel(page);
     trayAction('assert-hidden', mainHandle);
     trayAction('inside');
-    await panel.waitForTimeout(500);
+    await panel.getByRole('button', { name: '设置', exact: true }).click();
+    await panel.getByRole('heading', { name: '托盘设置' }).waitFor();
+    trayAction('assert-hidden', mainHandle);
+    await panel.getByRole('button', { name: '返回' }).click();
+    await panel.getByRole('heading', { name: '额度概览' }).waitFor();
     assert.equal(panel.isClosed(), false, '移入浮窗后应保持显示');
     const hoveredAway = panel.waitForEvent('close');
     trayAction('away');
@@ -131,8 +139,8 @@ test(acc.case('D-2297', 'Windows 托盘浮窗在 Solo / Team 打开、关闭和�
     const dismissed = panel.waitForEvent('close');
     await panel.keyboard.press('Escape');
     await dismissed;
-    panel = await showPanel(page);
-    await panel.getByRole('button', { name: '打开 Beatrice' }).click();
+    trayAction('click');
+    trayAction('assert-visible', mainHandle);
     await switcher.waitFor();
     await press(switcher);
     const team = page.locator('[role="menuitem"][aria-keyshortcuts]').first();

@@ -41,7 +41,7 @@ export function trayPanelBounds(anchor: Rectangle, workArea: Rectangle): Rectang
 }
 
 export class WindowsTrayPanel {
-  private pending: { sender: WebContents; anchor: Rectangle; activate: boolean; timer: NodeJS.Timeout } | null = null;
+  private pending: { sender: WebContents; anchor: Rectangle; timer: NodeJS.Timeout } | null = null;
   private child: BrowserWindow | null = null;
   private opener: WebContents | null = null;
   private hoverTimer: NodeJS.Timeout | undefined;
@@ -54,8 +54,7 @@ export class WindowsTrayPanel {
     });
     ipcMain.on(WINDOWS_TRAY_PANEL_ACTIVATE, (event) => {
       if (event.sender !== this.opener || event.senderFrame !== event.sender.mainFrame) return;
-      this.close();
-      this.focusMain();
+      this.openMainWindow();
     });
   }
 
@@ -64,7 +63,7 @@ export class WindowsTrayPanel {
     const anchor = resolveAnchor(bounds);
     this.hoverTimer = setTimeout(() => {
       this.hoverTimer = undefined;
-      if (contains(anchor, screen.getCursorScreenPoint())) this.open(main, anchor, false);
+      if (contains(anchor, screen.getCursorScreenPoint())) this.open(main, anchor);
     }, HOVER_DELAY_MS);
   }
 
@@ -73,25 +72,16 @@ export class WindowsTrayPanel {
     this.hoverTimer = undefined;
   }
 
-  click(main: BrowserWindow | null, bounds: Rectangle): void {
-    this.cancelHover();
-    if (this.pending) {
-      this.pending.activate = true;
-      return;
-    }
-    if (this.child?.isVisible()) {
-      this.stopWatchingCursor();
-      this.child.focus();
-      return;
-    }
-    this.open(main, resolveAnchor(bounds), true);
+  openMainWindow(): void {
+    this.close();
+    this.focusMain();
   }
 
-  private open(main: BrowserWindow | null, anchor: Rectangle, activate: boolean): void {
+  private open(main: BrowserWindow | null, anchor: Rectangle): void {
     if (!main || main.isDestroyed() || main.webContents.isLoadingMainFrame()) return;
     const sender = main.webContents;
     const timer = setTimeout(() => this.close(), 1800);
-    this.pending = { sender, anchor, activate, timer };
+    this.pending = { sender, anchor, timer };
     sender.send(WINDOWS_TRAY_PANEL_OPEN);
   }
 
@@ -177,15 +167,11 @@ export class WindowsTrayPanel {
     if (!child || request?.sender !== sender) return;
     clearTimeout(request.timer);
     this.pending = null;
-    if (request.activate) {
-      child.show();
-    } else {
-      if (!contains(request.anchor, screen.getCursorScreenPoint())) {
-        this.close();
-        return;
-      }
-      child.showInactive();
-      this.watchCursor(child, request.anchor);
+    if (!contains(request.anchor, screen.getCursorScreenPoint())) {
+      this.close();
+      return;
     }
+    child.showInactive();
+    this.watchCursor(child, request.anchor);
   }
 }

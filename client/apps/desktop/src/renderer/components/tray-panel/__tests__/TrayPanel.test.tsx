@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TrayPanel } from '../TrayPanel';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
@@ -35,6 +35,8 @@ vi.mock('../trayActivity', () => {
   };
 });
 
+afterEach(() => localStorage.removeItem('beatrice.windowsTray.hiddenQuotaSources'));
+
 describe('Windows tray contents', () => {
   it('shows personal, Claude and Codex quotas and opens personal usage history', () => {
     const open = vi.fn();
@@ -56,5 +58,22 @@ describe('Windows tray contents', () => {
     fireEvent.click(screen.getByRole('button', { name: 'trayPanel.today' }));
     expect(screen.getByText('30', { exact: false, selector: '.beatrice-tray-today' })).toBeTruthy();
     view.unmount();
+  });
+
+  it('keeps settings in the tray and remembers hidden sources when reopened', () => {
+    const open = vi.fn();
+    const view = render(<TrayPanel spaceId={null} open={open} />);
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.settings' }));
+    expect(screen.getByRole('heading', { name: 'trayPanel.traySettings' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'Claude Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.back' }));
+    expect(screen.queryByRole('meter', { name: 'Claude Code' })).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    view.unmount();
+
+    const next = render(<TrayPanel spaceId="demo" open={open} />);
+    expect(screen.queryByRole('meter', { name: 'Claude Code' })).toBeNull();
+    expect(screen.getByRole('meter', { name: 'Codex' })).toBeTruthy();
+    next.unmount();
   });
 });

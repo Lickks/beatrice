@@ -2421,8 +2421,8 @@ function ensureWindowsTray(): boolean {
       tray.on('mouse-enter', () => windowsTrayPanel.hover(mainWindowRef, iconTray.getBounds()));
       tray.on('mouse-leave', () => windowsTrayPanel.cancelHover());
     }
-    tray.on('click', (_event, bounds) => {
-      if (windowsTrayPanel) windowsTrayPanel.click(mainWindowRef, bounds);
+    tray.on('click', () => {
+      if (windowsTrayPanel) windowsTrayPanel.openMainWindow();
       else focusMainWindow();
     });
     tray.on('right-click', () => openWindowsTrayMenu());

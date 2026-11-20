@@ -82,7 +82,7 @@ export function WindowsTrayPanelHost({ router }: { router: ReturnType<typeof cre
   return createPortal(
     ownerId ? <TrayPanel spaceId={spaceId} open={open} /> : (
       <main className="beatrice-tray-panel">
-        <TrayPanelFooter open={open} signedOut />
+        <TrayPanelFooter open={open} />
       </main>
     ),
     child.document.body,

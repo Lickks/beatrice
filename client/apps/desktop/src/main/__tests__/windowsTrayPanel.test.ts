@@ -31,8 +31,7 @@ function fixture() {
   const main = { webContents: sender, isDestroyed: () => false } as BrowserWindow;
   const child = Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() }),
-    show: vi.fn(), showInactive: vi.fn(), focus: vi.fn(),
-    isVisible: () => true, isDestroyed: () => false,
+    showInactive: vi.fn(), isDestroyed: () => false,
     getBounds: () => ({ x: 1260, y: 330, width: 340, height: 532 }),
     destroy: vi.fn(() => child.emit('closed')),
   });
@@ -61,9 +60,11 @@ describe('Windows tray panel', () => {
   });
 
   it('only opens for a tray request and accepts ready and activation from the opener main frame', () => {
+    vi.useFakeTimers();
     const { panel, main, sender, child, focusMain, anchor, event } = fixture();
     expect(panel.allow(sender, 'about:blank', WINDOWS_TRAY_PANEL_FRAME)).toEqual({ action: 'deny' });
-    panel.click(main, anchor);
+    panel.hover(main, anchor);
+    vi.advanceTimersByTime(350);
     expect(sender.send).toHaveBeenCalledWith(WINDOWS_TRAY_PANEL_OPEN);
     listeners.get(WINDOWS_TRAY_PANEL_ACTIVATE)?.(event);
     expect(focusMain).not.toHaveBeenCalled();
@@ -71,9 +72,9 @@ describe('Windows tray panel', () => {
     expect(panel.allow(sender, 'about:blank', WINDOWS_TRAY_PANEL_FRAME)).toMatchObject({ action: 'allow' });
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.({ sender, senderFrame: {} });
-    expect(child.show).not.toHaveBeenCalled();
+    expect(child.showInactive).not.toHaveBeenCalled();
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
-    expect(child.show).toHaveBeenCalledOnce();
+    expect(child.showInactive).toHaveBeenCalledOnce();
     listeners.get(WINDOWS_TRAY_PANEL_ACTIVATE)?.(event);
     expect(child.destroy).toHaveBeenCalledOnce();
     expect(sender.send).toHaveBeenCalledWith(WINDOWS_TRAY_PANEL_CLOSED);
@@ -81,8 +82,10 @@ describe('Windows tray panel', () => {
   });
 
   it('dismisses the visible panel when focus moves away', () => {
+    vi.useFakeTimers();
     const { panel, main, sender, child, focusMain, anchor, event } = fixture();
-    panel.click(main, anchor);
+    panel.hover(main, anchor);
+    vi.advanceTimersByTime(350);
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
     child.emit('blur');
@@ -100,7 +103,6 @@ describe('Windows tray panel', () => {
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
     expect(child.showInactive).toHaveBeenCalledOnce();
-    expect(child.show).not.toHaveBeenCalled();
 
     getCursorScreenPoint.mockReturnValue({ x: 1515, y: 865 });
     panel.cancelHover();
@@ -115,7 +117,7 @@ describe('Windows tray panel', () => {
     expect(focusMain).not.toHaveBeenCalled();
   });
 
-  it('cancels a short hover and focuses only the panel when the user clicks', () => {
+  it('cancels a short hover and closes the preview when the user opens the main window', () => {
     vi.useFakeTimers();
     const { panel, main, sender, child, focusMain, anchor, event } = fixture();
     panel.hover(main, anchor);
@@ -125,22 +127,20 @@ describe('Windows tray panel', () => {
 
     panel.hover(main, anchor);
     vi.advanceTimersByTime(350);
-    panel.click(main, anchor);
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
-    expect(child.show).toHaveBeenCalledOnce();
-    panel.click(main, anchor);
-    expect(child.focus).toHaveBeenCalledOnce();
-    expect(child.destroy).not.toHaveBeenCalled();
-    expect(focusMain).not.toHaveBeenCalled();
-    panel.close();
+    panel.openMainWindow();
+    expect(child.destroy).toHaveBeenCalledOnce();
+    expect(focusMain).toHaveBeenCalledOnce();
   });
 
   it('keeps the main window hidden if the renderer never opens the panel', () => {
     vi.useFakeTimers();
     const { panel, main, anchor, focusMain } = fixture();
-    panel.click(null, anchor);
-    panel.click(main, anchor);
+    panel.hover(null, anchor);
+    vi.advanceTimersByTime(350);
+    panel.hover(main, anchor);
+    vi.advanceTimersByTime(350);
     vi.advanceTimersByTime(1800);
     expect(focusMain).not.toHaveBeenCalled();
   });

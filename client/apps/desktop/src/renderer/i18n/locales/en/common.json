@@ -1,5 +1,9 @@
 {
   "trayPanel": {
+    "back": "Back",
+    "traySettings": "Tray settings",
+    "sources": "Displayed quota sources",
+    "sourcesHidden": "All quota sources are hidden",
     "mine": "My allowance",
     "quota": "Allowance",
     "updated": "Updated {{time}}",

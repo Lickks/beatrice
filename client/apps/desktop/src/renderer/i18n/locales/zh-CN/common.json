@@ -1,5 +1,9 @@
 {
   "trayPanel": {
+    "back": "返回",
+    "traySettings": "托盘设置",
+    "sources": "显示的额度来源",
+    "sourcesHidden": "已隐藏所有额度来源",
     "mine": "我的额度",
     "quota": "额度概览",
     "updated": "{{time}} 更新",

@@ -94,3 +94,15 @@ body.beatrice-tray-document {
 .beatrice-tray-open { display: flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 20px; background: hsl(var(--foreground)); color: hsl(var(--background)); font-size: 12px; font-weight: 650; }
 .beatrice-tray-icon { display: grid; place-items: center; padding: 4px; border-radius: 6px; color: var(--tray-muted); }
 .beatrice-tray-icon:hover { color: inherit; background: hsl(var(--muted)); }
+
+.beatrice-tray-header .beatrice-tray-settings-title { margin: 0; font-size: 15px; }
+.beatrice-tray-settings-label { margin: 7px 0 8px; font-size: 12px; color: var(--tray-muted); }
+.beatrice-tray-source-list { border: 1px solid var(--tray-line); border-radius: 11px; padding: 0 10px; }
+.beatrice-tray-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+}
+.beatrice-tray-source + .beatrice-tray-source { border-top: 1px solid var(--tray-line); }
