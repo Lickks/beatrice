@@ -23,6 +23,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 
 import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/components/new-chat/ComposerListNodes';
 
+import { PreviewSequenceProvider } from '../../issues/attachments';
 import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamMarkdown } from '../../issues/mentions';
 import { CommentEditor, markdownToDoc, TeamMention } from '../CommentEditor';
@@ -66,19 +67,36 @@ it('opens an inline attachment through the editor modifier click and keeps the d
   const oldAPI = window.electronAPI;
   window.electronAPI = { openExternal, team: { readBlob } } as never;
   try {
-    const { dom, view } = await mount(<CommentEditor lists initial="看这份 [验收清单.txt](attachment://tblob_check)。" label="desc" {...noop} />);
+    const { dom } = await mount(<CommentEditor lists initial="看这份 [验收清单.txt](attachment://tblob_check) 和[外部说明](https://example.com/guide)。" label="desc" {...noop} />);
     const link = dom.querySelector('a[href="attachment://tblob_check"]');
     if (!link) throw new Error('编辑器未保留附件链接');
-    const click = new MouseEvent('click', { ctrlKey: true, cancelable: true });
-    Object.defineProperty(click, 'target', { value: link });
-    act(() => { view.someProp('handleClick', (handle) => handle(view, 1, click)); });
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(false);
     expect(await screen.findByText('预览正文')).toBeTruthy();
     expect(readBlob).toHaveBeenCalledWith('tblob_check', expect.any(String));
     expect(openExternal).not.toHaveBeenCalled();
-    expect(click.defaultPrevented).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'action.close' }));
     expect(dom.textContent).toContain('验收清单.txt');
     expect(screen.queryByText('预览正文')).toBeNull();
+    fireEvent.click(dom.querySelector('a[href="https://example.com/guide"]')!, { metaKey: true });
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/guide');
+  } finally {
+    window.electronAPI = oldAPI;
+  }
+});
+
+it('takes the filename and type from the task attachment when the link text is only a label', async () => {
+  const readBlob = vi.fn().mockResolvedValue(new TextEncoder().encode('来自任务附件的正文'));
+  const oldAPI = window.electronAPI;
+  window.electronAPI = { team: { readBlob } } as never;
+  try {
+    const { dom } = await mount(
+      <PreviewSequenceProvider items={[{ id: 'a1', blob_id: 'tblob_check', filename: '验收清单.txt', content_type: 'text/plain', size_bytes: 32 }]}>
+        <CommentEditor lists initial="看[这份资料](attachment://tblob_check)。" label="desc" {...noop} />
+      </PreviewSequenceProvider>,
+    );
+    fireEvent.click(dom.querySelector('a[href="attachment://tblob_check"]')!, { metaKey: true });
+    expect(await screen.findByText('来自任务附件的正文')).toBeTruthy();
+    expect(screen.getByText('验收清单.txt')).toBeTruthy();
   } finally {
     window.electronAPI = oldAPI;
   }

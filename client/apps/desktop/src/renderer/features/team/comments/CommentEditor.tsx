@@ -475,19 +475,21 @@ export const CommentEditor = forwardRef<
         insertMarkdown(view, from, to, text);
         return true;
       },
-      handleClick: (_view, _pos, event) => {
-        // 直接点只放光标，Cmd / Ctrl 点附件则在编辑器上打开查看器。
-        const a = (event.target as HTMLElement | null)?.closest?.('a[href]');
-        if (!lists || !a || !(event.metaKey || event.ctrlKey)) return false;
-        const href = a.getAttribute('href') ?? '';
-        const blobId = previewBlobId(href);
-        if (blobId) {
+      handleDOMEvents: {
+        click: (_view, event) => {
+          // 在实际 click 中取消浏览器打开新页的默认操作。
+          const a = (event.target as HTMLElement | null)?.closest?.('a[href]');
+          if (!lists || !a || !(event.metaKey || event.ctrlKey)) return false;
+          const href = a.getAttribute('href') ?? '';
+          const blobId = previewBlobId(href);
           event.preventDefault();
-          if (!handlers.current.openPreviewItem?.(blobId)) setAttachmentPreview(previewFile(blobId, a.textContent?.trim() || blobId));
-        } else {
-          void window.electronAPI?.openExternal(href);
-        }
-        return true;
+          if (blobId) {
+            if (!handlers.current.openPreviewItem?.(blobId)) setAttachmentPreview(previewFile(blobId, a.textContent?.trim() || blobId));
+          } else {
+            void window.electronAPI?.openExternal(href);
+          }
+          return true;
+        },
       },
       handleDrop: (view, event) => {
         const drag = event as DragEvent;
