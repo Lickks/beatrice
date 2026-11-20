@@ -105,20 +105,6 @@ it.each(['button', 'Enter'] as const)(
 );
 
 
-it('sends from quick ask with the existing model and permission while hiding the pickers', async () => {
-  const onSend = vi.fn().mockResolvedValue(true);
-  const view = render(<ChatInput {...props} quickAsk onSend={onSend}
-    initialModel="gpt-6-astra" initialProviderId="openai" initialEffort="medium" initialPermissionMode="default" />);
-  await waitFor(() => expect(view.container.querySelector('[contenteditable]')).not.toBeNull());
-  const editor = view.container.querySelector('[contenteditable]') as HTMLElement & { editor: Editor };
-  await act(async () => { editor.editor.commands.setContent('<p>Quick question</p>'); });
-  expect(screen.queryByTestId('model-selector')).toBeNull();
-  expect(screen.queryByTestId('permission-selector')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'newChat.sendButton.send' }));
-  await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-  expect(onSend.mock.calls[0].slice(0, 4)).toEqual(['Quick question', 'gpt-6-astra', 'medium', 'default']);
-});
-
 const queuedMessage = {
   clientId: 'queue-edit-test',
   text: 'Queued message',

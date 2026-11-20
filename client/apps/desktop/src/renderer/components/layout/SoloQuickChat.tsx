@@ -164,7 +164,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
           </header>
           <div className={cn('min-h-0 flex-1', sessionId && 'chat-rail-compact')}>
             {sessionId && open && sessionId !== mainSessionId && (
-              <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar quickAsk navigationMode="sidebar-embedded" />
+              <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar hideUsage navigationMode="sidebar-embedded" />
             )}
             {hasDraft && (
               <div hidden={Boolean(sessionId)} className="h-full">

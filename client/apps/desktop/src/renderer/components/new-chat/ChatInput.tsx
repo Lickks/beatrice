@@ -719,8 +719,6 @@ interface ChatInputProps {
   onRememberedEffortChange?: (modelId: string, effort: Effort) => void;
   /** Enables wrapping for narrow split-pane layouts such as Orca. Defaults to false. */
   compactToolbar?: boolean;
-  /** Compact quick conversation: keep the editor and delivery controls. */
-  quickAsk?: boolean;
   /** 强制使用紧凑单行工具栏；容器测宽也会自动进入同一状态。 */
   narrowToolbar?: boolean;
   /**
@@ -1072,7 +1070,6 @@ export function ChatInput({
   rememberedEffortByModel,
   onRememberedEffortChange,
   compactToolbar = false,
-  quickAsk = false,
   narrowToolbar = false,
   denseToolbar = false,
   visualVariant = 'default',
@@ -7392,7 +7389,6 @@ export function ChatInput({
   }, [showPromptPreview]);
   // 可见推荐本身就是一次可发送输入:按钮点击时会先把它同步写入正文,再走现有发送链。
   const canSend = hasComposerPayload || showRecommendationOverlay;
-  const showModelControls = !quickAsk || !activeModel || noConnectedSource || selectedSourceDisconnected;
   const sendButtonDisabled = queueEditActive
     ? Boolean(disabled || sendDispatchInFlight || (!hasMessage && !hasAttachments))
     : Boolean(
@@ -7944,7 +7940,7 @@ export function ChatInput({
                   />
                 )}
                 {/* 「+」只负责合成打开统一建议面板；内容与输入 @ 完全共用。 */}
-                {!quickAsk && <ExtraDirsButton
+                <ExtraDirsButton
                   extraDirsCount={(extraDirs ?? []).length}
                   hasReferenceDirs={!settingsLocked && onExtraDirsChange !== undefined}
                   open={syntheticAtOpen}
@@ -7980,8 +7976,8 @@ export function ChatInput({
                   disabled={composerEditorLocked}
                   dense={effectiveDenseToolbar}
                   visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
-                />}
-                {!quickAsk && <PermissionSelector
+                />
+                <PermissionSelector
                   permissionMode={activePermissionMode}
                   onPermissionModeChange={handlePermissionModeChange}
                   vendorKey={vendorKey}
@@ -7993,8 +7989,8 @@ export function ChatInput({
                   dense={effectiveDenseToolbar}
                   iconOnly={useUltraCompactToolbar}
                   visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
-                />}
-                {showModelControls && useNarrowToolbar && !useCompactMiddleToolbar && <>{middleToolbarSlot}</>}
+                />
+                {useNarrowToolbar && !useCompactMiddleToolbar && <>{middleToolbarSlot}</>}
               </div>
               <div
                 className={cn(
@@ -8007,13 +8003,13 @@ export function ChatInput({
                       : 'flex min-w-0 shrink items-center justify-end gap-2',
                 )}
               >
-                {showModelControls && (!useNarrowToolbar || useCompactMiddleToolbar) &&
+                {(!useNarrowToolbar || useCompactMiddleToolbar) &&
                   (useCompactMiddleToolbar ? (
                     (compactMiddleToolbarSlot ?? <>{middleToolbarSlot}</>)
                   ) : (
                     <>{middleToolbarSlot}</>
                   ))}
-                {showModelControls && <div className="min-w-[64px] shrink">
+                <div className="min-w-[64px] shrink">
                   {/* 已建任务的模型快照未到时不挂选择器:没有可信的标签,不能拿默认模型冒充。 */}
                   {!sessionModelLoading && <ModelSelector
                     // 选中态一律是会话 / 草稿持有的 **wire model id**(sessions.model 或
@@ -8154,7 +8150,7 @@ export function ChatInput({
                     // settings/CreateWorker 不传该 prop → Radix 回退,不 morph。
                     useMorphPopover
                   />}
-                </div>}
+                </div>
                 <div
                   className={
                     useNarrowToolbar
