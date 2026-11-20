@@ -18,6 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
+from websockets.frames import Frame, Opcode
+from websockets.server import ServerProtocol
+from websockets.sync.server import ServerConnection, serve
 
 from awb_cp.team import channel_dingtalk as dt
 from awb_cp.team import channel_engine as ce
@@ -844,6 +847,58 @@ def wait_until(predicate, timeout: float = 2.0) -> None:
             return
         time.sleep(0.01)
     raise AssertionError("condition not reached in time")
+
+
+@pytest.mark.parametrize("reply_to_ping", [True, False], ids=["idle-peer", "unresponsive-peer"])
+def test_connector_uses_websocket_heartbeat_without_application_messages(monkeypatch, reply_to_ping):
+    monkeypatch.setattr(dt, "STREAM_PING_INTERVAL_SEC", 0.2)
+    monkeypatch.setattr(dt, "STREAM_PING_TIMEOUT_SEC", 0.4)
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    send_frame = ServerProtocol.send_frame
+    pongs = 0
+    still_alive = threading.Event()
+
+    def observe_pong(protocol: ServerProtocol, frame: Frame) -> None:
+        nonlocal pongs
+        if frame.opcode is Opcode.PONG:
+            if not reply_to_ping:
+                return
+            pongs += 1
+            if pongs == 7:
+                still_alive.set()
+        send_frame(protocol, frame)
+
+    monkeypatch.setattr(ServerProtocol, "send_frame", observe_pong)
+    stop = threading.Event()
+
+    def idle(_ws: ServerConnection) -> None:
+        # No application messages. The protocol handles Ping/Pong on its own.
+        stop.wait(5)
+
+    with serve(idle, "127.0.0.1", 0, ping_interval=None) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        url = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
+        monkeypatch.setattr(dt, "open_stream", lambda *_: url)
+        channel = make_channel(handler=lambda msg: None)
+        channel_stop, thread, errors = run_connect(channel)
+        try:
+            if reply_to_ping:
+                wait_until(lambda: still_alive.is_set() or not thread.is_alive(), timeout=4)
+                assert errors == []
+                assert still_alive.is_set()
+            else:
+                thread.join(4)
+                assert not thread.is_alive()
+                assert len(errors) == 1
+                assert "keepalive ping timeout" in str(errors[0])
+        finally:
+            channel_stop.set()
+            stop.set()
+            thread.join(3)
+            server.shutdown()
+            worker.join(3)
+            assert not thread.is_alive()
 
 
 # multica: ws_connector_test.go TestConnector_CallbackInvokesHandlerAndAcks

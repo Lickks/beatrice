@@ -172,7 +172,7 @@ def validate_credentials(values: dict[str, str]) -> None:
 
 BOT_TOPIC = "/v1.0/im/bot/messages/get"
 STREAM_PING_INTERVAL_SEC = 30.0
-STREAM_READ_DEADLINE_SEC = 90.0
+STREAM_PING_TIMEOUT_SEC = 60.0
 STREAM_WRITE_TIMEOUT_SEC = 10.0
 
 
@@ -1268,23 +1268,20 @@ class DingTalkChannel:
         url = open_stream(self.app_key, self.app_secret)
         try:
             ws = ws_connect(url, open_timeout=10, ping_interval=STREAM_PING_INTERVAL_SEC,
-                            ping_timeout=STREAM_READ_DEADLINE_SEC - STREAM_PING_INTERVAL_SEC,
+                            ping_timeout=STREAM_PING_TIMEOUT_SEC,
                             close_timeout=STREAM_WRITE_TIMEOUT_SEC, max_size=4 << 20)
         except Exception as error:  # noqa: BLE001
             raise RuntimeError(f"dingtalk stream: dial failed ({type(error).__name__})") from error
         with ws:
             ready()
-            idle_since = time.monotonic()
             while not stop.is_set():
                 try:
                     raw = ws.recv(timeout=1.0)
                 except TimeoutError:
-                    if time.monotonic() - idle_since > STREAM_READ_DEADLINE_SEC:
-                        raise RuntimeError("dingtalk stream: read: no frame within the read deadline") from None
+                    # recv() 等的是应用消息。连接存活由 WebSocket 的 Ping/Pong 判断。
                     continue
                 except ConnectionClosed as error:
                     raise RuntimeError(f"dingtalk stream: read: {error}") from error
-                idle_since = time.monotonic()
                 if self._frame(ws, raw):
                     return
 
