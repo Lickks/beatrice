@@ -56,15 +56,17 @@ function* walkSourceFiles(dir: string): Generator<string> {
   }
 }
 
+// Like the other source-contract tests, collect the repository snapshot once.
+const violations: string[] = [];
+for (const file of walkSourceFiles(SRC_ROOT)) {
+  const rel = path.relative(SRC_ROOT, file);
+  if (!ALLOWED_FILES.has(rel) && PATTERN.test(fs.readFileSync(file, 'utf8'))) {
+    violations.push(rel);
+  }
+}
+
 describe('端点类 import.meta.env 只允许出现在白名单文件', () => {
   it('src 下无越权直接读取', () => {
-    const violations: string[] = [];
-    for (const file of walkSourceFiles(SRC_ROOT)) {
-      const rel = path.relative(SRC_ROOT, file);
-      if (ALLOWED_FILES.has(rel)) continue;
-      const content = fs.readFileSync(file, 'utf8');
-      if (PATTERN.test(content)) violations.push(rel);
-    }
     expect(
       violations,
       `以下文件直接读取端点类 import.meta.env(应改走 getClientEndpoint / electronAPI.clientEndpoints):\n${violations.join('\n')}`,
