@@ -6,6 +6,7 @@
     "addMember": "新增成員",
     "removeMember": "移除{{name}}",
     "manager": "管理存取權限",
+    "requiredMember": "必選成員",
     "employeeNotice": "數位員工的擁有者和執行發起人都在名單內，員工才能在此專案中執行。",
     "makePublic": "向團隊空間公開",
     "makePublicHint": "團隊空間中的成員都能看到此專案及其任務、留言和附件。",

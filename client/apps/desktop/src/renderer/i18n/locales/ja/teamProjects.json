@@ -6,6 +6,7 @@
     "addMember": "メンバーを追加",
     "removeMember": "{{name}}を削除",
     "manager": "アクセス管理者",
+    "requiredMember": "必須メンバー",
     "employeeNotice": "デジタル社員の所有者と実行を開始した人の両方が、プロジェクトのメンバーである必要があります。",
     "makePublic": "チームスペースに公開",
     "makePublicHint": "チームスペースの全メンバーが、このプロジェクトとタスク、コメント、添付ファイルを閲覧できます。",

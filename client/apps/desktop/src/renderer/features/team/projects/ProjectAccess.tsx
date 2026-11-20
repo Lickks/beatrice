@@ -1,21 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
-import { Globe, Lock, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { ChevronDown, Globe, Lock, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { selectTriggerClass } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AccessRadioGroup } from '../components/AccessRadioGroup';
-import { ActorField, ActorMultiField, actorOption } from '../components/ActorField';
+import { actorOption } from '../components/ActorField';
 import { TeamTip } from '../components/TeamTip';
-import { PropertyButton } from '../issues/pickers';
+import { OptionsPicker, PropertyButton } from '../issues/pickers';
 import { teamQueryClient } from '../query/client';
 import { projectKeys } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
@@ -34,7 +34,31 @@ export function PrivateProjectLock() {
   );
 }
 
-function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immutable, managerId, canManage, busy }: {
+function AccessPopover({ value, align, portalContainer, open, onOpenChange, children }: {
+  value: ProjectVisibility;
+  align: 'start' | 'end';
+  portalContainer?: HTMLElement | null;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('teamProjects');
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <PropertyButton aria-label={t('access.label')} icon={value === 'private' ? <Lock size={14} /> : <Globe size={14} />}
+          label={t(`access.${value}`)} />
+      </PopoverTrigger>
+      <PopoverContent align={align} collisionPadding={8} portalContainer={portalContainer}
+        className="z-[10001] w-72 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] space-y-1.5 overflow-y-auto rounded-[10px] p-3 text-13 leading-[18px]">
+        <p className="font-semibold">{t('access.label')}</p>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immutable, managerId, canManage, busy, draft, portalContainer }: {
   spaceId: string;
   value: ProjectVisibility;
   setValue: (value: ProjectVisibility) => void;
@@ -44,56 +68,82 @@ function AccessFields({ spaceId, value, setValue, memberIds, changeMembers, immu
   managerId?: string | null;
   canManage: boolean;
   busy?: boolean;
+  draft?: boolean;
+  portalContainer?: HTMLElement | null;
 }) {
   const { t } = useTranslation('teamProjects');
   const { members } = useSpace(spaceId);
-  const radioGroup = useId();
   const known = new Map(members.map((member) => [member.user_id, member]));
   const listed = [...new Set(memberIds)];
+  const candidates = members.filter((member) => member.kind !== 'ai').map((member) => member.user_id);
+  const optionIds = draft ? [...new Set([...candidates, ...listed])] : candidates.filter((id) => !listed.includes(id));
+  const nameFor = (id: string) => known.get(id)?.display_name || known.get(id)?.username || id;
+  const remove = (id: string) => changeMembers(listed.filter((memberId) => memberId !== id));
   return (
-    <div className="space-y-2">
-      <p className="font-medium">{t('access.label')}</p>
-      {(['workspace', 'private'] as const).map((choice) => (
-        <label key={choice} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 hover:bg-[var(--surface-hover)]">
-          <input type="radio" name={radioGroup} checked={value === choice} disabled={!canManage || busy} onChange={() => setValue(choice)} />
-          {choice === 'private' ? <Lock size={14} /> : <Globe size={14} />}
-          {t(`access.${choice}`)}
-        </label>
-      ))}
+    <>
+      <AccessRadioGroup
+        compact
+        label={t('access.label')}
+        options={[
+          { value: 'workspace', label: t('access.workspace'), icon: Globe },
+          { value: 'private', label: t('access.private'), icon: Lock },
+        ]}
+        value={value}
+        onChange={setValue}
+        disabled={!canManage || busy}
+      />
       {value === 'private' && (
         <>
           {canManage && (
-            <ActorField
-              ariaLabel={t('access.addMember')}
-              placeholder={t('access.addMember')}
-              value=""
-              disabled={busy}
-              options={members.filter((member) => member.kind !== 'ai' && !listed.includes(member.user_id))
-                .map((member) => actorOption('member', member.user_id, member.display_name || member.username, member.user_id))}
-              onChange={(id) => changeMembers([...listed, id])}
-            />
+            draft && !optionIds.length ? (
+              <p className="text-xs text-[var(--text-secondary)]">{t('access.noMembers')}</p>
+            ) : (
+              <OptionsPicker
+                portalContainer={portalContainer}
+                ariaLabel={t('access.addMember')}
+                options={optionIds.map((id) => actorOption('member', id, nameFor(id), id, { disabled: immutable.includes(id) }))}
+                selected={draft ? listed : []}
+                multiple={draft}
+                width="w-[var(--radix-popover-trigger-width)]"
+                onSelect={(id) => (listed.includes(id) ? remove(id) : changeMembers([...listed, id]))}
+                trigger={(
+                  <button type="button" disabled={busy} data-placeholder=""
+                    className={cn(selectTriggerClass('sm'), 'h-[30px] w-full rounded-[7px] px-2 text-xs')}>
+                    <span className="min-w-0 flex-1 truncate text-left">{t('access.addMember')}</span>
+                    <ChevronDown size={13} className="shrink-0" aria-hidden />
+                  </button>
+                )}
+              />
+            )
           )}
-          <ul className="max-h-52 space-y-1 overflow-auto">
-            {listed.map((id) => {
-              const name = known.get(id)?.display_name || known.get(id)?.username || id;
-              return (
-                <li key={id} className="flex min-w-0 items-center gap-2 rounded px-2 py-1">
-                  <ActorFace type="member" id={id} name={name} />
-                  <span title={name} className="min-w-0 flex-1 truncate">{name}</span>
-                  {managerId === id && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('access.manager')}</span>}
-                  {canManage && !immutable.includes(id) && (
-                    <button type="button" disabled={busy} aria-label={t('access.removeMember', { name })}
-                      className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
-                      onClick={() => changeMembers(listed.filter((uid) => uid !== id))}><X size={13} /></button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {listed.length > 0 && (
+            <ul className="max-h-40 overflow-y-auto">
+              {listed.map((id) => {
+                const name = nameFor(id);
+                const required = immutable.includes(id);
+                return (
+                  <li key={id} className="flex min-h-[26px] min-w-0 items-center gap-2 rounded px-1.5 py-px">
+                    <ActorFace type="member" id={id} name={name} />
+                    <span title={name} className="min-w-0 flex-1 truncate">{name}</span>
+                    {(managerId === id || required) && (
+                      <span className="shrink-0 text-xs text-[var(--text-tertiary)]">
+                        {t(managerId === id ? 'access.manager' : 'access.requiredMember')}
+                      </span>
+                    )}
+                    {canManage && !required && (
+                      <button type="button" disabled={busy} aria-label={t('access.removeMember', { name })}
+                        className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
+                        onClick={() => remove(id)}><X size={12} /></button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <p className="text-xs text-[var(--text-secondary)]">{t('access.employeeNotice')}</p>
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -106,58 +156,12 @@ export function ProjectAccessDraft({ spaceId, value, onChange, memberIds, onMemb
   requiredIds: string[];
   portalContainer: HTMLElement | null;
 }) {
-  const { t } = useTranslation('teamProjects');
-  const { members } = useSpace(spaceId);
-  const required = new Set(requiredIds);
-  const selected = [...new Set([...requiredIds, ...memberIds])];
-  const names = new Map(members.filter((member) => member.kind !== 'ai').map((member) => [
-    member.user_id, member.display_name || member.username,
-  ]));
-  // 实时更新后离开团队的人仍可从草稿里移除。
-  const optionIds = new Set([...names.keys(), ...selected]);
-  const options = [...optionIds].map((id) =>
-    actorOption('member', id, names.get(id) ?? id, id, { disabled: required.has(id) }));
-
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <PropertyButton aria-label={t('access.label')} icon={value === 'private' ? <Lock size={14} /> : <Globe size={14} />}
-          label={t(`access.${value}`)} />
-      </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={8} portalContainer={portalContainer}
-        className="z-[10001] w-72 max-w-[calc(100vw-1rem)] max-h-[min(55vh,var(--radix-popover-content-available-height))] space-y-2 overflow-y-auto p-2">
-        <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden divide-y divide-[var(--settings-theme-card-border)]')}>
-          <AccessRadioGroup
-            label={t('access.label')}
-            options={[
-              { value: 'workspace', label: t('access.workspace'), icon: Globe },
-              { value: 'private', label: t('access.private'), icon: Lock },
-            ]}
-            value={value}
-            onChange={onChange}
-          />
-          {value === 'private' && (
-            <div className="space-y-2 px-4 py-3">
-              {options.length ? (
-                <ActorMultiField
-                  portalContainer={portalContainer}
-                  ariaLabel={t('access.addMember')}
-                  placeholder={t('access.addMember')}
-                  values={selected}
-                  options={options}
-                  onToggle={(id) => onMembersChange(memberIds.includes(id)
-                    ? memberIds.filter((memberId) => memberId !== id)
-                    : [...memberIds, id])}
-                />
-              ) : (
-                <p className="text-12 text-[var(--text-secondary)]">{t('access.noMembers')}</p>
-              )}
-              <p className="text-xs text-[var(--text-secondary)]">{t('access.employeeNotice')}</p>
-            </div>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+    <AccessPopover value={value} align="start" portalContainer={portalContainer}>
+      <AccessFields draft spaceId={spaceId} value={value} setValue={onChange} memberIds={[...requiredIds, ...memberIds]}
+        immutable={requiredIds} canManage portalContainer={portalContainer}
+        changeMembers={(ids) => onMembersChange(ids.filter((id) => !requiredIds.includes(id) || memberIds.includes(id)))} />
+    </AccessPopover>
   );
 }
 
@@ -222,29 +226,23 @@ export function ProjectAccess({ spaceId, project, onSaved }: {
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <PropertyButton aria-label={t('access.label')} icon={current === 'private' ? <Lock size={14} /> : <Globe size={14} />}
-          label={t(`access.${current}`)} />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-2">
-        {members.isError ? (
-          <Button variant="secondary" size="xs" onClick={() => void members.refetch()}>{t('access.retry')}</Button>
-        ) : current === 'private' && members.isPending ? (
-          <p role="status" className="text-sm text-[var(--text-secondary)]">{t('access.loading')}</p>
-        ) : (
-          <>
-            <AccessFields spaceId={spaceId} value={value} setValue={setValue} memberIds={memberIds} canManage={canManage}
-              changeMembers={setSelected} immutable={required} managerId={manager} busy={busy} />
-            {canManage && (
-              <div className="flex justify-end">
-                <Button variant="cta" size="sm" loading={busy}
-                  disabled={value === current && selected === null} onClick={() => void save()}>{t('access.save')}</Button>
-              </div>
-            )}
-          </>
-        )}
-      </PopoverContent>
-    </Popover>
+    <AccessPopover value={current} align="end" open={open} onOpenChange={setOpen}>
+      {members.isError ? (
+        <Button variant="secondary" size="xs" onClick={() => void members.refetch()}>{t('access.retry')}</Button>
+      ) : current === 'private' && members.isPending ? (
+        <p role="status" className="text-[var(--text-secondary)]">{t('access.loading')}</p>
+      ) : (
+        <>
+          <AccessFields spaceId={spaceId} value={value} setValue={setValue} memberIds={memberIds} canManage={canManage}
+            changeMembers={setSelected} immutable={required} managerId={manager} busy={busy} />
+          {canManage && (
+            <div className="flex justify-end">
+              <Button variant="cta" size="xs" className="h-[26px] px-3" loading={busy}
+                disabled={value === current && selected === null} onClick={() => void save()}>{t('access.save')}</Button>
+            </div>
+          )}
+        </>
+      )}
+    </AccessPopover>
   );
 }

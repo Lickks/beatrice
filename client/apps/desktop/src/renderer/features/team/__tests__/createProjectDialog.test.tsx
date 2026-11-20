@@ -146,6 +146,8 @@ describe('CreateProjectDialog submit', () => {
     expect(screen.queryByRole('button', { name: 'access.addMember' })).toBeNull();
     fireEvent.click(await screen.findByRole('radio', { name: 'access.private' }));
     const members = screen.getByRole('button', { name: 'access.addMember' });
+    const memberList = within(await screen.findByRole('list'));
+    expect(within(memberList.getByText('Creator').closest('li')!).queryByRole('button')).toBeNull();
     fireEvent.click(members);
     // jsdom 的零尺寸会让 Floating UI 隐藏选人列表，真实可点击性在桌面走查验证。
     const options = within(await screen.findByRole('listbox', { hidden: true }));
@@ -161,11 +163,11 @@ describe('CreateProjectDialog submit', () => {
     fireEvent.keyDown(search, { key: 'Enter' });
     fireEvent.change(search, { target: { value: '' } });
     fireEvent.click(options.getByText('Bob'));
-    expect(members.textContent).toContain('Bob');
-    fireEvent.click(options.getByText('Bob'));
-    expect(members.textContent).toContain('Alice');
-    expect(members.textContent).not.toContain('Bob');
+    expect(memberList.getByText('Bob')).toBeTruthy();
     fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(within(memberList.getByText('Bob').closest('li')!).getByRole('button', { name: 'access.removeMember' }));
+    expect(memberList.getByText('Alice')).toBeTruthy();
+    expect(memberList.queryByText('Bob')).toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(create());
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects',

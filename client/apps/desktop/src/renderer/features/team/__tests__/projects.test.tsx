@@ -627,6 +627,29 @@ describe('ProjectDetailPage', () => {
     expect(await screen.findByTestId('issues-view')).toBeTruthy();
   });
 
+  it('keeps the private project lead and saves member removals only on confirmation', async () => {
+    respond('owner', {
+      '/team/v1/projects/p1': { ...PROJECT, visibility: 'private', lead_type: 'member', lead_id: 'u1' },
+      '/team/v1/projects/p1/members': { members: [{ user_id: 'u1' }, { user_id: 'u2' }], manager_id: 'u1' },
+      '/team/v1/spaces/s1/members': [
+        { user_id: 'u1', display_name: 'Alice', kind: 'human' },
+        { user_id: 'u2', display_name: 'Bob', kind: 'human' },
+      ],
+    });
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'access.label' }));
+    const alice = await screen.findByTitle('Alice');
+    expect(within(alice.closest('li')!).getByText('access.manager')).toBeTruthy();
+    expect(within(alice.closest('li')!).queryByRole('button')).toBeNull();
+    const bob = await screen.findByTitle('Bob');
+    const save = screen.getByRole('button', { name: 'access.save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(within(bob.closest('li')!).getByRole('button', { name: 'access.removeMember' }));
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await waitFor(() => expect(api.del).toHaveBeenCalledExactlyOnceWith('/team/v1/projects/p1/members/u2'));
+  });
+
   it('embeds the issues view for this project (board by default, its own saved display), resources and failed runs', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');

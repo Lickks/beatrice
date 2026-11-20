@@ -6,6 +6,7 @@
     "addMember": "添加成员",
     "removeMember": "移除{{name}}",
     "manager": "管理访问权限",
+    "requiredMember": "必选成员",
     "employeeNotice": "数字员工的所有者和运行发起人都在名单里，员工才能在这个项目中运行。",
     "makePublic": "向团队空间公开",
     "makePublicHint": "团队空间内的所有成员都能看到此项目及其中的任务、评论和附件。",

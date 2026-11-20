@@ -6,6 +6,7 @@
     "addMember": "Add member",
     "removeMember": "Remove {{name}}",
     "manager": "Manages access",
+    "requiredMember": "Required member",
     "employeeNotice": "A digital employee can work here when its owner and the person who starts the run are both members.",
     "makePublic": "Share with the team space",
     "makePublicHint": "Everyone in the team space will be able to see this project, its issues, comments and attachments.",
