@@ -2,7 +2,6 @@
   "quickChat": {
     "closeTab": "タブ「{{title}}」を閉じる",
     "ask": "Beatrice に聞く",
-    "recent": "最近の会話",
     "more": "他 {{count}} 件の会話",
     "running": "応答中",
     "unread": "未読",

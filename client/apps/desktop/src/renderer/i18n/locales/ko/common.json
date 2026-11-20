@@ -2,7 +2,6 @@
   "quickChat": {
     "closeTab": "{{title}} 탭 닫기",
     "ask": "Beatrice에게 묻기",
-    "recent": "최근 대화",
     "more": "대화 {{count}}개 더 보기",
     "running": "응답 중",
     "unread": "읽지 않음",

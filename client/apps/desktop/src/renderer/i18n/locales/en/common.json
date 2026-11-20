@@ -2,7 +2,6 @@
   "quickChat": {
     "closeTab": "Close tab {{title}}",
     "ask": "Ask Beatrice",
-    "recent": "Recent conversations",
     "more": "{{count}} more conversations",
     "running": "Running",
     "unread": "Unread",

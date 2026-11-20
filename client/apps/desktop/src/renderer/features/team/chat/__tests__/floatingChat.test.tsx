@@ -432,10 +432,11 @@ describe('floating chat panel', () => {
         </MemoryRouter>
       </Tooltip.Provider>,
     );
-    const recent = screen.getByRole('button', { name: 'quickChat.recent' });
+    expect(screen.queryByRole('button', { name: 'quickChat.recent' })).toBeNull();
     await waitFor(() => expect(teamQueryClient.getQueryData(chatListOptions('s1').queryKey)).toHaveLength(3));
-    fireEvent.keyDown(recent, { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Chat c2/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'quickChat.ask' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'dock.history' }));
+    fireEvent.click(document.querySelector('[data-chat-history-row="c2"]')!);
     await waitFor(() => expect(title()).toBe('Chat c2'));
     expect(fab()).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'quickChat.ask' }));

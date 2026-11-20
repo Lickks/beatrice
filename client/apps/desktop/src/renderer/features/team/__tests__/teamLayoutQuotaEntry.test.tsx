@@ -88,7 +88,7 @@ describe('TeamLayout 的底部快捷栏', () => {
     const footer = screen.getByTestId('quick-chat-bar');
     expect(footer.contains(screen.getByTestId('sidebar-quota-entry'))).toBe(true);
     expect(footer.contains(screen.getByRole('button', { name: 'quickChat.ask' }))).toBe(true);
-    expect(footer.contains(screen.getByRole('button', { name: 'quickChat.recent' }))).toBe(true);
+    expect(screen.queryByRole('button', { name: 'quickChat.recent' })).toBeNull();
     expect(document.querySelector('[data-floating-chat="fab"]')).toBeNull();
   });
 });

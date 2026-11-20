@@ -2,7 +2,6 @@
   "quickChat": {
     "closeTab": "關閉標籤 {{title}}",
     "ask": "問 Beatrice",
-    "recent": "最近對話",
     "more": "另有 {{count}} 段對話",
     "running": "正在回覆",
     "unread": "未讀",

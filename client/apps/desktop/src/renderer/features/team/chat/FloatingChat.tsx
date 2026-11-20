@@ -188,6 +188,7 @@ export function TeamQuickChatActions({ spaceId, visited, onForget }: { spaceId: 
     .sort((a, b) => (b.last_message?.created_at ?? b.updated_at).localeCompare(a.last_message?.created_at ?? a.updated_at))
     .map((chat) => ({
       id: chat.id,
+      activityAt: chat.last_message?.created_at ?? chat.updated_at,
       title: chat.title || t('untitled'),
       running: runs.has(chat.id),
       unread: chat.has_unread,

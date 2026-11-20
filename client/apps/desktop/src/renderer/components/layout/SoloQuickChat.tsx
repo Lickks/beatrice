@@ -58,6 +58,8 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
     .filter((session) => session.status === 'active' && session.source !== 'side-chat' && !isOrcaWorkerSession(session))
     .map((session) => ({
       id: session.id,
+      agentKind: session.agentKind,
+      activityAt: session.userSendAt && session.userSendAt > session.updatedAt ? session.userSendAt : session.updatedAt,
       title: session.title || t('quickChat.untitled'),
       running: runningSessionIds.has(session.id),
       unread: attention.has(session.id) &&
@@ -131,7 +133,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
               className="shrink-0 rounded-md p-1.5 hover:bg-sidebar-item-hover" onClick={() => onNew(false)}>
               <Plus size={16} aria-hidden />
             </button>
-            <QuickChatHistory label={tChat('dock.history')} side="bottom" conversations={conversations}
+            <QuickChatHistory label={tChat('dock.history')} side="bottom" activeId={sessionId} conversations={conversations}
               onSelect={(id) => onSelect(id, false)} className="shrink">
               <span className="min-w-0 truncate" title={selected?.title}>{selected?.title || tChat('window.newChat')}</span>
               <ChevronDown size={13} aria-hidden className="shrink-0" />

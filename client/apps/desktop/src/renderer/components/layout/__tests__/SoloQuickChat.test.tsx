@@ -7,7 +7,10 @@ import { SoloQuickChat } from '../SoloQuickChat';
 
 const attention = vi.hoisted(() => ({ snapshot: new Map<string, 'done' | 'error'>() }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'testing-owner' }) }));
 vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <span>Quota</span> }));
 vi.mock('@/features/cc-agent/NewMakerDraftRoute', () => ({
@@ -29,7 +32,7 @@ vi.mock('@/lib/orcaSessionIdentity', () => ({
 }));
 vi.mock('@/hooks/useCCSessions', () => ({
   useCCSessions: () => ({ sessions: [
-    { id: 'new-chat', title: 'First chat', status: 'active' },
+    { id: 'new-chat', title: 'First chat', status: 'active', agentKind: 'codex', updatedAt: '2026-11-19T00:00:00Z' },
     { id: 'running-chat', title: 'Running chat', status: 'active' },
     { id: 'unread-chat', title: 'Unread chat', status: 'active' },
     { id: 'error-chat', title: 'Error chat', status: 'active' },
@@ -70,10 +73,11 @@ describe('Solo quick chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'quickChat.minimize' }));
     expect(screen.queryByTestId('solo-quick-chat-panel')).toBeNull();
     fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.more' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'First chat' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /First chat/ }));
     expect(screen.getByText('Chat new-chat')).toBeTruthy();
-    fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.recent' }), { key: 'Enter' });
-    expect(screen.getByRole('menuitem', { name: 'First chat' })).toBeTruthy();
+    expect(footer.queryByRole('button', { name: 'quickChat.recent' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'dock.history' }), { key: 'Enter' });
+    expect(screen.getByRole('menuitem', { name: /First chat/ }).getAttribute('aria-current')).toBe('true');
     expect(screen.queryByRole('menuitem', { name: 'Archived chat' })).toBeNull();
   });
 
@@ -87,7 +91,7 @@ describe('Solo quick chat', () => {
     expect(controls.getByRole('button', { name: 'floating.restore' })).toBeTruthy();
     fireEvent.click(controls.getByRole('button', { name: 'floating.restore' }));
     fireEvent.keyDown(controls.getByRole('button', { name: 'dock.history' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'First chat' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /First chat/ }));
     expect(controls.getByText('Chat new-chat')).toBeTruthy();
     fireEvent.click(controls.getByRole('button', { name: 'window.newChat' }));
     expect(controls.getByRole('button', { name: 'Send first message' })).toBeTruthy();
@@ -102,7 +106,8 @@ describe('Solo quick chat', () => {
     expect(errorTab.querySelector('[data-quick-chat-unread]')).toBeNull();
     fireEvent.click(footer.getByRole('button', { name: 'quickChat.closeTab' }));
     expect(footer.queryByRole('button', { name: 'Error chat' })).toBeNull();
-    fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.recent' }), { key: 'Enter' });
+    fireEvent.click(footer.getByRole('button', { name: 'quickChat.ask' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'dock.history' }), { key: 'Enter' });
     expect(screen.getByRole('menuitem', { name: 'Error chat' })).toBeTruthy();
   });
 

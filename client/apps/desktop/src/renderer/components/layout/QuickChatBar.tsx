@@ -1,8 +1,12 @@
-import { Clock, LoaderCircle, Sparkles, X } from 'lucide-react';
+import { LoaderCircle, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
+import { formatChatTime } from '@/features/team/chat/model';
+import { LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TIME, LIST_ROW_TITLE, listRowState, listRowTitleWeight } from '@/features/team/components/listRow';
+import type { AgentKind } from '@/lib/ccAgent.types';
 import { cn } from '@/lib/utils';
 
 export interface QuickChatItem {
@@ -10,6 +14,8 @@ export interface QuickChatItem {
   title: string;
   running?: boolean;
   unread?: boolean;
+  agentKind?: AgentKind;
+  activityAt?: string;
 }
 
 const triggerClass = 'inline-flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 hover:bg-sidebar-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
@@ -72,26 +78,46 @@ function ChatActivity({ chat }: { chat: QuickChatItem }) {
   return chat.unread ? <span aria-hidden data-quick-chat-unread className="size-1.5 shrink-0 rounded-full bg-[var(--accent-cta-bg-pure)]" /> : null;
 }
 
-export function QuickChatHistory({ label, children, conversations, onSelect, className, side = 'top' }: {
+export function QuickChatHistory({ label, children, conversations, onSelect, className, activeId, side = 'top' }: {
   label: string;
   children: ReactNode;
   conversations: QuickChatItem[];
   onSelect: (id: string) => void;
   className?: string;
   side?: 'top' | 'bottom';
+  activeId?: string | null;
 }) {
-  const { t, status } = useQuickChatLabels();
+  const { t, i18n } = useTranslation();
+  const { t: tChat } = useTranslation('teamChat');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={label} title={label} className={cn(triggerClass, className)}>{children}</button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side={side} align={side === 'top' ? 'end' : 'start'} className="max-h-[50vh] w-72 overflow-y-auto">
+      <DropdownMenuContent side={side} align={side === 'top' ? 'end' : 'start'}
+        className="max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] w-80 max-w-[calc(100vw-16px)] overflow-y-auto p-1">
+        {conversations.length > 0 && side === 'bottom' && (
+          <DropdownMenuLabel className="px-2 pb-1 pt-1.5 text-xs font-normal text-[var(--text-tertiary)]">
+            {tChat('list.recent')}
+          </DropdownMenuLabel>
+        )}
         {conversations.length ? conversations.map((chat) => (
-          <DropdownMenuItem key={chat.id} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)} title={chat.title}>
-            <ChatActivity chat={chat} />
-            <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-            {status(chat) && <span className="shrink-0 text-xs text-muted-foreground">{status(chat)}</span>}
+          <DropdownMenuItem key={chat.id} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)}
+            aria-current={chat.id === activeId ? 'true' : undefined}
+            className={cn(LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TITLE, listRowState(chat.id === activeId))}>
+            {chat.agentKind && (
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)]">
+                <VendorIcon vendor={agentKindToVendor(chat.agentKind)} size={14} />
+              </span>
+            )}
+            <span className={cn('min-w-0 flex-1 truncate', listRowTitleWeight(Boolean(chat.unread)))} title={chat.title}>{chat.title}</span>
+            {chat.running || chat.unread ? (
+              <span className="flex w-7 shrink-0 justify-center" role="img" aria-label={t(chat.running ? 'quickChat.running' : 'quickChat.unread')}>
+                {chat.running ? <ChatActivity chat={chat} /> : <span aria-hidden className="size-2 rounded-full bg-[var(--card-status-done)]" />}
+              </span>
+            ) : chat.activityAt && (
+              <time dateTime={chat.activityAt} className={LIST_ROW_TIME}>{formatChatTime(chat.activityAt, i18n?.language ?? 'en')}</time>
+            )}
           </DropdownMenuItem>
         )) : <DropdownMenuItem disabled>{t('quickChat.empty')}</DropdownMenuItem>}
       </DropdownMenuContent>
@@ -150,9 +176,6 @@ export function QuickChatActions({
       <button type="button" className={cn(triggerClass, 'whitespace-nowrap aria-pressed:text-[var(--text-primary)]')} aria-pressed={newOpen} onClick={onNew}>
         <Sparkles aria-hidden size={14} />{t('quickChat.ask')}
       </button>
-      <QuickChatHistory label={t('quickChat.recent')} conversations={conversations.slice(0, 20)} onSelect={onSelect}>
-        <Clock aria-hidden size={14} />
-      </QuickChatHistory>
     </div>
   );
 }
