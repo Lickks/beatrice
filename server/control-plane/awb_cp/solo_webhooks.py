@@ -28,6 +28,7 @@ ADDRESS_LIMIT = 10
 MAX_PENDING = 200
 COALESCE_MS = 15_000
 COOLDOWN_MS = 300_000
+DEFER_MS = 60_000
 KEEP_PENDING_MS = 86_400_000
 KEEP_HISTORY_MS = 7 * KEEP_PENDING_MS
 _EVENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
@@ -44,6 +45,7 @@ def now_ms() -> int:
 class WebhookSchedule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID
+    connection_id: UUID
     revision: Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
     source: Literal["github", "generic"]
     events: Annotated[list[EventFilter], Field(max_length=20)]
@@ -61,6 +63,7 @@ class ConnectBody(WebhookSchedule):
 
 class ClaimBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    connection_id: UUID
     revision: Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
     run_id: UUID
 
@@ -102,6 +105,7 @@ def _view(session, hook: Hook) -> dict[str, Any]:
     ).limit(30)).all()
     return {
         "path": f"/hooks/solo-automations/{hook.address}",
+        "connection_id": hook.connection_id,
         "enabled": hook.enabled,
         "source": hook.source,
         "deliveries": [
@@ -175,9 +179,16 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
                     if count >= ADDRESS_LIMIT:
                         raise ConflictError(f"Webhook 接收地址已达上限（{ADDRESS_LIMIT} 个）")
                     hook = Hook(id=str(uuid4()), address=str(uuid4()), owner_id=owner, device_id=device_id,
-                                schedule_id=str(body.id), revision=-1, source=body.source,
+                                schedule_id=str(body.id), connection_id=str(body.connection_id),
+                                revision=-1, source=body.source,
                                 events=[], enabled=False, last_dispatch_at=0)
                     session.add(hook)
+                elif hook.connection_id != str(body.connection_id):
+                    session.execute(delete(Delivery).where(Delivery.webhook_id == hook.id))
+                    hook.address = str(uuid4())
+                    hook.connection_id = str(body.connection_id)
+                    hook.revision = -1
+                    hook.last_dispatch_at = 0
                 elif body.rotate:
                     hook.address = str(uuid4())
                 _sync_row(session, hook, body)
@@ -206,7 +217,7 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
             with store._session() as session:
                 for hook in session.scalars(records(account(authorization), device_id).order_by(Hook.id).with_for_update()):
                     schedule = schedules.get(hook.schedule_id)
-                    if schedule is None:
+                    if schedule is None or str(schedule.connection_id) != hook.connection_id:
                         session.execute(delete(Delivery).where(Delivery.webhook_id == hook.id))
                         session.delete(hook)
                         continue
@@ -216,13 +227,15 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
                         Delivery.webhook_id == hook.id, Delivery.state == "running",
                     ).limit(1))
                     if run_id:
-                        running.append({"schedule_id": hook.schedule_id, "run_id": run_id, "revision": hook.revision})
+                        running.append({"schedule_id": hook.schedule_id, "run_id": run_id,
+                                        "connection_id": hook.connection_id, "revision": hook.revision})
                     elif (hook.enabled and schedule.revision == hook.revision
                           and hook.last_dispatch_at <= now - COOLDOWN_MS
                           and session.scalar(select(Delivery.delivery_id).where(
                               *_pending(hook.id), Delivery.received_at <= now - COALESCE_MS,
                           ).limit(1))):
-                        ready.append({"schedule_id": hook.schedule_id, "revision": hook.revision})
+                        ready.append({"schedule_id": hook.schedule_id, "revision": hook.revision,
+                                      "connection_id": hook.connection_id})
             return {"ready": ready, "running": running}
         return wrap(read)
 
@@ -235,7 +248,8 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
                 hook = session.scalar(records(account(authorization), device_id).where(
                     Hook.schedule_id == str(schedule_id),
                 ).with_for_update())
-                if hook is None or not hook.enabled or hook.revision != body.revision:
+                if (hook is None or not hook.enabled or hook.revision != body.revision
+                        or hook.connection_id != str(body.connection_id)):
                     return {"claimed": False}
                 running = session.scalar(select(Delivery.run_id).where(
                     Delivery.webhook_id == hook.id, Delivery.state == "running",
@@ -263,12 +277,14 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
                 hook = session.scalar(records(account(authorization), device_id).where(
                     Hook.schedule_id == str(schedule_id),
                 ).with_for_update())
-                if hook:
+                if hook and hook.connection_id == str(body.connection_id):
                     requeue = body.state == "deferred" and hook.enabled and hook.revision == body.revision
                     state = "queued" if requeue else "ignored" if body.state == "deferred" else body.state
-                    session.execute(update(Delivery).where(
+                    result = session.execute(update(Delivery).where(
                         Delivery.webhook_id == hook.id, Delivery.state == "running", Delivery.run_id == str(body.run_id),
                     ).values(state=state, run_id=None if requeue else str(body.run_id)))
+                    if requeue and result.rowcount:
+                        hook.last_dispatch_at = now_ms() - (COOLDOWN_MS - DEFER_MS)
             return {"ok": True}
         return wrap(write)
 
@@ -288,6 +304,8 @@ def mount_solo_webhooks(app, service, wrap, bearer) -> None:
             if not metadata:
                 return 400, {"error": "invalid event or delivery ID"}
             event, qualified_event, delivery_id = metadata
+            if hook.source == "github" and event == "ping":
+                return 200, {"status": "ping"}
             existing = session.get(Delivery, (hook.id, delivery_id))
             if existing:
                 return 202, {"status": "duplicate"}

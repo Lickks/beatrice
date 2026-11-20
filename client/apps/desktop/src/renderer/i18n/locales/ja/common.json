@@ -8430,6 +8430,7 @@
   },
   "scheduler": {
     "webhook": {
+      "afterSave": "保存後、自動化の詳細にある「接続設定」で受信 URL と署名シークレットを取得できます。",
       "sender": "送信元",
       "github": "GitHub 手動設定",
       "generic": "汎用 Webhook",

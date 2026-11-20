@@ -1075,6 +1075,7 @@ export function ScheduleFormDialog({
                     onChange={event => setField('webhookEventsText', event.target.value)}
                   />
                 </label>
+                <p className="text-[var(--text-secondary)]">{t('scheduler.webhook.afterSave')}</p>
               </div>
             )}
 

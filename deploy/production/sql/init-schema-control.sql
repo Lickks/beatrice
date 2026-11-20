@@ -1634,6 +1634,7 @@ CREATE TABLE IF NOT EXISTS solo_webhooks (
     owner_id VARCHAR(64) NOT NULL,
     device_id VARCHAR(64) NOT NULL,
     schedule_id VARCHAR(36) NOT NULL,
+    connection_id VARCHAR(36) NOT NULL,
     revision BIGINT NOT NULL,
     source VARCHAR(16) NOT NULL,
     events JSON NOT NULL,

@@ -8432,6 +8432,7 @@
   },
   "scheduler": {
     "webhook": {
+      "afterSave": "保存后，到自动化详情的「连接设置」获取接收地址和签名密钥。",
       "sender": "发送方",
       "github": "GitHub 手动配置",
       "generic": "通用 Webhook",

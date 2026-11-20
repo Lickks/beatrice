@@ -1,9 +1,9 @@
-import type { ScheduleWebhookTrigger } from './types.js';
+import type { ScheduleWebhookConfig } from './types.js';
 
 export const MAX_WEBHOOK_EVENTS = 20;
 export const WEBHOOK_EVENT_PATTERN = /^[a-z0-9][a-z0-9_.:-]{0,128}$/i;
 
-export function normalizeWebhookTrigger(value: unknown): ScheduleWebhookTrigger | undefined {
+export function normalizeWebhookTrigger(value: unknown): ScheduleWebhookConfig | undefined {
   if (value == null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)
     || Object.keys(value).some(key => key !== 'source' && key !== 'events')) {

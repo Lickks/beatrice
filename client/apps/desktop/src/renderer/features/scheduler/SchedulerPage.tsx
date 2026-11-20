@@ -483,6 +483,7 @@ export function SchedulerPage() {
 
   const handlePromoteToProject = useCallback(
     async (s: Schedule) => {
+      if (s.webhookTrigger) return;
       if (!s.workingDir) {
         toast.warning(t('scheduler.list.promote.noWorkingDir'));
         return;

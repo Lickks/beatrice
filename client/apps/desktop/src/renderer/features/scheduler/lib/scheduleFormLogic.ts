@@ -701,7 +701,9 @@ export function scheduleToUserCreateInput(
     expireAt: schedule.expireAt,
     recurring: schedule.recurring,
     manual: schedule.manual,
-    ...(schedule.webhookTrigger ? { webhookTrigger: schedule.webhookTrigger } : {}),
+    ...(schedule.webhookTrigger ? {
+      webhookTrigger: { source: schedule.webhookTrigger.source, events: schedule.webhookTrigger.events },
+    } : {}),
     intervalMs: schedule.intervalMs,
     agentKind: schedule.modelAgentKind ?? schedule.agentKind,
     modelAgentKind: schedule.modelAgentKind,

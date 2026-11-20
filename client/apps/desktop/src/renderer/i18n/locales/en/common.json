@@ -8448,6 +8448,7 @@
   },
   "scheduler": {
     "webhook": {
+      "afterSave": "Save, then open Connection settings in the automation details to get the URL and signing secret.",
       "sender": "Sender",
       "github": "GitHub manual setup",
       "generic": "Generic webhook",

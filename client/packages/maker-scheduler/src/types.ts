@@ -14,10 +14,15 @@ export const SCHEDULER_RUN_ID_VENDOR_OPTION = '__cindySchedulerRunId';
 /** 一次调度执行由自动到点触发，还是由用户显式 runNow 触发。 */
 export type ScheduleFireSource = 'automatic' | 'run-now' | 'webhook';
 
-export interface ScheduleWebhookTrigger {
+export interface ScheduleWebhookConfig {
   source: 'github' | 'generic';
   /** Empty accepts every authenticated event from the selected sender. */
   events: string[];
+}
+
+export interface ScheduleWebhookTrigger extends ScheduleWebhookConfig {
+  connectionId: string;
+  revision: number;
 }
 
 /**
@@ -357,7 +362,7 @@ export interface CreateScheduleInput {
   /** Default false. Use true with webhookTrigger for event-only scheduling. */
   manual?: boolean;
   /** null clears the event trigger when editing a schedule. */
-  webhookTrigger?: ScheduleWebhookTrigger | null;
+  webhookTrigger?: ScheduleWebhookConfig | null;
   /** Interval 语义间隔（毫秒）。详见 Schedule.intervalMs。 */
   intervalMs?: number;
   agentKind: AgentKind;

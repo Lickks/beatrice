@@ -8430,6 +8430,7 @@
   },
   "scheduler": {
     "webhook": {
+      "afterSave": "저장한 뒤 자동화 상세의 연결 설정에서 수신 URL과 서명 비밀 키를 확인하세요.",
       "sender": "발신자",
       "github": "GitHub 수동 설정",
       "generic": "일반 웹훅",

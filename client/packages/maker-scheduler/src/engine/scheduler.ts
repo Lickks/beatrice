@@ -14,6 +14,7 @@ import type {
   SchedulerRuntimeSnapshot,
   SchedulerWaitingSchedule,
   ScheduleRunPhase,
+  ScheduleWebhookTrigger,
   ScriptCapability,
   ScriptExecutionConfig,
   PreRunHookRunResult,
@@ -1204,7 +1205,7 @@ export class Scheduler extends EventEmitter {
   async runWebhook(
     id: string,
     runId: string,
-    revision: number,
+    expected: Pick<ScheduleWebhookTrigger, 'connectionId' | 'revision'>,
     claim: () => Promise<boolean>,
   ): Promise<RunStatus | 'deferred' | undefined> {
     if (!this.started || this.passive || this.countSlotsInUse() >= this.maxConcurrentRuns
@@ -1214,7 +1215,7 @@ export class Scheduler extends EventEmitter {
       return (await this.runNowInner(id, runId, {
         assertOwner: this.captureFireOwner?.(),
         deferToCaller: true,
-        webhook: { revision, claim },
+        webhook: { ...expected, claim },
       })).status;
     } finally {
       this.finishInflightAttempt(runId);
@@ -1226,7 +1227,7 @@ export class Scheduler extends EventEmitter {
     runId: string,
     options?: {
       deferToCaller?: boolean;
-      webhook?: { revision: number; claim: () => Promise<boolean> };
+      webhook?: Pick<ScheduleWebhookTrigger, 'connectionId' | 'revision'> & { claim: () => Promise<boolean> };
       assertOwner?: () => void;
     },
   ): Promise<{ runId: string; status?: RunStatus | 'deferred' }> {
@@ -1236,10 +1237,9 @@ export class Scheduler extends EventEmitter {
       assertOwner?.();
       if (options?.webhook) {
         if (schedule?.status !== 'active' || !schedule.manual || !schedule.webhookTrigger
-          || schedule.updatedAt !== options.webhook.revision || hasExpired(schedule, this.clock.now())) return undefined;
-        if (!await options.webhook.claim()) return undefined;
-        assertOwner?.();
-        if (!this.inflightAttempts.has(runId)) return undefined;
+          || schedule.webhookTrigger.connectionId !== options.webhook.connectionId
+          || schedule.webhookTrigger.revision !== options.webhook.revision
+          || hasExpired(schedule, this.clock.now())) return undefined;
       }
       if (!schedule) throw new Error(`Schedule not found: ${id}`);
       this.updateInflightAttempt(runId, 'persisting', schedule);
@@ -1254,6 +1254,19 @@ export class Scheduler extends EventEmitter {
         heartbeatAt: firedAt,
       };
       await this.storage.insertRun(initialRun);
+      if (options?.webhook) {
+        // The relay commits delivery only after the local run is durable. An
+        // unclaimed offer can be retried without ever reaching the runner.
+        let claimed = false;
+        try {
+          assertOwner?.();
+          claimed = this.inflightAttempts.has(runId) && await options.webhook.claim();
+          assertOwner?.();
+        } finally {
+          if (!claimed && this.inflightAttempts.has(runId)) await this.storage.deleteRun(runId);
+        }
+        if (!claimed) return undefined;
+      }
       // 立刻把 lastFiredAt 落到 schedule row —— 不等 finished，让 UI 列表立刻反映
       // "刚跑了一次"。同时若 activeSchedules 里有这条，同步内存副本。
       await this.storage.update(schedule.id, { lastFiredAt: firedAt });
@@ -1499,6 +1512,7 @@ export class Scheduler extends EventEmitter {
     const now = this.clock.now();
     const id = this.generateId();
     const manual = input.manual ?? false;
+    const webhook = normalizeWebhookTrigger(input.webhookTrigger);
     // intervalMs 只决定下一次何时触发，不会让 cronExpr / timezone 变成可跳过的
     // 元数据。否则用户能先持久化一个坏表达式，等未来清掉 intervalMs 时才在调度
     // 路径报错。此处纯校验，不影响 interval 的 now + N 首次触发语义。
@@ -1522,7 +1536,7 @@ export class Scheduler extends EventEmitter {
       executionMode: input.executionMode ?? 'agent',
       scriptConfig: normalizeScriptConfig(input.scriptConfig),
       manual,
-      webhookTrigger: normalizeWebhookTrigger(input.webhookTrigger),
+      webhookTrigger: webhook ? { ...webhook, connectionId: this.generateId(), revision: 1 } : undefined,
       persistentSession: input.persistentSession ?? false,
       silentWhenIdle: input.silentWhenIdle ?? false,
       expireAt: normalizeExpireAt(input.expireAt),
@@ -1574,9 +1588,7 @@ export class Scheduler extends EventEmitter {
     const existing = await this.storage.get(id);
     if (!existing) throw new Error(`Schedule not found: ${id}`);
     patch = this.normalizeManagedWorkingDir(patch);
-    const currentTime = this.clock.now();
-    const now = existing.webhookTrigger || patch.webhookTrigger
-      ? Math.max(currentTime, existing.updatedAt + 1) : currentTime;
+    const now = this.clock.now();
     const updates = { ...patch, updatedAt: now } as Partial<Schedule>;
     const expiryChanged = Object.prototype.hasOwnProperty.call(patch, 'expireAt');
     if (expiryChanged) updates.expireAt = normalizeExpireAt(patch.expireAt);
@@ -1613,10 +1625,27 @@ export class Scheduler extends EventEmitter {
       }
       if (!Object.prototype.hasOwnProperty.call(patch, 'fastMode')) updates.fastMode = false;
     }
+    const previousWebhook = existing.webhookTrigger;
     if (Object.prototype.hasOwnProperty.call(patch, 'webhookTrigger')) {
-      updates.webhookTrigger = normalizeWebhookTrigger(patch.webhookTrigger);
-    } else if (patch.manual === false && existing.webhookTrigger) {
+      const config = normalizeWebhookTrigger(patch.webhookTrigger);
+      if (!config) {
+        updates.webhookTrigger = undefined;
+      } else if (!previousWebhook) {
+        updates.webhookTrigger = { ...config, connectionId: this.generateId(), revision: 1 };
+      } else {
+        const changed = config.source !== previousWebhook.source ||
+          config.events.join(',') !== previousWebhook.events.join(',');
+        updates.webhookTrigger = changed ?
+          { ...config, connectionId: previousWebhook.connectionId, revision: previousWebhook.revision + 1 }
+          : previousWebhook;
+      }
+    } else if (patch.manual === false && previousWebhook) {
       updates.webhookTrigger = undefined;
+    }
+    const nextWebhook = Object.prototype.hasOwnProperty.call(updates, 'webhookTrigger')
+      ? updates.webhookTrigger : previousWebhook;
+    if (nextWebhook && nextWebhook === previousWebhook && expiryChanged && updates.expireAt !== existing.expireAt) {
+      updates.webhookTrigger = { ...nextWebhook, revision: nextWebhook.revision + 1 };
     }
     const candidate: Schedule = { ...existing, ...updates };
     assertWebhookSchedule(candidate);
@@ -1639,8 +1668,10 @@ export class Scheduler extends EventEmitter {
     // 到期但尚未执行的 Once 可以通过修改截止时间恢复；已经消费的 Once 保持终态。
     // 改成循环任务也可恢复。状态恢复集中在引擎层，让各调用方共享相同语义。
     const shouldReactivateExpired =
-      existing.status === 'expired' && !candidate.manual && !hasExpired(candidate, now) &&
-      (candidate.recurring || (expiryChanged && existing.expireAt !== undefined && existing.lastFiredAt === undefined));
+      existing.status === 'expired' && !hasExpired(candidate, now) &&
+      (candidate.webhookTrigger ? expiryChanged
+        : !candidate.manual && (candidate.recurring ||
+          (expiryChanged && existing.expireAt !== undefined && existing.lastFiredAt === undefined)));
     if (shouldReactivateExpired) {
       updates.status = 'active';
     }
@@ -1755,9 +1786,12 @@ export class Scheduler extends EventEmitter {
     // 让它自然跑完 —— 语义与豁免理由见 abortInflightAndWait。
     await this.abortInflightAndWait(id, opts?.exemptRunId);
     const schedule = await this.storage.get(id);
-    const now = this.clock.now();
-    const updatedAt = schedule?.webhookTrigger ? Math.max(now, schedule.updatedAt + 1) : now;
-    const updated = await this.storage.update(id, { status: 'paused', updatedAt });
+    const webhook = schedule?.webhookTrigger;
+    const updated = await this.storage.update(id, {
+      status: 'paused',
+      updatedAt: this.clock.now(),
+      ...(webhook ? { webhookTrigger: { ...webhook, revision: webhook.revision + 1 } } : {}),
+    });
     if (!updated) throw new Error(`Schedule not found: ${id}`);
     this.invalidScheduleIds.delete(id);
     this.activeSchedules.delete(id);
@@ -1773,8 +1807,7 @@ export class Scheduler extends EventEmitter {
     const existing = await this.storage.get(id);
     if (!existing) throw new Error(`Schedule not found: ${id}`);
     assertScheduleMutationGuard(expected, existing);
-    const currentTime = this.clock.now();
-    const now = existing.webhookTrigger ? Math.max(currentTime, existing.updatedAt + 1) : currentTime;
+    const now = this.clock.now();
     // 与 create/update 对齐：恢复 interval 任务前也验证它保留的 cron 元数据，不能
     // 重新激活一条未来清 interval 后必坏的记录。
     nextCronOrMonthlyFire(existing.cronExpr, now, existing.timezone);
@@ -1788,6 +1821,9 @@ export class Scheduler extends EventEmitter {
     const updated = await this.storage.update(id, {
       status: hasExpired(existing, now) ? 'expired' : 'active',
       updatedAt: now,
+      ...(existing.webhookTrigger ? {
+        webhookTrigger: { ...existing.webhookTrigger, revision: existing.webhookTrigger.revision + 1 },
+      } : {}),
       nextFireAt: hasExpired(existing, now) ? undefined : beforeDeadline(existing, next),
     });
     if (!updated) throw new Error(`Schedule not found: ${id}`);

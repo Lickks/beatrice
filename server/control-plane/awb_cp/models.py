@@ -393,6 +393,7 @@ class SoloWebhook(ControlBase):
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     device_id: Mapped[str] = mapped_column(String(64), nullable=False)
     schedule_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    connection_id: Mapped[str] = mapped_column(String(36), nullable=False)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     events: Mapped[list[str]] = mapped_column(JSON, nullable=False)

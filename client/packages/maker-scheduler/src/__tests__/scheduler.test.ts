@@ -221,15 +221,19 @@ describe('Scheduler webhook runs', () => {
     await scheduler.pause(schedule.id);
     const resumed = await scheduler.resume(schedule.id);
     expect(resumed.nextFireAt).toBeUndefined();
-    expect(resumed.updatedAt).toBeGreaterThan(schedule.updatedAt);
+    expect(resumed.webhookTrigger!.revision).toBeGreaterThan(schedule.webhookTrigger!.revision);
     clock.advance(120_000);
     await scheduler.tick();
     expect(runner.fire).not.toHaveBeenCalled();
 
+    const renamed = await scheduler.update(schedule.id, { name: 'New name', webhookTrigger: {
+      source: 'github', events: ['PUSH', 'push'],
+    } });
+    expect(renamed.webhookTrigger).toEqual(resumed.webhookTrigger);
     const claim = vi.fn(async () => true);
-    expect(await scheduler.runWebhook(schedule.id, 'stale-id', schedule.updatedAt, claim)).toBeUndefined();
+    expect(await scheduler.runWebhook(schedule.id, 'stale-id', schedule.webhookTrigger!, claim)).toBeUndefined();
     expect(claim).not.toHaveBeenCalled();
-    expect(await scheduler.runWebhook(schedule.id, 'webhook-run', resumed.updatedAt, claim)).toBe('success');
+    expect(await scheduler.runWebhook(schedule.id, 'webhook-run', resumed.webhookTrigger!, claim)).toBe('success');
     expect(claim).toHaveBeenCalledOnce();
     expect(await scheduler.listRuns(schedule.id)).toMatchObject([
       { id: 'webhook-run', fireSource: 'webhook', status: 'success' },
@@ -237,7 +241,29 @@ describe('Scheduler webhook runs', () => {
     const cron = await scheduler.update(schedule.id, { manual: false });
     expect(cron.webhookTrigger).toBeUndefined();
     expect(cron.nextFireAt).toBeDefined();
+    const newConnection = await scheduler.update(schedule.id, {
+      manual: true, webhookTrigger: { source: 'github', events: ['push'] },
+    });
+    expect(newConnection.webhookTrigger?.connectionId).not.toBe(schedule.webhookTrigger?.connectionId);
     await scheduler.stop();
+  });
+
+  it('persists the run before claim and removes it if the relay declines', async () => {
+    const { scheduler, storage, runner } = makeHarness();
+    const schedule = await scheduler.create({
+      ...baseInput, manual: true, webhookTrigger: { source: 'generic', events: [] },
+    });
+    await scheduler.start();
+    try {
+      const claim = vi.fn(async () => {
+        expect(storage.runs.get('webhook-proposed')?.status).toBe('running');
+        return false;
+      });
+      expect(await scheduler.runWebhook(schedule.id, 'webhook-proposed', schedule.webhookTrigger!, claim)).toBeUndefined();
+      expect(claim).toHaveBeenCalledOnce();
+      expect(storage.runs.has('webhook-proposed')).toBe(false);
+      expect(runner.fire).not.toHaveBeenCalled();
+    } finally { await scheduler.stop(); }
   });
 
   it('does not claim a delivery while its schedule is already in flight', async () => {
@@ -251,10 +277,10 @@ describe('Scheduler webhook runs', () => {
       ...baseInput, manual: true, webhookTrigger: { source: 'generic', events: [] },
     });
     await scheduler.start();
-    const first = scheduler.runWebhook(schedule.id, 'webhook-first', schedule.updatedAt, async () => true);
+    const first = scheduler.runWebhook(schedule.id, 'webhook-first', schedule.webhookTrigger!, async () => true);
     const secondClaim = vi.fn(async () => true);
     try {
-      expect(await scheduler.runWebhook(schedule.id, 'webhook-second', schedule.updatedAt, secondClaim)).toBeUndefined();
+      expect(await scheduler.runWebhook(schedule.id, 'webhook-second', schedule.webhookTrigger!, secondClaim)).toBeUndefined();
       expect(secondClaim).not.toHaveBeenCalled();
     } finally {
       finishRun();

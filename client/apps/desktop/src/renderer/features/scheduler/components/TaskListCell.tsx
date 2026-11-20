@@ -113,7 +113,7 @@ export function TaskListCell({
   const isProjectSchedule = s.source === 'project';
   const canRename = !!onRename && !isProjectSchedule;
   const canDelete = !!onDelete && !isProjectSchedule;
-  const canPromote = !!onPromoteToProject && !isProjectSchedule;
+  const canPromote = !!onPromoteToProject && !isProjectSchedule && !s.webhookTrigger;
   const canEditProject = !!onEditProjectSchedule && isProjectSchedule;
   const canCloneToUser = !!onCloneToUser && isProjectSchedule;
   const canRemoveProject = !!onRemoveProjectSchedule && isProjectSchedule;
