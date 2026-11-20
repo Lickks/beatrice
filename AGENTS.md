@@ -62,14 +62,14 @@
 
 ## 行为验收用例
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。开发中需要端到端验证时，优先在 227 跑本次相关用例，按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)选层。定时验收轮独立运行：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。开发验证、上线回归和验收轮的客户端端到端测试都在测试服务器01（227）跑，按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)选层。[验收轮 Skill](.agents/skills/beatrice-acceptance-round/SKILL.md) 只跑上一轮之后新增或改动的 lab 和桌面用例，再给用户一张验收清单。push 只跑清单门禁。整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。
 
 - 完成标准：相关单测通过、本次新增 / 改动的用例已写好入库、已 push。收尾汇报写清这些用例编号，以及用户在验收轮之后去哪儿验、该看到什么
-- 开发期验证：Server / 管理端走 227 lab；跨平台桌面用例以 227 上的预构建 Linux 客户端为目标。当前只验证了 Linux 客户端能启动到登录页，客户端连 lab 的自动化入口待跑通。开发中需要立即验证桌面链路时，仍用本机 `Beatrice-dev` 跑对应单条用例，见[测试规范第 4 节](docs/guides/测试规范.md#4-l4桌面-ui-走查)。
+- Server / 管理端用 227 的 lab；跨平台桌面用例在 227 用 Linux Electron，Windows 原生用例在测试服务器的 Windows 虚拟机验证。客户端和 lab 对齐到同一提交。远程环境不可用就记录用例、阻塞原因和恢复条件，禁止启动或重启用户本机 `Beatrice-dev` 兜底。见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)。
 - 改到 `server/**`（含 admin-ui、`libexec` 脚本）：push 后 lab 不会自动更新，客户端新、节点旧时功能可能静默不出现。收尾汇报第一句写清这个功能现在在 lab 上能不能用；用户要马上测，就用下文的 `lab_deploy.sh` 重建，确认节点已是新代码、功能的前置配置满足后，再让用户测
 - 新功能、修 bug：每个行为只在一层测，能往下放就往下放（单测、组件测试优先），选层按[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。要写端到端用例的，先在清单加行（不用等用户拍板）、标上「为什么下层测不到」（标签见清单开头，`check_cases.py` push 时查），再写用例、再改代码
 - 已入库用例随行为变更直接改期望和步骤，不用等用户确认，收尾汇报写明改了哪些；不为凑绿 skip、删掉或放宽断言
-- `Beatrice-dev` 和 lab 各有一把锁，会话和定时任务都抢它：`desktop_test.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，重启 dev 按下文「手动重启」的命令套 `dev_lock.sh`。lab 一直停在最新的 `Beatrice`；要在 lab 上验别的分支，整段持有锁切过去，验完切回，别长时间占着。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁。只有验收轮会强制收回占用超过 3 小时的锁（`ACC_LOCK_PREEMPT_AFTER`），其他场景不要手动杀持有者
+- 227 的客户端端到端测试和 lab 用例共用 lab 锁。lab 平时停在最新的 `Beatrice`；验别的分支时，整段持锁部署、验证并切回。手动跑时带 `ACC_LOCK_OWNER=<会话标题>`，排队时能看到谁在占用。exit 75 表示「没跑」。锁占用时排队，保留持有者的锁。本机开发版的重启与交互式走查走 `dev_lock.sh`。
 - 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
 - 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常
@@ -96,7 +96,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
 - 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck`（`desktop` 除外，只跑相关单测）→ rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
-- 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
+- 端到端验证在测试服务器检出已推送的提交后跑，按 lab 锁排队。
 - 交互式桌面 UI 走查用仓库 skill [`beatrice-desktop-drive`](.agents/skills/beatrice-desktop-drive/SKILL.md)（`acceptance/desktop/drive.mjs`，Playwright `connectOverCDP` 附着 dev 实例），不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
 ## 在哪跑
@@ -106,23 +106,25 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 | 地方 | 干什么 | 怎么够到 |
 |---|---|---|
 | 开发工作区（Linux，本仓所在） | 写代码、commit、push；Python 单测、单文件 / 单包检查 | `Bash` |
-| 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
-| 远程测试机（`10.0.9.227`） | Docker lab（CP、执行节点、MySQL）、开发期端到端验证 | `beatrice_ssh`，主机 `测试服务器01` |
+| 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 更新桌面开发版、查看界面和使用交互式走查 | `host_exec` |
+| 远程测试机（`10.0.9.227`） | Docker lab（CP、执行节点、MySQL）、客户端端到端测试 | `beatrice_ssh`，主机 `测试服务器01` |
 
-- 开发工作区负责构建客户端。227 通过容器运行预构建的 Linux Electron 客户端。Windows 专属行为及 Windows 安装包在 Windows 环境验证。
+- 开发工作区负责构建客户端，产物经 GitLab 同步到测试服务器。客户端测试环境见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)。
 - desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
 - Server 测试在开发工作区跑，只跑改动相关的文件：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。不带路径的全量 pytest 只在动 `server/**` 目录结构、改共用基建 / 测试基建、schema / 协议、发版前跑，「保险起见」「收尾确认一下」都不算理由；连库用例自动借测试机的 MySQL 真跑，只剩要 root 的跳过，去测试机容器补跑，见测试规范第 8 节
 - 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、周档和整套桌面用例；属于上面列的场景时，在命令里加 `ALLOW_FULL=1` 放行，并在汇报里写明理由
 
 ### 同步到本机
 
-push 后用 `host_exec`（`cwd` 为 `D:\Document\项目管理系统\beatrice`）把本机检出 pull 到最新的 `Beatrice`，命令见[本地启动手册第 0 节](docs/guides/开发手册-本地启动.md#0-拉代码并判断改动面)。
+本节用于同步本机开发版供用户查看。push 后用 `host_exec`（`cwd` 为 `D:\Document\项目管理系统\beatrice`）把本机检出 pull 到最新的 `Beatrice`，命令见[本地启动手册第 0 节](docs/guides/开发手册-本地启动.md#0-拉代码并判断改动面)。
 
 - 只改了界面层（`client/apps/desktop/src/renderer/**`，含 i18n 文案）时，push 后直接经 dev 锁 pull，不等用户开口：`Beatrice-dev` 跑在 Vite 开发模式，文件一变就热替换，命令见[本地启动手册 2.3](docs/guides/开发手册-本地启动.md#23-只改界面层热替换)。收尾汇报第一句写「本机 dev 已热替换，直接看」
-- exit 75 是有人在跑桌面用例，过一会儿再来，不抢
-- 这次还改了 main / preload 或 Server 的，照下文「手动重启」或重建 lab，不算热替换
+- exit 75 是本机 dev 锁被占用，过一会儿再来，不抢
+- 需要在本机交互走查且改了 main / preload 时，按下文「手动重启」。Server 改动在 227 重建 lab。
 
 ### 手动重启
+
+本机重启用于开发版走查。客户端端到端验证走测试服务器。
 
 - **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`（`shell: 'gitbash'`）跑[本地启动手册 2.1](docs/guides/开发手册-本地启动.md#21-启动) 的包装命令，等日志出现 `registering maker:* IPC handlers` 再让用户验收
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）

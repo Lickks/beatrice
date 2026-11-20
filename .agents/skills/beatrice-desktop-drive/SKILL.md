@@ -7,6 +7,8 @@ description: 在本机 Beatrice-dev 上交互式走查：看界面结构、按�
 
 `acceptance/desktop/drive.mjs` 附着本机 Beatrice-dev 主窗口，执行从 stdin 读进来的一段脚本，执行完断开。不用先写临时文件，一次 `host_exec` 就能看、点、截。
 
+客户端端到端测试统一走[测试服务器 227](../../../docs/guides/开发手册-远程测试机.md#21-端到端验证)。本 Skill 用于在用户本机复现交互、查看界面或截图。
+
 ## 跑一段
 
 先同步本机检出（`host_exec`，`cwd` 为 `D:\Document\项目管理系统\beatrice`）：`git pull --ff-only origin Beatrice`。本机检出有未提交改动导致拉不下来时停下问用户。
@@ -21,7 +23,7 @@ EOF
 ```
 
 - 连不上 `9222`：dev 没在跑，按 `AGENTS.md`「手动重启」起 dev。
-- `exit 75`：有人在跑桌面用例，过一会儿再来，不删别人的锁。
+- `exit 75`：本机 dev 锁被占用，过一会儿再来，不删别人的锁。
 - 截图一直卡住：主窗口最小化了，请用户把窗口打开。
 - 要等 agent 回复这类长操作：用 `host_exec` 的 `detached` 模式跑，输出重定向到日志再读。
 
