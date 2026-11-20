@@ -518,7 +518,8 @@ def _archive_task_failed(session: Session, issue: tm.TeamIssue) -> None:
 def _archive_issue_notifications(session: Session, issue_id: str, space_id: str, user_id: str) -> int:
     T = tm.TeamInboxItem
     rows = list(session.scalars(select(T).where(
-        T.issue_id == issue_id, T.space_id == space_id, T.recipient_id == user_id, T.archived.is_(False))))
+        T.issue_id == issue_id, T.space_id == space_id, T.recipient_id == user_id, T.archived.is_(False),
+        _visible_notice(user_id))))
     for row in rows:
         row.archived = True
     snooze = session.get(tm.TeamInboxSnooze, (issue_id, user_id))
@@ -1011,7 +1012,7 @@ def _group_rows(session: Session, row: tm.TeamInboxItem) -> list[tm.TeamInboxIte
         return [row]
     return list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == row.recipient_id, tm.TeamInboxItem.space_id == row.space_id,
-        tm.TeamInboxItem.issue_id == row.issue_id)))
+        tm.TeamInboxItem.issue_id == row.issue_id, _visible_notice(row.recipient_id))))
 
 
 INBOX_ITEM_ACTIONS = ("read", "unread", "archive", "unarchive")
@@ -1340,7 +1341,7 @@ def mark_issue_read(session: Session, issue: tm.TeamIssue, user_id: str) -> int:
     rows = list(session.scalars(select(tm.TeamInboxItem).where(
         tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id == issue.space_id,
         tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.archived.is_(False), tm.TeamInboxItem.read.is_(False),
-        ~_has_active_snooze())))
+        ~_has_active_snooze(), _visible_notice(user_id))))
     for r in rows:
         r.read = True
     if rows:

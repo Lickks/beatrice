@@ -602,6 +602,40 @@ def test_solo_inbox_updates_own_notifications_and_bulk_archives_read_groups_in_a
     tool("inbox_update", 404, action="archive", item_ids=[hidden_item["id"]])
 
 
+def test_solo_inbox_item_actions_leave_hidden_previous_project_notifications_unchanged() -> None:
+    e = Env()
+    private = e.req("POST", f"/spaces/{e.space}/projects", e.bob, json={
+        "title": "Previous private project", "visibility": "private", "member_ids": [e.alice["id"]],
+    })
+    issue = e.issue(e.bob, assignee_type="member", assignee_id=e.alice["id"], project_id=private["id"])
+    hidden_id = next(i["id"] for i in e.inbox(e.alice) if i["issue_id"] == issue["id"])
+    e.patch(issue["id"], user=e.bob, project_id=None)
+    e.req("DELETE", f"/projects/{private['id']}/members/{e.alice['id']}", e.bob)
+    e.comment(issue["id"], "new visible notification", e.bob)
+    visible_ids = {i["id"] for i in e.inbox(e.alice) if i["issue_id"] == issue["id"]}
+    assert visible_ids and hidden_id not in visible_ids
+    token = e.req("POST", "/me/solo-token", json={"session_id": "personal-inbox-visibility-test"})["token"]
+
+    def update(action: str) -> int:
+        r = e.h.client.post("/team/node/v1/tool", headers=e.h.default_node["headers"], json={
+            "token": token, "name": "inbox_update", "args": {
+                "space": e.space, "action": action, "item_ids": sorted(visible_ids),
+            },
+        })
+        assert r.status_code == 200, r.text
+        return r.json()["result"]["count"]
+
+    assert update("read") == len(visible_ids)
+    assert update("archive") == len(visible_ids)
+    with e.h.ctx.session() as session:
+        hidden = session.get(tm.TeamInboxItem, hidden_id)
+        assert not hidden.read and not hidden.archived
+        hidden.archived = True  # 此成员看不到之前归档的私有通知。
+    assert update("unarchive") == len(visible_ids)
+    with e.h.ctx.session() as session:
+        assert session.get(tm.TeamInboxItem, hidden_id).archived
+
+
 def test_archived_page_cursor_filters_and_facets() -> None:
     e = Env()
     issues = [e.issue(user=e.bob, title=f"I{n}", priority="high" if n % 2 else "low") for n in range(5)]
