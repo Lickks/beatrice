@@ -24,6 +24,7 @@
 - 打包提交：`7a1a0c2f8b`。
 - 上一版：1.7.1 服务端（镜像清单提交 `5f6a316e4a`）。
 - 产物：217 `/home/devops/beatrice-release-build-2.0.0/release/2.0.0/server/beatrice-release-2.0.0.tar.gz`（1,126,073,112 字节）。
+- 本机副本在 `C:\bt-rel200\client\release\2.0.0\server\beatrice-release-2.0.0.tar.gz`，大小及 SHA256 与原包一致。
 - SHA256：`b8f78d37693aafa470b7260e1e10989df386c893f99d7bfc5b95e3b6ed1cc2c5`。
 - 核对：包内 15 项校验通过，Node 镜像签名通过公钥校验。镜像实装 Claude Code 2.1.280、Codex 0.158.0，与固定版本一致。Obscura 0.2.7 使用校验过的官方归档构建。
 - 数据库：支持从 1.7.0 或 1.7.1 升级。CP v14 和各 Node v9 分别执行同包的 2.0.0 ALTER，版本号保持不变。
