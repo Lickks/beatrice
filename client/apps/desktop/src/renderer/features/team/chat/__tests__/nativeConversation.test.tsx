@@ -97,6 +97,15 @@ describe('Team raw conversation projection', () => {
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(replay).toHaveBeenCalledTimes(3);
+
+      // 服务端一般先发保存完回复的 chat:done，再发 run:completed。
+      replay.mockResolvedValueOnce(page([], { next_cursor: 1, high_watermark: 1, unchanged: true }));
+      act(() => {
+        bus.emit({ type: 'chat:done', payload: { chat_id: 'c1', run_id: 'r3' } });
+        bus.emit({ type: 'run:completed', payload: { chat_id: 'c1', id: 'r3' } });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(replay).toHaveBeenCalledTimes(4);
     } finally {
       hook.unmount();
       vi.useRealTimers();

@@ -31,6 +31,7 @@ export function useTeamConversation(chatId: string | null) {
   const [snapshot, setSnapshot] = useState<NativeConversation>(initial);
   const refreshRef = useRef<(reset?: boolean) => void>(() => {});
   const completionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const normalCompletions = useRef(new Set<string>());
   useEffect(() => {
     setSnapshot(initial());
     if (!chatId) return;
@@ -125,6 +126,7 @@ export function useTeamConversation(chatId: string | null) {
       document.removeEventListener('visibilitychange', onVisible);
       clearTimeout(retryTimer);
       clearTimeout(completionTimer.current);
+      normalCompletions.current.clear();
       if (flushTimer) clearTimeout(flushTimer);
       refreshRef.current = () => {};
     };
@@ -138,11 +140,21 @@ export function useTeamConversation(chatId: string | null) {
     }
     if (!chatId || event.payload?.chat_id !== chatId) return;
     if (event.type === 'run:completed') {
-      // 正常的 chat:done 会重放，漏收时用完成事件兜底。
+      const runId = event.payload.run_id ?? event.payload.id;
+      if (typeof runId === 'string' && normalCompletions.current.has(runId)) return;
+      // 正常的 chat:done 会先到并重放，漏收时用完成事件兜底。
       clearTimeout(completionTimer.current);
       completionTimer.current = setTimeout(() => refreshRef.current(), 100);
     } else if (['chat:engine_event', 'chat:done', 'chat:command_result', 'chat:projection_changed'].includes(event.type)) {
-      if (event.type === 'chat:done') clearTimeout(completionTimer.current);
+      if (event.type === 'chat:done') {
+        const runId = event.payload.run_id;
+        if (typeof runId === 'string') {
+          const seen = normalCompletions.current;
+          seen.add(runId);
+          if (seen.size > 64) seen.delete(seen.values().next().value!);
+        }
+        clearTimeout(completionTimer.current);
+      }
       refreshRef.current();
     }
   });
