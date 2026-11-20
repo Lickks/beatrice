@@ -16,7 +16,7 @@ import { useIssueCatalog } from '../catalog';
 import { plainSummary } from '../mentions';
 import type { TeamRun } from '../types';
 import { useFailure } from './RunFailureNotice';
-import { dayKey, historyColor, historyCost, percentOf, TOKEN_PARTS } from './RunHistoryChart';
+import { dayKey, historyColor, historyCost, percentOf, RunHistorySwatch, TOKEN_PARTS } from './RunHistoryChart';
 import type { TimelineRun } from './runTimeline';
 import { hasRunCost, shortModel } from './runTime';
 
@@ -91,7 +91,7 @@ function RunDetails({ row, id }: { row: TimelineRun; id: string }) {
                 {TOKEN_PARTS.map((part, i) => (
                   <tr key={part.key} data-usage-part={part.key}>
                     <th scope="row" className="py-0.5 text-left font-normal">
-                      <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-sm" style={{ background: historyColor(i) }} />
+                      <span className="mr-1.5"><RunHistorySwatch color={historyColor(i)} /></span>
                       {t(`history.${part.key}`)}
                     </th>
                     <td className="text-right">{fmtTokens(usage[part.tokens])}</td>

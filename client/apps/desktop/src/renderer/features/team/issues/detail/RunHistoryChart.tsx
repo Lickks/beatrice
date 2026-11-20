@@ -84,7 +84,7 @@ function ShareBand({ title, shares, total, format }: {
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {rows.map((row, i) => (
           <span key={row.key} className="inline-flex max-w-full items-baseline gap-1">
-            <Swatch color={historyColor(i)} />
+            <RunHistorySwatch color={historyColor(i)} />
             <span className="min-w-0 truncate" title={row.label}>{row.label || t('history.unknownModel')}</span>
             <strong className="shrink-0 font-medium">{format(row.value)}</strong>
             <span className="shrink-0 text-[var(--text-secondary)]">{percentOf(row.value, total)}%</span>
@@ -95,8 +95,8 @@ function ShareBand({ title, shares, total, format }: {
   );
 }
 
-function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="inline-block size-2 shrink-0 rounded-sm" style={{ background: color }} />;
+export function RunHistorySwatch({ color }: { color: string }) {
+  return <span aria-hidden className="inline-block size-2 shrink-0 rounded-[2px]" style={{ background: color }} />;
 }
 
 function PerRunChart({ timeline, metric, employees, onPick, selectedId }: {
@@ -133,12 +133,12 @@ function PerRunChart({ timeline, metric, employees, onPick, selectedId }: {
     <div data-view-panel="runs" className="space-y-2">
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
         {metric === 'tokens'
-          ? TOKEN_PARTS.map((part, i) => <span key={part.key} className="inline-flex items-center gap-1"><Swatch color={historyColor(i)} />{t(`history.${part.key}`)}</span>)
+          ? TOKEN_PARTS.map((part, i) => <span key={part.key} className="inline-flex items-center gap-1"><RunHistorySwatch color={historyColor(i)} />{t(`history.${part.key}`)}</span>)
           : employees.slice(0, palette.length).map((employee, i) => {
             const label = catalog.actorName('employee', employee.key) || employee.label;
-            return <span key={employee.key} className="inline-flex max-w-full items-center gap-1"><Swatch color={historyColor(i)} /><span className="truncate" title={label}>{label}</span></span>;
+            return <span key={employee.key} className="inline-flex max-w-full items-center gap-1"><RunHistorySwatch color={historyColor(i)} /><span className="truncate" title={label}>{label}</span></span>;
           })}
-        {metric !== 'tokens' && employees.length > palette.length && <span className="inline-flex items-center gap-1"><Swatch color={otherColor} />{t('history.other')}</span>}
+        {metric !== 'tokens' && employees.length > palette.length && <span className="inline-flex items-center gap-1"><RunHistorySwatch color={otherColor} />{t('history.other')}</span>}
       </div>
       <div className="flex gap-2">
         <div aria-hidden className="relative h-28 w-16 shrink-0 text-right text-[10px] tabular-nums text-[var(--text-secondary)]">
