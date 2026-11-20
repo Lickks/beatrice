@@ -1263,7 +1263,10 @@ export class Scheduler extends EventEmitter {
           claimed = this.inflightAttempts.has(runId) && await options.webhook.claim();
           assertOwner?.();
         } finally {
-          if (!claimed && this.inflightAttempts.has(runId)) await this.storage.deleteRun(runId);
+          if (!claimed && this.inflightAttempts.has(runId)) {
+            assertOwner?.();
+            await this.storage.deleteRun(runId);
+          }
         }
         if (!claimed) return undefined;
       }
