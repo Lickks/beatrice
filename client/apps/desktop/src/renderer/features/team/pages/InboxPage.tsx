@@ -2,7 +2,7 @@
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。详情打开即标已读；「标为未读」后即使开着也保持未读。
  * 运行失败的任务行带红色「执行失败」，第二行是归纳后的原因。归档后提示条可「撤销」。
- * 底部进「已归档」视图（恢复）：按组分页、滚到底加载更早的，筛选在服务端做、覆盖全部归档（照 Multica archived/page）。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
+ * 标题栏「⋯」菜单进入「已延后」或「已归档」。归档视图支持恢复、分页和服务端筛选。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
  * `?issue=<任务 id 或通知 id>`（`&view=archived`）选中那一项：点角落角色时带上；
  * 「在任务页打开」前也把当前选中写进地址，从任务页返回时恢复。
@@ -16,7 +16,6 @@ import {
   BellOff,
   Check,
   CheckCheck,
-  ChevronRight,
   CircleDot,
   Clock3,
   Filter,
@@ -1108,31 +1107,6 @@ function InboxBody() {
     ? `${pathname}?issue=${encodeURIComponent(shownKey)}${view !== 'inbox' ? `&view=${view}` : ''}`
     : pathname;
 
-  const archivedEntry = (
-    <button
-      type="button"
-      onClick={() => switchView('archived')}
-      className="mt-1 flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-12 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
-    >
-      <span className="flex size-7 shrink-0 items-center justify-center">
-        <Archive size={16} />
-      </span>
-      <span className="min-w-0 flex-1 truncate font-medium">{t('list.archived_title')}</span>
-      <ChevronRight size={16} className="shrink-0" />
-    </button>
-  );
-  const snoozedEntry = (
-    <button
-      type="button"
-      onClick={() => switchView('snoozed')}
-      className="mt-1 flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-12 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
-    >
-      <span className="flex size-7 shrink-0 items-center justify-center"><Clock3 size={16} /></span>
-      <span className="min-w-0 flex-1 truncate font-medium">{t('snooze.view')}</span>
-      <ChevronRight size={16} className="shrink-0" />
-    </button>
-  );
-
   const openRowMenu = useCallback((item: InboxItem, event: MouseEvent) => {
     event.preventDefault();
     setMenu({ item, x: event.clientX, y: event.clientY });
@@ -1162,20 +1136,10 @@ function InboxBody() {
         icon={Inbox}
         title={t('list.empty')}
         action={
-          <>
-            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
-              <Settings className="h-3.5 w-3.5" />
-              {t('list.notification_settings')}
-            </Button>
-            <Button variant="secondary" size="sm" compact onClick={() => switchView('archived')}>
-              <Archive className="h-3.5 w-3.5" />
-              {t('list.archived_title')}
-            </Button>
-            <Button variant="secondary" size="sm" compact onClick={() => switchView('snoozed')}>
-              <Clock3 className="h-3.5 w-3.5" />
-              {t('snooze.view')}
-            </Button>
-          </>
+          <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
+            <Settings className="h-3.5 w-3.5" />
+            {t('list.notification_settings')}
+          </Button>
         }
       />
     );
@@ -1239,6 +1203,15 @@ function InboxBody() {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => switchView('snoozed')}>
+                    <Clock3 size={14} className="mr-2" />
+                    {t('menu.view_snoozed')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => switchView('archived')}>
+                    <Archive size={14} className="mr-2" />
+                    {t('menu.view_archived')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   {BULK.map(({ action, label, icon: Icon }) => (
                     <DropdownMenuItem
                       key={action}
@@ -1315,7 +1288,6 @@ function InboxBody() {
                 </Button>
               </div>
             )}
-            {view === 'inbox' && loaded && <>{archivedEntry}{snoozedEntry}</>}
           </div>
         )}
       </div>

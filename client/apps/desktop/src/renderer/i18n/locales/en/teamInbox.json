@@ -4,6 +4,8 @@
   },
   "menu": {
     "more": "Inbox actions",
+    "view_snoozed": "View snoozed",
+    "view_archived": "View archived",
     "mark_all_read": "Mark all as read",
     "archive_all": "Archive all",
     "archive_all_read": "Archive all read",

@@ -4,6 +4,8 @@
   },
   "menu": {
     "more": "받은편지함 작업",
+    "view_snoozed": "미뤄둔 항목 보기",
+    "view_archived": "보관된 알림 보기",
     "mark_all_read": "모두 읽음으로 표시",
     "archive_all": "모두 보관",
     "archive_all_read": "읽은 항목 모두 보관",

@@ -4,6 +4,8 @@
   },
   "menu": {
     "more": "受信トレイの操作",
+    "view_snoozed": "スヌーズ中を表示",
+    "view_archived": "アーカイブ済みを表示",
     "mark_all_read": "すべて既読にする",
     "archive_all": "すべてアーカイブ",
     "archive_all_read": "既読をすべてアーカイブ",

@@ -4,6 +4,8 @@
   },
   "menu": {
     "more": "收件箱操作",
+    "view_snoozed": "查看已延後",
+    "view_archived": "查看已歸檔",
     "mark_all_read": "全部標為已讀",
     "archive_all": "歸檔全部",
     "archive_all_read": "歸檔全部已讀",

@@ -150,6 +150,11 @@ function openMenu(trigger: HTMLElement) {
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
 }
 
+async function openArchivedInbox() {
+  openMenu(screen.getByRole('button', { name: 'menu.more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.view_archived' }));
+}
+
 describe('inbox model', () => {
   it('returns a one-day snooze set late at night on the following morning', () => {
     const now = new Date(2026, 10, 19, 23);
@@ -517,6 +522,26 @@ describe('InboxPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/inbox/archive-completed'));
   });
 
+  it('opens snoozed notifications from the header of a populated inbox', async () => {
+    api.get.mockImplementation(async (path: string) => path.endsWith('/inbox/snoozed')
+      ? [item({ issue_id: 'i2', issue_title: 'Postponed issue', snoozed_until: '2027-02-01T10:00:00Z' })]
+      : [item({ read: true })]);
+    renderPage();
+    const [row] = await liveRows();
+    const pane = screen.getByTestId('inbox-list-pane');
+    expect(within(pane).queryAllByRole('button', { name: /list.archived_title|snooze.view/ })).toHaveLength(0);
+    const trigger = within(pane).getByRole('button', { name: 'menu.more' });
+    expect(trigger.closest('header')).not.toBeNull();
+    openMenu(trigger);
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.slice(0, 2).map((entry) => entry.textContent)).toEqual(['menu.view_snoozed', 'menu.view_archived']);
+    fireEvent.click(items[0]);
+    expect(await screen.findByText('Postponed issue')).toBeTruthy();
+    expect(row.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'snooze.view' }));
+    await screen.findByText('Fix it');
+  });
+
   it('archived view lists archived items and unarchives; inbox events refetch', async () => {
     api.get.mockImplementation(async (path: string) =>
       path.includes('/archived/page')
@@ -526,7 +551,7 @@ describe('InboxPage', () => {
           : [],
     );
     renderPage();
-    fireEvent.click(await screen.findByText('list.archived_title'));
+    await openArchivedInbox();
     const [row] = await liveRows();
     expect(within(row).queryByTestId('inbox-unread-dot')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'list.unarchive_tooltip' })).toBeNull();
@@ -556,7 +581,7 @@ describe('InboxPage', () => {
       return [];
     });
     renderPage();
-    fireEvent.click(await screen.findByText('list.archived_title'));
+    await openArchivedInbox();
     await screen.findByText('Alpha');
     expect(screen.queryByText('Beta')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'list.load_more' }));
@@ -628,7 +653,7 @@ describe('InboxPage idle filter', () => {
     await screen.findByText('Busy', undefined, { timeout: 4000 });
 
     // 已归档视图里没有这一项
-    fireEvent.click(await screen.findByText('list.archived_title'));
+    await openArchivedInbox();
     await screen.findByText('Old');
     openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
     await screen.findByRole('menu');
@@ -749,7 +774,7 @@ describe('InboxPage activity badge & detail done', () => {
     );
     renderAt('/team/s1/inbox?issue=i1');
     await screen.findByText('detail-done'); // 收件箱里选中了任务
-    fireEvent.click(screen.getByText('list.archived_title'));
+    await openArchivedInbox();
     fireEvent.click(await screen.findByTestId('inbox-row'));
     await screen.findByTestId('issue-detail');
     expect(screen.queryByText('detail-done')).toBeNull();
@@ -836,7 +861,7 @@ describe('InboxPage layout & recovery', () => {
     renderAt();
     await screen.findByText('list.empty');
     expect(screen.queryByText('detail.select_prompt')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'list.archived_title' }));
+    await openArchivedInbox();
     await screen.findByText('list.archived_empty');
     expect(screen.queryByText('list.empty')).toBeNull();
     // 空状态还在左边的列表栏里（列表栏不消失、不铺满整页）
