@@ -18,8 +18,7 @@ vi.mock('@/features/cc-agent/NewMakerDraftRoute', () => ({
     <button onClick={() => onSessionCreated('new-chat')}>Send first message</button>,
 }));
 vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
-  CCAgentSessionView: ({ sessionIdProp, hideUsage }: { sessionIdProp: string; hideUsage?: boolean }) =>
-    <span data-hide-usage={hideUsage}>Chat {sessionIdProp}</span>,
+  CCAgentSessionView: ({ sessionIdProp }: { sessionIdProp: string }) => <span>Chat {sessionIdProp}</span>,
 }));
 vi.mock('@/features/team/useTeamShortcut', () => ({ shortcutLayerOpen: () => false }));
 vi.mock('@/hooks/useSessionRunningStatus', () => ({ useRunningSessionIds: () => new Set(['running-chat']) }));
@@ -69,7 +68,7 @@ describe('Solo quick chat', () => {
     expect(footer.getByRole('button', { name: 'Unread chat' })).toBeTruthy();
     fireEvent.click(footer.getByRole('button', { name: 'quickChat.ask' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send first message' }));
-    expect(screen.getByText('Chat new-chat').getAttribute('data-hide-usage')).toBe('true');
+    expect(screen.getByText('Chat new-chat')).toBeTruthy();
     expect(screen.getByText('/cc-agent/scheduled')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'quickChat.minimize' }));
     expect(screen.queryByTestId('solo-quick-chat-panel')).toBeNull();

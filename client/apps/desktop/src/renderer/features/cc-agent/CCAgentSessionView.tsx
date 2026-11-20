@@ -451,8 +451,6 @@ interface CCAgentSessionViewProps {
    * 解耦。
    */
   compactToolbar?: boolean;
-  /** Hide this view’s quota, token, and context-usage indicators. */
-  hideUsage?: boolean;
   /**
    * 本视图当前是否真实可见(挂载 ≠ 可见)。workdir 文件页的聊天 rail 折叠时
    * 视图仍挂载但宽度为 0。默认 true。
@@ -619,7 +617,6 @@ export function CCAgentSessionView({
   orcaMode,
   showControlledBanner = false,
   compactToolbar = false,
-  hideUsage = false,
   viewVisible = true,
   chatRealtime = true,
   searchJumpProp,
@@ -4636,7 +4633,6 @@ export function CCAgentSessionView({
                   status={composerStatus}
                   reconnectStatus={reconnectStatus}
                   tokenUsage={agentStatus.tokenUsage}
-                  hideUsage={hideUsage}
                   outputTokens={agentStatus.outputTokens ?? 0}
                   generationDurationMs={agentStatus.generationDurationMs ?? 0}
                   generationReliable={agentStatus.generationReliable ?? true}
@@ -5256,50 +5252,46 @@ export function CCAgentSessionView({
                       />
                     </Tip>
                   )}
-                  {!hideUsage && (
-                    <>
-                      <TodaySpendChip
-                        vendorKey={normalizeDbAgentKind(displayAgentKind)}
-                        modelId={agentSwitchIntent?.model ?? session?.model ?? null}
-                        providerId={
-                          agentSwitchIntent
-                            ? agentSwitchIntent.providerId
-                            : (session?.providerId ?? null)
-                        }
-                        sessionId={sessionId}
-                        sessionInitialMoney={session?.totalMoney ?? null}
-                        sessionInitialCostUsd={session?.totalCostUsd ?? null}
-                        sessionInitialTokens={session?.totalTokenUsage ?? null}
-                        remoteHostId={session?.remoteHostId ?? null}
-                        workingDir={session?.workingDir ?? null}
-                        deviceLinkDeviceId={remoteDeviceId ?? null}
-                        hoverActive={activeStatusHover === 'spend'}
-                        onHoverActivate={() => setActiveStatusHover('spend')}
-                      />
-                      <ContextCapacityRing
-                        contextTokens={agentStatus.contextTokens}
-                        contextWindow={contextUsage.contextWindow}
-                        cacheStats={agentStatus.cacheStats}
-                        hoverActive={activeStatusHover === 'context'}
-                        onHoverActivate={() => setActiveStatusHover('context')}
-                        onCompact={
-                          // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
-                          // Codex 的原生压缩走 compact-session。Pi 的 SSH 远程会话
-                          // (remoteHostId)无 compact-session 路由 → 不开放(与 SessionContentHeader
-                          // 压缩菜单仅本地/device-link 一致);device-link 远程 pi 走隧道,照常开放。
-                          // pi 回合运行中会拒绝压缩 → compact-session 通道在 running 时禁用
-                          // (与 SessionContentHeader 的 runningSessionIds 一致,codex P1);
-                          // claude-input 保留旧行为(turn 中可走 inputCoordinator)。
-                          compactChannel !== null
-                            && !(realAgentKind === 'pi' && !!session?.remoteHostId)
-                            && session != null && agentStatus.contextTokens > 0
-                            && !(compactChannel === 'compact-session' && agentStatus.isRunning)
-                            ? handleCompactRequest
-                            : undefined
-                        }
-                      />
-                    </>
-                  )}
+                  <TodaySpendChip
+                    vendorKey={normalizeDbAgentKind(displayAgentKind)}
+                    modelId={agentSwitchIntent?.model ?? session?.model ?? null}
+                    providerId={
+                      agentSwitchIntent
+                        ? agentSwitchIntent.providerId
+                        : (session?.providerId ?? null)
+                    }
+                    sessionId={sessionId}
+                    sessionInitialMoney={session?.totalMoney ?? null}
+                    sessionInitialCostUsd={session?.totalCostUsd ?? null}
+                    sessionInitialTokens={session?.totalTokenUsage ?? null}
+                    remoteHostId={session?.remoteHostId ?? null}
+                    workingDir={session?.workingDir ?? null}
+                    deviceLinkDeviceId={remoteDeviceId ?? null}
+                    hoverActive={activeStatusHover === 'spend'}
+                    onHoverActivate={() => setActiveStatusHover('spend')}
+                  />
+                  <ContextCapacityRing
+                    contextTokens={agentStatus.contextTokens}
+                    contextWindow={contextUsage.contextWindow}
+                    cacheStats={agentStatus.cacheStats}
+                    hoverActive={activeStatusHover === 'context'}
+                    onHoverActivate={() => setActiveStatusHover('context')}
+                    onCompact={
+                      // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
+                      // Codex 的原生压缩走 compact-session。Pi 的 SSH 远程会话
+                      // (remoteHostId)无 compact-session 路由 → 不开放(与 SessionContentHeader
+                      // 压缩菜单仅本地/device-link 一致);device-link 远程 pi 走隧道,照常开放。
+                      // pi 回合运行中会拒绝压缩 → compact-session 通道在 running 时禁用
+                      // (与 SessionContentHeader 的 runningSessionIds 一致,codex P1);
+                      // claude-input 保留旧行为(turn 中可走 inputCoordinator)。
+                      compactChannel !== null
+                        && !(realAgentKind === 'pi' && !!session?.remoteHostId)
+                        && session != null && agentStatus.contextTokens > 0
+                        && !(compactChannel === 'compact-session' && agentStatus.isRunning)
+                        ? handleCompactRequest
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -5448,7 +5440,6 @@ function RunningStatusBar({
   status,
   reconnectStatus = null,
   tokenUsage,
-  hideUsage = false,
   outputTokens = 0,
   generationDurationMs = 0,
   generationReliable = true,
@@ -5471,7 +5462,6 @@ function RunningStatusBar({
   /** Same pending row / continuation owner as the message stream; overrides stale agent status. */
   reconnectStatus?: string | null;
   tokenUsage: number;
-  hideUsage?: boolean;
   outputTokens?: number;
   generationDurationMs?: number;
   generationReliable?: boolean;
@@ -5678,7 +5668,6 @@ function RunningStatusBar({
     pointerEvents: isHidden ? 'none' : 'auto',
   };
   const showRatePanel =
-    !hideUsage &&
     !reconnecting &&
     (ratePanelPinned ||
       (!workflowWaiting &&
@@ -5804,7 +5793,7 @@ function RunningStatusBar({
                 <span className="text-13 font-medium text-[var(--status-bar-meta)]">
                   {elapsedText}
                 </span>
-                {!hideUsage && !reconnecting && !sideTaskRunning && usageMeta.kind !== 'none' && (
+                {!reconnecting && !sideTaskRunning && usageMeta.kind !== 'none' && (
                   <>
                     <span className="text-13 font-medium text-[var(--status-bar-meta)]">
                       &middot;
