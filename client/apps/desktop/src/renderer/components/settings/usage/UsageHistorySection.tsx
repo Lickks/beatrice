@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useAwbUsageHistory, useAwbUsageTaskRanking } from '@/hooks/useAwbUsageHistory';
 import { NodeUsageScope } from './NodeUsageScope';
-import { UsageHistoryCard, UsageHistoryView } from './UsageHistoryView';
+import { UsageHistoryCard, UsageHistoryEmpty, UsageHistoryView } from './UsageHistoryView';
 import { UsageTaskTable } from './UsageTaskTable';
 import { usageTaskRangeBounds, type UsageHistoryRange } from './usageHistoryStats';
 
@@ -31,8 +31,7 @@ function PersonalTaskRanking({ range, rangeLabel, todayKey }: {
 }) {
   const { t, i18n } = useTranslation();
   const bounds = usageTaskRangeBounds(range, todayKey);
-  const ranking = useAwbUsageTaskRanking(bounds?.start, bounds?.end);
-  if (!ranking.refreshing && !ranking.failed && !ranking.partial && ranking.rows.length === 0) return null;
+  const ranking = useAwbUsageTaskRanking(bounds?.start, bounds?.end, true);
 
   const subtitle = t('usageHistory.tasks.subtitle', { range: rangeLabel });
   const coverage = ranking.coverageStart
@@ -55,9 +54,13 @@ function PersonalTaskRanking({ range, rangeLabel, todayKey }: {
           actions={<button type="button" disabled={ranking.refreshing} onClick={ranking.retry} className="text-13 underline">{t('usageHistory.retry')}</button>}
         />
       )}
-      {ranking.rows.length > 0 && (
-        <div className="overflow-x-auto"><UsageTaskTable rows={ranking.rows} rangeLabel={rangeLabel} /></div>
-      )}
+      {ranking.rows.length > 0 ? (
+        <div className={ranking.isPlaceholder ? 'invisible overflow-x-auto' : 'overflow-x-auto'}>
+          <UsageTaskTable rows={ranking.rows} rangeLabel={rangeLabel} />
+        </div>
+      ) : ranking.refreshing ? (
+        <div aria-hidden className="h-5" />
+      ) : !ranking.failed && !ranking.partial ? <UsageHistoryEmpty /> : null}
     </UsageHistoryCard>
   );
 }

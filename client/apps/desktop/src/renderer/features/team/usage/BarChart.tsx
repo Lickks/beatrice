@@ -30,6 +30,7 @@ export function BarChart({
   scale,
   tickFormat,
   series,
+  showLegend = true,
   emptyText,
   ariaLabel,
 }: {
@@ -45,6 +46,8 @@ export function BarChart({
   tickFormat?: (v: number) => string;
   /** 堆叠的各段（与 bucket.parts 一一对应） */
   series?: Series[];
+  /** 隐藏图例时仍保留空间，切换指标时图表位置不动。 */
+  showLegend?: boolean;
   /** 全为 0 时图中间的一句话 */
   emptyText?: string;
   ariaLabel: string;
@@ -58,14 +61,12 @@ export function BarChart({
   const hovered = active === null ? undefined : buckets[active];
   const at = active === null ? 0 : (active + 0.5) / buckets.length;
   const px = (v: number) => (top > 0 ? (v / top) * height : 0);
-  // 只给出现过的段画图例
-  const shownSeries = series?.map((s, i) => ({ ...s, i })).filter(({ i }) => buckets.some((b) => (b.parts?.[i] ?? 0) > 0));
 
   return (
     <div>
-      {shownSeries && shownSeries.length > 0 && (
-        <div className="mb-2 flex flex-wrap justify-end gap-x-3 gap-y-1 text-12 text-[var(--text-secondary)]">
-          {shownSeries.map((s) => (
+      {series && series.length > 0 && (
+        <div aria-hidden={!showLegend || undefined} className={`mb-2 flex flex-wrap justify-end gap-x-3 gap-y-1 text-12 text-[var(--text-secondary)]${showLegend ? '' : ' invisible'}`}>
+          {series.map((s) => (
             <span key={s.label} className="inline-flex items-center gap-1.5">
               <span aria-hidden className="size-2 rounded-[2px]" style={{ backgroundColor: s.color }} />
               {s.label}

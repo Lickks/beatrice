@@ -262,9 +262,11 @@ describe('UsagePage project filter', () => {
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('kpi.unpriced');
+    const chart = screen.getByRole('img', { name: 'trend.title' });
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }));
     expect(await screen.findByText('empty.projectTitle')).toBeTruthy();
+    expect(screen.getByRole('img', { name: /trend.title/ })).toBe(chart);
     fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
     expect(await screen.findByText('kpi.unpriced')).toBeTruthy();
   });
@@ -496,6 +498,24 @@ describe('EmployeeUsageCard', () => {
     expect(rate.textContent).toContain('75%');
     expect(rate.getAttribute('title')).toBe('employee.successHint');
     expect((screen.getByText('employee.avgDuration').parentElement as HTMLElement).textContent).not.toContain('—');
+  });
+
+  it('keeps the metrics and chart mounted while switching to an uncached range with no runs', async () => {
+    let finishRange!: (value: unknown) => void;
+    api.get.mockImplementation((path: string) => {
+      if (path.includes('days=7')) return new Promise((resolve) => { finishRange = resolve; });
+      return Promise.resolve({ employee_id: 'e1', days: 30, totals: totals({ run_count: 5 }), daily: [{ date: today, run_count: 5 }] });
+    });
+    render(<EmployeeUsageCard employeeId="e1" />);
+    const chart = await screen.findByRole('img', { name: 'usage.chartRuns' });
+    const metrics = screen.getByText('employee.tokens').parentElement;
+    fireEvent.click(screen.getByRole('radio', { name: 'range.days{"count":7}' }));
+    expect(screen.getByText('employee.tokens').parentElement).toBe(metrics);
+    expect(screen.getByRole('img', { name: /usage.chartRuns/ })).toBe(chart);
+    expect(screen.queryByText('trend.empty.runs')).toBeNull();
+    finishRange({ employee_id: 'e1', days: 7, totals: totals(), daily: [] });
+    expect(await screen.findByText('trend.empty.runs')).toBeTruthy();
+    expect(screen.getByRole('img', { name: /usage.chartRuns/ })).toBe(chart);
   });
 
   it('has no success rate when nothing completed or failed, and no average when nothing ran', async () => {

@@ -224,7 +224,11 @@ type TaskRanking = {
   failed: boolean;
 };
 
-export function useAwbUsageTaskRanking(start: string | undefined, end: string | undefined) {
+export function useAwbUsageTaskRanking(
+  start: string | undefined,
+  end: string | undefined,
+  keepPreviousRows = false,
+) {
   const key = start && end ? `${start}:${end}` : '';
   const enabled = !!key;
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -267,8 +271,11 @@ export function useAwbUsageTaskRanking(start: string | undefined, end: string | 
   }, [attempt, end, key, start]);
 
   const ranking = settled?.ranking.key === key ? settled.ranking : null;
+  const isPlaceholder = enabled && !ranking && keepPreviousRows && Boolean(settled?.ranking.tasks.length);
+  const tasks = isPlaceholder ? settled?.ranking.tasks : ranking?.tasks;
   return {
-    rows: useMemo(() => toUsageTaskRows(ranking?.tasks, sessions), [ranking, sessions]),
+    rows: useMemo(() => toUsageTaskRows(tasks, sessions), [tasks, sessions]),
+    isPlaceholder,
     coverageStart: ranking?.coverageStart,
     partial: ranking?.partial,
     failed: ranking?.failed,

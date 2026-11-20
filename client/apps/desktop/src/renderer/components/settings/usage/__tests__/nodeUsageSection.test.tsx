@@ -128,6 +128,8 @@ it.each(['history', 'quota'])('shows available data and can retry when %s fails 
 
 it('lets a slow first quota request finish and keeps the report visible during background refresh', async () => {
   vi.useFakeTimers();
+  let onEvent!: (event: { type: string }) => void;
+  vi.stubGlobal('electronAPI', { team: { onEvent: (handler: typeof onEvent) => { onEvent = handler; } } });
   try {
     let finish!: () => void;
     const pending = new Promise(resolve => {
@@ -145,11 +147,14 @@ it('lets a slow first quota request finish and keeps the report visible during b
 
     const updatedQuotas = { ...quotas, members: [{ ...quotas.members[0], token_quota_used: 80 }] };
     let finishRefresh!: () => void;
-    state.rpc.mockImplementationOnce(() => new Promise(resolve => {
+    state.rpc.mockImplementation(({ view }) => view === 'history' ? Promise.resolve(report) : new Promise(resolve => {
       finishRefresh = () => resolve(updatedQuotas);
     }));
-    await act(async () => vi.advanceTimersByTime(60_000));
-    expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota', 'quota']);
+    await act(async () => {
+      onEvent({ type: 'node_usage:changed' });
+      vi.advanceTimersByTime(50);
+    });
+    expect(state.rpc.mock.calls.map(([params]) => params.view)).toEqual(['history', 'quota', 'history', 'quota']);
     expect(screen.getByText('usageHistory.daily.title')).toBeTruthy();
     expect(screen.getByText('15 / 100')).toBeTruthy();
     await act(async () => finishRefresh());
@@ -157,6 +162,7 @@ it('lets a slow first quota request finish and keeps the report visible during b
   } finally {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
 

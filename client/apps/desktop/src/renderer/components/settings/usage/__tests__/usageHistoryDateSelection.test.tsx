@@ -13,7 +13,7 @@ vi.mock('@/hooks/useAwbUsageHistory', () => ({
   useAwbUsageHistory: () => ({ history: state.history, refreshing: false, partial: state.partial, retry: state.retry }),
   useAwbUsageTaskRanking: (start?: string, end?: string) => {
     state.taskRange = start && end ? `${start}:${end}` : '';
-    return { rows: [] };
+    return { rows: start && start !== end ? [{}] : [] };
   },
 }));
 vi.mock('../UsageTaskTable', () => ({ UsageTaskTable: () => null }));
@@ -120,6 +120,19 @@ describe('Usage history selection behavior', () => {
     ensureOpen(view);
     expect((document.querySelector('[data-date="2026-08-22"]') as HTMLButtonElement).disabled).toBe(false);
     expect((document.querySelector('[data-date="2026-08-23"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps the breakdown cards when the selected date has no usage', () => {
+    state.history = history();
+    const view = render(<UsageHistorySection />);
+    const agents = view.getByText('usageHistory.byAgent.title');
+    const models = view.getByText('usageHistory.byModel.title');
+    const tasks = view.getByText('usageHistory.tasks.title');
+    pickDay(view, '2026-08-22');
+    expect(view.getByText('usageHistory.byAgent.title')).toBe(agents);
+    expect(view.getByText('usageHistory.byModel.title')).toBe(models);
+    expect(view.getByText('usageHistory.tasks.title')).toBe(tasks);
+    expect(view.getAllByText('usageHistory.rangeEmpty')).toHaveLength(3);
   });
 
   it('registers every historical model even when absent from the 30-day chart window', () => {

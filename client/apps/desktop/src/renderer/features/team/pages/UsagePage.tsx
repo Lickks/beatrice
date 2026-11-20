@@ -67,24 +67,20 @@ import {
 
 type Tab = 'usage' | 'errors';
 type Metric = 'cost' | 'tokens' | 'time' | 'runs';
-type Grain = 'daily' | 'weekly';
+const GRAINS = ['daily', 'weekly'] as const;
+type Grain = (typeof GRAINS)[number];
 
-const NO_RUNS: FailedRunsPage = { runs: [], hidden: [] };
-const EMPTY: UsagePageData = { daily: [], byEmployee: [], failuresDaily: [], failuresByEmployee: [], failedRuns: NO_RUNS };
-
-function grainsFor(days: TimeRange): Grain[] {
+function grainsFor(days: number): readonly Grain[] {
   if (days <= 7) return ['daily'];
   if (days >= 180) return ['weekly'];
-  return ['daily', 'weekly'];
+  return GRAINS;
 }
 
 function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
   const q = useQuery(usagePageOptions(spaceId, days, projectId), teamQueryClient);
   return {
-    data: q.data ?? EMPTY,
+    data: q.data,
     loading: q.isFetching,
-    // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
-    loaded: q.data !== undefined,
     failed: q.isError && q.data === undefined,
     updatedAt: q.dataUpdatedAt ? new Date(q.dataUpdatedAt) : null,
     reload: () => void q.refetch(),
@@ -97,14 +93,18 @@ function useProjects(spaceId: string) {
 const NO_PROJECTS: { id: string; title: string; icon: string }[] = [];
 
 /** KPI 小块：照 Solo 用量历史「概览」的灰底小块（数值在上、说明在下）。 */
-function Kpi({ label, value, hint, muted }: { label: string; value: ReactNode; hint?: string; muted?: boolean }) {
+function Kpi({ label, value, hint, muted, reserveHint }: { label: string; value: ReactNode; hint?: string; muted?: boolean; reserveHint?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 rounded-lg bg-[var(--surface-chip)] px-3 py-2">
       <span className={cn('text-16 font-medium leading-[1.4] tabular-nums', muted ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]')}>
         {value}
       </span>
       <span className="text-12 leading-[1.5] text-[var(--text-secondary)]">{label}</span>
-      {hint && <span className="text-12 leading-[1.5] text-[var(--text-tertiary)]">{hint}</span>}
+      {(hint || reserveHint) && (
+        <span title={reserveHint ? hint : undefined} className={cn('text-12 leading-[1.5] text-[var(--text-tertiary)]', reserveHint && 'min-h-[1.5em] truncate')}>
+          {hint}
+        </span>
+      )}
     </div>
   );
 }
@@ -120,6 +120,16 @@ function Card({ title, subtitle, actions, children }: { title: string; subtitle?
       </div>
       {children}
     </section>
+  );
+}
+
+function TrendGrainControl({ grains, value, onChange }: { grains: readonly Grain[]; value: Grain; onChange: (value: Grain) => void }) {
+  const { t } = useTranslation('teamUsage');
+  return (
+    <SegmentedControl aria-label={t('trend.grain')} value={value} onValueChange={onChange}
+      className={grains.length === 1 ? 'invisible' : undefined} disabled={grains.length === 1}
+      height={26} optionHeight={22}
+      options={GRAINS.map((g) => ({ value: g, label: t(`trend.${g}`) }))} />
   );
 }
 
@@ -157,7 +167,7 @@ export function UsagePage() {
   const [days, setDays] = useState<TimeRange>(30);
   const [projectId, setProjectId] = useState('');
   const projects = useProjects(spaceId);
-  const { data, loading, loaded, failed, updatedAt, reload } = useUsageData(spaceId, days, projectId);
+  const { data, loading, failed, updatedAt, reload } = useUsageData(spaceId, days, projectId);
 
   const setTab = (next: Tab) => setParams(next === 'usage' ? {} : { tab: next }, { replace: true });
 
@@ -232,12 +242,12 @@ export function UsagePage() {
       <div className="mx-auto flex max-w-6xl flex-col gap-3.5 p-6">
         {failed ? (
           <LoadFailed onRetry={reload} />
-        ) : !loaded ? (
+        ) : !data ? (
           <UsageSkeleton />
         ) : tab === 'usage' ? (
-          <UsageTab data={data} days={days} filtered={Boolean(projectId)} onShowAll={() => setProjectId('')} />
+          <UsageTab data={data} onShowAll={() => setProjectId('')} />
         ) : (
-          <ErrorsTab data={data} days={days} />
+          <ErrorsTab data={data} />
         )}
       </div>
     </TeamPage>
@@ -257,14 +267,9 @@ const RUN_SERIES = [
 const runParts = (u: UsageTotals | undefined) =>
   !u ? [0, 0, 0] : [Math.max(0, u.run_count - u.failed_count - u.cancelled_count), u.failed_count, u.cancelled_count];
 
-function UsageTab({ data, days, filtered, onShowAll }: {
-  data: UsagePageData;
-  days: TimeRange;
-  /** 筛了单个项目：空状态说「这个项目没有运行」，给回到全部项目的按钮 */
-  filtered: boolean;
-  onShowAll: () => void;
-}) {
+function UsageTab({ data, onShowAll }: { data: UsagePageData; onShowAll: () => void }) {
   const { t } = useTranslation('teamUsage');
+  const { days, projectId } = data;
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);
   const [picked, setPicked] = useState<Metric | null>(null);
@@ -273,22 +278,7 @@ function UsageTab({ data, days, filtered, onShowAll }: {
   const keys = useMemo(() => dayKeys(days), [days]);
   const byDate = useMemo(() => new Map(data.daily.map((d) => [d.date, d])), [data.daily]);
 
-  if (data.daily.length === 0 && data.byEmployee.length === 0) {
-    // 按项目筛选后没有数据：筛选把它藏起来了，只给清掉筛选的按钮
-    if (filtered) {
-      return (
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-          <NoMatches title={t('empty.projectTitle')} hint={t('empty.projectBody')} hasFilters onReset={onShowAll} />
-        </div>
-      );
-    }
-    return (
-      <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] py-12 text-center">
-        <BarChart3 size={22} className="text-[var(--text-tertiary)]" />
-        <p className="mt-3 text-13 font-medium">{t('empty.title')}</p>
-      </div>
-    );
-  }
+  const empty = data.daily.length === 0 && data.byEmployee.length === 0;
 
   // 费用是 0：用到的模型没配单价（照 Multica 按 0 计）。KPI 有 tokens 时写「未计价」并说明原因、没有就「—」，
   // 表格一律「—」，不出现 $0.00（筛到单个项目时也一样）。趋势默认看 Tokens（照 Multica）。
@@ -307,10 +297,10 @@ function UsageTab({ data, days, filtered, onShowAll }: {
     <>
       <Card title={t('kpi.title')} subtitle={t('range.days', { count: days })}>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <Kpi label={t('kpi.cost', { count: days })}
+          <Kpi reserveHint label={t('kpi.cost', { count: days })}
             value={!unpriced ? fmtCost(totals.cost_usd) : hasTokens ? t('kpi.unpriced') : '—'}
             muted={unpriced} hint={unpriced && hasTokens ? t('kpi.unpricedHint') : undefined} />
-          <Kpi label={t('kpi.tokens', { count: days })} value={hasTokens ? fmtTokens(totalTokens(totals)) : '—'}
+          <Kpi reserveHint label={t('kpi.tokens', { count: days })} value={hasTokens ? fmtTokens(totalTokens(totals)) : '—'}
             hint={hasTokens ? t('kpi.tokensHint', { input: fmtTokens(totals.input_tokens), output: fmtTokens(totals.output_tokens) }) : undefined} />
           <Kpi label={t('kpi.time', { count: days })} value={fmtDuration(t, totals.total_seconds)}
             hint={t('kpi.timeHint', { runs: totals.run_count })} />
@@ -322,11 +312,7 @@ function UsageTab({ data, days, filtered, onShowAll }: {
         title={t('trend.title')}
         actions={
           <>
-            {grains.length > 1 && (
-              <SegmentedControl aria-label={t('trend.grain')} value={activeGrain} onValueChange={setGrain}
-                height={26} optionHeight={22}
-                options={grains.map((g) => ({ value: g, label: t(`trend.${g}`) }))} />
-            )}
+            <TrendGrainControl grains={grains} value={activeGrain} onChange={setGrain} />
             <SegmentedControl aria-label={t('trend.metric')} value={metric} onValueChange={setPicked}
               height={26} optionHeight={22}
               options={(['cost', 'tokens', 'time', 'runs'] as const).map((m) => ({ value: m, label: t(`trend.${m}`) }))} />
@@ -340,12 +326,19 @@ function UsageTab({ data, days, filtered, onShowAll }: {
           format={(v) => format(metric, v)}
           scale={time ?? undefined}
           tickFormat={time ? (v) => t(`duration.tick.${time.unit}`, { n: v / time.per }) : undefined}
-          series={metric === 'runs' ? RUN_SERIES.map((s) => ({ label: t(`trend.series.${s.id}`), color: s.color })) : undefined}
+          series={RUN_SERIES.map((s) => ({ label: t(`trend.series.${s.id}`), color: s.color }))}
+          showLegend={metric === 'runs' && buckets.some((b) => b.value > 0)}
           emptyText={t(`trend.empty.${metric}`)}
         />
       </Card>
       <Card title={t('leaderboard.title')} subtitle={t('range.days', { count: days })}>
-        <Leaderboard rows={data.byEmployee} unpriced={unpriced} />
+        {empty && projectId ? (
+          <NoMatches title={t('empty.projectTitle')} hint={t('empty.projectBody')} hasFilters onReset={onShowAll} />
+        ) : empty ? (
+          <p className="text-12 text-[var(--text-tertiary)]">{t('empty.title')}</p>
+        ) : (
+          <Leaderboard rows={data.byEmployee} unpriced={unpriced} />
+        )}
       </Card>
     </>
   );
@@ -467,7 +460,8 @@ const FAILURE_REASON_TINTS = [48, 86, 72, 30, 60, 38, 100];
 
 type FailureReasonRow = { reason: string; label: string; count: number; color: string };
 
-function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
+function ErrorsTab({ data }: { data: UsagePageData }) {
+  const { days } = data;
   const { t } = useTranslation('teamUsage');
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);
@@ -572,10 +566,7 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
       </Card>
       <Card
         title={t('errors.trend')}
-        actions={grains.length > 1 && (
-          <SegmentedControl aria-label={t('trend.grain')} value={activeGrain} onValueChange={setGrain}
-            height={26} optionHeight={22} options={grains.map((g) => ({ value: g, label: t(`trend.${g}`) }))} />
-        )}
+        actions={<TrendGrainControl grains={grains} value={activeGrain} onChange={setGrain} />}
       >
         <BarChart ariaLabel={t('errors.trend')} tone="error" format={String} integer emptyText={t('errors.none')}
           buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, activeGrain)} />

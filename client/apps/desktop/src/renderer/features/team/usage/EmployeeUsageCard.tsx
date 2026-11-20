@@ -1,7 +1,7 @@
 /**
  * 数字员工详情的用量卡（Solo 设置页卡片底）：近 7 / 30 / 90 天的费用、tokens、运行数、运行时长，
  * 照 Multica 概览「近 30 天」再加成功率（成功 / (成功 + 失败)，已停止的不算）和平均耗时（只除真跑过的），
- * 加按天运行次数柱状图；这段时间一次都没跑过就只留数字。顶上一行是本窗口的 Beatrice 5 小时额度。
+ * 每日运行图在加载、无运行和有运行时占同样的空间。
  * 这个数字员工的运行结束时由缓存规则失效重取。
  *
  *   <EmployeeUsageCard employeeId={employee.id} />
@@ -26,18 +26,19 @@ const RANGES = ['7', '30', '90'] as const;
 
 export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
   const { t } = useTranslation('teamUsage');
+  const { t: tt } = useTranslation('team');
   const { t: te } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
   const [days, setDays] = useState<(typeof RANGES)[number]>('30');
   const spaceId = useTeamSpaceId();
-  // 取不到只不画数字（保留上一份）；这名员工的运行结束时缓存规则失效重取
-  const usage = useQuery(employeeUsageOptions(spaceId, employeeId, days), teamQueryClient).data ?? null;
+  const { data: usage, isError } = useQuery(employeeUsageOptions(spaceId, employeeId, days), teamQueryClient);
 
   const keys = useMemo(() => dayKeys(Number(days)), [days]);
   const byDate = useMemo(() => new Map((usage?.daily ?? []).map((d) => [d.date, d.run_count])), [usage]);
   const totals = usage?.totals;
   const rate = totals && successRate(totals.run_count - totals.failed_count - totals.cancelled_count, totals.failed_count);
   const avgSeconds = totals?.duration_count ? totals.total_seconds / totals.duration_count : 0;
+  const chartMessage = totals ? t('trend.empty.runs') : tt(isError ? 'state.loadFailed' : 'state.loading');
 
   return (
     <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('employee.title')}>
@@ -46,24 +47,21 @@ export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
         <SegmentedControl aria-label={t('page.range')} value={days} onValueChange={setDays} height={26} optionHeight={22}
           options={RANGES.map((d) => ({ value: d, label: t('range.days', { count: Number(d) }) }))} />
       </div>
-      {totals && (
-        <div className="grid grid-cols-2 gap-3 text-13 sm:grid-cols-3">
-          <Stat label={t('employee.tokens')} value={fmtTokens(totalTokens(totals))} />
-          <Stat label={t('employee.cost')} value={totals.cost_usd > 0 ? fmtCost(totals.cost_usd) : '—'}
-            title={totals.cost_usd > 0 || !totalTokens(totals) ? undefined : t('kpi.unpricedHint')} />
-          <Stat label={t('employee.runs')} value={`${totals.run_count}${totals.failed_count ? ` (${t('employee.failed', { count: totals.failed_count })})` : ''}`} />
-          <Stat label={t('employee.time')} value={fmtDuration(t, totals.total_seconds)} />
-          <Stat label={t('employee.successRate')} value={rate == null ? '—' : `${rate}%`}
-            title={rate == null ? t('employee.successUnavailable') : t('employee.successHint')} />
-          <Stat label={t('employee.avgDuration')} value={avgSeconds > 0 ? formatSessionDuration(avgSeconds * 1000, tc) : '—'} />
-        </div>
-      )}
-      {Boolean(totals?.run_count) && (
-        <div className="mt-3">
-          <BarChart ariaLabel={te('usage.chartRuns')} height={64} integer format={(n) => te('usage.runsOnDay', { count: n })}
-            buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, 'daily')} />
-        </div>
-      )}
+      <div className="grid grid-cols-2 gap-3 text-13 sm:grid-cols-3">
+        <Stat label={t('employee.tokens')} value={totals ? fmtTokens(totalTokens(totals)) : '—'} />
+        <Stat label={t('employee.cost')} value={totals && totals.cost_usd > 0 ? fmtCost(totals.cost_usd) : '—'}
+          title={totals && totals.cost_usd <= 0 && totalTokens(totals) ? t('kpi.unpricedHint') : undefined} />
+        <Stat label={t('employee.runs')} value={totals ? `${totals.run_count}${totals.failed_count ? ` (${t('employee.failed', { count: totals.failed_count })})` : ''}` : '—'} />
+        <Stat label={t('employee.time')} value={totals ? fmtDuration(t, totals.total_seconds) : '—'} />
+        <Stat label={t('employee.successRate')} value={rate == null ? '—' : `${rate}%`}
+          title={totals ? t(rate == null ? 'employee.successUnavailable' : 'employee.successHint') : undefined} />
+        <Stat label={t('employee.avgDuration')} value={avgSeconds > 0 ? formatSessionDuration(avgSeconds * 1000, tc) : '—'} />
+      </div>
+      <div className="mt-3">
+        <BarChart ariaLabel={te('usage.chartRuns')} height={64} integer format={(n) => te('usage.runsOnDay', { count: n })}
+          buckets={totals ? bucketize(keys, (k) => byDate.get(k) ?? 0, 'daily') : []}
+          emptyText={totals?.run_count ? undefined : chartMessage} />
+      </div>
     </section>
   );
 }

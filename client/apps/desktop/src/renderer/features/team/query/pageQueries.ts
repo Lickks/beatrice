@@ -445,6 +445,8 @@ export const usageKeys = {
 };
 
 export interface UsagePageData {
+  days: number;
+  projectId: string;
   daily: DailyUsage[];
   byEmployee: EmployeeUsage[];
   failuresDaily: FailureDaily[];
@@ -464,6 +466,8 @@ export const usagePageOptions = (spaceId: string, days: number, projectId: strin
       }>(`${base(spaceId)}/usage/overview${qs({ days, project_id: projectId || undefined, tz: viewerTz() })}`);
       const runs = page?.failed_runs;
       return {
+        days,
+        projectId,
         daily: array(page?.daily), byEmployee: array(page?.by_employee), failuresDaily: array(page?.failures_daily),
         failuresByEmployee: array(page?.failures_by_employee),
         failedRuns: runs && Array.isArray(runs.runs) ? { runs: runs.runs, hidden: array(runs.hidden) } : NO_RUNS,
@@ -472,8 +476,8 @@ export const usagePageOptions = (spaceId: string, days: number, projectId: strin
     enabled: !!spaceId,
     // 用量按项目 / 员工名聚合，改名等不发运行事件：每次进来先显示缓存、同时重取
     staleTime: 0,
-    // 切时间范围 / 项目时先留着上一份，不闪骨架
-    placeholderData: (prev) => prev,
+    // 切同一个空间的时间范围 / 项目时先留着上一份。
+    placeholderData: (prev, query) => query?.queryKey[1] === spaceId ? prev : undefined,
   });
 
 export const employeeUsageOptions = (spaceId: string, employeeId: string, days: string) =>

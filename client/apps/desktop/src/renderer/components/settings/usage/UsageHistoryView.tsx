@@ -75,6 +75,11 @@ export function UsageHistoryCard({
   );
 }
 
+export function UsageHistoryEmpty() {
+  const { t } = useTranslation();
+  return <p className="text-13 text-[var(--text-tertiary)]">{t('usageHistory.rangeEmpty')}</p>;
+}
+
 type UsageHistoryViewProps = ReturnType<typeof useAwbUsageHistory> & {
   scopeControl?: React.ReactNode;
   nodeMembers?: (range: UsageHistoryRange) => React.ReactNode;
@@ -212,12 +217,10 @@ export function UsageHistoryView({
             className="text-13 underline">{t('usageHistory.retry')}</button>} />
       ) : null}
       {loading ? (
-        <div
-          className="flex min-h-[176px] items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-tertiary)]"
-          role="status"
-          aria-label={t('usageDashboard.updating')}
-        >
-          <Spinner size={20} />
+        <div role="status" aria-label={t('usageDashboard.updating')} className="flex flex-col gap-3.5">
+          <div aria-hidden className="h-28 rounded-xl bg-[var(--surface-elevated)] motion-safe:animate-pulse" />
+          <div aria-hidden className="h-40 rounded-xl bg-[var(--surface-elevated)] motion-safe:animate-pulse" />
+          <div aria-hidden className="h-36 rounded-xl bg-[var(--surface-elevated)] motion-safe:animate-pulse" />
         </div>
       ) : loadFailed ? (
         <ErrorNotice role="alert" message={t('usageHistory.loadFailed')}
@@ -266,26 +269,28 @@ export function UsageHistoryView({
             />
           </UsageHistoryCard>
 
-          {!nodeMembers && agentRows.length > 0 && (
+          {!nodeMembers && (
             <UsageHistoryCard title={t('usageHistory.byAgent.title')} subtitle={rangeLabel}>
-              <div className="overflow-x-auto">
-                <UsageAgentTable
-                  rows={agentRows}
-                  rangeLabel={rangeLabel}
-                  todayLabel={todayLabel}
-                  hideToday={hideToday}
-                />
-              </div>
+              {agentRows.length ? (
+                <div className="overflow-x-auto">
+                  <UsageAgentTable
+                    rows={agentRows}
+                    rangeLabel={rangeLabel}
+                    todayLabel={todayLabel}
+                    hideToday={hideToday}
+                  />
+                </div>
+              ) : <UsageHistoryEmpty />}
             </UsageHistoryCard>
           )}
 
-          {modelRows.length > 0 && (
-            <UsageHistoryCard title={t('usageHistory.byModel.title')} subtitle={rangeLabel}>
+          <UsageHistoryCard title={t('usageHistory.byModel.title')} subtitle={rangeLabel}>
+            {modelRows.length ? (
               <div className="overflow-x-auto">
                 <UsageModelTable rows={modelRows} rangeLabel={rangeLabel} colorOrder={colorOrder} />
               </div>
-            </UsageHistoryCard>
-          )}
+            ) : <UsageHistoryEmpty />}
+          </UsageHistoryCard>
 
           {history && taskRanking?.(range, rangeLabel, history.todayKey)}
         </>
