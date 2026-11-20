@@ -9,6 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../ReviewTabBody', () => ({ ReviewTabBody: () => null }));
+
 let registry: typeof import('../../../registry');
 let pluginMod: typeof import('../index');
 let expansionPreference: typeof import('../diffExpansionPreference');

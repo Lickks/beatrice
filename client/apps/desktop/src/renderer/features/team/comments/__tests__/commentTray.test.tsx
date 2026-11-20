@@ -78,7 +78,10 @@ describe('comment box: files go to the tray next to the paperclip, pasted images
     upload.mockImplementation(async (_space: string, { filename }: { filename: string }) =>
       filename === 'notes.txt' ? blob('f1', 'notes.txt', 'text/plain') : blob('g1', 'shot.png', 'image/png'),
     );
-    post.mockResolvedValue({ id: 'c1', trigger_outcomes: [] });
+    post.mockImplementation(async (url: string) => {
+      if (url.endsWith('/trigger-preview')) return { employees: [], blocked: [] };
+      return { id: 'c1', trigger_outcomes: [] };
+    });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     const box = screen.getByLabelText(/^comment\.placeholder/) as Box;
     act(() => box.editor.commands.insertContent('hello'));

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
 import { mockViewport } from './virtualViewport';
@@ -100,6 +100,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+beforeAll(async () => { await import('../comments/CommentEditor'); });
 
 describe('schedule mapping', () => {
   it('round-trips structured schedules (yearly and intervals too) and leaves the rest as custom cron', () => {

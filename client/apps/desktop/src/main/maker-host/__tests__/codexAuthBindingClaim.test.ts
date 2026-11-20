@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const dirs: string[] = [];
 const h = vi.hoisted(() => ({ userDataDir: '', dataOwnerId: null as string | null }));
@@ -82,10 +82,17 @@ afterEach(() => {
 });
 
 describe('codex OAuth binding auto-claim on reconcile', () => {
-  it('binds the detected system CLI credential to the current owner within one getState call', async () => {
-    const { bindingFile } = fixture();
+  let firstBindingFile: string;
+  let DesktopCodexAuthAdapter: typeof import('../auth-adapters.js').DesktopCodexAuthAdapter;
+
+  beforeAll(async () => {
+    firstBindingFile = fixture().bindingFile;
     h.dataOwnerId = 'owner-a';
-    const { DesktopCodexAuthAdapter } = await import('../auth-adapters.js');
+    ({ DesktopCodexAuthAdapter } = await import('../auth-adapters.js'));
+  });
+
+  it('binds the detected system CLI credential to the current owner within one getState call', async () => {
+    const bindingFile = firstBindingFile;
     const adapter = new DesktopCodexAuthAdapter();
 
     await expect(adapter.getState()).resolves.toMatchObject({

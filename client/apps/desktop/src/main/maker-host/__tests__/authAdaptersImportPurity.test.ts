@@ -11,7 +11,7 @@
  * 修复后的约定(本测试固化):import auth-adapters 不允许产生任何文件系统写入 ——
  * 目录/软链/硬链/marker 一律不许出现;预热统一走显式 warmUp()(maker-host 装配时调)。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,32 +32,33 @@ vi.mock('electron', () => ({
 vi.mock('@cindy/maker-core', () => ({}));
 
 describe('auth-adapters import purity', () => {
-  it('importing the module (and its singletons) must not write to the filesystem', async () => {
-    h.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xdt-auth-import-purity-'));
-    const cwdCodexHome = path.join(process.cwd(), 'codex-home');
-    // 本机 dev 残留可能预先存在(gitignored),不能删用户目录;快照现有条目,
-    // import 后断言"没有新增条目",保住副作用检测能力。
-    const preexistingEntries = fs.existsSync(cwdCodexHome)
-      ? new Set(fs.readdirSync(cwdCodexHome))
-      : null;
-    try {
-      await import('../auth-adapters.js');
-      // 旧实现的副作用是构造函数里的 fire-and-forget Promise;多让几拍微任务/宏任务
-      // 跑完,确保潜在的异步写盘有机会暴露。
-      await new Promise((resolve) => setTimeout(resolve, 100));
+  let root: string;
+  let preexistingEntries: Set<string> | null;
+  const cwdCodexHome = path.join(process.cwd(), 'codex-home');
 
-      // userData 指向的目录必须原封不动(不许出现 codex-home / marker / 任何文件)。
-      expect(fs.readdirSync(h.userDataDir)).toEqual([]);
-      // cwd 相对路径也不许出现(事故形态:getPath 返回 '' 时 path.join('', 'codex-home')
-      // 变相对路径,落到 vitest cwd = apps/desktop)。
-      if (preexistingEntries === null) {
-        expect(fs.existsSync(cwdCodexHome)).toBe(false);
-      } else {
-        const added = fs.readdirSync(cwdCodexHome).filter((e) => !preexistingEntries.has(e));
-        expect(added).toEqual([]);
-      }
-    } finally {
-      fs.rmSync(h.userDataDir, { recursive: true, force: true });
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'xdt-auth-import-purity-'));
+    h.userDataDir = path.join(root, 'user-data');
+    fs.mkdirSync(h.userDataDir);
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(root, 'home'));
+    preexistingEntries = fs.existsSync(cwdCodexHome) ? new Set(fs.readdirSync(cwdCodexHome)) : null;
+    await import('../auth-adapters.js');
+    // Give any fire-and-forget work started by import a chance to run.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('importing the module (and its singletons) must not write to the filesystem', () => {
+    expect(fs.readdirSync(h.userDataDir)).toEqual([]);
+    if (preexistingEntries === null) {
+      expect(fs.existsSync(cwdCodexHome)).toBe(false);
+    } else {
+      const added = fs.readdirSync(cwdCodexHome).filter((e) => !preexistingEntries.has(e));
+      expect(added).toEqual([]);
     }
   });
 });

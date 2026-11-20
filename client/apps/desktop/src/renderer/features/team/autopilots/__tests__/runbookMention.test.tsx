@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 
@@ -65,6 +65,8 @@ function open() {
     />,
   );
 }
+
+beforeAll(async () => { await import('../../comments/CommentEditor'); });
 
 describe('autopilot runbook editor', () => {
   it('@ opens the candidate list and picks a structured mention', async () => {
