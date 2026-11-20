@@ -639,7 +639,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @tool("chat_wakeup_create", "Schedule a follow-up in this conversation. Choose one page- or task-related "
           "condition evaluated when its source changes, a time, or an interval with a deadline. "
-          "Use this before promising to report back.",
+          "The platform starts another run when the trigger fires. Work from the current run still has to finish "
+          "within this turn. Use this before promising to report back.",
           INPUT, ("title", "instruction"))
     def create_tool(session, _ctx, ident, args):
         return svc.save(session, active_chat(session, ident), ident, args)

@@ -401,11 +401,17 @@ def test_chat_prompt_with_attachment_and_continuity() -> None:
                                 uploader_id=x.alice["id"], filename="spec.pdf", content_type="application/pdf",
                                 size_bytes=1, created_at=iso()))
     add_run(h, x, kind="chat", issue_id=None, chat_id="tch", status="completed", started_at=T0)
-    prompt = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
+    built = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))
+    prompt = built["prompt"]
     assert prompt.startswith("You are running as a chat assistant for a Beatrice team space.\nAudience: direct room.\n\n")
     assert "User message:\nWhat is S-1 about?\n" in prompt
     assert '- id=tat filename="spec.pdf" content_type=application/pdf' in prompt
     assert "The conversation itself is unaffected — Beatrice stored it" in prompt
+    safety = built["brief"].split("## Background Task Safety\n\n", 1)[1].split("\n\n", 1)[0]
+    assert "this run cannot wake you on completion" in safety
+    assert "wakeups (`issue_wakeup_create`) and conversation wakeups (`chat_wakeup_create` in chat mode)" in safety
+    assert "another run when their trigger fires" in safety
+    assert "use `chat_wakeup_create` before replying" in built["brief"]
     assert_no_multica(prompt)
 
 
