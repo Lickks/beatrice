@@ -1579,7 +1579,8 @@ class RunService:
     def _reset_in_progress(self, session: Session, run: tm.TeamRun) -> None:
         if not run.issue_id:
             return
-        issue = session.get(tm.TeamIssue, run.issue_id)
+        # 运行失败只复位仍在进行中的任务，按当前状态判断再写，避免盖掉并发完成。
+        issue = session.get(tm.TeamIssue, run.issue_id, with_for_update=True, populate_existing=True)
         if issue is None or effective_status(session, issue.space_id, issue.status) != "in_progress":
             return
         others = session.scalar(
