@@ -102,6 +102,9 @@ def test_local_servers_come_from_the_home_node_by_engine() -> None:
 
     def node(_node_id: str, method: str, params: dict) -> Any:
         calls.append((method, params))
+        if method == "team_models":
+            return {"models": [{"id": "m1"}], "default_model": "m1"}
+        assert method == "team_mcp_list_local"
         return {"servers": [{"name": "fs", "transport": "stdio", "enabled": True}]}
 
     e = Env(node)
