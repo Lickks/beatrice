@@ -1,13 +1,4 @@
-"""导入的本机会话：T-12 别处生成的原生会话记录放进 Server 引擎目录，按编号续接。
-
-桌面「任务导入」把本机 Codex rollout / Claude transcript 原样放到 Server 上该引擎的目录，
-再让 Server 会话按原生编号续接；这条守的是续接本身：记录不是这台 Server 上的引擎写的
-（编号没见过、cwd 还是 Windows 路径），引擎照样认。先在 Server 上真跑一轮拿到一份真实
-格式的记录，换掉编号和 cwd 当作「外来」的那份放回去。两份记录与 T-03 一样是引擎自己的
-会话记录，对外接口删不掉，留给 lab 每周重建清理。
-
-只经 ``/fs/operator/get``、``/fs/operator/put`` 与 ``/cc-mgr``、``/codex-app-server`` 驱动。
-"""
+"""T-12: 恢复外来原生历史，Codex 导入时改用节点供应商。"""
 
 from __future__ import annotations
 
@@ -21,7 +12,7 @@ from urllib.parse import quote
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name, fake, http
+from lab import Node, TmpAccount, acc_name, fake, http
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
@@ -62,8 +53,16 @@ def _as_foreign(text: str, rewrite: Callable[[dict], None]) -> bytes:
 
 
 @pytest.mark.case("T-12")
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, engine: str) -> None:
+@pytest.mark.parametrize(("engine", "legacy"), [
+    ("claude", False), ("codex", False), ("codex", True),
+], ids=["claude", "codex-import", "codex-existing"])
+def test_t12_foreign_native_transcript_resumes_by_id(
+    me: Node, workspace: str, tmp_account: Callable[..., TmpAccount], engine: str, legacy: bool,
+) -> None:
+    if engine == "codex":
+        me = tmp_account().login()
+        workspace = acc_name("import")
+        me.must("workspace_create", {"name": workspace})
     cwd = _cwd_for(me, workspace)
     engine_home = f"{me.must('whoami')['personal_root']}/home/.xdt-server/v1/" + (
         "claude-home" if engine == "claude" else "codex-home"
@@ -117,7 +116,7 @@ def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, e
     else:
         model = pick_cheap_model(me, "codex")
 
-        def first() -> str:
+        def first() -> tuple[str, str]:
             b = CodexBridge(me.url, me.token)
             try:
                 b.initialize()
@@ -127,26 +126,45 @@ def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, e
                 assert turn["status"] == "completed", f"第一轮未正常结束：{turn['raw_turn']!r:.300}"
                 rollout = (started.get("thread") or {}).get("path")
                 assert rollout, f"thread/start 没有返回 rollout 路径：{started!r:.300}"
-                return rollout
+                return rollout, started["modelProvider"]
             finally:
                 b.close()
 
-        original = retry_on_disconnect(first)
+        original, provider = retry_on_disconnect(first)
 
         def rewrite(obj: dict) -> None:
             if obj.get("type") == "session_meta":
                 obj["payload"]["id"] = foreign_id
                 obj["payload"]["cwd"] = "D:\\HiFox"
+                obj["payload"]["model_provider"] = "custom"
+            elif obj.get("type") == "event_msg" and obj["payload"].get("type") == "thread_settings_applied":
+                obj["payload"]["thread_id"] = foreign_id
+                obj["payload"]["thread_settings"]["model_provider_id"] = "custom"
 
         stamp = time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime())
         target = f"{engine_home}/sessions/{stamp[:4]}/{stamp[5:7]}/{stamp[8:10]}/rollout-{stamp}-{foreign_id}.jsonl"
-        _multipart_put(me, target, _as_foreign(_operator_read(me, original), rewrite))
+        fixture = _as_foreign(_operator_read(me, original), rewrite)
+        sid = me.must("session_create", {"workspace": workspace, "title": f"codex-{foreign_id}", "engine": "codex"})["id"]
+        binding = {"session_id": sid, "resume_id": foreign_id}
+        if legacy:
+            assert me.must("session_set_resume", binding)["resume_id"] == foreign_id
+        _multipart_put(me, target, fixture)
+        if not legacy:
+            assert me.must("session_set_resume", binding)["resume_id"] != foreign_id
+        resume_id = me.must("session_get", {"session_id": sid})["resume_id"]
 
         def resumed() -> dict:
             b = CodexBridge(me.url, me.token)
             try:
                 b.initialize()
-                b.thread_resume(foreign_id, cwd=cwd, approval_policy="never", sandbox="danger-full-access")
+                result = b.request("thread/resume", {
+                    "threadId": resume_id, "awbSessionId": sid, "cwd": cwd,
+                    "approvalPolicy": "never", "sandbox": "danger-full-access",
+                })
+                assert result["modelProvider"] == provider
+                b.thread_id = result["thread"]["id"]
+                assert b.thread_id != foreign_id
+                assert me.must("session_get", {"session_id": sid})["resume_id"] == b.thread_id
                 b.turn_start(ask)
                 return b.drain_turn(timeout=90.0)
             finally:
@@ -154,5 +172,6 @@ def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, e
 
         turn = retry_on_disconnect(resumed)
         assert turn["status"] == "completed", f"续接那一轮未正常结束：{turn['raw_turn']!r:.300}"
+        assert _operator_read(me, target).encode() == fixture
 
     assert sentinel in turn["text"], f"按外来记录续接后 agent 记不起哨兵：{turn['text']!r:.300}"

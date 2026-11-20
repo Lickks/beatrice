@@ -1,10 +1,8 @@
 /**
  * 导入的本机会话在 Server 上原生续接。
  *
- * 引擎不变(本机 Codex → Server Codex,本机 Claude → Server Claude),所以不需要文字
- * 交接:把本机那份会话记录原样放进 Server 上同一引擎自己的目录,再把 Server 会话的
- * resume_id 指向原生编号。首次发送时引擎按编号自己找到这份记录接着跑,工具调用、
- * 推理过程都在。
+ * 本机原生记录按引擎传到 Server，再调用 session_set_resume 绑定原生编号。
+ * 节点按需为 Codex 生成使用当前供应商的续接副本，保留原始记录和工具调用。
  *
  * 落点与 Server 端同口径:
  *  - Codex:`$CODEX_HOME/sessions/<年>/<月>/<日>/rollout-…-<threadId>.jsonl`,按 threadId

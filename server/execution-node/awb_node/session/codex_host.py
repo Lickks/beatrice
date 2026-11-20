@@ -60,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from awb_common import daemon_probe
+from awb_common import daemon_probe, fs_identity
 from awb_common.config import Settings
 from awb_common.engine import ENGINE_CODEX, codex_auth, subscription_pool
 from awb_common.engine import codex_smart_subagent as smart_subagent
@@ -69,6 +69,7 @@ from awb_common.engine.gateway_proxy import (
     stop_codex_proxy_for_operator,
 )
 from awb_common.isolation import (
+    IsolationError,
     build_child_env,
     ensure_os_tree,
     operator_identity,
@@ -78,6 +79,7 @@ from awb_common.isolation import (
 from awb_common.logging_setup import daemon_current_log
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
+from awb_node.session.codex_import import copy_imported_rollout, is_codex_import, migrated_thread_id
 from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.spawn_locks import OperatorSpawnLocks
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
@@ -1424,6 +1426,58 @@ class CodexHost:
             except Exception as e:  # noqa: BLE001 — 桥刚断：桌面重连后看到的是已打断的一轮
                 log.warning("codex bridge push failed operator=%s thread=%s: %s", operator_id, thread_id, e)
 
+    def _managed_provider(self) -> str:
+        return codex_auth.SUBSCRIPTION_PROVIDER_ID if self._is_subscription_mode() else codex_auth.GATEWAY_PROVIDER_ID
+
+    def prepare_imported_resume(self, operator: Operator, session: dict, thread_id: str) -> str:
+        """Use the node-managed provider for a desktop-imported thread."""
+        if not is_codex_import(session, thread_id):
+            return thread_id
+        from awb_common.quota import disk
+
+        root = Path(operator.personal_root)
+        home = codex_home_dir(root)
+        provider = self._managed_provider()
+        try:
+            ident = operator_identity(operator, self._settings)
+            with fs_identity.as_operator(ident.unix_uid, ident.unix_gid):
+                source = rollout_path_for(home, thread_id)
+                if source is None:
+                    # Imports can arrive between usage scans, including after a cached miss.
+                    suffix = f"-{thread_id}.jsonl"
+                    source = next((path for path in _scan_rollout_paths(home) if path.name.endswith(suffix)), None)
+                if source is None:
+                    return thread_id
+                migrated = copy_imported_rollout(
+                    root, home, source, thread_id, provider, session["id"],
+                    check_space=lambda size: disk.ensure_can_write(operator, self._settings, delta=size),
+                )
+                if migrated != thread_id:
+                    disk.invalidate(root)
+                return migrated
+        except disk.QuotaError as error:
+            raise CodexError(error.message, error.code) from error
+        except (IsolationError, OSError, ValueError) as error:
+            log.warning("could not prepare imported Codex rollout operator=%s error=%s", operator.id, type(error).__name__)
+            raise CodexError("无法准备导入的 Codex 历史，请检查节点上的会话记录", "codex_import_resume_failed") from error
+
+    def _prepare_legacy_import_frame(self, store: Any, operator: Operator, frame: dict) -> None:
+        params = frame.get("params")
+        if not isinstance(params, dict):
+            return
+        sid, thread_id = params.get("awbSessionId"), params.get("threadId")
+        if not isinstance(sid, str) or not isinstance(thread_id, str):
+            return
+        session = store.get_session(operator, sid)
+        if not session or not is_codex_import(session, thread_id):
+            return
+        bound = session.get("resume_id")
+        if bound == thread_id:
+            params["threadId"] = self.prepare_imported_resume(operator, session, thread_id)
+        elif bound == migrated_thread_id(sid, thread_id, self._managed_provider()):
+            # Another connection may have repaired this binding since the client read it.
+            params["threadId"] = bound
+
     def rollout_path(self, operator_id: str, thread_id: str) -> Path | None:
         """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。
 
@@ -1762,7 +1816,14 @@ class CodexHost:
                         return
             if usage_context is not None:
                 try:
+                    if frame.get("method") == "thread/resume":
+                        await asyncio.to_thread(self._prepare_legacy_import_frame, store, operator, frame)
                     await asyncio.to_thread(usage_context.prepare, frame)
+                except CodexError as error:
+                    await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
+                        "code": -32600, "message": error.message, "data": {"code": error.code}
+                    }}, ensure_ascii=False))
+                    return
                 except ValueError as error:
                     await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
                         "code": -32602, "message": str(error), "data": {"code": "usage_session_required"}}}))

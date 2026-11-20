@@ -17,6 +17,8 @@ from awb_common.log_context import bind as bind_log_context
 from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
+from awb_node.session.codex_host import CodexError
+from awb_node.session.codex_import import is_codex_import
 from awb_common.engine import VALID_ENGINES
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
 from awb_common.store.base import Store
@@ -1560,6 +1562,14 @@ class RpcRouter:
         if not resume:
             raise RpcError("real resume_id required", "bad_params")
         prev = normalize(s.get("resume_id"))
+        if self.codex is not None and is_codex_import(s, resume):
+            # 导入重试可能再次提交旧编号。已续聊的任务继续使用绑定的历史。
+            if prev and prev != resume:
+                return {"id": sid, "resume_id": prev, "updated": False}
+            try:
+                resume = self.codex.prepare_imported_resume(ctx.operator, s, resume)
+            except CodexError as error:
+                raise RpcError(error.message, error.code) from error
         if prev == resume:
             return {"id": sid, "resume_id": resume, "updated": False}
         self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
