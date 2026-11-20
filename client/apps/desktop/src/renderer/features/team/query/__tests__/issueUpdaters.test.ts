@@ -142,6 +142,27 @@ describe('applyIssueEvent', () => {
     expect(applyIssueEvent(qc, 'S', event('issue:created', { issue: mk('n') }))).toEqual([issueListKeys.all('S'), issueListKeys.facetsAll('S')]);
   });
 
+  it('默认视图按创建顺序打破位置并列，其他空间不受影响；满组仍按服务器分页', () => {
+    const a = mk('a', { created_at: '2026-11-20T10:00:00Z' });
+    const b = mk('b', { created_at: a.created_at });
+    const page = data([a], { groupBy: 'status', totals: { todo: 1 }, loaded: { todo: 1 }, createPageSize: 50 });
+    qc.setQueryData(key('room'), page);
+    qc.setQueryData(key('full'), { ...page, createPageSize: 1 });
+    qc.setQueryData(issueListKeys.list('OTHER', 'room'), page);
+    expect(applyIssueEvent(qc, 'S', event('issue:created', { issue: b }))).toEqual([key('full'), issueListKeys.facetsAll('S')]);
+    expect(read('room').issues.map((row) => row.id)).toEqual(['b', 'a']);
+    expect(read('full')).toBeDefined();
+    expect(read('full').issues).toHaveLength(1);
+    expect(qc.getQueryData(issueListKeys.list('OTHER', 'room'))).toBe(page);
+  });
+
+  it('新建子任务时从服务端重取父任务进度', () => {
+    const created = mk('child', { parent_id: 'parent', created_at: '2026-11-20T10:00:00Z' });
+    expect(applyIssueEvent(qc, 'S', event('issue:created', { issue: created }))).toEqual([
+      issueListKeys.all('S'), issueListKeys.facetsAll('S'),
+    ]);
+  });
+
   it('updated 带完整任务：就地改；标签事件和它同 revision 时丢掉', () => {
     qc.setQueryData(key(), data([mk('a')]));
     applyIssueEvent(qc, 'S', event('issue:updated', { issue: mk('a', { revision: 2, labels: [{ id: 'l' } as never] }), issue_revision: 2, changes: ['labels'] }));

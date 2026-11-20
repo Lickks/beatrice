@@ -1,7 +1,7 @@
 /**
  * 实时事件 → 缓存失效：前缀映射、100ms 防抖、员工 / 运行状态 1s 合并、重连全量失效、显示快照变化全量失效、run:message 不触发。
  */
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import type { TeamChat } from '../../chat/model';
@@ -395,6 +395,32 @@ describe('员工 / 运行状态 1s 合并', () => {
     sync.handle(ev('run:started', 'S', { chat_id: 'c1' }));
     await vi.advanceTimersByTimeAsync(1000);
     expect(invalidated()).toContain(JSON.stringify(['chat', 'S', 'pending']));
+  });
+});
+
+describe('实时事件和首次请求重叠', () => {
+  it.each([
+    ['项目列表', projectKeys.list('S'), ev('project:created')],
+    ['Skill 列表', ['workspaces', 'S', 'skills', 'list'], ev('skill:created')],
+    ['对话列表', chatKeys.sessions('S'), ev('chat:session_created', 'S', { chat: { id: 'new' } })],
+    ['对话全部已读', chatKeys.sessions('S'), ev('chat:read_all', 'S', { chat_ids: ['c1'], read_at: '2026-11-20T10:00:00Z' })],
+  ])('%s重新取数，迟到的空结果不会覆盖事件后的数据', async (_name, queryKey, event) => {
+    let finishFirst!: (items: string[]) => void;
+    const first = new Promise<string[]>((resolve) => { finishFirst = resolve; });
+    const queryFn = vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce(['new']);
+    const observer = new QueryObserver(qc, { queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      sync.handle(event);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      finishFirst([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(observer.getCurrentResult().data).toEqual(['new']);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 

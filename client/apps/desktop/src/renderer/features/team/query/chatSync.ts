@@ -13,6 +13,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type { ChatMessage, ChatQuickAction } from '../chat/model';
 import type { TeamEvent } from '../events';
 import { chatDetailKeys, type ChatMessagesData } from './chatKeys';
+import { refreshTeamEventQueries } from './client';
 import { chatKeys } from './queries';
 
 const DEBOUNCE_MS = 100;
@@ -55,7 +56,7 @@ export function createChatSync(qc: QueryClient): ChatSync {
       id,
       setTimeout(() => {
         timers.delete(id);
-        void qc.invalidateQueries({ queryKey: key });
+        void refreshTeamEventQueries(qc, { queryKey: key });
       }, DEBOUNCE_MS),
     );
   };
@@ -81,8 +82,9 @@ export function createChatSync(qc: QueryClient): ChatSync {
         const message = p.message as ChatMessage | undefined;
         const key = chatDetailKeys.messages(chatId);
         const cached = qc.getQueryData<ChatMessagesData>(key);
-        if (cached && message?.id) qc.setQueryData<ChatMessagesData>(key, appendMessage(cached, message));
-        else soon(key);
+        if (cached && message?.id && !qc.isFetching({ queryKey: key })) {
+          qc.setQueryData<ChatMessagesData>(key, appendMessage(cached, message));
+        } else soon(key);
         soon(chatDetailKeys.pending(chatId));
       } else if (type === 'chat:wakeup') {
         soon(chatDetailKeys.wakeups(chatId));
@@ -95,7 +97,9 @@ export function createChatSync(qc: QueryClient): ChatSync {
         const cached = qc.getQueryData<ChatMessagesData>(key);
         const id = String(p.message_id ?? '');
         const actions = (p.quick_actions as ChatQuickAction[] | undefined) ?? [];
-        if (cached) qc.setQueryData<ChatMessagesData>(key, { ...cached, messages: cached.messages.map((m) => (m.id === id ? { ...m, quick_actions: actions } : m)) });
+        if (cached && !qc.isFetching({ queryKey: key })) {
+          qc.setQueryData<ChatMessagesData>(key, { ...cached, messages: cached.messages.map((m) => (m.id === id ? { ...m, quick_actions: actions } : m)) });
+        } else if (qc.isFetching({ queryKey: key })) soon(key);
       } else if (type === 'chat:done') {
         soon(chatDetailKeys.messages(chatId));
         soon(chatDetailKeys.pending(chatId));

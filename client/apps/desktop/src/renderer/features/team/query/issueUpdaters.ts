@@ -43,6 +43,8 @@ export interface IssueListData {
   hide: string[];
   /** 翻过页的组重取时取到这么多（不把翻过的页收回去）；没翻过的组不在里面，只取第一页 */
   depths: Record<string, number>;
+  /** 支持就地插入新建顶层任务时的默认页大小。带服务端筛选、非默认排序或分组时没有。 */
+  createPageSize?: number;
   /** 已在列表里的任务，这些字段变了就拿不准它还在不在（`*` = 任何改动） */
   leaveOn: string[];
   /** 不在列表里的任务，这些字段变了就拿不准它会不会进来 */
@@ -208,14 +210,55 @@ export function restoreIssueLists(qc: QueryClient, snapshot: Array<[QueryKey, Is
   for (const [key, data] of snapshot) qc.setQueryData(key, data);
 }
 
+/** 新建顶层任务：默认顺序下只写入已加载完整且还能容纳新行的组。 */
+function insertCreatedIssue(qc: QueryClient, spaceId: string, issue: TeamIssue): QueryKey[] {
+  const stale: QueryKey[] = [];
+  for (const query of qc.getQueryCache().findAll({ queryKey: issueListKeys.all(spaceId) })) {
+    const { queryKey } = query;
+    const data = qc.getQueryData<IssueListData>(queryKey);
+    if (!data || !data.createPageSize || query.state.fetchStatus !== 'idle' || query.state.isInvalidated) {
+      stale.push(queryKey);
+      continue;
+    }
+    if (data.issues.some((i) => i.id === issue.id)) continue;
+    const group = data.groupBy ? issue.status : null;
+    const total = group ? (data.totals[group] ?? 0) : data.total;
+    const loaded = group ? (data.loaded[group] ?? 0) : data.issues.length;
+    const limit = (group ? data.depths[group] : undefined) ?? data.createPageSize;
+    if (loaded !== total || loaded >= limit || data.hide.includes(issue.status)) {
+      stale.push(queryKey);
+      continue;
+    }
+    const issues = [...data.issues];
+    // 与服务端 position ASC, created_at DESC, id DESC 一致，保留其余分组现有顺序。
+    const before = issues.findIndex((row) => (!group || row.status === group) && (
+      row.position > issue.position || (row.position === issue.position && (
+        row.created_at < issue.created_at || (row.created_at === issue.created_at && row.id < issue.id)
+      ))
+    ));
+    issues.splice(before === -1 ? issues.length : before, 0, {
+      ...issue,
+      child_progress: issue.child_progress ?? { total: 0, done: 0 },
+    });
+    qc.setQueryData<IssueListData>(queryKey, {
+      ...data,
+      issues,
+      total: data.total + 1,
+      totals: group ? bump(data.totals, group, 1) : data.totals,
+      loaded: group ? bump(data.loaded, group, 1) : data.loaded,
+    });
+  }
+  return stale;
+}
+
 /**
  * `issue:*` / `issue_labels:changed` 实时事件 → 列表缓存。返回需要失效重取的 key（实时同步统一 100ms 合并后 invalidate）。
- * - created：新任务进不进每份列表、排第几都得服务端说了算，失效
+ * - created：默认列表里可确定位置就插入，其他列表由服务端计算
  * - updated：事件带完整任务和 revision，就地改
  * - deleted：摘掉
  * - labels：带 revision 的标签补丁（通常和 updated 同一个 revision，会被丢掉）
  */
-export function applyIssueEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent): QueryKey[] {
+export function applyIssueEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent, mayInsert = true): QueryKey[] {
   if (!event.type.startsWith('issue:') && event.type !== 'issue_labels:changed') return [];
   if (!spaceId) return [];
   const all = [issueListKeys.all(spaceId)];
@@ -230,8 +273,14 @@ export function applyIssueEvent(qc: QueryClient, spaceId: string | null, event: 
   };
   const stale = ((): QueryKey[] => {
     switch (event.type) {
-      case 'issue:created':
-        return all;
+      case 'issue:created': {
+        const issue = p.issue;
+        // 子任务会修改列表里父任务的进度，隐藏列、排序或可见性也可能影响结果。
+        return mayInsert && issue?.id && !issue.parent_id && !issue.archived_at && issue.status
+          && typeof issue.created_at === 'string' && Number.isFinite(issue.position)
+          ? insertCreatedIssue(qc, spaceId, issue)
+          : all;
+      }
       case 'issue:updated':
         if (!p.issue?.id) return all;
         return applyIssueChange(qc, spaceId, p.issue, { changes: p.changes, revision: p.issue_revision ?? p.issue.revision });
@@ -244,5 +293,11 @@ export function applyIssueEvent(qc: QueryClient, spaceId: string | null, event: 
         return all;
     }
   })();
+  // 首次请求还没有可修改的行，后台重取也可能用旧结果覆盖增量。把正在请求的列表交给实时刷新。
+  if (stale !== all && event.type !== 'issue:created') {
+    for (const query of qc.getQueryCache().findAll({ queryKey: issueListKeys.all(spaceId), fetchStatus: 'fetching' })) {
+      if (!stale.includes(query.queryKey)) stale.push(query.queryKey);
+    }
+  }
   return [...stale, facets];
 }

@@ -174,7 +174,12 @@ const NO_STRINGS: string[] = [];
 /** 一份任务列表的取数：key 由「路径 + 查询串 + 分组 + 隐藏的状态」决定，筛选 / 排序 / 分组任一变了就是另一份缓存 */
 function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: MyIssuesScope; groupBy?: string; hidden: string[]; enabled: boolean }) {
   const { scope, groupBy, hidden } = o;
-  const path = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}${issueQuery(filters, scope)}`;
+  const query = issueQuery(filters, scope);
+  const path = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}${query}`;
+  // 用请求的实际筛选判断。以后新增筛选参数时，默认仍交给服务端。
+  const canInsertCreated = !scope && (!groupBy || groupBy === 'status')
+    && [...new URLSearchParams(query)].every(([key, value]) =>
+      key === 'limit' || key === 'direction' || (key === 'sort' && value === 'position'));
   const groupQuery = groupBy ? `&${qs({ group_by: groupBy, hidden_status: hidden.join(',') || undefined }).slice(1)}` : '';
   const queryKey = issueListKeys.list(spaceId, `${path}${groupQuery}`);
   return {
@@ -202,6 +207,9 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
           hiddenStatuses: res.hidden_statuses ?? NO_STRINGS,
           hide: hidden,
           depths,
+          createPageSize: canInsertCreated
+            ? groupBy ? GROUP_PAGE : Math.max(1, Math.min(filters.limit ?? 500, 500))
+            : undefined,
           ...listCriteria(filters, scope),
         };
       },

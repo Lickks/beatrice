@@ -17,7 +17,7 @@ import type { TeamChat } from '../chat/model';
 import { useTeamEvents, type TeamEvent } from '../events';
 import { groupKey, type InboxItem } from '../inbox/inboxModel';
 import { getInboxPage, type ArchivedPage } from '../inbox/useInboxList';
-import { teamQueryClient } from './client';
+import { refreshTeamEventQueries, teamQueryClient } from './client';
 import { createChatSync } from './chatSync';
 import { runDetailKey } from './issueDetail';
 import { createIssueDetailSync } from './issueDetailSync';
@@ -141,7 +141,7 @@ async function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem
   await Promise.all(queries.map(async (query) => {
     const key = query.queryKey;
     if (!query.isActive() || !query.state.data) {
-      void qc.invalidateQueries({ queryKey: key, exact: true });
+      void refreshTeamEventQueries(qc, { queryKey: key, exact: true });
       return;
     }
     // 旧请求可能在切账号、撤权或收到更新的通知后才返回。
@@ -168,7 +168,7 @@ async function updateActiveInbox(qc: QueryClient, space: string, item: InboxItem
         }) };
       });
     } catch {
-      if (isCurrent()) void qc.invalidateQueries({ queryKey: key, exact: true });
+      if (isCurrent()) void refreshTeamEventQueries(qc, { queryKey: key, exact: true });
     }
   }));
 }
@@ -196,6 +196,15 @@ const inboxReferencing: KeysFor = (spaceId, event, qc) => {
   return hits;
 };
 
+function patchChatList(qc: QueryClient, key: QueryKey, patch: (list: TeamChat[]) => TeamChat[]): void {
+  if (qc.getQueryState(key)?.fetchStatus === 'fetching') {
+    // 事件到达时，正在请求的列表可能仍是旧快照。
+    void refreshTeamEventQueries(qc, { queryKey: key, exact: true });
+  } else {
+    qc.setQueryData<TeamChat[]>(key, (list) => list && patch(list));
+  }
+}
+
 /**
  * 对话事件只改缓存里的那一行（`chat:session_updated` / `chat:session_created` 带整行 `chat`；
  * `chat:message` / `chat:done` 只有消息，按消息里的字段补 last_message / updated_at；
@@ -204,12 +213,12 @@ const inboxReferencing: KeysFor = (spaceId, event, qc) => {
 export function applyChatReadReceipt(qc: QueryClient, spaceId: string, chatIds: string[], readAt: string): void {
   const marked = new Set(chatIds);
   if (!marked.size) return;
-  qc.setQueryData<TeamChat[]>(chatKeys.sessions(spaceId), (list) => list?.map((chat) =>
+  patchChatList(qc, chatKeys.sessions(spaceId), (list) => list.map((chat) =>
     marked.has(chat.id) && (!chat.last_message || chat.last_message.created_at <= readAt)
       ? { ...chat, has_unread: false, unread_count: 0 }
       : chat,
   ));
-  void qc.invalidateQueries({ queryKey: chatKeys.unread(spaceId) });
+  void refreshTeamEventQueries(qc, { queryKey: chatKeys.unread(spaceId) });
 }
 
 export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent): void {
@@ -224,10 +233,7 @@ export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: T
   if (!chatId) return;
   const activeKey = chatKeys.sessions(spaceId);
   const archivedKey = chatKeys.archived(spaceId);
-  const update = (key: QueryKey, next: (list: TeamChat[]) => TeamChat[]) => {
-    const list = qc.getQueryData<TeamChat[]>(key);
-    if (list) qc.setQueryData<TeamChat[]>(key, next(list));
-  };
+  const update = (key: QueryKey, next: (list: TeamChat[]) => TeamChat[]) => patchChatList(qc, key, next);
   const removeEverywhere = () => {
     update(activeKey, (list) => list.filter((chat) => chat.id !== chatId));
     update(archivedKey, (list) => list.filter((chat) => chat.id !== chatId));
@@ -372,6 +378,8 @@ export interface RealtimeSync {
 export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   let disposed = false;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // 并发事务提交后的投递顺序可能颠倒。近期改过的任务如果才收到创建事件，就重新查询。
+  const changedIssues = new Set<string>();
   const runMessages = createRunMessageSink(qc);
   // 显示快照变了：窗口内第一条起 1s 后全部失效一次（运行消息缓存由 runMessages 自己管，不动）
   let displayTimer: ReturnType<typeof setTimeout> | undefined;
@@ -380,7 +388,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
     displayTimer = setTimeout(() => {
       displayTimer = undefined;
       if (disposed) return;
-      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'run-messages' });
+      void refreshTeamEventQueries(qc, { predicate: (q) => q.queryKey[0] !== 'run-messages' });
     }, STATE_DEBOUNCE_MS);
   };
   const issueDetail = createIssueDetailSync(qc);
@@ -455,7 +463,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       setTimeout(() => {
         timers.delete(id);
         pending.delete(id);
-        for (const queryKey of merged.values()) void qc.invalidateQueries({ queryKey });
+        for (const queryKey of merged.values()) void refreshTeamEventQueries(qc, { queryKey });
       }, DEBOUNCE_MS),
     );
   };
@@ -466,12 +474,13 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (event.type === 'reset') {
         // 重连：断档期间错过的事件无从得知，全部标过期，在看的立刻重取
         cancelInboxGroups();
-        void qc.invalidateQueries();
+        changedIssues.clear();
+        void refreshTeamEventQueries(qc);
         return;
       }
       if (event.type === 'run:context') {
         const runId = payloadOf(event).run_id;
-        if (typeof runId === 'string') void qc.invalidateQueries({ queryKey: runDetailKey(runId), exact: true });
+        if (typeof runId === 'string') void refreshTeamEventQueries(qc, { queryKey: runDetailKey(runId), exact: true });
         return;
       }
       if (event.type === 'project_access:changed') {
@@ -500,7 +509,15 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       const item = newInboxItem(event);
       if (spaceId && item) scheduleInboxGroup(spaceId, item);
       else if (spaceId && event.type.startsWith('inbox:')) cancelInboxGroups(spaceId);
-      const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
+      const issuePayload = payloadOf(event) as { issue?: { id?: string }; issue_id?: string };
+      const issueId = issuePayload.issue?.id ?? issuePayload.issue_id;
+      if (issueId && ['issue:updated', 'issue:deleted', 'issue_labels:changed'].includes(event.type)) {
+        changedIssues.delete(issueId);
+        changedIssues.add(issueId);
+        if (changedIssues.size > 512) changedIssues.delete(changedIssues.values().next().value!);
+      }
+      const mayInsert = !issueId || !changedIssues.has(issueId);
+      const staleIssueKeys = applyIssueEvent(qc, spaceId, event, mayInsert);
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       // 对话事件只改那一行，不重拉整张对话列表
       applyChatEvent(qc, spaceId, event);

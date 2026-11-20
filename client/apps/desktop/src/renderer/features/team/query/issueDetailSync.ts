@@ -13,6 +13,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type { TeamEvent } from '../events';
 import { updateTimeline, upsertComment } from '../issues/detail/timelineEdits';
 import type { TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../issues/types';
+import { refreshTeamEventQueries } from './client';
 import type { IssueDuplicates, TimelineData } from './issueDetail';
 import { isDetailKey, issueDetailKeys, runDetailKey } from './issueDetail';
 
@@ -92,7 +93,7 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       id,
       setTimeout(() => {
         timers.delete(id);
-        void qc.invalidateQueries({ queryKey: key });
+        void refreshTeamEventQueries(qc, { queryKey: key });
       }, DEBOUNCE_MS),
     );
   };
@@ -107,12 +108,12 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
     const prev = p.prev as Partial<TeamIssue> | undefined;
     const id: string | undefined = issue?.id ?? p.issue_id;
     if (type === 'issue:deleted') {
-      if (id) void qc.invalidateQueries({ queryKey: issueDetailKeys.detail(id) });
-      void qc.invalidateQueries({ predicate: (q) => isDetailKey(q.queryKey, 'children') });
+      if (id) void refreshTeamEventQueries(qc, { queryKey: issueDetailKeys.detail(id) });
+      void refreshTeamEventQueries(qc, { predicate: (q) => isDetailKey(q.queryKey, 'children') });
     } else if (id) {
       const key = issueDetailKeys.detail(id);
       const cached = qc.getQueryData<TeamIssue>(key);
-      if (cached && issue && type !== 'issue_labels:changed') {
+      if (cached && issue && type !== 'issue_labels:changed' && qc.isFetching({ queryKey: key }) === 0) {
         if ((issue.revision ?? 0) > cached.revision) qc.setQueryData<TeamIssue>(key, { ...cached, ...issue });
         if (Array.isArray(p.changes) && p.changes.includes('attachments')) {
           soon(key);

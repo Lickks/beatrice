@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { buildTurnUsageDetails } from '../../../../shared/turnUsageDetails';
 import { teamApi } from '../api';
-import { teamQueryClient } from '../query/client';
+import { refreshTeamEventQueries, teamQueryClient } from '../query/client';
 import { splitIssueRef } from './model';
 import { conversationNotifyDelayMs, createInitialState, isDeferrableConversationEvent, reduceConversationEvent, type SessionChatState, type ChatMessage as NativeMessage } from '@/lib/makerChatStore';
 import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMedia } from '../../../../shared/teamConversation';
@@ -253,7 +253,7 @@ export function useConversationRunMetadata(runIds: readonly string[]) {
     const invalidate = (id: string) => {
       const queryKey = ['team', 'conversation-run', id];
       if (batchIds.includes(id)) changedDuringBatch.current.add(id);
-      void queryClient.invalidateQueries({ queryKey, exact: true });
+      void refreshTeamEventQueries(queryClient, { queryKey, exact: true });
     };
     if (event.type === 'reset' || event.type === 'project_access:changed') {
       for (const id of ids) invalidate(id);
