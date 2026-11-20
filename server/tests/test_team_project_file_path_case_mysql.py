@@ -36,7 +36,7 @@ def test_new_database_keeps_foo_and_FOO_apart() -> None:
 
 
 def test_startup_switches_old_case_insensitive_path_columns() -> None:
-    """1.8.0 之前按默认排序规则建出的表（lab 库）：CP 启动时改成 utf8mb4_bin。"""
+    """2.0.0 之前按默认排序规则建出的表（lab 库）：CP 启动时改成 utf8mb4_bin。"""
     with _temporary_database("awb_pathcase_old") as config:
         store = ControlStore(config)
         connection = _connect(config)

@@ -31,7 +31,7 @@ def _details(config, table: str, row_id: str):  # noqa: ANN001, ANN201
 def test_restart_backfills_old_platform_rows() -> None:
     with _temporary_database("awb_platform_details") as config:
         ControlStore(config)
-        # 模拟 1.8.0 之前建的库：没有 details_json 列，里面有老的英文记录
+        # 模拟 2.0.0 之前建的库：没有 details_json 列，里面有老的英文记录
         _exec(config, "ALTER TABLE team_goal_updates DROP COLUMN details_json",
               "ALTER TABLE team_comments DROP COLUMN details_json",
               "INSERT INTO team_goal_updates (id, goal_id, space_id, kind, author_type, author_id, content, event, created_at) "

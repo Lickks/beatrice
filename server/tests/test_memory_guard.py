@@ -338,7 +338,7 @@ def test_notice_goes_to_the_shell_the_engine_started_before_kill(tmp_path, proc,
 @pytest.mark.parametrize("engine_argv", [("codex", "app-server"), ("/opt/awb/codex/codex", "app-server")])
 def test_codex_tool_root_is_the_engine_child(proc, engine_argv):
     write_process(proc, 6, argv=engine_argv)
-    write_process(proc, 7, ppid=6, argv=("/bin/bash", "-lc", "npm test"), name="bash")
+    write_process(proc, 7, ppid=6, argv=("/bin/bash", "-lc", "bun run test"), name="bash")
     write_process(proc, 9, ppid=7, rss_kb=6 * GIB_KB)
     assert mg.tool_root(proc, 9, uid_min=30003, uid_max=39999) == (7, 30004, 30004)
 

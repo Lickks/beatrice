@@ -764,7 +764,7 @@ function promptDevNukeOnResidual(
 
 function showFatalDialog(title: string, detail: string, code: EnsureReadyErrorCode): void {
   // showMessageBoxSync blocks the main process until a person dismisses it. Report
-  // first so an agent waiting in `pnpm restart:desktop:*` receives the concrete
+  // first so an agent waiting in `bun run restart:desktop:*` receives the concrete
   // database failure without depending on UI interaction.
   recordDesktopDevLocalDbStartupResult({
     ready: false,

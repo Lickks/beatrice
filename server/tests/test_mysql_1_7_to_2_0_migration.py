@@ -1,4 +1,4 @@
-"""1.7.x → 1.8.0 的 CP 升级脚本在真 MySQL 上：从 1.7.0 发版时的完整表结构起步，跑完 ``alter-control-1.7.1-to-1.8.0.sql``
+"""1.7.x → 2.0.0 的 CP 升级脚本在真 MySQL 上：从 1.7.0 发版时的完整表结构起步，跑完 ``alter-control-1.7.1-to-2.0.0.sql``
 （跑两遍验可重入）后，每张表的列和索引与现在的 ``init-schema-control.sql`` 建出来的一致，存量待定决策转成已知事实。
 
 ``fixtures/mysql-1.7.0/init-schema-control.sql`` 是 ``release/1.7.0``（f5ca12fb7e）发出去的那份原样，测试不读 Git 历史。
@@ -17,7 +17,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _SQL_DIR = _REPO / "deploy" / "production" / "sql"
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mysql-1.7.0" / "init-schema-control.sql"
 _FIXTURE_SHA256 = "bbd56d5c6afa79fd33f410f88d8adae62b21318583ac81b8e07c3cba004fa988"
-_ALTER = _SQL_DIR / "alter-control-1.7.1-to-1.8.0.sql"
+_ALTER = _SQL_DIR / "alter-control-1.7.1-to-2.0.0.sql"
 
 
 def test_frozen_1_7_0_schema_matches_release() -> None:
