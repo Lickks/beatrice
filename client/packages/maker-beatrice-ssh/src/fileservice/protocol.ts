@@ -12,10 +12,10 @@
  */
 
 /** Protocol compatibility. Bump when any request/response shape changes. */
-export const FILE_SERVICE_SCHEMA_VERSION = 2;
+export const FILE_SERVICE_SCHEMA_VERSION = 3;
 
 /** Human-readable bundle version; also the remote directory name (fs-safe). */
-export const FILE_SERVICE_BUNDLE_VERSION = '0.2.2';
+export const FILE_SERVICE_BUNDLE_VERSION = '0.2.3';
 
 export type FsRpcErrorCode =
   | 'BINARY_FILE'
