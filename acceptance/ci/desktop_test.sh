@@ -13,7 +13,7 @@ node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不�
 
 node --test --test-concurrency=1 --test-timeout="${ACC_FILE_TIMEOUT:-900000}" \
   --test-reporter=spec --test-reporter-destination=stdout \
-  --test-reporter=junit --test-reporter-destination=report.xml \
+  --test-reporter=junit --test-reporter-destination="${ACC_REPORT_PATH:-report.xml}" \
   ${ACC_CASE:+--test-name-pattern="^$ACC_CASE "} \
   "$@"
 rc=$?

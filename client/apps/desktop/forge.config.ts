@@ -946,6 +946,8 @@ const config: ForgeConfig = {
     // 使其在 packaged 应用中可以被 require()——asar 会阻止原生模块的 dlopen 调用。
     new AutoUnpackNativesPlugin({}),
     new VitePlugin({
+      // Linux 桌面冒烟和 lab 共用测试机，将 Vite 的打包目标依次构建。
+      concurrent: process.env.XDT_DESKTOP_LOW_MEMORY_BUILD === '1' ? 1 : undefined,
       // Dev keeps all watcher targets in one process. Build them serially at
       // startup so the initial graph does not multiply the same high baseline;
       // packaged builds retain Forge's normal concurrency.

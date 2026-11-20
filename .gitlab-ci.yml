@@ -42,7 +42,7 @@ lab-fast:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $ACC_SCHEDULE == "nightly"
-    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "web" && $ACC_DESKTOP_LINUX == null
   script:
     - sh acceptance/ci/lab_deploy.sh -m "not weekly" --durations=30 --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"
 
@@ -58,3 +58,65 @@ lab-weekly:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $ACC_SCHEDULE != "nightly"
   script:
     - sh acceptance/ci/lab_deploy.sh --durations=30 --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"
+
+# 先按需验证 Linux Electron 冒烟。夜间验收仍走原来的入口。
+desktop-linux-smoke:
+  stage: test
+  timeout: 45m
+  allow_failure: {exit_codes: [75]}
+  variables:
+    GIT_LFS_SKIP_SMUDGE: "1"
+    ACC_LOCK_WAIT: "60"
+    npm_config_registry: "http://10.0.9.226:4873"
+    ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $ACC_DESKTOP_LINUX =~ /^(startup|smoke)$/'
+  script:
+    - export ACC_LINUX_REPORT_DIR="$CI_PROJECT_DIR/desktop-linux-results"
+    - bash acceptance/ci/linux_desktop_smoke.sh --prepare
+    - |
+      if [ "$ACC_DESKTOP_LINUX" = startup ]; then
+        bash acceptance/ci/linux_desktop_smoke.sh --startup
+      else
+        bash acceptance/ci/linux_desktop_smoke.sh
+      fi
+  artifacts:
+    when: always
+    paths: [desktop-linux-results/]
+    reports: {junit: desktop-linux-results/*/report.xml}
+
+# One-off verification of the existing Linux 1.6.0 build on the lab host.
+desktop-linux-packaged-probe:
+  stage: test
+  timeout: 12m
+  rules:
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $ACC_DESKTOP_LINUX == "packaged"'
+  script:
+    - mkdir -p desktop-linux-probe
+    - |
+      curl --fail --silent --show-error --location --max-time 240 \
+        --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/beatrice-linux-runtime-probe/1.6.0/beatrice-1.6.0-amd64.deb" \
+        --output /tmp/beatrice-linux-probe-"$CI_JOB_ID".deb
+    - |
+      probe_package="/tmp/beatrice-linux-probe-$CI_JOB_ID.deb"
+      trap 'unlink "$probe_package" 2>/dev/null || true' EXIT
+      printf '%s  %s\n' 8521a60103f6959f3b3bbcc038f088f50e365fe6b5b5839b3f695df86845b2e4 "$probe_package" | sha256sum -c
+      docker run --rm --init --network none --memory 1g --memory-swap 1g --shm-size 128m \
+        --user "$(id -u):$(id -g)" -e HOME=/tmp -e LANGUAGE=zh_CN:zh \
+        -v "$probe_package:/input.deb:ro" -v "$CI_PROJECT_DIR/desktop-linux-probe:/output" \
+        -v "$CI_PROJECT_DIR/acceptance/ci/linux_packaged_probe.mjs:/probe.mjs:ro" \
+        beatrice-desktop-linux:acceptance bash -c '
+          set -e
+          dpkg-deb -x /input.deb /tmp/installed
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" bash -c '\''
+            /tmp/installed/opt/Beatrice/Beatrice --no-sandbox --disable-gpu --remote-debugging-port=9222 > /output/electron.log 2>&1 &
+            desktop_pid=$!
+            trap "kill $desktop_pid 2>/dev/null || true" EXIT
+            node /probe.mjs "$desktop_pid"
+          '\''
+        '
+  artifacts:
+    when: always
+    paths: [desktop-linux-probe/]
+    expire_in: 1 week
