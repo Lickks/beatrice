@@ -62,6 +62,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { NoMatches } from '../inbox/EmptyState';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { InstallFromTemplateButton } from '../templates/InstallFromTemplate';
@@ -179,6 +180,9 @@ export function AutopilotsPage() {
   }, [scopeRows, t]);
   // 行高固定，只渲染可视区附近的行（自动化多到几百条时不卡）
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rememberScroll = useScrollRestore(`autopilots:${spaceId}:${view.scope}`, scrollRef,
+    tab === 'autopilots' && shown.length > 0);
+  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
   const virtual = useVirtualizer({
     count: shown.length,
     getScrollElement: () => scrollRef.current,
@@ -419,7 +423,7 @@ export function AutopilotsPage() {
                 onReset={() => list.update((v) => ({ ...v, scope: 'all', filters: {} }))}
               />
             ) : (
-              <div ref={scrollRef} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
+              <div ref={attachScroll} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
                 <table className="w-full table-fixed" style={{ minWidth }}>
                   <colgroup>
                     {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) + (c === lastCol ? MENU_WIDTH : 0) }} />)}

@@ -258,6 +258,7 @@ export function ProjectsPage() {
   const { view } = list;
   const cards = view.mode === 'board';
   const boardRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
   const grouping = cards && view.group === 'none' ? 'status' : view.group;
   const boardScrollKey = `projects-board:${spaceId}:${showArchived}:${grouping}`;
   const canDelete = canDeleteProject(role);
@@ -290,8 +291,17 @@ export function ProjectsPage() {
     () => sortRows(filterRows(projects, view.filters, dims), view.dir, sortValue(view.sort), (p) => p.title),
     [projects, view.filters, view.sort, view.dir, dims],
   );
-  const rememberBoard = useScrollRestore(boardScrollKey, boardRef, loaded && cards && rows.length > 0, false, 'scrollLeft');
+  const boardReady = loaded && cards && rows.length > 0;
+  const rememberBoardLeft = useScrollRestore(boardScrollKey, boardRef, boardReady, false, 'scrollLeft');
+  const rememberBoardTop = useScrollRestore(`${boardScrollKey}:vertical`, boardRef, boardReady);
+  const rememberBoard = useCallback(() => {
+    rememberBoardLeft();
+    rememberBoardTop();
+  }, [rememberBoardLeft, rememberBoardTop]);
   const attachBoard = useScrollCaptureRef(boardRef, rememberBoard);
+  const rememberTable = useScrollRestore(`projects-table:${spaceId}:${showArchived}:${grouping}`,
+    tableRef, loaded && !cards && rows.length > 0);
+  const attachTable = useScrollCaptureRef(tableRef, rememberTable);
   const filterDims = useMemo(() => {
     const leads = countBy(projects, dims.lead);
     const statuses = countBy(projects, dims.status);
@@ -632,7 +642,7 @@ export function ProjectsPage() {
                 ))}
               </div>
             ) : (
-              <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+              <div ref={attachTable} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="group border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">

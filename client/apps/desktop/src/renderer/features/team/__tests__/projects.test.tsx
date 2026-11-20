@@ -148,6 +148,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ProjectsPage', () => {
+  it('returns from a project detail to the same vertical position in the projects table', async () => {
+    respond();
+    renderAt('/team/s1/projects');
+    const heading = await screen.findByText('Tapeout');
+    const tableScroll = heading.closest('table')!.parentElement!;
+    tableScroll.scrollTop = 360;
+    fireEvent.scroll(tableScroll);
+    fireEvent.click(heading);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'page.title' }));
+    const returned = await screen.findByText('Tapeout');
+    expect(returned.closest('table')!.parentElement!.scrollTop).toBe(360);
+  });
+
   it('lists projects with progress, lead and issue count; search filters locally (title or pinyin)', async () => {
     respond();
     renderAt('/team/s1/projects');

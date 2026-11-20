@@ -45,6 +45,7 @@ import {
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { matchesPinyin } from '../employees/activity';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
@@ -197,6 +198,8 @@ export function SkillsPage() {
   }, [skills, staff, dims, t]);
   // 行高固定，只渲染可视区附近的行（Skill 多到几百个时不卡）
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rememberScroll = useScrollRestore(`skills:${spaceId}`, scrollRef, !loading && rows.length > 0);
+  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -399,7 +402,7 @@ export function SkillsPage() {
                 }}
               />
             ) : (
-              <div ref={scrollRef} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+              <div ref={attachScroll} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="group border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]">

@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WORKLOAD_DOT, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import {
@@ -164,6 +165,8 @@ function EmployeeList() {
   }, [scoped, filters, search, activity, runCounts, view.sortField, view.sortDirection]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rememberScroll = useScrollRestore(`employees:${spaceId}:${scope}`, scrollRef, loaded && rows.length > 0);
+  const attachScroll = useScrollCaptureRef(scrollRef, rememberScroll);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -340,7 +343,7 @@ function EmployeeList() {
               </div>
             </div>
 
-            <div ref={scrollRef} role="table" aria-label={t('title')} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
+            <div ref={attachScroll} role="table" aria-label={t('title')} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
               <div
                 role="row"
                 style={grid}
