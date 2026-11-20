@@ -297,7 +297,10 @@ export function ResourceForm({
           >
             <Input
               value={gitUrl}
-              onChange={setGitUrl}
+              onChange={(value) => {
+                setGitUrl(value);
+                if (value.trim() !== gitUrl.trim()) setGitRef('');
+              }}
               {...gitUrlKeys}
               size="md"
               placeholder="https://gitlab.example.com/team/app.git"
