@@ -54,10 +54,11 @@ describe('auth-adapters import purity', () => {
 
   it('importing the module (and its singletons) must not write to the filesystem', () => {
     expect(fs.readdirSync(h.userDataDir)).toEqual([]);
-    if (preexistingEntries === null) {
+    const baseline = preexistingEntries;
+    if (baseline === null) {
       expect(fs.existsSync(cwdCodexHome)).toBe(false);
     } else {
-      const added = fs.readdirSync(cwdCodexHome).filter((e) => !preexistingEntries.has(e));
+      const added = fs.readdirSync(cwdCodexHome).filter((e) => !baseline.has(e));
       expect(added).toEqual([]);
     }
   });
