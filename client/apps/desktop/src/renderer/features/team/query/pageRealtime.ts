@@ -7,7 +7,7 @@ import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
 import { projectKeys, workspaceKeys } from './queries';
-import { autopilotKeys, channelKeys, employeeKeys, goalKeys, quickActionKeys, savedViewKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
+import { autopilotKeys, channelKeys, employeeKeys, goalKeys, projectFileKeys, quickActionKeys, savedViewKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
 import type { SpaceDetail } from '../spaces/useSpace';
 import { CHILD_DONE_ENABLED_SETTING, CHILD_DONE_INSTRUCTION_SETTING } from '../wakeups/model';
 
@@ -73,6 +73,13 @@ export const PAGE_RULES: Rule[] = [
   ),
   // 项目资源（仓库地址等）变了：项目详情及其资源 / 失败任务一并刷（项目、任务事件已由外壳按 projects 前缀刷新）
   { prefix: 'project_resource:', keys: (s) => inSpace(s, projectKeys.all) },
+  {
+    prefix: 'project_files:changed',
+    keys: (_s, e) => {
+      const id = payloadOf(e).resource_id;
+      return typeof id === 'string' && id ? [projectFileKeys.all(id)] : [];
+    },
+  },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, savedViewKeys.all) },
   // 唤醒：清单、卡片上的小标、任务上的规则 / 触发记录一起刷
   { prefix: 'wakeup:', keys: (s) => inSpace(s, wakeupKeys.all) },

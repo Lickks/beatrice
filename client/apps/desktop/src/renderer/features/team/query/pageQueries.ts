@@ -33,6 +33,11 @@ import type { TeamProperty } from '../issues/types';
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
 const array = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
 
+export const projectFileKeys = {
+  all: (resourceId: string) => ['project-files', resourceId] as const,
+  list: (resourceId: string, path: string) => [...projectFileKeys.all(resourceId), path] as const,
+};
+
 // ---------------------------------------------------------------------------
 // Skills
 // ---------------------------------------------------------------------------

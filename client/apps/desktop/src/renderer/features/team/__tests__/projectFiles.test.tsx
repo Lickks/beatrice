@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { createRealtimeSync } from '../query/realtime';
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(),
@@ -14,9 +15,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k), i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
-type Handler = (e: { type: string; payload?: unknown }) => void;
-const teamEvents = vi.hoisted(() => new Set<Handler>());
-vi.mock('../events', () => ({ useTeamEvents: (h: Handler) => { teamEvents.add(h); } }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 const confirmFn = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: confirmFn }) }));
@@ -78,7 +76,6 @@ const TOP = {
 
 beforeEach(() => {
   teamQueryClient.clear();
-  teamEvents.clear();
   previewed.current = null;
   for (const fn of Object.values(api)) fn.mockClear();
   Object.assign(window, {
@@ -109,8 +106,33 @@ describe('ProjectFilesPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1/files?path=%E6%8A%A5%E4%BB%B7');
     // 实时事件：别人改了这个共享文件夹就重取
     const calls = api.get.mock.calls.length;
-    for (const h of teamEvents) h({ type: 'project_files:changed', payload: { resource_id: 'rs' } });
-    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(calls));
+    const sync = createRealtimeSync(teamQueryClient);
+    try {
+      sync.handle({ type: 'project_files:changed', space_id: 's1', payload: { resource_id: 'rs' } });
+      await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(calls));
+    } finally {
+      sync.dispose();
+    }
+  });
+
+  it('refreshes a previously loaded shared folder after edits that arrive while the page is closed', async () => {
+    const root = '/team/v1/project-resources/rs/files?path=';
+    const route = '/team/s1/projects/p1/files';
+    respond({ [root]: TOP });
+    const page = renderAt(route);
+    expect(await screen.findByText('a.md')).toBeTruthy();
+    page.unmount();
+    respond({ [root]: { entries: [{ path: 'new.md', name: 'new.md', kind: 'file', size_bytes: 1 }] } });
+    const sync = createRealtimeSync(teamQueryClient);
+    try {
+      sync.handle({ type: 'project_files:changed', space_id: 's1', payload: { resource_id: 'rs' } });
+      await waitFor(() => expect(teamQueryClient.getQueryState(['project-files', 'rs', ''])?.isInvalidated).toBe(true));
+      expect(api.get.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+      renderAt(route);
+      expect(await screen.findByText('new.md')).toBeTruthy();
+    } finally {
+      sync.dispose();
+    }
   });
 
   it('opens a file in the attachment preview with the files of the folder as a sequence', async () => {

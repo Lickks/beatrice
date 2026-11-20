@@ -33,13 +33,13 @@ import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { AttachmentPreviewLayer } from '../issues/attachments';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { Field, ProjectDialog } from '../projects/controls';
 import { actorName, isGit, isShared, projectFileUrl, resourceTitle, useSpaceActors, type TeamProjectResource } from '../projects/model';
 import { resourceSummary } from '../projects/ResourceDialog';
-import { teamQueryClient } from '../query/client';
+import { refreshTeamQueries, teamQueryClient } from '../query/client';
+import { projectFileKeys } from '../query/pageQueries';
 import { projectDetailOptions, projectResourcesOptions } from '../query/pageQueries';
 import { formatBytes } from '../skills/skills';
 
@@ -72,8 +72,6 @@ const NO_RESOURCES: TeamProjectResource[] = [];
 const NO_ENTRIES: FileEntry[] = [];
 const ROW = 'grid grid-cols-[minmax(0,1fr)_88px_minmax(0,140px)_120px_32px] items-center gap-3 px-3';
 
-const filesKey = (rid: string, path: string) => ['project-files', rid, path] as const;
-
 export function ProjectFilesPage() {
   const { t } = useTranslation('teamProjects');
   const common = useTranslation().t;
@@ -91,7 +89,7 @@ export function ProjectFilesPage() {
   const browsable = !!resource && (shared || isGit(resource));
   const listing = useQuery(
     {
-      queryKey: filesKey(resource?.id ?? '', path),
+      queryKey: projectFileKeys.list(resource?.id ?? '', path),
       queryFn: () =>
         teamApi.get<{ entries: FileEntry[] }>(
           `/team/v1/project-resources/${resource!.id}/${shared ? 'files' : 'git/tree'}?path=${encodeURIComponent(path)}`,
@@ -107,10 +105,9 @@ export function ProjectFilesPage() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
 
-  const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: ['project-files', resource?.id ?? ''] });
-  useTeamEvents((e) => {
-    if (e.type === 'project_files:changed' && (e.payload as { resource_id?: string })?.resource_id === resource?.id) refresh();
-  });
+  const refresh = () => {
+    if (resource) void refreshTeamQueries({ queryKey: projectFileKeys.all(resource.id) });
+  };
 
   const go = (next: { resource?: string; path?: string }) => {
     const p = new URLSearchParams(params);
