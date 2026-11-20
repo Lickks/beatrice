@@ -71,7 +71,7 @@ export function ChatWakeupsPanel({ chatId, archived }: { chatId: string; archive
               </div>
             );
           })}
-          {action.error && <p role="alert" className="py-2 text-[var(--text-error)]">{decodeTeamError(action.error).message}</p>}
+          {action.error && <p role="alert" className="py-2 text-[var(--error-fg)]">{decodeTeamError(action.error).message}</p>}
         </div>
       )}
     </section>

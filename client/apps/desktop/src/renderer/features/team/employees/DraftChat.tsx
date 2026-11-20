@@ -125,7 +125,7 @@ export function DraftChat({
             maxLength={2000}
             aria-label={t('create.chat.input')}
             placeholder={messages.length ? t('create.chat.placeholder') : t('create.aiPlaceholder')}
-            className="block w-full resize-none bg-transparent text-13 leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
+            className="block w-full resize-none bg-transparent text-13 leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)]"
             style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

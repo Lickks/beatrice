@@ -1367,7 +1367,7 @@ function InboxBody() {
                   <>
                     {shown.details?.original_prompt && (
                       <div
-                        className="mt-3 w-full max-w-[480px] rounded-md border border-[var(--border-subtle)] px-3 py-2 text-left"
+                        className="mt-3 w-full max-w-[480px] rounded-md border border-[var(--border-default)] px-3 py-2 text-left"
                         data-testid="quick-create-original"
                       >
                         <p className="text-12 text-[var(--text-tertiary)]">{t('detail.original_input')}</p>

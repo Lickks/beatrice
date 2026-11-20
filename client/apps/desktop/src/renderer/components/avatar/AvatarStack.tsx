@@ -38,7 +38,7 @@ export function AvatarStack({
     items.push(
       <span
         key="more"
-        className="inline-flex items-center justify-center bg-[var(--surface-chip)] px-0.5 text-[10px] font-medium tabular-nums text-[var(--text-secondary)]"
+        className="inline-flex items-center justify-center bg-[var(--surface-chip)] px-0.5 text-11 font-medium tabular-nums text-[var(--text-secondary)]"
         style={{ height: px, minWidth: px, borderRadius: avatarRadius(px) }}
         data-avatar-more
       >
@@ -49,11 +49,11 @@ export function AvatarStack({
   return (
     <span className={cn('inline-flex shrink-0 items-center', className)} data-avatar-stack>
       {items.map((item, i) => (
-        // 字号归零：头像外面可能还包着 inline 的悬停卡触发器，不让行高把盒子撑得比头像高，遮罩才对得齐
+        // 行高归零：头像外面可能还包着 inline 的悬停卡触发器，不让行高把盒子撑得比头像高，遮罩才对得齐
         <span
           key={(isValidElement(item) && item.key) || i}
-          className="relative inline-flex shrink-0 text-[0px] leading-none [mask-repeat:no-repeat]"
-          style={{ marginLeft: i ? -overlap : undefined, maskImage: i < items.length - 1 ? mask : undefined }}
+          className="relative inline-flex shrink-0 [mask-repeat:no-repeat]"
+          style={{ lineHeight: 0, marginLeft: i ? -overlap : undefined, maskImage: i < items.length - 1 ? mask : undefined }}
         >
           {item}
         </span>

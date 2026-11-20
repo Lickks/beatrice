@@ -41,7 +41,7 @@ export function WorkflowFlowPanel({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="fixed inset-y-0 right-0 z-[10000] flex w-[440px] max-w-[calc(100vw-32px)] flex-col gap-4 overflow-y-auto border-l border-[var(--border-default)] bg-[var(--surface)] p-5 shadow-lg"
+          className="modal-panel fixed inset-y-0 right-0 z-[10000] flex w-[440px] max-w-[calc(100vw-32px)] flex-col gap-4 overflow-y-auto p-5"
           style={WINDOW_NO_DRAG_STYLE}
         >
           <div className="flex items-start gap-2">
