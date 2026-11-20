@@ -75,6 +75,26 @@ describe('createBrowserMcpServer', () => {
     } finally { await h.cleanup(); }
   });
 
+  it('pins an existing tab alias to a real ID across the whole batch', async () => {
+    const h = await makeHarness({}, req => req.action === 'tabs' ? {
+      tabs: [{ targetId: 'real-tab', tabId: 't1', label: 'results' }],
+    } : {});
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: {
+        name: 'browser', args: { action: 'batch', targetId: 'results', steps: [
+          { action: 'act', request: { kind: 'wait', timeMs: 100 } },
+          { action: 'act', request: { kind: 'click', ref: 'e1' } },
+          { action: 'read' },
+        ] },
+      } });
+      expect(result.isError).toBe(false);
+      expect(h.calls).toMatchObject([
+        { action: 'tabs' }, { action: 'act', targetId: 'real-tab' },
+        { action: 'act', targetId: 'real-tab' }, { action: 'act', targetId: 'real-tab' },
+      ]);
+    } finally { await h.cleanup(); }
+  });
+
   it.each([
     { action: 'navigate', url: 'file:///somewhere' },
     { action: 'act', request: { kind: 'evaluate', fn: '() => 1' } },

@@ -678,6 +678,24 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       if (Date.now() >= deadline) throw new Error('批次已到执行时限，请确认已完成的步骤');
       if (revision !== deps.getBackendRevision?.()) throw new Error('浏览器模式已切换或重启，请确认当前标签页');
     };
+    if (targetId) {
+      // External short IDs and labels can be reassigned when a tab closes.
+      // Resolve once before page actions, then use the actual runtime target ID.
+      const listing = await getRuntime(deps, assertBatchActive).call({ action: 'tabs', profile: args.profile });
+      if (!listing.ok) return errorResult('batch', listing.message ?? '无法读取标签页');
+      const tabs = (listing.data as { tabs?: Array<{
+        targetId: string; tabId?: string; suggestedTargetId?: string; label?: string;
+      }> } | undefined)?.tabs ?? [];
+      const candidates = tabs.filter(tab => tab.targetId === targetId);
+      const matched = candidates.length ? candidates : tabs.filter(tab =>
+        [tab.tabId, tab.suggestedTargetId, tab.label].includes(targetId) ||
+        (typeof tab.targetId === 'string' && tab.targetId.startsWith(targetId!)),
+      );
+      if (matched.length !== 1 || !matched[0].targetId) {
+        return errorResult('batch', '请通过 tabs 选择一个有效且唯一的标签页');
+      }
+      targetId = matched[0].targetId;
+    }
     const results: Array<{ step: number; action: string; ok: boolean; result: unknown }> = [];
     let stopReason: string | undefined;
     for (const [index, step] of steps.entries()) {
