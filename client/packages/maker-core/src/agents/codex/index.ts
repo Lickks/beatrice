@@ -12503,18 +12503,9 @@ export class CodexAgent extends BaseAgent {
             }
           }
         };
-        const requestTurnStart = async (startSeq: number): Promise<TurnStartResponse | null> => {
-          try {
-            return await host.request<TurnStartResponse>(Method.TurnStart, turnParams, {
-              timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
-            });
-          } catch (error) {
-            if (!isRecoverableAppServerTransportError(error) ||
-                !inFlightStarts.get(startSeq)?.acceptedBeforeDisconnect) throw error;
-            // turn/started already confirmed ownership. Recovery has taken over this turn.
-            return null;
-          }
-        };
+        const acceptedBeforeDisconnect = (startSeq: number, error: unknown): boolean =>
+          isRecoverableAppServerTransportError(error) &&
+          inFlightStarts.get(startSeq)?.acceptedBeforeDisconnect === true;
         // A sandboxPolicy overrides the thread-local profile. Invalidate before
         // the request crosses the acceptance boundary: the peer can accept the
         // turn even if the local transport loses the response.
@@ -12751,12 +12742,9 @@ export class CodexAgent extends BaseAgent {
               // 必须带超时：AppServerHost.request 默认不超时，daemon / 远端传输
               // 卡住时这个 RPC 会永久在飞，而 inFlight 被算作忙 → 会话永久卡死
               // 且无人可解（review #844 codex P1）。与正常 turn/start 同款边界。
-              const resp = await requestTurnStart(retryStartSeq);
-              if (!resp) {
-                markTurnConfigAccepted();
-                rpcSettledOk = true;
-                return;
-              }
+              const resp = await host.request<TurnStartResponse>(Method.TurnStart, turnParams, {
+                timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
+              });
               // **发出后再复检**：RPC 在途期间 Stop / close / 撤单都拦不住它——
               // 计时器早已清空，cancelOverloadRetry 无从取消；abort() 又因为
               // currentTurnId 仍是 null 而直接返回。此时若照常激活，一个已被用户
@@ -12793,6 +12781,10 @@ export class CodexAgent extends BaseAgent {
               markTurnConfigAccepted();
               adoptUnidentifiedDeadTurn(resp, retryStartSeq);
               handleTurnStartResp(resp, retryStartSeq);
+              rpcSettledOk = true;
+            } catch (error) {
+              if (!acceptedBeforeDisconnect(retryStartSeq, error)) throw error;
+              markTurnConfigAccepted();
               rpcSettledOk = true;
             } finally {
               state.inFlight = false;
@@ -12855,12 +12847,10 @@ export class CodexAgent extends BaseAgent {
         /** 本次请求是否已被 Stop / 撤单收口过(条目会在 finally 里删掉, 所以先取出来)。 */
         let initialStartSettledByCancel = false;
         try {
-          const resp = await requestTurnStart(initialStartSeq);
+          const resp = await host.request<TurnStartResponse>(Method.TurnStart, turnParams, {
+            timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
+          });
           markTurnConfigAccepted();
-          if (!resp) {
-            initialStartSettledOk = true;
-            return;
-          }
           adoptUnidentifiedDeadTurn(resp, initialStartSeq);
           // yield continuation 带 throwOnStartFailure + AbortSignal: 取消检查会
           // 抛, 不能把墓碑/interrupt 写在 return 后面。先隔离已被 server 接受
@@ -12876,7 +12866,12 @@ export class CodexAgent extends BaseAgent {
             throw e;
           }
           const turnStartError = String(e);
-          if (
+          if (acceptedBeforeDisconnect(initialStartSeq, e)) {
+            // turn/started already associated this request with the live turn.
+            // A lost response cannot justify sending the same request again.
+            markTurnConfigAccepted();
+            initialStartSettledOk = true;
+          } else if (
             /thread not found/i.test(turnStartError)
             || isRecoverableAppServerTransportError(e)
           ) {
@@ -12976,12 +12971,10 @@ export class CodexAgent extends BaseAgent {
               }
               if (failedMcpServers.size > 0) await recoverMcpForNextTurn(sendOpts?.signal);
               log.info('thread/resume after stale daemon ok, retrying turn/start', { threadId });
-              const resp = await requestTurnStart(initialStartSeq);
+              const resp = await host.request<TurnStartResponse>(Method.TurnStart, turnParams, {
+                timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
+              });
               markTurnConfigAccepted();
-              if (!resp) {
-                initialStartSettledOk = true;
-                return;
-              }
               adoptUnidentifiedDeadTurn(resp, initialStartSeq);
               isolateCancelledTurnStart(resp, sendOpts, 'after turn/start retry');
               if (rejectClosedOrCancelledSend(sendOpts, 'after turn/start retry')) {
@@ -12991,11 +12984,16 @@ export class CodexAgent extends BaseAgent {
               initialStartSettledOk = true;
             } catch (retryErr) {
               if (isLocalAcceptBoundaryError(retryErr)) throw retryErr;
-              log.error('thread/resume + retry turn/start failed', {
-                originalError: String(e),
-                retryError: String(retryErr),
-              });
-              finalErr = retryErr;
+              if (acceptedBeforeDisconnect(initialStartSeq, retryErr)) {
+                markTurnConfigAccepted();
+                initialStartSettledOk = true;
+              } else {
+                log.error('thread/resume + retry turn/start failed', {
+                  originalError: String(e),
+                  retryError: String(retryErr),
+                });
+                finalErr = retryErr;
+              }
             }
           } else {
             finalErr = e;
