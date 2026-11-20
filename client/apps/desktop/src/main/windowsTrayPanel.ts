@@ -1,4 +1,4 @@
-import { ipcMain, screen, type BrowserWindow, type Rectangle, type WebContents } from 'electron';
+import { ipcMain, screen, type BrowserWindow, type Point, type Rectangle, type WebContents } from 'electron';
 import {
   WINDOWS_TRAY_PANEL_ACTIVATE,
   WINDOWS_TRAY_PANEL_CLOSED,
@@ -10,6 +10,20 @@ import {
 const WIDTH = 340;
 const HEIGHT = 532;
 const GAP = 8;
+const HOVER_DELAY_MS = 350;
+const LEAVE_GRACE_MS = 350;
+const CURSOR_CHECK_MS = 75;
+
+function contains(rect: Rectangle, point: Point): boolean {
+  return point.x >= rect.x && point.x < rect.x + rect.width
+    && point.y >= rect.y && point.y < rect.y + rect.height;
+}
+
+function resolveAnchor(bounds: Rectangle): Rectangle {
+  if (bounds.width > 0 && bounds.height > 0) return bounds;
+  const { x, y } = screen.getCursorScreenPoint();
+  return { x: x - 12, y: y - 12, width: 24, height: 24 };
+}
 
 export function trayPanelBounds(anchor: Rectangle, workArea: Rectangle): Rectangle {
   const width = Math.min(WIDTH, workArea.width);
@@ -27,9 +41,11 @@ export function trayPanelBounds(anchor: Rectangle, workArea: Rectangle): Rectang
 }
 
 export class WindowsTrayPanel {
-  private pending: { sender: WebContents; anchor: Rectangle; timer: NodeJS.Timeout } | null = null;
+  private pending: { sender: WebContents; anchor: Rectangle; activate: boolean; timer: NodeJS.Timeout } | null = null;
   private child: BrowserWindow | null = null;
   private opener: WebContents | null = null;
+  private hoverTimer: NodeJS.Timeout | undefined;
+  private cursorTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly focusMain: () => unknown) {
     ipcMain.on(WINDOWS_TRAY_PANEL_READY, (event) => {
@@ -37,29 +53,45 @@ export class WindowsTrayPanel {
       this.ready(event.sender);
     });
     ipcMain.on(WINDOWS_TRAY_PANEL_ACTIVATE, (event) => {
-      if (event.senderFrame !== event.sender.mainFrame) return;
-      if (event.sender !== this.opener && event.sender !== this.pending?.sender) return;
+      if (event.sender !== this.opener || event.senderFrame !== event.sender.mainFrame) return;
       this.close();
       this.focusMain();
     });
   }
 
-  toggle(main: BrowserWindow | null, anchor: Rectangle): void {
-    if (this.child?.isVisible() || this.pending) {
-      this.close();
+  hover(main: BrowserWindow | null, bounds: Rectangle): void {
+    if (this.child || this.pending || this.hoverTimer) return;
+    const anchor = resolveAnchor(bounds);
+    this.hoverTimer = setTimeout(() => {
+      this.hoverTimer = undefined;
+      if (contains(anchor, screen.getCursorScreenPoint())) this.open(main, anchor, false);
+    }, HOVER_DELAY_MS);
+  }
+
+  cancelHover(): void {
+    clearTimeout(this.hoverTimer);
+    this.hoverTimer = undefined;
+  }
+
+  click(main: BrowserWindow | null, bounds: Rectangle): void {
+    this.cancelHover();
+    if (this.pending) {
+      this.pending.activate = true;
       return;
     }
-    if (!main || main.isDestroyed() || main.webContents.isLoadingMainFrame()) {
-      this.focusMain();
+    if (this.child?.isVisible()) {
+      this.stopWatchingCursor();
+      this.child.focus();
       return;
     }
+    this.open(main, resolveAnchor(bounds), true);
+  }
+
+  private open(main: BrowserWindow | null, anchor: Rectangle, activate: boolean): void {
+    if (!main || main.isDestroyed() || main.webContents.isLoadingMainFrame()) return;
     const sender = main.webContents;
-    const timer = setTimeout(() => {
-      if (this.pending?.sender !== sender) return;
-      this.close();
-      this.focusMain();
-    }, 1800);
-    this.pending = { sender, anchor, timer };
+    const timer = setTimeout(() => this.close(), 1800);
+    this.pending = { sender, anchor, activate, timer };
     sender.send(WINDOWS_TRAY_PANEL_OPEN);
   }
 
@@ -107,6 +139,8 @@ export class WindowsTrayPanel {
   }
 
   close(): void {
+    this.cancelHover();
+    this.stopWatchingCursor();
     if (this.pending) clearTimeout(this.pending.timer);
     this.pending = null;
     const child = this.child;
@@ -117,10 +151,41 @@ export class WindowsTrayPanel {
     if (opener && !opener.isDestroyed()) opener.send(WINDOWS_TRAY_PANEL_CLOSED);
   }
 
+  private stopWatchingCursor(): void {
+    clearInterval(this.cursorTimer);
+    this.cursorTimer = undefined;
+  }
+
+  private watchCursor(child: BrowserWindow, anchor: Rectangle): void {
+    let awaySince: number | null = null;
+    this.cursorTimer = setInterval(() => {
+      const point = screen.getCursorScreenPoint();
+      if (contains(anchor, point) || contains(child.getBounds(), point)) {
+        awaySince = null;
+        return;
+      }
+
+      // Give the pointer time to travel across the gap between the icon and panel.
+      awaySince ??= Date.now();
+      if (Date.now() - awaySince >= LEAVE_GRACE_MS) this.close();
+    }, CURSOR_CHECK_MS);
+  }
+
   private ready(sender: WebContents): void {
-    if (this.pending?.sender !== sender) return;
-    clearTimeout(this.pending.timer);
+    const request = this.pending;
+    const child = this.child;
+    if (!child || request?.sender !== sender) return;
+    clearTimeout(request.timer);
     this.pending = null;
-    this.child?.show();
+    if (request.activate) {
+      child.show();
+    } else {
+      if (!contains(request.anchor, screen.getCursorScreenPoint())) {
+        this.close();
+        return;
+      }
+      child.showInactive();
+      this.watchCursor(child, request.anchor);
+    }
   }
 }

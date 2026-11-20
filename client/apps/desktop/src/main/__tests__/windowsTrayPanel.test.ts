@@ -6,10 +6,16 @@ import {
   WINDOWS_TRAY_PANEL_OPEN, WINDOWS_TRAY_PANEL_READY,
 } from '../../shared/windowsTrayPanel';
 
-const listeners = vi.hoisted(() => new Map<string, (event: unknown) => void>());
+const { listeners, getCursorScreenPoint } = vi.hoisted(() => ({
+  listeners: new Map<string, (event: unknown) => void>(),
+  getCursorScreenPoint: vi.fn(),
+}));
 vi.mock('electron', () => ({
   ipcMain: { on: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener) },
-  screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 860 } }) },
+  screen: {
+    getCursorScreenPoint,
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 860 } }),
+  },
 }));
 import { WindowsTrayPanel, trayPanelBounds } from '../windowsTrayPanel';
 
@@ -25,11 +31,14 @@ function fixture() {
   const main = { webContents: sender, isDestroyed: () => false } as BrowserWindow;
   const child = Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() }),
-    show: vi.fn(), isVisible: () => true, isDestroyed: () => false,
+    show: vi.fn(), showInactive: vi.fn(), focus: vi.fn(),
+    isVisible: () => true, isDestroyed: () => false,
+    getBounds: () => ({ x: 1260, y: 330, width: 340, height: 532 }),
     destroy: vi.fn(() => child.emit('closed')),
   });
   const panel = new WindowsTrayPanel(focusMain);
   const anchor = { x: 1510, y: 870, width: 18, height: 18 };
+  getCursorScreenPoint.mockReturnValue({ x: 1515, y: 875 });
   return { panel, main, sender, child, focusMain, anchor, event: { sender, senderFrame: mainFrame } };
 }
 
@@ -54,8 +63,10 @@ describe('Windows tray panel', () => {
   it('only opens for a tray request and accepts ready and activation from the opener main frame', () => {
     const { panel, main, sender, child, focusMain, anchor, event } = fixture();
     expect(panel.allow(sender, 'about:blank', WINDOWS_TRAY_PANEL_FRAME)).toEqual({ action: 'deny' });
-    panel.toggle(main, anchor);
+    panel.click(main, anchor);
     expect(sender.send).toHaveBeenCalledWith(WINDOWS_TRAY_PANEL_OPEN);
+    listeners.get(WINDOWS_TRAY_PANEL_ACTIVATE)?.(event);
+    expect(focusMain).not.toHaveBeenCalled();
     expect(panel.allow(sender, 'https://example.com', WINDOWS_TRAY_PANEL_FRAME)).toEqual({ action: 'deny' });
     expect(panel.allow(sender, 'about:blank', WINDOWS_TRAY_PANEL_FRAME)).toMatchObject({ action: 'allow' });
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
@@ -71,7 +82,7 @@ describe('Windows tray panel', () => {
 
   it('dismisses the visible panel when focus moves away', () => {
     const { panel, main, sender, child, focusMain, anchor, event } = fixture();
-    panel.toggle(main, anchor);
+    panel.click(main, anchor);
     panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
     listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
     child.emit('blur');
@@ -80,11 +91,57 @@ describe('Windows tray panel', () => {
     expect(focusMain).not.toHaveBeenCalled();
   });
 
-  it('restores the main window if the renderer never opens the panel', () => {
+  it('opens without focus after hovering, stays open across the gap and closes outside', () => {
+    vi.useFakeTimers();
+    const { panel, main, sender, child, focusMain, anchor, event } = fixture();
+    panel.hover(main, anchor);
+    vi.advanceTimersByTime(350);
+    expect(sender.send).toHaveBeenCalledWith(WINDOWS_TRAY_PANEL_OPEN);
+    panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
+    listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
+    expect(child.showInactive).toHaveBeenCalledOnce();
+    expect(child.show).not.toHaveBeenCalled();
+
+    getCursorScreenPoint.mockReturnValue({ x: 1515, y: 865 });
+    panel.cancelHover();
+    vi.advanceTimersByTime(200);
+    getCursorScreenPoint.mockReturnValue({ x: 1515, y: 800 });
+    vi.advanceTimersByTime(500);
+    expect(child.destroy).not.toHaveBeenCalled();
+
+    getCursorScreenPoint.mockReturnValue({ x: 100, y: 100 });
+    vi.advanceTimersByTime(500);
+    expect(child.destroy).toHaveBeenCalledOnce();
+    expect(focusMain).not.toHaveBeenCalled();
+  });
+
+  it('cancels a short hover and focuses only the panel when the user clicks', () => {
+    vi.useFakeTimers();
+    const { panel, main, sender, child, focusMain, anchor, event } = fixture();
+    panel.hover(main, anchor);
+    panel.cancelHover();
+    vi.advanceTimersByTime(350);
+    expect(sender.send).not.toHaveBeenCalled();
+
+    panel.hover(main, anchor);
+    vi.advanceTimersByTime(350);
+    panel.click(main, anchor);
+    panel.attach(sender, child as unknown as BrowserWindow, WINDOWS_TRAY_PANEL_FRAME);
+    listeners.get(WINDOWS_TRAY_PANEL_READY)?.(event);
+    expect(child.show).toHaveBeenCalledOnce();
+    panel.click(main, anchor);
+    expect(child.focus).toHaveBeenCalledOnce();
+    expect(child.destroy).not.toHaveBeenCalled();
+    expect(focusMain).not.toHaveBeenCalled();
+    panel.close();
+  });
+
+  it('keeps the main window hidden if the renderer never opens the panel', () => {
     vi.useFakeTimers();
     const { panel, main, anchor, focusMain } = fixture();
-    panel.toggle(main, anchor);
+    panel.click(null, anchor);
+    panel.click(main, anchor);
     vi.advanceTimersByTime(1800);
-    expect(focusMain).toHaveBeenCalledOnce();
+    expect(focusMain).not.toHaveBeenCalled();
   });
 });

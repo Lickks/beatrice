@@ -3,16 +3,29 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { acc, app, detach, go, press, showDevWindow, test } from './desktop.mjs';
 
-function trayAction(action) {
+function trayAction(action, mainHandle = 0) {
   const script = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Name Mouse -Namespace TrayTest -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
 [DllImport("user32.dll")] public static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
 '@
 [TrayTest.Mouse]::SetProcessDPIAware() | Out-Null
+${action === 'main-handle' ? `
+$process = Get-Process electron -ErrorAction SilentlyContinue |
+  Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like '*\\client\\node_modules\\electron\\*' } |
+  Select-Object -First 1
+if (-not $process) { throw '找不到 Beatrice-dev 主窗口' }
+$process.MainWindowHandle.ToInt64()
+return
+` : ''}
+${action === 'assert-hidden' ? `
+if ([TrayTest.Mouse]::IsWindowVisible([IntPtr]${mainHandle})) { throw '托盘操作恢复了主窗口' }
+return
+` : ''}
 $root = [Windows.Automation.AutomationElement]::RootElement
 function FindVisible($name, $controlType) {
   $condition = New-Object Windows.Automation.PropertyCondition -ArgumentList @(
@@ -21,9 +34,12 @@ function FindVisible($name, $controlType) {
     Where-Object { $_.Current.Name -match $name -and -not $_.Current.IsOffscreen } |
     Select-Object -First 1
 }
-function ClickItem($item, $right) {
+function MoveToItem($item) {
   $rect = $item.Current.BoundingRectangle
   [TrayTest.Mouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2)) | Out-Null
+}
+function ClickItem($item, $right) {
+  MoveToItem $item
   if ($right) {
     [TrayTest.Mouse]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero)
     [TrayTest.Mouse]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero)
@@ -33,6 +49,16 @@ function ClickItem($item, $right) {
   }
 }
 $button = [Windows.Automation.ControlType]::Button
+${action === 'inside' ? `
+$item = FindVisible '^(打开|Open) Beatrice$' $button
+if (-not $item) { throw '托盘浮窗里找不到打开 Beatrice 按钮' }
+MoveToItem $item
+return
+` : ''}
+${action === 'away' ? `
+[TrayTest.Mouse]::SetCursorPos(5, 5) | Out-Null
+return
+` : ''}
 $item = FindVisible '^Beatrice$' $button
 if (-not $item) {
   $overflow = FindVisible 'Show hidden icons|显示隐藏的图标' $button
@@ -43,7 +69,7 @@ if (-not $item) {
   }
 }
 if (-not $item) { throw 'Windows 托盘里找不到 Beatrice 图标' }
-ClickItem $item ${action === 'menu' ? '$true' : '$false'}
+${action === 'hover' ? 'MoveToItem $item' : `ClickItem $item ${action === 'menu' ? '$true' : '$false'}`}
 ${action === 'menu' ? `
 Start-Sleep -Milliseconds 400
 $menuType = [Windows.Automation.ControlType]::MenuItem
@@ -53,14 +79,14 @@ $quit = FindVisible '^(退出|Quit) Beatrice$' $menuType
 if (-not $open -or -not $quit) { throw '托盘右键菜单缺少打开或退出' }
 ` : ''}
 `;
-  execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    timeout: 15_000, stdio: 'pipe',
+  return execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    timeout: 15_000, stdio: 'pipe', encoding: 'utf8',
   });
 }
 
-async function showPanel(page) {
+async function showPanel(page, action = 'click') {
   const popup = page.context().waitForEvent('page', { timeout: 7000 });
-  trayAction('open');
+  trayAction(action);
   const child = await popup;
   await child.getByTestId('windows-tray-panel').waitFor({ timeout: 7000 });
   assert.ok(await child.evaluate(() => outerWidth <= 350 && outerHeight <= 542), '应该打开托盘大小的独立窗口');
@@ -87,8 +113,20 @@ test(acc.case('D-2297', 'Windows 托盘浮窗在 Solo / Team 打开、关闭和�
     await go(page, '#/cc-agent');
     await press(switcher);
     await press(page.getByRole('menuitem', { name: /^个人/ }).first());
+    const mainHandle = Number(trayAction('main-handle').trim());
+    assert.ok(Number.isSafeInteger(mainHandle) && mainHandle !== 0);
     await close();
+    trayAction('away');
+    panel = await showPanel(page, 'hover');
+    trayAction('assert-hidden', mainHandle);
+    trayAction('inside');
+    await panel.waitForTimeout(500);
+    assert.equal(panel.isClosed(), false, '移入浮窗后应保持显示');
+    const hoveredAway = panel.waitForEvent('close');
+    trayAction('away');
+    await hoveredAway;
     panel = await showPanel(page);
+    trayAction('assert-hidden', mainHandle);
     const dismissed = panel.waitForEvent('close');
     await panel.keyboard.press('Escape');
     await dismissed;
@@ -101,6 +139,7 @@ test(acc.case('D-2297', 'Windows 托盘浮窗在 Solo / Team 打开、关闭和�
     await page.waitForURL(/#\/team\//);
     await close();
     panel = await showPanel(page);
+    trayAction('assert-hidden', mainHandle);
     await panel.getByRole('button', { name: '进行中' }).click();
     await panel.getByRole('button', { name: /用量历史/ }).click();
     await page.waitForURL(/#\/settings\?tab=usage/);

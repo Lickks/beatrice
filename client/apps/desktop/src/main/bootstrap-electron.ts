@@ -2416,8 +2416,13 @@ function ensureWindowsTray(): boolean {
     if (icon.isEmpty()) throw new Error(`tray icon is empty: ${iconPath}`);
     tray = new Tray(icon.resize({ width: 16, height: 16 }));
     tray.setToolTip(BRAND_NAME);
+    if (windowsTrayPanel) {
+      const iconTray = tray;
+      tray.on('mouse-enter', () => windowsTrayPanel.hover(mainWindowRef, iconTray.getBounds()));
+      tray.on('mouse-leave', () => windowsTrayPanel.cancelHover());
+    }
     tray.on('click', (_event, bounds) => {
-      if (windowsTrayPanel) windowsTrayPanel.toggle(mainWindowRef, bounds);
+      if (windowsTrayPanel) windowsTrayPanel.click(mainWindowRef, bounds);
       else focusMainWindow();
     });
     tray.on('right-click', () => openWindowsTrayMenu());

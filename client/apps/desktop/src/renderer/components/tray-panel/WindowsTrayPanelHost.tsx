@@ -4,7 +4,7 @@ import { matchPath, type createHashRouter } from 'react-router-dom';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { WINDOWS_TRAY_PANEL_FRAME } from '../../../shared/windowsTrayPanel';
 import { loadMode, modeSpaceId } from '@/features/team/modeStore';
-import { TrayPanel } from './TrayPanel';
+import { TrayPanel, TrayPanelFooter } from './TrayPanel';
 import './trayPanel.css';
 
 function openTrayDocument(): Window | null {
@@ -36,10 +36,6 @@ export function WindowsTrayPanelHost({ ownerId, router }: {
     const api = window.electronAPI.windowsTrayPanel;
     let current: Window | null = null;
     const offOpen = api.onOpen(() => {
-      if (!ownerId) {
-        api.activate();
-        return;
-      }
       current = openTrayDocument();
       setChild(current);
     });
@@ -52,7 +48,7 @@ export function WindowsTrayPanelHost({ ownerId, router }: {
       offClosed();
       current?.close();
     };
-  }, [ownerId]);
+  }, []);
 
   useLayoutEffect(() => {
     if (!child || child.closed) return;
@@ -74,7 +70,7 @@ export function WindowsTrayPanelHost({ ownerId, router }: {
     };
   }, [child]);
 
-  if (!ownerId || !child || child.closed) return null;
+  if (!child || child.closed) return null;
   const currentRoute = router.state.location.pathname;
   const spaceId = matchPath('/team/:spaceId/*', currentRoute)?.params.spaceId
     ?? (currentRoute.startsWith('/settings') ? modeSpaceId(loadMode(ownerId)) : null);
@@ -84,7 +80,11 @@ export function WindowsTrayPanelHost({ ownerId, router }: {
     if (path) void router.navigate(path);
   };
   return createPortal(
-    <TrayPanel spaceId={spaceId} open={open} />,
+    ownerId ? <TrayPanel spaceId={spaceId} open={open} /> : (
+      <main className="beatrice-tray-panel">
+        <TrayPanelFooter open={open} signedOut />
+      </main>
+    ),
     child.document.body,
   );
 }

@@ -64,11 +64,11 @@ function TrayRows({ rows, loading, failed, empty }: {
   return <p className="beatrice-tray-empty" role="status">{failed ? t('trayPanel.unavailable') : loading ? t('trayPanel.loading') : empty}</p>;
 }
 
-function TrayPanelFooter({ open }: { open: Open }) {
+export function TrayPanelFooter({ open, signedOut }: { open: Open; signedOut?: boolean }) {
   const { t } = useTranslation();
   return <footer className="beatrice-tray-footer">
     <button type="button" className="beatrice-tray-open" onClick={() => open()}>{t('trayPanel.open', { brand: BRAND_NAME })}<ArrowUpRight size={14} /></button>
-    <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.settings')} title={t('trayPanel.settings')} onClick={() => open('/settings')}><Settings size={17} /></button>
+    {!signedOut && <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.settings')} title={t('trayPanel.settings')} onClick={() => open('/settings')}><Settings size={17} /></button>}
   </footer>;
 }
 
