@@ -31,7 +31,7 @@ import { StarterList, useShownStarters } from '../chat/StarterList';
 import { teamQueryClient } from '../query/client';
 import { skillListOptions } from '../query/pageQueries';
 import { filterSkills, type TeamSkill } from '../skills/skills';
-import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
+import { ACCESS_ICON } from './EmployeeBits';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 import {
   concurrencyValid,
@@ -344,7 +344,7 @@ export function AccessPicker({
     <>
       <AccessRadioGroup
         label={t('form.access')}
-        options={ACCESS_LEVELS.map((a) => ({ value: a, label: t(`access.${a}`), icon: ACCESS_ICON[a] }))}
+        options={(['private', 'space', 'members'] as const).map((a) => ({ value: a, label: t(`access.${a}`), icon: ACCESS_ICON[a] }))}
         value={access}
         disabled={disabled}
         onChange={(a) => onChange({ access: a })}

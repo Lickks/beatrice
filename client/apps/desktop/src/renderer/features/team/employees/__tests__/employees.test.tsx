@@ -1223,6 +1223,8 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.access' }));
     const access = screen.getByRole('region', { name: 'form.access' });
+    expect(within(access).getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value))
+      .toEqual(['private', 'space', 'members']);
     fireEvent.click(within(access).getByRole('radio', { name: 'access.members' }));
     const field = within(access).getByRole('button', { name: 'access.members' });
     expect(field.textContent).toBe('access.pickMembers');
