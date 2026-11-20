@@ -679,9 +679,11 @@ describe('wakeup visibility', () => {
     expect(api.get.mock.calls.filter((c) => String(c[0]).endsWith('/wakeup-summaries'))).toHaveLength(1);
   });
 
-  it('workspace inventory refetches every 10 seconds and keeps the previous page while a filter loads', () => {
+  it('workspace inventory keeps the previous page while a new filter loads', () => {
     const options = wakeupInventoryOptions('s1', { scope: 'active', offset: 0, limit: 50, kind: 'all', source: '', employeeId: '', search: '' });
-    expect(options.refetchInterval).toBe(10_000);
+    const previous = { wakeups: [], total: 0, offset: 0, limit: 50, counts: { active: 0, paused: 0, ended: 0 } };
+    expect(typeof options.placeholderData === 'function' && options.placeholderData(previous, undefined)).toBe(previous);
+    expect(options.refetchInterval).toBeUndefined();
     expect(options.queryKey.slice(0, 4)).toEqual(['workspaces', 's1', 'wakeups', 'inventory']);
   });
 });

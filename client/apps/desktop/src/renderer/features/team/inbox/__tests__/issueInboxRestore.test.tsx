@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(async () => ({})) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (k: string) => k }),
+}));
 vi.mock('../../nav', () => ({ useTeamSpaceId: () => 's1' }));
 vi.mock('../../spaces/useSpace', () => ({ useSpace: () => ({ members: [], myId: 'u-alice' }) }));
 vi.mock('../../avatar/ActorAvatar', () => ({ ActorAvatar: () => null, useActorFace: () => ({ name: '', avatar: '' }) }));
@@ -68,7 +72,7 @@ describe('SubscribeButton 取消订阅', () => {
       if (path.endsWith('/subscribe')) subs = [{ issue_id: 'i-sub', user_id: 'u-alice', user_type: 'member', name: 'Alice', reason: 'manual', created_at: '' }];
       return {};
     });
-    render(<SubscribeButton issueId="i-sub" />);
+    render(<MemoryRouter><SubscribeButton issueId="i-sub" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'subscribe.unsubscribe' }));
     expect(await screen.findByRole('button', { name: 'subscribe.subscribe' })).toBeTruthy();
     await waitFor(() => expect(subs).toEqual([]));
