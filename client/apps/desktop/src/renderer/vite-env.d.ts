@@ -6265,6 +6265,9 @@ interface ElectronAPI {
       delete: (id: string) => Promise<void>;
       pause: (id: string) => Promise<unknown>;
       resume: (id: string) => Promise<unknown>;
+      getWebhookStatus: (id: string) => Promise<import('../shared/soloWebhook.js').SoloWebhookStatus | null>;
+      connectWebhook: (id: string, rotate: boolean) => Promise<import('../shared/soloWebhook.js').SoloWebhookConnection>;
+      disconnectWebhook: (id: string) => Promise<void>;
       runNow: (id: string) => Promise<{ runId: string }>;
       /** script 任务能力选择器:各能力的运行时可用性(依赖意识的装入/唤醒态)。 */
       scriptCapabilityStatus: () => Promise<{

@@ -8837,7 +8837,7 @@
   },
   "scheduler": {
     "webhook": {
-      "afterSave": "儲存後，在自動化詳情的「連線設定」取得接收網址和簽署密鑰。",
+      "afterSave": "儲存後，在自動化詳情的「連線設定」取得接收網址和簽署金鑰。",
       "sender": "傳送來源",
       "github": "GitHub 手動設定",
       "generic": "通用 Webhook",
@@ -8847,10 +8847,10 @@
       "settings": "連線設定",
       "address": "接收網址",
       "copyAddress": "複製網址",
-      "showSecret": "顯示簽署密鑰",
-      "secret": "簽署密鑰",
-      "copySecret": "複製密鑰",
-      "rotate": "更換網址和密鑰",
+      "showSecret": "顯示簽署金鑰",
+      "secret": "簽署金鑰",
+      "copySecret": "複製金鑰",
+      "rotate": "更換網址和金鑰",
       "disconnect": "中斷連線",
       "confirmAction": "確認",
       "cancel": "取消",
@@ -8875,12 +8875,12 @@
         "interrupted": "已中斷"
       },
       "guide": {
-        "github": "在 GitHub 儲存庫的 Settings → Webhooks 新增網址和密鑰，Content type 選 application/json，再選擇要傳送的事件。",
-        "generic": "傳送 JSON POST，內文包含 id、event 和選填的 action。以密鑰對原始內文做 HMAC-SHA256，把 sha256= 和十六進位簽章放在 X-Hub-Signature-256。"
+        "github": "在 GitHub 儲存庫的 Settings → Webhooks 新增網址和金鑰，Content type 選 application/json，再選擇要傳送的事件。",
+        "generic": "傳送 JSON POST，內文包含 id、event 和選填的 action。以金鑰對原始內文做 HMAC-SHA256，把 sha256= 和十六進位簽章放在 X-Hub-Signature-256。"
       },
       "confirm": {
-        "rotate": "更換後，舊網址及密鑰會立即失效。",
-        "disconnect": "中斷連線會停用網址和密鑰並清除待執行事件。"
+        "rotate": "更換後，舊網址及金鑰會立即失效。",
+        "disconnect": "中斷連線會停用網址和金鑰並清除待執行事件。"
       }
     },
     "presentation": {

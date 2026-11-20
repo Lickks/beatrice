@@ -21,7 +21,7 @@ const DDL = `
     source TEXT DEFAULT 'user', project_config_id TEXT,
     legacy_session_fallback INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'cron', cron_expr TEXT NOT NULL, timezone TEXT NOT NULL,
-    recurring INTEGER NOT NULL DEFAULT 1, manual INTEGER NOT NULL DEFAULT 0, interval_ms INTEGER,
+    recurring INTEGER NOT NULL DEFAULT 1, manual INTEGER NOT NULL DEFAULT 0, webhook_trigger TEXT, interval_ms INTEGER,
     agent_kind TEXT NOT NULL, model_agent_kind TEXT, model TEXT, provider_id TEXT, effort TEXT,
     fast_mode INTEGER NOT NULL DEFAULT 0, working_dir TEXT,
     remote_host_id TEXT,
