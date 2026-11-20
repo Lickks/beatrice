@@ -651,6 +651,7 @@ describe('orca_worker_bridge MCP helpers', () => {
     }))).toEqual({
       ok: true,
       queued: true,
+      queued_message_id: 'report-client',
       steer_fallback_reason: 'STEER_UNSUPPORTED',
       worker_id: 'worker-1',
       lead_session_id: 'lead-1',

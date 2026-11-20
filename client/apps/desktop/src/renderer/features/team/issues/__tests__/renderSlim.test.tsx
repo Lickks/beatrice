@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, patch, del, post: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
@@ -75,7 +76,7 @@ function Host({ kind, issues }: { kind: 'list' | 'board'; issues: TeamIssue[] })
   const [, setN] = useState(0);
   bump = () => setN((n) => n + 1);
   return kind === 'list' ? (
-    <IssueListView issues={issues} onOpen={noop} onMove={noop} onPatch={noop} />
+    <IssueListView reorderable={false} issues={issues} onOpen={noop} onMove={noop} onPatch={noop} />
   ) : (
     <IssueBoardView issues={issues} onOpen={noop} onMove={noop} onPatch={noop} reorderable={false} />
   );

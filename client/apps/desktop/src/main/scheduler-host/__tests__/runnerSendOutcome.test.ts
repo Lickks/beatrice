@@ -86,6 +86,7 @@ function createSessionHarness(sendImpl: SendImpl): FakeSessionHarness {
   const session = {
     id: 'scheduler-session',
     agentKind: 'codex',
+    getTurnGeneration: () => 0,
     send,
     onEvent(listener: (event: AgentEvent) => void) {
       listeners.push(listener);

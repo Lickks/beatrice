@@ -374,6 +374,9 @@ describe('MCP App upstream result authorization', () => {
 
   it('discards a notification arriving during a poll after its card is revoked', async () => {
     const f = await fixture();
+    await vi.waitFor(() => expect(f.outgoing).toContainEqual(
+      expect.objectContaining({ method: 'ui/notifications/tool-cancelled' }),
+    ));
     const initial = await f.poll(0);
     const after = initial.at(-1)!.seq;
     const rejected = expect(f.poll(after)).rejects.toThrow('MCP_APP_CARD_UNAVAILABLE');

@@ -22,7 +22,10 @@ describe('团队正文里显示不了的图', () => {
     expect(screen.getByText('image.unresolved|out/cat.png')).toBeTruthy();
   });
 
-  it('http(s) 图交给默认渲染，不出说明', () => {
-    expect(renderAttachmentImage('https://example.com/cat.png', 'cat')).toBeNull();
+  it('http(s) 图在正文显示，不出路径不可用的说明', () => {
+    const url = 'https://example.com/cat.png';
+    render(<>{renderAttachmentImage(url, 'cat')}</>);
+    expect(screen.getByAltText('cat').getAttribute('src')).toBe(url);
+    expect(screen.queryByText('image.unresolved|cat')).toBeNull();
   });
 });
