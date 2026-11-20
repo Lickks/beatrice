@@ -27157,11 +27157,12 @@ describe('CodexAgent turn lifecycle', () => {
   });
 
   it.each([
-    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress', lostAck: true, historyUnavailable: false },
-    { workingDir: 'ssh://host/repo', remoteHostId: 'host', status: 'completed', lostAck: false, historyUnavailable: false },
-    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'completed', lostAck: false, historyUnavailable: true },
-  ] as const)('reconnects an accepted AWB-backed turn ($workingDir, $status, lost ACK=$lostAck, history unavailable=$historyUnavailable) without sending again', async ({
-    workingDir, remoteHostId, status, lostAck, historyUnavailable,
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress', lostAck: true, staleDaemon: false, historyUnavailable: false },
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'inProgress', lostAck: true, staleDaemon: true, historyUnavailable: false },
+    { workingDir: 'ssh://host/repo', remoteHostId: 'host', status: 'completed', lostAck: false, staleDaemon: false, historyUnavailable: false },
+    { workingDir: 'awb://default', remoteHostId: 'awb', status: 'completed', lostAck: false, staleDaemon: false, historyUnavailable: true },
+  ] as const)('reconnects an accepted AWB-backed turn ($workingDir, $status, lost ACK=$lostAck, stale daemon=$staleDaemon, history unavailable=$historyUnavailable) without sending again', async ({
+    workingDir, remoteHostId, status, lostAck, staleDaemon, historyUnavailable,
   }) => {
     const agent = new CodexAgent(createDeps({}, {
       prepareRemoteCodexSession: async () => ({ config: {} }),
@@ -27173,8 +27174,11 @@ describe('CodexAgent turn lifecycle', () => {
     let finishRead: (() => void) | undefined;
     const historyBarrier = new Promise<void>((resolve) => { finishRead = resolve; });
     let rejectStart: ((error: Error) => void) | undefined;
+    let attemptedStarts = 0;
     const host = installFakeHost(agent, async (method, params) => {
       if (method === Method.TurnStart) {
+        attemptedStarts += 1;
+        if (staleDaemon && attemptedStarts === 1) throw new Error('thread not found');
         if (lostAck) return new Promise((_resolve, reject) => { rejectStart = reject; });
         return { turn: { id: turnId } };
       }
@@ -27246,9 +27250,9 @@ describe('CodexAgent turn lifecycle', () => {
           ...(status === 'inProgress' ? ['live output'] : []),
         ]);
       expect(events.some((event) => event.type === 'error' && event.data?.isTerminal)).toBe(false);
-      expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(1);
+      expect(attemptedStarts).toBe(staleDaemon ? 2 : 1);
       expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadTurnsList)).toHaveLength(2);
-      expect(host.subscribeThread).toHaveBeenCalledTimes(2);
+      expect(host.subscribeThread).toHaveBeenCalledTimes(staleDaemon ? 3 : 2);
       expect(handle.isTurnRunning?.()).toBe(false);
     } finally {
       finishRead?.();
