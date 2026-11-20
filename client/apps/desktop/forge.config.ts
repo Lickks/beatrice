@@ -24,6 +24,7 @@ import {
 } from './forge-prune-runtime';
 import { copyRuntimeDependencyTrees as copyRuntimeTrees } from './forge-runtime-deps';
 import { packagedResourcesPath, stagePackagedThirdPartyNotices } from './forge-third-party-notices';
+import { verifyViteReleaseBundle } from './scripts/ci/vite-release-bundle.mjs';
 import { READ_SHEET_RUNTIME_PACKAGES } from '../../packages/lizi-mcps/src/cindy-docs/readSheetRuntimeDeps';
 import { reviewPdfRuntimePackages } from './src/main/reviewer/reviewPdfRuntimeDeps';
 import {
@@ -461,6 +462,9 @@ async function rebuildNativeDepsInPackage(
 }
 
 const isDev = process.env.NODE_ENV !== 'production' && !process.argv.includes('make') && !process.argv.includes('package');
+const prebuiltViteDir = !isDev && !isLinuxTarget && process.env.BEATRICE_RELEASE_VITE_DIR
+  ? verifyViteReleaseBundle(process.env.BEATRICE_RELEASE_VITE_DIR, __dirname)
+  : undefined;
 // 桌面端是 Windows 应用:NSIS 安装器、AUMID、cindy-updater.exe、node-pty 的
 // winpty/conpty 都只有在 Windows 宿主上才成立。别在别的系统上加载这份配置。
 if (process.platform !== 'win32' && process.platform !== 'linux') {
@@ -993,6 +997,7 @@ const config: ForgeConfig = {
     new VitePlugin({
       // 串行启动开发环境的 watcher，低内存打包也按目标依次构建。
       concurrent: !isDev && process.env.XDT_DESKTOP_LOW_MEMORY_BUILD !== '1',
+      prebuiltDir: prebuiltViteDir,
       build: [
         {
           entry: 'src/main/index.ts',
