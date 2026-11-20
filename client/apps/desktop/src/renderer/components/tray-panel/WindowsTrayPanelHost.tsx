@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { matchPath, type createHashRouter } from 'react-router-dom';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { WINDOWS_TRAY_PANEL_FRAME } from '../../../shared/windowsTrayPanel';
+import { useAuth } from '@/contexts/AuthContext';
 import { loadMode, modeSpaceId } from '@/features/team/modeStore';
 import { TrayPanel, TrayPanelFooter } from './TrayPanel';
 import './trayPanel.css';
@@ -27,10 +28,9 @@ function openTrayDocument(): Window | null {
   return child;
 }
 
-export function WindowsTrayPanelHost({ ownerId, router }: {
-  ownerId: string | null;
-  router: ReturnType<typeof createHashRouter>;
-}) {
+export function WindowsTrayPanelHost({ router }: { router: ReturnType<typeof createHashRouter> }) {
+  const { canEnterApp, dataOwnerId } = useAuth();
+  const ownerId = canEnterApp ? dataOwnerId : null;
   const [child, setChild] = useState<Window | null>(null);
   useEffect(() => {
     const api = window.electronAPI.windowsTrayPanel;

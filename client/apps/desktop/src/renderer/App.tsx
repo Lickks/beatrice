@@ -148,7 +148,7 @@ function OwnerScopedRouter() {
     <FeedbackUpdatesProvider key={ownerKey} enabled={isAuthenticated && !!dataOwnerId}>
       <RouterProvider router={router} />
       {window.electronAPI?.platform === 'win32' && isAwbProductModeEnabled() && (
-        <WindowsTrayPanelHost ownerId={isAuthenticated ? dataOwnerId : null} router={router} />
+        <WindowsTrayPanelHost router={router} />
       )}
     </FeedbackUpdatesProvider>
   );

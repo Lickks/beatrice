@@ -88,7 +88,8 @@ async function showPanel(page, action = 'click') {
   const popup = page.context().waitForEvent('page', { timeout: 7000 });
   trayAction(action);
   const child = await popup;
-  await child.getByTestId('windows-tray-panel').waitFor({ timeout: 7000 });
+  await child.getByRole('heading', { name: '额度概览' }).waitFor({ timeout: 7000 });
+  await child.getByRole('button', { name: '今日用量' }).waitFor();
   assert.ok(await child.evaluate(() => outerWidth <= 350 && outerHeight <= 542), '应该打开托盘大小的独立窗口');
   return child;
 }
