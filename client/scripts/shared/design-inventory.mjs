@@ -203,7 +203,7 @@ function matchingBracket(source, open) {
   return -1;
 }
 
-const ROUTE_KEY_RE = /(path|index|element|children)\s*:/y;
+const ROUTE_KEY_RE = /(path|index|element|lazy|children)\s*:/y;
 
 /** 抽出对象字面量体里 depth-0 的路由键，忽略嵌套对象与 JSX 属性里的同名键。 */
 function topLevelRouteKeys(body) {
@@ -257,6 +257,16 @@ function parseRouteObject(body) {
     // 取表达式里第一个 JSX 标签——即生产 AWB 模式下真正渲染的分支。
     route.component = /<([A-Za-z][\w.]*)/.exec(element)?.[1];
     if (route.component === 'Navigate') route.to = /\bto="([^"]*)"/.exec(element)?.[1] ?? '';
+  }
+
+  const lazyAt = keys.get('lazy');
+  if (route.component === undefined && lazyAt !== undefined) {
+    const open = body.indexOf('{', lazyAt);
+    const close = open === -1 ? -1 : matchingBracket(body, open);
+    if (close !== -1) {
+      const loader = body.slice(open + 1, close);
+      route.component = /\breturn\s*\{\s*Component\s*:\s*([A-Za-z][\w.]*)/.exec(loader)?.[1];
+    }
   }
 
   const childrenAt = keys.get('children');

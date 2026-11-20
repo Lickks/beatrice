@@ -108,6 +108,14 @@ export const PACKAGE_MANAGER_ALLOWLIST = [
       "Linux Server 镜像（不在退役范围）：node 基础镜像里没有 bun，用 npm 装 bun 与 @anthropic-ai/claude-code CLI；比 curl 更可控且走同一个 registry",
   },
   {
+    pattern: "acceptance/ci/Dockerfile.linux-desktop",
+    reason: "227 的 Linux 测试镜像从 Node 基础镜像安装固定版本的 Bun，工作区依赖仍由 Bun 安装",
+  },
+  {
+    pattern: "client/packages/maker-core/src/agents/claude-code/background-command-kind.ts",
+    reason: "识别用户工作区的后台命令，不执行仓库的安装、测试或打包",
+  },
+  {
     pattern: "CHANGELOG.md",
     reason: "历史发版记录，不改历史叙事",
   },
