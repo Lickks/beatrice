@@ -119,6 +119,7 @@ vi.mock('@/hooks/useSessionUsageMoney', () => ({
 vi.mock('@/hooks/useSessionTokens', () => ({ useSessionTokens: () => mocks.sessionTokens }));
 vi.mock('@/hooks/useAccountUsage', () => ({
   requestCodexAccountRefresh: vi.fn(),
+  useCodexAccountRefreshStatus: () => ({ failed: false, refreshing: false }),
   useAccountUsage: (_: unknown, kind: unknown, source: unknown) => {
     mocks.codexQuotaSource = source;
     return kind ? mocks.codexSnapshot : null;
@@ -449,7 +450,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(trigger.textContent).not.toMatch(/\d\.\d%/);
   });
 
-  it('告警时只把达到条件的剩余百分比染红，其余段与任务价值保持常色', () => {
+  it('告警色只作用于达到条件的剩余百分比', () => {
     const estimatedValueMoney = usdMoney(7.82, 'value-estimate');
     mocks.sessionUsage = {
       actualMoney: null,
@@ -466,8 +467,9 @@ describe('TodaySpendChip Claude subscription popover', () => {
 
     const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
     expect(trigger.className).not.toContain('error-fg');
-    const red = Array.from(trigger.querySelectorAll('[class*="error-fg"]'));
-    expect(red.map((el) => el.textContent)).toEqual(['12%']);
+    expect(trigger.querySelector('[class*="error-fg"]')).toBeNull();
+    const warnings = Array.from(trigger.querySelectorAll('[class*="warning-fg"]'));
+    expect(warnings.map((el) => el.textContent)).toEqual(['12%']);
     expect(trigger.textContent).toContain('5h 剩余 12%');
     expect(trigger.textContent).toContain('周限 剩余 80%');
     expect(trigger.textContent).toContain('本任务价值 $7.82');

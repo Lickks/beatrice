@@ -13,6 +13,7 @@ const H = vi.hoisted(() => ({
 }));
 
 vi.mock('../store.js', () => ({
+  awbDataOwnerId: ({ controlPlaneUrl, user }: { controlPlaneUrl?: string; user?: string }) => JSON.stringify([controlPlaneUrl, user]),
   readAwbSessionCredentials: () => H.credentials,
   readAwbState: () => ({ profile: H.credentials, lastControlPlaneUrl: null }),
   resolveAwbControlPlaneUrl: (c: { controlPlaneUrl?: string } | null) => c?.controlPlaneUrl ?? '',
