@@ -14,8 +14,8 @@ from team_harness import TeamHarness
 
 
 class Env:
-    def __init__(self) -> None:
-        self.h = h = TeamHarness()
+    def __init__(self, harness: TeamHarness | None = None) -> None:
+        self.h = h = harness or TeamHarness()
         self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
         self.space = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme"},
                                    headers=self.alice["headers"]).json()["result"]["id"]

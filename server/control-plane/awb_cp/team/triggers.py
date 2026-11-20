@@ -373,9 +373,10 @@ class TriggerService:
         previous_status = effective_status(session, issue.space_id, change.prev_status) if change.status_changed else None
         status = effective_status(session, issue.space_id, issue.status) if change.status_changed else None
         closed = change.status_changed and previous_status not in CHILD_DONE_CLOSED and status in CHILD_DONE_CLOSED
+        reopened = change.status_changed and previous_status in CHILD_DONE_CLOSED and status not in CHILD_DONE_CLOSED
         # 补建、挂上或重开只更新进度。摘下、换阶段和关闭可完成一个阶段。
         parents: dict[str, bool] = {}
-        if changes & {"status", "parent_id", "stage"}:
+        if closed or reopened or changes & {"parent_id", "stage"}:
             previous_parent = prev.get("parent_id")
             if previous_parent and previous_parent != issue.parent_id:
                 parents[previous_parent] = True
@@ -781,17 +782,19 @@ class TriggerService:
     def evaluate_child_done(self, session: Session, parent_id: str, actor_type: str, actor_id: str,
                             run_id: str | None, *, can_wake: bool) -> str | None:
         """重算父任务进度；能完成阶段的变化才派发新的进度。"""
-        parent = session.get(tm.TeamIssue, parent_id)
+        parent = session.get(tm.TeamIssue, parent_id, with_for_update=True, populate_existing=True)
         if parent is None:
             return None
         parent_status = effective_status(session, parent.space_id, parent.status)
         if parent_status in ("done", "cancelled", "backlog"):
             return None  # 父任务关闭：不唤醒；backlog：攒着，离开 backlog 时再算
+        # 写入方都先锁空间。MySQL 的普通读仍会沿用旧快照，进度和规则要用当前读。
         children = [(stage, effective_status(session, parent.space_id, status)) for stage, status in session.execute(
-            select(tm.TeamIssue.stage, tm.TeamIssue.status).where(tm.TeamIssue.parent_id == parent.id))]
+            select(tm.TeamIssue.stage, tm.TeamIssue.status).where(tm.TeamIssue.parent_id == parent.id).with_for_update())]
         met, fingerprint, observed = stage_progress(children)
         rule = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.issue_id == parent.id,
-                                                          tm.TeamWakeup.system_rule == CHILD_DONE))
+                                                          tm.TeamWakeup.system_rule == CHILD_DONE).with_for_update()
+                              .execution_options(populate_existing=True))
         if not met:
             if rule is not None:
                 rule.condition_state = ""

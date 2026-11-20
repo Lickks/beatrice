@@ -1196,8 +1196,18 @@ def update_issue(
     issue = get_issue(session, issue_id)
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     access.require_issue(session, issue, principals)
+    stage_write = bool(fields.keys() & {"parent_id", "stage", "project_id", "duplicate_of_issue_id"})
+    if "status" in fields and not stage_write:
+        stages = {"backlog", "done", "cancelled"}
+        stage_write = any(effective_status(session, issue.space_id, status) in stages
+                          for status in (issue.status, str(fields["status"] or "")))
+    if stage_write:
+        # 新建任务已先锁空间的编号行。影响阶段的写入使用相同顺序，再锁任务行。
+        session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.id == issue.space_id).with_for_update())
+    if stage_write or expected_revision is not None:
+        session.refresh(issue, with_for_update=True)
+        access.require_issue(session, issue, principals)
     if expected_revision is not None:
-        session.refresh(issue, with_for_update=True)  # 先锁行再比版本，并发的两个写才会串行
         check_revision(expected_revision, issue.revision, "issue was changed by someone else; reload and retry",
                        "team_issue_revision_conflict", lambda: {"issue": issue_view(session, issue, principals)})
     f = dict(fields)
