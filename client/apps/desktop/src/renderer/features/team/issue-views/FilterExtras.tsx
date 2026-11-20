@@ -335,6 +335,8 @@ export function SubscribedFilterMenu({ value, onChange }: { value: boolean; onCh
   const { t } = useTranslation('teamIssueViews');
   return (
     <DropdownMenuCheckboxItem
+      className="h-8"
+      indicatorSide="right"
       checked={value}
       onCheckedChange={onChange}
       onSelect={(event) => event.preventDefault()}
@@ -349,6 +351,8 @@ export function ArchivedFilterMenu({ value, onChange }: { value: boolean; onChan
   const { t } = useTranslation('teamIssueViews');
   return (
     <DropdownMenuCheckboxItem
+      className="h-8"
+      indicatorSide="right"
       checked={value}
       onCheckedChange={onChange}
       onSelect={(event) => event.preventDefault()}

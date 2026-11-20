@@ -179,18 +179,31 @@ DropdownMenuItem.displayName = DropdownMenuPrimitive.Item.displayName;
 
 const DropdownMenuCheckboxItem = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.CheckboxItem>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>
->(({ className, children, checked, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem> & {
+    indicatorSide?: 'left' | 'right';
+  }
+>(({ className, children, checked, indicatorSide = 'left', ...props }, ref) => {
   const row = useRowHighlight(className);
+  const indicatorOnRight = indicatorSide === 'right';
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       {...row.attrs}
-      className={cn(ROW_BASE, row.weight, 'cursor-default pl-8 pr-2', row.fill, className)}
+      className={cn(
+        ROW_BASE,
+        row.weight,
+        'cursor-default',
+        indicatorOnRight ? 'pl-2 pr-8' : 'pl-8 pr-2',
+        row.fill,
+        className,
+      )}
       checked={checked}
       {...props}
     >
-      <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+      <span
+        aria-hidden
+        className={cn('absolute flex h-3.5 w-3.5 items-center justify-center', indicatorOnRight ? 'right-2' : 'left-2')}
+      >
         <DropdownMenuPrimitive.ItemIndicator>
           <svg
             width="15"

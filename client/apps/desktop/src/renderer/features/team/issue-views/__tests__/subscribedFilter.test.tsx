@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
 vi.mock('../../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
@@ -17,15 +19,25 @@ import { FilterChipsBar, SubscribedFilterMenu } from '../FilterExtras';
 afterEach(() => cleanup());
 
 describe('「我订阅的」筛选', () => {
-  it('菜单里点一下开关，按钮 aria-pressed 跟着变', () => {
+  it('菜单里点一下开关，复选项 aria-checked 跟着变', () => {
     const onChange = vi.fn();
-    const { getByRole, rerender } = render(<SubscribedFilterMenu value={false} onChange={onChange} />);
-    const button = getByRole('button', { name: 'filter.subscribed' });
-    expect(button.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(button);
+    const menu = (value: boolean) => (
+      <DropdownMenu defaultOpen modal={false}>
+        <DropdownMenuTrigger>Filter</DropdownMenuTrigger>
+        <DropdownMenuContent hoverHighlight={false}>
+          <SubscribedFilterMenu value={value} onChange={onChange} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+    const { getByRole, rerender } = render(menu(false));
+    const item = () => getByRole('menuitemcheckbox', { name: 'filter.subscribed' });
+    expect(item().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(item());
     expect(onChange).toHaveBeenCalledWith(true);
-    rerender(<SubscribedFilterMenu value onChange={onChange} />);
-    expect(getByRole('button', { name: 'filter.subscribed' }).getAttribute('aria-pressed')).toBe('true');
+    rerender(menu(true));
+    expect(item().getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(item());
+    expect(onChange).toHaveBeenLastCalledWith(false);
   });
 
   it('开着时筛选条出现「我订阅的」chip，点 × 只清掉这一维', () => {
