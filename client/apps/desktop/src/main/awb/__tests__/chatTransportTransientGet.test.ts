@@ -58,7 +58,7 @@ describe('ensureAwbServerSession 复用已绑定会话', () => {
       if (method === 'session_get') throw Object.assign(new Error('flaky'), error);
       return { id: 'sess_new' };
     });
-    await expect(ensureAwbServerSession('desk-transient', 'awb://demo', 'claude-code')).rejects.toThrow('flaky');
+    await expect(ensureAwbServerSession('desk-transient', 'awb://demo', 'claude')).rejects.toThrow('flaky');
     expect(rpc.mock.calls.map((c) => c[0])).not.toContain('session_create');
     expect(dbUpdateSet).not.toHaveBeenCalled();
   });
@@ -68,7 +68,7 @@ describe('ensureAwbServerSession 复用已绑定会话', () => {
       if (method === 'session_get') throw Object.assign(new Error('gone'), { status: 404, code: 'not_found' });
       return { id: 'sess_new' };
     });
-    await expect(ensureAwbServerSession('desk-missing', 'awb://demo', 'claude-code')).resolves.toBe('sess_new');
+    await expect(ensureAwbServerSession('desk-missing', 'awb://demo', 'claude')).resolves.toBe('sess_new');
     expect(rpc.mock.calls.map((c) => c[0])).toContain('session_create');
   });
 

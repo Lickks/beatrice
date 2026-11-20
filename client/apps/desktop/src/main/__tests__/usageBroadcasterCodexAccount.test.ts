@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   queryOne: vi.fn(),
-  exec: vi.fn(async () => undefined),
+  exec: vi.fn(async (_sql: string): Promise<void> => {}),
   getCurrentDbClientUserId: vi.fn(() => 'user-1'),
   legacyCurrentUserId: vi.fn(() => null),
   /** 广播到 renderer 的 payload —— 并发用例据此断言不会闪出空快照。 */

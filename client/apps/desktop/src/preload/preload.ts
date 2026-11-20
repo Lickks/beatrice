@@ -3699,6 +3699,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         spaceId?: unknown;
         chatId?: unknown;
         issueId?: unknown;
+        deliverable?: unknown;
         projectId?: unknown;
         workingDir?: unknown;
         filePath?: unknown;

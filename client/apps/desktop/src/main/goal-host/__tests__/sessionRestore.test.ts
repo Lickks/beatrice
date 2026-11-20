@@ -37,13 +37,19 @@ function fakeSession(): Session {
   } as unknown as Session;
 }
 
-function baseDeps(overrides: Partial<RestoreGoalSessionDeps> = {}): RestoreGoalSessionDeps {
+function baseDeps({
+  maker,
+  ...overrides
+}: Partial<Omit<RestoreGoalSessionDeps, 'maker'>> & {
+  maker?: Partial<RestoreGoalSessionDeps['maker']>;
+} = {}): RestoreGoalSessionDeps {
   return {
     maker: {
       getSession: vi.fn(),
       closeSession: vi.fn().mockResolvedValue(undefined),
       getSessionMeta: vi.fn().mockResolvedValue(META),
       createSession: vi.fn().mockResolvedValue(fakeSession()),
+      ...maker,
     },
     warn: vi.fn(),
     getSessionRow: vi.fn().mockResolvedValue({ providerId: 'provider-1' }),

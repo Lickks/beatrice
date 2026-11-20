@@ -193,7 +193,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
   for (const provider of getCustomMcpProviders()) {
     Object.assign(config, provider.toCodexSessionConfig({
       agentKind: 'codex', workingDir: opts.workingDir,
-      sessionId: opts.sessionId, remoteHostId: opts.remoteHostId,
+      sessionId: opts.sessionId,
     }));
   }
   const { callbackEnv } = opts;

@@ -14,7 +14,7 @@ interface ElectronAPI {
   anySessionInTurn: () => Promise<boolean>;
   safeStorageStore: (key: string, value: string) => Promise<boolean>;
   safeStorageRead: (key: string) => Promise<string | null>;
-  safeStorageRemove: (key: string) => Promise<void>;
+  safeStorageRemove: (key: string) => Promise<{ success: boolean; error?: string }>;
   openFeishuOAuth: (authUrl: string, expectedState: string) => Promise<{ code: string } | { error: string }>;
 }
 
