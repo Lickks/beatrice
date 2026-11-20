@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,7 +64,11 @@ class FsRenameRpcTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.store = store_for_test(base / "operators")
-        self.operator = self.store.create_operator("alice")
+        self.operator = self.store.create_operator(
+            "alice",
+            unix_uid=os.getuid() if hasattr(os, "getuid") else None,
+            unix_gid=os.getgid() if hasattr(os, "getgid") else None,
+        )
         self.workspace = self.store.create_workspace(self.operator, "project")
         self.ctx = AuthContext(kind="operator", operator=self.operator)
         self.router = RpcRouter(self.store)

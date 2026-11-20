@@ -165,6 +165,7 @@ def test_load_settings_strips_forbidden_names_from_env_allowlist(monkeypatch) ->
         "AWB_ISOLATION_ENV_ALLOWLIST", "PATH,AWB_ADMIN_TOKEN,MYSQL_DSN,CC_MGR_MAX_LIVE_SESSIONS"
     )
     monkeypatch.delenv("AWB_CONFIG", raising=False)
+    monkeypatch.setenv("AWB_ROLE", "control-plane")
     settings = load_settings(data_dir="/tmp/awb-iso-allowlist-test")
     assert "AWB_ADMIN_TOKEN" not in settings.isolation_env_allowlist
     assert "MYSQL_DSN" not in settings.isolation_env_allowlist
@@ -960,44 +961,48 @@ def test_merge_legacy_claude_enabled_plugins_persists_and_keeps_other_fields(
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires real root to chown")
-def test_merge_legacy_claude_enabled_plugins_root_write_operator_read(tmp_path: Path) -> None:
+def test_merge_legacy_claude_enabled_plugins_root_write_operator_read() -> None:
     """CLAUDE.md 硬约束：root 写入 operator 树下的文件必须显式设 UID/GID/mode，
     并且真的验一遍 operator 能读得动——这里不 mock chown，用真实 os.chown。
 
     这份沙箱和大多数 CI 不是 root，环境探测（``os.geteuid() != 0``）后跳过，
     真在 root 下跑才会走真实的属主边界，不是拿 mock 冒充通过。
     """
-    home = tmp_path / "home"
-    legacy = home / ".claude" / "settings.json"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
+    # Use a dedicated directory directly under /tmp. Pytest's private
+    # ancestors remain inaccessible to the operator.
+    with tempfile.TemporaryDirectory(prefix="awb-root-plugin-", dir="/tmp") as directory:
+        tmp_path = Path(directory)
+        home = tmp_path / "home"
+        legacy = home / ".claude" / "settings.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
 
-    operator_uid, operator_gid = 64301, 64302
-    merge_legacy_claude_enabled_plugins(home, uid=operator_uid, gid=operator_gid)
+        operator_uid, operator_gid = 64301, 64302
+        merge_legacy_claude_enabled_plugins(home, uid=operator_uid, gid=operator_gid)
 
-    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
-    st = real_path.stat()
-    assert (st.st_uid, st.st_gid) == (operator_uid, operator_gid)
-    assert (st.st_mode & 0o777) == 0o644
-    # mode 0o644 有 world-read 位：任何 uid 的进程都能读，这正是 cc-mgr/Claude
-    # （以 operator 身份跑，不是 root）读这份文件要靠的那一位。
-    for ancestor in (real_path.parent, real_path.parent.parent, real_path.parent.parent.parent, home, tmp_path):
-        os.chmod(ancestor, 0o711)
+        real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+        st = real_path.stat()
+        assert (st.st_uid, st.st_gid) == (operator_uid, operator_gid)
+        assert (st.st_mode & 0o777) == 0o644
+        # mode 0o644 有 world-read 位：任何 uid 的进程都能读，这正是 cc-mgr/Claude
+        # （以 operator 身份跑，不是 root）读这份文件要靠的那一位。
+        for ancestor in (real_path.parent, real_path.parent.parent, real_path.parent.parent.parent, home, tmp_path):
+            os.chmod(ancestor, 0o711)
 
-    def _read_as_operator() -> str:
-        os.setresgid(operator_gid, operator_gid, operator_gid)
-        os.setresuid(operator_uid, operator_uid, operator_uid)
-        return real_path.read_text(encoding="utf-8")
+        def _read_as_operator() -> str:
+            os.setresgid(operator_gid, operator_gid, operator_gid)
+            os.setresuid(operator_uid, operator_uid, operator_uid)
+            return real_path.read_text(encoding="utf-8")
 
-    pid = os.fork()
-    if pid == 0:  # child
-        try:
-            content = _read_as_operator()
-            os._exit(0 if '"ponytail@ponytail": false' in content else 1)
-        except Exception:  # noqa: BLE001
-            os._exit(2)
-    _, status = os.waitpid(pid, 0)
-    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "operator 身份读不到刚写的文件"
+        pid = os.fork()
+        if pid == 0:  # child
+            try:
+                content = _read_as_operator()
+                os._exit(0 if '"ponytail@ponytail": false' in content else 1)
+            except Exception:  # noqa: BLE001
+                os._exit(2)
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "operator 身份读不到刚写的文件"
 
 
 def test_doctor_reports_unix_uid_collision() -> None:
@@ -2080,7 +2085,7 @@ def test_pty_ctty_preexec_fn_gives_shell_job_control() -> None:
     os.name == "nt" or os.geteuid() != 0,
     reason="requires real root (CAP_SETUID) to fork+drop uid into bwrap",
 )
-def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path) -> None:
+def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path, monkeypatch) -> None:
     """End-to-end: the same fix through the real ``spawn_as_operator``+bwrap
     path used by ``awb_node.session.term``. Skipped without real root; run in
     the lab container (docker exec into execution-node, root) to verify.
@@ -2107,6 +2112,7 @@ def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path) -> 
         unix_gid=30099,
         home_dir=str(home),
     )
+    monkeypatch.setenv("AWB_ROLE", "control-plane")
     settings = load_settings()
 
     master_fd, slave_fd = pty.openpty()
