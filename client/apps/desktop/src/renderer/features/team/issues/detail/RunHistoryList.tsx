@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { TeamTip } from '../../components/TeamTip';
 import { teamPath } from '../../nav';
 import { STATE } from '../../stateColors';
 import { fmtTokens, viewerTz } from '../../usage/model';
@@ -19,7 +20,7 @@ import { dayKey, historyColor, historyCost, percentOf, TOKEN_PARTS } from './Run
 import type { TimelineRun } from './runTimeline';
 import { hasRunCost, shortModel } from './runTime';
 
-const columns = 'grid grid-cols-[minmax(0,1fr)_auto_auto_1.75rem] items-center gap-2 px-2 sm:grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_4rem_4rem_1.75rem] lg:grid-cols-[4rem_minmax(0,2.5fr)_minmax(0,1fr)_minmax(0,1.15fr)_6rem_4.5rem_4.5rem_1.75rem]';
+const columns = 'grid grid-cols-[minmax(0,1fr)_auto_auto_1.75rem_1.75rem] items-center gap-2 px-2 sm:grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_4rem_4rem_1.75rem_1.75rem] lg:grid-cols-[4rem_minmax(0,2.5fr)_minmax(0,1fr)_minmax(0,1.15fr)_6rem_4.5rem_4.5rem_1.75rem_1.75rem]';
 const secondary = 'text-[var(--text-secondary)]';
 const divider = 'border-[var(--border-default)]';
 
@@ -36,7 +37,7 @@ function StatusIcon({ row }: { row: TimelineRun }) {
   return <Icon size={13} className={cn('shrink-0', tone)} aria-hidden />;
 }
 
-function RunDetails({ row, id, onTranscript }: { row: TimelineRun; id: string; onTranscript: (run: TeamRun) => void }) {
+function RunDetails({ row, id }: { row: TimelineRun; id: string }) {
   const { t, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
   const { run } = row;
@@ -121,10 +122,7 @@ function RunDetails({ row, id, onTranscript }: { row: TimelineRun; id: string; o
             </div>
           ))}
         </dl>
-        <button type="button" className="mt-2 inline-flex items-center gap-1 text-xs text-[var(--usage-model-1)] hover:underline"
-          onClick={() => onTranscript(run)}>
-          <ScrollText size={14} aria-hidden />{t('transcript')}
-        </button>
+
       </section>
     </div>
   );
@@ -151,7 +149,7 @@ function RunRow({ row, onTranscript, shown, onToggle }: {
   const status = t(`status.${run.status}`, { defaultValue: run.status });
   return (
     <li data-timeline-run={run.id} className={cn('border-b', divider)}>
-      <div className={cn(columns, 'min-h-9 py-1.5', shown && 'rounded-t-md bg-[var(--surface-hover)]')}>
+      <div className={cn(columns, 'group/run-row min-h-9 py-1.5', shown && 'rounded-t-md bg-[var(--surface-hover)]')}>
         <time className={cn('hidden sm:block', secondary)}>{time}</time>
         <div className="min-w-0">
           <button type="button" className="block max-w-full truncate text-left font-medium hover:underline"
@@ -172,20 +170,33 @@ function RunRow({ row, onTranscript, shown, onToggle }: {
           <ActorAvatar name={name} type="employee" id={run.employee_id} hoverCard />
           <span className="truncate" title={name}>{name}</span>
         </span>
-        <span className={cn('hidden min-w-0 truncate sm:block', secondary)} title={run.model}>{shortModel(run.model) || '—'}</span>
+        <span className="hidden min-w-0 sm:block">
+          {run.model ? (
+            <span className={cn('inline-block max-w-full truncate rounded px-1.5 py-0.5 align-middle bg-[var(--surface-chip)]', secondary)}
+              title={run.model}>{shortModel(run.model)}</span>
+          ) : <span className={secondary}>—</span>}
+        </span>
         <span className={cn('hidden min-w-0 items-center gap-1 lg:flex', secondary)} title={status}>
           <StatusIcon row={row} />
           <span className="truncate">{row.workedMs != null ? formatSessionDuration(row.workedMs, tc) : status}</span>
         </span>
         <span className="text-right">{row.priced ? fmtTokens(row.tokens) : '—'}</span>
         <strong className="text-right font-medium">{runCostLabel(row)}</strong>
+        <TeamTip text={t('transcript')}>
+          <button type="button" aria-label={t('transcript')}
+            className={cn('flex size-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]',
+              'pointer-fine:opacity-0 group-hover/run-row:opacity-100 group-focus-within/run-row:opacity-100')}
+            onClick={() => onTranscript(run)}>
+            <ScrollText size={14} aria-hidden />
+          </button>
+        </TeamTip>
         <button type="button" className="flex size-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
           title={status} aria-label={t(shown ? 'history.collapse' : 'history.expand', { time, employee: name })}
           aria-expanded={shown} aria-controls={shown ? id : undefined} onClick={onToggle}>
           {shown ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         </button>
       </div>
-      {shown && <RunDetails row={row} id={id} onTranscript={onTranscript} />}
+      {shown && <RunDetails row={row} id={id} />}
     </li>
   );
 }
@@ -226,6 +237,7 @@ export function RunHistoryList({ rows, now, expandedId, onToggle, onTranscript }
         <span className="hidden lg:block">{t('history.duration')}</span>
         <span className="text-right">{t('history.tokens')}</span>
         <span className="text-right">{t('history.cost')}</span>
+        <span />
         <span />
       </div>
       {groups.map(([key, day]) => {
