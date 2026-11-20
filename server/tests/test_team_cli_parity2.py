@@ -301,6 +301,8 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     names = {t["name"] for t in e.list_tools(run_token, "goal")["tools"]}
     assert not names & {"goal_create", "goal_pause", "goal_cancel", "goal_comment",
                         "goal_evaluation_report"}
-    assert {"goal_get", "goal_submit", "goal_stop"} <= names
-    for hidden in ("goal_create", "goal_pause"):
+    assert "goal_get" in names
+    # 普通员工运行可以读取目标，只有目标自己的负责人运行才可以交审计或暂停。
+    assert not names & {"goal_submit", "goal_stop"}
+    for hidden in ("goal_create", "goal_pause", "goal_submit", "goal_stop"):
         assert code(e.call(run_token, hidden, {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
