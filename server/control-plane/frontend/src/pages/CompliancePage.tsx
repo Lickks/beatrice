@@ -10,7 +10,7 @@
  *
  * 服务端只认「最近 N 天」滚动窗口，自定义起止日期在前端按本地日期再筛一遍。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminEvents } from "../adminEvents";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
@@ -119,17 +119,22 @@ export default function CompliancePage() {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const requestId = useRef(0);
 
   const load = useCallback(async () => {
     if (!token) return;
+    const id = ++requestId.current;
     setLoading(true);
     try {
-      setData(await rpc<Overview>(token, "admin_compliance_overview", { days: winDays }));
-      setError("");
+      const result = await rpc<Overview>(token, "admin_compliance_overview", { days: winDays });
+      if (id === requestId.current) {
+        setData(result);
+        setError("");
+      }
     } catch (e) {
-      setError(errText(e));
+      if (id === requestId.current) setError(errText(e));
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [token, winDays]);
   useEffect(() => {
@@ -244,11 +249,11 @@ export default function CompliancePage() {
           </ErrorBar>
         ))}
 
-        {data && !loading && rows.length === 0 && detail.length === 0 ? (
+        {data && rows.length === 0 && detail.length === 0 ? (
           <Section title="命中情况" desc={`${rangeHead}${hasFilter ? " · 已筛选" : ""}`}>
             <div className="empty-hero">
               <span className="empty-hero-ic"><IconShield /></span>
-              <h3>{rangeHead}没有人触发官方分类器</h3>
+              <h3>{loading ? "正在更新命中情况…" : `${rangeHead}没有人触发官方分类器`}</h3>
               <div className="empty-hero-act">
                 {rangeState.range !== "all" && (
                   <button type="button" className="secondary" onClick={() => setRange({ range: "all", from: "", to: "" })}>看全部时间</button>

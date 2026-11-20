@@ -187,16 +187,19 @@ a.ins-row:hover { background: var(--hover-soft); }
 .tp-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--t1); }
 .tp-tab:focus-visible { outline: 2px solid var(--focus, var(--t3)); outline-offset: -2px; }
 .tp-l { font-size: 11.5px; color: var(--t3); }
+.tp-delta { min-height: 1.4em; font-size: 11.5px; line-height: 1.4; }
 .tp-tab > b { font-family: var(--font-num); font-size: 17.5px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .tp-legend { display: flex; gap: 17px; padding: 0 17px 12px 62px; font-size: 11.5px; color: var(--t3); }
+.tp-legend-hidden { visibility: hidden; }
 .tp-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .tp-legend i { width: 14px; height: 0; border-top: 2px solid var(--d1); }
 .tp-legend i.prev { border-top: 2px dashed var(--t4); }
 
-.area { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 7px; padding: 17px 17px 7px 7px; }
-.area-y { display: flex; flex-direction: column; justify-content: space-between; height: 206px; text-align: right; font-size: 11px; color: var(--t4); font-variant-numeric: tabular-nums; }
+.tp-plot { --plot-height: 206px; --plot-label-height: 22px; --plot-padding-top: 17px; --plot-padding-bottom: 7px; display: grid; min-height: calc(var(--plot-height) + var(--plot-label-height) + var(--plot-padding-top) + var(--plot-padding-bottom)); }
+.area { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 7px; padding: var(--plot-padding-top) 17px var(--plot-padding-bottom) 7px; }
+.area-y { display: flex; flex-direction: column; justify-content: space-between; height: var(--plot-height); text-align: right; font-size: 11px; color: var(--t4); font-variant-numeric: tabular-nums; }
 .area-y span { line-height: 0; }
-.area-plot { position: relative; height: 206px; margin-bottom: 22px; cursor: crosshair; }
+.area-plot { position: relative; height: var(--plot-height); margin-bottom: var(--plot-label-height); cursor: crosshair; }
 .area-plot .chart-grid { left: 0; bottom: 0; }
 .area-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .area-line { fill: none; stroke: var(--d1); stroke-width: 1.75; vector-effect: non-scaling-stroke; stroke-linejoin: round; }

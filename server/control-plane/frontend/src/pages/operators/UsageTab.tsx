@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getOperatorNodeUsage, listTokenQuotaResets, type AdminData, type TokenQuotaReset } from "../../api";
 import { QuotaResetList } from "../../components/QuotaReset";
 import { barLabelStep, EmptyState, Field, Fields, Section, Stat, Stats } from "../../components/ui";
@@ -16,16 +16,21 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
   const [usage, setUsage] = useState<AdminData>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const requestId = useRef(0);
 
   const load = useCallback(async () => {
+    const id = ++requestId.current;
     setLoading(true);
     try {
-      setUsage(await getOperatorNodeUsage(token, operator.id, days));
-      setError("");
+      const result = await getOperatorNodeUsage(token, operator.id, days);
+      if (id === requestId.current) {
+        setUsage(result);
+        setError("");
+      }
     } catch (e) {
-      setError(`单账号用量不可用：${message(e)}`);
+      if (id === requestId.current) setError(`单账号用量不可用：${message(e)}`);
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [token, operator.id, days, ctx.rev]);
   useEffect(() => void load(), [load]);
@@ -78,7 +83,8 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
       </Section>
 
       <Section title="按日趋势" flush>
-        <div className="bars">
+        <div className={daily.length ? "bars" : "bars bars-empty"}>
+          {!daily.length && <EmptyState loading={loading}>节点未返回日趋势</EmptyState>}
           {daily.map((item, index) => {
             const n = Number(item.total_tokens || 0);
             const day = String(item.day || item.date || index);
@@ -90,7 +96,6 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
             );
           })}
         </div>
-        {!daily.length && <EmptyState>节点未返回日趋势</EmptyState>}
       </Section>
 
       <Section title="最近 turns" plain>

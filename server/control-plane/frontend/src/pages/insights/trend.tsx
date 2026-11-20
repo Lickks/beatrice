@@ -174,6 +174,7 @@ export function TrendPanel({
   granularity = "day",
   loading,
   error,
+  empty = "暂无趋势",
   focus,
 }: {
   title: ReactNode;
@@ -186,9 +187,11 @@ export function TrendPanel({
   granularity?: "day" | "hour";
   loading?: boolean;
   error?: string;
+  empty?: ReactNode;
 }) {
   const [key, setKey] = usePersistedState<Metric>("trend.metric", "tokens");
   const metric = METRICS.find((m) => m.key === key) || METRICS[0];
+  const hasPlot = !error && !loading && daily.length > 0;
   const sum = (rows: DailyRow[] | null | undefined, m: (typeof METRICS)[number]) => (rows ? rows.reduce((a, r) => a + m.get(r), 0) : null);
   return (
     <Section title={title} desc={desc} actions={actions} flush className="tp">
@@ -199,26 +202,22 @@ export function TrendPanel({
             <button key={m.key} type="button" role="tab" aria-selected={m.key === metric.key} className={`tp-tab${m.key === metric.key ? " on" : ""}`} onClick={() => setKey(m.key)}>
               <span className="tp-l">{m.label === "Token" ? "总 Token" : m.label === "费用" ? "总费用" : "总轮次"}</span>
               <b>{m.show(v)}</b>
-              <Delta invert={m.invert} value={pctChange(v, sum(prev, m))} />
+              <span className="tp-delta"><Delta invert={m.invert} value={pctChange(v, sum(prev, m))} /></span>
             </button>
           );
         })}
       </div>
-      {error ? (
-        <EmptyState>读取失败：{error}</EmptyState>
-      ) : loading ? (
-        <EmptyState loading />
-      ) : daily.length ? (
-        <>
+      <div className="tp-plot">
+        {hasPlot ? (
           <AreaChart rows={daily} prev={prev || []} metric={metric} granularity={granularity} focus={focus} />
-          <div className="tp-legend">
-            <span><i className="cur" />本期</span>
-            {prev && prev.length === daily.length && <span><i className="prev" />上一周期</span>}
-          </div>
-        </>
-      ) : (
-        <EmptyState>暂无趋势</EmptyState>
-      )}
+        ) : (
+          <EmptyState loading={loading && !error}>{error ? `读取失败：${error}` : empty}</EmptyState>
+        )}
+      </div>
+      <div className={hasPlot ? "tp-legend" : "tp-legend tp-legend-hidden"} aria-hidden={!hasPlot || undefined}>
+        <span><i className="cur" />本期</span>
+        {prev && prev.length === daily.length && <span><i className="prev" />上一周期</span>}
+      </div>
     </Section>
   );
 }

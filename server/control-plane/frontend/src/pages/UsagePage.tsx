@@ -452,10 +452,7 @@ export default function UsagePage() {
         ) : (
           <>
             <Summary totals={view.totals} prev={prevView && !prevView.opMissing ? prevView.totals : null} />
-            {view.opMissing ? (
-              <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{nameOf(op)}」没有用量</EmptyState></Section>
-            ) : (
-              <div className="trend-split">
+            <div className="trend-split">
               <TrendPanel
                 title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
                 desc={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
@@ -470,10 +467,10 @@ export default function UsagePage() {
                 }
                 daily={view.daily}
                 granularity={granularity}
+                empty={view.opMissing ? `所选范围内${selectedNode ? "该节点上" : ""}账号「${nameOf(op)}」没有用量` : undefined}
               />
               <InsightCard items={insights} focus={focus} onFocus={setFocus} desc={!prev ? "上一周期读不到，只看本期" : prev.start_date === prev.end_date ? `对比 ${prev.start_date.slice(5)} 全天` : `对比上一周期 ${prev.start_date.slice(5)} 至 ${prev.end_date.slice(5)}`} />
-              </div>
-            )}
+            </div>
 
             <div className="rank-cards">
               <RankCard

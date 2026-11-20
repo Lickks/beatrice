@@ -509,6 +509,7 @@ td strong { font-weight: 400; }
 .kpi-legend-note { margin-left: auto; color: var(--t3); }
 /* 柱状图（概览 / 用量 / 账号详情共用）：柱子均布铺满，x 轴标签水平放在柱子下方独立一行，只隔几个显示一个 */
 .bars { position: relative; display: flex; height: 155px; padding: 10px 14px 7px; overflow-x: auto; }
+.bars-empty { display: grid; padding: 0; }
 .bar-col { position: relative; flex: 1 1 0; min-width: 5px; height: 100%; display: flex; flex-direction: column; padding: 0 3px; }
 .bar-plot { flex: 1; min-height: 0; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
 .bar-fill { width: 100%; max-width: 38px; background: var(--d2); border-radius: 3px 3px 1px 1px; transition: height 0.2s, opacity 0.15s; }
