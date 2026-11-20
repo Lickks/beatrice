@@ -2085,12 +2085,13 @@ def test_pty_ctty_preexec_fn_gives_shell_job_control() -> None:
     os.name == "nt" or os.geteuid() != 0,
     reason="requires real root (CAP_SETUID) to fork+drop uid into bwrap",
 )
-def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path, monkeypatch) -> None:
+def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path) -> None:
     """End-to-end: the same fix through the real ``spawn_as_operator``+bwrap
     path used by ``awb_node.session.term``. Skipped without real root; run in
     the lab container (docker exec into execution-node, root) to verify.
     """
     import pty
+    import pwd
 
     from awb_common.store.types import Operator as _Operator
 
@@ -2101,19 +2102,19 @@ def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path, mon
     os.chmod(tmp_path, 0o711)
     os.chmod(personal, 0o711)
 
+    account = pwd.getpwnam("nobody")
     op = _Operator(
         id="op_pty_e2e",
         name="ptye2e",
         display_name="PTY E2E",
         personal_root=str(personal),
         created_at="2026-01-01T00:00:00+08:00",
-        unix_user="awb_ptye2e",
-        unix_uid=30099,
-        unix_gid=30099,
+        unix_user=account.pw_name,
+        unix_uid=account.pw_uid,
+        unix_gid=account.pw_gid,
         home_dir=str(home),
     )
-    monkeypatch.setenv("AWB_ROLE", "control-plane")
-    settings = load_settings()
+    settings = Settings(data_dir=tmp_path / "node-data")
 
     master_fd, slave_fd = pty.openpty()
     proc = spawn_as_operator(
