@@ -19,7 +19,7 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 _FRONTEND_SRC = _SERVER / "control-plane" / "frontend" / "src"
-_CP_APP = _SERVER / "control-plane" / "awb_cp" / "app.py"
+_CP_SOURCE = _SERVER / "control-plane" / "awb_cp"
 
 #: 前端 api.ts 里的 `rpc<T>(token, "method"...)`。
 _FRONTEND_RPC = re.compile(r'\brpc<[^>]*>\(\s*token\s*,\s*"([a-z0-9_]+)"')
@@ -35,7 +35,10 @@ def _frontend_rpc_methods() -> set[str]:
 
 
 def _cp_registered_methods() -> set[str]:
-    return set(_CP_METHOD.findall(_CP_APP.read_text(encoding="utf-8")))
+    registered = set(_CP_METHOD.findall((_CP_SOURCE / "app.py").read_text(encoding="utf-8")))
+    space_methods = (_CP_SOURCE / "space_cleanup.py").read_text(encoding="utf-8")
+    assert "control_methods.update(space_cleanup.control_methods(" in (_CP_SOURCE / "app.py").read_text(encoding="utf-8")
+    return registered | set(_CP_METHOD.findall(space_methods))
 
 
 def test_every_admin_ui_rpc_is_registered() -> None:

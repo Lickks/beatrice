@@ -61,7 +61,10 @@ class Cp:
         self.admin = {"Authorization": "Bearer admin-test"}
 
     def _node(self, request: Any, timeout: float = 0) -> _NodeResponse:
-        self.calls.append(json.loads(request.data))
+        call = json.loads(request.data)
+        if call["method"] == "team_models":
+            return _NodeResponse({"result": {"models": [{"id": "m1"}], "default_model": "m1"}})
+        self.calls.append(call)
         return _NodeResponse({"result": {"ok": True}})
 
     def node_methods(self) -> list[str]:
@@ -137,7 +140,7 @@ def test_accounts_are_annotated_with_team_info(cp: Cp) -> None:
     rows = cp.listed()
     e = rows[emp]["employee"]
     assert (e["name"], e["space_id"], e["space_name"], e["owner_id"], e["owner_name"]) == (
-        "Reviewer", sid, "Acme", alice["id"], "alice")
+        "Reviewer", sid, "Acme", alice["id"], alice["display_name"])
     assert (e["owner_ok"], e["engine"], e["model"], e["access"], e["state"], e["active_runs"]) == (
         True, "claude", "m1", "private", "active", 1)
     assert e["archived_at"] is None and e["last_run_at"]
@@ -359,7 +362,7 @@ def test_space_list_and_get_expose_metadata_only(cp: Cp) -> None:
     assert (summary["employee_count"], summary["archived_employee_count"]) == (1, 1)
     assert (summary["runs_7d"], summary["failed_runs_7d"], summary["tokens_7d"]) == (2, 1, 1500)
     assert summary["no_active_owner"] is False and summary["stuck_employee_count"] == 1
-    assert summary["owners"] == [{"user_id": alice["id"], "name": "alice", "active": True}]
+    assert summary["owners"] == [{"user_id": alice["id"], "name": alice["display_name"], "active": True}]
     detail = cp.ok("admin_team_space_get", space_id=sid)
     assert detail["space"]["description"] == "" and detail["space"]["id"] == sid
     assert {m["user_id"]: m["role"] for m in detail["members"]} == {alice["id"]: "owner", bob["id"]: "member"}
