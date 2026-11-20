@@ -238,6 +238,16 @@ def test_registered_workspace_child_failure_is_not_missing_root(tmp_path, worksp
     assert not marker.exists()
 
 
+def _workspace_rpc_operator(store):
+    # These tests exercise workspace handling after dispatch admits an operator.
+    # Use this process's identity so the fixture works in the root test container.
+    return store.create_operator(
+        "alice",
+        unix_uid=os.getuid() if hasattr(os, "getuid") else None,
+        unix_gid=os.getgid() if hasattr(os, "getgid") else None,
+    )
+
+
 @pytest.mark.parametrize("name", ["default", "acc-history", "ssh-scratch"])
 @pytest.mark.parametrize("method,params", [
     ("fs_write", {"path": "acc-new/file.txt", "content": "keep"}),
@@ -252,7 +262,7 @@ def test_missing_workspace_rpc_rejects_access_without_creating_root(tmp_path, na
     from awb_node.rpc import RpcError, RpcRouter
 
     store, admin, _, _ = services(tmp_path)
-    op = store.create_operator("alice")
+    op = _workspace_rpc_operator(store)
     ws = store.create_workspace(op, name)
     Path(ws.path).rmdir()
     router = RpcRouter(store, settings=admin.settings)
@@ -270,7 +280,7 @@ def test_existing_workspace_rpc_writes_and_reads_still_work(tmp_path, name):
     from awb_node.rpc import RpcRouter
 
     store, admin, _, _ = services(tmp_path)
-    op = store.create_operator("alice")
+    op = _workspace_rpc_operator(store)
     ws = store.create_workspace(op, name)
     router = RpcRouter(store, settings=admin.settings)
     ctx = AuthContext(kind="operator", operator=op)
@@ -290,7 +300,7 @@ def test_workspace_rpc_root_guard_keeps_boundary_errors(tmp_path, monkeypatch, f
     from awb_node.rpc import RpcError, RpcRouter
 
     store, admin, _, _ = services(tmp_path)
-    op = store.create_operator("alice")
+    op = _workspace_rpc_operator(store)
     ws = store.create_workspace(op, "acc-history")
     root = Path(ws.path)
     root.rmdir()
@@ -324,7 +334,7 @@ def test_workspace_rpc_internal_symlink_still_writes_but_escape_is_rejected(tmp_
     from awb_node.rpc import RpcError, RpcRouter
 
     store, admin, _, _ = services(tmp_path)
-    op = store.create_operator("alice")
+    op = _workspace_rpc_operator(store)
     ws = store.create_workspace(op, "acc-history")
     root = Path(ws.path)
     root.rmdir()

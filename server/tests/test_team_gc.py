@@ -519,6 +519,7 @@ def test_root_created_trash_and_recreated_scratch_are_operator_owned(env: Simple
                   unix_uid=uid, unix_gid=gid)
     for p in (env.tmp, Path(op.personal_root), env.root):
         os.chown(p, uid, gid)
+    env.store.get_operator = lambda op_id: op if op_id == op.id else None
     g = env.make()
     d = run_task(g, op, payload("team-s-30", kind="autopilot"))
     g.run_once()
