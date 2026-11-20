@@ -392,6 +392,9 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
                 "platform_settings",
                 "space_cleanup_orders",
                 "token_quota_resets",
+                "solo_webhooks",
+                "solo_webhook_deliveries",
+                "feedback_updates",
             }
             assert "models" not in _table_names(config)
             assert "control_sessions" not in _table_names(config)
