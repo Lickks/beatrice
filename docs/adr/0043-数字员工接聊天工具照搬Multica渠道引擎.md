@@ -12,7 +12,7 @@
 
 ## 决定
 
-- 引擎照 Multica 的行为用 Python 重写在控制面（`awb_cp/team/channel_engine.py`），对外接口在 `awb_cp/team/channels.py`。入站流水线、`/issue` `/new` `/clear`、账号绑定、群里只认 @、群会话归连接机器人的人、调用权限只看发消息的人，都照 Multica。
+- 引擎照 Multica 的行为用 Python 重写在控制面（`awb_cp/team/channel_engine.py`），对外接口在 `awb_cp/team/channels.py`。入站流水线、`/issue` `/new` `/clear` `/help`、账号绑定、群里只认 @、群会话归连接机器人的人、调用权限只看发消息的人，都照 Multica。
 - 对到 Beatrice：工作区 → 团队空间，智能体 → 数字员工，Chat → Team 对话，issue → Team 任务（`origin_type = channel`），派运行 → `runs.enqueue(kind="chat")`，`/clear` → 这一轮运行 `force_fresh_session`。
 - 和 Multica 不一样的地方：
   - 控制面是单进程，不要 Multica 的跨副本连接租约和 Redis 中继。
@@ -23,7 +23,7 @@
   - 绑定页由控制面自己出（`/team/channel-bind`，用 Beatrice 账号或域账号登录），Beatrice 没有网页版；链接地址用管理端的「对外访问地址」。
   - 回复文案是中文，不按发送人语言切换：取 multica fork 泛微适配器里 Multica 自己那份中文，钉钉和泛微共用（智能体 → 数字员工、工作区 → 团队空间）。被丢掉的消息只有 `/issue` 回拒绝，普通消息不出声。
   - 凭证不加密、开关在管理端（见下一条）。
-  - 适配器给的引用消息、群里最近的聊天放在 `InboundMessage.context`，写进对话时排在用户原话前面（`名字：` 前缀贴在原话上），不参与 `/new` `/clear` `/issue` 的解析；Multica 把引用块直接拼进正文。用户选中的引用标 `has_selected_context`，光发 `/clear`、`/new` 也算带了输入。
+  - 适配器给的引用消息、群里最近的聊天放在 `InboundMessage.context`，写进对话时排在用户原话前面（`名字：` 前缀贴在原话上）。`/new` `/clear` `/issue` `/help` 都按用户原话识别。用户选中的引用标 `has_selected_context`，光发 `/clear`、`/new` 也算带了输入。
   - 平台特有的环节挂在引擎钩子上：`HOOKS`（进对话前、消息写进对话后，钉钉记群用）、适配器的可选方法 `on_ingested` / `on_settled`（钉钉表情回执，挂在投递记录上，一条消息一轮运行，不用 Multica 按批次的回执台账）、`VALIDATORS`（连接时校验凭证）。
   - 连接状态由适配器在真正连上时调 `ready()` 报告，不是一进 `connect` 就算已连接。
 - 开关在管理端「平台设置 → 聊天工具渠道」，钉钉、泛微各一个（`platform_settings` 的 `team.channels`），默认全关；打开前要先填「对外访问地址」（绑定链接用它）。`GET /team/v1/channels/config` 只列打开了的平台，一个都没开时 `enabled: false`，桌面藏起「集成」页签和「消息渠道」页。关掉某个平台：不能新连，已有连接不列出、消息不处理，重新打开照旧。
@@ -38,6 +38,7 @@
   - 员工详情和设置「消息渠道」的泛微连接下列出机器人聊过的群（群名经插件查一次后缓存在进程里）。
   压着的回复（满 200 条丢最旧的）、群名缓存和 fork 一样都在进程内存里，控制面重启就没了。
 - `/new`、`/clear` 照 Multica 开一段新的上下文：会话绑定记下开始的时间和那条平台消息（`context_since`、`context_start_message_id`），数字员工的 `chat_history` 只给这之后的用户消息和回答它们的那几轮回复，泛微群从那条消息往后读；桌面里看对话不受影响。
+- 已绑定且有调用权限的成员私聊发送 `/help`，或在群里 @ 机器人发送该命令，控制面直接回命令用法。会话路由、上下文和运行保持原状态。
 - 数字员工的对话提示词照 Multica `buildChatPrompt` 带渠道感知：受众是群还是单聊、身处哪个聊天工具（不要去任务和评论里找这段对话）、怎么翻聊天记录、只回最终结果不汇报中间步骤，以及这个平台能不能收文件（适配器有 `send_files` 的才说能发）。和 Multica 一样，钉钉的回复不带文件（Multica 只有飞书发文件），提示词里照实告诉数字员工只能用文字描述。
 - lab 另有一个测试渠道（环境变量 `AWB_CHANNEL_TEST=1`，只在 lab 打开，不受管理端开关控制），用 HTTP 塞入站消息、读发出去的消息，验收用例靠它走完整条链路。
 
