@@ -38,6 +38,7 @@ vi.mock('../../maker-ipc/register.js', () => ({
   isSchedulerTargetSessionBusy: vi.fn(), onSchedulerAutoResumeFailed: vi.fn(),
   removeQueuedSchedulerPrompt: vi.fn(),
 }));
+vi.mock('../soloWebhook.js', () => ({ startSoloWebhookWorker: () => () => {} }));
 vi.mock('../storage', () => ({ DrizzleScheduleStorage: class {
   async deleteOrphanRuns() { return 0; }
 } }));
