@@ -22,7 +22,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
-import { splitHtmlImages } from '../issues/markdownMedia';
+import { previewBlobId, splitHtmlImages } from '../issues/markdownMedia';
 import { attachmentIdOf, attachmentRef } from './attachmentImage';
 import { matchHighlightAt } from './highlightMatch';
 import { CodeBlock, splitFenceInfo } from './richCode';
@@ -84,7 +84,12 @@ const STARTER_KIT = StarterKit.configure({
   code: false,
   underline: false,
   trailingNode: false,
-  link: { openOnClick: false, autolink: true, linkOnPaste: true },
+  link: {
+    openOnClick: false,
+    autolink: true,
+    linkOnPaste: true,
+    isAllowedUri: (url, { defaultValidate }) => Boolean(previewBlobId(url)) || defaultValidate(url),
+  },
 });
 
 // Highlight：`==文字==` 输入规则、⌘⇧H；Typography：`->` 变 →、弯引号等（代码块、行内代码里 tiptap 的输入规则本来就不跑）；

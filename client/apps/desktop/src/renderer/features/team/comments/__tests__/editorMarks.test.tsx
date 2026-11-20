@@ -6,7 +6,7 @@ import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -59,6 +59,30 @@ async function mount(ui: React.ReactElement) {
   return { dom, view: dom.editor!.view, container };
 }
 const noop = { onChange: () => {}, onTrigger: () => {}, onKeyDown: () => false };
+
+it('opens an inline attachment through the editor modifier click and keeps the draft', async () => {
+  const openExternal = vi.fn();
+  const readBlob = vi.fn().mockResolvedValue(new TextEncoder().encode('预览正文'));
+  const oldAPI = window.electronAPI;
+  window.electronAPI = { openExternal, team: { readBlob } } as never;
+  try {
+    const { dom, view } = await mount(<CommentEditor lists initial="看这份 [验收清单.txt](attachment://tblob_check)。" label="desc" {...noop} />);
+    const link = dom.querySelector('a[href="attachment://tblob_check"]');
+    if (!link) throw new Error('编辑器未保留附件链接');
+    const click = new MouseEvent('click', { ctrlKey: true, cancelable: true });
+    Object.defineProperty(click, 'target', { value: link });
+    act(() => { view.someProp('handleClick', (handle) => handle(view, 1, click)); });
+    expect(await screen.findByText('预览正文')).toBeTruthy();
+    expect(readBlob).toHaveBeenCalledWith('tblob_check', expect.any(String));
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(click.defaultPrevented).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'action.close' }));
+    expect(dom.textContent).toContain('验收清单.txt');
+    expect(screen.queryByText('预览正文')).toBeNull();
+  } finally {
+    window.electronAPI = oldAPI;
+  }
+});
 
 /** 一个字一个字打（走输入规则） */
 function type(view: EditorView, keys: string) {
