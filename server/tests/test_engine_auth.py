@@ -178,9 +178,11 @@ class EngineAuthTests(unittest.TestCase):
         """不跑 Claude 的子进程（终端、探活）不拿订阅 token。"""
         self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
         engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt"})
-        out = engine_auth.finalize_child_env(
-            {"ANTHROPIC_API_KEY": "sk-lab", "CLAUDE_CODE_OAUTH_TOKEN": "stale", "PATH": "/usr/bin"}
-        )
+        with patch.object(engine_auth, "subscription_model_catalog") as catalog:
+            out = engine_auth.finalize_child_env(
+                {"ANTHROPIC_API_KEY": "sk-lab", "CLAUDE_CODE_OAUTH_TOKEN": "stale", "PATH": "/usr/bin"}
+            )
+        catalog.assert_not_called()
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
         self.assertNotIn("ANTHROPIC_API_KEY", out)
 
@@ -267,6 +269,16 @@ class EngineAuthTests(unittest.TestCase):
         out = engine_auth.finalize_child_env(dict(env))
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
         self.assertEqual(out.get("ANTHROPIC_API_KEY"), "sk")
+
+    def test_missing_catalog_login_is_checked_once_until_refresh(self) -> None:
+        engine_auth.invalidate_subscription_catalog_cache()
+        with patch.object(engine_auth.subscription_pool, "first_usable", return_value="default") as lookup:
+            with patch.object(engine_auth, "load_oauth", return_value=None):
+                self.assertEqual(engine_auth.subscription_catalog_meta()["error"], "missing_oauth")
+                self.assertEqual(engine_auth.subscription_catalog_meta()["source"], "static:missing_oauth")
+                self.assertEqual(lookup.call_count, 1)
+                engine_auth.subscription_catalog_meta(force_refresh=True)
+                self.assertEqual(lookup.call_count, 2)
 
     def test_subscription_catalog(self) -> None:
         models = engine_auth.subscription_model_catalog()

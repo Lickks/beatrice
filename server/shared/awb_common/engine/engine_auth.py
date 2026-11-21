@@ -96,6 +96,7 @@ ANTHROPIC_API_BASE = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 CATALOG_TTL_SEC = 300.0
+MISSING_CATALOG_LOGIN_TTL_SEC = 30.0
 CLAUDE_OAUTH_USAGE_URL = f"{ANTHROPIC_API_BASE}/api/oauth/usage"
 CLAUDE_OAUTH_USAGE_TIMEOUT_SEC = 5.0
 # 未文档化端点；Cindy / 社区经验 ≥180s 才稳，高频会持续 429。
@@ -146,6 +147,7 @@ _catalog_cache_at: float = 0.0
 _catalog_cache_source: str = "static"
 _catalog_last_source: str = "static"
 _catalog_last_error: str | None = None
+_catalog_missing_login_until = 0.0
 _proactive_timers: dict[str, threading.Timer] = {}
 _refresh_inflight: set[str] = set()
 _refresh_cond = threading.Condition(_lock)
@@ -1577,13 +1579,13 @@ def finalize_child_env(
     for k in list(env.keys()):
         if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL":
             del env[k]
-    try:
-        from awb_common.engine.models import subscription_alias_models
-
-        env.update(subscription_alias_models())
-    except Exception:
-        log.warning("subscription alias routing unavailable", exc_info=True)
     if oauth:
+        try:
+            from awb_common.engine.models import subscription_alias_models
+
+            env.update(subscription_alias_models())
+        except Exception:
+            log.warning("subscription alias routing unavailable", exc_info=True)
         env.update(oauth_spawn_env(oauth))
     else:
         for k in (
@@ -1719,14 +1721,18 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
     新会话取第一个。
     """
     global _catalog_cache, _catalog_cache_at, _catalog_cache_source
-    global _catalog_last_error, _catalog_last_source
+    global _catalog_last_error, _catalog_last_source, _catalog_missing_login_until
 
     now = time.monotonic()
     models: list[dict[str, Any]] | None = None
     source = "static"
     catalog_error: str | None = None
     with _lock:
-        if (
+        if not force_refresh and _catalog_last_error == "missing_oauth" and now < _catalog_missing_login_until:
+            models = [dict(m) for m in (_catalog_cache or SUBSCRIPTION_MODELS)]
+            source = _catalog_last_source
+            catalog_error = _catalog_last_error
+        elif (
             not force_refresh
             and _catalog_cache
             and now - _catalog_cache_at < CATALOG_TTL_SEC
@@ -1753,10 +1759,12 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
                 _catalog_cache_at = now
                 _catalog_cache_source = source
         else:
-            if err and not skipped:
+            if err and err != "missing_oauth" and not skipped:
                 log.warning("official subscription catalog unavailable: %s", err)
             catalog_error = err
             with _lock:
+                if err == "missing_oauth":
+                    _catalog_missing_login_until = now + MISSING_CATALOG_LOGIN_TTL_SEC
                 stale = [dict(m) for m in _catalog_cache] if _catalog_cache else []
                 stale_source = _catalog_cache_source
             if stale:
