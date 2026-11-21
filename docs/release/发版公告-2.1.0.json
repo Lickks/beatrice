@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新加入帮助手册入口，改善项目与模型选择，并修复了团队续聊、SSH 文件识别和更新下载等问题。团队续聊和下载续传等服务端修复随 2.0.8 服务端更新生效。",
+      "intro": "本次更新加入帮助手册入口，改善项目与模型选择，并修复了团队续聊、SSH 文件识别和更新下载等问题。团队续聊和下载续传等服务端修复随 2.1.0 服务端更新生效。",
       "topics": [
         {
           "id": "help-manual",
@@ -82,7 +82,7 @@
       ]
     },
     "en": {
-      "intro": "This update adds a user guide shortcut, improves project and model selection, and fixes issues with team conversations, SSH files, and update downloads. Server-side fixes such as conversation resumption and resumed downloads require the 2.0.8 server update.",
+      "intro": "This update adds a user guide shortcut, improves project and model selection, and fixes issues with team conversations, SSH files, and update downloads. Server-side fixes such as conversation resumption and resumed downloads require the 2.1.0 server update.",
       "topics": [
         {
           "id": "help-manual",
