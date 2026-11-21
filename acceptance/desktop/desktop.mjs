@@ -719,7 +719,13 @@ const GONE_IS_DONE = new Set(['admin_operator_delete', 'admin_operator_node_data
 
 export async function admin(method, params = {}) {
   const r = await http('POST', `${CP_URL}/rpc`, { body: { method, params }, token: ADMIN_TOKEN });
-  if (GONE_IS_DONE.has(method) && r.status === 404 && /user not found/.test(JSON.stringify(r.body))) return null;
+  if (GONE_IS_DONE.has(method)) {
+    const operatorMissing = r.status === 404 && /user not found/.test(JSON.stringify(r.body));
+    // 控制面把节点的 404 包成了 400，空间清理先一步删掉员工时同样算清理完成。
+    const nodeOperatorMissing = r.status === 400 && r.body.code === 'control_plane_error'
+      && r.body.error === 'execution node returned HTTP 404: user not found';
+    if (operatorMissing || nodeOperatorMissing) return null;
+  }
   if (r.status !== 200 || r.body.error) throw new Error(`${method} 失败: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
   return r.body.result;
 }
