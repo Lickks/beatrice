@@ -68,8 +68,8 @@ function initLegacyDb() {
     INSERT INTO sessions (id, status, source, awb_session_id, working_dir)
     VALUES (?, 'active', 'desktop', ?, ?)
   `);
-  insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
   insertSession.run('foreign', 'sess_foreign', 'awb://private-foreign');
+  insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
   const insertMessage = source.prepare(`
     INSERT INTO messages (session_id, role, content, created_at, rewind_at)
     VALUES ('rebound', ?, ?, 1000, ?)
@@ -146,4 +146,41 @@ it('does not query a different Server about the legacy database', () => {
   h.endpoint = 'https://different.example.test';
   startAwbLegacyConversationRecovery(h.owner);
   expect(h.rpc).not.toHaveBeenCalled();
+});
+
+it('restores later conversations even when an earlier lookup fails', async () => {
+  h.owner = 'test-continue-after-error';
+  initLegacyDb();
+  const legacy = open('local-v1');
+  legacy.prepare("UPDATE sessions SET updated_at = 2000 WHERE id = 'foreign'").run();
+  legacy.close();
+  const upgraded = prepareDb(h.owner);
+  upgraded.prepare("INSERT INTO sessions (id, title) VALUES ('new-in-2.0.0', 'Existing conversation')").run();
+  upgraded.prepare("INSERT INTO migration_meta (key, value) VALUES ('awb-legacy-conversations-v1', 'done')").run();
+  upgraded.close();
+  h.rpc.mockImplementation(async (method, params) => {
+    if (method === 'session_get' && params.session_id === 'sess_foreign') {
+      throw new AwbHttpError('timed out', 'rpc_timeout');
+    }
+    if (method === 'session_get') {
+      return { id: 'sess_current', title: 'rebound', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
+    }
+    if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
+    if (method === 'transcript_read') return { transcript: {
+      content: JSON.stringify({ type: 'user', timestamp: STAMP, message: { content: 'verified user message' } }),
+      nextOffset: 128,
+      eof: true,
+      reset: false,
+    } };
+    if (method === 'agent_capabilities') return { availableModels: [{ id: 'model-fixture' }] };
+    throw new Error(`unexpected RPC: ${method}`);
+  });
+  const dest = open(h.owner);
+  try {
+    startAwbLegacyConversationRecovery(h.owner);
+    await vi.waitFor(() => expect(dest.prepare('SELECT id FROM sessions ORDER BY id').pluck().all()).toEqual(['new-in-2.0.0', 'rebound']));
+    expect(dest.prepare('SELECT key FROM migration_meta').pluck().all()).toEqual(['awb-legacy-conversations-v1']);
+  } finally {
+    dest.close();
+  }
 });
