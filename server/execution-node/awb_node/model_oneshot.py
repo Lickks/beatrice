@@ -500,16 +500,23 @@ def run_oneshot(
             try:
                 payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort, long_form)
             except OneShotError as exc:
-                if exc.code != "auth_invalid" or wire != WIRE_CHATGPT:
+                if exc.code != "auth_invalid" or wire not in (WIRE_CHATGPT, WIRE_ANTHROPIC):
                     raise
-                # 平台登录被宿主机 CLI 换代或吊销:让 codex 续期一次再试同一个模型,
-                # 与 daemon 遇 401 找 Server 要新 token 同口径。
-                renewed = codex_auth.refresh(
-                    stale_access_token=headers["Authorization"].removeprefix("Bearer "), account=account
-                )
-                if renewed is None:
-                    raise
-                url, headers, wire = _chatgpt_target(renewed)
+                stale = headers["Authorization"].removeprefix("Bearer ")
+                if wire == WIRE_CHATGPT:
+                    renewed = codex_auth.refresh(stale_access_token=stale, account=account)
+                    if renewed is None:
+                        raise
+                    url, headers, wire = _chatgpt_target(renewed)
+                else:
+                    if not isinstance(exc.__cause__, urllib.error.HTTPError) or exc.__cause__.code != 401:
+                        raise
+                    token = engine_auth.get_fresh_access_token(stale_token=stale, account=account)
+                    if not token or token == stale:
+                        raise OneShotError(
+                            "Claude 订阅登录失效，请管理员检查该订阅账号的登录状态", "auth_invalid", 503,
+                        ) from exc
+                    headers = {**headers, "Authorization": f"Bearer {token}"}
                 payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort, long_form)
             text = _extract_text(payload, wire)
             if not text:

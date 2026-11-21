@@ -583,6 +583,43 @@ def test_codex_subscription_streams_from_chatgpt_with_the_platform_login(
     assert (store.calls[0]["input_tokens"], store.calls[0]["cache_read_tokens"]) == (30, 1)
 
 
+@pytest.mark.parametrize(
+    ("status", "replacement", "expected_tokens"),
+    [(401, "valid", ["stale", "valid"]), (401, None, ["stale"]), (401, "stale", ["stale"]), (403, None, ["stale"])],
+)
+def test_claude_subscription_only_retries_401_with_a_new_token(
+    monkeypatch: pytest.MonkeyPatch, status: int, replacement: str | None, expected_tokens: list[str],
+) -> None:
+    tokens = []
+    refreshes = []
+    monkeypatch.setattr(model_oneshot.subscription_pool, "account_for", lambda engine, operator_id: "assigned")
+    monkeypatch.setattr(model_oneshot, "_oneshot_target", lambda *_: (
+        "http://x/messages", {"Authorization": "Bearer stale"}, model_oneshot.WIRE_ANTHROPIC
+    ))
+
+    def refresh(stale_token: str, *, account: str) -> str | None:
+        refreshes.append((stale_token, account))
+        return replacement
+
+    def urlopen(request: Any, **kwargs: Any) -> _Raw:
+        token = request.get_header("Authorization").removeprefix("Bearer ")
+        tokens.append(token)
+        if token != "valid":
+            raise model_oneshot.urllib.error.HTTPError(request.full_url, status, "denied", {}, io.BytesIO(b"{}"))
+        return _Raw(_OK_BODY)
+
+    monkeypatch.setattr(model_oneshot.engine_auth, "get_fresh_access_token", refresh)
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", urlopen)
+    if replacement == "valid":
+        assert run_oneshot(_Store(), _operator(), prompt="hi")["text"]
+    else:
+        with pytest.raises(OneShotError) as exc:
+            run_oneshot(_Store(), _operator(), prompt="hi")
+        assert exc.value.code == "auth_invalid"
+    assert tokens == expected_tokens
+    assert refreshes == ([("stale", "assigned")] if status == 401 else [])
+
+
 def test_codex_subscription_renews_the_login_once_on_401(monkeypatch: pytest.MonkeyPatch) -> None:
     """平台 token 被换代:续期一次后用新 token 重试同一个模型,而不是换模型或报错。"""
     _codex_subscription(monkeypatch, [_SUB_LOGIN])
