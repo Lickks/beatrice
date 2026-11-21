@@ -55,6 +55,7 @@ const wsUrl = serverUrl.replace(/^http/, 'ws');
 const ws = new WebSocket(`${wsUrl}/cc-mgr`, {
   headers: { Authorization: `Bearer ${token}` },
 });
+let succeeded = false;
 
 const timeout = setTimeout(() => {
   console.error('SMOKE_TIMEOUT: no hello response in 20s');
@@ -115,6 +116,7 @@ ws.on('message', (data) => {
         process.exit(1);
       }
       console.log('SESSION_LIST_OK', JSON.stringify(frame.result));
+      succeeded = true;
       console.log('SMOKE_OK');
       clearTimeout(timeout);
       ws.close();
@@ -131,5 +133,8 @@ ws.on('error', (err) => {
 
 ws.on('close', () => {
   clearTimeout(timeout);
-  process.exit(0);
+  if (!succeeded) {
+    console.error('SMOKE_FAIL: socket closed before protocol/hello and session/list completed');
+    process.exit(1);
+  }
 });
