@@ -93,7 +93,6 @@ import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { rememberRecent } from '../search/recent';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
-import { SvnCommitsSection } from '../vcs/SvnCommitsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 
@@ -532,7 +531,6 @@ export function IssueDetailBody({
         { id: 'children', label: t('detail.subIssues'), content: <SidebarSubIssues key={issue.id} data={detail.children} /> },
         { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
         { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
-        { id: 'svn', label: t('sidebar.svn'), content: <SvnCommitsSection issueId={issue.id} /> },
         { id: 'deliverables', label: t('sidebar.deliverables'), content: <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} /> },
         { id: 'execution', label: t('sidebar.execution'), content: (
           <ExecutionLog key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
