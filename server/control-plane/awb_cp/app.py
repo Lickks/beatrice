@@ -1154,11 +1154,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     app.state.model_catalog_snapshots = model_catalog_snapshots
     app.state.codex_model_catalog_snapshots = codex_model_catalog_snapshots
 
-    def _node_proxy(method: str):
+    def _node_proxy(method: str, *, timeout: float = 10):
         return lambda params: _node_admin_call(
             str(params.get("node_id") or ""),
             method,
             {key: value for key, value in params.items() if key != "node_id"},
+            timeout=timeout,
         )
 
     def _node_session_list(params: dict[str, Any]) -> Any:
@@ -2012,7 +2013,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_codex_credential_sync": _node_no_params_proxy("codex_credential_sync"),
         "admin_node_codex_credential_verify": _node_no_params_proxy("codex_credential_verify"),
         "admin_node_codex_credential_clear": _node_no_params_proxy("codex_credential_clear"),
-        "admin_node_codex_usage": _node_proxy("codex_usage"),
+        "admin_node_codex_usage": _node_proxy("codex_usage", timeout=45),
         "admin_node_session_list": _node_session_list,
         "admin_node_session_stop": lambda p: _node_admin_call(
             str(p.get("node_id") or ""),

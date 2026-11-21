@@ -581,6 +581,9 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                         self.assertEqual(result["params"]["name"], "docs")
 
             for sent in requests:
+                if sent["body"]["method"] == "codex_usage":
+                    self.assertEqual(sent["timeout"], 45)
+                    self.assertEqual(sent["body"]["params"], {"force": True})
                 self.assertEqual(sent["claims"]["aud"], "node-admin")
                 self.assertEqual(sent["claims"]["node_id"], node_id)
                 self.assertEqual(sent["claims"]["exp"] - sent["claims"]["iat"], 3600)
