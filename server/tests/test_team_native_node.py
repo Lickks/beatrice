@@ -875,8 +875,8 @@ def test_claude_idle_control_separates_user_checkpoint_from_resume_anchor(monkey
     assert not any(method == 'query/send' for method, params in calls)
 
 
-@pytest.mark.parametrize('first', [False, True])
-def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first):
+@pytest.mark.parametrize(('first', 'archived'), [(False, False), (True, False), (False, True)])
+def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first, archived):
     from websockets.sync import client
 
     obj, sink, sent = turn('codex')
@@ -894,6 +894,10 @@ def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first):
     monkeypatch.setattr(obj, '_reader', lambda: None)
     def call(method, params, *args):
         calls.append((method, params))
+        if archived and method == 'thread/fork' and not any(m == 'thread/unarchive' for m, _ in calls):
+            raise EngineError("session source is archived", "resume_invalid")
+        if method == 'thread/unarchive':
+            raise EngineError("already restored", "agent_error.unknown")
         return {'thread': {'id': 'actual-new-thread'}} if method.startswith('thread/') else {}
     obj._call = call
     anchor = {'session_id': 'source', **({'thread_start': True} if first else {'turn_id': 'completed-before-target'})}
@@ -902,8 +906,9 @@ def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first):
     if first:
         assert native[0][0] == 'thread/start'
     else:
-        assert native == [('thread/fork', {'threadId': 'source', 'lastTurnId': 'completed-before-target',
+        expected = [('thread/fork', {'threadId': 'source', 'lastTurnId': 'completed-before-target',
                                          'excludeTurns': True, 'cwd': '/w'})]
+        assert native == (expected + [('thread/unarchive', {'threadId': 'source'})] + expected if archived else expected)
     assert result['session_id'] == 'actual-new-thread'
     assert not any(method == 'turn/start' for method, params in calls)
 

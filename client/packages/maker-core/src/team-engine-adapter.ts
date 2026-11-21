@@ -238,6 +238,8 @@ export function createTeamEngineAdapter(options: {
           if (input.direction !== 'inbound') return;
           const error = record(event.error);
           if (error) {
+            // 节点可在同一轮解除归档后重试 resume；最终失败由 team_run_finished 显示一次。
+            if (pending.method === 'thread/resume') return;
             translateErrorNotification({ threadId: '', turnId: run.activeTurn ?? '',
               willRetry: false, error: { message: typeof error.message === 'string' ? error.message : 'Conversation request failed.' },
             }, queue, run.codex);

@@ -858,7 +858,7 @@ class CodexTurn(NativeConversation):
         box: dict[str, Any] = {}
         self._pending[req_id] = (event, box)
         frame = {"id": req_id, "method": method, "params": params}
-        if method.startswith(("thread/", "turn/")):
+        if method.startswith(("thread/", "turn/")) and method != "thread/unarchive":
             self._raw_calls[req_id] = method
             self._raw(_conversation_frame(frame), "outbound")
         self._send(frame)
@@ -900,6 +900,20 @@ class CodexTurn(NativeConversation):
         if turn_id and register is not None and turn_id not in self._registered_turns:
             self._registered_turns.add(turn_id)
             register(turn_id)
+
+    def _open_existing_thread(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        thread_id = params["threadId"]
+        try:
+            return self._call(method, params, 120)
+        except EngineError as error:
+            if f"session {thread_id} is archived" not in str(error):
+                raise
+        try:
+            self._call("thread/unarchive", {"threadId": thread_id}, 120)
+        except EngineError as error:
+            # 并发恢复时归档文件可能已经移回；实际能否续接由同一线程的下一次调用判定。
+            log.info("codex unarchive before %s: %s", method, error.reason)
+        return self._call(method, params, 120)
 
     def _on_message(self, msg: dict[str, Any]) -> None:
         if "id" in msg and "method" not in msg:
@@ -1355,7 +1369,7 @@ class CodexTurn(NativeConversation):
         thread: dict[str, Any] | None = None
         if self.req.resume_id:
             try:
-                thread = self._call("thread/resume", {"threadId": self.req.resume_id, **params}, 120)
+                thread = self._open_existing_thread("thread/resume", {"threadId": self.req.resume_id, **params})
             except EngineError as error:
                 # 续接不上就让控制面作废这个会话号、用完整提示词重来；这里静默新开会拿着「已续接」的提示词失忆
                 if error.reason in ("agent_error.unknown", "agent_error.process_failure"):
@@ -1442,8 +1456,8 @@ class CodexTurn(NativeConversation):
                 if anchor.get("thread_start"):
                     reply = self._call("thread/start", self._thread_params(), 120)
                 else:
-                    reply = self._call("thread/fork", {"threadId": anchor["session_id"],
-                        "lastTurnId": anchor["turn_id"], "excludeTurns": True, "cwd": self.req.cwd}, 120)
+                    reply = self._open_existing_thread("thread/fork", {"threadId": anchor["session_id"],
+                        "lastTurnId": anchor["turn_id"], "excludeTurns": True, "cwd": self.req.cwd})
                 sid = str(((reply or {}).get("thread") or {}).get("id") or "")
                 if not sid:
                     raise EngineError("codex control returned no thread id")

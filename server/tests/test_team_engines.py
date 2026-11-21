@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
 
 
@@ -447,11 +449,14 @@ def test_claude_idle_watchdog_stops_a_silent_turn(monkeypatch) -> None:  # noqa:
     assert any(m.get("method") == "query/interrupt" for m in fake.received)
 
 
-def test_codex_resume_reply_with_list_type_still_resolves() -> None:
+@pytest.mark.parametrize("archived", [False, True])
+def test_codex_resume_reply_with_list_type_still_resolves(archived: bool) -> None:
     """thread/resume 的回包里历史条目带列表型 ``type``：回包照常唤醒等待方，这一轮照常完成，不等满 120 秒超时。"""
     from websockets.sync.server import unix_serve
 
     path = os.path.join(tempfile.mkdtemp(), "codex.sock")
+
+    calls = []
 
     def handler(ws):  # noqa: ANN001
         for raw in ws:
@@ -459,6 +464,12 @@ def test_codex_resume_reply_with_list_type_still_resolves() -> None:
             if "method" not in msg or "id" not in msg:
                 continue
             method = msg["method"]
+            calls.append(method)
+            if archived and method == "thread/resume" and "thread/unarchive" not in calls:
+                ws.send(json.dumps({"id": msg["id"], "error": {"message": "session th-old is archived. Run `codex unarchive th-old` to unarchive it first."}}))
+                continue
+            if method == "thread/unarchive":
+                assert msg["params"] == {"threadId": "th-old"}
             if method == "thread/resume":
                 result = {"thread": {"id": "th-old", "turns": [{"items": [{"type": ["agentMessage"], "text": "old"}]}]}}
             elif method == "turn/start":
@@ -486,4 +497,7 @@ def test_codex_resume_reply_with_list_type_still_resolves() -> None:
     server.shutdown()
     assert result.failure_reason is None and result.output == "resumed" and result.session_id == "th-old"
     assert time.monotonic() - started < 60
-    assert any(e.get("id") == 2 and "result" in e for e in raw)  # thread/resume 的回包照常转发给会话
+    assert calls.count("thread/resume") == (2 if archived else 1)
+    assert calls.count("thread/unarchive") == int(archived)
+    assert "thread/start" not in calls
+    assert any((e.get("result") or {}).get("thread", {}).get("id") == "th-old" for e in raw)  # thread/resume 的回包照常转发给会话

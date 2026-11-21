@@ -71,6 +71,19 @@ describe('Team provider conversation replay', () => {
     adapter.dispose();
   });
 
+  it.each(['completed', 'failed'] as const)('uses the %s run outcome after a resume error', status => {
+    const adapter = createTeamEngineAdapter();
+    const run = codex();
+    adapter.start(run);
+    const message = 'session old is archived';
+    adapter.accept({ ...run, direction: 'outbound', event: { id: 1, method: 'thread/resume' } });
+    const response = adapter.accept({ ...run, direction: 'inbound', event: { id: 1, error: { message } } });
+    expect(data(response, 'error')).toHaveLength(0);
+    const final = adapter.finish({ ...run, status, ...(status === 'failed' ? { error: message } : {}) });
+    expect(data(final, 'error').map(event => event.message)).toEqual(status === 'failed' ? [message] : []);
+    adapter.dispose();
+  });
+
   it('shares Claude text/thinking/tools/result translation and does not duplicate provider done', () => {
     const adapter = createTeamEngineAdapter(); const run = claude(); adapter.start(run);
     const accept = (event: unknown) => adapter.accept({ ...run, direction: 'inbound', event });
