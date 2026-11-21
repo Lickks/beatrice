@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator
 
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import event, inspect, select
+from sqlalchemy import Select, event, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -886,6 +886,18 @@ def authenticate_node(ctx: TeamContext, request: Request, authorization: str | N
 # ---------------------------------------------------------------------------
 # 成员资格与角色
 # ---------------------------------------------------------------------------
+
+
+def ordered_runs(session: Session, ids_query: Select[tuple[str]]) -> Iterator[tm.TeamRun]:
+    """先排 ID，再按主键取详情。MySQL 排序缓冲容不下含会话上下文的整行。"""
+    ids = session.scalars(ids_query).all()
+    for offset in range(0, len(ids), 64):
+        batch = ids[offset:offset + 64]
+        rows = session.scalars(select(tm.TeamRun).where(tm.TeamRun.id.in_(batch)))
+        by_id = {row.id: row for row in rows}
+        for run_id in batch:
+            if run_id in by_id:
+                yield by_id[run_id]
 
 
 def get_kept(session: Session, model: Any, key: Any) -> Any:

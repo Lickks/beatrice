@@ -42,7 +42,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
@@ -51,6 +51,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm, project_access as project_access
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    ordered_runs,
     LONG_TEXT_MAX,
     after_commit,
     iso_after,
@@ -483,7 +484,7 @@ def _svn_copy(session: Session, row: tm.TeamEmployee, resource: tm.TeamProjectRe
     """SVN 资源：员工在远程机上那份工作副本的路径，取最近一次运行报上来的（还没跑过就没有）。"""
     if resource.kind != "svn":
         return ""
-    for run in session.scalars(select(tm.TeamRun).where(
+    for run in ordered_runs(session, select(tm.TeamRun.id).where(
             tm.TeamRun.lock_key == f"svn:{row.user_id}:{resource.id}", tm.TeamRun.completed_at.is_not(None))
             .order_by(tm.TeamRun.completed_at.desc()).limit(20)):
         path = str(((run.context_json or {}).get("svn") or {}).get("path") or "")
@@ -524,9 +525,13 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
         if resource.kind == "ssh" or remote_dir:
             entry["ssh"] = {"host": host, "dir": remote_dir}
     focus = None
-    runs = session.scalars(select(tm.TeamRun)
-                           .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
-                           .order_by(tm.TeamRun.created_at.desc()).limit(1000))
+    runs = session.scalars(
+        select(tm.TeamRun)
+        .options(load_only(tm.TeamRun.id, tm.TeamRun.work_dir, tm.TeamRun.status, tm.TeamRun.started_at,
+                           tm.TeamRun.created_at, tm.TeamRun.issue_id, tm.TeamRun.chat_id, tm.TeamRun.goal_id))
+        .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
+        .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(1000)
+    )
     for run in runs:
         for r in rows:
             rel = _under(str(run.work_dir), str(r["path"]))

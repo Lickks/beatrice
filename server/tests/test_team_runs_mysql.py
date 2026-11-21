@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import threading
 
+import pytest
+
 from awb_cp.control_store import ControlStore
 from awb_cp.team import issues, models as tm
 from awb_common.db import MysqlConfig
 from team_harness import TeamHarness
+from test_mysql_1_1_to_1_2_migration import _temporary_database
 from test_mysql_util import mysql_from_env, unique_db_name
 from test_team_runs import enqueue, setup
 from test_team_triggers import Env
@@ -94,3 +97,52 @@ def test_child_stage_wakeup_uses_current_progress_when_adding_and_closing_overla
     e.cancel_all(parent_id)
     e.patch(fourth["id"], status="done")
     assert wakeups() == ["stage:1", "all", "stage:3", "all"]
+
+
+@pytest.fixture
+def chat_history_harness():
+    with _temporary_database("awb_chat_history_sort") as config:
+        h = TeamHarness(store=ControlStore(config))
+        try:
+            yield h
+        finally:
+            h.store.engine.dispose()
+
+
+def test_chat_dispatch_and_employee_history_with_large_run_context(chat_history_harness: TeamHarness) -> None:
+    from test_team_chat import api, new_chat, node, poll, setup as chat_setup
+
+    h = chat_history_harness
+    x = chat_setup(h)
+    chat = new_chat(h, x)
+    path = f"/v1/chats/{chat['id']}/messages"
+    first = api(h, "POST", path, x.alice, {"content": "hello"})["run_id"]
+    poll(h)
+    node(h, f"runs/{first}/start", {"work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "done", "session_id": "original", "work_dir": "/w"})
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, first)
+        run.context_json = {**run.context_json, "large_history": "x" * (512 * 1024)}
+    second = api(h, "POST", path, x.alice, {"content": "continue"})["run_id"]
+    other_chat = new_chat(h, x)
+    third = api(h, "POST", f"/v1/chats/{other_chat['id']}/messages", x.alice, {"content": "hello"})["run_id"]
+    dispatched = {command["run"]["run_id"]: command["run"] for command in poll(h)}
+    assert set(dispatched) == {second, third}
+    payload = dispatched[second]
+    assert payload["resume"]["session_id"] == "original"
+
+    def node_handler(node_id, method, params):
+        if method == "user_workspace_list":
+            return {"workspaces": [{"exists": True, "name": "work", "path": "/w"}]}
+        return h.default_node_handler(node_id, method, params)
+
+    h.node_handler = node_handler
+    workspace = api(h, "POST", f"/v1/employees/{x.emp}/workspace-access", x.alice, {"run_id": first})
+    assert workspace["focus"] == {"workspace": "work", "path": ""}
+    rows = api(h, "GET", f"/v1/spaces/tsp/runs?employee_id={x.emp}&include_chats=true", x.alice)
+    assert [row["id"] for row in rows] == [third, second, first]
+    response = h.client.post("/team/node/v1/tool", headers=h.default_node["headers"], json={
+        "token": payload["run_token"], "name": "employee_runs", "args": {"employee_id": x.emp},
+    })
+    assert response.status_code == 200, response.text
+    assert [row["id"] for row in response.json()["result"]["runs"]] == [second, first]

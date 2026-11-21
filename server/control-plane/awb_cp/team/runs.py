@@ -31,6 +31,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import compose_instructions
 from awb_cp.team.core import (
+    ordered_runs,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
@@ -1117,12 +1118,14 @@ class RunService:
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             if chat and chat.session_id:
-                candidates = list(session.scalars(select(tm.TeamRun).where(
+                candidates = ordered_runs(session, select(tm.TeamRun.id).where(
                     tm.TeamRun.chat_id == chat.id, tm.TeamRun.employee_id == run.employee_id,
                     tm.TeamRun.id != run.id, tm.TeamRun.session_id == chat.session_id)
-                    .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc())))
-                prior = next((candidate for candidate in candidates
-                              if not (candidate.context_json or {}).get("ancestry_run_id")), None)
+                    .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()))
+                newest = next(candidates, None)
+                prior = newest
+                while prior is not None and (prior.context_json or {}).get("ancestry_run_id"):
+                    prior = next(candidates, None)
                 if prior is not None:
                     if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
                             or prior.retired_session_id == prior.session_id or not access.allows_run(session, prior, principals)):
@@ -1150,7 +1153,7 @@ class RunService:
                     fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
                     return from_run(source, {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
                                              **({"resume_anchor": anchor} if anchor else {})})
-                prior = candidates[0] if candidates else None
+                prior = newest
                 if prior is not None:
                     if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
                             or prior.retired_session_id == prior.session_id or not access.allows_run(session, prior, principals)):
@@ -1160,7 +1163,7 @@ class RunService:
                     return from_run(prior, {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
                                             **({"resume_anchor": anchor} if anchor else {})})
                 return {"session_id": None, "work_dir": chat.work_dir}
-        q = select(tm.TeamRun).where(
+        q = select(tm.TeamRun.id).where(
             tm.TeamRun.employee_id == run.employee_id,
             tm.TeamRun.engine == run.engine,
             tm.TeamRun.status.in_(TERMINAL),
@@ -1176,7 +1179,7 @@ class RunService:
         else:
             return None
         poisoned: set[str] = set()
-        for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
+        for prior in ordered_runs(session, q.order_by(tm.TeamRun.completed_at.desc(), tm.TeamRun.id.desc()).limit(10)):
             if run.kind == "goal" and (prior.context_json or {}).get("goal_role") in ("evaluate", "review_merge"):
                 continue  # 评估运行是独立的全新会话：负责人不接它的，它也不接负责人的（force_fresh_session）
             if (prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id
@@ -1941,10 +1944,10 @@ def issue_run_history(session: Session, issue: tm.TeamIssue, *, include_descenda
                             access.project_reference(issue.space_id, I.project_id, principals)))
     else:
         scope = R.issue_id == issue.id
-    query = select(R).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
+    query = select(R.id).where(R.space_id == issue.space_id, scope).order_by(R.created_at.desc(), R.id.desc())
     if limit is not None:
         query = query.limit(limit)
-    rows = [row for row in session.scalars(query) if access.allows_run(session, row, principals)]
+    rows = [row for row in ordered_runs(session, query) if access.allows_run(session, row, principals)]
     preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
     sups: dict[str, list[dict[str, Any]]] = {}
     if include_supplements and rows:
@@ -2030,7 +2033,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         """空间里的运行，每行附 ``issue_identifier`` / ``issue_title``（任务已删或没有任务时为 null）。私聊运行默认不列；``include_chats`` 时带上当前用户自己发起的私聊运行（附 ``chat_title``），别人的私聊照旧不露。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamRun).where(tm.TeamRun.space_id == space_id)
+            q = select(tm.TeamRun.id).where(tm.TeamRun.space_id == space_id)
             if include_chats:
                 mine = select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"])
                 q = q.where(or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id.in_(mine)))
@@ -2049,7 +2052,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamRun.status.in_(PENDING + ACTIVE))
             elif status:
                 q = q.where(tm.TeamRun.status == status)
-            rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
+            rows = list(ordered_runs(session, q.order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(limit)))
             preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
             hidden_projects = access.hidden_projects(session, space_id, access.member(user["id"]))
             views = [access.restricted_run(run_view(session, r)) if hidden_projects

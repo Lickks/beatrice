@@ -30,6 +30,7 @@ from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import is_beatrice
 from awb_cp.team.blobs import blob_view, read_blob, save_blob
 from awb_cp.team.core import (
+    ordered_runs,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
@@ -2179,8 +2180,8 @@ def employee_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
              _private_chat_filter(ident)]
     if args.get("status"):
         where.append(tm.TeamRun.status == args["status"])
-    rows = list(session.scalars(select(tm.TeamRun).where(*where).order_by(tm.TeamRun.created_at.desc())
-                               .limit(args.get("limit") or 50)))
+    ids = select(tm.TeamRun.id).where(*where).order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc())
+    rows = ordered_runs(session, ids.limit(args.get("limit") or 50))
     from awb_cp.team.runs import run_view
     hidden = access.hidden_projects(session, ident.space_id, access.for_identity(session, ident))
     return {"runs": [access.restricted_run(run_view(session, row)) if hidden and not hidden.isdisjoint(access.run_projects(session, row))
