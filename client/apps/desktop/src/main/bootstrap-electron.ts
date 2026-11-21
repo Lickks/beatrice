@@ -6978,10 +6978,15 @@ async function runSmokeTest(
     const metaCount = (
       db.prepare('SELECT COUNT(*) AS c FROM migration_meta').get() as { c: number }
     ).c;
+    if (app.isPackaged) {
+      const { runLegacyMigrationPackagedSmoke } = await import('./awb/legacyMigrationPackagedSmoke.js');
+      await runLegacyMigrationPackagedSmoke(db, process.argv.includes('--smoke-legacy-fixture'));
+    }
     const pluginStorageResult = pluginStorage ? await runPluginStorageSmoke(userId) : undefined;
     const payload = {
       ok: true,
       schema_version: schemaVersion,
+      ...(app.isPackaged ? { legacy_worker: true } : {}),
       tables: {
         sessions: sessionsCount,
         messages: messagesCount,
@@ -7235,10 +7240,6 @@ app.on('ready', async () => {
         })
       ) {
         setCustomProviders([]);
-      }
-      if (isAwbProductModeEnabled()) {
-        const { prepareLegacyAwbDatabase } = await import('./awb/legacyConversationRecovery.js');
-        await prepareLegacyAwbDatabase(userId);
       }
       const user = authManager.getAuthState().user;
       if (user == null || user.id !== userId) return;

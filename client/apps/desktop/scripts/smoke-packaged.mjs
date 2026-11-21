@@ -240,6 +240,11 @@ child.on('exit', (code, signal) => {
     cleanupUserData();
     process.exit(1);
   }
+  if (parsed.legacy_worker !== true) {
+    console.error('[smoke] FAIL: packaged legacy migration worker was not verified');
+    cleanupUserData();
+    process.exit(1);
+  }
   if (typeof parsed.schema_version !== 'number' || parsed.schema_version < 0) {
     console.error(`[smoke] FAIL: schema_version invalid: ${parsed.schema_version}`);
     cleanupUserData();

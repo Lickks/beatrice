@@ -10,14 +10,14 @@ export type MigrationClient = {
   [K in keyof LegacyConversationMigrationDb]: (
     ...args: Parameters<LegacyConversationMigrationDb[K]>
   ) => Promise<ReturnType<LegacyConversationMigrationDb[K]>>;
-} & { close(): Promise<void>; stageSnapshot(): Promise<void> };
+} & { close(): Promise<void> };
 
 export function startLegacyConversationMigrationWorker(
-  source: string, target: string, copyUiState: boolean, isCurrent: () => boolean, stagingPath?: string,
+  source: string, target: string, copyUiState: boolean, isCurrent: () => boolean,
 ): MigrationClient {
   const worker = new Worker(path.join(__dirname, 'legacyConversationMigrationWorker.js'), {
     workerData: {
-      source, target, copyUiState, stagingPath,
+      source, target, copyUiState,
       modulePath: resolveBetterSqliteModuleEntry(),
       nativeBinding: resolveBetterSqliteNativeBinding(),
     },
@@ -49,7 +49,7 @@ export function startLegacyConversationMigrationWorker(
     closing ??= worker.terminate().then(() => undefined);
     return closing;
   }
-  type Commands = LegacyConversationMigrationDb & { stageSnapshot(): void };
+  type Commands = LegacyConversationMigrationDb;
   function call<K extends keyof Commands>(
     name: K, ...args: Parameters<Commands[K]>
   ): Promise<ReturnType<Commands[K]>> {
@@ -66,14 +66,10 @@ export function startLegacyConversationMigrationWorker(
     });
   }
   return {
-    stageSnapshot: () => call('stageSnapshot'),
     adopted: () => call('adopted'),
     configureExclusive: () => call('configureExclusive'),
-    copyOwnerFiles: (...args) => call('copyOwnerFiles', ...args),
     mergeExclusive: () => call('mergeExclusive'),
     suspendAdoptedRuntime: () => call('suspendAdoptedRuntime'),
-    hasRuntimeData: () => call('hasRuntimeData'),
-    configureRuntimeState: (...args) => call('configureRuntimeState', ...args),
     needsMigration: () => call('needsMigration'),
     prepare: () => call('prepare'),
     list: () => call('list'),

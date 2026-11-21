@@ -37,7 +37,6 @@ export interface AuthState {
   mode: 'signed-out' | 'local' | 'cloud';
   dataOwnerId: string | null;
   restoreLegacyAwbPreferences?: boolean;
-  restoreCompleteLegacyAwbPreferences?: boolean;
   ownerGeneration: number;
   /** Main marks the transient signed-out projection while an owner boundary is pending. */
   ownerBoundaryPending?: boolean;
@@ -77,7 +76,6 @@ export function createAuthService(): AuthService {
       mode: rawState.mode,
       dataOwnerId: rawState.dataOwnerId,
       ...(rawState.restoreLegacyAwbPreferences ? { restoreLegacyAwbPreferences: true } : {}),
-      ...(rawState.restoreCompleteLegacyAwbPreferences ? { restoreCompleteLegacyAwbPreferences: true } : {}),
       ownerGeneration: rawState.ownerGeneration,
       ownerBoundaryPending: rawState.ownerBoundaryPending === true,
       canEnterApp: rawState.canEnterApp,
@@ -99,7 +97,6 @@ export function createAuthService(): AuthService {
         mode: raw.mode,
         dataOwnerId: raw.dataOwnerId,
         ...(raw.restoreLegacyAwbPreferences ? { restoreLegacyAwbPreferences: true } : {}),
-        ...(raw.restoreCompleteLegacyAwbPreferences ? { restoreCompleteLegacyAwbPreferences: true } : {}),
         ownerGeneration: raw.ownerGeneration,
         ownerBoundaryPending: raw.ownerBoundaryPending === true,
         canEnterApp: raw.canEnterApp,

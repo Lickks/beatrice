@@ -527,7 +527,6 @@ interface AuthStateChangePayload {
   /** Main marks the transient signed-out projection while an owner boundary is pending. */
   ownerBoundaryPending?: boolean;
   restoreLegacyAwbPreferences?: boolean;
-  restoreCompleteLegacyAwbPreferences?: boolean;
   canEnterApp: boolean;
   isAuthenticated: boolean;
   /** 当前账号是否加入 Canary 发布通道；由 main 的 feature-flags 同步结果驱动。 */
@@ -2070,7 +2069,6 @@ interface ElectronAPI {
     mode: 'signed-out' | 'local' | 'cloud';
     dataOwnerId: string | null;
     restoreLegacyAwbPreferences?: boolean;
-    restoreCompleteLegacyAwbPreferences?: boolean;
     ownerGeneration: number;
     ownerBoundaryPending?: boolean;
     canEnterApp: boolean;

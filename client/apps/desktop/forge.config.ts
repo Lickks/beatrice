@@ -1013,7 +1013,7 @@ const config: ForgeConfig = {
         },
         {
           entry: 'src/main/awb/legacyConversationMigrationWorker.ts',
-          config: 'vite.db-worker.config.ts',
+          config: 'vite.legacy-migration-worker.config.ts',
           target: 'preload',
         },
         {

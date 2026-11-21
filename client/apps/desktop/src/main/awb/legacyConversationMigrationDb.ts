@@ -1,5 +1,4 @@
 import type Database from 'better-sqlite3';
-import fs from 'node:fs/promises';
 import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { deriveRemoteHostIdForWorkingDir } from '../../shared/awbProfile.js';
@@ -9,7 +8,7 @@ import { extractText } from '../sessionTaskSummary.logic.js';
 import { ADOPTED_LEGACY_DATABASE_KEY } from './legacyUpgradeSnapshot.js';
 import { LEGACY_UPGRADE_TABLES } from './legacyUpgradeManifest.js';
 import type { LegacyUpgradeReport } from '../../shared/legacyUpgradeProgress.js';
-import { copyLegacyAutomation, copyLegacyDatabasePreferences, copyVerifiedLegacyConversationState, mergeOwnedLegacyData, suspendAdoptedLegacyRuntime } from './legacyDatabaseCopy.js';
+import { copyLegacyDatabasePreferences, copyVerifiedLegacyConversationState, mergeOwnedLegacyData, suspendAdoptedLegacyRuntime } from './legacyDatabaseCopy.js';
 
 export type LegacySession = {
   id: string;
@@ -101,7 +100,6 @@ export function ownedLegacyTurns(
 export type MigrationOutcome = 'restored' | 'updated' | 'existing' | 'unverified';
 
 export function createLegacyConversationMigrationDb(source: Database.Database, target: Database.Database, copyUiState: boolean) {
-  let copyRuntimeState = false;
   const defaultKey = copyUiState ? 'awb-legacy-upgrade-v6-preferences' : 'awb-legacy-upgrade-v6';
   let key = defaultKey;
   const destination = drizzle(target);
@@ -116,34 +114,11 @@ export function createLegacyConversationMigrationDb(source: Database.Database, t
     configureExclusive(): void {
       key = defaultKey + '-exclusive';
     },
-    async copyOwnerFiles(from: string, to: string): Promise<void> {
-      try {
-        if (!(await fs.lstat(from)).isDirectory()) return;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-        throw error;
-      }
-      await fs.cp(from, to, { recursive: true, force: false, filter: async file => {
-        const stat = await fs.lstat(file);
-        return (stat.isFile() || stat.isDirectory()) && !file.endsWith('.lock') && !file.endsWith('.tmp');
-      } });
-    },
     suspendAdoptedRuntime(): void {
       suspendAdoptedLegacyRuntime(target);
     },
     mergeExclusive(): void {
       mergeOwnedLegacyData(source, target);
-    },
-    hasRuntimeData(): boolean {
-      for (const table of ['schedules', 'session_goals', 'agent_input_queue_snapshots']) {
-        if ((source.pragma(`table_info(${table})`) as unknown[]).length
-          && source.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) return true;
-      }
-      return false;
-    },
-    configureRuntimeState(enabled: boolean): void {
-      copyRuntimeState = copyUiState && enabled;
-      key = copyRuntimeState ? defaultKey + '-runtime' : defaultKey;
     },
     needsMigration(): boolean {
       return !target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(key);
@@ -205,7 +180,7 @@ export function createLegacyConversationMigrationDb(source: Database.Database, t
           `);
           const remainingRows = rows.filter(row => visible.get(legacy.id, row.id));
           if (!remainingRows.length) return 'existing';
-          copyVerifiedLegacyConversationState(source, target, legacy.id, remainingRows, copyUiState, copyRuntimeState);
+          copyVerifiedLegacyConversationState(source, target, legacy.id, remainingRows, copyUiState);
           const titlePatched = title !== generatedTitle && existing.title === generatedTitle
             && tx.update(sessions).set({ title }).where(and(eq(sessions.id, legacy.id), eq(sessions.title, generatedTitle))).run().changes > 0;
           const pinPatched = !priorPinBackfillComplete && mayRestorePin && legacy.pinnedAt !== null
@@ -236,13 +211,12 @@ export function createLegacyConversationMigrationDb(source: Database.Database, t
         }).run();
         const insert = tx.insert(messages);
         for (const row of rows) insert.values(row).run();
-        copyVerifiedLegacyConversationState(source, target, legacy.id, rows, copyUiState, copyRuntimeState);
+        copyVerifiedLegacyConversationState(source, target, legacy.id, rows, copyUiState);
         return 'restored';
       });
     },
 
     complete(): LegacyUpgradeReport {
-      if (copyRuntimeState) copyLegacyAutomation(source, target);
       const adopted = !!target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(ADOPTED_LEGACY_DATABASE_KEY);
       const remainingTables: string[] = [];
       const tableCounts: LegacyUpgradeReport['tableCounts'] = [];

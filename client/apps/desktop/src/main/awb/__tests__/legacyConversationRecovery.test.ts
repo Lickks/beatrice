@@ -37,7 +37,7 @@ vi.mock('../store.js', () => ({
 vi.mock('../../sidebarSettingsStore.js', () => ({
   loadSidebarSettingsSnapshot: () => ({ pinnedOrderIsAuthoritative: h.authoritative, pinnedOrder: h.pinnedOrder }),
 }));
-vi.mock('../legacyPreferences.js', () => ({ hasConfirmedLegacyAwbPreferences: () => true, confirmLegacyAwbRuntime: () => true, ownsCompleteLegacyAwbData: () => false }));
+vi.mock('../legacyPreferences.js', () => ({ hasConfirmedLegacyAwbPreferences: () => true }));
 vi.mock('../legacyConversationMigrationClient.js', async () => {
   const { createLegacyConversationMigrationDb } = await import('../legacyConversationMigrationDb.js');
   return {
@@ -46,8 +46,7 @@ vi.mock('../legacyConversationMigrationClient.js', async () => {
       const target = new Database(targetPath);
       const db = createLegacyConversationMigrationDb(source, target, copyUiState);
       return {
-        hasRuntimeData: async () => db.hasRuntimeData(),
-        configureRuntimeState: async (enabled: boolean) => db.configureRuntimeState(enabled),
+        adopted: async () => db.adopted(),
         needsMigration: async () => db.needsMigration(),
         prepare: async () => db.prepare(),
         list: async () => db.list(),

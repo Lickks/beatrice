@@ -317,7 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hasAppliedAuthStateRef.current = true;
       }
       if (state.dataOwnerId && state.restoreLegacyAwbPreferences) {
-        migrateLegacyAwbRendererPreferences(state.dataOwnerId, state.restoreCompleteLegacyAwbPreferences === true);
+        migrateLegacyAwbRendererPreferences(state.dataOwnerId);
       }
       setNewMakerDraftOwner(state.dataOwnerId);
       // 统一模型选择器的两根新轴与 newMakerDraft 同待遇:同一处、同一个 dataOwnerId、

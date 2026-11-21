@@ -1,7 +1,5 @@
 import fs from 'node:fs';
-import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { app, BrowserWindow } from 'electron';
+import { BrowserWindow } from 'electron';
 
 import {
   buildSshProjectWorkingDir,
@@ -10,7 +8,6 @@ import {
 } from '../../shared/awbProfile.js';
 import {
   activeOwnerScopeKey,
-  dataOwnerStorageKey,
   getActiveAppSession,
   isAppSessionBoundaryPending,
   LOCAL_DATA_OWNER_ID,
@@ -20,7 +17,7 @@ import { emitSessionCreated } from '../localDb/ipc/sessionCreatedBroadcast.js';
 import { LEGACY_UPGRADE_PROGRESS_CHANNEL, type LegacyUpgradeProgress } from '../../shared/legacyUpgradeProgress.js';
 import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
-import { confirmLegacyAwbRuntime, hasConfirmedLegacyAwbPreferences, ownsCompleteLegacyAwbData } from './legacyPreferences.js';
+import { hasConfirmedLegacyAwbPreferences } from './legacyPreferences.js';
 import { startLegacyConversationMigrationWorker } from './legacyConversationMigrationClient.js';
 import type { LegacySession, MigrationOutcome, ServerSession } from './legacyConversationMigrationDb.js';
 import { AwbHttpError } from './httpClient.js';
@@ -47,32 +44,6 @@ function publishProgress(progress: LegacyUpgradeProgress): void {
   }
 }
 
-export async function prepareLegacyAwbDatabase(ownerId: string): Promise<void> {
-  if (!ownsCompleteLegacyAwbData(ownerId)) return;
-  const source = getDbPathForUser(LOCAL_DATA_OWNER_ID);
-  const target = getDbPathForUser(ownerId);
-  if (!fs.existsSync(source) || fs.existsSync(target)) return;
-  const scope = activeOwnerScopeKey();
-  const current = () => activeOwnerScopeKey() === scope && getActiveAppSession().dataOwnerId === ownerId
-    && !isAppSessionBoundaryPending();
-  if (!current()) return;
-  const staging = target + '.upgrade-' + randomUUID();
-  const worker = startLegacyConversationMigrationWorker(source, target, true, current, staging);
-  try {
-    publishProgress({ ownerId, checked: 0, total: 0 });
-    await worker.stageSnapshot();
-    if (!current()) return;
-    try {
-      fs.linkSync(staging, target);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
-  } finally {
-    await worker.close();
-    fs.rmSync(staging, { force: true });
-  }
-}
-
 async function recoverLegacyConversations(ownerId: string, isCurrent: () => boolean): Promise<boolean> {
   const legacyPath = getDbPathForUser(LOCAL_DATA_OWNER_ID);
   if (!fs.existsSync(legacyPath)) return true;
@@ -83,28 +54,20 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
   );
   let changedSessionId: string | undefined;
   try {
-    if (ownsCompleteLegacyAwbData(ownerId)) {
-      await worker.configureExclusive();
-      if (!await worker.needsMigration() || !isCurrent()) return isCurrent();
-      publishProgress({ ownerId, checked: 0, total: 0 });
-      const root = path.join(app.getPath('userData'), 'owners');
-      await worker.copyOwnerFiles(path.join(root, dataOwnerStorageKey(LOCAL_DATA_OWNER_ID)), path.join(root, dataOwnerStorageKey(ownerId)));
-      if (!isCurrent()) return false;
-      if (await worker.adopted()) await worker.suspendAdoptedRuntime();
-      else await worker.mergeExclusive();
+    // If an earlier release already committed a complete snapshot, finish
+    // quiescing that account database before allowing its runtime to start.
+    const adopted = await worker.adopted();
+    if (adopted) await worker.configureExclusive();
+    if (!await worker.needsMigration()) return true;
+    if (!isCurrent()) return false;
+    publishProgress({ ownerId, checked: 0, total: 0 });
+    if (adopted) {
+      await worker.suspendAdoptedRuntime();
       if (!isCurrent()) return false;
       const report = await worker.complete();
       if (isCurrent()) publishProgress({ ownerId, checked: report.presentSessions, total: report.sourceSessions, report });
       return isCurrent();
     }
-    if (copyUiState && await worker.hasRuntimeData()) {
-      const credentials = readAwbSessionCredentials();
-      if (!credentials || !isCurrent()) return false;
-      await worker.configureRuntimeState(confirmLegacyAwbRuntime(credentials));
-    }
-    if (!await worker.needsMigration()) return true;
-    if (!isCurrent()) return false;
-    publishProgress({ ownerId, checked: 0, total: 0 });
     await worker.prepare();
     const candidates = await worker.list();
     if (!isCurrent()) return false;
