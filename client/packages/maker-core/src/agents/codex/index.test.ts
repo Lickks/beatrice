@@ -546,7 +546,7 @@ function installFakeHost(
     discardPendingDescendantLineage: vi.fn(),
   };
 
-  const getHost = vi.fn(async () => host);
+  const getHost = vi.fn(async (..._args: Parameters<CodexAgent['getHost']>) => host);
   Object.defineProperty(agent, 'getHost', {
     value: getHost,
   });
@@ -3759,7 +3759,7 @@ describe('CodexAgent reference directories', () => {
       expect(events.filter((event) => event.type === 'done')).toHaveLength(2),
     );
 
-    const doneEvents = events.filter((event): event is Extract<AgentEvent, { type: 'done' }> =>
+    const doneEvents = events.filter((event) =>
       event.type === 'done',
     );
     expect((doneEvents[0]?.data as { usage?: { segments?: unknown[] } }).usage?.segments).toHaveLength(1);
@@ -5194,7 +5194,7 @@ describe('CodexAgent fast mode service tier', () => {
     await sendPromise;
     await waitForExpectation(() => expect(events.some((event) => event.type === 'done')).toBe(true));
 
-    const done = events.find((event): event is Extract<AgentEvent, { type: 'done' }> => event.type === 'done');
+    const done = events.find((event) => event.type === 'done');
     expect((done?.data as { usage?: { segments?: unknown[] } }).usage?.segments).toEqual([
       expect.objectContaining({ inputTokens: 20, outputTokens: 10, priceVariant: 'standard' }),
     ]);
@@ -12997,8 +12997,8 @@ describe('CodexAgent MCP thread context hooks', () => {
     );
 
     const handlers = host.getThreadHandlers();
-    if (!handlers?.mcpServerElicitation) {
-      throw new Error('expected mcpServerElicitation handler');
+    if (!handlers?.mcpServerElicitation || !handlers.itemStarted || !handlers.itemCompleted || !handlers.itemUpdated) {
+      throw new Error('expected MCP elicitation and item lifecycle handlers');
     }
     handlers.itemStarted({
       threadId: 'start-thread-id',
@@ -23483,12 +23483,13 @@ describe('CodexAgent turn lifecycle', () => {
           expect.any(Object),
         );
       });
+      const turnStarted = handlers.turnStarted;
       const applyStep = async (step: (typeof steps)[number]) => {
         if (step.kind === 'response') {
           turnStartResponse.resolve({ turn: { id: 'turn-retry-state' } });
           await sendPromise;
         } else {
-          handlers.turnStarted({
+          turnStarted({
             threadId: 'start-thread-id',
             turn: { id: 'turn-retry-state' },
           });
@@ -30700,12 +30701,13 @@ describe('CodexAgent context window reporting', () => {
 
       const sendPromise = handle.send({ type: 'user', content: 'second turn' });
       await waitForExpectation(() => expect(turnStartCount).toBe(2));
+      const turnStarted = handlers.turnStarted;
       const applyStep = async (step: (typeof steps)[number]) => {
         if (step.kind === 'response') {
           currentTurnResponse.resolve({ turn: { id: 'turn-current-diff' } });
           await sendPromise;
         } else {
-          handlers.turnStarted({
+          turnStarted({
             threadId: 'start-thread-id',
             turn: { id: 'turn-current-diff' },
           });

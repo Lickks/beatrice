@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AgentDeps } from '../../base-agent.js';
+import type { AgentDeps, RemoteClaudeRoute } from '../../base-agent.js';
 import type { AuthAdapter } from '../../../interfaces/auth-adapter.js';
 import type { PermissionMode } from '../../../types/common.js';
 import type { AgentEvent, InteractionDecision, InteractionRequest } from '../../../types/events.js';
@@ -788,7 +788,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     const imageBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     await fs.writeFile(imagePath, Buffer.from(imageBase64, 'base64'));
-    const remoteSend = vi.fn(async () => {});
+    const remoteSend = vi.fn(async (_input: { message: { content: unknown } }) => {});
     const fakeQuery = { ...createFakeQuery(), send: remoteSend };
     const remoteCcQueryFactory: NonNullable<AgentDeps['remoteCcQueryFactory']> = async () =>
       fakeQuery as never;
@@ -810,8 +810,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     });
     await vi.waitFor(() => expect(remoteSend).toHaveBeenCalledTimes(1));
 
-    const sentContent = (remoteSend.mock.calls[0]?.[0] as { message?: { content?: unknown } })
-      ?.message?.content;
+    const sentContent = remoteSend.mock.calls[0]?.[0].message.content;
     expect(sentContent).toEqual([
       {
         type: 'image',
@@ -1092,7 +1091,7 @@ describe('ClaudeCodeAgent plan mode', () => {
         return { authenticated: true };
       },
       async logout() {},
-      async getAuthEnv(options) {
+      async getAuthEnv(options): Promise<Record<string, string>> {
         return options?.credentialMode === 'gateway-key'
           ? { ANTHROPIC_API_KEY: 'gw-key' }
           : { CLAUDE_CODE_OAUTH_TOKEN: 'tok-sub' }; // 本地 fallback: 订阅已连
@@ -1673,7 +1672,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     // 登录后 backfill 补齐 subscriptionType/rateLimitTier(用户零操作)—— 与 token 同组
     // 按存在性比对,不按值,不误拒(Fable 5 评估 B1)。
     let callCount = 0;
-    const resolveRemoteClaudeRoute = vi.fn(async () => {
+    const resolveRemoteClaudeRoute = vi.fn(async (): Promise<RemoteClaudeRoute> => {
       callCount += 1;
       return {
         endpoint: 'https://api.anthropic.com',
@@ -1752,7 +1751,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     // 初次解析带 x-tenant 定制头;切模时目标路由把它删了 —— 远端 daemon 仍烤着旧头,
     // 必须拒绝(Greptile review #1035:只取 nextRoute 的 key 会把删除误判成一致)。
     let callCount = 0;
-    const resolveRemoteClaudeRoute = vi.fn(async () => {
+    const resolveRemoteClaudeRoute = vi.fn(async (): Promise<RemoteClaudeRoute> => {
       callCount += 1;
       return callCount === 1
         ? {

@@ -1046,7 +1046,7 @@ describe('Claude invalid-resume recovery', () => {
       subtype: 'init',
       session_id: 'remote-sdk-live',
     });
-    await handle.send({ type: 'user', content: 'first turn', messageUuid: 'user-uuid-1' });
+    await handle.send({ type: 'user', content: 'first turn' }, { messageUuid: 'user-uuid-1' });
     streams[0].emit({
       type: 'assistant',
       uuid: 'assistant-uuid-1',

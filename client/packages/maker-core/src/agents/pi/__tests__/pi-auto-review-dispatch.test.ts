@@ -20,6 +20,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import type { AgentEvent } from '../../../types/events.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,7 +158,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       ...(mcp?.serverNames
         ? {
           preparePiExtraSpawnConfig: async (_providers, context) => {
-            captured.mcpVendorOptions = context.vendorOptions;
+            captured.mcpVendorOptions = context?.vendorOptions;
             return {
               mcpBridge: {
                 token: 'bridge-token',
@@ -214,19 +215,25 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
     };
   }
 
+  function hasModelSwitch(handle: AgentSessionHandle): handle is AgentSessionHandle & Required<Pick<AgentSessionHandle, 'setModel'>> {
+    return typeof handle.setModel === 'function';
+  }
+
   async function start(
     permissionMode?: string,
     reviewAutoPermissionAction?: AgentDeps['reviewAutoPermissionAction'],
     includeNextModel = false,
     mcp?: McpSetup,
-  ): Promise<AgentSessionHandle> {
+  ) {
     const agent = new PiAgent(buildDeps(reviewAutoPermissionAction, includeNextModel, mcp));
-    return agent.startSession({
+    const handle = await agent.startSession({
       sessionId: 's1',
       workingDir: cwd,
       model: 'm',
       ...(permissionMode ? { permissionMode: permissionMode as never } : {}),
     });
+    if (!hasModelSwitch(handle)) throw new Error('Expected Pi model switching');
+    return handle;
   }
 
   /**
@@ -1186,9 +1193,9 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       // prompt(非 prompt-each-time)→ 放宽档位时接受替用户放行。
       policy: () => 'prompt',
     });
-    const events: Array<Record<string, unknown>> = [];
+    const events: AgentEvent[] = [];
     void (async () => {
-      for await (const e of handle.events()) events.push(e as Record<string, unknown>);
+      for await (const e of handle.events()) events.push(e);
     })();
     let cardShown = false;
     handle.setInteractionResolver?.(async () => {

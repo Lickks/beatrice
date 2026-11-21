@@ -718,7 +718,7 @@ describe.skipIf(!existsSync(PI_BINARY))('Pi v0.83.0 RPC resource discovery facts
     const loadedProjectBaseDirs = new Map(
       result.commands.flatMap((command) => {
         const baseDir = command.sourceInfo?.baseDir;
-        if (command.source !== 'skill' || command.sourceInfo?.scope !== 'project' || !baseDir) {
+        if (command.source !== 'skill' || command.sourceInfo?.scope !== 'project' || typeof baseDir !== 'string' || !baseDir) {
           return [];
         }
         return [[command.name, canonicalPath(baseDir)] as const];
