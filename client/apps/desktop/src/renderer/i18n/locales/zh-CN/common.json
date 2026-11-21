@@ -4514,6 +4514,13 @@
     }
   },
   "localDbGate": {
+    "upgradeComplete": "旧数据迁移完成",
+    "upgradeInProgress": "正在迁移旧数据",
+    "upgradeSummary": "旧库有 {{total}} 条会话。当前账号库已承接 {{migrated}} 条，其余记录保留在旧库中。",
+    "upgradeUnclaimedSettings": "未认领的旧设置仍保留在本机。",
+    "upgradeOtherData": "查看保留在旧库中的其他数据",
+    "upgradeContinue": "进入 Beatrice",
+    "upgradeProgress": "已核对 {{checked}} / {{total}} 条会话",
     "title": "本地数据暂时无法打开",
     "description": "可以重试，或返回登录方式后重新选择使用模式。",
     "retry": "重试",

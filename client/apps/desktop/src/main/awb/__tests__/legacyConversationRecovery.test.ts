@@ -11,7 +11,6 @@ import { messages, sessions } from '../../localDb/schema.js';
 const h = vi.hoisted(() => ({
   rpc: vi.fn(),
   emitted: vi.fn(),
-  patched: vi.fn(),
   pinnedOrder: [] as string[],
   authoritative: false,
   owner: 'test-a',
@@ -25,7 +24,7 @@ vi.mock('../../appSessionState.js', () => ({
   isAppSessionBoundaryPending: () => false,
   LOCAL_DATA_OWNER_ID: 'local-v1',
 }));
-vi.mock('../../localDb/client/current.js', () => ({ getCurrentDbClientUserId: () => h.owner }));
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('../../localDb/index.js', () => ({ getDbPathForUser: (userId: string) => `${h.dir}/${userId}.db` }));
 vi.mock('../../localDb/ipc/sessionCreatedBroadcast.js', () => ({ emitSessionCreated: h.emitted }));
 vi.mock('../controlPlane.js', () => ({ createAwbNodeClient: () => ({ rpc: h.rpc }) }));
@@ -38,14 +37,34 @@ vi.mock('../store.js', () => ({
 vi.mock('../../sidebarSettingsStore.js', () => ({
   loadSidebarSettingsSnapshot: () => ({ pinnedOrderIsAuthoritative: h.authoritative, pinnedOrder: h.pinnedOrder }),
 }));
-vi.mock('../../localDb/ipc/sessions.js', () => ({ broadcastSessionPatched: h.patched }));
-import { ownedLegacyTurns, startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
+vi.mock('../legacyPreferences.js', () => ({ hasConfirmedLegacyAwbPreferences: () => true, confirmLegacyAwbRuntime: () => true, ownsCompleteLegacyAwbData: () => false }));
+vi.mock('../legacyConversationMigrationClient.js', async () => {
+  const { createLegacyConversationMigrationDb } = await import('../legacyConversationMigrationDb.js');
+  return {
+    startLegacyConversationMigrationWorker: (sourcePath: string, targetPath: string, copyUiState: boolean) => {
+      const source = new Database(sourcePath, { readonly: true });
+      const target = new Database(targetPath);
+      const db = createLegacyConversationMigrationDb(source, target, copyUiState);
+      return {
+        hasRuntimeData: async () => db.hasRuntimeData(),
+        configureRuntimeState: async (enabled: boolean) => db.configureRuntimeState(enabled),
+        needsMigration: async () => db.needsMigration(),
+        prepare: async () => db.prepare(),
+        list: async () => db.list(),
+        apply: async (...args: Parameters<typeof db.apply>) => db.apply(...args),
+        complete: async () => db.complete(),
+        close: async () => { source.close(); target.close(); },
+      };
+    },
+  };
+});
+import { startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
+import { ownedLegacyTurns } from '../legacyConversationMigrationDb.js';
 import { AwbHttpError } from '../httpClient.js';
 
 beforeEach(() => {
   h.rpc.mockReset();
   h.emitted.mockReset();
-  h.patched.mockReset();
   h.pinnedOrder = [];
   h.authoritative = false;
   h.owner = 'test-a';
@@ -75,8 +94,8 @@ function prepareDb(id: string) {
 function initLegacyDb(engine: 'claude' | 'codex' = 'claude') {
   const source = prepareDb('local-v1');
   const insertSession = source.prepare(`
-    INSERT INTO sessions (id, status, source, awb_session_id, working_dir, model, pinned_at)
-    VALUES (?, 'active', 'desktop', ?, ?, 'old-model', 1234)
+    INSERT INTO sessions (id, status, source, awb_session_id, working_dir, model, pinned_at, title)
+    VALUES (?, 'active', 'desktop', ?, ?, 'old-model', 1234, 'Original title')
   `);
   insertSession.run('foreign', 'sess_foreign', 'awb://private-foreign');
   insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
@@ -119,11 +138,11 @@ it.each(['claude', 'codex'] as const)('preserves original rows for verified %s t
   });
   const dest = open(h.owner);
   try {
-    startAwbLegacyConversationRecovery(h.owner);
-    await vi.waitFor(() => expect(dest.prepare('SELECT key FROM migration_meta').all()).toHaveLength(1));
+    await startAwbLegacyConversationRecovery(h.owner);
+    await vi.waitFor(() => expect(dest.prepare("SELECT key FROM migration_meta WHERE value = 'done' AND key LIKE 'awb-legacy-upgrade-%'").all()).toHaveLength(1));
     expect(dest.prepare('SELECT id, working_dir, remote_host_id, title, model, pinned_at FROM sessions').all()).toEqual([{
       id: 'rebound',
-      title: 'verified user message',
+      title: 'Original title',
       model: 'old-model',
       pinned_at: 1234,
       working_dir: engine === 'codex' ? 'ssh://box/srv/code' : 'awb://current-workspace',
@@ -133,7 +152,7 @@ it.each(['claude', 'codex'] as const)('preserves original rows for verified %s t
       { id: 'user', content: JSON.stringify({ text: 'verified user message' }) },
       { id: 'answer', content: 'verified answer' },
     ]);
-    expect(h.emitted).toHaveBeenCalledWith('rebound');
+    expect(h.emitted).toHaveBeenCalledExactlyOnceWith('rebound', true);
   } finally {
     dest.close();
   }
@@ -145,11 +164,11 @@ it.each(['claude', 'codex'] as const)('preserves original rows for verified %s t
   }
 });
 
-it('does not query a different Server about the legacy database', () => {
+it('does not query a different Server about the legacy database', async () => {
   initLegacyDb();
   prepareDb(h.owner).close();
   h.endpoint = 'https://different.example.test';
-  startAwbLegacyConversationRecovery(h.owner);
+  await startAwbLegacyConversationRecovery(h.owner);
   expect(h.rpc).not.toHaveBeenCalled();
 });
 
@@ -175,9 +194,9 @@ it('restores later conversations even when an earlier lookup fails', async () =>
   });
   const dest = open(h.owner);
   try {
-    startAwbLegacyConversationRecovery(h.owner);
+    await expect(startAwbLegacyConversationRecovery(h.owner)).rejects.toThrow('旧数据迁移暂未完成');
     await vi.waitFor(() => expect(dest.prepare('SELECT id FROM sessions ORDER BY id').pluck().all()).toEqual(['new-in-2.0.0', 'rebound']));
-    expect(dest.prepare('SELECT key FROM migration_meta').pluck().all()).toEqual(['awb-legacy-conversations-v1']);
+    expect(dest.prepare("SELECT key FROM migration_meta WHERE key LIKE 'awb-legacy-upgrade-%'").pluck().all()).toEqual([]);
   } finally {
     dest.close();
   }
@@ -202,13 +221,14 @@ it('rejects conflicting turns and respects removed user boundaries', () => {
   expect(ownedLegacyTurns(rows, 'native', 'cc', 2000)).toEqual([]);
 });
 
-it.each([false, true])('repairs prior migration pins only when the new order allows it (%s)', async (authoritative) => {
+it.each([false, true])('repairs generated titles and pins without undoing user edits (%s)', async (authoritative) => {
   h.owner = `test-prior-pin-${authoritative}`;
   h.authoritative = authoritative;
   initLegacyDb();
   const dest = prepareDb(h.owner);
   try {
-    dest.prepare("INSERT INTO sessions (id, status, awb_session_id, updated_at) VALUES ('rebound','active','sess_current',1000)").run();
+    dest.prepare("INSERT INTO sessions (id, status, awb_session_id, updated_at, title) VALUES ('rebound','active','sess_current',1000,?)")
+      .run(authoritative ? 'New title' : 'verified user message');
     dest.prepare("INSERT INTO messages (id, session_id) VALUES ('user','rebound')").run();
     h.rpc.mockImplementation(async (method, params) => {
       if (method === 'session_get') {
@@ -218,11 +238,13 @@ it.each([false, true])('repairs prior migration pins only when the new order all
       if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
       throw new Error(`unexpected RPC: ${method}`);
     });
-    startAwbLegacyConversationRecovery(h.owner);
-    await vi.waitFor(() => expect(dest.prepare('SELECT key FROM migration_meta').all()).toHaveLength(1));
+    await startAwbLegacyConversationRecovery(h.owner);
+    await vi.waitFor(() => expect(dest.prepare("SELECT key FROM migration_meta WHERE value = 'done' AND key LIKE 'awb-legacy-upgrade-%'").all()).toHaveLength(1));
     expect(dest.prepare("SELECT pinned_at FROM sessions WHERE id = 'rebound'").pluck().get())
       .toBe(authoritative ? null : 1234);
-    expect(h.patched).toHaveBeenCalledTimes(authoritative ? 0 : 1);
+    expect(dest.prepare("SELECT title FROM sessions WHERE id = 'rebound'").pluck().get())
+      .toBe(authoritative ? 'New title' : 'Original title');
+    expect(h.emitted).toHaveBeenCalledTimes(authoritative ? 0 : 1);
   } finally {
     dest.close();
   }

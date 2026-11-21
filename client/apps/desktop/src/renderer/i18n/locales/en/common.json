@@ -4517,6 +4517,13 @@
     }
   },
   "localDbGate": {
+    "upgradeComplete": "Legacy migration complete",
+    "upgradeInProgress": "Migrating legacy data",
+    "upgradeSummary": "The previous database contains {{total}} conversations. {{migrated}} are present in this account. The remaining records are kept in the original database.",
+    "upgradeUnclaimedSettings": "Unclaimed settings remain on this device.",
+    "upgradeOtherData": "View other data kept in the original database",
+    "upgradeContinue": "Open Beatrice",
+    "upgradeProgress": "Checked {{checked}} of {{total}} conversations",
     "title": "Local data could not be opened",
     "description": "Retry, or return to the sign-in choices and select a mode again.",
     "retry": "Retry",

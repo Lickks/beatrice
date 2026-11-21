@@ -7236,6 +7236,10 @@ app.on('ready', async () => {
       ) {
         setCustomProviders([]);
       }
+      if (isAwbProductModeEnabled()) {
+        const { prepareLegacyAwbDatabase } = await import('./awb/legacyConversationRecovery.js');
+        await prepareLegacyAwbDatabase(userId);
+      }
       const user = authManager.getAuthState().user;
       if (user == null || user.id !== userId) return;
       // 首登轻量迁移(老 xdt-maker userData → Beatrice):内部自带 marker 防重入与
@@ -7267,16 +7271,8 @@ app.on('ready', async () => {
       // attempt 全部撞 "DbClient not ready",scheduler/embedding 永不启动 → renderer
       // 卡在 IPC 等待 → 白屏。
       if (isAwbProductModeEnabled()) {
-        try {
-          const { migrateLegacyAwbDatabasePreferences } = await import('./awb/legacyDatabasePreferences.js');
-          if (isLocalDbOwnerCurrent(getActiveAppSession(), userId, isAppSessionBoundaryPending())) {
-            migrateLegacyAwbDatabasePreferences(userId);
-          }
-        } catch (error) {
-          dbClientLog.warn('legacy database preference recovery will retry on next startup', {
-            code: (error as NodeJS.ErrnoException)?.code,
-          });
-        }
+        const { startAwbLegacyConversationRecovery } = await import('./awb/legacyConversationRecovery.js');
+        await startAwbLegacyConversationRecovery(userId);
       }
       const dbClientTakeover = await ensureLifecycleDbClient(userId);
       logStartupPhase('db-client-takeover');
@@ -7286,11 +7282,6 @@ app.on('ready', async () => {
           mode: dbClientTakeover.mode,
         });
         return;
-      }
-      if (isAwbProductModeEnabled()) {
-        void import('./awb/legacyConversationRecovery.js')
-          .then(({ startAwbLegacyConversationRecovery }) => startAwbLegacyConversationRecovery(userId))
-          .catch((error) => dbClientLog.warn('failed to start legacy conversation recovery', error));
       }
       if (dbClientTakeover.mode === 'unchanged') {
         // 副窗口会再次走 localDb.ensureReady；同 owner 的 lifecycle client 已由首个

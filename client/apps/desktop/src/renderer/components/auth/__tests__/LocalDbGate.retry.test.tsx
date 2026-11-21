@@ -43,6 +43,7 @@ import { LocalDbGate } from '../LocalDbGate';
 type ElectronApiStub = {
   localDb: {
     // #7146: keep recovery fixtures checked against the renderer IPC contract.
+    onLegacyUpgradeProgress?: ElectronAPI['localDb']['onLegacyUpgradeProgress'];
     ensureReady: ReturnType<typeof vi.fn<ElectronAPI['localDb']['ensureReady']>>;
   };
   appReadyForBot: ReturnType<typeof vi.fn>;
@@ -114,6 +115,27 @@ describe('LocalDbGate 有限重试', () => {
     stubElectronApi();
     renderGate();
     await flushAsync();
+    expect(screen.getByTestId('main-content')).toBeTruthy();
+  });
+
+  it('keeps the app behind the migration screen until the committed report is acknowledged', async () => {
+    const api = stubElectronApi();
+    let receive!: Parameters<ElectronAPI['localDb']['onLegacyUpgradeProgress']>[0];
+    api.localDb.onLegacyUpgradeProgress = listener => { receive = listener; return () => {}; };
+    let finish!: (value: Awaited<ReturnType<ElectronAPI['localDb']['ensureReady']>>) => void;
+    api.localDb.ensureReady.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    renderGate();
+    await act(async () => receive({ ownerId: 'user-1', checked: 1, total: 4 }));
+    expect(screen.getByRole('progressbar')).toBeTruthy();
+    expect(screen.queryByTestId('main-content')).toBeNull();
+    await act(async () => {
+      receive({ ownerId: 'user-1', checked: 4, total: 4, report: {
+        sourceSessions: 4, presentSessions: 3, unclaimedPreferences: false, remainingTables: [], tableCounts: [],
+      } });
+      finish({ ready: true });
+    });
+    expect(screen.queryByTestId('main-content')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'localDbGate.upgradeContinue' }));
     expect(screen.getByTestId('main-content')).toBeTruthy();
   });
 

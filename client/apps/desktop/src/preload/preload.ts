@@ -2010,6 +2010,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     mode: 'signed-out' | 'local' | 'cloud';
     dataOwnerId: string | null;
     restoreLegacyAwbPreferences?: boolean;
+    restoreCompleteLegacyAwbPreferences?: boolean;
     canEnterApp: boolean;
     isAuthenticated: boolean;
     isCanary: boolean;
@@ -5441,6 +5442,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
        *  下次打开时 ensureInitialMessages 从 DB 重拉,error 卡正常浮现。 */
       onErrorPersisted: createIpcFanOut('local-db:session:error-persisted'),
     },
+    onLegacyUpgradeProgress: createIpcFanOut('local-db:legacy-upgrade-progress'),
     sessionsPush: {
       /** Broadcast: main 端创建 session 后通知 (e.g. feishu /ctr New 接管时
        *  maker.createSession 创建)。renderer 用这个触发 sidebar 重拉。 */

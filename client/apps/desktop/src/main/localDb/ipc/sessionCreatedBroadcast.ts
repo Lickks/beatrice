@@ -10,12 +10,13 @@ import { BrowserWindow } from 'electron';
 
 import { tapWindowBroadcast } from '../../device-link/broadcast-tap';
 
-export function emitSessionCreated(sessionId: string): void {
-  tapWindowBroadcast('local-db:sessions:created', { sessionId });
+export function emitSessionCreated(sessionId: string, refreshExisting = false): void {
+  const payload = refreshExisting ? { sessionId, refreshExisting } : { sessionId };
+  tapWindowBroadcast('local-db:sessions:created', payload);
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;
     try {
-      win.webContents.send('local-db:sessions:created', { sessionId });
+      win.webContents.send('local-db:sessions:created', payload);
     } catch {
       // best-effort UI refresh, 失败不影响业务
     }

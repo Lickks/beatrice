@@ -15,7 +15,7 @@ import { isSidebarWindow } from '@/lib/sidebarWindow';
  * 本 context 把「已可进应用但主功能区还不能画」收成一个 coverHeld：
  * splash / 品牌层在 coverHeld 期间不得退场；副窗不走 splash，也不持盖。
  */
-export type LocalDbGateStatus = 'pending' | 'ready' | 'fatal';
+export type LocalDbGateStatus = 'pending' | 'ready' | 'fatal' | 'upgrading';
 
 export interface AppShellCoverContextValue {
   /** 主界面还不能画，启动 / 登录加载盖必须留着。 */

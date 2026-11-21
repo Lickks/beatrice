@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { LocalDbFatalScreen } from '@/components/error/LocalDbFatalScreen';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
+import type { LegacyUpgradeProgress, LegacyUpgradeReport } from '../../../shared/legacyUpgradeProgress';
 import { formatBytes } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
 
 const log = createLogger('LocalDbGate');
@@ -27,6 +28,7 @@ const shownDbSlimmingResultIds = new Set<string>();
 type GateDecision =
   | { phase: 'checking' }
   | { phase: 'ready' }
+  | { phase: 'review'; report: LegacyUpgradeReport }
   | { phase: 'fatal'; code?: string; message?: string };
 
 /**
@@ -45,6 +47,7 @@ export function LocalDbGate() {
   const { reportLocalDbGate } = useAppShellCover();
   const navigate = useNavigate();
   const [decision, setDecision] = useState<GateDecision>({ phase: 'checking' });
+  const [migration, setMigration] = useState<LegacyUpgradeProgress | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const retryCountRef = useRef(0);
   const previousOwnerIdRef = useRef<string | null>(null);
@@ -67,6 +70,13 @@ export function LocalDbGate() {
       };
     }
 
+    let progress: LegacyUpgradeProgress | undefined;
+    setMigration(null);
+    const unsubscribe = window.electronAPI.localDb.onLegacyUpgradeProgress?.((next) => {
+      if (cancelled || next.ownerId !== ownerId) return;
+      progress = next;
+      setMigration(next);
+    });
     (async () => {
      const attemptStartedAt = performance.now();
      try {
@@ -119,7 +129,10 @@ export function LocalDbGate() {
       });
 
       retryCountRef.current = 0;
-      setDecision({ phase: 'ready' });
+      if (!cancelled) {
+        const report = progress?.report;
+        setDecision(report ? { phase: 'review', report } : { phase: 'ready' });
+      }
      } catch (err) {
        // ensureReady IPC reject（典型：DbClient 未就绪）不能让 async 异常静默
        // 冒泡、decision 永远停在 'checking' → 永久黑屏。但一次挫折也不能直接
@@ -141,6 +154,7 @@ export function LocalDbGate() {
 
     return () => {
       cancelled = true;
+      unsubscribe?.();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
     // 依赖 user.id——切账号 blank;同账号 refresh 不因对象引用变化卸载 Outlet。
@@ -148,7 +162,9 @@ export function LocalDbGate() {
   }, [dataOwnerId, retryNonce, t]);
 
   useEffect(() => {
-    if (!dataOwnerId || decision.phase === 'checking') {
+    if (dataOwnerId && (decision.phase === 'review' || (decision.phase === 'checking' && migration?.ownerId === dataOwnerId))) {
+      reportLocalDbGate('upgrading');
+    } else if (!dataOwnerId || decision.phase === 'checking') {
       reportLocalDbGate('pending');
     } else if (decision.phase === 'fatal') {
       reportLocalDbGate('fatal');
@@ -158,7 +174,56 @@ export function LocalDbGate() {
     return () => {
       reportLocalDbGate('pending');
     };
-  }, [dataOwnerId, decision, reportLocalDbGate]);
+  }, [dataOwnerId, decision, migration?.ownerId, reportLocalDbGate]);
+
+  if (dataOwnerId && (decision.phase === 'review' || (decision.phase === 'checking' && migration?.ownerId === dataOwnerId))) {
+    const report = decision.phase === 'review' ? decision.report : undefined;
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--surface-base)] px-6">
+        <section className="w-full max-w-md space-y-4" aria-live="polite">
+          <h1 className="text-xl font-semibold">
+            {t(report ? 'localDbGate.upgradeComplete' : 'localDbGate.upgradeInProgress')}
+          </h1>
+          {report ? (
+            <>
+              <p>{t('localDbGate.upgradeSummary', { migrated: report.presentSessions, total: report.sourceSessions })}</p>
+              {report.unclaimedPreferences && <p>{t('localDbGate.upgradeUnclaimedSettings')}</p>}
+              {report.remainingTables.length > 0 && (
+                <details>
+                  <summary>{t('localDbGate.upgradeOtherData')}</summary>
+                  <ul className="pl-4 text-sm">
+                    {report.remainingTables.map(table => {
+                      const count = report.tableCounts.find(row => row.table === table);
+                      return <li key={table}>{table}{count ? ` · ${count.matching}/${count.source}` : ''}</li>;
+                    })}
+                  </ul>
+                </details>
+              )}
+              <button className="rounded bg-primary px-4 py-2 text-primary-foreground" onClick={() => setDecision({ phase: 'ready' })}>
+                {t('localDbGate.upgradeContinue')}
+              </button>
+            </>
+          ) : (
+            <>
+              {migration && migration.total > 0 ? (
+                <>
+                  <progress className="w-full" max={migration.total} value={migration.checked} />
+                  <p>{t('localDbGate.upgradeProgress', { checked: migration.checked, total: migration.total })}</p>
+                </>
+              ) : <progress className="w-full" />}
+              <button className="rounded border px-4 py-2" onClick={() => {
+                const leave = mode === 'local' ? exitLocalMode() : logout();
+                void leave.then(() => navigate('/login', { replace: true }))
+                  .catch(error => log.warn('failed to leave during local upgrade', error));
+              }}>
+                {t('localDbGate.backToLogin')}
+              </button>
+            </>
+          )}
+        </section>
+      </main>
+    );
+  }
 
   if (!dataOwnerId || decision.phase === 'checking') {
     // 主界面还不能画。视觉盖由 AppShellCover + Splash / 品牌层承接
