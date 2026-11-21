@@ -20,6 +20,7 @@ export async function stageLegacyDatabaseSnapshot(
       throw new Error('旧数据库副本未通过完整性检查。');
     }
     staged.pragma('journal_mode = DELETE');
+    staged.exec('CREATE TABLE IF NOT EXISTS migration_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     staged.prepare('INSERT OR REPLACE INTO migration_meta (key, value) VALUES (?, ?)').run(ADOPTED_LEGACY_DATABASE_KEY, 'done');
   } finally {
     staged.close();

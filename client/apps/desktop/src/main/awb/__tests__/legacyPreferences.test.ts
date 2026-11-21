@@ -5,11 +5,10 @@ import path from 'node:path';
 
 import { expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ dir: '', confirm: vi.fn(() => 0) }));
+const state = vi.hoisted(() => ({ dir: '' }));
 
 vi.mock('electron', () => ({
-  app: { getPath: () => state.dir, getLocale: () => 'zh-CN' },
-  dialog: { showMessageBoxSync: state.confirm },
+  app: { getPath: () => state.dir },
 }));
 vi.mock('../../appSessionState.js', async () => {
   const { createHash } = await import('node:crypto');
@@ -21,36 +20,32 @@ vi.mock('../../appSessionState.js', async () => {
 vi.mock('../../localDb/index.js', () => ({ getDbPathForUser: () => `${state.dir}/legacy.db` }));
 vi.mock('../store.js', () => ({
   awbDataOwnerId: ({ user }: { user: string }) => user,
-  readAwbState: () => ({ legacyRecoveryControlPlaneUrl: 'https://original.test' }),
-  resolveAwbControlPlaneUrl: ({ controlPlaneUrl }: { controlPlaneUrl: string }) => controlPlaneUrl,
 }));
 
 import { hasConfirmedLegacyAwbPreferences, migrateLegacyAwbPreferences } from '../legacyPreferences.js';
 
-it('does not ask the user to assign shared settings and honors a completed claim only for its owner', () => {
+it('copies missing preferences for the first account and leaves later accounts untouched', () => {
   state.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-prefs-'));
-  const credentials = (user: string, controlPlaneUrl = 'https://original.test') => ({
+  const credentials = (user: string) => ({
     user, operator: user, displayName: user, nodeId: 'node', nodeUrl: 'https://node.test',
-    nodeAccessToken: 'test', nodeExpiresAt: 1, controlPlaneUrl,
+    nodeAccessToken: 'test', nodeExpiresAt: 1, controlPlaneUrl: 'https://example.test',
   });
-  const marker = path.join(state.dir, 'legacy-awb-preferences-owner-v1.json');
-  const ownerKey = createHash('sha256').update('account-a').digest('hex').slice(0, 20);
+  const root = (owner: string) => path.join(state.dir, 'owners', createHash('sha256').update(owner).digest('hex').slice(0, 20));
   try {
+    fs.mkdirSync(root('local-v1'), { recursive: true });
+    fs.mkdirSync(root('account-a'), { recursive: true });
+    fs.writeFileSync(path.join(root('local-v1'), 'memory-settings.json'), '{"enabled":true}');
+    fs.writeFileSync(path.join(root('local-v1'), 'sidebar-settings.json'), '{"pinnedOrder":["old"],"hiddenProjectKeys":["old-project"]}');
+    const sidebar = path.join(root('account-a'), 'sidebar-settings.json');
+    fs.writeFileSync(sidebar, '{"pinnedOrder":["current"]}');
     fs.writeFileSync(path.join(state.dir, 'legacy.db'), '');
     migrateLegacyAwbPreferences(credentials('account-a'));
-    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(false);
-    expect(fs.existsSync(marker)).toBe(false);
-    fs.writeFileSync(marker, JSON.stringify({ ownerKey, filesComplete: true, exclusive: true }));
-    migrateLegacyAwbPreferences(credentials('account-a'));
-    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(false);
-    fs.writeFileSync(marker, JSON.stringify({ ownerKey, filesComplete: true }));
+    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(true);
+    expect(fs.readFileSync(path.join(root('account-a'), 'memory-settings.json'), 'utf8')).toBe('{"enabled":true}');
+    expect(JSON.parse(fs.readFileSync(sidebar, 'utf8'))).toEqual({ pinnedOrder: ['current'], hiddenProjectKeys: ['old-project'] });
     migrateLegacyAwbPreferences(credentials('account-b'));
     expect(hasConfirmedLegacyAwbPreferences('account-b')).toBe(false);
-    migrateLegacyAwbPreferences(credentials('account-a','https://other.test'));
-    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(false);
-    migrateLegacyAwbPreferences(credentials('account-a'));
-    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(true);
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(fs.existsSync(root('account-b'))).toBe(false);
   } finally {
     fs.rmSync(state.dir, { recursive: true, force: true });
   }

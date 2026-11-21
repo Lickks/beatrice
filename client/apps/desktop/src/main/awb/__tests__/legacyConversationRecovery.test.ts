@@ -3,248 +3,131 @@ import os from 'node:os';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
-import { getTableColumns } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { messages, sessions } from '../../localDb/schema.js';
-
-const h = vi.hoisted(() => ({
-  rpc: vi.fn(),
-  emitted: vi.fn(),
-  pinnedOrder: [] as string[],
-  authoritative: false,
-  owner: 'test-a',
-  endpoint: 'https://known.example.test',
-  dir: '',
+const state = vi.hoisted(() => ({ dir: '', owner: 'account', progress: vi.fn() }));
+vi.mock('electron', () => ({
+  BrowserWindow: {
+    getAllWindows: () => [{
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: state.progress },
+    }],
+  },
 }));
-
 vi.mock('../../appSessionState.js', () => ({
-  activeOwnerScopeKey: () => h.owner,
-  getActiveAppSession: () => ({ dataOwnerId: h.owner }),
+  activeOwnerScopeKey: () => state.owner,
+  getActiveAppSession: () => ({ dataOwnerId: state.owner }),
   isAppSessionBoundaryPending: () => false,
   LOCAL_DATA_OWNER_ID: 'local-v1',
 }));
-vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
-vi.mock('../../localDb/index.js', () => ({ getDbPathForUser: (userId: string) => `${h.dir}/${userId}.db` }));
-vi.mock('../../localDb/ipc/sessionCreatedBroadcast.js', () => ({ emitSessionCreated: h.emitted }));
-vi.mock('../controlPlane.js', () => ({ createAwbNodeClient: () => ({ rpc: h.rpc }) }));
-vi.mock('../store.js', () => ({
-  readAwbSessionCredentials: () => ({ user: h.owner }),
-  readAwbState: () => ({ legacyRecoveryControlPlaneUrl: 'https://known.example.test' }),
-  resolveAwbControlPlaneUrl: () => h.endpoint,
-  awbDataOwnerId: ({ user }: { user: string }) => user,
+vi.mock('../../localDb/index.js', () => ({ getDbPathForUser: (owner: string) => path.join(state.dir, owner + '.db') }));
+vi.mock('../legacyPreferences.js', () => ({
+  hasConfirmedLegacyAwbPreferences: (owner: string) => owner === 'account',
+  copyLegacyAwbPreferences: vi.fn(),
+  copyLegacyAwbFiles: vi.fn(),
 }));
-vi.mock('../../sidebarSettingsStore.js', () => ({
-  loadSidebarSettingsSnapshot: () => ({ pinnedOrderIsAuthoritative: h.authoritative, pinnedOrder: h.pinnedOrder }),
-}));
-vi.mock('../legacyPreferences.js', () => ({ hasConfirmedLegacyAwbPreferences: () => true }));
 vi.mock('../legacyConversationMigrationClient.js', async () => {
   const { createLegacyConversationMigrationDb } = await import('../legacyConversationMigrationDb.js');
+  const { stageLegacyDatabaseSnapshot } = await import('../legacyUpgradeSnapshot.js');
   return {
-    startLegacyConversationMigrationWorker: (sourcePath: string, targetPath: string, copyUiState: boolean) => {
-      const source = new Database(sourcePath, { readonly: true });
-      const target = new Database(targetPath);
-      const db = createLegacyConversationMigrationDb(source, target, copyUiState);
+    startLegacyConversationMigrationWorker: (sourcePath: string, targetPath: string) => {
+      const source = new Database(sourcePath, { readonly: true, fileMustExist: true });
       return {
-        adopted: async () => db.adopted(),
-        needsMigration: async () => db.needsMigration(),
-        prepare: async () => db.prepare(),
-        list: async () => db.list(),
-        apply: async (...args: Parameters<typeof db.apply>) => db.apply(...args),
-        complete: async () => db.complete(),
-        close: async () => { source.close(); target.close(); },
+        stageSnapshot: (staging: string) => stageLegacyDatabaseSnapshot(Database, source, staging),
+        migrate: async () => {
+          const target = new Database(targetPath, { fileMustExist: true });
+          try {
+            return createLegacyConversationMigrationDb(source, target).migrate();
+          } finally {
+            target.close();
+          }
+        },
+        close: async () => { source.close(); },
       };
     },
   };
 });
-import { startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
-import { ownedLegacyTurns } from '../legacyConversationMigrationDb.js';
-import { AwbHttpError } from '../httpClient.js';
 
-beforeEach(() => {
-  h.rpc.mockReset();
-  h.emitted.mockReset();
-  h.pinnedOrder = [];
-  h.authoritative = false;
-  h.owner = 'test-a';
-  h.endpoint = 'https://known.example.test';
-  h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awb-history-recovery-'));
-});
+import { adoptLegacyDatabaseForOwner, startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
 
-afterEach(() => fs.rmSync(h.dir, { recursive: true, force: true }));
-
-function open(id: string) {
-  return new Database(path.join(h.dir, `${id}.db`));
+function open(owner: string) {
+  return new Database(path.join(state.dir, owner + '.db'));
 }
 
-function prepareDb(id: string) {
-  const db = open(id);
-  const sessionColumns = Object.values(getTableColumns(sessions))
-    .map(({ name }) => name === 'id' ? 'id TEXT PRIMARY KEY' : name);
-  const messageColumns = Object.values(getTableColumns(messages)).map(({ name }) => name);
+function init(owner: string) {
+  const db = open(owner);
   db.exec(`
-    CREATE TABLE sessions (${sessionColumns.join(', ')});
-    CREATE TABLE messages (${messageColumns.join(', ')});
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, status TEXT, source TEXT, title TEXT, pinned_at INTEGER, cleared_at INTEGER);
+    CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, created_at INTEGER, rewind_at INTEGER);
     CREATE TABLE migration_meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE daily_spend (day TEXT PRIMARY KEY, cost REAL);
+    CREATE TABLE schedules (id TEXT PRIMARY KEY, status TEXT, next_fire_at INTEGER);
   `);
   return db;
 }
 
-function initLegacyDb(engine: 'claude' | 'codex' = 'claude') {
-  const source = prepareDb('local-v1');
-  const insertSession = source.prepare(`
-    INSERT INTO sessions (id, status, source, awb_session_id, working_dir, model, pinned_at, title)
-    VALUES (?, 'active', 'desktop', ?, ?, 'old-model', 1234, 'Original title')
+beforeEach(() => {
+  state.owner = 'account';
+  state.progress.mockClear();
+  state.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awb-history-recovery-'));
+  const source = init('local-v1');
+  source.exec(`
+    CREATE TABLE legacy_extra (id TEXT PRIMARY KEY, data TEXT);
+    INSERT INTO legacy_extra VALUES ('extra', 'original data');
+    INSERT INTO sessions VALUES ('old', 'active', 'desktop', 'Original title', 123, NULL);
+    INSERT INTO messages VALUES ('message', 'old', 'user', 'Stored message', 456, NULL);
+    INSERT INTO schedules VALUES ('schedule', 'active', 456);
+    INSERT INTO daily_spend VALUES ('2026-11-01', 1.0);
   `);
-  insertSession.run('foreign', 'sess_foreign', 'awb://private-foreign');
-  insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
-  const insertMessage = source.prepare(`
-    INSERT INTO messages (id, client_id, session_id, role, content, created_at, rewind_at, agent_meta)
-    VALUES (?, ?, 'rebound', ?, ?, 1000, ?, ?)
-  `);
-  const anchor = engine === 'codex' ? { turnCompleted: true, nativeForkAnchor: { sdkSessionId: 'native', id: 'turn-1', kind: 'turn', agentKind: 'codex' } } : { sdkSessionId: 'native' };
-  insertMessage.run('old-user', 'old-user', 'user', 'other account message', null, JSON.stringify({ sdkSessionId: 'native' }));
-  insertMessage.run('old-answer', 'old-answer', 'assistant', 'other account answer', null, null);
-  insertMessage.run('user', 'user', 'user', JSON.stringify({ text: 'verified user message' }), null, null);
-  insertMessage.run('answer', 'answer', 'assistant', 'verified answer', null, JSON.stringify(anchor));
-  insertMessage.run('rewound', 'rewound', 'assistant', 'rewound answer', 2000, JSON.stringify(anchor));
   source.close();
-}
+});
 
-it.each(['claude', 'codex'] as const)('preserves original rows for verified %s turns without reading transcript content', async (engine) => {
-  h.owner = `test-${engine}`;
-  initLegacyDb(engine);
-  if (engine === 'codex') {
-    const legacy = open('local-v1');
-    try {
-      legacy.prepare("UPDATE sessions SET working_dir = ? WHERE id = 'rebound'").run('ssh://box/srv/code');
-    } finally {
-      legacy.close();
-    }
-  }
-  prepareDb(h.owner).close();
-  h.rpc.mockImplementation(async (method, params) => {
-    if (method === 'session_get') {
-      if (params.session_id !== 'sess_current') throw new AwbHttpError('not found', 'not_found', 404);
-      return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine, resume_id: 'native', workspace_name: engine === 'codex' ? 'ssh-box-srv-code' : 'current-workspace' };
-    }
-    if (method === 'transcript_list') {
-      return { files: [{ path: engine === 'claude' ? '/projects/native.jsonl' : '/sessions/rollout-native.jsonl' }] };
-    }
-    if (method === 'transcript_list') return { files: [{ path: engine === 'codex' ? '/sessions/rollout-native.jsonl' : '/projects/native.jsonl' }], truncated: false };
-    if (method === 'ssh_host_list') return { hosts: [{ id: 'box', projects: [{ dir: '/srv/code' }] }] };
-    throw new Error(`unexpected RPC: ${method}`);
-  });
-  const dest = open(h.owner);
+afterEach(() => fs.rmSync(state.dir, { recursive: true, force: true }));
+
+it('adopts the complete database before opening it on a direct upgrade', async () => {
+  await adoptLegacyDatabaseForOwner('account');
+  await startAwbLegacyConversationRecovery('account');
+
+  const db = open('account');
   try {
-    await startAwbLegacyConversationRecovery(h.owner);
-    await vi.waitFor(() => expect(dest.prepare("SELECT key FROM migration_meta WHERE value = 'done' AND key LIKE 'awb-legacy-upgrade-%'").all()).toHaveLength(1));
-    expect(dest.prepare('SELECT id, working_dir, remote_host_id, title, model, pinned_at FROM sessions').all()).toEqual([{
-      id: 'rebound',
-      title: 'Original title',
-      model: 'old-model',
-      pinned_at: 1234,
-      working_dir: engine === 'codex' ? 'ssh://box/srv/code' : 'awb://current-workspace',
-      remote_host_id: engine === 'codex' ? 'box' : 'awb',
-    }]);
-    expect(dest.prepare('SELECT id, content FROM messages ORDER BY rowid').all()).toEqual([
-      { id: 'user', content: JSON.stringify({ text: 'verified user message' }) },
-      { id: 'answer', content: 'verified answer' },
+    expect(db.prepare('SELECT data FROM legacy_extra').pluck().get()).toBe('original data');
+    expect(db.prepare('SELECT title, pinned_at FROM sessions').get()).toEqual({ title: 'Original title', pinned_at: 123 });
+    expect(db.prepare('SELECT status FROM schedules').pluck().get()).toBe('paused');
+    expect(state.progress).toHaveBeenLastCalledWith('local-db:legacy-upgrade-progress', expect.objectContaining({
+      report: expect.objectContaining({ sourceSessions: 1, presentSessions: 1 }),
+    }));
+  } finally {
+    db.close();
+  }
+});
+
+it('fills in a 2.0.x profile locally and leaves the active account data intact on retry', async () => {
+  const db = init('account');
+  db.exec(`
+    INSERT INTO sessions VALUES ('new', 'active', 'desktop', 'New title', NULL, NULL);
+    INSERT INTO sessions VALUES ('old', 'active', 'desktop', 'Changed title', NULL, NULL);
+  `);
+  try {
+    await adoptLegacyDatabaseForOwner('account');
+    await startAwbLegacyConversationRecovery('account');
+    expect(db.prepare('SELECT title, pinned_at FROM sessions ORDER BY id').all()).toEqual([
+      { title: 'New title', pinned_at: null },
+      { title: 'Changed title', pinned_at: 123 },
     ]);
-    expect(h.emitted).toHaveBeenCalledExactlyOnceWith('rebound', true);
+    expect(db.prepare('SELECT content FROM messages').pluck().get()).toBe('Stored message');
+    expect(db.prepare('SELECT cost FROM daily_spend').pluck().get()).toBe(1);
+    expect(db.prepare('SELECT status FROM schedules').pluck().get()).toBe('paused');
+    db.exec("UPDATE schedules SET status = 'active'");
+    await startAwbLegacyConversationRecovery('account');
+    expect(db.prepare('SELECT status FROM schedules').pluck().get()).toBe('active');
   } finally {
-    dest.close();
-  }
-  const legacy = open('local-v1');
-  try {
-    expect(legacy.prepare('SELECT COUNT(*) FROM messages').pluck().get()).toBe(5);
-  } finally {
-    legacy.close();
-  }
-});
-
-it('does not query a different Server about the legacy database', async () => {
-  initLegacyDb();
-  prepareDb(h.owner).close();
-  h.endpoint = 'https://different.example.test';
-  await startAwbLegacyConversationRecovery(h.owner);
-  expect(h.rpc).not.toHaveBeenCalled();
-});
-
-it('restores later conversations even when an earlier lookup fails', async () => {
-  h.owner = 'test-continue-after-error';
-  initLegacyDb();
-  const legacy = open('local-v1');
-  legacy.prepare("UPDATE sessions SET updated_at = 2000 WHERE id = 'foreign'").run();
-  legacy.close();
-  const upgraded = prepareDb(h.owner);
-  upgraded.prepare("INSERT INTO sessions (id, title) VALUES ('new-in-2.0.0', 'Existing conversation')").run();
-  upgraded.prepare("INSERT INTO migration_meta (key, value) VALUES ('awb-legacy-conversations-v1', 'done')").run();
-  upgraded.close();
-  h.rpc.mockImplementation(async (method, params) => {
-    if (method === 'session_get' && params.session_id === 'sess_foreign') {
-      throw new AwbHttpError('timed out', 'rpc_timeout');
-    }
-    if (method === 'session_get') {
-      return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
-    }
-    if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
-    throw new Error(`unexpected RPC: ${method}`);
-  });
-  const dest = open(h.owner);
-  try {
-    await expect(startAwbLegacyConversationRecovery(h.owner)).rejects.toThrow('旧数据迁移暂未完成');
-    await vi.waitFor(() => expect(dest.prepare('SELECT id FROM sessions ORDER BY id').pluck().all()).toEqual(['new-in-2.0.0', 'rebound']));
-    expect(dest.prepare("SELECT key FROM migration_meta WHERE key LIKE 'awb-legacy-upgrade-%'").pluck().all()).toEqual([]);
-  } finally {
-    dest.close();
+    db.close();
   }
 });
 
-it('rejects conflicting turns and respects removed user boundaries', () => {
-  const row = (id: string, role: 'user' | 'assistant', sdkSessionId?: string, rewindAt?: number) => ({
-    id, clientId: id, sessionId: 'rebound', role, content: id,
-    agentMeta: sdkSessionId ? JSON.stringify({ sdkSessionId }) : null,
-    rewindAt, createdAt: 1000,
-  });
-  const rows = [
-    row('foreign-user', 'user', 'foreign'),
-    row('late-answer', 'assistant', 'native'),
-    row('unverified-user', 'user'),
-    row('removed-user', 'user', undefined, 1500),
-    row('orphan-answer', 'assistant', 'native'),
-    row('verified-user', 'user'),
-    row('verified-answer', 'assistant', 'native'),
-  ];
-  expect(ownedLegacyTurns(rows, 'native', 'cc', 0).map(({ id }) => id)).toEqual(['verified-user', 'verified-answer']);
-  expect(ownedLegacyTurns(rows, 'native', 'cc', 2000)).toEqual([]);
-});
-
-it.each([false, true])('repairs generated titles and pins without undoing user edits (%s)', async (authoritative) => {
-  h.owner = `test-prior-pin-${authoritative}`;
-  h.authoritative = authoritative;
-  initLegacyDb();
-  const dest = prepareDb(h.owner);
-  try {
-    dest.prepare("INSERT INTO sessions (id, status, awb_session_id, updated_at, title) VALUES ('rebound','active','sess_current',1000,?)")
-      .run(authoritative ? 'New title' : 'verified user message');
-    dest.prepare("INSERT INTO messages (id, session_id) VALUES ('user','rebound')").run();
-    h.rpc.mockImplementation(async (method, params) => {
-      if (method === 'session_get') {
-        if (params.session_id === 'sess_foreign') throw new AwbHttpError('not found', 'not_found', 404);
-        return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
-      }
-      if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
-      throw new Error(`unexpected RPC: ${method}`);
-    });
-    await startAwbLegacyConversationRecovery(h.owner);
-    await vi.waitFor(() => expect(dest.prepare("SELECT key FROM migration_meta WHERE value = 'done' AND key LIKE 'awb-legacy-upgrade-%'").all()).toHaveLength(1));
-    expect(dest.prepare("SELECT pinned_at FROM sessions WHERE id = 'rebound'").pluck().get())
-      .toBe(authoritative ? null : 1234);
-    expect(dest.prepare("SELECT title FROM sessions WHERE id = 'rebound'").pluck().get())
-      .toBe(authoritative ? 'New title' : 'Original title');
-    expect(h.emitted).toHaveBeenCalledTimes(authoritative ? 0 : 1);
-  } finally {
-    dest.close();
-  }
+it('does not reuse the upgrade for a later account', async () => {
+  state.owner = 'another';
+  await adoptLegacyDatabaseForOwner('another');
+  await startAwbLegacyConversationRecovery('another');
+  expect(fs.existsSync(path.join(state.dir, 'another.db'))).toBe(false);
 });

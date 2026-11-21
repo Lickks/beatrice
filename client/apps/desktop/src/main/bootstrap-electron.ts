@@ -6957,6 +6957,12 @@ async function runSmokeTest(
   resultFile: string | null,
 ): Promise<void> {
   try {
+    const legacyFixture = process.argv.includes('--smoke-legacy-fixture');
+    if (app.isPackaged && legacyFixture && process.argv.includes('--smoke-legacy-direct')) {
+      const { LEGACY_MIGRATION_FIXTURE_SOURCE } = await import('./awb/legacyMigrationPackagedSmoke.js');
+      const { installLegacyDatabaseSnapshot } = await import('./awb/legacyConversationRecovery.js');
+      await installLegacyDatabaseSnapshot(getDbPathForUser(LEGACY_MIGRATION_FIXTURE_SOURCE), getDbPathForUser(userId), () => true);
+    }
     const result = await localDbEnsureReady(userId);
     if (!result.ready) {
       process.stderr.write(
@@ -6978,15 +6984,15 @@ async function runSmokeTest(
     const metaCount = (
       db.prepare('SELECT COUNT(*) AS c FROM migration_meta').get() as { c: number }
     ).c;
-    if (app.isPackaged) {
-      const { runLegacyMigrationPackagedSmoke } = await import('./awb/legacyMigrationPackagedSmoke.js');
-      await runLegacyMigrationPackagedSmoke(db, process.argv.includes('--smoke-legacy-fixture'));
-    }
+    const legacyReport = app.isPackaged
+      ? await (await import('./awb/legacyMigrationPackagedSmoke.js')).runLegacyMigrationPackagedSmoke(db, legacyFixture)
+      : undefined;
     const pluginStorageResult = pluginStorage ? await runPluginStorageSmoke(userId) : undefined;
     const payload = {
       ok: true,
       schema_version: schemaVersion,
       ...(app.isPackaged ? { legacy_worker: true } : {}),
+      ...(legacyFixture ? { legacy_report: legacyReport } : {}),
       tables: {
         sessions: sessionsCount,
         messages: messagesCount,
@@ -7240,6 +7246,10 @@ app.on('ready', async () => {
         })
       ) {
         setCustomProviders([]);
+      }
+      if (isAwbProductModeEnabled()) {
+        const { adoptLegacyDatabaseForOwner } = await import('./awb/legacyConversationRecovery.js');
+        await adoptLegacyDatabaseForOwner(userId);
       }
       const user = authManager.getAuthState().user;
       if (user == null || user.id !== userId) return;

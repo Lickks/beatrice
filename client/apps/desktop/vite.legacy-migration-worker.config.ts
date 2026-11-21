@@ -1,8 +1,6 @@
 import { defineConfig } from 'vite';
 
-// The migration worker uses Drizzle for its compound SQLite writes.
-// Bundle that adapter together with its core; only the native SQLite driver
-// is loaded separately using the module path supplied by the main process.
+// Resolve the desktop SQLite worker's dependencies for Node.
 export default defineConfig({
   resolve: {
     conditions: ['node'],

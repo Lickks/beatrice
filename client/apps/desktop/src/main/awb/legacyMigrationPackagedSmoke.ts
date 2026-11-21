@@ -5,14 +5,14 @@ import { createBetterSqliteDatabase } from '../localDb/betterSqliteFactory.js';
 import { getDbPathForUser } from '../localDb/index.js';
 import { startLegacyConversationMigrationWorker } from './legacyConversationMigrationClient.js';
 
-const FIXTURE_SOURCE = '__smoke_legacy_source__';
+export const LEGACY_MIGRATION_FIXTURE_SOURCE = '__smoke_legacy_source__';
 const KEEP = '__legacy_smoke_keep__';
 const RESTORE = '__legacy_smoke_restore__';
 
 /** Exercise the packaged worker and its actual SQLite adapter. Record IDs
  * added here are confined to the launcher’s temporary userData directory. */
-export async function runLegacyMigrationPackagedSmoke(db: Database.Database, useProfileFixture: boolean): Promise<void> {
-  const sourcePath = getDbPathForUser(FIXTURE_SOURCE);
+export async function runLegacyMigrationPackagedSmoke(db: Database.Database, useProfileFixture: boolean) {
+  const sourcePath = getDbPathForUser(LEGACY_MIGRATION_FIXTURE_SOURCE);
   if (useProfileFixture) {
     if (!fs.existsSync(sourcePath)) throw new Error('Missing legacy smoke database fixture');
   } else {
@@ -36,32 +36,21 @@ export async function runLegacyMigrationPackagedSmoke(db: Database.Database, use
 
   const existing = db.prepare("SELECT id,title FROM sessions WHERE status = 'active' ORDER BY created_at DESC LIMIT 1")
     .get() as { id: string; title: string } | undefined;
-  const beforeMessages = db.prepare('SELECT COUNT(*) FROM messages').pluck().get() as number;
-  const worker = startLegacyConversationMigrationWorker(sourcePath, db.name, true, () => true);
+  const worker = startLegacyConversationMigrationWorker(sourcePath, db.name, () => true);
   try {
-    await worker.configureExclusive();
-    if (!useProfileFixture) {
-      const original = (await worker.list()).find(candidate => candidate.id === RESTORE);
-      if (!original || await worker.apply(original, {
-        id: 'sess_smoke', title: RESTORE, engine: 'claude', resume_id: 'native-smoke',
-        workspace_name: 'fixture', created_at: '1970-01-01T00:00:00Z',
-      }, 'awb://fixture', false) !== 'restored') {
-        throw new Error('Packaged legacy worker failed to write a verified conversation');
-      }
+    const report = await worker.migrate();
+    if (!report || await worker.migrate() !== null) throw new Error('Legacy worker did not commit the smoke migration');
+    if (report.presentSessions !== report.sourceSessions || !report.sourceSessions) {
+      throw new Error(`Legacy worker restored ${report.presentSessions}/${report.sourceSessions} conversations`);
     }
-    await worker.mergeExclusive();
-    const report = await worker.complete();
-    if (await worker.needsMigration() || report.presentSessions === 0) throw new Error('Legacy worker did not commit the smoke merge');
     if (!useProfileFixture && (
       db.prepare('SELECT title FROM sessions WHERE id = ?').pluck().get(RESTORE) !== 'original title'
       || db.prepare('SELECT content FROM messages WHERE id = ?').pluck().get(RESTORE) !== 'original message'
     )) throw new Error('Legacy worker did not preserve the original conversation');
-    if (useProfileFixture && (db.prepare('SELECT COUNT(*) FROM messages').pluck().get() as number) <= beforeMessages) {
-      throw new Error('Legacy worker did not import messages from the profile fixture');
-    }
     if (existing && db.prepare('SELECT title FROM sessions WHERE id = ?').pluck().get(existing.id) !== existing.title) {
       throw new Error('Legacy worker modified the current account title');
     }
+    return report;
   } finally {
     await worker.close();
   }

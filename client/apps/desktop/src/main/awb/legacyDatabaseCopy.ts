@@ -86,8 +86,8 @@ export function copyLegacyAutomation(source: Database.Database, target: Database
   })();
 }
 
-/** A local owner explicitly confirmed that the entire source belongs to this
- * account. Keep the destination row on conflicts and preserve clear/delete boundaries. */
+/** Import missing records into an account that already upgraded. Preserve
+ * destination changes and the visible history's clear/delete boundaries. */
 export function mergeOwnedLegacyData(source: Database.Database, target: Database.Database): void {
   const key = 'awb-legacy-owned-merge-v1';
   if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(key)) return;
@@ -117,6 +117,13 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
         return !!row && row.status !== 'deleted';
       };
       copy('sessions');
+      if (commonColumns(source, target, 'sessions').includes('pinned_at')) {
+        const oldPins = source.prepare("SELECT id,pinned_at FROM sessions WHERE status = 'active' AND pinned_at IS NOT NULL");
+        const restorePin = target.prepare("UPDATE sessions SET pinned_at = ? WHERE id = ? AND status = 'active' AND pinned_at IS NULL");
+        for (const { id, pinned_at } of oldPins.iterate() as Iterable<{ id: string; pinned_at: number }>) {
+          restorePin.run(pinned_at, id);
+        }
+      }
       const originalTitle = source.prepare("SELECT title FROM sessions WHERE id = ?");
       const firstCurrentUser = target.prepare(
         "SELECT content FROM messages WHERE session_id = ? AND role = 'user' AND rewind_at IS NULL ORDER BY created_at, rowid LIMIT 1",
@@ -132,24 +139,9 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
         if (row.title === generated) titleUpdate.run(old.title, row.id, generated);
       }
       const oldSession = source.prepare('SELECT cleared_at AS clearedAt FROM sessions WHERE id = ?');
-      // 2.0.0/2.0.1 assigned fresh IDs to recovered transcript lines.
-      // Match an older copy once by its role, text and engine timestamp.
-      const previousCopies = new Map<string, { role: string; content: string; createdAt: number }[]>();
       const messageColumns = commonColumns(source, target, 'messages');
-      const earlyCopyFields = ['client_id', 'role', 'content', 'created_at'];
-      if (earlyCopyFields.every(column => messageColumns.includes(column))) {
-        for (const row of target.prepare(`
-          SELECT session_id AS sessionId,role,content,created_at AS createdAt
-          FROM messages WHERE id = client_id AND role IN ('user','assistant')
-        `).all() as { sessionId: string; role: string; content: string; createdAt: number }[]) {
-          let copies = previousCopies.get(row.sessionId);
-          if (!copies) previousCopies.set(row.sessionId, copies = []);
-          copies.push({ role: row.role, content: extractText(row.content, row.role).trim(), createdAt: row.createdAt });
-        }
-      }
-      const sameId = target.prepare('SELECT 1 FROM messages WHERE id = ?');
       const clearBoundaries = new Map<unknown, number | false>();
-      if (attached && !previousCopies.size && messageColumns.includes('created_at')) {
+      if (attached && messageColumns.includes('created_at')) {
         const list = messageColumns.map(quote).join(', ');
         const selected = messageColumns.map(name => 'm.' + quote(name)).join(', ');
         target.exec(`
@@ -170,16 +162,7 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
             ? Math.max(current.clearedAt ?? -Infinity, prior?.clearedAt ?? -Infinity) : false;
           clearBoundaries.set(row.session_id, boundary);
         }
-        if (boundary === false || Number(row.created_at) <= boundary) return false;
-        const copies = previousCopies.get(String(row.session_id));
-        if (!copies?.length || sameId.get(row.id) || typeof row.content !== 'string') return true;
-        const text = extractText(row.content, String(row.role)).trim();
-        if (!text) return true;
-        const copyIndex = copies.findIndex(copy => copy.role === row.role && copy.content === text
-          && Math.abs(Number(row.created_at) - copy.createdAt) <= 5_000);
-        if (copyIndex < 0) return true;
-        copies.splice(copyIndex, 1);
-        return false;
+        return boundary !== false && Number(row.created_at) > boundary;
       });
       copyLegacyDatabasePreferences(source, target);
       for (const table of ['right_sidebar_tabs', 'session_task_tags', 'session_pr_refs'] as const) {
@@ -220,6 +203,37 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
         }
         return false;
       });
+      for (const table of ['daily_spend', 'daily_model_usage', 'account_usage_snapshots', 'skill_usage_sources',
+        'skill_usage_exposures', 'ghost_cards', 'hook_group_context_cursors', 'hook_group_message_stats',
+        'hook_group_messages']) {
+        copy(table);
+      }
+      copy('wechat_sync_state', row => {
+        row.is_active = 0;
+        return true;
+      });
+      copy('wechat_inbox', row => {
+        if (['pending', 'dispatching', 'accepted_running', 'waiting_desktop', 'delivery_pending'].includes(String(row.status))) {
+          row.status = 'interrupted';
+        }
+        row.lease_until = null;
+        if (row.session_id && !hasLiveSession(row.session_id)) row.session_id = null;
+        return true;
+      });
+      copy('wechat_outbox', row => {
+        if (row.status === 'pending' || row.status === 'sending') row.status = 'failed_terminal';
+        return true;
+      });
+      copy('wechat_file_attachments', row => {
+        if (row.session_id && !hasLiveSession(row.session_id)) row.session_id = null;
+        return true;
+      });
+      copy('subagent_runs', row => {
+        if (row.status === 'running') row.status = 'stopped';
+        return hasLiveSession(row.session_id);
+      });
+      copy('subagent_run_aliases', row =>
+        !!target.prepare('SELECT 1 FROM subagent_runs WHERE id = ?').get(row.run_id));
       copyLegacyAutomation(source, target);
       if (source.pragma('data_version', { simple: true }) !== sourceVersion) throw new Error('旧库仍在被写入，请关闭其他旧客户端后重试。');
       if (target.pragma('main.quick_check', { simple: true }) !== 'ok') throw new Error('合并后的数据库未通过完整性检查。');
@@ -241,6 +255,9 @@ export function suspendAdoptedLegacyRuntime(target: Database.Database): void {
     if (exists('schedules')) target.exec("UPDATE schedules SET status = 'paused', next_fire_at = NULL WHERE status = 'active'");
     if (exists('schedule_runs')) target.exec("UPDATE schedule_runs SET status = 'interrupted', heartbeat_at = NULL WHERE status = 'running'");
     if (exists('session_goals')) target.exec("UPDATE session_goals SET status = 'paused', usage_reset_at = NULL WHERE status IN ('active','usageLimited')");
+    if (exists('wechat_sync_state')) target.exec("UPDATE wechat_sync_state SET is_active = 0 WHERE is_active = 1");
+    if (exists('wechat_inbox')) target.exec("UPDATE wechat_inbox SET status = 'interrupted', lease_until = NULL WHERE status IN ('pending','dispatching','accepted_running','waiting_desktop','delivery_pending')");
+    if (exists('wechat_outbox')) target.exec("UPDATE wechat_outbox SET status = 'failed_terminal' WHERE status IN ('pending','sending')");
     if (exists('agent_input_queue_snapshots')) {
       const write = target.prepare('INSERT OR IGNORE INTO migration_meta (key,value) VALUES (?,?)');
       const snapshots = target.prepare('SELECT session_id AS id, payload, updated_at AS updatedAt FROM agent_input_queue_snapshots').all() as
@@ -250,71 +267,5 @@ export function suspendAdoptedLegacyRuntime(target: Database.Database): void {
     }
     target.prepare('INSERT INTO migration_meta (key,value) VALUES (?,?)').run(once, 'done');
   })();
-}
-
-/** Only called for an independently verified session. Existing tabs and
- * tags may have been edited since the upgrade and win over old UI state. */
-export function copyVerifiedLegacyConversationState(
-  source: Database.Database,
-  target: Database.Database,
-  sessionId: string,
-  rows: readonly { clientId: string; content: string }[],
-  copyUiState: boolean,
-  copyRuntimeState = false,
-): void {
-  const stateTables = [
-    'right_sidebar_tabs', 'session_task_tags', 'session_pr_refs',
-    ...(copyRuntimeState ? ['session_goals', 'agent_input_queue_snapshots'] : []),
-  ] as const;
-  for (const table of copyUiState ? stateTables : []) {
-    if (!commonColumns(source, target, table).includes('session_id')) continue;
-    if (target.prepare(`SELECT 1 FROM ${table} WHERE session_id = ? LIMIT 1`).get(sessionId)) continue;
-    if (table === 'agent_input_queue_snapshots') {
-      // The normal queue may resume on a subsequent send. Keep recovered
-      // inputs as a dormant snapshot that the delivery runtime never reads.
-      const snapshot = source.prepare(
-        'SELECT payload, updated_at AS updatedAt FROM agent_input_queue_snapshots WHERE session_id = ?',
-      ).get(sessionId);
-      if (snapshot) target.prepare('INSERT OR IGNORE INTO migration_meta (key,value) VALUES (?,?)')
-        .run('awb-legacy-dormant-queue:' + sessionId, JSON.stringify(snapshot));
-      continue;
-    }
-    copyRows(source, target, table, 'WHERE session_id = ?', [sessionId], row => {
-      if (table === 'session_task_tags') {
-        return !!target.prepare('SELECT 1 FROM task_tags WHERE id = ?').get(row.tag_id);
-      }
-      if (table === 'session_goals' && ['active', 'usageLimited'].includes(String(row.status))) {
-        row.status = 'paused';
-        row.usage_reset_at = null;
-      }
-      return true;
-    });
-  }
-
-  const refColumns = commonColumns(source, target, 'media_refs');
-  const blobColumns = commonColumns(source, target, 'media_blobs');
-  if (!refColumns.includes('hash') || !blobColumns.includes('hash')) return;
-  const refList = refColumns.map(quote).join(', ');
-  const blobList = blobColumns.map(quote).join(', ');
-  const selectRefs = source.prepare(`SELECT ${refList} FROM media_refs
-    WHERE hash = ? AND ((ref_kind = 'message' AND ref_id = ?)
-      OR (ref_kind = 'session-attachment' AND ref_id = ?))`).raw();
-  const selectBlob = source.prepare(`SELECT ${blobList} FROM media_blobs WHERE hash = ?`).raw();
-  const insertRef = target.prepare(`INSERT INTO media_refs (${refList}) VALUES (${refColumns.map(() => '?').join(', ')}) ON CONFLICT DO NOTHING`);
-  const insertBlob = target.prepare(`INSERT INTO media_blobs (${blobList}) VALUES (${blobColumns.map(() => '?').join(', ')}) ON CONFLICT DO NOTHING`);
-  const importedRefs = new Set<string>();
-  for (const row of rows) {
-    for (const [, hash] of row.content.matchAll(/cindy-media:\/\/blobs\/([a-f0-9]{64})\./g)) {
-      const key = row.clientId + ':' + hash;
-      if (importedRefs.has(key)) continue;
-      importedRefs.add(key);
-      const refs = selectRefs.all(hash, row.clientId, sessionId) as unknown[][];
-      if (!refs.length) continue;
-      const blob = selectBlob.get(hash) as unknown[] | undefined;
-      if (!blob) continue;
-      insertBlob.run(...blob);
-      for (const ref of refs) insertRef.run(...ref);
-    }
-  }
 }
 

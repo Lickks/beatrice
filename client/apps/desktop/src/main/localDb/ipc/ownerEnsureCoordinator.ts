@@ -44,7 +44,12 @@ export function createOwnerEnsureCoordinator(deps: OwnerEnsureCoordinatorDeps) {
     const operation = tail.then(async () => {
       if (!deps.isOwnerCurrent(ownerId)) return staleResult();
 
-      await deps.beforeEnsureReady?.(ownerId);
+      try {
+        await deps.beforeEnsureReady?.(ownerId);
+      } catch (error) {
+        deps.onReadyError?.(ownerId, error);
+        return readyHookFailureResult(error);
+      }
       if (!deps.isOwnerCurrent(ownerId)) return staleResult();
 
       const result = await deps.ensureReady(ownerId);

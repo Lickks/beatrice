@@ -7,7 +7,7 @@ vi.mock('../../localDb/index.js', () => ({
 }));
 vi.mock('../legacyPreferences.js', () => ({ hasConfirmedLegacyAwbPreferences: vi.fn(() => false) }));
 
-import { copyLegacyAutomation, copyLegacyDatabasePreferences, copyVerifiedLegacyConversationState, mergeOwnedLegacyData } from '../legacyDatabaseCopy.js';
+import { copyLegacyAutomation, copyLegacyDatabasePreferences, mergeOwnedLegacyData } from '../legacyDatabaseCopy.js';
 
 it('copies old project and tool settings once, keeping current values and terminal groups', () => {
   const source = new Database(':memory:');
@@ -40,37 +40,6 @@ it('copies old project and tool settings once, keeping current values and termin
     copyLegacyDatabasePreferences(source, target);
     expect(target.prepare('SELECT name FROM custom_mcp_servers').all()).toEqual([]);
     expect(source.prepare('SELECT name FROM custom_mcp_servers').pluck().get()).toBe('old tool');
-  } finally {
-    source.close();
-    target.close();
-  }
-});
-
-it('reattaches only blobs referenced by a verified message and keeps existing sidebar tabs', () => {
-  const source = new Database(':memory:');
-  const target = new Database(':memory:');
-  const owned = 'a'.repeat(64);
-  const foreign = 'b'.repeat(64);
-  try {
-    for (const db of [source, target]) {
-      db.exec(`
-        CREATE TABLE media_blobs (hash TEXT PRIMARY KEY);
-        CREATE TABLE media_refs (id TEXT PRIMARY KEY, hash TEXT, ref_kind TEXT, ref_id TEXT);
-        CREATE TABLE right_sidebar_tabs (id TEXT PRIMARY KEY, session_id TEXT);
-      `);
-    }
-    source.prepare('INSERT INTO media_blobs VALUES (?), (?)').run(owned, foreign);
-    source.prepare("INSERT INTO media_refs VALUES ('owned', ?, 'message', 'client-a'), ('foreign', ?, 'message', 'client-b')").run(owned, foreign);
-    source.prepare("INSERT INTO media_refs VALUES ('session-ref', ?, 'session-attachment', 'old-session'), ('other-session', ?, 'session-attachment', 'other')").run(owned, foreign);
-    source.exec("INSERT INTO right_sidebar_tabs VALUES ('old-tab','old-session')");
-    target.exec("INSERT INTO right_sidebar_tabs VALUES ('new-tab','old-session')");
-    copyVerifiedLegacyConversationState(source, target, 'old-session', [{
-      clientId: 'client-a',
-      content: `cindy-media://blobs/${owned}.png cindy-media://blobs/${foreign}.png`,
-    }], true);
-    expect(target.prepare('SELECT hash FROM media_blobs').pluck().all()).toEqual([owned]);
-    expect(target.prepare('SELECT id FROM media_refs ORDER BY id').pluck().all()).toEqual(['owned', 'session-ref']);
-    expect(target.prepare('SELECT id FROM right_sidebar_tabs').pluck().all()).toEqual(['new-tab']);
   } finally {
     source.close();
     target.close();
