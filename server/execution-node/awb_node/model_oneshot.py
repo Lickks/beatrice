@@ -70,7 +70,7 @@ MAX_RESPONSE_BYTES = 1_048_576
 MAX_MODEL_ATTEMPTS = 3
 
 #: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params 换谁都一样,不重试。
-RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
+RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable", "upstream_rate_limited"})
 
 #: 四条 wire:Claude 网关与 Claude 订阅(直连 Anthropic 官方)都讲 Messages,只差能不能
 #: 关思考;Codex 网关讲 Responses;Codex 订阅也讲 Responses,但 chatgpt.com 那个端点
@@ -381,6 +381,8 @@ def _dispatch(
             detail = str(exc.reason or "")
         # 上游原文只进节点日志,不回给客户端:不记它,线上只剩一个 upstream_failed 猜不出原因。
         log.warning("oneshot model %s upstream status=%d detail=%s", request_model, status, detail)
+        if status == 429:
+            raise OneShotError("上游模型请求受限，请稍后重试", "upstream_rate_limited", 429) from exc
         raise OneShotError(
             f"model request failed with status {status}",
             "auth_invalid" if status in (401, 403) else "upstream_failed",

@@ -381,6 +381,21 @@ def test_auth_failure_does_not_burn_the_other_candidates(
     assert seen == ["claude-haiku-4-5"]
 
 
+def test_all_candidates_rate_limited_returns_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_target(monkeypatch)
+    seen = []
+
+    def limited(request, **_):
+        seen.append(json.loads(request.data)["model"])
+        raise model_oneshot.urllib.error.HTTPError(request.full_url, 429, "limited", {}, None)
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", limited)
+    with pytest.raises(OneShotError) as error:
+        run_oneshot(_Store(), _operator(), prompt="hi")
+    assert seen == ["claude-haiku-4-5", "claude-opus-5"]
+    assert (error.value.http_status, error.value.code) == (429, "upstream_rate_limited")
+
+
 def test_the_chain_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     """全挂时最多试 MAX_MODEL_ATTEMPTS 个,不能把 best-effort 调用拖成长等待。"""
     monkeypatch.setattr(
