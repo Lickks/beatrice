@@ -252,6 +252,20 @@ class UsageAndCatalogTests(_LoginDirCase):
         assert usage is not None
         self.assertEqual(usage["rate_limit"]["primary_window"]["used_percent"], 0)
 
+    def test_forced_refresh_marks_previous_sample_stale_until_recovery(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        first = codex_auth.usage_snapshot()
+        assert first is not None
+        with patch.object(codex_auth, "run_login_app_server", side_effect=codex_auth.CodexAuthError("offline")) as read:
+            expected = {**first, "stale": True}
+            self.assertEqual(codex_auth.usage_snapshot(force=True), expected)
+            self.assertEqual(codex_auth.usage_snapshot(), expected)
+            read.assert_called_once()
+        recovered = codex_auth.usage_snapshot(force=True)
+        assert recovered is not None
+        self.assertFalse(recovered.get("stale"))
+        self.assertGreaterEqual(recovered["collected_at"], first["collected_at"])
+
     def test_usage_is_unavailable_without_a_login(self) -> None:
         self.assertIsNone(codex_auth.usage_snapshot())
 

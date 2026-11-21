@@ -543,7 +543,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "admin_node_codex_credential_sync": ("codex_credential_sync", {}),
                 "admin_node_codex_credential_verify": ("codex_credential_verify", {}),
                 "admin_node_codex_credential_clear": ("codex_credential_clear", {}),
-                "admin_node_codex_usage": ("codex_usage", {}),
+                "admin_node_codex_usage": ("codex_usage", {"force": True}),
                 "admin_node_session_list": ("session_list", {"user_id": user["id"]}),
             }
             for rpc_method, (node_method, params) in node_methods.items():

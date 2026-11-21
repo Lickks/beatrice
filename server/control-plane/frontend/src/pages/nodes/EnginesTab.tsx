@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   clearNodeClaudeAuth, clearNodeCodexAuth, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, refreshNodeModelCatalog,
   syncNodeClaudeAuth, syncNodeCodexAuth, testNodeModelConnection, verifyNodeClaudeAuth, verifyNodeCodexAuth,
@@ -45,14 +45,21 @@ function codexCredits(credits: AdminData | null | undefined): string {
   if (c.has_credits === false) return "无";
   return c.balance != null ? String(c.balance) : "不可用";
 }
-/** 一条用量窗口：已用百分比条 + 重置时间（epoch 秒）。窗口数据缺失时不渲染。 */
+function windowLabel(seconds: number | null | undefined, fallback: string): string {
+  if (!seconds || seconds <= 0) return fallback;
+  if (seconds % 86400 === 0) return `${seconds / 86400} 天窗口`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} 小时窗口`;
+  return `${seconds / 60} 分钟窗口`;
+}
+
+/** 一条用量窗口：剩余百分比条 + 重置时间（epoch 秒）。窗口数据缺失时不渲染。 */
 function QuotaRow({ label, window: win, usedKey = "utilization", resetKey = "resetsAt" }: { label: string; window: AdminData | null | undefined; usedKey?: string; resetKey?: string }) {
   const used = number(pick(obj(win), usedKey));
   if (used === null) return null;
   const resets = number(pick(obj(win), resetKey));
   return <div className="nw-q">
     <span>{label}</span>
-    <Meter value={used} label={`${used.toFixed(used >= 10 ? 0 : 1)}%`} />
+    <Meter remaining value={100 - used} label={`剩余 ${Number((100 - used).toFixed(1))}%`} />
     <span className="nw-q-r">{resets ? `重置于 ${time(resets * 1000)}` : ""}</span>
   </div>;
 }
@@ -89,12 +96,19 @@ export default function EnginesTab({
     setUsageLoading(true);
     try { setUsage(await getNodeClaudeUsage(token, nodeId, force)); setUsageError(""); } catch (reason) { setUsage(null); setUsageError(`订阅余量不可用：${message(reason)}`); } finally { setUsageLoading(false); }
   }, [token, nodeId]);
-  const loadCodexUsage = useCallback(async () => {
+  const loadCodexUsage = useCallback(async (force = false) => {
     if (!token) return;
     setCodexUsageLoading(true);
-    try { setCodexUsage(await getNodeCodexUsage(token, nodeId)); setCodexUsageError(""); } catch (reason) { setCodexUsage(null); setCodexUsageError(`订阅余量不可用：${message(reason)}`); } finally { setCodexUsageLoading(false); }
+    try { setCodexUsage(await getNodeCodexUsage(token, nodeId, force)); setCodexUsageError(""); } catch (reason) { setCodexUsage(null); setCodexUsageError(`订阅余量不可用：${message(reason)}`); } finally { setCodexUsageLoading(false); }
   }, [token, nodeId]);
-  useEffect(() => { void loadSettings(); void loadUsage(); void loadCodexUsage(); }, [loadSettings, loadUsage, loadCodexUsage, reloadKey]);
+  const previousReload = useRef(reloadKey);
+  useEffect(() => {
+    const force = previousReload.current !== reloadKey;
+    previousReload.current = reloadKey;
+    void loadSettings();
+    void loadUsage(force);
+    void loadCodexUsage(force);
+  }, [loadSettings, loadUsage, loadCodexUsage, reloadKey]);
 
   const action = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true); setError("");
@@ -110,7 +124,7 @@ export default function EnginesTab({
   const tone = (key: EngineKey) => (Object.keys(stateOf(key)).length === 0 ? "off" : pick(stateOf(key), "ready") ? "ok" : "bad") as "ok" | "bad" | "off";
 
   const codexQuota = codexUsage?.available === true ? codexUsage : null;
-  const refreshEngine = (key: EngineKey) => { void loadSettings(true); if (key === "claude") void loadUsage(true); else void loadCodexUsage(); };
+  const refreshEngine = (key: EngineKey) => { void loadSettings(true); if (key === "claude") void loadUsage(true); else void loadCodexUsage(true); };
 
   /** 订阅余量：窗口条 + 重置时间；读不到时只写一句原因。 */
   const quota = (key: EngineKey) => {
@@ -127,9 +141,11 @@ export default function EnginesTab({
         {pick(obj(usage), "extraUsage.isEnabled") === true && <QuotaRow label="额外用量（usage credits）" window={obj(pick(obj(usage), "extraUsage"))} />}
         <span className="nw-sub">采集于 {time(pick(obj(usage), "updatedAt"))}</span>
       </div> : codexQuota && <div className="nw-quota">
+        <span className="nw-sub">账号 {codexQuota.account} · 采集于 {time(codexQuota.collected_at * 1000)}</span>
+        {codexQuota.stale && <Note value="刷新失败，当前显示上次成功查询的余量。" />}
         {codexQuota.rate_limit?.limit_reached && <Note tone="bad" value="已触达 Codex 订阅用量上限，等窗口重置后才能继续用。" />}
-        <QuotaRow label="5 小时窗口" window={codexQuota.rate_limit?.primary_window} usedKey="used_percent" resetKey="reset_at" />
-        <QuotaRow label="7 天窗口" window={codexQuota.rate_limit?.secondary_window} usedKey="used_percent" resetKey="reset_at" />
+        <QuotaRow label={windowLabel(codexQuota.rate_limit?.primary_window?.limit_window_seconds, "主窗口")} window={codexQuota.rate_limit?.primary_window} usedKey="used_percent" resetKey="reset_at" />
+        <QuotaRow label={windowLabel(codexQuota.rate_limit?.secondary_window?.limit_window_seconds, "次窗口")} window={codexQuota.rate_limit?.secondary_window} usedKey="used_percent" resetKey="reset_at" />
         <div className="nw-q"><span>额度（credits）</span><span className="nw-q-t">{codexCredits(codexQuota.credits)}</span></div>
       </div>}
     </>;

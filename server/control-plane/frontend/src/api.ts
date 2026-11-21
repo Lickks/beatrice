@@ -629,6 +629,9 @@ export type CodexUsage =
   | { available: false; reason: string }
   | {
       available: true;
+      account: string;
+      collected_at: number;
+      stale?: boolean;
       rate_limit: {
         limit_reached: boolean;
         /** 5 小时窗 */
@@ -662,8 +665,8 @@ export function clearNodeCodexAuth(token: string, nodeId: string) {
     token, "admin_node_codex_credential_clear", nodeParams(nodeId));
 }
 
-export function getNodeCodexUsage(token: string, nodeId: string) {
-  return rpc<CodexUsage>(token, "admin_node_codex_usage", nodeParams(nodeId));
+export function getNodeCodexUsage(token: string, nodeId: string, force: boolean) {
+  return rpc<CodexUsage>(token, "admin_node_codex_usage", nodeParams(nodeId, { force }));
 }
 
 export function refreshNodeModelCatalog(token: string, nodeId: string) {

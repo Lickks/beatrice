@@ -91,19 +91,22 @@ export function StatusDot({ tone, children }: { tone: Tone; children?: ReactNode
 export function Meter({
   value,
   label,
+  remaining = false,
   warnAt = 75,
   badAt = 90,
   fill,
 }: {
   value: number;
   label?: ReactNode;
+  remaining?: boolean;
   warnAt?: number;
   badAt?: number;
   /** 表格里用：格内填充条，数字压在条上 */
   fill?: boolean;
 }) {
   const v = Math.max(0, Math.min(100, value));
-  const tone = v > badAt ? "bad" : v > warnAt ? "warn" : "";
+  const used = remaining ? 100 - v : v;
+  const tone = used > badAt ? "bad" : used > warnAt ? "warn" : "";
   return (
     <span className={`meter${fill ? " fill" : ""}`}>
       <span className="bar">

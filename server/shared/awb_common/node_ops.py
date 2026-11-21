@@ -1081,16 +1081,16 @@ class NodeOperations:
 
     def codex_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         """节点共享 Codex（ChatGPT）订阅余量，``wham/usage`` 同形（只读，不含 token）。"""
-        if params:
-            raise NodeOpsError("codex_usage accepts no params", "bad_params")
+        if set(params) - {"force"} or not isinstance(params.get("force"), bool):
+            raise NodeOpsError("codex_usage requires boolean force", "bad_params")
         from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
 
         if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
             return {"available": False, "reason": "gateway_mode_no_subscription"}
-        usage = codex_auth.usage_snapshot()
+        usage = codex_auth.usage_snapshot(force=params["force"])
         if usage is None:
             return {"available": False, "reason": "codex_usage_unavailable"}
-        return {"available": True, **usage}
+        return {"available": True, "account": codex_auth.PRIMARY, **usage}
 
     def user_detail(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

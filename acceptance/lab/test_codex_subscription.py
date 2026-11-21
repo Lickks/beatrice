@@ -218,7 +218,7 @@ def codex_subscription(cp: Cp, me: Node) -> Iterator[None]:
 
 @pytest.mark.case("X-01")
 @pytest.mark.weekly
-def test_x01_subscription_turn_and_usage(me: Node, workspace: str, codex_subscription: None) -> None:
+def test_x01_subscription_turn_and_usage(cp: Cp, me: Node, workspace: str, codex_subscription: None) -> None:
     sentinel = acc_name("x01").upper()
     turn, _ = _run(me, _cwd_for(me, workspace), f"Reply with exactly {sentinel} and nothing else.")
     assert sentinel in turn["text"]
@@ -226,6 +226,9 @@ def test_x01_subscription_turn_and_usage(me: Node, workspace: str, codex_subscri
     assert usage["available"] is True, usage
     window = usage["rate_limit"]["primary_window"]
     assert isinstance(window["used_percent"], (int, float)) and window["limit_window_seconds"] == 18000, usage
+    admin_usage = cp.must("admin_node_codex_usage", {"node_id": me.login["node"]["id"], "force": True})
+    assert admin_usage["available"] and admin_usage["account"] == "default", admin_usage
+    assert not admin_usage.get("stale") and abs(time.time() - admin_usage["collected_at"]) < 60, admin_usage
 
 
 @pytest.mark.case("X-02")

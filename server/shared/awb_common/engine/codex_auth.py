@@ -572,7 +572,9 @@ def _store_usage(raw: Any, account: str = PRIMARY) -> None:
     usage = usage_from_rate_limits(raw)
     if usage is not None:
         with _usage_lock:
+            usage["collected_at"] = int(time.time())
             _usage_cache[account] = (time.monotonic(), usage)
+            _usage_fail_until.pop(account, None)
 
 
 def _window_reset_passed(usage: dict[str, Any]) -> bool:
@@ -598,27 +600,29 @@ def cached_usage_snapshot(account: str = PRIMARY) -> dict[str, Any] | None:
     return entry[1] if entry is not None else None
 
 
-def usage_snapshot(account: str = PRIMARY) -> dict[str, Any] | None:
+def usage_snapshot(account: str = PRIMARY, *, force: bool = False) -> dict[str, Any] | None:
     """Cached subscription usage (180 s, or until a window resets); None while unavailable."""
     with _usage_lock:
         entry = _usage_cache.get(account)
         age = time.monotonic() - entry[0] if entry is not None else None
-        if entry is not None and age is not None and age < USAGE_CACHE_TTL_SEC and (
+        if not force and account not in _usage_fail_until and entry is not None and age is not None and age < USAGE_CACHE_TTL_SEC and (
             age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(entry[1])
         ):
             return entry[1]
-        if time.monotonic() < _usage_fail_until.get(account, 0.0):
-            return entry[1] if entry else None
+        if not force and time.monotonic() < _usage_fail_until.get(account, 0.0):
+            return {**entry[1], "stale": True} if entry else None
     if read_login(account) is None:
         return None
     try:
         (raw,) = run_login_app_server([("account/rateLimits/read", None)], account=account)
+        if usage_from_rate_limits(raw) is None:
+            raise CodexAuthError("invalid rate limits response")
     except CodexAuthError as e:
         log.warning("codex usage read failed (account=%s): %s", account, e)
         with _usage_lock:
             _usage_fail_until[account] = time.monotonic() + USAGE_FAIL_BACKOFF_SEC
             entry = _usage_cache.get(account)
-        return entry[1] if entry else None
+        return {**entry[1], "stale": True} if entry else None
     _store_usage(raw, account)
     return cached_usage_snapshot(account)
 
