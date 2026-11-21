@@ -11,6 +11,9 @@ import { messages, sessions } from '../../localDb/schema.js';
 const h = vi.hoisted(() => ({
   rpc: vi.fn(),
   emitted: vi.fn(),
+  patched: vi.fn(),
+  pinnedOrder: [] as string[],
+  authoritative: false,
   owner: 'test-a',
   endpoint: 'https://known.example.test',
   dir: '',
@@ -32,12 +35,19 @@ vi.mock('../store.js', () => ({
   resolveAwbControlPlaneUrl: () => h.endpoint,
   awbDataOwnerId: ({ user }: { user: string }) => user,
 }));
+vi.mock('../../sidebarSettingsStore.js', () => ({
+  loadSidebarSettingsSnapshot: () => ({ pinnedOrderIsAuthoritative: h.authoritative, pinnedOrder: h.pinnedOrder }),
+}));
+vi.mock('../../localDb/ipc/sessions.js', () => ({ broadcastSessionPatched: h.patched }));
 import { ownedLegacyTurns, startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
 import { AwbHttpError } from '../httpClient.js';
 
 beforeEach(() => {
   h.rpc.mockReset();
   h.emitted.mockReset();
+  h.patched.mockReset();
+  h.pinnedOrder = [];
+  h.authoritative = false;
   h.owner = 'test-a';
   h.endpoint = 'https://known.example.test';
   h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awb-history-recovery-'));
@@ -65,8 +75,8 @@ function prepareDb(id: string) {
 function initLegacyDb(engine: 'claude' | 'codex' = 'claude') {
   const source = prepareDb('local-v1');
   const insertSession = source.prepare(`
-    INSERT INTO sessions (id, status, source, awb_session_id, working_dir)
-    VALUES (?, 'active', 'desktop', ?, ?)
+    INSERT INTO sessions (id, status, source, awb_session_id, working_dir, model, pinned_at)
+    VALUES (?, 'active', 'desktop', ?, ?, 'old-model', 1234)
   `);
   insertSession.run('foreign', 'sess_foreign', 'awb://private-foreign');
   insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
@@ -105,16 +115,17 @@ it.each(['claude', 'codex'] as const)('preserves original rows for verified %s t
     }
     if (method === 'transcript_list') return { files: [{ path: engine === 'codex' ? '/sessions/rollout-native.jsonl' : '/projects/native.jsonl' }], truncated: false };
     if (method === 'ssh_host_list') return { hosts: [{ id: 'box', projects: [{ dir: '/srv/code' }] }] };
-    if (method === 'agent_capabilities') return { availableModels: [{ id: 'model-fixture' }] };
     throw new Error(`unexpected RPC: ${method}`);
   });
   const dest = open(h.owner);
   try {
     startAwbLegacyConversationRecovery(h.owner);
     await vi.waitFor(() => expect(dest.prepare('SELECT key FROM migration_meta').all()).toHaveLength(1));
-    expect(dest.prepare('SELECT id, working_dir, remote_host_id, title FROM sessions').all()).toEqual([{
+    expect(dest.prepare('SELECT id, working_dir, remote_host_id, title, model, pinned_at FROM sessions').all()).toEqual([{
       id: 'rebound',
       title: 'verified user message',
+      model: 'old-model',
+      pinned_at: 1234,
       working_dir: engine === 'codex' ? 'ssh://box/srv/code' : 'awb://current-workspace',
       remote_host_id: engine === 'codex' ? 'box' : 'awb',
     }]);
@@ -160,7 +171,6 @@ it('restores later conversations even when an earlier lookup fails', async () =>
       return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
     }
     if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
-    if (method === 'agent_capabilities') return { availableModels: [{ id: 'model-fixture' }] };
     throw new Error(`unexpected RPC: ${method}`);
   });
   const dest = open(h.owner);
@@ -190,4 +200,30 @@ it('rejects conflicting turns and respects removed user boundaries', () => {
   ];
   expect(ownedLegacyTurns(rows, 'native', 'cc', 0).map(({ id }) => id)).toEqual(['verified-user', 'verified-answer']);
   expect(ownedLegacyTurns(rows, 'native', 'cc', 2000)).toEqual([]);
+});
+
+it.each([false, true])('repairs prior migration pins only when the new order allows it (%s)', async (authoritative) => {
+  h.owner = `test-prior-pin-${authoritative}`;
+  h.authoritative = authoritative;
+  initLegacyDb();
+  const dest = prepareDb(h.owner);
+  try {
+    dest.prepare("INSERT INTO sessions (id, status, awb_session_id, updated_at) VALUES ('rebound','active','sess_current',1000)").run();
+    dest.prepare("INSERT INTO messages (id, session_id) VALUES ('user','rebound')").run();
+    h.rpc.mockImplementation(async (method, params) => {
+      if (method === 'session_get') {
+        if (params.session_id === 'sess_foreign') throw new AwbHttpError('not found', 'not_found', 404);
+        return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
+      }
+      if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
+      throw new Error(`unexpected RPC: ${method}`);
+    });
+    startAwbLegacyConversationRecovery(h.owner);
+    await vi.waitFor(() => expect(dest.prepare('SELECT key FROM migration_meta').all()).toHaveLength(1));
+    expect(dest.prepare("SELECT pinned_at FROM sessions WHERE id = 'rebound'").pluck().get())
+      .toBe(authoritative ? null : 1234);
+    expect(h.patched).toHaveBeenCalledTimes(authoritative ? 0 : 1);
+  } finally {
+    dest.close();
+  }
 });

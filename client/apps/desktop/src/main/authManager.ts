@@ -105,6 +105,7 @@ import {
 import { buildSafeStorageIssueMeta } from './safeStorageIssueLog.js';
 import { createCredentialStoreHealth } from './authCredentialStoreHealth';
 import { getAwbProductMode } from '../shared/awbProductMode.js';
+import { hasConfirmedLegacyAwbPreferences, migrateLegacyAwbPreferences } from './awb/legacyPreferences.js';
 import { readAwbLocalProfile, syncAwbProfile } from './awb/profile.js';
 import type { AwbSessionCredentials } from './awb/store.js';
 import { awbDataOwnerId, readAwbSessionCredentials } from './awb/store.js';
@@ -197,6 +198,7 @@ export interface AuthState {
   mode: AppSessionMode;
   /** Owner for local databases and owner-scoped private state. */
   dataOwnerId: string | null;
+  restoreLegacyAwbPreferences?: boolean;
   /** Main-owned owner boundary generation used to fence late renderer pushes. */
   ownerGeneration: number;
   /** True only for the transient signed-out projection published before an owner boundary commits. */
@@ -1307,6 +1309,7 @@ function snapshotAuthState(): AuthState {
       : null,
     mode: appSession.mode,
     dataOwnerId: appSession.dataOwnerId,
+    ...(hasConfirmedLegacyAwbPreferences(appSession.dataOwnerId) ? { restoreLegacyAwbPreferences: true } : {}),
     ownerGeneration: appSession.generation,
     canEnterApp: appSession.mode !== 'signed-out',
     isAuthenticated: isCloudAuthenticated,
@@ -1713,6 +1716,7 @@ export function enterLocalMode(): AuthState {
     const user = buildAwbOperatorUser(credentials);
     clearAuth({ notify: false, nextMode: 'local', nextDataOwnerId: ownerId });
     currentUser = user;
+    migrateLegacyAwbPreferences(credentials);
     syncAwbOperatorProfile(ownerId);
   } else {
     clearAuth({ notify: false, nextMode: 'local' });

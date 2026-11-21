@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { migrateLegacyAwbRendererPreferences } from '@/lib/legacyAwbPreferences';
 import { getUserPrompt, setUserPromptOwner } from '@/lib/userPromptStore';
 
 afterEach(() => {
@@ -29,4 +30,17 @@ describe('userPromptStore legacy migration', () => {
     expect(getUserPrompt()).toBe('owner prompt');
     expect(localStorage.getItem('userPrompt.value')).toBe('legacy prompt');
   });
+});
+
+it('brings back owner-scoped preferences without replacing post-upgrade values', () => {
+  localStorage.setItem('userPrompt.value.local-v1', 'old prompt');
+  localStorage.setItem('xdt:modelFavorites:v1:local-v1', 'old favorites');
+  localStorage.setItem('xdt:modelFavorites:v1:awb-new', 'new favorites');
+  localStorage.setItem('cc-agent.sidebar.collapsedProjects.owner.local-v1', 'old order');
+  migrateLegacyAwbRendererPreferences('awb-new');
+  setUserPromptOwner('awb-new');
+  expect(getUserPrompt()).toBe('old prompt');
+  expect(localStorage.getItem('userPrompt.value.local-v1')).toBe('old prompt');
+  expect(localStorage.getItem('xdt:modelFavorites:v1:awb-new')).toBe('new favorites');
+  expect(localStorage.getItem('cc-agent.sidebar.collapsedProjects.owner.awb-new')).toBe('old order');
 });

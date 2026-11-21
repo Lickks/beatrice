@@ -2009,6 +2009,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     user: unknown;
     mode: 'signed-out' | 'local' | 'cloud';
     dataOwnerId: string | null;
+    restoreLegacyAwbPreferences?: boolean;
     canEnterApp: boolean;
     isAuthenticated: boolean;
     isCanary: boolean;

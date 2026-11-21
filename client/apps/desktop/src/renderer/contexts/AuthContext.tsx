@@ -34,6 +34,7 @@ import {
   setCurrentUserName,
 } from '@/lib/makerChatStore';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
+import { migrateLegacyAwbRendererPreferences } from '@/lib/legacyAwbPreferences';
 import { setUserPromptOwner } from '@/lib/userPromptStore';
 import { bootstrapMemorySettingsFromMain, setMemorySettingsOwner } from '@/lib/memorySettingsStore';
 import {
@@ -314,6 +315,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         activeDataOwnerIdRef.current = state.dataOwnerId;
         activeDataOwnerGenerationRef.current = state.ownerGeneration;
         hasAppliedAuthStateRef.current = true;
+      }
+      if (state.dataOwnerId && state.restoreLegacyAwbPreferences) {
+        migrateLegacyAwbRendererPreferences(state.dataOwnerId);
       }
       setNewMakerDraftOwner(state.dataOwnerId);
       // 统一模型选择器的两根新轴与 newMakerDraft 同待遇:同一处、同一个 dataOwnerId、

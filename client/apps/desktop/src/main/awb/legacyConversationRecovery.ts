@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 
+import { and, eq, isNull, exists } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 
 import {
@@ -8,7 +9,6 @@ import {
   reconstructSshProjectWorkingDir,
   sshScratchWorkspaceName,
 } from '../../shared/awbProfile.js';
-import { parseAwbRemoteCatalog } from '../../shared/awbRemoteCatalog.js';
 import {
   activeOwnerScopeKey,
   getActiveAppSession,
@@ -29,7 +29,7 @@ import { isAwbOffline, onAwbReachabilityChange } from './reachability.js';
 import { awbDataOwnerId, readAwbSessionCredentials, readAwbState, resolveAwbControlPlaneUrl } from './store.js';
 
 const log = createLogger('awb/legacy-conversation-recovery');
-const RECOVERY_KEY = 'awb-legacy-conversations-v3';
+const RECOVERY_KEY = 'awb-legacy-conversations-v4';
 const RECOVERY_BATCH_SIZE = 4;
 const RECOVERY_RETRY_DELAY_MS = 30_000;
 const recoveredOwners = new Set<string>();
@@ -42,6 +42,8 @@ type LegacySession = {
   workingDir: string | null;
   remoteHostId: string | null;
   status: 'active' | 'archived';
+  model: string;
+  pinnedAt: number | null;
 };
 type ServerSession = {
   id: string;
@@ -120,7 +122,6 @@ function restoreConversation(
   legacy: LegacySession,
   server: ServerSession,
   workingDir: string,
-  model: string,
   rows: readonly LegacyMessage[],
 ): boolean {
   const firstUser = rows.find((row) => row.role === 'user');
@@ -132,11 +133,12 @@ function restoreConversation(
     const target = drizzle(db);
     return target.transaction((tx) => {
       const inserted = tx.insert(sessions).values({
-        ...sessionCreateToRow(legacy.id, { agentKind, model, workingDir, remoteHostId: deriveRemoteHostIdForWorkingDir(workingDir, null) }, firstUser.createdAt),
+        ...sessionCreateToRow(legacy.id, { agentKind, model: legacy.model, workingDir, remoteHostId: deriveRemoteHostIdForWorkingDir(workingDir, null) }, firstUser.createdAt),
         awbSessionId: server.id,
         sdkSessionId: server.engine === 'codex' ? server.resume_id : `awb:${server.id}`,
         title: extractText(firstUser.content, 'user').trim().replace(/\s+/g, ' ').slice(0, 80) || 'New Maker',
         status: legacy.status,
+        pinnedAt: legacy.status === 'active' ? legacy.pinnedAt : null,
         userSendAt: rows.findLast((row) => row.role === 'user')?.createdAt ?? firstUser.createdAt,
         updatedAt: rows[rows.length - 1].createdAt,
       }).onConflictDoNothing().run();
@@ -157,10 +159,10 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
 
   const targetPath = getDbPathForUser(ownerId);
   const target = createBetterSqliteDatabase(targetPath, { readonly: true, fileMustExist: true });
-  let existingIds: Set<string>;
+  let existing: Map<string, { id: string; pinnedAt: number | null; status: string }>;
   try {
     if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(RECOVERY_KEY)) return true;
-    existingIds = new Set((target.prepare('SELECT id FROM sessions').pluck().all() as string[]));
+    existing = new Map((target.prepare('SELECT id, pinned_at AS pinnedAt, status FROM sessions').all() as { id: string; pinnedAt: number | null; status: string }[]).map(row => [row.id, row]));
   } finally {
     target.close();
   }
@@ -173,15 +175,17 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
     const binding = columns.some(({ name }) => name === 'awb_session_id')
       ? `coalesce(nullif(awb_session_id, ''), ${sdkBinding})` : sdkBinding;
     const candidates = (legacy.prepare(`
-      SELECT id, ${binding} AS binding, working_dir AS workingDir, remote_host_id AS remoteHostId, status
+      SELECT id, ${binding} AS binding, working_dir AS workingDir, remote_host_id AS remoteHostId, status, model, pinned_at AS pinnedAt
       FROM sessions WHERE status IN ('active', 'archived') AND source = 'desktop' AND binding IS NOT NULL
       ORDER BY updated_at DESC, id
-    `).all() as LegacySession[]).filter((row) => !existingIds.has(row.id));
+    `).all() as LegacySession[]).filter((row) => {
+      const destination = existing.get(row.id);
+      return !destination || (row.pinnedAt !== null && destination.pinnedAt === null && destination.status === 'active');
+    });
     if (!isCurrent()) return false;
     if (candidates.length) {
       const client = createAwbNodeClient();
       let sshProjects: Promise<Set<string>> | undefined;
-      const models = new Map<TranscriptEngine, Promise<string | null>>();
       const inventories = new Map<TranscriptEngine, Promise<TranscriptInventory>>();
       const readMessages = legacy.prepare(`
         SELECT m.id, m.client_id AS clientId, m.session_id AS sessionId, m.role,
@@ -241,18 +245,37 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
           if ((await sshProjects).has(sshWorkdir)) workingDir = sshWorkdir;
         }
         if (!isCurrent()) return 'pending';
-        if (!models.has(agent)) {
-          models.set(agent, client.rpc('agent_capabilities', { agent }).then(
-            (capabilities) => parseAwbRemoteCatalog(capabilities, agent).startModel,
-            (error: unknown) => {
-              models.delete(agent);
-              throw error;
-            },
-          ));
+        if (existing.has(candidate.id)) {
+          const { loadSidebarSettingsSnapshot } = await import('../sidebarSettingsStore.js');
+          if (!isCurrent()) return 'pending';
+          const sidebar = loadSidebarSettingsSnapshot();
+          if (sidebar.pinnedOrderIsAuthoritative && !sidebar.pinnedOrder.includes(candidate.id)) return 'existing';
+          // 2.0.2 carried original message IDs across the boundary. Require
+          // one of those rows before repairing metadata in a populated destination.
+          const db = createBetterSqliteDatabase(targetPath, { fileMustExist: true });
+          try {
+            db.pragma('busy_timeout = 100');
+            const target = drizzle(db);
+            const changed = target.update(sessions).set({ pinnedAt: candidate.pinnedAt }).where(and(
+              eq(sessions.id, candidate.id),
+              eq(sessions.awbSessionId, candidate.binding),
+              eq(sessions.status, 'active'),
+              isNull(sessions.pinnedAt),
+              exists(target.select({ id: messages.id }).from(messages).where(and(
+                eq(messages.sessionId, candidate.id), eq(messages.id, verified[0].id),
+              ))),
+              eq(sessions.updatedAt, verified[verified.length - 1].createdAt),
+            )).run().changes;
+            if (changed) {
+              const { broadcastSessionPatched } = await import('../localDb/ipc/sessions.js');
+              if (isCurrent()) broadcastSessionPatched(candidate.id, { pinnedAt: new Date(candidate.pinnedAt!).toISOString() });
+            }
+          } finally {
+            db.close();
+          }
+          return 'existing';
         }
-        const model = await models.get(agent);
-        if (!model || !isCurrent()) return 'pending';
-        if (!restoreConversation(targetPath, candidate, server, workingDir, model, verified)) return 'existing';
+        if (!restoreConversation(targetPath, candidate, server, workingDir, verified)) return 'existing';
         emitSessionCreated(candidate.id);
         return 'restored';
       };
