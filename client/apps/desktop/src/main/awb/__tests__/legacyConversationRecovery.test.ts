@@ -60,6 +60,8 @@ function init(owner: string) {
     CREATE TABLE sessions (id TEXT PRIMARY KEY, status TEXT, source TEXT, title TEXT, pinned_at INTEGER, cleared_at INTEGER);
     CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, created_at INTEGER, rewind_at INTEGER);
     CREATE TABLE migration_meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE orca_teams (id TEXT PRIMARY KEY, lead_session_id TEXT, status TEXT);
+    CREATE TABLE orca_workers (id TEXT PRIMARY KEY, team_id TEXT, session_id TEXT, status TEXT);
     CREATE TABLE daily_spend (day TEXT PRIMARY KEY, cost REAL);
     CREATE TABLE schedules (id TEXT PRIMARY KEY, status TEXT, next_fire_at INTEGER);
   `);
@@ -76,6 +78,8 @@ beforeEach(() => {
     INSERT INTO legacy_extra VALUES ('extra', 'original data');
     INSERT INTO sessions VALUES ('old', 'active', 'desktop', 'Original title', 123, NULL);
     INSERT INTO messages VALUES ('message', 'old', 'user', 'Stored message', 456, NULL);
+    INSERT INTO orca_teams VALUES ('old-team', 'old', 'completed');
+    INSERT INTO orca_workers VALUES ('old-worker', 'old-team', 'old', 'done');
     INSERT INTO schedules VALUES ('schedule', 'active', 456);
     INSERT INTO daily_spend VALUES ('2026-11-01', 1.0);
   `);
@@ -115,6 +119,7 @@ it('fills in a 2.0.x profile locally and leaves the active account data intact o
       { title: 'Changed title', pinned_at: 123 },
     ]);
     expect(db.prepare('SELECT content FROM messages').pluck().get()).toBe('Stored message');
+    expect(db.prepare('SELECT team_id FROM orca_workers').pluck().get()).toBe('old-team');
     expect(db.prepare('SELECT cost FROM daily_spend').pluck().get()).toBe(1);
     expect(db.prepare('SELECT status FROM schedules').pluck().get()).toBe('paused');
     db.exec("UPDATE schedules SET status = 'active'");

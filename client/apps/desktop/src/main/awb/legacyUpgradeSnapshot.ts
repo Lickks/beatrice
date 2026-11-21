@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import fs from 'node:fs';
 
-export const ADOPTED_LEGACY_DATABASE_KEY = 'awb-legacy-database-adopted-v1';
+export const ADOPTED_LEGACY_DATABASE_KEY = 'awb-legacy-database-adopted-v2';
 
 /** Stage SQLite's consistent snapshot (including WAL) in the target directory.
  * The caller links the file into place only after the owner is rechecked. */

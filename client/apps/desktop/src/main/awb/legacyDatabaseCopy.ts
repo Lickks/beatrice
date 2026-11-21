@@ -89,7 +89,7 @@ export function copyLegacyAutomation(source: Database.Database, target: Database
 /** Import missing records into an account that already upgraded. Preserve
  * destination changes and the visible history's clear/delete boundaries. */
 export function mergeOwnedLegacyData(source: Database.Database, target: Database.Database): void {
-  const key = 'awb-legacy-owned-merge-v1';
+  const key = 'awb-legacy-owned-merge-v2';
   if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(key)) return;
   const sourceVersion = source.pragma('data_version', { simple: true });
   let attached = false;
@@ -226,6 +226,12 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
       });
       copy('wechat_file_attachments', row => {
         if (row.session_id && !hasLiveSession(row.session_id)) row.session_id = null;
+        return true;
+      });
+      copy('orca_teams', row => hasLiveSession(row.lead_session_id));
+      copy('orca_workers', row => {
+        if (!hasLiveSession(row.session_id) || !target.prepare('SELECT 1 FROM orca_teams WHERE id = ?').get(row.team_id)) return false;
+        if (row.status === 'running') row.status = 'idle';
         return true;
       });
       copy('subagent_runs', row => {
