@@ -108,7 +108,9 @@ class ObjectStore:
         cursor = offset
         end = None if length is None else offset + length
         headers = {}
-        for attempt in range(4):
+        stalls = 0
+        while True:
+            start = cursor
             if end is not None and cursor == end:
                 return
             try:
@@ -127,7 +129,9 @@ class ObjectStore:
             except (ProtocolError, ReadTimeoutError):
                 # Pin the revision before joining bytes from two HTTP responses.
                 etag = response.headers.get("ETag")
-                if not etag or attempt == 3:
+                # Large downloads may span many connections. Bound attempts that make little progress.
+                stalls = 0 if cursor - start >= READ_CHUNK else stalls + 1
+                if not etag or stalls > 3:
                     raise
                 headers = {"request_headers": {"If-Match": etag}}
             finally:
