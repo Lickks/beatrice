@@ -3500,7 +3500,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           toast.error(
             t('ccAgent.draft.localWorkspaceDisabled', {
               defaultValue:
-                '产品模式不支持本地项目。请用侧边栏「新建项目」上传到 AWB，或添加 SSH 远程项目。',
+                '产品模式不支持本地项目。请用侧边栏「新建项目」上传文件夹，或添加 SSH 远程项目。',
             }),
           );
           return false;
@@ -3514,7 +3514,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           toast.error(
             t('ccAgent.draft.dialogueDisabled', {
               defaultValue:
-                '产品模式已关闭无工作区对话。请用「新建项目」上传到 AWB 或添加 SSH 远程项目。',
+                '产品模式已关闭无工作区对话。请用「新建项目」上传文件夹，或添加 SSH 远程项目。',
             }),
           );
           return false;
@@ -4599,7 +4599,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           throw new Error(
             t('ccAgent.draft.localWorkspaceDisabled', {
               defaultValue:
-                '产品模式不支持本地项目。请用侧边栏「新建项目」上传到 AWB，或添加 SSH 远程项目。',
+                '产品模式不支持本地项目。请用侧边栏「新建项目」上传文件夹，或添加 SSH 远程项目。',
             }),
           );
         }
@@ -4612,7 +4612,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           throw new Error(
             t('ccAgent.draft.dialogueDisabled', {
               defaultValue:
-                '产品模式已关闭无工作区对话。请用「新建项目」上传到 AWB 或添加 SSH 远程项目。',
+                '产品模式已关闭无工作区对话。请用「新建项目」上传文件夹，或添加 SSH 远程项目。',
             }),
           );
         }

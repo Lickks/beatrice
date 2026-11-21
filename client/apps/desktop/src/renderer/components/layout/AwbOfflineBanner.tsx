@@ -1,5 +1,5 @@
 /**
- * AwbOfflineBanner —— AWB Server 暂时不可达时的全局提示条。
+ * AwbOfflineBanner —— Beatrice 服务暂时不可达时的全局提示条。
  *
  * 连不上 Server 只表示网络或 Server 有问题，不是登录失效：不踢去 /login、不清 token。
  * 断没断网由主进程按请求的错误码判（`main/awb/reachability.ts`），状态一翻转就经
@@ -78,7 +78,7 @@ export function AwbOfflineBanner() {
       />
       <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-primary)]">
         {t('awbOffline.banner', {
-          defaultValue: '连不上 AWB Server，登录态仍保留。恢复后点重试即可。',
+          defaultValue: '连不上 Beatrice 服务，登录态仍保留。恢复后点重试即可。',
         })}
       </span>
       <button

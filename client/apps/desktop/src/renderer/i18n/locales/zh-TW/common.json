@@ -2813,7 +2813,7 @@
         },
         "host-exec": {
           "name": "本機指令執行",
-          "description": "在你自己這台電腦上執行指令。遠端（AWB / SSH）工作階段的 Agent 跑在別處，這是搆到你面前這台機器的唯一途徑。"
+          "description": "在你自己這台電腦上執行指令。遠端工作階段的 Agent 跑在別處，這是搆到你面前這台機器的唯一途徑。"
         },
         "memory": {
           "name": "Beatrice 記憶",
@@ -5102,7 +5102,7 @@
         "project": "專案",
         "flat": "平鋪"
       },
-      "awbImporting": "正在上傳工作區到 AWB…",
+      "awbImporting": "正在上傳專案檔案…",
       "automationArchiveAll": {
         "description": "將歸檔此自動化產生的 {{count}} 個任務。自動化仍會按排程執行。",
         "descriptionWithSkip": "將歸檔此自動化產生的 {{count}} 個任務，略過{{skip}}的任務。自動化仍會按排程執行。",
@@ -5157,7 +5157,7 @@
       },
       "viewStyleList": "文字",
       "renameFailed": "重新命名失敗",
-      "awbImportDone": "已上傳並建立 AWB 專案任務",
+      "awbImportDone": "已上傳並建立 專案任務",
       "confirmArchive": {
         "title": "歸檔任務",
         "scheduleWarning_one": "關聯的自動化{{names}}仍會執行，並恢復此任務。",
@@ -5172,7 +5172,7 @@
         "scheduleNameSeparator": "、"
       },
       "viewStyleListWide": "列表",
-      "awbImportDonePartial": "已建立 AWB 專案，但有 {{skipped}} 項未匯入（成功 {{uploaded}} 個檔案）",
+      "awbImportDonePartial": "已建立 專案，但有 {{skipped}} 項未匯入（成功 {{uploaded}} 個檔案）",
       "awbImportExtracting": "伺服器解壓縮中…",
       "createProjectFailed": "新建專案失敗",
       "filterGroupByHeading": "分組",
@@ -5268,7 +5268,7 @@
         "title": "標題",
         "recency": "最近優先"
       },
-      "awbBridgeUnavailable": "AWB 橋接不可用",
+      "awbBridgeUnavailable": "用戶端暫時無法連接 Beatrice 服務",
       "dialogueSettingsAria": "整理對話（排序：{{sortBy}}）",
       "railUnreadHint": "有新訊息待回覆",
       "projectsToggleCollapse": "收起所有專案任務",
@@ -5282,7 +5282,7 @@
         "local": "本機",
         "offline": "離線"
       },
-      "dialogueDisabled": "產品模式已關閉無工作區對話，請使用「新建專案」上傳到 AWB 或新增 SSH 遠端專案",
+      "dialogueDisabled": "產品模式已關閉無工作區對話，請使用「新建專案」上傳資料夾，或新增 SSH 遠端專案",
       "viewStyleCard": "卡片",
       "taskInfoHeading": "任務資訊",
       "railNavCount": "{{count}} 個任務",
@@ -5548,7 +5548,7 @@
       "deviceStillLoading": "遠端裝置仍在載入中，請稍候",
       "worktreeRepoHint": "可嘗試重新選一次工作目錄，等右下角資料夾標識重新整理後再試",
       "remoteWorktreeCleanupPending": "上一次遠端 worktree 仍待回收，請重新連線裝置後再試。",
-      "localWorkspaceDisabled": "產品模式不支援本機專案。請用側邊欄「新建專案」上傳到 AWB，或新增 SSH 遠端專案。",
+      "localWorkspaceDisabled": "產品模式不支援本機專案。請用側邊欄「新建專案」上傳資料夾，或新增 SSH 遠端專案。",
       "worktreeMissingRepo": "無法開 worktree：缺少當前目錄的倉庫根",
       "sessionInactive": "任務已不再處於活躍狀態",
       "remoteProjectBanner": "在 {{device}} 的 {{project}} 中新建任務",
@@ -5557,7 +5557,7 @@
       "noSshHostsYet": "還沒有 SSH 主機。請先在「遠端連線」裡新增主機。",
       "remoteProviderUpdating": "供應商憑證正在更新，請稍後重試",
       "createSessionFailed": "建立任務失敗，請重試",
-      "dialogueDisabled": "產品模式已關閉無工作區對話。請用「新建專案」上傳到 AWB 或新增 SSH 遠端專案。",
+      "dialogueDisabled": "產品模式已關閉無工作區對話。請用「新建專案」上傳資料夾，或新增 SSH 遠端專案。",
       "remoteNativeOauthUnavailable": "未連線 Claude.ai 訂閱，請先連線或選擇閘道器模型",
       "remoteProviderUnsupported": "該供應商不支援 SSH 遠端會話，請更換來源",
       "remoteDialogueBanner": "在 {{device}} 上新建對話（不繫結專案）",
@@ -9952,7 +9952,7 @@
     "awb": {
       "rateLimited": "嘗試次數過多，請稍後再試",
       "offlineHint": "連不上伺服器不會登出。恢復後即可繼續使用。",
-      "bridgeUnavailable": "AWB 橋接不可用",
+      "bridgeUnavailable": "用戶端暫時無法連接 Beatrice 服務",
       "subtitle": "輸入帳號和密碼",
       "sessionExpired": "登入已失效，請重新輸入密碼",
       "passwordPlaceholder": "密碼",
@@ -10734,7 +10734,7 @@
     "commands": {
       "learn": "從你描述的內容提煉出可重用 Skill，儲存前會以 diff 供你審閱。單獨 /learn 提煉目前對話；/learn hub:<slug> 從 SkillHub 學習。用法：/learn [hub:<slug>] [要學什麼]",
       "clear": "原地清空目前任務的對話，不新建、也不切走。任務仍留在側邊欄。",
-      "cmd": "在目前任務的工作目錄執行一條命令，並把輸出顯示在這裡。本機和裝置互聯在對應機器上執行；AWB 在 Server 工作區執行一次（隔離方式與「開啟終端」相同）。範例：/cmd ls -la",
+      "cmd": "在目前任務的工作目錄執行一條命令，並把輸出顯示在這裡。本機和裝置互聯在對應機器上執行；專案工作階段在伺服器工作區執行一次（隔離方式與「開啟終端」相同）。範例：/cmd ls -la",
       "issue": "向 {{appName}} 團隊提交回饋。Agent 先幫你釐清細節，經你確認後再提交 GitHub Issue。用法：/issue [初始描述]",
       "goal": "設定自主目標。Agent 會跨多輪持續工作，直到達成、受阻或預算用盡。用法：/goal <條件>。用 /goal clear 清除。",
       "help": "顯示說明卡，列出目前所有可用命令和用法。",
@@ -10932,7 +10932,7 @@
     }
   },
   "awbOffline": {
-    "banner": "連不上 AWB Server，登入狀態仍保留。恢復後點重試即可。",
+    "banner": "連不上 Beatrice 伺服器，登入狀態仍保留。恢復後點重試即可。",
     "retry": "重試"
   },
   "usageDetails": {

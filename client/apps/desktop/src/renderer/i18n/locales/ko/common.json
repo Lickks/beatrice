@@ -2919,7 +2919,7 @@
         },
         "host-exec": {
           "name": "로컬 명령 실행",
-          "description": "사용자 본인의 데스크톱에서 셸 명령을 실행합니다. 에이전트가 다른 곳에서 실행되는 원격(AWB / SSH) 세션에서는 눈앞의 컴퓨터에 접근하는 유일한 방법입니다."
+          "description": "사용자 본인의 데스크톱에서 셸 명령을 실행합니다. 에이전트가 다른 곳에서 실행되는 원격 세션에서는 눈앞의 컴퓨터에 접근하는 유일한 방법입니다."
         },
         "feishu": {
           "name": "Feishu",
@@ -4619,7 +4619,7 @@
       "notProvisioned": "아직 계정이 개설되지 않았습니다. 관리자에게 개설을 요청하세요",
       "ldapUnavailable": "도메인 인증 서비스에 연결할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하세요",
       "rateLimited": "시도 횟수가 너무 많습니다. 잠시 후 다시 시도하세요.",
-      "bridgeUnavailable": "AWB 브리지를 사용할 수 없습니다"
+      "bridgeUnavailable": "Beatrice 서비스에 연결할 수 없습니다"
     }
   },
   "legacyMigration": {
@@ -7702,8 +7702,8 @@
       "remoteDialogueBanner": "{{device}}에서 새 대화(프로젝트 없음)",
       "noSshHostsYet": "아직 SSH 호스트가 없습니다. 먼저 \"원격 연결\"에서 호스트를 추가하세요.",
       "sshHostListFailed": "SSH 호스트를 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
-      "localWorkspaceDisabled": "로컬 프로젝트는 사용할 수 없습니다. 「새 프로젝트」로 AWB에 업로드하거나 SSH 원격 프로젝트를 추가하세요.",
-      "dialogueDisabled": "워크스페이스 없는 대화는 사용할 수 없습니다. 「새 프로젝트」로 AWB에 업로드하거나 SSH 원격 프로젝트를 추가하세요."
+      "localWorkspaceDisabled": "로컬 프로젝트는 사용할 수 없습니다. 「새 프로젝트」에서 폴더를 업로드하거나 SSH 원격 프로젝트를 추가하세요.",
+      "dialogueDisabled": "워크스페이스 없는 대화는 사용할 수 없습니다. 「새 프로젝트」에서 폴더를 업로드하거나 SSH 원격 프로젝트를 추가하세요."
     },
     "jumpSession": {
       "emptyId": "이동할 sessionId를 입력하세요",
@@ -8181,13 +8181,13 @@
       "awbImportPacking": "로컬에서 폴더를 압축하는 중…",
       "awbImportUploading": "압축 파일 업로드 중…",
       "awbImportExtracting": "서버에서 압축 해제 중…",
-      "awbBridgeUnavailable": "AWB 브리지를 사용할 수 없습니다",
+      "awbBridgeUnavailable": "Beatrice 서비스에 연결할 수 없습니다",
       "awbNotConfigured": "먼저 Beatrice에 로그인하세요",
-      "awbImporting": "워크스페이스를 AWB로 업로드하는 중…",
+      "awbImporting": "프로젝트 파일을 업로드하는 중…",
       "awbImportProgress": "업로드 중 {{done}}/{{total}}…",
-      "awbImportDone": "AWB 프로젝트 작업을 업로드하고 열었습니다",
-      "awbImportDonePartial": "AWB 프로젝트는 만들었지만 {{skipped}}개 항목은 가져오지 못했습니다 ({{uploaded}}개 파일 업로드)",
-      "dialogueDisabled": "워크스페이스 없는 대화는 사용할 수 없습니다. 「새 프로젝트」로 AWB에 업로드하거나 SSH 원격 프로젝트를 추가하세요."
+      "awbImportDone": "프로젝트 작업을 업로드하고 열었습니다",
+      "awbImportDonePartial": "프로젝트는 만들었지만 {{skipped}}개 항목은 가져오지 못했습니다 ({{uploaded}}개 파일 업로드)",
+      "dialogueDisabled": "워크스페이스 없는 대화는 사용할 수 없습니다. 「새 프로젝트」에서 폴더를 업로드하거나 SSH 원격 프로젝트를 추가하세요."
     },
     "rename": {
       "aiRename": "AI로 이름 다시 짓기",
@@ -9435,7 +9435,7 @@
     "commands": {
       "help": "사용 가능한 모든 명령과 사용법을 도움말 카드로 표시합니다.",
       "clear": "현재 세션의 대화를 그 자리에서 지웁니다. 새 세션을 만들거나 전환하지 않으며, 사이드바의 세션은 그대로 남습니다.",
-      "cmd": "세션 작업 디렉터리에서 셸 명령을 실행하고 결과를 여기에 표시합니다. 로컬과 기기 연동은 해당 기기에서 실행하고, AWB 세션은 Server 워크스페이스에서 한 번 실행합니다(격리는 「터미널 열기」와 동일). 예: /cmd ls -la",
+      "cmd": "세션 작업 디렉터리에서 셸 명령을 실행하고 결과를 여기에 표시합니다. 로컬과 기기 연동은 해당 기기에서 실행하고, 프로젝트 세션은 Server 워크스페이스에서 한 번 실행합니다(격리는 「터미널 열기」와 동일). 예: /cmd ls -la",
       "issue": "{{appName}} 팀에 피드백을 보냅니다. Agent가 내용을 정리한 뒤, 확인 후 GitHub Issue를 제출합니다. 사용법: /issue [초기 설명]",
       "review": "기억 없는 읽기 전용 검토 세션을 새로 열어 현재 세션을 검토합니다. 코드 변경, 파일, 문서, 이미지를 지원합니다. 사용법: /review [초점 또는 경로]",
       "goal": "자율 목표를 설정합니다. 달성, 차단, 또는 예산 소진까지 Agent가 여러 턴에 걸쳐 계속 작업합니다. 사용법: /goal <조건>. 해제는 /goal clear.",
@@ -10919,7 +10919,7 @@
     "exitFullscreen": "전체 화면 종료"
   },
   "awbOffline": {
-    "banner": "AWB Server에 연결할 수 없습니다. 로그인 상태는 유지됩니다. 복구된 후 다시 시도하세요.",
+    "banner": "Beatrice 서버에 연결할 수 없습니다. 로그인 상태는 유지됩니다. 복구된 후 다시 시도하세요.",
     "retry": "다시 시도"
   },
   "addPackage": {

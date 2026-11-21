@@ -40,7 +40,7 @@ export async function importLocalProjectToAwb(
       ok: false,
       reason: 'error',
       message: t('ccAgent.sidebar.awbBridgeUnavailable', {
-        defaultValue: 'AWB 桥接不可用',
+        defaultValue: '客户端暂时无法连接 Beatrice 服务',
       }),
     };
   }
@@ -69,7 +69,7 @@ export async function importLocalProjectToAwb(
   const importId = `proj-${Date.now().toString(36)}`;
   const loadingToastId = toast.info(
     t('ccAgent.sidebar.awbImporting', {
-      defaultValue: '正在上传工作区到 AWB…',
+      defaultValue: '正在上传项目文件…',
     }),
     { duration: 0 },
   );
@@ -127,7 +127,7 @@ export async function importLocalProjectToAwb(
       toast.warning(
         t('ccAgent.sidebar.awbImportDonePartial', {
           defaultValue:
-            '已创建 AWB 项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）',
+            '已创建项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）',
           uploaded: imported.uploaded.length,
           skipped,
         }),
@@ -135,7 +135,7 @@ export async function importLocalProjectToAwb(
     } else {
       toast.success(
         t('ccAgent.sidebar.awbImportDone', {
-          defaultValue: '已上传并创建 AWB 项目会话',
+          defaultValue: '文件已上传，项目会话已创建',
         }),
       );
     }

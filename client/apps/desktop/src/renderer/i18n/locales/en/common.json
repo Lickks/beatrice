@@ -2946,7 +2946,7 @@
         },
         "host-exec": {
           "name": "Local Command Execution",
-          "description": "Run shell commands on the user's own desktop machine. For remote (AWB / SSH) sessions whose agent runs elsewhere, this is the only way to reach the machine sitting in front of the user."
+          "description": "Run shell commands on the user's own desktop machine. For remote sessions whose agent runs elsewhere, this is the only way to reach the machine sitting in front of the user."
         },
         "feishu": {
           "name": "Feishu",
@@ -4661,7 +4661,7 @@
       "notProvisioned": "Your account has not been set up yet. Ask an administrator to open it.",
       "ldapUnavailable": "The domain sign-in service is unreachable. Try again later or contact an administrator.",
       "rateLimited": "Too many attempts. Try again later.",
-      "bridgeUnavailable": "AWB bridge unavailable",
+      "bridgeUnavailable": "Cannot connect to the Beatrice service",
       "serverUrlPlaceholder": "Server address"
     }
   },
@@ -7757,8 +7757,8 @@
       "sessionInactive": "Session is no longer active",
       "remoteProjectBanner": "New session in {{project}} on {{device}}",
       "remoteDialogueBanner": "New chat on {{device}} (no project)",
-      "localWorkspaceDisabled": "Local projects are disabled. Use New project to upload to AWB, or add an SSH remote project.",
-      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project (AWB upload) or add an SSH remote project.",
+      "localWorkspaceDisabled": "Local projects are disabled. Use New project to upload a folder, or add an SSH remote project.",
+      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project to upload a folder or add an SSH remote project.",
       "noSshHostsYet": "No SSH hosts yet. Add one under \"Remote connections\" first.",
       "sshHostListFailed": "Failed to load SSH hosts. Please try again later."
     },
@@ -7819,13 +7819,13 @@
       "projects": "Projects",
       "newProject": "New project",
       "createProjectFailed": "Failed to create project",
-      "awbBridgeUnavailable": "AWB bridge unavailable",
+      "awbBridgeUnavailable": "Cannot connect to the Beatrice service",
       "awbNotConfigured": "Sign in to Beatrice first",
-      "awbImporting": "Uploading workspace to AWB…",
+      "awbImporting": "Uploading project files…",
       "awbImportProgress": "Uploading {{done}}/{{total}}…",
-      "awbImportDone": "Uploaded and opened AWB project session",
-      "awbImportDonePartial": "AWB project created, but {{skipped}} item(s) were not imported ({{uploaded}} files uploaded)",
-      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project (AWB upload) or Add SSH remote project.",
+      "awbImportDone": "Files uploaded and project session opened",
+      "awbImportDonePartial": "Project created, but {{skipped}} item(s) were not imported ({{uploaded}} files uploaded)",
+      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project to upload a folder or Add SSH remote project.",
       "projectsSectionToggleExpand": "Expand projects",
       "projectsSectionToggleCollapse": "Collapse projects",
       "projectsToggleExpand": "Expand all project sessions",
@@ -9494,7 +9494,7 @@
     "commands": {
       "help": "Show the help card with every available command and usage example.",
       "clear": "Clears the current session context in place — wipes its messages and state without creating or switching to a new session. The session stays in the sidebar.",
-      "cmd": "Run a shell command in the session working directory and show the output here. Local and Device Link run on that machine; AWB sessions run once on the Server workspace (same isolation as Open Terminal). Example: /cmd ls -la",
+      "cmd": "Run a shell command in the session working directory and show the output here. Local and Device Link run on that machine; project sessions run once in the server workspace (same isolation as Open Terminal). Example: /cmd ls -la",
       "issue": "File feedback to the {{appName}} team — the agent helps clarify details, then submits a GitLab issue after your confirmation. Usage: /issue [initial description]",
       "review": "Review the current task in a fresh, memory-free, read-only reviewer task. Supports code changes, files, documents, and images. Usage: /review [focus or path]",
       "goal": "Set an autonomous goal — the agent keeps working across turns until it is met, blocked, or the budget runs out. Usage: /goal <condition>. Clear with /goal clear.",
@@ -10900,7 +10900,7 @@
     }
   },
   "awbOffline": {
-    "banner": "Can't reach the AWB server. You're still signed in — retry when it's back.",
+    "banner": "Can't reach the Beatrice server. You're still signed in — retry when it's back.",
     "retry": "Retry"
   },
   "taskTags": {

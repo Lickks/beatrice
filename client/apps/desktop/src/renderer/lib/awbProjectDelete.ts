@@ -95,7 +95,7 @@ export async function deleteAwbProject(workspaceName: string): Promise<DeleteAwb
 
   const api = window.electronAPI?.awb;
   const localDbSessions = window.electronAPI?.localDb?.sessions;
-  if (!api?.workspaceDelete) throw new Error('AWB bridge unavailable');
+  if (!api?.workspaceDelete) throw new Error('Cannot connect to the Beatrice service');
   if (!localDbSessions?.softDeleteByWorkspace) {
     throw new Error('localDb bulk soft-delete unavailable');
   }

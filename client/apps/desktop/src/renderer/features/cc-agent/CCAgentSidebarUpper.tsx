@@ -2558,7 +2558,7 @@ function ExpandedView({
     if (awbHideDialogueEntry()) {
       toast.error(
         t('ccAgent.sidebar.dialogueDisabled', {
-          defaultValue: '产品模式已关闭无工作区对话，请使用「新建项目」上传到 AWB 或添加 SSH 远程项目',
+          defaultValue: '产品模式已关闭无工作区对话，请使用「新建项目」上传文件夹，或添加 SSH 远程项目',
         }),
       );
       return;

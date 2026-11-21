@@ -2944,7 +2944,7 @@
         },
         "host-exec": {
           "name": "本机命令执行",
-          "description": "在你自己这台电脑上执行命令。远程（AWB / SSH）会话的 Agent 跑在别处，这是够到你面前这台机器的唯一途径。"
+          "description": "在你自己这台电脑上执行命令。可用此工具让会话中的 Agent 操作这台电脑。"
         },
         "feishu": {
           "name": "飞书",
@@ -4658,7 +4658,7 @@
       "notProvisioned": "账号还没开通，请联系管理员开号",
       "ldapUnavailable": "域认证服务暂时连不上，请稍后再试或联系管理员",
       "rateLimited": "尝试次数过多，请稍后再试",
-      "bridgeUnavailable": "AWB 桥接不可用",
+      "bridgeUnavailable": "客户端暂时无法连接 Beatrice 服务",
       "serverUrlPlaceholder": "服务器地址"
     }
   },
@@ -7741,8 +7741,8 @@
       "sessionInactive": "任务已不再处于活跃状态",
       "remoteProjectBanner": "在 {{device}} 的 {{project}} 中新建任务",
       "remoteDialogueBanner": "在 {{device}} 上新建对话（不绑定项目）",
-      "localWorkspaceDisabled": "产品模式不支持本地项目。请用侧边栏「新建项目」上传到 AWB，或添加 SSH 远程项目。",
-      "dialogueDisabled": "产品模式已关闭无工作区对话。请用「新建项目」上传到 AWB 或添加 SSH 远程项目。",
+      "localWorkspaceDisabled": "产品模式不支持本地项目。请用侧边栏「新建项目」上传文件夹，或添加 SSH 远程项目。",
+      "dialogueDisabled": "产品模式已关闭无工作区对话。请用「新建项目」上传文件夹，或添加 SSH 远程项目。",
       "noSshHostsYet": "还没有 SSH 主机。请先在「远程连接」里添加主机。",
       "sshHostListFailed": "读取 SSH 主机失败，请稍后重试。"
     },
@@ -7803,13 +7803,13 @@
       "projects": "项目",
       "newProject": "新建项目",
       "createProjectFailed": "新建项目失败",
-      "awbBridgeUnavailable": "AWB 桥接不可用",
+      "awbBridgeUnavailable": "客户端暂时无法连接 Beatrice 服务",
       "awbNotConfigured": "请先登录 Beatrice",
-      "awbImporting": "正在上传工作区到 AWB…",
+      "awbImporting": "正在上传项目文件…",
       "awbImportProgress": "上传中 {{done}}/{{total}}…",
-      "awbImportDone": "已上传并创建 AWB 项目会话",
-      "awbImportDonePartial": "已创建 AWB 项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）",
-      "dialogueDisabled": "产品模式已关闭无工作区对话，请使用「新建项目」上传到 AWB 或添加 SSH 远程项目",
+      "awbImportDone": "文件已上传，项目会话已创建",
+      "awbImportDonePartial": "已创建项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）",
+      "dialogueDisabled": "产品模式已关闭无工作区对话，请使用「新建项目」上传文件夹，或添加 SSH 远程项目",
       "projectsSectionToggleExpand": "展开项目",
       "projectsSectionToggleCollapse": "收起项目",
       "projectsToggleExpand": "展开所有项目任务",
@@ -9476,7 +9476,7 @@
     "commands": {
       "help": "显示帮助卡，列出当前所有可用命令和用法。",
       "clear": "原地清空当前任务的对话，不新建、也不切走。任务仍留在侧边栏。",
-      "cmd": "在当前任务的工作目录执行一条命令，并把输出显示在这里。本机和设备互联在对应机器上跑；AWB 在 Server 工作区跑一次（隔离方式与「打开终端」相同）。示例：/cmd ls -la",
+      "cmd": "在当前任务的工作目录执行一条命令，并把输出显示在这里。本机和设备互联在对应机器上跑；项目会话在服务器工作区执行一次（隔离方式与「打开终端」相同）。示例：/cmd ls -la",
       "issue": "向 {{appName}} 团队提交反馈。Agent 先帮你理清细节，经你确认后再提交到 GitLab。用法：/issue [初始描述]",
       "review": "另开一个无记忆、只读的评审任务，审阅当前任务。支持代码改动、文件、文档和图片。用法：/review [焦点或路径]",
       "goal": "设置自主目标。Agent 会跨多轮持续工作，直到达成、受阻或预算用尽。用法：/goal <条件>。用 /goal clear 清除。",
@@ -10881,7 +10881,7 @@
     }
   },
   "awbOffline": {
-    "banner": "连不上 AWB Server，登录态仍保留。恢复后点重试即可。",
+    "banner": "连不上 Beatrice 服务，登录态仍保留。恢复后点重试即可。",
     "retry": "重试"
   },
   "taskTags": {

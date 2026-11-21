@@ -603,7 +603,7 @@ export function LoginPage() {
     try {
       const api = window.electronAPI?.awb;
       if (!api) {
-        throw new Error(t('login.awb.bridgeUnavailable', { defaultValue: 'AWB 桥接不可用' }));
+        throw new Error(t('login.awb.bridgeUnavailable', { defaultValue: '客户端暂时无法连接 Beatrice 服务' }));
       }
       await api.login(operator, awbPassword, endpoint);
       // 进入本地会话并带上 operator 身份；GuestRoute 会切回主界面。

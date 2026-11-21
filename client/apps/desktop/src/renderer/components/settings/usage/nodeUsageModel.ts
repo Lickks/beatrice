@@ -51,7 +51,7 @@ export function quotaRemaining(q: QuotaMember): number | null {
 }
 export async function nodeUsageRequest<T>(params: Record<string, unknown>): Promise<T> {
   const api = window.electronAPI?.awb;
-  if (!api) throw new Error('AWB unavailable');
+  if (!api) throw new Error('Beatrice service unavailable');
   const response = await api.rpc('node_usage', params);
   return ((response as { result?: T })?.result ?? response) as T;
 }

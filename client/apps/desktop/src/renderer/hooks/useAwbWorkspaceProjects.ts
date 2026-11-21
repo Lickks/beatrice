@@ -164,7 +164,7 @@ export function useAwbWorkspaceProjects(enabled = true): {
       try {
         const api = window.electronAPI?.awb;
         if (!api?.rpc) {
-          throw new Error('AWB bridge unavailable');
+          throw new Error('Cannot connect to the Beatrice service');
         }
         const snap = await api.get();
         if (!isCurrent()) return;
