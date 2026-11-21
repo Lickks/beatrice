@@ -32,7 +32,7 @@ vi.mock('../store.js', () => ({
   resolveAwbControlPlaneUrl: () => h.endpoint,
   awbDataOwnerId: ({ user }: { user: string }) => user,
 }));
-import { startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
+import { ownedLegacyTurns, startAwbLegacyConversationRecovery } from '../legacyConversationRecovery.js';
 import { AwbHttpError } from '../httpClient.js';
 
 beforeEach(() => {
@@ -62,7 +62,7 @@ function prepareDb(id: string) {
   return db;
 }
 
-function initLegacyDb() {
+function initLegacyDb(engine: 'claude' | 'codex' = 'claude') {
   const source = prepareDb('local-v1');
   const insertSession = source.prepare(`
     INSERT INTO sessions (id, status, source, awb_session_id, working_dir)
@@ -71,21 +71,21 @@ function initLegacyDb() {
   insertSession.run('foreign', 'sess_foreign', 'awb://private-foreign');
   insertSession.run('rebound', 'sess_current', 'awb://private-old-project');
   const insertMessage = source.prepare(`
-    INSERT INTO messages (session_id, role, content, created_at, rewind_at)
-    VALUES ('rebound', ?, ?, 1000, ?)
+    INSERT INTO messages (id, client_id, session_id, role, content, created_at, rewind_at, agent_meta)
+    VALUES (?, ?, 'rebound', ?, ?, 1000, ?, ?)
   `);
-  insertMessage.run('user', JSON.stringify('private old-account message'), null);
-  insertMessage.run('user', JSON.stringify({ text: 'verified user message' }), null);
-  insertMessage.run('assistant', JSON.stringify('verified answer'), null);
-  insertMessage.run('assistant', JSON.stringify('rewound answer'), 2000);
+  const anchor = engine === 'codex' ? { turnCompleted: true, nativeForkAnchor: { sdkSessionId: 'native', id: 'turn-1', kind: 'turn', agentKind: 'codex' } } : { sdkSessionId: 'native' };
+  insertMessage.run('old-user', 'old-user', 'user', 'other account message', null, JSON.stringify({ sdkSessionId: 'native' }));
+  insertMessage.run('old-answer', 'old-answer', 'assistant', 'other account answer', null, null);
+  insertMessage.run('user', 'user', 'user', JSON.stringify({ text: 'verified user message' }), null, null);
+  insertMessage.run('answer', 'answer', 'assistant', 'verified answer', null, JSON.stringify(anchor));
+  insertMessage.run('rewound', 'rewound', 'assistant', 'rewound answer', 2000, JSON.stringify(anchor));
   source.close();
 }
 
-const STAMP = '2026-11-18T00:00:00Z';
-
-it.each(['claude', 'codex'] as const)('recovers only the verified visible %s text into the account DB', async (engine) => {
+it.each(['claude', 'codex'] as const)('preserves original rows for verified %s turns without reading transcript content', async (engine) => {
   h.owner = `test-${engine}`;
-  initLegacyDb();
+  initLegacyDb(engine);
   if (engine === 'codex') {
     const legacy = open('local-v1');
     try {
@@ -95,22 +95,15 @@ it.each(['claude', 'codex'] as const)('recovers only the verified visible %s tex
     }
   }
   prepareDb(h.owner).close();
-  const nativeLines = ([
-    ['user', 'verified user message'],
-    ['assistant', 'verified answer'],
-    ['assistant', 'rewound answer'],
-  ] as const).map(([role, content]) => JSON.stringify(engine === 'claude'
-    ? { type: role, timestamp: STAMP, message: { content: [{ type: 'text', text: content }] } }
-    : { type: 'response_item', timestamp: STAMP, payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text: content }] } }));
   h.rpc.mockImplementation(async (method, params) => {
     if (method === 'session_get') {
       if (params.session_id !== 'sess_current') throw new AwbHttpError('not found', 'not_found', 404);
-      return { id: 'sess_current', title: 'rebound', engine, resume_id: 'native', workspace_name: engine === 'codex' ? 'ssh-box-srv-code' : 'current-workspace' };
+      return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine, resume_id: 'native', workspace_name: engine === 'codex' ? 'ssh-box-srv-code' : 'current-workspace' };
     }
     if (method === 'transcript_list') {
       return { files: [{ path: engine === 'claude' ? '/projects/native.jsonl' : '/sessions/rollout-native.jsonl' }] };
     }
-    if (method === 'transcript_read') return { transcript: { content: nativeLines.join('\n'), eof: true } };
+    if (method === 'transcript_list') return { files: [{ path: engine === 'codex' ? '/sessions/rollout-native.jsonl' : '/projects/native.jsonl' }], truncated: false };
     if (method === 'ssh_host_list') return { hosts: [{ id: 'box', projects: [{ dir: '/srv/code' }] }] };
     if (method === 'agent_capabilities') return { availableModels: [{ id: 'model-fixture' }] };
     throw new Error(`unexpected RPC: ${method}`);
@@ -125,8 +118,9 @@ it.each(['claude', 'codex'] as const)('recovers only the verified visible %s tex
       working_dir: engine === 'codex' ? 'ssh://box/srv/code' : 'awb://current-workspace',
       remote_host_id: engine === 'codex' ? 'box' : 'awb',
     }]);
-    expect(dest.prepare('SELECT content FROM messages ORDER BY rowid').pluck().all()).toEqual([
-      'verified user message', 'verified answer',
+    expect(dest.prepare('SELECT id, content FROM messages ORDER BY rowid').all()).toEqual([
+      { id: 'user', content: JSON.stringify({ text: 'verified user message' }) },
+      { id: 'answer', content: 'verified answer' },
     ]);
     expect(h.emitted).toHaveBeenCalledWith('rebound');
   } finally {
@@ -134,7 +128,7 @@ it.each(['claude', 'codex'] as const)('recovers only the verified visible %s tex
   }
   const legacy = open('local-v1');
   try {
-    expect(legacy.prepare('SELECT COUNT(*) FROM messages').pluck().get()).toBe(4);
+    expect(legacy.prepare('SELECT COUNT(*) FROM messages').pluck().get()).toBe(5);
   } finally {
     legacy.close();
   }
@@ -163,15 +157,9 @@ it('restores later conversations even when an earlier lookup fails', async () =>
       throw new AwbHttpError('timed out', 'rpc_timeout');
     }
     if (method === 'session_get') {
-      return { id: 'sess_current', title: 'rebound', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
+      return { id: 'sess_current', title: 'rebound', created_at: '1970-01-01T00:00:00Z', engine: 'claude', resume_id: 'native', workspace_name: 'current-workspace' };
     }
     if (method === 'transcript_list') return { files: [{ path: '/projects/native.jsonl' }], truncated: false };
-    if (method === 'transcript_read') return { transcript: {
-      content: JSON.stringify({ type: 'user', timestamp: STAMP, message: { content: 'verified user message' } }),
-      nextOffset: 128,
-      eof: true,
-      reset: false,
-    } };
     if (method === 'agent_capabilities') return { availableModels: [{ id: 'model-fixture' }] };
     throw new Error(`unexpected RPC: ${method}`);
   });
@@ -183,4 +171,23 @@ it('restores later conversations even when an earlier lookup fails', async () =>
   } finally {
     dest.close();
   }
+});
+
+it('rejects conflicting turns and respects removed user boundaries', () => {
+  const row = (id: string, role: 'user' | 'assistant', sdkSessionId?: string, rewindAt?: number) => ({
+    id, clientId: id, sessionId: 'rebound', role, content: id,
+    agentMeta: sdkSessionId ? JSON.stringify({ sdkSessionId }) : null,
+    rewindAt, createdAt: 1000,
+  });
+  const rows = [
+    row('foreign-user', 'user', 'foreign'),
+    row('late-answer', 'assistant', 'native'),
+    row('unverified-user', 'user'),
+    row('removed-user', 'user', undefined, 1500),
+    row('orphan-answer', 'assistant', 'native'),
+    row('verified-user', 'user'),
+    row('verified-answer', 'assistant', 'native'),
+  ];
+  expect(ownedLegacyTurns(rows, 'native', 'cc', 0).map(({ id }) => id)).toEqual(['verified-user', 'verified-answer']);
+  expect(ownedLegacyTurns(rows, 'native', 'cc', 2000)).toEqual([]);
 });

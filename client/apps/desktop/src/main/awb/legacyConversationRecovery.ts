@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -20,28 +19,23 @@ import { getCurrentDbClientUserId } from '../localDb/client/current.js';
 import { createBetterSqliteDatabase } from '../localDb/betterSqliteFactory.js';
 import { getDbPathForUser } from '../localDb/index.js';
 import { emitSessionCreated } from '../localDb/ipc/sessionCreatedBroadcast.js';
-import { messageCreateToRow, sessionCreateToRow } from '../localDb/mapper.js';
+import { sessionCreateToRow } from '../localDb/mapper.js';
 import { messages, sessions } from '../localDb/schema.js';
 import { extractText } from '../sessionTaskSummary.logic.js';
 import { createLogger } from '../logger.js';
-import { parseClaudeCodeMessageLine } from '../maker-host/claude-local-sessions.js';
-import { parseCodexRolloutMessageLine } from '../maker-host/codex-local-sessions.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import { AwbHttpError } from './httpClient.js';
 import { isAwbOffline, onAwbReachabilityChange } from './reachability.js';
 import { awbDataOwnerId, readAwbSessionCredentials, readAwbState, resolveAwbControlPlaneUrl } from './store.js';
 
 const log = createLogger('awb/legacy-conversation-recovery');
-const RECOVERY_KEY = 'awb-legacy-conversations-v2';
+const RECOVERY_KEY = 'awb-legacy-conversations-v3';
 const RECOVERY_BATCH_SIZE = 4;
 const RECOVERY_RETRY_DELAY_MS = 30_000;
-const TRANSCRIPT_CHUNK_BYTES = 256 * 1024;
-const MAX_TRANSCRIPT_CHUNK_BYTES = 4 * 1024 * 1024;
 const recoveredOwners = new Set<string>();
 const recoveringScopes = new Set<string>();
 
 type TranscriptEngine = 'claude-code' | 'codex';
-type ConversationLine = { role: 'user' | 'assistant'; text: string; createdAt: number };
 type LegacySession = {
   id: string;
   binding: string;
@@ -53,85 +47,72 @@ type ServerSession = {
   id: string;
   title: string;
   resume_id: string | null;
+  created_at: string;
   workspace_name: string;
   engine: 'claude' | 'codex';
 };
-type Rpc = ReturnType<typeof createAwbNodeClient>;
-type TranscriptList = { files: { path: string }[]; truncated: boolean };
-type LegacyMessage = { role: string; content: string };
+type LegacyMessage = typeof messages.$inferInsert;
+type TranscriptInventory = { files: { path: string }[]; truncated: boolean };
 type RecoveryResult = 'restored' | 'unverified' | 'pending' | 'existing';
 
-/** Use transcript text as the proof for each restored line. A legacy desktop
- * ID can have been rebound by a different account, even when session_get
- * confirms that its latest Server binding belongs to the current account. */
-export function verifyLegacyConversationLines(
-  legacy: readonly LegacyMessage[],
-  transcript: readonly ConversationLine[],
-): ConversationLine[] {
-  const key = (role: string, text: string) => JSON.stringify([role, text.trim()]);
-  const byContent = new Map<string, number>();
-  for (const row of legacy) {
-    const content = extractText(row.content, row.role);
-    if (!content) continue;
-    const identity = key(row.role, content);
-    byContent.set(identity, (byContent.get(identity) ?? 0) + 1);
-  }
-  return transcript.filter((line) => {
-    const identity = key(line.role, line.text);
-    const count = byContent.get(identity);
-    if (!count) return false;
-    byContent.set(identity, count - 1);
-    return true;
-  });
-}
-
-async function readTranscript(
-  client: Rpc,
-  agent: TranscriptEngine,
-  filename: string,
-  resumeId: string,
-  isCurrent: () => boolean,
-): Promise<ConversationLine[] | null> {
-  const rows: ConversationLine[] = [];
-  let offset = 0;
-  let lineNo = 0;
-  let chunkBytes = TRANSCRIPT_CHUNK_BYTES;
-  while (isCurrent()) {
-    const { transcript } = await client.rpc<{ transcript: {
-      content: string;
-      nextOffset: number;
-      eof: boolean;
-      reset: boolean;
-    } | null }>(
-      'transcript_read',
-      { agent, path: filename, offset, max_bytes: chunkBytes },
-      { maxResponseBytes: 6 * chunkBytes + 4_096 },
-    );
-    if (!transcript || transcript.reset) return null;
-    if (!transcript.eof && transcript.nextOffset <= offset) {
-      if (chunkBytes === MAX_TRANSCRIPT_CHUNK_BYTES) return null;
-      chunkBytes = Math.min(chunkBytes * 2, MAX_TRANSCRIPT_CHUNK_BYTES);
+/** A 1.x desktop ID can be rebound after an account switch. The latest
+ * Server binding and operator's transcript inventory prove ownership of the native conversation. Engine-
+ * produced metadata proves each imported turn was run on that conversation.
+ * A user row alone can carry a stale SDK ID from before it was sent.
+ */
+export function ownedLegacyTurns(
+  rows: readonly LegacyMessage[],
+  nativeId: string,
+  agentKind: 'cc' | 'codex',
+  bindingCreatedAt: number,
+): LegacyMessage[] {
+  const owned: LegacyMessage[] = [];
+  let turn: LegacyMessage[] = [];
+  let verified = false;
+  let conflicting = false;
+  const flush = () => {
+    if (verified && !conflicting) owned.push(...turn);
+  };
+  for (const row of rows) {
+    if (row.role === 'user' || row.role === 'agent_switch' || row.role === 'context_rebuild') {
+      flush();
+      turn = [];
+      verified = false;
+      conflicting = false;
+      if (row.rewindAt != null || row.role !== 'user' || row.createdAt < bindingCreatedAt) continue;
+    } else if (!turn.length) {
       continue;
     }
-    for (const line of transcript.content.split('\n')) {
-      if (!line.trim()) continue;
-      lineNo += 1;
-      if (agent === 'codex') {
-        const parsed = parseCodexRolloutMessageLine(line, lineNo);
-        if (parsed) rows.push(parsed);
-      } else {
-        for (const parsed of parseClaudeCodeMessageLine(line, lineNo, resumeId, '')) {
-          if ((parsed.role === 'user' || parsed.role === 'assistant') && typeof parsed.content === 'string') {
-            rows.push({ role: parsed.role, text: parsed.content, createdAt: parsed.createdAt });
-          }
-        }
-      }
+    turn.push(row);
+    if (row.agentKind && row.agentKind !== agentKind) {
+      conflicting = true;
+      continue;
     }
-    if (transcript.eof) return rows;
-    offset = transcript.nextOffset;
-    chunkBytes = TRANSCRIPT_CHUNK_BYTES;
+    if (!row.agentMeta) continue;
+    try {
+      const meta = JSON.parse(row.agentMeta) as {
+        sdkSessionId?: unknown;
+        turnCompleted?: unknown;
+        nativeForkAnchor?: { sdkSessionId?: unknown; id?: unknown; kind?: unknown; agentKind?: unknown };
+      } | null;
+      const anchor = meta?.nativeForkAnchor;
+      const codexTurn = agentKind === 'codex' && row.role !== 'user';
+      const id = codexTurn ? anchor?.sdkSessionId : meta?.sdkSessionId;
+      if (typeof id !== 'string' || !id || /^(awb:|usage:|resume_|<pending>$|pending$|new$)/.test(id)) continue;
+      if (id !== nativeId) {
+        conflicting = true;
+      } else if (codexTurn) {
+        verified ||= row.role === 'assistant' && meta?.turnCompleted === true && anchor?.agentKind === 'codex'
+          && anchor.kind === 'turn' && typeof anchor.id === 'string' && !!anchor.id;
+      } else {
+        verified ||= row.role === 'assistant' || row.role === 'thinking' || row.role === 'tool_use';
+      }
+    } catch {
+      // Old metadata may be absent or malformed; it cannot prove ownership.
+    }
   }
-  return null;
+  flush();
+  return owned;
 }
 
 function restoreConversation(
@@ -140,9 +121,9 @@ function restoreConversation(
   server: ServerSession,
   workingDir: string,
   model: string,
-  lines: readonly ConversationLine[],
+  rows: readonly LegacyMessage[],
 ): boolean {
-  const firstUser = lines.find((line) => line.role === 'user');
+  const firstUser = rows.find((row) => row.role === 'user');
   if (!firstUser) return false;
   const agentKind = server.engine === 'codex' ? 'codex' : 'cc';
   const db = createBetterSqliteDatabase(targetPath, { fileMustExist: true });
@@ -151,20 +132,17 @@ function restoreConversation(
     const target = drizzle(db);
     return target.transaction((tx) => {
       const inserted = tx.insert(sessions).values({
-        ...sessionCreateToRow(legacy.id, { agentKind, model, workingDir, remoteHostId: deriveRemoteHostIdForWorkingDir(workingDir, null) }, lines[0].createdAt),
+        ...sessionCreateToRow(legacy.id, { agentKind, model, workingDir, remoteHostId: deriveRemoteHostIdForWorkingDir(workingDir, null) }, firstUser.createdAt),
         awbSessionId: server.id,
         sdkSessionId: server.engine === 'codex' ? server.resume_id : `awb:${server.id}`,
-        title: firstUser.text.trim().replace(/\s+/g, ' ').slice(0, 80),
+        title: extractText(firstUser.content, 'user').trim().replace(/\s+/g, ' ').slice(0, 80) || 'New Maker',
         status: legacy.status,
-        userSendAt: firstUser.createdAt,
-        updatedAt: lines[lines.length - 1].createdAt,
+        userSendAt: rows.findLast((row) => row.role === 'user')?.createdAt ?? firstUser.createdAt,
+        updatedAt: rows[rows.length - 1].createdAt,
       }).onConflictDoNothing().run();
       if (!inserted.changes) return false;
-      for (const line of lines) {
-        const id = randomUUID();
-        tx.insert(messages).values(messageCreateToRow(id, legacy.id, {
-          clientId: id, role: line.role, content: line.text, agentKind,
-        }, line.createdAt)).run();
+      for (const row of rows) {
+        tx.insert(messages).values(row).run();
       }
       return true;
     });
@@ -202,13 +180,15 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
     if (!isCurrent()) return false;
     if (candidates.length) {
       const client = createAwbNodeClient();
-      const transcriptLists = new Map<TranscriptEngine, Promise<TranscriptList>>();
-      const recentTranscriptLists = new Map<TranscriptEngine, Promise<TranscriptList>>();
       let sshProjects: Promise<Set<string>> | undefined;
       const models = new Map<TranscriptEngine, Promise<string | null>>();
+      const inventories = new Map<TranscriptEngine, Promise<TranscriptInventory>>();
       const readMessages = legacy.prepare(`
-        SELECT m.role, m.content FROM messages m JOIN sessions s ON s.id = m.session_id
-        WHERE m.session_id = ? AND m.role IN ('user', 'assistant') AND m.rewind_at IS NULL
+        SELECT m.id, m.client_id AS clientId, m.session_id AS sessionId, m.role,
+               m.content, m.tool_use_id AS toolUseId, m.agent_meta AS agentMeta,
+               m.agent_kind AS agentKind, m.created_at AS createdAt, m.rewind_at AS rewindAt
+        FROM messages m JOIN sessions s ON s.id = m.session_id
+        WHERE m.session_id = ? AND (m.rewind_at IS NULL OR m.role IN ('user', 'agent_switch', 'context_rebuild'))
           AND (s.cleared_at IS NULL OR m.created_at > s.cleared_at)
         ORDER BY m.created_at, m.rowid
       `);
@@ -224,23 +204,29 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
         if (server.id !== candidate.binding || server.title !== candidate.id.slice(0, 48)
           || !server.resume_id || !server.workspace_name || !['claude', 'codex'].includes(server.engine)) return 'unverified';
         const agent: TranscriptEngine = server.engine === 'codex' ? 'codex' : 'claude-code';
-        const suffix = agent === 'codex' ? `-${server.resume_id}.jsonl` : `/${server.resume_id}.jsonl`;
-        const list = await getTranscriptList(transcriptLists, client, agent);
-        if (!isCurrent()) return 'pending';
-        let paths = list.files.filter((file) => file.path.endsWith(suffix));
-        if (!paths.length && list.truncated) {
-          // The existing Server API caps the inventory while traversing the
-          // directory. A recent-only inventory can find files past that cap.
-          const sinceMs = Math.max(0, Date.now() - 30 * 24 * 60 * 60 * 1000);
-          const recent = await getTranscriptList(recentTranscriptLists, client, agent, sinceMs);
-          if (!isCurrent()) return 'pending';
-          paths = recent.files.filter((file) => file.path.endsWith(suffix));
+        // session_set_resume accepts a caller-supplied ID. Independently prove
+        // that this engine conversation resides in the signed-in operator's home.
+        if (!inventories.has(agent)) {
+          inventories.set(agent, client.rpc<TranscriptInventory>('transcript_list', { agent }).catch((error: unknown) => {
+            inventories.delete(agent);
+            throw error;
+          }));
         }
-        if (paths.length !== 1) return list.truncated ? 'pending' : 'unverified';
-        const lines = await readTranscript(client, agent, paths[0].path, server.resume_id, isCurrent);
-        if (!isCurrent() || !lines) return 'pending';
-        const verified = verifyLegacyConversationLines(readMessages.all(candidate.id) as LegacyMessage[], lines);
-        if (!verified.some((line) => line.role === 'user')) return 'unverified';
+        const inventory = await inventories.get(agent);
+        if (!isCurrent() || !inventory) return 'pending';
+        const suffix = agent === 'codex' ? `-${server.resume_id}.jsonl` : `/${server.resume_id}.jsonl`;
+        if (inventory.files.filter(({ path }) => path.endsWith(suffix)).length !== 1) {
+          return inventory.truncated ? 'pending' : 'unverified';
+        }
+        const createdAt = Date.parse(server.created_at);
+        if (!Number.isFinite(createdAt)) return 'unverified';
+        const verified = ownedLegacyTurns(
+          readMessages.all(candidate.id) as LegacyMessage[],
+          server.resume_id,
+          agent === 'codex' ? 'codex' : 'cc',
+          createdAt,
+        );
+        if (!verified.length) return 'unverified';
         let workingDir = `awb://${server.workspace_name}`;
         const sshWorkdir = reconstructSshProjectWorkingDir(candidate.workingDir, candidate.remoteHostId);
         if (sshWorkdir && sshScratchWorkspaceName(sshWorkdir) === server.workspace_name) {
@@ -304,22 +290,6 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
     db.close();
   }
   return true;
-}
-
-function getTranscriptList(
-  lists: Map<TranscriptEngine, Promise<TranscriptList>>,
-  client: Rpc,
-  agent: TranscriptEngine,
-  sinceMs?: number,
-): Promise<TranscriptList> {
-  const existing = lists.get(agent);
-  if (existing) return existing;
-  const request = client.rpc<TranscriptList>('transcript_list', { agent, since_ms: sinceMs }).catch((error: unknown) => {
-    lists.delete(agent);
-    throw error;
-  });
-  lists.set(agent, request);
-  return request;
 }
 
 function recoveryErrorCode(error: unknown): string {
