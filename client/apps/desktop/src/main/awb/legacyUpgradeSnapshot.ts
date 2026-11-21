@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import fs from 'node:fs';
+import type { LegacyUpgradeStep } from '../../shared/legacyUpgradeProgress.js';
 
 export const ADOPTED_LEGACY_DATABASE_KEY = 'awb-legacy-database-adopted-v2';
 
@@ -7,10 +8,23 @@ export const ADOPTED_LEGACY_DATABASE_KEY = 'awb-legacy-database-adopted-v2';
  * The caller links the file into place only after the owner is rechecked. */
 export async function stageLegacyDatabaseSnapshot(
   Sqlite: typeof Database, source: Database.Database, stagingPath: string, nativeBinding?: string,
+  onProgress?: (step: LegacyUpgradeStep) => void,
 ): Promise<void> {
   const version = source.pragma('data_version', { simple: true });
   fs.closeSync(fs.openSync(stagingPath, 'wx', 0o600));
-  await source.backup(stagingPath);
+  let lastUpdate = 0;
+  const snapshot = await source.backup(stagingPath, {
+    progress({ totalPages, remainingPages }) {
+      const now = Date.now();
+      if (now - lastUpdate >= 250) {
+        lastUpdate = now;
+        onProgress?.({ phase: 'snapshot', processed: totalPages - remainingPages, total: totalPages });
+      }
+      return 1024;
+    },
+  });
+  onProgress?.({ phase: 'snapshot', processed: snapshot.totalPages, total: snapshot.totalPages });
+  onProgress?.({ phase: 'verifying' });
   if (source.pragma('data_version', { simple: true }) !== version) {
     throw new Error('旧库仍在被写入，请关闭其他旧客户端后重试。');
   }

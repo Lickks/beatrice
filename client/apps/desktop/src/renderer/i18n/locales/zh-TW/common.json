@@ -10996,6 +10996,14 @@
     }
   },
   "localDbGate": {
+    "upgradeStage": {
+      "preparing": "正在準備舊資料庫",
+      "snapshot": "正在複製舊資料庫",
+      "messages": "正在處理舊訊息",
+      "verifying": "正在驗證並儲存移轉結果"
+    },
+    "upgradeMessagesProgress": "已處理 {{processed}} / {{total}} 則舊訊息",
+    "upgradeSnapshotProgress": "已複製 {{percent}}%",
     "title": "本地資料暫時無法開啟",
     "description": "可以重試，或返回登入方式後重新選擇使用模式。",
     "retry": "重試",

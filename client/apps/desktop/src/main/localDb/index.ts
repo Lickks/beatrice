@@ -499,12 +499,13 @@ function stopOptimizeSchedule(): void {
 export interface CloseDbOptions {
   /** worker takeover 只关闭 main 连接；schema reader lease 仍由本 app 生命周期持有。 */
   preserveSchemaMigrationLease?: boolean;
+  skipOptimize?: boolean;
 }
 
 export function closeDb(options: CloseDbOptions = {}): void {
   // 关连接前再跑一次 optimize, 把会话期内积累的统计变化落盘 (官方推荐)
   stopOptimizeSchedule();
-  runOptimize();
+  if (!options.skipOptimize) runOptimize();
   try {
     _db?.close();
   } catch {

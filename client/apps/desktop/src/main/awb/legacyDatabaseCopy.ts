@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { LegacyUpgradeStep } from '../../shared/legacyUpgradeProgress.js';
 import { extractText } from '../sessionTaskSummary.logic.js';
 import { LEGACY_UPGRADE_TABLES } from './legacyUpgradeManifest.js';
 
@@ -88,7 +89,9 @@ export function copyLegacyAutomation(source: Database.Database, target: Database
 
 /** Import missing records into an account that already upgraded. Preserve
  * destination changes and the visible history's clear/delete boundaries. */
-export function mergeOwnedLegacyData(source: Database.Database, target: Database.Database): void {
+export function mergeOwnedLegacyData(
+  source: Database.Database, target: Database.Database, onProgress?: (step: LegacyUpgradeStep) => void,
+): void {
   const key = 'awb-legacy-owned-merge-v2';
   if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(key)) return;
   const sourceVersion = source.pragma('data_version', { simple: true });
@@ -141,6 +144,10 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
       const oldSession = source.prepare('SELECT cleared_at AS clearedAt FROM sessions WHERE id = ?');
       const messageColumns = commonColumns(source, target, 'messages');
       const clearBoundaries = new Map<unknown, number | false>();
+      const total = messageColumns.length ? source.prepare('SELECT count(*) FROM messages').pluck().get() as number : 0;
+      let processed = 0;
+      let lastUpdate = Date.now();
+      onProgress?.({ phase: 'messages', processed, total });
       if (attached && messageColumns.includes('created_at')) {
         const list = messageColumns.map(quote).join(', ');
         const selected = messageColumns.map(name => 'm.' + quote(name)).join(', ');
@@ -154,6 +161,14 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
           ON CONFLICT DO NOTHING
         `);
       } else copy('messages', row => {
+        processed++;
+        if (onProgress && processed % 1024 === 0) {
+          const now = Date.now();
+          if (now - lastUpdate >= 250) {
+            onProgress({ phase: 'messages', processed, total });
+            lastUpdate = now;
+          }
+        }
         let boundary = clearBoundaries.get(row.session_id);
         if (boundary === undefined) {
           const current = targetSession.get(row.session_id) as { status: string; clearedAt: number | null } | undefined;
@@ -164,6 +179,8 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
         }
         return boundary !== false && Number(row.created_at) > boundary;
       });
+      onProgress?.({ phase: 'messages', processed: total, total });
+      onProgress?.({ phase: 'verifying' });
       copyLegacyDatabasePreferences(source, target);
       for (const table of ['right_sidebar_tabs', 'session_task_tags', 'session_pr_refs'] as const) {
         const group = new Set(commonColumns(source, target, table).includes('session_id')

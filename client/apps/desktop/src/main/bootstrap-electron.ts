@@ -1,3 +1,4 @@
+import { hasActiveLegacyMigrationWorker, stopLegacyMigrationWorkers } from './awb/legacyConversationMigrationClient.js';
 import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
 import { mcpAppSchemePrivilege, registerMcpAppProtocol } from './mcp-apps/sandboxProtocol.js';
 import { registerLoginItemIpc } from './login-item-ipc.js';
@@ -6992,7 +6993,7 @@ async function runSmokeTest(
       ok: true,
       schema_version: schemaVersion,
       ...(app.isPackaged ? { legacy_worker: true } : {}),
-      ...(legacyFixture ? { legacy_report: legacyReport } : {}),
+      ...(legacyFixture ? { legacy_report: legacyReport?.report, legacy_progress: legacyReport?.progressed } : {}),
       tables: {
         sessions: sessionsCount,
         messages: messagesCount,
@@ -7859,9 +7860,12 @@ onQuit('hook-control', () => disposeHookControl(), 'sync');
 // session-git-pr-context: 取消 .git HEAD 的 parcel watcher 订阅, 防原生句柄阻塞退出。
 onQuit('git-context', () => disposeGitContext(), 'async');
 onQuit('db-client', () => lifecycleDbClientManager.dispose('quit'), 'async');
+onQuit('legacy-upgrade', stopLegacyMigrationWorkers, 'async');
 
 // Post-async 阶段: 串行跑, 确保依赖 async 阶段产物的清理 (WAL checkpoint by close)。
-onQuit('local-db-close', () => localDbCloseDb(), 'post-async');
+onQuit('local-db-close', () => localDbCloseDb({
+  skipOptimize: hasActiveLegacyMigrationWorker(),
+}), 'post-async');
 
 installQuitHandler(6000);
 

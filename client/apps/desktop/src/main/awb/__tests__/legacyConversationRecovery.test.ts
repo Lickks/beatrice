@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { LegacyUpgradeStep } from '../../../shared/legacyUpgradeProgress.js';
 
 const state = vi.hoisted(() => ({ dir: '', owner: 'account', progress: vi.fn() }));
 vi.mock('electron', () => ({
@@ -30,14 +31,17 @@ vi.mock('../legacyConversationMigrationClient.js', async () => {
   const { createLegacyConversationMigrationDb } = await import('../legacyConversationMigrationDb.js');
   const { stageLegacyDatabaseSnapshot } = await import('../legacyUpgradeSnapshot.js');
   return {
-    startLegacyConversationMigrationWorker: (sourcePath: string, targetPath: string) => {
+    startLegacyConversationMigrationWorker: (
+      sourcePath: string, targetPath: string, isCurrent: () => boolean,
+      onProgress?: (step: LegacyUpgradeStep) => void,
+    ) => {
       const source = new Database(sourcePath, { readonly: true, fileMustExist: true });
       return {
-        stageSnapshot: (staging: string) => stageLegacyDatabaseSnapshot(Database, source, staging),
+        stageSnapshot: (staging: string) => stageLegacyDatabaseSnapshot(Database, source, staging, undefined, onProgress),
         migrate: async () => {
           const target = new Database(targetPath, { fileMustExist: true });
           try {
-            return createLegacyConversationMigrationDb(source, target).migrate();
+            return createLegacyConversationMigrationDb(source, target, onProgress).migrate();
           } finally {
             target.close();
           }
@@ -119,6 +123,9 @@ it('fills in a 2.0.x profile locally and leaves the active account data intact o
       { title: 'Changed title', pinned_at: 123 },
     ]);
     expect(db.prepare('SELECT content FROM messages').pluck().get()).toBe('Stored message');
+    expect(state.progress).toHaveBeenCalledWith('local-db:legacy-upgrade-progress', {
+      ownerId: 'account', phase: 'messages', processed: 1, total: 1,
+    });
     expect(db.prepare('SELECT team_id FROM orca_workers').pluck().get()).toBe('old-team');
     expect(db.prepare('SELECT cost FROM daily_spend').pluck().get()).toBe(1);
     expect(db.prepare('SELECT status FROM schedules').pluck().get()).toBe('paused');

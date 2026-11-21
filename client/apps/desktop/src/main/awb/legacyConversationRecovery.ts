@@ -9,7 +9,7 @@ import {
   LOCAL_DATA_OWNER_ID,
 } from '../appSessionState.js';
 import { getDbPathForUser } from '../localDb/index.js';
-import { LEGACY_UPGRADE_PROGRESS_CHANNEL, type LegacyUpgradeProgress } from '../../shared/legacyUpgradeProgress.js';
+import { LEGACY_UPGRADE_PROGRESS_CHANNEL, type LegacyUpgradeProgress, type LegacyUpgradeStep } from '../../shared/legacyUpgradeProgress.js';
 import { hasConfirmedLegacyAwbPreferences, copyLegacyAwbPreferences, copyLegacyAwbFiles } from './legacyPreferences.js';
 import { startLegacyConversationMigrationWorker } from './legacyConversationMigrationClient.js';
 
@@ -37,12 +37,16 @@ export async function adoptLegacyDatabaseForOwner(ownerId: string): Promise<void
   const target = getDbPathForUser(ownerId);
   if (!isCurrentOwner(ownerId) || !existsSync(source) || existsSync(target)) return;
   const scope = activeOwnerScopeKey();
-  publishProgress({ ownerId, checked: 0, total: 0 });
-  await installLegacyDatabaseSnapshot(source, target, () => isCurrentOwner(ownerId) && activeOwnerScopeKey() === scope);
+  publishProgress({ ownerId, phase: 'preparing' });
+  await installLegacyDatabaseSnapshot(source, target,
+    () => isCurrentOwner(ownerId) && activeOwnerScopeKey() === scope,
+    step => publishProgress({ ownerId, ...step }));
 }
 
-export async function installLegacyDatabaseSnapshot(source: string, target: string, isCurrent: () => boolean): Promise<void> {
-  const worker = startLegacyConversationMigrationWorker(source, target, isCurrent);
+export async function installLegacyDatabaseSnapshot(
+  source: string, target: string, isCurrent: () => boolean, onProgress?: (step: LegacyUpgradeStep) => void,
+): Promise<void> {
+  const worker = startLegacyConversationMigrationWorker(source, target, isCurrent, onProgress);
   const staging = target + '.legacy-' + randomUUID();
   try {
     await worker.stageSnapshot(staging);
@@ -68,12 +72,12 @@ export async function startAwbLegacyConversationRecovery(ownerId: string): Promi
   await copyLegacyAwbFiles(ownerId, isCurrent);
   if (!isCurrent()) return;
 
-  const worker = startLegacyConversationMigrationWorker(source, getDbPathForUser(ownerId), isCurrent);
+  const worker = startLegacyConversationMigrationWorker(source, getDbPathForUser(ownerId), isCurrent,
+    step => publishProgress({ ownerId, ...step }));
   try {
-    publishProgress({ ownerId, checked: 0, total: 0 });
     const report = await worker.migrate();
     if (isCurrent() && report) {
-      publishProgress({ ownerId, checked: report.presentSessions, total: report.sourceSessions, report });
+      publishProgress({ ownerId, phase: 'complete', report });
     }
   } finally {
     await worker.close();

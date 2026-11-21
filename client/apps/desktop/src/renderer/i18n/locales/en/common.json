@@ -4523,7 +4523,14 @@
     "upgradeUnclaimedSettings": "Unclaimed settings remain on this device.",
     "upgradeOtherData": "View other data kept in the original database",
     "upgradeContinue": "Open Beatrice",
-    "upgradeProgress": "Checked {{checked}} of {{total}} conversations",
+    "upgradeStage": {
+      "preparing": "Preparing the old database",
+      "snapshot": "Copying the old database",
+      "messages": "Processing old messages",
+      "verifying": "Verifying and saving the migration"
+    },
+    "upgradeMessagesProgress": "Processed {{processed}} of {{total}} old messages",
+    "upgradeSnapshotProgress": "Copied {{percent}}%",
     "title": "Local data could not be opened",
     "description": "Retry, or return to the sign-in choices and select a mode again.",
     "retry": "Retry",

@@ -130,7 +130,7 @@ export function LocalDbGate() {
 
       retryCountRef.current = 0;
       if (!cancelled) {
-        const report = progress?.report;
+        const report = progress?.phase === 'complete' ? progress.report : undefined;
         setDecision(report ? { phase: 'review', report } : { phase: 'ready' });
       }
      } catch (err) {
@@ -178,10 +178,14 @@ export function LocalDbGate() {
 
   if (dataOwnerId && (decision.phase === 'review' || (decision.phase === 'checking' && migration?.ownerId === dataOwnerId))) {
     const report = decision.phase === 'review' ? decision.report : undefined;
+    const step = migration?.ownerId === dataOwnerId ? migration : null;
+    const counted = step?.phase === 'messages' || step?.phase === 'snapshot' ? step : null;
+    const phase = step?.phase === 'complete' ? 'verifying' : (step?.phase ?? 'preparing');
+    const stageLabel = t(`localDbGate.upgradeStage.${phase}`);
     return (
       <main className="flex min-h-screen items-center justify-center bg-[var(--surface-base)] px-6">
-        <section className="w-full max-w-md space-y-4" aria-live="polite">
-          <h1 className="text-xl font-semibold">
+        <section className="w-full max-w-md space-y-4">
+          <h1 className="text-xl font-semibold" aria-live="polite">
             {t(report ? 'localDbGate.upgradeComplete' : 'localDbGate.upgradeInProgress')}
           </h1>
           {report ? (
@@ -205,19 +209,20 @@ export function LocalDbGate() {
             </>
           ) : (
             <>
-              {migration && migration.total > 0 ? (
+              <p aria-live="polite">{stageLabel}</p>
+              {counted && counted.total > 0 ? (
                 <>
-                  <progress className="w-full" max={migration.total} value={migration.checked} />
-                  <p>{t('localDbGate.upgradeProgress', { checked: migration.checked, total: migration.total })}</p>
+                  <progress className="w-full" aria-label={stageLabel} max={counted.total} value={counted.processed} />
+                  <p>{counted.phase === 'messages'
+                    ? t('localDbGate.upgradeMessagesProgress', {
+                      processed: counted.processed.toLocaleString(), total: counted.total.toLocaleString(),
+                    })
+                    : t('localDbGate.upgradeSnapshotProgress', {
+                      percent: Math.floor(counted.processed / counted.total * 100),
+                    })}
+                  </p>
                 </>
-              ) : <progress className="w-full" />}
-              <button className="rounded border px-4 py-2" onClick={() => {
-                const leave = mode === 'local' ? exitLocalMode() : logout();
-                void leave.then(() => navigate('/login', { replace: true }))
-                  .catch(error => log.warn('failed to leave during local upgrade', error));
-              }}>
-                {t('localDbGate.backToLogin')}
-              </button>
+              ) : <progress className="w-full" aria-label={stageLabel} />}
             </>
           )}
         </section>

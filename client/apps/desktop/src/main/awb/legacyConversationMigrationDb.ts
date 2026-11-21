@@ -1,18 +1,22 @@
 import type Database from 'better-sqlite3';
-import type { LegacyUpgradeReport } from '../../shared/legacyUpgradeProgress.js';
+import type { LegacyUpgradeReport, LegacyUpgradeStep } from '../../shared/legacyUpgradeProgress.js';
 import { ADOPTED_LEGACY_DATABASE_KEY } from './legacyUpgradeSnapshot.js';
 import { LEGACY_UPGRADE_TABLES } from './legacyUpgradeManifest.js';
 import { mergeOwnedLegacyData, suspendAdoptedLegacyRuntime } from './legacyDatabaseCopy.js';
 
 const MIGRATION_KEY = 'awb-legacy-full-upgrade-v1';
 
-export function createLegacyConversationMigrationDb(source: Database.Database, target: Database.Database) {
+export function createLegacyConversationMigrationDb(
+  source: Database.Database, target: Database.Database, onProgress?: (step: LegacyUpgradeStep) => void,
+) {
   return {
     migrate(): LegacyUpgradeReport | null {
       if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(MIGRATION_KEY)) return null;
+      onProgress?.({ phase: 'preparing' });
       const adopted = !!target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(ADOPTED_LEGACY_DATABASE_KEY);
       if (adopted) suspendAdoptedLegacyRuntime(target);
-      else mergeOwnedLegacyData(source, target);
+      else mergeOwnedLegacyData(source, target, onProgress);
+      onProgress?.({ phase: 'verifying' });
       const remainingTables: string[] = [];
       const tableCounts: LegacyUpgradeReport['tableCounts'] = [];
       const actualTables = source.prepare(

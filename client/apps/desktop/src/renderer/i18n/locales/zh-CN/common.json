@@ -4520,7 +4520,14 @@
     "upgradeUnclaimedSettings": "未认领的旧设置仍保留在本机。",
     "upgradeOtherData": "查看保留在旧库中的其他数据",
     "upgradeContinue": "进入 Beatrice",
-    "upgradeProgress": "已核对 {{checked}} / {{total}} 条会话",
+    "upgradeStage": {
+      "preparing": "正在准备旧库",
+      "snapshot": "正在复制旧数据库",
+      "messages": "正在处理旧消息",
+      "verifying": "正在校验并保存迁移结果"
+    },
+    "upgradeMessagesProgress": "已处理 {{processed}} / {{total}} 条旧消息",
+    "upgradeSnapshotProgress": "已复制 {{percent}}%",
     "title": "本地数据暂时无法打开",
     "description": "可以重试，或返回登录方式后重新选择使用模式。",
     "retry": "重试",

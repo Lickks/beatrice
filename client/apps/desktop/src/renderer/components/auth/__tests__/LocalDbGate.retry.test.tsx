@@ -125,11 +125,13 @@ describe('LocalDbGate 有限重试', () => {
     let finish!: (value: Awaited<ReturnType<ElectronAPI['localDb']['ensureReady']>>) => void;
     api.localDb.ensureReady.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     renderGate();
-    await act(async () => receive({ ownerId: 'user-1', checked: 1, total: 4 }));
-    expect(screen.getByRole('progressbar')).toBeTruthy();
+    await act(async () => receive({ ownerId: 'user-1', phase: 'messages', processed: 1, total: 4 }));
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('1');
+    expect(screen.queryByRole('button', { name: 'localDbGate.backToLogin' })).toBeNull();
+    expect(screen.getByText('localDbGate.upgradeStage.messages')).toBeTruthy();
     expect(screen.queryByTestId('main-content')).toBeNull();
     await act(async () => {
-      receive({ ownerId: 'user-1', checked: 4, total: 4, report: {
+      receive({ ownerId: 'user-1', phase: 'complete', report: {
         sourceSessions: 4, presentSessions: 3, unclaimedPreferences: false, remainingTables: [], tableCounts: [],
       } });
       finish({ ready: true });

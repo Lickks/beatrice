@@ -8,9 +8,11 @@ export interface LegacyUpgradeReport {
   tableCounts: { table: string; source: number; matching: number }[];
 }
 
-export type LegacyUpgradeProgress = {
-  ownerId: string;
-  checked: number;
-  total: number;
-  report?: LegacyUpgradeReport;
-};
+export type LegacyUpgradeStep =
+  | { phase: 'preparing' | 'verifying' }
+  | { phase: 'snapshot' | 'messages'; processed: number; total: number };
+
+export type LegacyUpgradeProgress = { ownerId: string } & (
+  | LegacyUpgradeStep
+  | { phase: 'complete'; report: LegacyUpgradeReport }
+);
