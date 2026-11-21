@@ -15,7 +15,13 @@ vi.mock('@/hooks/useAwbPersonalQuota', () => ({
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({ useAwbRemoteCatalog: () => ({ authMode: 'claude_subscription' }) }));
 vi.mock('@/hooks/useAccountUsage', () => ({
-  useAccountUsage: () => ({ primary: { usedPercent: 10, windowMinutes: 300 } }), requestCodexAccountRefresh: refresh,
+  useAccountUsage: () => ({
+    primary: { usedPercent: 10, windowMinutes: 300 },
+    secondary: { usedPercent: 27, windowMinutes: 10080 },
+    planType: 'free',
+    credits: { balance: '0', hasCredits: false },
+  }),
+  requestCodexAccountRefresh: refresh,
 }));
 vi.mock('@/hooks/useAwbUsageHistory', () => ({
   localDayKey: () => '2026-11-20',
@@ -89,9 +95,11 @@ describe('Windows tray contents', () => {
     const view = render(<TrayPanel spaceId={null} open={open} />);
     expect(screen.getByRole('img', { name: 'Beatrice' })).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.openDetails' })[1]);
-    expect(screen.getByRole('heading', { name: 'trayPanel.openDetails' })).toBeTruthy();
-    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('75');
-    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.done' }));
+    expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeTruthy();
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('75');
+    expect(screen.getByText('trayPanel.detailReset')).toBeTruthy();
+    expect(screen.getByText('trayPanel.detailAccount')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.back' }));
     expect(screen.getAllByRole('meter')).toHaveLength(3);
     expect(open).not.toHaveBeenCalled();
     view.unmount();
@@ -114,5 +122,28 @@ describe('Windows tray contents', () => {
     expect(screen.getByText('trayPanel.hiddenTitle')).toBeTruthy();
     expect(readUsage).toHaveBeenLastCalledWith(7);
     next.unmount();
+  });
+
+  it('uses real Token values in the personal quota detail and opens usage history from its footer', () => {
+    const open = vi.fn();
+    const view = render(<TrayPanel spaceId="demo" open={open} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.openDetails' })[0]);
+    expect(screen.getByRole('meter').getAttribute('aria-valuetext')).toBe('68 Token');
+    expect(screen.getByText('100')).toBeTruthy();
+    expect(screen.getByText('32')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.expand' }));
+    expect(open).toHaveBeenCalledWith('/settings?tab=usage');
+    view.unmount();
+  });
+
+  it('shows the Codex plan and switches between weekly and short quota windows', () => {
+    const view = render(<TrayPanel spaceId={null} open={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.openDetails' })[2]);
+    expect(screen.getAllByText('Free')).toHaveLength(2);
+    expect(screen.queryByText('todaySpend.codex.creditsLine')).toBeNull();
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('73');
+    fireEvent.click(screen.getByRole('button', { name: 'quotaCard.fiveHourLabel' }));
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('90');
+    view.unmount();
   });
 });

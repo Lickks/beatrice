@@ -1,5 +1,16 @@
 {
   "trayPanel": {
+    "detailUnavailable": "暂无数据",
+    "remainingTokens": "剩余 Token",
+    "tokenLimit": "Token 上限",
+    "tokensUsed": "已用 Token",
+    "detailReset": "重置时间",
+    "detailPace": "用量节奏",
+    "expectedUsage": "匀速应使用 {{percent}}%",
+    "detailPlan": "套餐",
+    "detailAccount": "额度来源",
+    "detailRemaining": "{{window}}剩余",
+    "detailWindows": "额度窗口",
     "done": "完成",
     "openDetails": "{{source}}额度详情",
     "sourceCount": "已显示 {{count}}/{{total}}",

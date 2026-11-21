@@ -5,7 +5,22 @@ import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
 import type { XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
 import type { AwbPersonalQuotaWindow } from '@/hooks/useAwbPersonalQuota';
 import type { ClaudeSubscriptionUsageSnapshot } from '../../../shared/claudeSubscriptionUsage';
+import type { QuotaPace } from '@/lib/quotaPace';
 import { formatCompactTokens } from '@/lib/usageFormat';
+
+const PACE_TREND_DELTA_PERCENT = 5;
+
+/** 将 pace 偏差映射成不承诺精确耗尽时间的粗略趋势。 */
+export function formatPaceLine(pace: QuotaPace, t: TFunction): string {
+  const { deltaPercent } = pace;
+  if (deltaPercent > PACE_TREND_DELTA_PERCENT) {
+    return t('quotaCard.paceTrendFast');
+  }
+  if (deltaPercent < -PACE_TREND_DELTA_PERCENT) {
+    return t('quotaCard.paceTrendSlow');
+  }
+  return t('quotaCard.paceTrendNormal');
+}
 
 export interface UsageCardWindow {
   key: string;

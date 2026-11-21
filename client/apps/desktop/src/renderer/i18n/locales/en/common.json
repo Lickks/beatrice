@@ -1,5 +1,16 @@
 {
   "trayPanel": {
+    "detailUnavailable": "Unavailable",
+    "remainingTokens": "Tokens remaining",
+    "tokenLimit": "Token limit",
+    "tokensUsed": "Tokens used",
+    "detailReset": "Reset time",
+    "detailPace": "Usage pace",
+    "expectedUsage": "Expected use {{percent}}%",
+    "detailPlan": "Plan",
+    "detailAccount": "Quota source",
+    "detailRemaining": "{{window}} remaining",
+    "detailWindows": "Quota windows",
     "done": "Done",
     "openDetails": "{{source}} quota details",
     "sourceCount": "{{count}}/{{total}} shown",

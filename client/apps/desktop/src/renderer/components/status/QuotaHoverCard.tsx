@@ -8,16 +8,17 @@ import React from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import { computeQuotaPace, type QuotaPace } from '@/lib/quotaPace';
+import { computeQuotaPace } from '@/lib/quotaPace';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
+  formatPaceLine,
   formatQuotaResetAt,
   roundRemainingQuotaPercent,
   type UsageCardAccount,
   type UsageCardWindow,
 } from './usageCardModel';
-import { QuotaBar, quotaSeverity, type QuotaSeverity } from './QuotaBar';
+import { QuotaBar, effectiveQuotaSeverity } from './QuotaBar';
 
 export interface QuotaHoverCardTurnUsage {
   costText?: string | null;
@@ -60,56 +61,14 @@ export interface QuotaHoverCardProps {
 
 const STALE_AFTER_MS = 5 * 60_000;
 /** 产品定档：±5 个百分点内视为正常节奏。 */
-const PACE_TREND_DELTA_PERCENT = 5;
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(100, Math.max(0, value));
 }
 
-const QUOTA_SEVERITY_RANK: Record<QuotaSeverity, number> = {
-  normal: 0,
-  warn: 1,
-  crit: 2,
-};
-
-/**
- * 非字符串按缺失处理；字符串空值或 normal 才是无告警，未知非空值至少保留为 warn。
- * 这与共享告警谓词“任何非 normal severity 均告警”保持一致，
- * 避免新增的上游级别在卡片里被静默降成正常。
- */
-function serverQuotaSeverity(value: unknown): QuotaSeverity {
-  if (typeof value !== 'string') return 'normal';
-  const normalized = value.trim().toLowerCase();
-  if (!normalized || normalized === 'normal') return 'normal';
-  if (normalized === 'warning') return 'warn';
-  const parts = normalized.split(/[^a-z]+/).filter(Boolean);
-  if (parts.includes('exceeded') || parts.includes('critical')) return 'crit';
-  return 'warn';
-}
-
-function effectiveQuotaSeverity(window: UsageCardWindow['window']): QuotaSeverity {
-  const localSeverity = quotaSeverity(window.utilization);
-  const serverSeverity = serverQuotaSeverity(window.severity);
-  return QUOTA_SEVERITY_RANK[serverSeverity] > QUOTA_SEVERITY_RANK[localSeverity]
-    ? serverSeverity
-    : localSeverity;
-}
-
 function CardDivider() {
   return <div aria-hidden="true" className="mx-4 my-1.5 h-px bg-[var(--border-default)]" />;
-}
-
-/** 将 pace 偏差映射成不承诺精确耗尽时间的粗略趋势。 */
-function formatPaceLine(pace: QuotaPace, t: TFunction): string {
-  const { deltaPercent } = pace;
-  if (deltaPercent > PACE_TREND_DELTA_PERCENT) {
-    return t('quotaCard.paceTrendFast');
-  }
-  if (deltaPercent < -PACE_TREND_DELTA_PERCENT) {
-    return t('quotaCard.paceTrendSlow');
-  }
-  return t('quotaCard.paceTrendNormal');
 }
 
 const DEFAULT_SEVERITY_ANNOUNCEMENTS = {

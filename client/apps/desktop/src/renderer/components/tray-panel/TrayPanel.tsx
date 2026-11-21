@@ -18,6 +18,7 @@ import {
   myQuotaWindow, roundRemainingQuotaPercent, type UsageCardWindow,
 } from '@/components/status/usageCardModel';
 import { quotaSeverity } from '@/components/status/QuotaBar';
+import { TrayQuotaDetail } from './TrayQuotaDetail';
 import { useSoloTrayActivity, useTeamTrayActivity, type TrayActivityRow } from './trayActivity';
 
 const TRAY_OPTIONS_KEY = 'beatrice.windowsTray.options';
@@ -126,7 +127,8 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
   };
   const [hiddenSources, setHiddenSources] = useState(readHiddenSources);
   const labels = { mine: t('trayPanel.mine'), claude: 'Claude Code', codex: 'Codex' };
-  const personalQuota = myQuotaWindow(useAwbPersonalQuota(true), t);
+  const personalSnapshot = useAwbPersonalQuota(true);
+  const personalQuota = myQuotaWindow(personalSnapshot, t);
 
   const claude = useAwbClaudeSubscriptionUsage(true);
   const codexEnabled = useAwbRemoteCatalog('awb', 'codex').authMode === 'claude_subscription';
@@ -138,19 +140,18 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
 
   useEffect(() => { if (codexEnabled) requestCodexAccountRefresh(); }, [codexEnabled]);
 
-  const claudeWindows = buildClaudeUsageCard(claude.snapshot, t).windows;
-  const codexWindows = codexEnabled
-    ? buildCodexUsageCard(codex, null, t, Date.now()).windows
-    : [];
+  const claudeAccount = buildClaudeUsageCard(claude.snapshot, t);
+  const codexAccount = buildCodexUsageCard(codexEnabled ? codex : null, null, t, now.getTime(), i18n.resolvedLanguage);
+  const accounts = { mine: { windows: personalQuota ? [personalQuota] : [] }, claude: claudeAccount, codex: codexAccount };
+  const codexWindows = codexAccount.windows;
   const codexWindow = codexWindows.find(entry => entry.title === t('quotaCard.fiveHourLabel')) ?? codexWindows[0];
-  const windows = { mine: personalQuota ? [personalQuota] : [], claude: claudeWindows, codex: codexWindows };
-  const primary = { mine: personalQuota, claude: claudeWindows[0], codex: codexWindow };
+  const primary = { mine: personalQuota, claude: claudeAccount.windows[0], codex: codexWindow };
   const visible = options.order.flatMap(source => {
     const entry = primary[source];
     return entry && !hiddenSources.includes(source) ? [{ source, entry }] : [];
   });
   const lowQuota = options.lowWarning && visible.some(({ source }) =>
-    windows[source].some(entry => quotaSeverity(entry.window.utilization) === 'crit'));
+    accounts[source].windows.some(entry => quotaSeverity(entry.window.utilization) === 'crit'));
   const history = usage.history;
   const refreshedAt = history?.generatedAt;
   const updated = refreshedAt
@@ -171,8 +172,14 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
     activity.refresh();
   };
 
-  if (page !== 'overview') {
-    const settings = page === 'settings';
+  if (page !== 'overview' && page !== 'settings') {
+    const Icon = QUOTA_ICONS[page];
+    return <TrayQuotaDetail label={labels[page]} icon={<Icon size={26} />} account={accounts[page]}
+      personal={page === 'mine' ? personalSnapshot : undefined}
+      back={() => setPage('overview')} openUsage={() => open('/settings?tab=usage')} />;
+  }
+
+  if (page === 'settings') {
     const back = () => setPage('overview');
     return <main className="beatrice-tray-panel" data-testid="windows-tray-panel">
       <header className="beatrice-tray-header">
@@ -180,11 +187,10 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
           <ArrowLeft size={17} />
         </button>
         <h1 className="beatrice-tray-settings-title">
-          {settings ? t('trayPanel.traySettings') : t('trayPanel.openDetails', { source: labels[page] })}
+          {t('trayPanel.traySettings')}
         </h1>
         <button type="button" className="beatrice-tray-open beatrice-tray-done" onClick={back}>{t('trayPanel.done')}</button>
       </header>
-      {settings ? <>
         <section aria-labelledby="tray-quota-sources">
           <div className="beatrice-tray-section-label">
             <h2 id="tray-quota-sources">{t('trayPanel.sources')}</h2>
@@ -232,22 +238,6 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
             </label>
           </div>
         </section>
-      </> : (
-        <section aria-label={labels[page]}>
-          <div className="beatrice-tray-source-list">
-            {windows[page].map(entry => {
-              const remaining = roundRemainingQuotaPercent(100 - entry.window.utilization);
-              const reset = formatQuotaResetAt(entry.window.resetsAt, Date.now(), i18n.resolvedLanguage);
-              return <div className="beatrice-tray-detail" key={entry.key}>
-                <div><strong>{entry.title}</strong><strong>{remaining}%</strong></div>
-                <progress aria-label={entry.title} max={100} value={remaining} />
-                {reset && <small>{t('trayPanel.resetAt', { time: reset })}</small>}
-              </div>;
-            })}
-            {!windows[page].length && <p className="beatrice-tray-empty">{t('trayPanel.noQuota')}</p>}
-          </div>
-        </section>
-      )}
     </main>;
   }
 
