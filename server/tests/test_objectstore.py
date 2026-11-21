@@ -223,3 +223,29 @@ def test_interrupted_range_resumes_same_object(monkeypatch):
     monkeypatch.setattr(client, "get_object", get_object)
     assert b"".join(ObjectStore(client, "bucket").iter_bytes("key", 1, 4)) == b"bcde"
     assert requests == [(1, 4, {}), (3, 2, {"request_headers": {"If-Match": '"revision"'}})]
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_broken_stream_stops_on_stall_or_changed_object(replaced):
+    from urllib3.exceptions import ProtocolError
+
+    attempts = []
+
+    def get_object(bucket, key, offset, length, **kwargs):
+        attempts.append(offset)
+        if replaced and len(attempts) > 1:
+            assert kwargs["request_headers"] == {"If-Match": '"first"'}
+            raise S3Error("PreconditionFailed")
+        response = FakeResponse(b"")
+        response.headers = {"ETag": '"first"'}
+
+        def interrupted(amt):
+            raise ProtocolError("no progress")
+
+        response.stream = interrupted
+        return response
+
+    store = ObjectStore(SimpleNamespace(get_object=get_object), "bucket")
+    with pytest.raises(S3Error if replaced else ProtocolError):
+        list(store.iter_bytes("key"))
+    assert attempts == [0] * (2 if replaced else 4)
