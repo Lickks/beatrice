@@ -1527,10 +1527,10 @@ class ControlStore:
 
     def list_space_orders(self, limit: int) -> list[dict[str, Any]]:
         with self._session() as session:
-            rows = session.scalars(
-                select(m.SpaceCleanupOrder).order_by(m.SpaceCleanupOrder.created_at.desc(), m.SpaceCleanupOrder.id).limit(limit)
-            )
-            return [self._public_space_order(row) for row in rows]
+            order = m.SpaceCleanupOrder
+            ids = session.scalars(select(order.id).order_by(order.created_at.desc(), order.id).limit(limit)).all()
+            rows = {row.id: row for row in session.scalars(select(order).where(order.id.in_(ids)))} if ids else {}
+            return [self._public_space_order(rows[key]) for key in ids if key in rows]
 
     def fail_running_space_orders(self, reason: str) -> int:
         with self._session() as session:

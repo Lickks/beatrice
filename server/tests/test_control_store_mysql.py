@@ -61,3 +61,29 @@ def test_node_updates_allow_mysql_noop_rowcount() -> None:
             connection.commit()
         finally:
             connection.close()
+
+
+def test_cleanup_order_list_with_large_results() -> None:
+    from sqlalchemy import delete, event
+    from awb_cp.models import SpaceCleanupOrder
+
+    store = ControlStore(mysql_from_env())
+    ids = [unique_db_name("order") for _ in range(3)]
+    try:
+        for index, key in enumerate(ids):
+            store.create_space_order(id=key, source="manual", rule_id=None, targets=[], client_ip=None)
+            store.update_space_order(key, created_at=f"9999-01-01T00:00:0{index}Z",
+                                     results=[{"path": "x" * 512_000}])
+
+        @event.listens_for(store.engine, "checkout")
+        def small_sort_buffer(connection, _record, _proxy):
+            with connection.cursor() as cursor:
+                cursor.execute("SET SESSION sort_buffer_size=32768")
+
+        rows = store.list_space_orders(2)
+        assert [r["id"] for r in rows] == list(reversed(ids[-2:]))
+        assert len(rows[0]["results"][0]["path"]) == 512_000
+    finally:
+        with store._session() as session:
+            session.execute(delete(SpaceCleanupOrder).where(SpaceCleanupOrder.id.in_(ids)))
+        store.engine.dispose()
