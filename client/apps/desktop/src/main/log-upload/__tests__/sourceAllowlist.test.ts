@@ -15,6 +15,7 @@ describe('放行：基础设施来源', () => {
   it.each([
     ['lifecycle', '退出编排与 render-process-gone'],
     ['process', 'uncaughtException 全栈 —— 崩溃排查的主要证据'],
+    ['memory-usage', '进程类型与内存数字'],
     ['startup-diagnostics', '退出尸检结论'],
     ['updateService', '更新链路'],
     ['clientEndpoints', '端点清单拉取'],

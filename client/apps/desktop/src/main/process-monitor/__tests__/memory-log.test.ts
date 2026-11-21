@@ -4,9 +4,9 @@
  * `name` / `serviceName` 可能带 webContents 标题或插件服务名,一旦被格式化进来就会
  * 随上报离开本机。单独成文件:sampler.test.ts 测的是资源用量面板的合并逻辑,与这里不同模块。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { formatMemorySample } from '../memory-log.js';
+import { formatMemorySample, startMemoryLog } from '../memory-log.js';
 
 const MB = 1024 * 1024;
 
@@ -28,4 +28,25 @@ describe('formatMemorySample', () => {
         'processes=4 total=3315 Browser=1720 Tab=1366,180 Utility=49 (MB)',
     );
   });
+});
+
+it('records the startup baseline, samples periodically and stops at shutdown', () => {
+  vi.useFakeTimers();
+  const log = { info: vi.fn(), warn: vi.fn() };
+  try {
+    const stop = startMemoryLog({
+      getMetrics: () => [],
+      memoryUsage: () => ({ rss: MB, heapTotal: MB, heapUsed: MB, external: 0, arrayBuffers: 0 }),
+      log,
+      intervalMs: 600_000,
+    });
+    expect(log.info).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(600_000);
+    expect(log.info).toHaveBeenCalledTimes(2);
+    stop();
+    vi.advanceTimersByTime(600_000);
+    expect(log.info).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

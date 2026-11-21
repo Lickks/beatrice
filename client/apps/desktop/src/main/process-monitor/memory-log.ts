@@ -61,13 +61,15 @@ export interface MemoryLogDeps {
 
 /** 开始周期采样;返回停止函数。定时器 unref,不拖住退出。 */
 export function startMemoryLog(deps: MemoryLogDeps): () => void {
-  const timer = setInterval(() => {
+  const sample = () => {
     try {
       deps.log.info(formatMemorySample(deps.memoryUsage(), deps.getMetrics()));
-    } catch (err) {
-      deps.log.warn('memory sample failed', { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      deps.log.warn('memory sample failed');
     }
-  }, deps.intervalMs);
+  };
+  sample();
+  const timer = setInterval(sample, deps.intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
 }
