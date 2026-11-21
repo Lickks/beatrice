@@ -704,6 +704,7 @@ def test_unattributed_usage_warns_once_then_drops(store, monkeypatch, caplog):
     assert meter.scan_once()["pending"] == 0
     assert any("attribution dropped" in r.getMessage() and "tokens=11" in r.getMessage() for r in caplog.records)
     assert meter.scan_once()["pending"] == 0
+    assert sum("attribution dropped" in r.getMessage() for r in caplog.records) == 1
     assert not _turns(store)
 
 

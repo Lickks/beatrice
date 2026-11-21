@@ -418,12 +418,17 @@ class UsageMeter:
                 elif r.tokens or r.total_cost_usd:
                     calls.append(self._metered_call(r, session_id))
             if rows:
-                age = now - min(r.first_seen for r in rows)
-                if age >= PENDING_DROP_SEC:
-                    self._warned.discard(("pending", op.id, *pair))
+                expired = [r for r in rows if now - r.first_seen >= PENDING_DROP_SEC]
+                if expired:
+                    self._dirty = True
+                    age = now - min(r.first_seen for r in expired)
                     log.warning("usage meter: attribution dropped after %.0fh operator=%s engine=%s session=%s "
-                                "rows=%d tokens=%d", age / 3600, op.id, *pair, len(rows), sum(r.tokens for r in rows))
-                    continue
+                                "rows=%d tokens=%d", age / 3600, op.id, *pair, len(expired), sum(r.tokens for r in expired))
+                    rows = [r for r in rows if now - r.first_seen < PENDING_DROP_SEC]
+                    if not rows:
+                        self._warned.discard(("pending", op.id, *pair))
+                        continue
+                age = now - min(r.first_seen for r in rows)
                 keep[pair] = rows
                 if age >= PENDING_WARN_SEC and ("pending", op.id, *pair) not in self._warned:
                     self._warned.add(("pending", op.id, *pair))
