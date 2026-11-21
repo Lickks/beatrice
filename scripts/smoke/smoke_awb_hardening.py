@@ -33,7 +33,7 @@ def main() -> int:
         settings, signer = settings_and_signer_for_test(tmp, admin_token="admin-hard-token")
         app = create_app(settings)
         app.state.projections.upsert(
-            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1, "session_epoch": 1}
+            {"user_id": "alice", "username": "alice", "display_name": "Alice", "kind": "human", "assignment_revision": 1, "session_epoch": 1}
         )
         tok, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300

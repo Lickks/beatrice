@@ -48,14 +48,14 @@ def main() -> int:
             control_signing_key_path=tmp / "signing.key",
         )
         admin = "admin-api-token"
+        # Seed the node before the lifespan workers share the SQLite connection.
+        node, _ = store.create_node(name="node-a", public_url="https://node-a.example")
+        node_id = node["id"]
         with patch("awb_cp.control_store.ControlStore", return_value=store), patch(
             "awb_common.objectstore.connect", return_value=FakeObjectStore()
         ), TestClient(
             create_control_plane_app(settings)
         ) as client:
-            node, _ = store.create_node(name="node-a", public_url="https://node-a.example")
-            node_id = node["id"]
-
             created = _rpc(
                 client,
                 admin,
