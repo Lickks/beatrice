@@ -66,6 +66,9 @@ export async function startSshProbe(): Promise<SshProbe> {
   let freeze: (() => void) | null = null;
   let session: Connection | null = null;
   let accepted = 0;
+  let closing = false;
+  const blackholedPeers = new WeakSet<Connection>();
+  const peerErrors: Error[] = [];
   // Teardown must destroy sockets explicitly: `server.close()` only stops new
   // connections and waits for existing ones, and a blackholed session never
   // ends on its own.
@@ -79,6 +82,11 @@ export async function startSshProbe(): Promise<SshProbe> {
   };
 
   const server = new Server({ hostKeys: [HOST_KEY.private] }, (client) => {
+    client.on('error', (error: NodeJS.ErrnoException) => {
+      // The pool may reset a blackholed connection before probe teardown.
+      if (error.code === 'ECONNRESET' && (closing || blackholedPeers.has(client))) return;
+      peerErrors.push(error);
+    });
     client.on('authentication', (ctx) => ctx.accept());
     client.on('ready', () => {
       session = client;
@@ -138,6 +146,7 @@ export async function startSshProbe(): Promise<SshProbe> {
     },
     blackhole() {
       if (!freeze) throw new Error('no proxied connection to blackhole yet');
+      if (session) blackholedPeers.add(session);
       freeze();
     },
     endSession() {
@@ -162,11 +171,13 @@ export async function startSshProbe(): Promise<SshProbe> {
       });
     },
     async close() {
+      closing = true;
       for (const sock of sockets) sock.destroy();
       sockets.clear();
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(home, { recursive: true, force: true });
+      if (peerErrors.length) throw new AggregateError(peerErrors, 'SSH test peer emitted unexpected errors');
     },
   };
 
