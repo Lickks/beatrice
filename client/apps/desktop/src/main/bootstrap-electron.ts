@@ -7266,6 +7266,18 @@ app.on('ready', async () => {
       // 路径不受影响。MR2.2 把 158 callsite 切到 DbClient 后,fire-and-forget 让后续
       // attempt 全部撞 "DbClient not ready",scheduler/embedding 永不启动 → renderer
       // 卡在 IPC 等待 → 白屏。
+      if (isAwbProductModeEnabled()) {
+        try {
+          const { migrateLegacyAwbDatabasePreferences } = await import('./awb/legacyDatabasePreferences.js');
+          if (isLocalDbOwnerCurrent(getActiveAppSession(), userId, isAppSessionBoundaryPending())) {
+            migrateLegacyAwbDatabasePreferences(userId);
+          }
+        } catch (error) {
+          dbClientLog.warn('legacy database preference recovery will retry on next startup', {
+            code: (error as NodeJS.ErrnoException)?.code,
+          });
+        }
+      }
       const dbClientTakeover = await ensureLifecycleDbClient(userId);
       logStartupPhase('db-client-takeover');
       if (dbClientTakeover.mode === 'failed' || dbClientTakeover.mode === 'skipped') {

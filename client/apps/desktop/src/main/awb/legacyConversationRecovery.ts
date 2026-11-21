@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-import { and, eq, isNull, exists } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 
 import {
@@ -24,6 +24,8 @@ import { messages, sessions } from '../localDb/schema.js';
 import { extractText } from '../sessionTaskSummary.logic.js';
 import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
+import { hasConfirmedLegacyAwbPreferences } from './legacyPreferences.js';
+import { copyVerifiedLegacyConversationState } from './legacyDatabasePreferences.js';
 import { AwbHttpError } from './httpClient.js';
 import { isAwbOffline, onAwbReachabilityChange } from './reachability.js';
 import { awbDataOwnerId, readAwbSessionCredentials, readAwbState, resolveAwbControlPlaneUrl } from './store.js';
@@ -119,10 +121,12 @@ export function ownedLegacyTurns(
 
 function restoreConversation(
   targetPath: string,
+  legacyDb: ReturnType<typeof createBetterSqliteDatabase>,
   legacy: LegacySession,
   server: ServerSession,
   workingDir: string,
   rows: readonly LegacyMessage[],
+  copyUiState: boolean,
 ): boolean {
   const firstUser = rows.find((row) => row.role === 'user');
   if (!firstUser) return false;
@@ -146,6 +150,7 @@ function restoreConversation(
       for (const row of rows) {
         tx.insert(messages).values(row).run();
       }
+      copyVerifiedLegacyConversationState(legacyDb, db, legacy.id, rows, copyUiState);
       return true;
     });
   } finally {
@@ -157,11 +162,13 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
   const legacyPath = getDbPathForUser(LOCAL_DATA_OWNER_ID);
   if (!fs.existsSync(legacyPath)) return true;
 
+  const copyUiState = hasConfirmedLegacyAwbPreferences(ownerId);
+  const recoveryKey = copyUiState ? `${RECOVERY_KEY}-preferences` : RECOVERY_KEY;
   const targetPath = getDbPathForUser(ownerId);
   const target = createBetterSqliteDatabase(targetPath, { readonly: true, fileMustExist: true });
   let existing: Map<string, { id: string; pinnedAt: number | null; status: string }>;
   try {
-    if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(RECOVERY_KEY)) return true;
+    if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(recoveryKey)) return true;
     existing = new Map((target.prepare('SELECT id, pinned_at AS pinnedAt, status FROM sessions').all() as { id: string; pinnedAt: number | null; status: string }[]).map(row => [row.id, row]));
   } finally {
     target.close();
@@ -180,7 +187,7 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
       ORDER BY updated_at DESC, id
     `).all() as LegacySession[]).filter((row) => {
       const destination = existing.get(row.id);
-      return !destination || (row.pinnedAt !== null && destination.pinnedAt === null && destination.status === 'active');
+      return !destination || destination.status === 'active' || destination.status === 'archived';
     });
     if (!isCurrent()) return false;
     if (candidates.length) {
@@ -249,23 +256,28 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
           const { loadSidebarSettingsSnapshot } = await import('../sidebarSettingsStore.js');
           if (!isCurrent()) return 'pending';
           const sidebar = loadSidebarSettingsSnapshot();
-          if (sidebar.pinnedOrderIsAuthoritative && !sidebar.pinnedOrder.includes(candidate.id)) return 'existing';
+          const mayRestorePin = candidate.pinnedAt !== null && (!sidebar.pinnedOrderIsAuthoritative || sidebar.pinnedOrder.includes(candidate.id));
           // 2.0.2 carried original message IDs across the boundary. Require
           // one of those rows before repairing metadata in a populated destination.
           const db = createBetterSqliteDatabase(targetPath, { fileMustExist: true });
           try {
             db.pragma('busy_timeout = 100');
             const target = drizzle(db);
-            const changed = target.update(sessions).set({ pinnedAt: candidate.pinnedAt }).where(and(
-              eq(sessions.id, candidate.id),
-              eq(sessions.awbSessionId, candidate.binding),
-              eq(sessions.status, 'active'),
-              isNull(sessions.pinnedAt),
-              exists(target.select({ id: messages.id }).from(messages).where(and(
-                eq(messages.sessionId, candidate.id), eq(messages.id, verified[0].id),
-              ))),
-              eq(sessions.updatedAt, verified[verified.length - 1].createdAt),
-            )).run().changes;
+            const hasOriginalRows = db.prepare(
+              'SELECT 1 FROM sessions JOIN messages ON messages.session_id = sessions.id WHERE sessions.id = ? AND awb_session_id = ? AND messages.id = ?',
+            ).get(candidate.id, candidate.binding, verified[0].id);
+            if (!hasOriginalRows) return 'existing';
+            const changed = db.transaction(() => {
+              copyVerifiedLegacyConversationState(legacy, db, candidate.id, verified, copyUiState);
+              if (!mayRestorePin) return 0;
+              return target.update(sessions).set({ pinnedAt: candidate.pinnedAt }).where(and(
+                eq(sessions.id, candidate.id),
+                eq(sessions.awbSessionId, candidate.binding),
+                eq(sessions.status, 'active'),
+                isNull(sessions.pinnedAt),
+                eq(sessions.updatedAt, verified[verified.length - 1].createdAt),
+              )).run().changes;
+            })();
             if (changed) {
               const { broadcastSessionPatched } = await import('../localDb/ipc/sessions.js');
               if (isCurrent()) broadcastSessionPatched(candidate.id, { pinnedAt: new Date(candidate.pinnedAt!).toISOString() });
@@ -275,7 +287,7 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
           }
           return 'existing';
         }
-        if (!restoreConversation(targetPath, candidate, server, workingDir, verified)) return 'existing';
+        if (!restoreConversation(targetPath, legacy, candidate, server, workingDir, verified, copyUiState)) return 'existing';
         emitSessionCreated(candidate.id);
         return 'restored';
       };
@@ -308,7 +320,7 @@ async function recoverLegacyConversations(ownerId: string, isCurrent: () => bool
   const db = createBetterSqliteDatabase(targetPath, { fileMustExist: true });
   try {
     db.pragma('busy_timeout = 100');
-    db.prepare('INSERT OR IGNORE INTO migration_meta (key, value) VALUES (?, ?)').run(RECOVERY_KEY, 'done');
+    db.prepare('INSERT OR IGNORE INTO migration_meta (key, value) VALUES (?, ?)').run(recoveryKey, 'done');
   } finally {
     db.close();
   }

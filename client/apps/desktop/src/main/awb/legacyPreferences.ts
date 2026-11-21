@@ -68,8 +68,8 @@ export function migrateLegacyAwbPreferences(credentials: AwbSessionCredentials):
         cancelId: 1,
         message: zh ? '恢复升级前的个人设置？' : 'Restore your settings from before the upgrade?',
         detail: zh
-          ? `如果这台电脑上升级前保存的 Beatrice 设置属于当前账号（${credentials.displayName}），可以恢复。升级后已经保存的设置会保留。`
-          : `Restore the previous settings if they belong to the current account (${credentials.displayName}). Settings already saved after the upgrade are kept.`,
+          ? `如果这台电脑上升级前保存的 Beatrice 设置属于当前账号（${credentials.displayName}），可以恢复。包括原有自定义工具和终端页签。升级后已经保存的设置会保留。`
+          : `Restore the previous settings if they belong to the current account (${credentials.displayName}). This includes custom tools and terminal tabs. Settings already saved after the upgrade are kept.`,
       });
       if (selection !== 0) {
         deferredOwners.add(owner);
