@@ -201,3 +201,25 @@ def test_control_plane_refuses_to_start_without_object_store(tmp_path, monkeypat
     with pytest.raises(ObjectStoreError, match="AWB_OBJECT_STORE_ENDPOINT"):
         create_control_plane_app(Settings(role="control-plane", data_dir=tmp_path,
                                           control_signing_key_path=tmp_path / "signing.key"))
+
+
+def test_interrupted_range_resumes_same_object(monkeypatch):
+    from urllib3.exceptions import ProtocolError
+
+    requests = []
+
+    def get_object(bucket, key, offset, length, **kwargs):
+        requests.append((offset, length, kwargs))
+        response = FakeResponse(b"de")
+        response.headers = {"ETag": '"revision"'}
+        if len(requests) == 1:
+            def interrupted(amt):
+                yield b"bc"
+                raise ProtocolError("incomplete read")
+            response.stream = interrupted
+        return response
+
+    client = FakeClient()
+    monkeypatch.setattr(client, "get_object", get_object)
+    assert b"".join(ObjectStore(client, "bucket").iter_bytes("key", 1, 4)) == b"bcde"
+    assert requests == [(1, 4, {}), (3, 2, {"request_headers": {"If-Match": '"revision"'}})]

@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
+
 log = logging.getLogger("awb.objectstore")
 
 #: 流式上传（长度未知）按这个大小切分段。S3 一个对象最多 1 万段，16MiB 可到 160GB。
@@ -103,17 +105,34 @@ class ObjectStore:
 
     def iter_bytes(self, key: str, offset: int = 0, length: int | None = None) -> Iterator[bytes]:
         """读 ``[offset, offset+length)``；``length`` 为空读到末尾。迭代结束或中断都会释放连接。"""
-        try:
-            response = self._client.get_object(self.bucket, key, offset=offset, length=length or 0)
-        except Exception as error:  # noqa: BLE001
-            if self._missing(error):
-                raise ObjectNotFound(key) from error
-            raise
-        try:
-            yield from response.stream(READ_CHUNK)
-        finally:
-            response.close()
-            response.release_conn()
+        cursor = offset
+        end = None if length is None else offset + length
+        headers = {}
+        for attempt in range(4):
+            if end is not None and cursor == end:
+                return
+            try:
+                response = self._client.get_object(
+                    self.bucket, key, offset=cursor, length=0 if end is None else end - cursor, **headers
+                )
+            except Exception as error:
+                if self._missing(error):
+                    raise ObjectNotFound(key) from error
+                raise
+            try:
+                for chunk in response.stream(READ_CHUNK):
+                    cursor += len(chunk)
+                    yield chunk
+                return
+            except (ProtocolError, ReadTimeoutError):
+                # Pin the revision before joining bytes from two HTTP responses.
+                etag = response.headers.get("ETag")
+                if not etag or attempt == 3:
+                    raise
+                headers = {"request_headers": {"If-Match": etag}}
+            finally:
+                response.close()
+                response.release_conn()
 
     def get_bytes(self, key: str) -> bytes:
         return b"".join(self.iter_bytes(key))
