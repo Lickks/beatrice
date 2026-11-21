@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -25,6 +25,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    deadline_delay,
     iso,
     iso_after,
     new_token,
@@ -33,6 +34,7 @@ from awb_cp.team.core import (
     parse_iso,
     sha256_hex,
     user_dependency,
+    wake_job,
 )
 
 SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此区分运行令牌
@@ -64,14 +66,33 @@ def revoke(session: Session, user_id: str, session_id: str | None = None) -> Non
 def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
     if not session_id or len(session_id) > 128:
         raise TeamError("session_id required", "INVALID_ARGS")
-    revoke(session, user_id, session_id)
-    session.execute(delete(tm.TeamSoloToken).where(tm.TeamSoloToken.expires_at < iso()))
+    # 同一用户的签发串行，首次签发也有稳定行可锁；不同用户仍能并发。
+    session.execute(select(cm.User.id).where(cm.User.id == user_id).with_for_update())
     if not solo_enabled(session, user_id):
+        revoke(session, user_id, session_id)
         return None
     token = new_token("tst")
-    session.add(tm.TeamSoloToken(token_hash=sha256_hex(token), user_id=user_id, session_id=session_id,
-                                 expires_at=iso_after(SOLO_TOKEN_TTL_SEC), created_at=iso()))
+    row = session.scalar(select(tm.TeamSoloToken).where(tm.TeamSoloToken.user_id == user_id,
+                                                       tm.TeamSoloToken.session_id == session_id)
+                         .with_for_update().execution_options(populate_existing=True))
+    if row is None:
+        row = tm.TeamSoloToken(user_id=user_id, session_id=session_id)
+        session.add(row)
+    row.token_hash = sha256_hex(token)
+    row.expires_at = iso_after(SOLO_TOKEN_TTL_SEC)
+    row.created_at = iso()
+    wake_job(session, "solo-token-expiry")
     return token
+
+
+def _expire_tokens(ctx: TeamContext) -> float | None:
+    with ctx.session() as session:
+        token = tm.TeamSoloToken
+        now = iso()
+        expired = session.scalars(select(token.token_hash).where(token.expires_at <= now).limit(200)).all()
+        if expired:
+            session.execute(delete(token).where(token.token_hash.in_(expired), token.expires_at <= now))
+        return deadline_delay(session.scalar(select(func.min(token.expires_at))))
 
 
 def resolve(session: Session, token: str) -> str:
@@ -144,10 +165,14 @@ def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
+    ctx.jobs.add_deadline("solo-token-expiry", lambda: _expire_tokens(ctx), threaded=True)
 
     @router.post("/v1/me/solo-token")
     def issue(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
         with ctx.session() as session:
+            if session.get_bind().dialect.name == "mysql":
+                # 空表或首次签发：不同用户查不到旧令牌时，不锁住同一个索引间隙。
+                session.connection(execution_options={"isolation_level": "READ COMMITTED"})
             return ok({"token": issue_token(session, user["id"], str(body.get("session_id") or "").strip())})
 
     @router.delete("/v1/me/solo-token/{session_id}")

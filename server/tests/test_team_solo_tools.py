@@ -472,3 +472,19 @@ def test_node_usage_is_spaceless_and_not_inherited_by_employees():
     assert e.ok(token, "node_usage_get", {"view": "quota"})["node"]["id"] == node_id
     run, _ = e.token()
     assert e.call(run, "node_usage_get", {"view": "quota"}).status_code == 404
+
+
+def test_issue_leaves_expired_tokens_to_background_cleanup() -> None:
+    from awb_cp.team.solo_tokens import _expire_tokens
+
+    e = SoloEnv()
+    e.solo_token(session_id="old")
+    with e.h.ctx.session() as session:
+        session.query(tm.TeamSoloToken).update({"expires_at": "2000-01-01T00:00:00Z"})
+    current = e.solo_token(session_id="new")
+    with e.h.ctx.session() as session:
+        assert session.query(tm.TeamSoloToken).count() == 2
+    assert _expire_tokens(e.h.ctx) > 0
+    with e.h.ctx.session() as session:
+        assert session.query(tm.TeamSoloToken).count() == 1
+    assert e.call(current, "space_list").status_code == 200
