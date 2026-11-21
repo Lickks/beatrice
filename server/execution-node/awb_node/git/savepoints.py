@@ -178,15 +178,21 @@ def _run(
     env = dict(_IDENTITY_ENV)
     if extra_env:
         env.update(extra_env)
-    return run_git(
-        root,
-        args,
-        uid=uid,
-        gid=gid,
-        timeout=_GIT_TIMEOUT_SEC,
-        stdin=stdin,
-        extra_env=env,
-    )
+    try:
+        return run_git(
+            root,
+            args,
+            uid=uid,
+            gid=gid,
+            timeout=_GIT_TIMEOUT_SEC,
+            stdin=stdin,
+            extra_env=env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        if extra_env and "GIT_INDEX_FILE" in extra_env:
+            # subprocess.run 已经杀死并等待 git。只清它写入的专用索引锁，否则重试会一直报 index.lock exists。
+            Path(extra_env["GIT_INDEX_FILE"] + ".lock").unlink(missing_ok=True)
+        raise SavepointError(f"git {args[0]} timed out after {exc.timeout:g}s in {root}", "git_timeout") from exc
 
 
 def _run_ok(

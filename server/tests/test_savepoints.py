@@ -70,6 +70,24 @@ class SavepointTests(unittest.TestCase):
 
     # ── capture ────────────────────────────────────────────────────────────
 
+    def test_capture_reports_git_timeout(self) -> None:
+        from unittest.mock import patch
+
+        run_git = savepoints.run_git
+
+        def timeout_on_add(root, args, **kwargs):
+            if args == ["add", "-A"]:
+                Path(kwargs["extra_env"]["GIT_INDEX_FILE"] + ".lock").touch()
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            return run_git(root, args, **kwargs)
+
+        with patch.object(savepoints, "run_git", side_effect=timeout_on_add):
+            with self.assertRaises(savepoints.SavepointError) as caught:
+                savepoints.capture(self.root, self.op, session_id="sess_1", kind="turn-start")
+        self.assertEqual(caught.exception.code, "git_timeout")
+        retried = savepoints.capture(self.root, self.op, session_id="sess_1", kind="turn-start")
+        self.assertTrue(retried["commit"])
+
     def test_capture_writes_hidden_ref_without_touching_head_or_index(self) -> None:
         head_before = _git(self.root, "rev-parse", "HEAD").stdout.strip()
 
