@@ -3,7 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TrayPanel } from '../TrayPanel';
 
-const { refresh, readUsage } = vi.hoisted(() => ({ refresh: vi.fn(), readUsage: vi.fn() }));
+const { refresh, readUsage, personalQuota } = vi.hoisted(() => ({
+  refresh: vi.fn(), readUsage: vi.fn(), personalQuota: { used: 32 },
+}));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: {} }) }));
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => ({
@@ -11,7 +13,7 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   }),
 }));
 vi.mock('@/hooks/useAwbPersonalQuota', () => ({
-  useAwbPersonalQuota: () => ({ limit: 100, used: 32, utilization: 32 }), retryAwbPersonalQuota: refresh,
+  useAwbPersonalQuota: () => ({ limit: 100, used: personalQuota.used, utilization: personalQuota.used }), retryAwbPersonalQuota: refresh,
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({ useAwbRemoteCatalog: () => ({ authMode: 'claude_subscription' }) }));
 vi.mock('@/hooks/useAccountUsage', () => ({
@@ -48,6 +50,7 @@ afterEach(() => {
   localStorage.removeItem('beatrice.windowsTray.hiddenQuotaSources');
   localStorage.removeItem('beatrice.windowsTray.options');
   readUsage.mockClear();
+  personalQuota.used = 32;
 });
 
 describe('Windows tray contents', () => {
@@ -144,6 +147,19 @@ describe('Windows tray contents', () => {
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('73');
     fireEvent.click(screen.getByRole('button', { name: 'quotaCard.fiveHourLabel' }));
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('90');
+    view.unmount();
+  });
+
+  it('warns with 10% remaining and only reports exhaustion at the limit', () => {
+    personalQuota.used = 90;
+    const props = { spaceId: null, open: vi.fn() };
+    const view = render(<TrayPanel {...props} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.openDetails' })[0]);
+    expect(screen.getByText('quotaCard.myQuotaWarning')).toBeTruthy();
+    expect(screen.queryByText('quotaCard.myQuotaRejected')).toBeNull();
+    personalQuota.used = 100;
+    view.rerender(<TrayPanel {...props} />);
+    expect(screen.getByText('quotaCard.myQuotaRejected')).toBeTruthy();
     view.unmount();
   });
 });

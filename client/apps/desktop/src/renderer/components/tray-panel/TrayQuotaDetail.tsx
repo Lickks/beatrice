@@ -38,9 +38,12 @@ export function TrayQuotaDetail({ label, icon, account, personal, back, openUsag
   const tokenBalance = personal ? formatCompactTokens(Math.max(0, personal.limit - personal.used)) : null;
   const missing = t('trayPanel.detailUnavailable');
   const severity = entry ? effectiveQuotaSeverity(entry.window) : 'normal';
-  const status = severity === 'crit'
+  const upstreamSeverity = entry?.window.severity;
+  const limitReached = entry && (remaining === 0
+    || (typeof upstreamSeverity === 'string' && upstreamSeverity.toLowerCase().split(/[^a-z]+/).includes('exceeded')));
+  const status = limitReached
     ? t(entry?.announcements?.crit ?? 'quotaCard.limitRejected')
-    : severity === 'warn'
+    : severity !== 'normal'
       ? t(entry?.announcements?.warn ?? 'quotaCard.limitWarning')
       : pace ? formatPaceLine(pace, t) : t('trayPanel.detailRemaining', { window: personalSource ? label : entry?.title });
   const facts: { title: string; value: string; sub?: string }[] = personalSource ? [
