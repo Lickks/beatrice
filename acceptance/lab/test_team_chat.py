@@ -233,8 +233,21 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
         assert view["title"] and view["unread_count"] == 1
         assert must(team("POST", f"/chats/{cid}/read", me), "标已读")["unread_count"] == 0
 
-        send(me, cid, "刚才的暗号是什么？只回复暗号本身。")
-        assert code in wait_reply(me, cid, 2)["content"]
+        if engine == "codex":
+            # 停这一条临时员工的会话会调用 thread/archive，与空闲回收使用同一引擎操作。
+            sessions = cp.must("admin_operator_node_session_list", {"name": emp["username"]})["sessions"]
+            original, = [s for s in sessions if s["title"] == f"[team] chat {cid}"]
+            assert original["resume_id"]
+            stopped = cp.must("admin_node_session_stop", {"node_id": me.login["node"]["id"],
+                                                         "session_id": original["id"]})
+            assert stopped["notified_daemons"] == 1, stopped
+        second = send(me, cid, "刚才的暗号是什么？只回复暗号本身。")
+        reply = wait_reply(me, cid, 2)
+        assert reply["run_id"] == second["run_id"] and code in reply["content"]
+        if engine == "codex":
+            sessions = cp.must("admin_operator_node_session_list", {"name": emp["username"]})["sessions"]
+            resumed, = [s for s in sessions if s["title"] == original["title"] and s["id"] != original["id"]]
+            assert resumed["resume_id"] == original["resume_id"]
 
         send(me, cid, "用 chat_history 工具读这个对话，数一数我（user）一共发过几条消息，只回复阿拉伯数字。")
         assert wait_reply(me, cid, 3)["content"].strip().strip(".。") == "3"
