@@ -19,8 +19,9 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: vi.fn(async () => true) }) }));
 vi.mock('../../issues/IssuesView', () => ({ IssuesView: () => <div data-testid="issues-view" /> }));
 
-import { ProjectDetailPage } from '../ProjectDetailPage';
+import '../../comments/CommentEditor';
 import { SpaceCatalogProvider } from '../../issues/catalog';
+import { ProjectDetailPage } from '../ProjectDetailPage';
 
 const PROJECT = {
   id: 'p1', space_id: 's1', title: 'Tapeout', description: '## 目标\n\n- 旧约定', icon: '🚀', status: 'in_progress', priority: 'high',

@@ -336,23 +336,30 @@ describe('openAwbCcCallbackBridge releases bridges whose attach failed', () => {
     const { openAwbCcCallbackBridge } = await import('../ccBridge.js');
     const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
 
-    daemon.callbackEnv = null;
-    daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
-    // 第一次重连在 1s 退避后。
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-
-    expect(daemon.sockets).toHaveLength(2);
-    expect(terminated(1)).toBe(true);
-    handle.dispose();
+    try {
+      daemon.callbackEnv = null;
+      daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
+      await vi.waitFor(() => {
+        expect(daemon.sockets).toHaveLength(2);
+        expect(terminated(1)).toBe(true);
+      }, { timeout: 4000 });
+    } finally {
+      handle.dispose();
+    }
   });
 
   it('回连带 role=callback,首连和重连都一样;Claude 的桥不带', async () => {
     daemon.callbackEnv = { [BEATRICE_HELPER_SOCK_ENV]: '/tmp/cc-mgr.sock' };
     const { openAwbCcCallbackBridge, openAwbCcBridge } = await import('../ccBridge.js');
     const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
-    daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    handle.dispose();
+    try {
+      daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
+      await vi.waitFor(() => {
+        expect(methodsSeen().filter((method) => method === METHODS.CALLBACK_ATTACH)).toHaveLength(2);
+      }, { timeout: 4000 });
+    } finally {
+      handle.dispose();
+    }
     await (await openAwbCcBridge()).dispose();
 
     expect(daemon.urls).toEqual([
