@@ -28,6 +28,13 @@
   - 同目录包含 `build-info.json` 和[中英文公告](docs/release/发版公告-2.0.7.json)。
 - 14 条定向回归和 Windows 成品启动冒烟通过。最终成品用真实旧库副本完成 1.7.0 直升和 2.0.x 补迁，两条路径均核对到 1,260 条旧会话。补迁期间收到了中间进度。紧急包跳过其他全量门禁。
 
+#### Linux x64
+
+- 打包提交为 `cbcf9d9400`，Electron `42.11.12`。产物在 `release/2.0.7/client/linux-x64/`。
+  - `beatrice-2.0.7-amd64.deb`（207,201,288 字节），SHA256 为 `405ec59475d6be7ad8387dd85d78646e7bd6da0f04d4887f978708ddea25cdb4`。
+  - `beatrice-2.0.7-linux-x64.tar.gz`（262,480,598 字节），SHA256 为 `8ef1258dee829b0714b49012a12d73b5ac19644280ee748ded8ceaff01d2121b`。
+- 在 227 的 Debian 12 容器通过 `.deb` 安装启动与 `.tar.gz` 解包启动验证。两份成品均完成数据库初始化和迁移线程冒烟，`schema_version=119`。
+
 ## 2.0.6
 
 ### 客户端
