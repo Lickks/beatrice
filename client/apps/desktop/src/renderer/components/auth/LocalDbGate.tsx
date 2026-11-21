@@ -185,7 +185,7 @@ export function LocalDbGate() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[var(--surface-base)] px-6">
         <section className="w-full max-w-md space-y-4">
-          <h1 className="text-xl font-semibold" aria-live="polite">
+          <h1 className="text-20 leading-7 font-semibold" aria-live="polite">
             {t(report ? 'localDbGate.upgradeComplete' : 'localDbGate.upgradeInProgress')}
           </h1>
           {report ? (

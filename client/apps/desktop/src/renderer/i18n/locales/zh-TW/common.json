@@ -11009,7 +11009,13 @@
     "title": "本地資料暫時無法開啟",
     "description": "可以重試，或返回登入方式後重新選擇使用模式。",
     "retry": "重試",
-    "backToLogin": "返回登入方式"
+    "backToLogin": "返回登入方式",
+    "upgradeComplete": "舊資料已移轉完成",
+    "upgradeInProgress": "正在移轉舊資料",
+    "upgradeSummary": "舊資料庫共有 {{total}} 段對話，目前帳號已有 {{migrated}} 段，其餘記錄保留在舊資料庫。",
+    "upgradeUnclaimedSettings": "無法確認歸屬的舊設定仍保留在這台電腦。",
+    "upgradeOtherData": "查看保留在舊資料庫的其他資料",
+    "upgradeContinue": "開啟 Beatrice"
   },
   "imBot": {
     "conflictDialog": {
