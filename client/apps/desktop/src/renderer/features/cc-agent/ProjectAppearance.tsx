@@ -3,9 +3,8 @@ import {
   BookOpen, Briefcase, ChartColumn, Code, Database, Folder, Rocket,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
+import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { SelectField } from '@/components/ui/select';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { toast } from '@/lib/toast';
@@ -81,26 +80,22 @@ export function ProjectAppearanceDialog({ appearance, projectKey, suggestedName,
               className="w-full rounded-md border border-[var(--border-default)] bg-[var(--settings-input-bg)] px-2.5 py-2"
             />
           </label>
-          <div className="flex items-center justify-between gap-3 text-13">
-            {t('ccAgent.sidebar.projectAppearance.icon')}
-            <SelectField
-              disabled={saving || !canSave}
-              ariaLabel={t('ccAgent.sidebar.projectAppearance.icon')}
-              value={selectedIcon}
-              onValueChange={setIcon}
-              options={[
-                {
-                  value: '', label: t('ccAgent.sidebar.projectAppearance.defaultIcon'),
-                  icon: <Folder size={15} aria-hidden />,
-                },
-                ...PROJECT_ICONS.map((value) => ({
-                  value,
-                  label: t(`ccAgent.sidebar.projectAppearance.icons.${value}`),
-                  icon: <SoloProjectIcon icon={value} />,
-                })),
-              ]}
-            />
-          </div>
+          <fieldset disabled={saving || !canSave}>
+            <legend className="mb-2 text-13">{t('ccAgent.sidebar.projectAppearance.icon')}</legend>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['', ...PROJECT_ICONS] as const).map((value) => (
+                <label key={value} className="relative">
+                  <input type="radio" name="project-icon" className="peer sr-only"
+                    checked={selectedIcon === value} onChange={() => setIcon(value)} />
+                  <span className="flex flex-col items-center gap-1 rounded-md border border-[var(--border-default)] p-1.5 text-center text-12 peer-checked:border-[var(--text-primary)] peer-checked:bg-[var(--surface-hover)] peer-focus-visible:ring-2">
+                    <SoloProjectIcon icon={value || undefined} />
+                    {value ? t(`ccAgent.sidebar.projectAppearance.icons.${value}`)
+                      : t('ccAgent.sidebar.projectAppearance.defaultIcon')}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </div>
       }
     />
@@ -126,18 +121,15 @@ function SessionProjectControl({ projectKey, workingDir }: { projectKey: string;
   const label = appearance.aliases.get(projectKey) ?? suggestedName;
   return (
     <>
-      <Button
-        variant="secondary"
-        tone="quiet"
-        size="xs"
-        className="h-7 w-7 shrink-0"
+      <ChromeIconButton
+        className="shrink-0"
         style={WINDOW_NO_DRAG_STYLE}
         aria-label={t('ccAgent.sidebar.projectAppearance.title')}
         title={label}
         onClick={() => setOpen(true)}
       >
         <SoloProjectIcon icon={appearance.icons.get(projectKey)} />
-      </Button>
+      </ChromeIconButton>
       {open && (
         <ProjectAppearanceDialog appearance={appearance} projectKey={projectKey}
           workingDir={workingDir} suggestedName={suggestedName} onClose={() => setOpen(false)} />
