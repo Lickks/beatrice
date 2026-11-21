@@ -91,6 +91,7 @@ const D_LIST_TOOLS =
   '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
   `传 category=beatrice → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id / get_usage_history / get_usage_task_ranking);` +
   '问「某功能在哪个界面 / 怎么操作」时用 get_capabilities({scope:"help"}) 先取帮助文档目录,再按 key 读整篇;' +
+  '问「帮助手册 / 网页版图文使用文档」时用 get_capabilities({key:"user-docs"});' +
   '传 category=control → 会话控制工具(标题/归档、本人排队消息编辑撤回、same-turn 插话、优雅停止、运行探针);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
   '(list_workdirs / list_sessions / list_session_queue / get_chat_history 按元数据捞, search_chat_history 按内容语义找),' +

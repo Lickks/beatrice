@@ -4875,10 +4875,12 @@
     "minimize": "최소화",
     "maximize": "최대화",
     "close": "닫기",
+    "helpManualOpenFailed": "도움말 가이드를 열 수 없습니다. 서버 주소와 기본 브라우저를 확인한 후 다시 시도하세요.",
     "menuItems": {
       "settings": "설정",
       "resourceUsage": "리소스 사용량",
       "help": "도움말",
+      "helpManual": "도움말 가이드",
       "issues": "이슈",
       "checkForUpdates": "업데이트 확인"
     },

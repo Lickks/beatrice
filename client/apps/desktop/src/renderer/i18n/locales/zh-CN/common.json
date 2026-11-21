@@ -4915,10 +4915,12 @@
     "minimize": "最小化",
     "maximize": "最大化",
     "close": "关闭",
+    "helpManualOpenFailed": "无法打开帮助手册，请检查服务器地址和默认浏览器后重试。",
     "menuItems": {
       "settings": "应用设置",
       "resourceUsage": "资源用量",
       "help": "帮助",
+      "helpManual": "帮助手册",
       "issues": "问题反馈",
       "checkForUpdates": "检查更新"
     },

@@ -8570,11 +8570,13 @@
       "title": "確認要離開嗎？",
       "description": "當前有正在進行的任務，關閉會中斷，未完成的這一輪會丟失。"
     },
+    "helpManualOpenFailed": "無法開啟幫助手冊，請檢查伺服器位址和預設瀏覽器後再試。",
     "menuItems": {
       "checkForUpdates": "檢查更新",
       "issues": "問題反饋",
       "resourceUsage": "資源用量",
       "help": "幫助",
+      "helpManual": "幫助手冊",
       "settings": "應用程式設定"
     },
     "closing": {

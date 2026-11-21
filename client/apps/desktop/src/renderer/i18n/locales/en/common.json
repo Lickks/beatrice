@@ -4918,10 +4918,12 @@
     "minimize": "Minimize",
     "maximize": "Maximize",
     "close": "Close",
+    "helpManualOpenFailed": "Could not open the help manual. Check the server address and your default browser, then try again.",
     "menuItems": {
       "settings": "App settings",
       "resourceUsage": "Resource Usage",
       "help": "Help",
+      "helpManual": "Help Manual",
       "issues": "Issues",
       "checkForUpdates": "Check for Updates"
     },

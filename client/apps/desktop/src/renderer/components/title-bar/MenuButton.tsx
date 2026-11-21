@@ -1,4 +1,4 @@
-import { Menu } from 'lucide-react';
+import { ExternalLink, Menu } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { useSettingsPath } from '@/features/team/nav';
 import { cn } from '@/lib/utils';
 import { checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
+import { toast } from '@/lib/toast';
 
 const log = createLogger('MenuButton');
 import {
@@ -28,6 +29,19 @@ export function MenuButton() {
   const { events } = useFeedbackUpdates();
   const unread = new Set(events.map((event) => event.number)).size;
   const unreadLabel = unread ? t('issueTracker.updates.unread', { count: unread }) : '';
+
+  const openHelpManual = async () => {
+    try {
+      const { controlPlaneUrl } = await window.electronAPI.awb.get();
+      if (controlPlaneUrl) {
+        const { success } = await window.electronAPI.openExternal(`${controlPlaneUrl.replace(/\/+$/, '')}/help/`);
+        if (success) return;
+      }
+    } catch (error) {
+      log.warn('Could not open the help manual', error);
+    }
+    toast.error(t('titleBar.helpManualOpenFailed'));
+  };
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -76,6 +90,10 @@ export function MenuButton() {
           }}
         >
           {t('titleBar.menuItems.help')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void openHelpManual()}>
+          {t('titleBar.menuItems.helpManual')}
+          <ExternalLink size={13} className="ml-auto" aria-hidden="true" />
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {

@@ -4875,10 +4875,12 @@
     "minimize": "最小化",
     "maximize": "最大化",
     "close": "閉じる",
+    "helpManualOpenFailed": "ヘルプマニュアルを開けませんでした。サーバーのアドレスと既定のブラウザーを確認して、もう一度お試しください。",
     "menuItems": {
       "settings": "設定",
       "resourceUsage": "リソース使用量",
       "help": "ヘルプ",
+      "helpManual": "ヘルプマニュアル",
       "issues": "フィードバック",
       "checkForUpdates": "更新を確認"
     },
