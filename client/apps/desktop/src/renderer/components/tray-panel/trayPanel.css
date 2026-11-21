@@ -1,6 +1,7 @@
 body.beatrice-tray-document {
   margin: 0;
-  background: hsl(var(--popover));
+  background: radial-gradient(ellipse at 18% 0%, color-mix(in srgb, hsl(var(--muted)) 72%, hsl(var(--popover))), hsl(var(--popover)) 72%);
+  border-radius: 12px;
   color: hsl(var(--popover-foreground));
 }
 
@@ -14,7 +15,7 @@ body.beatrice-tray-document {
   box-sizing: border-box;
   padding: 13px 14px 11px;
   overflow: auto;
-  background: linear-gradient(153deg, color-mix(in srgb, hsl(var(--muted)) 62%, transparent), transparent 66%);
+
   font-size: 13px;
   line-height: 1.35;
 }
@@ -29,12 +30,13 @@ body.beatrice-tray-document {
   min-height: 28px;
 }
 
-.beatrice-tray-header strong { font-size: 15px; letter-spacing: -0.02em; }
+.beatrice-tray-wordmark { display: block; width: 72px; height: 18px; object-fit: contain; object-position: left center; }
 .beatrice-tray-header > span { flex: 1; color: var(--tray-muted); font-size: 11px; }
 .beatrice-tray-panel h1 { margin: 3px 1px 11px; font-size: 20px; font-weight: 600; letter-spacing: -0.025em; }
 
 .beatrice-tray-quotas { display: flex; justify-content: space-around; gap: 5px; min-height: 174px; }
-.beatrice-tray-quota { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.beatrice-tray-quota { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; border-radius: 10px; padding: 3px; }
+.beatrice-tray-quota:hover { background: color-mix(in srgb, hsl(var(--muted)) 64%, transparent); }
 .beatrice-tray-quota strong { max-width: 100%; white-space: nowrap; font-size: 12px; }
 .beatrice-tray-quota > span {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -95,14 +97,27 @@ body.beatrice-tray-document {
 .beatrice-tray-icon { display: grid; place-items: center; padding: 4px; border-radius: 6px; color: var(--tray-muted); }
 .beatrice-tray-icon:hover { color: inherit; background: hsl(var(--muted)); }
 
-.beatrice-tray-header .beatrice-tray-settings-title { margin: 0; font-size: 15px; }
-.beatrice-tray-settings-label { margin: 7px 0 8px; font-size: 12px; color: var(--tray-muted); }
-.beatrice-tray-source-list { border: 1px solid var(--tray-line); border-radius: 11px; padding: 0 10px; }
-.beatrice-tray-source {
+.beatrice-tray-header .beatrice-tray-settings-title { flex: 1; min-width: 0; margin: 0; font-size: 15px; }
+.beatrice-tray-done { flex: none; }
+.beatrice-tray-section-label { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin: 5px 0 7px; }
+.beatrice-tray-section-label h2 { margin: 0; font-size: 13px; font-weight: 650; }
+.beatrice-tray-source-list { border: 1px solid var(--tray-line); border-radius: 11px; padding: 0 10px; background: color-mix(in srgb, hsl(var(--muted)) 42%, transparent); }
+.beatrice-tray-source, .beatrice-tray-option, .beatrice-tray-source-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 40px;
+  gap: 7px;
+  min-height: 43px;
 }
-.beatrice-tray-source + .beatrice-tray-source { border-top: 1px solid var(--tray-line); }
+.beatrice-tray-source-label { flex: 1; min-width: 0; }
+.beatrice-tray-source-label > span { flex: 1; min-width: 0; }
+.beatrice-tray-source-label > span > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.beatrice-tray-source-label > svg, .beatrice-tray-source-label > button { flex: none; }
+.beatrice-tray-source > button:disabled { opacity: .32; cursor: default; }
+.beatrice-tray-option { justify-content: space-between; }
+.beatrice-tray-option select { max-width: 52%; color: inherit; background: hsl(var(--popover)); border: 1px solid var(--tray-line); border-radius: 6px; padding: 4px; }
+.beatrice-tray-source + .beatrice-tray-source, .beatrice-tray-option + .beatrice-tray-option, .beatrice-tray-detail + .beatrice-tray-detail { border-top: 1px solid var(--tray-line); }
+.beatrice-tray-detail { padding: 11px 0; }
+.beatrice-tray-detail > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.beatrice-tray-detail > div > :first-child { overflow-wrap: anywhere; }
+.beatrice-tray-detail progress { display: block; width: 100%; height: 8px; accent-color: var(--quota-bar-fill); margin: 7px 0; }
+.beatrice-tray-low-warning { margin: 4px 0 0; font-size: 11px; color: var(--quota-bar-crit); }

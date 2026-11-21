@@ -13,7 +13,9 @@ function openTrayDocument(): Window | null {
   if (!child) return null;
   const doc = child.document;
   const source = document.documentElement;
-  for (const attr of source.attributes) doc.documentElement.setAttribute(attr.name, attr.value);
+  for (const attr of source.attributes) {
+    if (!attr.name.startsWith('data-wallpaper')) doc.documentElement.setAttribute(attr.name, attr.value);
+  }
   doc.title = BRAND_NAME;
   const base = doc.createElement('base');
   base.href = document.baseURI;

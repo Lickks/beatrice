@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TrayPanel } from '../TrayPanel';
 
-const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+const { refresh, readUsage } = vi.hoisted(() => ({ refresh: vi.fn(), readUsage: vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: {} }) }));
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => ({
@@ -19,7 +19,10 @@ vi.mock('@/hooks/useAccountUsage', () => ({
 }));
 vi.mock('@/hooks/useAwbUsageHistory', () => ({
   localDayKey: () => '2026-11-20',
-  useAwbUsageHistory: () => ({ history: { days: [], totals: { todayTokens: 30, last30DaysTokens: 900 } }, retry: refresh }),
+  useAwbUsageHistory: (days: number) => {
+    readUsage(days);
+    return { history: { days: [], totals: { todayTokens: 30, last30DaysTokens: 900 } }, retry: refresh };
+  },
   useAwbUsageTaskRanking: () => ({ rows: [], retry: refresh }),
 }));
 vi.mock('@/lib/orcaSessionIdentity', () => ({ resolveSessionRoute: vi.fn() }));
@@ -35,7 +38,11 @@ vi.mock('../trayActivity', () => {
   };
 });
 
-afterEach(() => localStorage.removeItem('beatrice.windowsTray.hiddenQuotaSources'));
+afterEach(() => {
+  localStorage.removeItem('beatrice.windowsTray.hiddenQuotaSources');
+  localStorage.removeItem('beatrice.windowsTray.options');
+  readUsage.mockClear();
+});
 
 describe('Windows tray contents', () => {
   it('shows personal, Claude and Codex quotas and opens personal usage history', () => {
@@ -74,6 +81,38 @@ describe('Windows tray contents', () => {
     const next = render(<TrayPanel spaceId="demo" open={open} />);
     expect(screen.queryByRole('meter', { name: 'Claude Code' })).toBeNull();
     expect(screen.getByRole('meter', { name: 'Codex' })).toBeTruthy();
+    next.unmount();
+  });
+
+  it('opens quota details and returns to the overview inside the tray', () => {
+    const open = vi.fn();
+    const view = render(<TrayPanel spaceId={null} open={open} />);
+    expect(screen.getByRole('img', { name: 'Beatrice' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.openDetails' })[1]);
+    expect(screen.getByRole('heading', { name: 'trayPanel.openDetails' })).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('75');
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.done' }));
+    expect(screen.getAllByRole('meter')).toHaveLength(3);
+    expect(open).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('persists source order, task privacy and the chosen usage period', () => {
+    const view = render(<TrayPanel spaceId="demo" open={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.settings' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'trayPanel.moveUp' })[2]);
+    fireEvent.click(screen.getByRole('switch', { name: 'trayPanel.privateTitles' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'trayPanel.period' }), { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'trayPanel.done' }));
+    expect(screen.getAllByRole('meter').map(meter => meter.getAttribute('aria-label'))).toEqual(['trayPanel.mine', 'Codex', 'Claude Code']);
+    expect(screen.queryByText('team task demo')).toBeNull();
+    expect(screen.getByText('trayPanel.hiddenTitle')).toBeTruthy();
+    expect(readUsage).toHaveBeenLastCalledWith(7);
+    view.unmount();
+
+    const next = render(<TrayPanel spaceId={null} open={vi.fn()} />);
+    expect(screen.getByText('trayPanel.hiddenTitle')).toBeTruthy();
+    expect(readUsage).toHaveBeenLastCalledWith(7);
     next.unmount();
   });
 });

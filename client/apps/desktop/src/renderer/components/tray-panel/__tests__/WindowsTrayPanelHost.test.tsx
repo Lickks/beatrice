@@ -18,6 +18,7 @@ vi.mock('../TrayPanel', () => ({
 afterEach(() => {
   cleanup();
   document.querySelector('iframe')?.remove();
+  document.documentElement.removeAttribute('data-wallpaper-active');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -29,6 +30,7 @@ describe('Windows tray panel account', () => {
     { canEnterApp: false, dataOwnerId: null, path: '/login', text: 'Open Beatrice' },
   ])('renders the panel for $path with the current desktop account', async ({ canEnterApp, dataOwnerId, path, text }) => {
     Object.assign(auth, { canEnterApp, dataOwnerId });
+    document.documentElement.setAttribute('data-wallpaper-active', 'true');
     const frame = document.createElement('iframe');
     document.body.append(frame);
     const child = frame.contentWindow!;
@@ -48,6 +50,7 @@ describe('Windows tray panel account', () => {
     await act(async () => onOpen!());
 
     expect(child.document.body.textContent).toBe(text);
+    expect(child.document.documentElement.hasAttribute('data-wallpaper-active')).toBe(false);
     router.dispose();
   });
 });

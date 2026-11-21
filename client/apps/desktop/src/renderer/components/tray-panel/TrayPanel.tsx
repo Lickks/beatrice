@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, ArrowUpRight, ChevronRight, Gauge, RefreshCw, Settings } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, ChevronRight, Gauge, RefreshCw, Settings } from 'lucide-react';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { AnthropicMark } from '@/components/icons/AnthropicMark';
 import { OpenAIMark } from '@/components/icons/OpenAIMark';
+import { useBrandLogo } from '@/hooks/useBrandLogo';
 import { Switch } from '@/components/ui/switch';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
 import { retryAwbPersonalQuota, useAwbPersonalQuota } from '@/hooks/useAwbPersonalQuota';
@@ -19,10 +20,29 @@ import {
 import { quotaSeverity } from '@/components/status/QuotaBar';
 import { useSoloTrayActivity, useTeamTrayActivity, type TrayActivityRow } from './trayActivity';
 
-const HISTORY_DAYS = 30;
+const TRAY_OPTIONS_KEY = 'beatrice.windowsTray.options';
+type UsageDays = 7 | 30;
 const SOURCE_PREFERENCE_KEY = 'beatrice.windowsTray.hiddenQuotaSources';
 const QUOTA_SOURCES = ['mine', 'claude', 'codex'] as const;
 type QuotaSource = typeof QUOTA_SOURCES[number];
+const QUOTA_ICONS = { mine: Gauge, claude: AnthropicMark, codex: OpenAIMark };
+
+function readTrayOptions() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(TRAY_OPTIONS_KEY) ?? '{}') ?? {};
+    const order: QuotaSource[] = Array.isArray(stored.order)
+      ? [...new Set<QuotaSource>(stored.order.filter((source: QuotaSource) => QUOTA_SOURCES.includes(source)))]
+      : [];
+    return {
+      order: [...order, ...QUOTA_SOURCES.filter(source => !order.includes(source))],
+      privateTitles: stored.privateTitles === true,
+      lowWarning: stored.lowWarning !== false,
+      days: (stored.days === 7 ? 7 : 30) as UsageDays,
+    };
+  } catch {
+    return { order: [...QUOTA_SOURCES], privateTitles: false, lowWarning: true, days: 30 as UsageDays };
+  }
+}
 
 function readHiddenSources(): QuotaSource[] {
   try {
@@ -36,14 +56,15 @@ function readHiddenSources(): QuotaSource[] {
 type Tab = 'unread' | 'running' | 'today';
 type Open = (path?: string) => void;
 
-function QuotaColumn({ entry, label, icon: Icon }: {
+function QuotaColumn({ entry, label, icon: Icon, onDetails }: {
   entry: UsageCardWindow; label: string; icon: typeof Gauge | typeof AnthropicMark | typeof OpenAIMark;
+  onDetails: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const remaining = roundRemainingQuotaPercent(100 - entry.window.utilization);
   const reset = formatQuotaResetAt(entry.window.resetsAt, Date.now(), i18n.resolvedLanguage);
   return (
-    <div className="beatrice-tray-quota">
+    <button type="button" className="beatrice-tray-quota" aria-label={t('trayPanel.openDetails', { source: label })} onClick={onDetails}>
       <div className="beatrice-tray-percent">{remaining}<small>%</small></div>
       <div className="beatrice-tray-gauge" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining}>
         <span data-severity={quotaSeverity(entry.window.utilization)} style={{ height: `${remaining}%` }} />
@@ -52,7 +73,7 @@ function QuotaColumn({ entry, label, icon: Icon }: {
       <strong>{label}</strong>
       <span title={entry.title}>{entry.title}</span>
       {reset && <span>{t('trayPanel.resetAt', { time: reset })}</span>}
-    </div>
+    </button>
   );
 }
 
@@ -65,13 +86,13 @@ function Trend({ data }: { data: readonly number[] }) {
   </svg>;
 }
 
-function TrayRows({ rows, loading, failed, empty }: {
-  rows: readonly TrayActivityRow[]; loading: boolean; failed: boolean; empty: string;
+function TrayRows({ rows, loading, failed, empty, privateTitles }: {
+  rows: readonly TrayActivityRow[]; loading: boolean; failed: boolean; empty: string; privateTitles: boolean;
 }) {
   const { t } = useTranslation();
   if (rows.length) return rows.map(({ id, title, trailing, open }) => (
-    <button type="button" className="beatrice-tray-row" key={id} onClick={open} title={title}>
-      <span>{title}</span>{trailing && <small>{trailing}</small>}<ChevronRight size={14} />
+    <button type="button" className="beatrice-tray-row" key={id} onClick={open} title={privateTitles ? undefined : title}>
+      <span>{privateTitles ? t('trayPanel.hiddenTitle') : title}</span>{trailing && <small>{trailing}</small>}<ChevronRight size={14} />
     </button>
   ));
   return <p className="beatrice-tray-empty" role="status">{failed ? t('trayPanel.unavailable') : loading ? t('trayPanel.loading') : empty}</p>;
@@ -90,26 +111,46 @@ type Activity = ReturnType<typeof useSoloTrayActivity>;
 function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>('unread');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const logo = useBrandLogo();
+  const [page, setPage] = useState<'overview' | 'settings' | QuotaSource>('overview');
+  const [options, setOptions] = useState(readTrayOptions);
+  const saveOptions = (next: typeof options) => {
+    setOptions(next);
+    window.localStorage.setItem(TRAY_OPTIONS_KEY, JSON.stringify(next));
+  };
+  const moveSource = (index: number, offset: -1 | 1) => {
+    const order = [...options.order];
+    const [source] = order.splice(index, 1);
+    order.splice(index + offset, 0, source);
+    saveOptions({ ...options, order });
+  };
   const [hiddenSources, setHiddenSources] = useState(readHiddenSources);
   const labels = { mine: t('trayPanel.mine'), claude: 'Claude Code', codex: 'Codex' };
   const personalQuota = myQuotaWindow(useAwbPersonalQuota(true), t);
-  const mine = hiddenSources.includes('mine') ? null : personalQuota;
+
   const claude = useAwbClaudeSubscriptionUsage(true);
   const codexEnabled = useAwbRemoteCatalog('awb', 'codex').authMode === 'claude_subscription';
   const codex = useAccountUsage(undefined, codexEnabled ? 'codex' : undefined);
-  const usage = useAwbUsageHistory(HISTORY_DAYS);
+  const usage = useAwbUsageHistory(options.days);
   const now = new Date();
   const todayKey = localDayKey(now);
   const ranking = useAwbUsageTaskRanking(tab === 'today' ? todayKey : undefined, tab === 'today' ? todayKey : undefined);
 
   useEffect(() => { if (codexEnabled) requestCodexAccountRefresh(); }, [codexEnabled]);
 
-  const claudeWindow = hiddenSources.includes('claude') ? null : buildClaudeUsageCard(claude.snapshot, t).windows[0];
-  const codexWindows = codexEnabled && !hiddenSources.includes('codex')
+  const claudeWindows = buildClaudeUsageCard(claude.snapshot, t).windows;
+  const codexWindows = codexEnabled
     ? buildCodexUsageCard(codex, null, t, Date.now()).windows
     : [];
   const codexWindow = codexWindows.find(entry => entry.title === t('quotaCard.fiveHourLabel')) ?? codexWindows[0];
+  const windows = { mine: personalQuota ? [personalQuota] : [], claude: claudeWindows, codex: codexWindows };
+  const primary = { mine: personalQuota, claude: claudeWindows[0], codex: codexWindow };
+  const visible = options.order.flatMap(source => {
+    const entry = primary[source];
+    return entry && !hiddenSources.includes(source) ? [{ source, entry }] : [];
+  });
+  const lowQuota = options.lowWarning && visible.some(({ source }) =>
+    windows[source].some(entry => quotaSeverity(entry.window.utilization) === 'crit'));
   const history = usage.history;
   const refreshedAt = history?.generatedAt;
   const updated = refreshedAt
@@ -117,8 +158,8 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
     : null;
   const today = history?.totals.todayTokens;
   const recordedDays = new Map(history?.days.map(day => [day.day, day.tokens]));
-  const trend = history && Array.from({ length: HISTORY_DAYS }, (_, index) => {
-    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - HISTORY_DAYS + 1 + index);
+  const trend = history && Array.from({ length: options.days }, (_, index) => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - options.days + 1 + index);
     return recordedDays.get(localDayKey(day)) ?? 0;
   });
   const refresh = () => {
@@ -130,35 +171,89 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
     activity.refresh();
   };
 
-  if (settingsOpen) {
+  if (page !== 'overview') {
+    const settings = page === 'settings';
+    const back = () => setPage('overview');
     return <main className="beatrice-tray-panel" data-testid="windows-tray-panel">
       <header className="beatrice-tray-header">
-        <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.back')} onClick={() => setSettingsOpen(false)}>
+        <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.back')} onClick={back}>
           <ArrowLeft size={17} />
         </button>
-        <h1 className="beatrice-tray-settings-title">{t('trayPanel.traySettings')}</h1>
+        <h1 className="beatrice-tray-settings-title">
+          {settings ? t('trayPanel.traySettings') : t('trayPanel.openDetails', { source: labels[page] })}
+        </h1>
+        <button type="button" className="beatrice-tray-open beatrice-tray-done" onClick={back}>{t('trayPanel.done')}</button>
       </header>
-      <section aria-labelledby="tray-quota-sources">
-        <h2 id="tray-quota-sources" className="beatrice-tray-settings-label">{t('trayPanel.sources')}</h2>
-        <div className="beatrice-tray-source-list">
-          {QUOTA_SOURCES.map(source => (
-            <label className="beatrice-tray-source" key={source}>
-              <span>{labels[source]}</span>
-              <Switch checked={!hiddenSources.includes(source)} onCheckedChange={checked => {
-                const next = checked ? hiddenSources.filter(item => item !== source) : [...hiddenSources, source];
-                setHiddenSources(next);
-                window.localStorage.setItem(SOURCE_PREFERENCE_KEY, JSON.stringify(next));
-              }} />
+      {settings ? <>
+        <section aria-labelledby="tray-quota-sources">
+          <div className="beatrice-tray-section-label">
+            <h2 id="tray-quota-sources">{t('trayPanel.sources')}</h2>
+            <small>{t('trayPanel.sourceCount', { count: QUOTA_SOURCES.length - hiddenSources.length, total: QUOTA_SOURCES.length })}</small>
+          </div>
+          <div className="beatrice-tray-source-list">
+            {options.order.map((source, index) => {
+              const Icon = QUOTA_ICONS[source];
+              return <div className="beatrice-tray-source" key={source}>
+                <label className="beatrice-tray-source-label">
+                  <Icon size={15} />
+                  <span>
+                    <strong>{labels[source]}</strong>
+                    <small>{t(source === 'mine' ? 'trayPanel.personalSource' : 'trayPanel.sharedSource')}</small>
+                  </span>
+                  <Switch aria-label={labels[source]} checked={!hiddenSources.includes(source)} onCheckedChange={checked => {
+                    const next = checked ? hiddenSources.filter(item => item !== source) : [...hiddenSources, source];
+                    setHiddenSources(next);
+                    window.localStorage.setItem(SOURCE_PREFERENCE_KEY, JSON.stringify(next));
+                  }} />
+                </label>
+                <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.moveUp', { source: labels[source] })} disabled={index === 0} onClick={() => moveSource(index, -1)}><ArrowUp size={14} /></button>
+                <button type="button" className="beatrice-tray-icon" aria-label={t('trayPanel.moveDown', { source: labels[source] })} disabled={index === options.order.length - 1} onClick={() => moveSource(index, 1)}><ArrowDown size={14} /></button>
+              </div>;
+            })}
+          </div>
+        </section>
+        <section aria-labelledby="tray-other-settings">
+          <div className="beatrice-tray-section-label"><h2 id="tray-other-settings">{t('trayPanel.other')}</h2></div>
+          <div className="beatrice-tray-source-list">
+            <label className="beatrice-tray-option">
+              {t('trayPanel.lowWarning')}
+              <Switch checked={options.lowWarning} onCheckedChange={lowWarning => saveOptions({ ...options, lowWarning })} />
             </label>
-          ))}
-        </div>
-      </section>
+            <label className="beatrice-tray-option">
+              {t('trayPanel.privateTitles')}
+              <Switch checked={options.privateTitles} onCheckedChange={privateTitles => saveOptions({ ...options, privateTitles })} />
+            </label>
+            <label className="beatrice-tray-option">
+              {t('trayPanel.period')}
+              <select value={options.days} onChange={event => saveOptions({ ...options, days: event.target.value === '7' ? 7 : 30 })}>
+                <option value={7}>{t('trayPanel.last7')}</option>
+                <option value={30}>{t('trayPanel.last30')}</option>
+              </select>
+            </label>
+          </div>
+        </section>
+      </> : (
+        <section aria-label={labels[page]}>
+          <div className="beatrice-tray-source-list">
+            {windows[page].map(entry => {
+              const remaining = roundRemainingQuotaPercent(100 - entry.window.utilization);
+              const reset = formatQuotaResetAt(entry.window.resetsAt, Date.now(), i18n.resolvedLanguage);
+              return <div className="beatrice-tray-detail" key={entry.key}>
+                <div><strong>{entry.title}</strong><strong>{remaining}%</strong></div>
+                <progress aria-label={entry.title} max={100} value={remaining} />
+                {reset && <small>{t('trayPanel.resetAt', { time: reset })}</small>}
+              </div>;
+            })}
+            {!windows[page].length && <p className="beatrice-tray-empty">{t('trayPanel.noQuota')}</p>}
+          </div>
+        </section>
+      )}
     </main>;
   }
 
   return <main className="beatrice-tray-panel" data-testid="windows-tray-panel">
     <header className="beatrice-tray-header">
-      <strong>{BRAND_NAME}</strong>
+      <img className="beatrice-tray-wordmark" src={logo} alt={BRAND_NAME} />
       <span>{usage.refreshing ? t('trayPanel.loading') : updated && t('trayPanel.updated', { time: updated })}</span>
       <button type="button" className="beatrice-tray-icon" onClick={refresh} aria-label={t('trayPanel.refresh')} title={t('trayPanel.refresh')}>
         <RefreshCw size={15} />
@@ -167,12 +262,11 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
     <section aria-label={t('trayPanel.quota')}>
       <h1>{t('trayPanel.quota')}</h1>
       <div className="beatrice-tray-quotas">
-        {mine && <QuotaColumn entry={mine} label={t('trayPanel.mine')} icon={Gauge} />}
-        {claudeWindow && <QuotaColumn entry={claudeWindow} label="Claude Code" icon={AnthropicMark} />}
-        {codexWindow && <QuotaColumn entry={codexWindow} label="Codex" icon={OpenAIMark} />}
-        {!mine && !claudeWindow && !codexWindow && <p className="beatrice-tray-empty">{t(hiddenSources.length === QUOTA_SOURCES.length ? 'trayPanel.sourcesHidden' : 'trayPanel.noQuota')}</p>}
+        {visible.map(({ source, entry }) => <QuotaColumn key={source} entry={entry} label={labels[source]} icon={QUOTA_ICONS[source]} onDetails={() => setPage(source)} />)}
+        {!visible.length && <p className="beatrice-tray-empty">{t(hiddenSources.length === QUOTA_SOURCES.length ? 'trayPanel.sourcesHidden' : 'trayPanel.noQuota')}</p>}
       </div>
-      {(claudeWindow || codexWindow) && <p className="beatrice-tray-shared">{t('trayPanel.shared')}</p>}
+      {visible.some(({ source }) => source !== 'mine') && <p className="beatrice-tray-shared">{t('trayPanel.shared')}</p>}
+      {lowQuota && <p className="beatrice-tray-low-warning" role="status">{t('trayPanel.lowWarningMessage')}</p>}
     </section>
     <nav aria-label={t('trayPanel.activity')} className="beatrice-tray-tabs">
       {(['unread', 'running', 'today'] as const).map(key => (
@@ -181,10 +275,11 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
     </nav>
     <section className="beatrice-tray-list" aria-label={t(`trayPanel.${tab}`)}>
       {tab !== 'today'
-        ? <TrayRows {...activity[tab]} empty={t(tab === 'unread' ? 'trayPanel.noUnread' : 'trayPanel.noRunning')} />
+        ? <TrayRows privateTitles={options.privateTitles} {...activity[tab]} empty={t(tab === 'unread' ? 'trayPanel.noUnread' : 'trayPanel.noRunning')} />
         : <>
           {today !== undefined && <strong className="beatrice-tray-today">{formatCompactTokens(today)} <small>Token</small></strong>}
           <TrayRows
+            privateTitles={options.privateTitles}
             loading={ranking.refreshing}
             failed={!!ranking.failed}
             empty={t('trayPanel.noToday')}
@@ -202,13 +297,13 @@ function TrayPanelView({ activity, open }: { activity: Activity; open: Open }) {
         </>}
     </section>
     <button className="beatrice-tray-history" type="button" onClick={() => open('/settings?tab=usage')}>
-      <span className="beatrice-tray-history-label">{t('trayPanel.last30')}</span>
+      <span className="beatrice-tray-history-label">{t(options.days === 7 ? 'trayPanel.last7' : 'trayPanel.last30')}</span>
       <span className="beatrice-tray-history-expand">{t('trayPanel.expand')} <ArrowUpRight size={13} /></span>
       <strong>{history ? formatCompactTokens(history.totals.last30DaysTokens) : '—'} <small>Token</small></strong>
       {trend && <Trend data={trend} />}
       {usage.partial && <span className="beatrice-tray-partial">{t(history ? 'trayPanel.partial' : 'trayPanel.unavailable')}</span>}
     </button>
-    <TrayPanelFooter open={open} onSettings={() => setSettingsOpen(true)} />
+    <TrayPanelFooter open={open} onSettings={() => setPage('settings')} />
   </main>;
 }
 
