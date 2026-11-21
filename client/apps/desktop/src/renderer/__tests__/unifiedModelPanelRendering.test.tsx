@@ -428,7 +428,7 @@ describe('统一模型选择器面板', () => {
     expect(within(list).getByText('GPT-5.5')).toBeTruthy();
 
     const opus = rowFor('Opus 5');
-    expect(within(opus).getByText('claude-opus-5')).toBeTruthy();
+    expect(within(opus).queryByText('claude-opus-5')).toBeNull();
     const opusTriple = opus.querySelector('[data-unified-triple]');
     // 三元组恒显示:引擎(推荐 = Claude)+ 推理强度(目录默认 medium)。
     expect(opusTriple?.textContent).toContain('中');

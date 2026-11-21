@@ -15,7 +15,6 @@ import type { Effort } from '@/lib/userPreferences.types';
 import { EFFORT_TIER_COLORS, PRICE_TIER_COLORS } from '@/themes/effortTierColors';
 
 import { agentOptionOf } from './agentOptions';
-import { ModelIdLabel } from './ModelIdLabel';
 // 图标规则(模型条目 icon 优先、缺省回落来源供应商标)只有一份实现,复用它而不是抄一份。
 import { ModelIconMark } from './ModelSelector';
 import { anchorKey, type UnifiedAnchor, type UnifiedRowConfig } from './unifiedModelSelection';
@@ -363,13 +362,6 @@ export function UnifiedModelRow({
             还平白吃掉一列宽度);选中态语义由 aria-selected 承载。模型面板是输入框菜单
             「选中 = 勾 + 500」约定的唯一例外,2026-10-04 用户再次确认保留整行底色、不加勾。 */}
       </div>
-      {!measurementOnly && (
-        <ModelIdLabel
-          modelId={config.wireModelId ?? entry.modelId}
-          displayName={entry.displayName}
-          className="pl-[26px]"
-        />
-      )}
       {entry.description && (
         // 单行截断 + title 全文;宽度上限收紧到约等于最长模型名的量级(~30ch)——
         // 描述是辅助信息,不该比模型名更长地占据视线(2026-08-13 实测反馈)。

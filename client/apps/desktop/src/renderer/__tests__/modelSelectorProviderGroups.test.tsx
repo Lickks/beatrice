@@ -416,7 +416,7 @@ describe('ModelSelector provider groups', () => {
     const dashscopeGroup = groups[1];
     expect(within(anthropicGroup).getByText('Opus 4.8')).toBeTruthy();
     const opus = within(anthropicGroup).getByRole('option', { name: /Opus 4\.8/ });
-    expect(within(opus).getByText('claude-opus-4-8')).toBeTruthy();
+    expect(within(opus).queryByText('claude-opus-4-8')).toBeNull();
     expect(within(anthropicGroup).getByText('Sonnet 4.6')).toBeTruthy();
     expect(within(dashscopeGroup).getAllByText('qwen3.7-plus')).toHaveLength(1);
     expect(within(dashscopeGroup).getByText('qwen3.7-plus')).toBeTruthy();

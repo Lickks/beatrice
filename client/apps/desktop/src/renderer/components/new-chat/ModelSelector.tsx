@@ -111,7 +111,6 @@ import { getModelPriceQuote } from '../../../shared/modelPriceQuote';
 import { applyProviderOrder } from '../../../shared/providerOrder';
 import type { ModelPricingCatalog } from '../../../shared/regionalMoney';
 import { buildProviderSections } from './sourceSwitch';
-import { ModelIdLabel } from './ModelIdLabel';
 
 // 短刷新（尤其 auto-refresh cooldown 命中）不应让状态行参与 MorphPopover 的首帧量高：
 // 否则它在 220ms 开场内消失后，settle 补量会把面板再缩一次，形成“先变大再变小”。
@@ -1879,7 +1878,6 @@ function ModelSelectorContentView({
             </span>
           )}
         </div>
-        <ModelIdLabel modelId={model.id} displayName={model.displayName} className={provider ? 'pl-[26px]' : undefined} />
       </div>
     );
   };
