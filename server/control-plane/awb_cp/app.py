@@ -881,6 +881,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError(f"execution node returned HTTP {exc.code}" + (f": {detail}" if detail else "")) from exc
         except urllib.error.URLError as exc:
             raise ControlPlaneError(f"execution node unavailable: {exc.reason}") from exc
+        except TimeoutError as exc:
+            raise ControlPlaneError(f"execution node timed out on {method} after {timeout:g}s") from exc
         if not isinstance(payload, dict):
             raise ControlPlaneError("execution node returned invalid JSON")
         if payload.get("error"):

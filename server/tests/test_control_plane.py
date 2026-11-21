@@ -1985,6 +1985,12 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertEqual(seen[0]["method"], "resource_snapshot")
             self.assertIs(seen[0]["params"].get("refresh"), True)
+            with patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=TimeoutError("timed out")):
+                timed_out = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                    "method": "admin_node_runtime_snapshot",
+                    "params": {"node_id": created["node"]["id"], "refresh": True},
+                })
+            self.assertIn("timed out", timed_out.json()["error"])
 
 
 class ControlPlaneConfigTests(unittest.TestCase):
