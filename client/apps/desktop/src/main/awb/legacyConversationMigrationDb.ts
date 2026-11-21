@@ -262,13 +262,21 @@ export function createLegacyConversationMigrationDb(source: Database.Database, t
         }
         const columns = (source.pragma(`table_info(${name})`) as { name: string; pk: number }[])
           .filter(column => column.pk > 0).sort((a, b) => a.pk - b.pk).map(column => quote(column.name));
-        let matching = adopted && !columns.length && (target.pragma(`table_info(${name})`) as unknown[]).length
-          ? target.prepare(`SELECT count(*) FROM ${name}`).pluck().get() as number : 0;
-        if (columns.length && (target.pragma(`table_info(${name})`) as unknown[]).length) {
-          const probe = target.prepare(`SELECT 1 FROM ${name} WHERE ${columns.map(column => column + ' = ?').join(' AND ')} LIMIT 1`);
-          const keys = source.prepare(`SELECT ${columns.join(', ')} FROM ${name}`).raw();
-          for (const key of keys.iterate() as Iterable<unknown[]>) {
-            if (probe.get(...key)) matching++;
+        let matching = 0;
+        if ((target.pragma(`table_info(${name})`) as unknown[]).length) {
+          if (adopted) {
+            const count = target.prepare(`SELECT count(*) FROM ${name}`).pluck().get() as number;
+            matching = Math.min(sourceCount, count);
+          } else if (columns.length) {
+            const keyList = columns.join(', ');
+            const keyOf = (row: unknown[]) => columns.length === 1 ? row[0] : JSON.stringify(row);
+            const present = new Set<unknown>();
+            for (const row of target.prepare(`SELECT ${keyList} FROM ${name}`).raw().iterate() as Iterable<unknown[]>) {
+              present.add(keyOf(row));
+            }
+            for (const row of source.prepare(`SELECT ${keyList} FROM ${name}`).raw().iterate() as Iterable<unknown[]>) {
+              if (present.has(keyOf(row))) matching++;
+            }
           }
         }
         if (matching < sourceCount) remainingTables.push(table);

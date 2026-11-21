@@ -92,9 +92,16 @@ export function mergeOwnedLegacyData(source: Database.Database, target: Database
   const key = 'awb-legacy-owned-merge-v1';
   if (target.prepare('SELECT 1 FROM migration_meta WHERE key = ?').get(key)) return;
   const sourceVersion = source.pragma('data_version', { simple: true });
-  const attached = path.isAbsolute(source.name);
-  if (attached) {
-    target.prepare('ATTACH DATABASE ? AS awb_legacy_upgrade').run(pathToFileURL(source.name).href + '?mode=ro');
+  let attached = false;
+  if (path.isAbsolute(source.name) && process.platform !== 'win32') {
+    try {
+      target.prepare('ATTACH DATABASE ? AS awb_legacy_upgrade').run(pathToFileURL(source.name).href + '?mode=ro');
+      attached = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'SQLITE_CANTOPEN') throw error;
+      // Some SQLite builds cannot open ATTACH URI filenames. The separate
+      // read-only source connection remains available for streamed copying.
+    }
   }
   try {
     target.transaction(() => {
