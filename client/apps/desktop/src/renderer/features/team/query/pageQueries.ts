@@ -195,9 +195,15 @@ export const notificationPrefsOptions = (spaceId: string) =>
   });
 
 export const memberCandidateOptions = (spaceId: string, q: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: ['workspaces', spaceId, 'members', 'candidates', q] as const,
-    queryFn: async () => array(await teamApi.get<Candidate[]>(`${base(spaceId)}/candidates?q=${encodeURIComponent(q)}`)),
+    initialPageParam: '',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ q, after: pageParam });
+      const items = array(await teamApi.get<Candidate[]>(`${base(spaceId)}/candidates?${params}`));
+      return { items, next: items.at(-1)?.username };
+    },
+    getNextPageParam: (page) => page.next,
     enabled: !!spaceId,
     staleTime: 0,
   });

@@ -7,9 +7,9 @@
  *   右边「生成链接 / 重新生成」点开弹窗选角色和有效期。
  * 没有邮件邀请，也就没有 Multica 的「待接受」页签：Beatrice 的用户都由管理员建好，添加即生效。
  */
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Check, Copy, Link2, MoreHorizontal, Plus, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
@@ -71,14 +71,28 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
     return () => clearTimeout(timer);
   }, [q]);
   const candidates = memberCandidateOptions(spaceId, typed);
-  const found = useQuery({ ...candidates, enabled: open }, teamQueryClient).data ?? [];
+  const query = useInfiniteQuery({ ...candidates, enabled: open }, teamQueryClient);
+  const found = query.data?.pages.flatMap((page) => page.items) ?? [];
+
+  const listRef = useRef<HTMLUListElement>(null);
+  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  useEffect(() => {
+    const list = listRef.current;
+    if (open && list && list.clientHeight > 0 && list.scrollHeight <= list.clientHeight &&
+        hasNextPage && !isFetching && !isFetchNextPageError) {
+      void fetchNextPage();
+    }
+  }, [open, found.length, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
 
   const add = async (c: Candidate) => {
     setAdding(c.user_id);
     try {
       await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/members`, { user_id: c.user_id, role });
       toast.success(t('members.added', { name: c.display_name }));
-      teamQueryClient.setQueryData<Candidate[]>(candidates.queryKey, (list) => (list ?? []).filter((x) => x.user_id !== c.user_id));
+      teamQueryClient.setQueryData(candidates.queryKey, (data) => data && ({
+        ...data,
+        pages: data.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.user_id !== c.user_id) })),
+      }));
       onAdded();
     } catch (error) {
       toast.error(spaceErrorText(t, error));
@@ -97,7 +111,11 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
         </div>
         <SelectField ariaLabel={t('members.roleLabel')} className="w-[120px]" value={role} onValueChange={setRole} options={roleOptions} />
       </div>
-      <ul className="-mx-2 max-h-64 overflow-auto">
+      <ul ref={listRef} key={typed} className="-mx-2 max-h-64 overflow-auto" onScroll={({ currentTarget: list }) => {
+        if (query.hasNextPage && !query.isFetching && list.scrollHeight - list.scrollTop - list.clientHeight < 32) {
+          void query.fetchNextPage();
+        }
+      }}>
         {found.length === 0 && <li className="px-2 py-2 text-13 text-[var(--text-tertiary)]">{t('members.noCandidates')}</li>}
         {found.map((c) => (
           <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">

@@ -381,6 +381,27 @@ describe('MembersSettings', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1/members/u-bob', { role: 'admin' }));
   });
 
+  it('滚到底后接着显示下一页候选人', async () => {
+    serve('owner', undefined, [member('bob', 'member')]);
+    const firstPage = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('after=bob')) return [member('cara', 'member')];
+      if (path.endsWith('after=cara')) return [];
+      return firstPage(path);
+    });
+    renderMembers();
+    fireEvent.click(await screen.findByRole('button', { name: 'members.addTitle' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('BOB');
+    fireEvent.scroll(dialog.getByRole('list'));
+    expect(await dialog.findByText('CARA')).toBeTruthy();
+    expect(dialog.getByText('BOB')).toBeTruthy();
+    Object.defineProperty(dialog.getByRole('list'), 'clientHeight', { value: 256 });
+    api.post.mockResolvedValue({});
+    fireEvent.click(dialog.getAllByRole('button', { name: 'members.add' })[0]);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/candidates?q=&after=cara'));
+  });
+
   it('adds users from the dialog behind the header button and keeps it open', async () => {
     serve('owner', [member('alice', 'owner')], [
       { user_id: 'u-carol', username: 'carol', display_name: 'Carol' },

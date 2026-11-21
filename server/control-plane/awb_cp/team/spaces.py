@@ -677,7 +677,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok([member_view(m, u) for m, u in rows])
 
     @router.get("/v1/spaces/{space_id}/candidates")
-    def list_candidates(space_id: str, q: str = Query(default=""), user: dict = Depends(current_user)):
+    def list_candidates(space_id: str, q: str = Query(default=""), after: str = Query(default=""), user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
             members = select(tm.TeamMember.user_id).where(tm.TeamMember.space_id == space_id)
@@ -688,6 +688,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 like = f"%{q.strip().lower()}%"
                 stmt = stmt.where(or_(func.lower(cm.User.username).like(like),
                                       func.lower(cm.User.display_name).like(like)))
+            if after:
+                stmt = stmt.where(cm.User.username > after)
             rows = session.scalars(stmt.order_by(cm.User.username).limit(CANDIDATE_LIMIT)).all()
             return ok([{"user_id": u.id, "username": u.username, "display_name": u.display_name or u.username,
                         "avatar": u.avatar or ""} for u in rows])

@@ -201,6 +201,25 @@ def test_pin_team_space_is_personal_and_idempotent() -> None:
     assert pin(alice, second, False).json()["result"]["pinned_at"] is None
 
 
+def test_candidates_continue_after_last_username(monkeypatch) -> None:
+    monkeypatch.setattr("awb_cp.team.spaces.CANDIDATE_LIMIT", 1)
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    bob = h.add_user("bob")
+    h.add_user("cara")
+    sid = _new(h, alice)["id"]
+    path = f"/team/v1/spaces/{sid}/candidates"
+
+    def names(after):
+        response = h.client.get(path, params={"after": after}, headers=alice["headers"])
+        return [row["username"] for row in response.json()["result"]]
+
+    assert names("") == ["bob"]
+    assert _add(h, alice, sid, bob).status_code == 200
+    assert names("bob") == ["cara"]
+    assert names("cara") == []
+
+
 def test_candidates_and_add_exclude_ai_and_inactive() -> None:
     h = TeamHarness()
     alice = h.add_user("alice")
