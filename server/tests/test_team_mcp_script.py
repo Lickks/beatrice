@@ -46,6 +46,8 @@ class FakeNode:
         if body.get("token") != TOKEN:
             return 403, {"error": "run token is not valid", "code": "team_run_token_invalid"}
         if path.endswith("/tools/list"):
+            if body.get("category") == "chat":
+                return 200, {"result": {"category": "chat", "tools": [{"name": "chat_thread"}]}}
             if body.get("category") == "workflow":
                 return 200, {"result": {"category": "workflow", "tools": [{"name": "issue_status_list"}]}}
             if body.get("category"):
@@ -143,6 +145,15 @@ def test_workflow_tool_list_includes_status_catalog_rules(tmp_path: Path) -> Non
     assert result["tools"] == [{"name": "issue_status_list"}]
     rules = result["rules"]["issue-status-catalog"]
     assert all(part in rules for part in ("owner or admin", "empty icon", "named workflows"))
+
+
+def test_chat_tool_list_explains_quoted_images(tmp_path: Path) -> None:
+    node = FakeNode()
+    messages = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "list_tools", "arguments": {"category": "chat"}}}]
+    out, _, _ = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+    rules = payload(out[1])["rules"]["chat-attachments"]
+    assert "[引用图片]" in rules and "attachment_download" in rules
 
 
 def test_bad_token_and_missing_config(tmp_path: Path) -> None:

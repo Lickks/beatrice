@@ -218,6 +218,7 @@ class MediaRef:
     ref: str
     alt: str = ""
     index: int = 0
+    quoted: bool = False
 
 
 def _ref_alt(download_code: str, picture_download_code: str) -> MediaRef:
@@ -446,6 +447,8 @@ def render_quoted_message(replied: dict[str, Any]) -> tuple[str, list[MediaRef]]
         body.append("[Video message]")
     else:
         body.append(QUOTED_UNAVAILABLE)
+    for ref in media:
+        ref.quoted = True
     return ce.format_quoted(sender, "".join(body).strip() or QUOTED_UNAVAILABLE), media
 
 
@@ -910,7 +913,7 @@ def load_images(app_key: str, app_secret: str, refs: list[MediaRef], message_id:
             log.warning("dingtalk media resolve skipped for %s: %s", message_id, error)
             return None
         return ce.Media(filename=f"dingtalk-image-{i + 1}{ALLOWED_IMAGE_TYPES[kind]}", content_type=kind, data=data,
-                        placeholder=IMAGE_PLACEHOLDER, inline_index=ref.index)
+                        placeholder=IMAGE_PLACEHOLDER, inline_index=ref.index, origin="quote" if ref.quoted else "message")
 
     with ThreadPoolExecutor(max_workers=MEDIA_FETCH_CONCURRENCY) as pool:
         return [m for m in pool.map(one, enumerate(refs)) if m is not None]

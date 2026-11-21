@@ -182,14 +182,37 @@ def test_images_downloaded_only_after_checks(fake: FakeDingTalk) -> None:
     with x.h.ctx.session() as s:
         blobs = list(s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "dingtalk-image-1.png")))
     assert len(blobs) == 1 and blobs[0].content_type == "image/png"
-    # 正文里的标记就地换成这张图（Multica inlineAttachmentMarkdown）
-    assert msg.content == f"![](attachment://{blobs[0].id})"
+    assert msg.content == ""
+    with x.h.ctx.session() as s:
+        attachment = s.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)).one()
+    assert attachment.blob_id == blobs[0].id
     # /issue 没带标题却带了图：提示要连同图片重发，也不下载
     downloads = len([p for p, _ in fake.calls if p == "/v1.0/robot/messageFiles/download"])
     channel.run_inbound(callback(mid="m-pic2", msgtype="richText", content={"richText": [
         {"text": "/issue"}, {"type": "picture", "downloadCode": "dc-2"}]}))
     assert fake.sent()[-1]["text"] == ce.ISSUE_USAGE_WITH_MEDIA_TEXT
     assert len([p for p, _ in fake.calls if p == "/v1.0/robot/messageFiles/download"]) == downloads
+
+
+def test_quoted_and_current_images_are_attachments(fake: FakeDingTalk) -> None:
+    x = setup()
+    channel = connect(x)
+    bind(x, fake, channel)
+    channel.run_inbound(callback(mid="m-quote-image", msgtype="richText", content={
+        "richText": [{"text": "比较一下"}, {"type": "picture", "downloadCode": "current"}],
+        "isReplyMsg": True, "repliedMsg": {"msgType": "richText", "senderNick": "Bob", "content": {
+            "richText": [{"type": "picture", "downloadCode": "quoted"}, {"text": "原话"}],
+        }},
+    }))
+    msg = user_messages(x)[-1]
+    assert msg.content == "> **Bob:**\n>\n> [引用图片]\n> 原话\n\n比较一下"
+    with x.h.ctx.session() as s:
+        attachments = list(s.scalars(
+            select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)
+            .order_by(tm.TeamAttachment.created_at)
+        ))
+    assert [a.filename for a in attachments] == ["dingtalk-image-1.png", "dingtalk-image-2.png"]
+    assert all(a.content_type == "image/png" for a in attachments)
 
 
 def test_issue_dispatch_error_notice(fake: FakeDingTalk, monkeypatch: pytest.MonkeyPatch) -> None:

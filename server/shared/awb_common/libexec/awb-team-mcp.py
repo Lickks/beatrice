@@ -284,6 +284,12 @@ def list_tools(arguments: dict) -> dict:
         names = {tool.get("name") for tool in result.get("tools", [])}
         if "node_usage_get" in names:
             result["rules"] = {"node-usage": "Human node leaders only, checked on every call. Read-only current budget windows or this node's historical usage. Windows follow the administrator schedule (normally 5h, final daily window 4h); the history date filter does not change current budgets. History includes daily token totals by engine and model. Token totals include cache read/write and are not a bill. Never expose conversations, reset budgets, or assume employee ownership grants leader access."}
+        if "chat_thread" in names:
+            result.setdefault("rules", {})["chat-attachments"] = (
+                "Use a chat message's attachments list to find images and call attachment_download to read them. "
+                "For imported chat-app messages, recent group attachments come first and are marked with their blob IDs. "
+                "Then come the quoted images, in [引用图片] marker order, followed by the current message's attachments."
+            )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (
                 "Use issue_status_list and issue_status_get to read the team space's catalog. "

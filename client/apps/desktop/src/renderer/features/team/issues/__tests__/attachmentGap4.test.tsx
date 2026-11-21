@@ -203,14 +203,14 @@ describe('AttachmentPreview', () => {
 describe('image attachments in place', () => {
   const thumbOf = (id: string) => document.querySelector<HTMLButtonElement>(`[data-attachment-id="${id}"] button[data-thumb]`);
 
-  it('shows a thumbnail with the filename under it, and the big view opens on click', async () => {
-    render(<AttachmentCards attachments={[att('a1', 'shot.png', 'image/png')]} />);
+  it.each([true, false])('opens the big view on click with showImageFilename=%s', async (showImageFilename) => {
+    render(<AttachmentCards attachments={[att('a1', 'shot.png', 'image/png')]} showImageFilename={showImageFilename} />);
     await waitFor(() => expect(thumbOf('a1')?.dataset.thumb).toBe('ready'));
     expect(thumbOf('a1')!.style.backgroundImage).toContain('blob:');
     // 缩略图画在 background-image 上，页面上的 <img> 只属于看图层
     expect(document.querySelector('img')).toBeNull();
-    expect(screen.getByText('shot.png')).toBeTruthy();
-    fireEvent.click(thumbOf('a1')!);
+    expect(Boolean(screen.queryByText('shot.png'))).toBe(showImageFilename);
+    fireEvent.click(screen.getByRole('button', { name: 'shot.png' }));
     await waitFor(() => expect(document.querySelector('[data-lightbox^="blob:"]')).toBeTruthy());
   });
 

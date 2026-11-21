@@ -139,7 +139,7 @@ test(acc.case('D-1722', '对话输入框输入 / → 弹出技能列表，只列
   assert.ok((await chip.textContent()).includes(`/${skill.name}`), '气泡里的技能 chip 没写 /技能名');
 });
 
-test(acc.case('D-1724', '粘贴图片后发送：待发条上是缩略图；发出去后气泡里这张图单独成组、在文字气泡上方，文字气泡里没有图；服务端消息附件 embedded 为 false'), async () => {
+test(acc.case('D-1724', '粘贴图片后发送：待发条上是缩略图；发出去后气泡里这张图单独成组、在文字气泡上方，文字气泡里没有图，缩略图下方没有文件名；服务端消息附件 embedded 为 false'), async () => {
   const { space, chat } = await spaceWithChat();
   await openChat(space, chat);
   await input().click();
@@ -156,7 +156,8 @@ test(acc.case('D-1724', '粘贴图片后发送：待发条上是缩略图；发�
   const message = page.locator('[data-role="user"]').filter({ hasText: 'acc 图在这' });
   await message.waitFor();
   const images = message.locator('[data-user-images]');
-  await images.locator('[data-attachment-id]').filter({ hasText: 'acc-send.png' }).waitFor();
+  await images.getByRole('button', { name: 'acc-send.png' }).and(images.locator('[data-thumb="ready"]')).waitFor();
+  assert.equal(await images.getByText('acc-send.png', { exact: true }).count(), 0, '缩略图下方不该显示文件名');
   const text = message.getByText('acc 图在这', { exact: true });
   assert.equal(await text.locator('xpath=ancestor::*[@data-user-images]').count(), 0, '图和文字在同一个气泡里');
   const imagesBox = await images.boundingBox();

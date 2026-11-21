@@ -699,7 +699,20 @@ export function ChatWindow({
       if (metadata.role !== 'user') return <AttachmentCards attachments={shown} />;
       const images = shown.filter(isThumbnailable);
       const files = shown.filter((entry) => !isThumbnailable(entry));
-      return <>{images.length > 0 && <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={images} /></div>}{files.length > 0 && <div data-user-files className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={files} /></div>}</>;
+      return (
+        <>
+          {images.length > 0 && (
+            <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end">
+              <AttachmentCards attachments={images} showImageFilename={false} />
+            </div>
+          )}
+          {files.length > 0 && (
+            <div data-user-files className="[&>div]:mt-0 [&>div]:justify-end">
+              <AttachmentCards attachments={files} />
+            </div>
+          )}
+        </>
+      );
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);

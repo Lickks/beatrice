@@ -2561,11 +2561,11 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
 # ---------------------------------------------------------------------------
 
 
-@_tool("attachment_download", "attachment", "Download an issue / comment attachment (multica attachment download). "
+@_tool("attachment_download", "attachment", "Download an attachment from a task, comment, or Team chat message. "
        "The file is saved into output_dir (default: your working directory) and its path is returned. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
-           "attachment_id": _p("string", "Attachment id (or blob id) from an issue or comment; the <id> of an `attachment://<id>` link"),
+           "attachment_id": _p("string", "Attachment id (or blob id) from a task, comment, or chat message; the <id> of an `attachment://<id>` link"),
            "output_dir": _p("string", "Directory to save into, relative to your working directory"),
        }, required=("attachment_id",))
 def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

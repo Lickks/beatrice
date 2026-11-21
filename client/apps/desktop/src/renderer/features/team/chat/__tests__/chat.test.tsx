@@ -592,6 +592,11 @@ describe('ChatPage', () => {
   });
 
   it('a sent message shows its images as one group and its files as another, above the text bubble (like Solo)', async () => {
+    // Keep the thumbnails outside the mock viewport so they don't fall back to file cards in jsdom.
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      disconnect() {}
+    });
     const att = (id: string, filename: string, content_type: string) => ({
       id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes: 10,
       uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '',
@@ -615,6 +620,10 @@ describe('ChatPage', () => {
     const files = container.querySelector('[data-user-files]') as HTMLElement;
     expect([...images.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a1', 'a3']);
     expect([...files.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a2']);
+    expect(screen.getByRole('button', { name: 'one.png' })).toBeTruthy();
+    expect(screen.queryByText('one.png')).toBeNull();
+    expect(screen.queryByText('two.png')).toBeNull();
+    expect(screen.getByText('spec.pdf')).toBeTruthy();
     // 附件组在文字气泡上方
     expect(images.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -433,10 +433,8 @@ def recent_block(bridge: Bridge, cb: Callback) -> tuple[str, list[tuple[WeaverFi
     return out + "\n</recent_context>", files
 
 
-def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[WeaverFile, int, bool]]]:
-    """(上下文, 有没有引用, 要带上的文件、它是正文里第几个同样的标记、是不是别人发的)：最近聊天和引用消息里的
-    （别人发的，只用 id 点名，multica fork 的 Quoted），再是这条自己的。
-    顺序照 multica fork：最近的聊天 → 引用的消息 → 这条。读失败就少那一块，不挡消息。"""
+def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[WeaverFile, int, ce.MediaOrigin]]]:
+    """返回上下文、是否含引用，以及附件及其占位符序号和来源。顺序是最近聊天 → 引用 → 本条消息。"""
     recent, quoted = "", ""
     recent_files: list[tuple[WeaverFile, int]] = []
     quoted_files: list[tuple[WeaverFile, int]] = []
@@ -453,11 +451,15 @@ def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[W
             log.info("weaver: quoted message not read: %s", error)
     context = "\n\n".join(b for b in (recent, quoted) if b)
     quoted_files = [(f, i + recent.count(f.placeholder)) for f, i in quoted_files]
-    others = [(f, i, True) for f, i in recent_files + quoted_files]
-    return context, bool(quoted), others + [(f, i, False) for f, i in _numbered(cb.files, context)]
+    files: list[tuple[WeaverFile, int, ce.MediaOrigin]] = [
+        (f, i, "recent") for f, i in recent_files
+    ]
+    files.extend((f, i, "quote") for f, i in quoted_files)
+    files.extend((f, i, "message") for f, i in _numbered(cb.files, context))
+    return context, bool(quoted), files
 
 
-def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0, id_only: bool = False) -> ce.Media | None:
+def download(bridge: Bridge, f: WeaverFile, inline_index: int, origin: ce.MediaOrigin) -> ce.Media | None:
     if f.size > MAX_FILE_BYTES:
         log.warning("weaver: file %s is %d bytes, over the limit", f.file_id, f.size)
         return None
@@ -476,7 +478,7 @@ def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0, id_only: bool
     if not name:
         name = ("weaver-image" if f.image else "weaver-file") + (mimetypes.guess_extension(mime) or "")
     return ce.Media(filename=name, content_type=mime, data=data, placeholder=f.placeholder, inline_index=inline_index,
-                    inline_id_only=id_only)
+                    origin=origin)
 
 
 def _clean_name(name: str) -> str:

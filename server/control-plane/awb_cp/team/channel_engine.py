@@ -22,7 +22,7 @@ import random
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Literal, Protocol
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -127,6 +127,9 @@ SPECS: dict[str, ChannelSpec] = {
 }
 
 
+MediaOrigin = Literal["message", "quote", "recent"]
+
+
 @dataclass
 class Media:
     """适配器已经从平台取回的附件内容。"""
@@ -134,14 +137,10 @@ class Media:
     filename: str
     content_type: str
     data: bytes
-    #: 消息里代表它的标记（「[图片]」「[Image]」「[文件: a.pdf]」）和它是第几个这样的标记（从 0 数，
-    #: 按 context 在前、text 在后连起来数）。写进对话时这个标记就地换成这个附件：图片 ``![](attachment://<id>)``、
-    #: 文件 ``[文件名](attachment://<id>)``（Multica MediaRef.InlinePlaceholder / InlineIndex）。空 = 正文里没有它的标记
+    #: 媒体的占位符及它在 context、text 中的出现序号（从 0 开始）。空表示正文没有占位符。
     placeholder: str = ""
     inline_index: int = 0
-    #: 标记只换成带 id 的「[图片: <id>]」、不就地显示：别人发的图（引用、群里最近的聊天），显示成这条消息自己的会让人以为
-    #: 是提问人贴的（Multica MediaRef.InlineIDOnly）
-    inline_id_only: bool = False
+    origin: MediaOrigin = "message"
 
 
 @dataclass
@@ -281,19 +280,27 @@ def id_marker(placeholder: str, attachment_id: str) -> str:
     return f"[{label}: {attachment_id}]" if label else f"[{attachment_id}]"
 
 
-def inline_markdown(media: Media, attachment_id: str) -> str:
-    """附件就地显示的写法（Multica inlineAttachmentMarkdown，链接换成 Beatrice 的 attachment://）。"""
-    if media.inline_id_only:
+def _media_marker(media: Media, attachment_id: str) -> str:
+    image = media.content_type.startswith("image/")
+    if image and media.origin == "quote":
+        return "[引用图片]"
+    if media.origin != "message":
         return id_marker(media.placeholder, attachment_id)
-    if media.content_type.startswith("image/"):
-        return f"![](attachment://{attachment_id})"
+    if image:
+        return ""
     label = media.filename.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]") or "attachment"
     return f"[{label}](attachment://{attachment_id})"
 
 
-def name_media(body: str, named: list[tuple[Media, str]]) -> str:
-    """把每个附件在正文里的第 inline_index 个标记换成它自己；找不到的不动（Multica composeInlineMediaBody）。"""
+def _compose_input(context: str, text: str, named: list[tuple[Media, str]], speaker: str) -> str:
+    """按原始位置替换已下载附件的占位符，保留未下载附件的提示。"""
+    context = context.strip()
+    prefix = context + "\n\n" if context else ""
+    body = prefix + text
     spots: list[tuple[int, int, str]] = []
+    if speaker:
+        # 发言人名称可能含占位符字样，排除在占位符计数之外。
+        spots.append((len(prefix), len(prefix), f"{speaker}："))
     for media, attachment_id in named:
         if not media.placeholder:
             continue
@@ -303,10 +310,15 @@ def name_media(body: str, named: list[tuple[Media, str]]) -> str:
             if at < 0:
                 break
         if at >= 0:
-            spots.append((at, at + len(media.placeholder), inline_markdown(media, attachment_id)))
+            marker = _media_marker(media, attachment_id)
+            end = at + len(media.placeholder)
+            # 当前消息的图片占位符独占一行，删掉占位符时也收掉它后面的换行。
+            if not marker and body[end:end + 1] == "\n":
+                end += 1
+            spots.append((at, end, marker))
     for start, end, marker in sorted(spots, reverse=True):
         body = body[:start] + marker + body[end:]
-    return body
+    return body.strip()
 
 
 def delivers_files(channel_type: str) -> bool:
@@ -704,11 +716,7 @@ class Router:
             return Result(FRESH_PENDING, chat_id=chat.id), None
 
         # 8. 写消息、入队运行（群里的消息标上是谁说的：同一段对话里有好几个人）
-        content = msg.text
-        if msg.chat_type == GROUP:
-            content = f"{display_name(session, user_id)}：{content}"
-        if msg.context.strip():
-            content = f"{msg.context.strip()}\n\n{content}"
+        speaker = display_name(session, user_id) if msg.chat_type == GROUP else ""
         media = msg.load_media()
         chats = self.ctx.services["chat"]
         try:
@@ -717,7 +725,7 @@ class Router:
             with session.begin_nested():
                 attachment_ids = [self._save_media(session, inst, user_id, m) for m in media]
                 # IM 消息不受我们的长度限制，用户也没法在 IM 里改短重发：超出聊天正文上限的部分截掉
-                content = name_media(content, list(zip(media, attachment_ids)))[:LONG_TEXT_MAX]
+                content = _compose_input(msg.context, msg.text, list(zip(media, attachment_ids)), speaker)[:LONG_TEXT_MAX]
                 sent = chats.send(session, chat, user_id, content, attachment_ids or None,
                                   force_fresh=msg.force_fresh or route.pending_fresh)
         except TeamError as error:

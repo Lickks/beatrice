@@ -1066,6 +1066,12 @@ def _chat_prompt(f: _Facts) -> str:
             out += f"- id={a.id} filename={json.dumps(a.filename, ensure_ascii=False)}"
             out += f" content_type={a.content_type}" if a.content_type else ""
             out += f" blob_id={a.blob_id}\n"
+        if channel is not None and "[引用图片]" in content:
+            out += (
+                "Attachments from the chat app are listed in this order: recent group messages, the quoted message, "
+                "then the current message. Recent images carry their blob IDs in the context. "
+                "The [引用图片] markers follow the order of the quoted images.\n"
+            )
         out += (
             f"Use {call('attachment_download', attachment_id='<id>')} to fetch each file locally before referring to it.\n"
             "When creating an issue that should preserve one of these attachments, pass `attachment_ids: [\"<blob_id>\"]` "

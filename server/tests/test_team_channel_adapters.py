@@ -172,16 +172,19 @@ def test_weaver_bridge_endpoints_need_token() -> None:
     assert c.get("/team/hooks/weaver/bridge/poll", headers=auth).status_code == 404
 
 
-def test_weaver_callback_to_reply_through_bridge() -> None:
+def test_weaver_callback_to_reply_through_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ce, "display_name", lambda *_: "Alice [图片]")
     x = _weaver_setup()
     c = x.h.client
     assert c.post("/team/hooks/weaver/callback", json=_cb(), headers={"secret": "wrong-secret"}).status_code == 401
 
     def answer(cmd: dict[str, Any]) -> dict[str, Any]:
         if cmd["op"] == "download":
-            return {"ok": True, "data": base64.b64encode(b"PNG!").decode(), "name": "p.png", "mime": "image/png"}
+            return {"ok": True, "data": base64.b64encode(b"PNG!").decode(),
+                    "name": f"{cmd['file_id']}.png", "mime": "image/png"}
         if cmd["url"] == wv.IM_QUERY_MESSAGES:
-            detail = {"id": 99, "senderName": "李四", "fromUid": "u2", "msg": json.dumps({"dt": [{"txt": {"v": "原话"}}]})}
+            detail = {"id": 99, "senderName": "李四", "fromUid": "u2",
+                      "msg": json.dumps({"dt": [{"txt": {"v": "原话"}}, {"img": {"src": 56}}]})}
             return {"ok": True, "data": json.dumps({"data": {"details": [detail]}, "actionMsg": {"code": 0}})}
         if cmd["url"] == wv.IM_GROUP_MESSAGES:
             datas = [{"m": "98", "n": "王五", "uid": "u3", "c": "前面的话[img]"}, {"m": "102", "n": "张三", "c": "本条"}]
@@ -218,10 +221,14 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         message = s.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.role == "user")
                             .order_by(tm.TeamChatMessage.created_at.desc())).first()
         assert "<recent_context count=\"1\">\n[王五]: 前面的话[图片]\n</recent_context>" in message.content
-        assert "> **李四:**\n>\n> 原话" in message.content
-        blob = s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "p.png")).one()
-        # 自己发的图就地显示；最近聊天里别人的图只用 id 点名（这里那张没取到附件，留「[图片]」）
-        assert message.content.endswith(f"：![](attachment://{blob.id})\n看看这个")
+        assert "> **李四:**\n>\n> [引用图片]\n> 原话" in message.content
+        assert "attachment://" not in message.content
+        assert message.content.endswith("Alice [图片]：看看这个")
+        attachments = s.scalars(
+            select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == message.id)
+            .order_by(tm.TeamAttachment.created_at)
+        )
+        assert [a.filename for a in attachments] == ["56.png", "55.png"]
         assert message.content.index("recent_context") < message.content.index("李四")
         delivery = s.scalars(select(tm.TeamChannelRunDelivery)).one()
         assert (delivery.chat_type, delivery.sender_id, delivery.sender_name, delivery.reply_to) == \
@@ -272,10 +279,9 @@ def test_recent_and_quoted_images_come_along() -> None:
     assert quoted and "> **李四:**\n>\n> [文件: q.pdf]\n> 看附件" in context
     # 最新的三条消息凑够 5 个图片标记；最早那条和第 6 张留「[图片]」
     # 每个附件记下是正文里第几个同样的标记：最近聊天里最早那条的两张是第 0、1 个「[图片]」；引用的文件、这条自己的图接着数
-    # 别人发的（最近聊天、引用）只用 id 点名，这条自己的图就地显示
-    assert [(f.file_id, i, other) for f, i, other in files] == [
-        ("2a", 2, True), ("2b", 3, True), ("3a", 4, True), ("3b", 5, True), ("4a", 6, True), ("f9", 0, True),
-        ("own", 8, False)]
+    assert [(f.file_id, i, origin) for f, i, origin in files] == [
+        ("2a", 2, "recent"), ("2b", 3, "recent"), ("3a", 4, "recent"), ("3b", 5, "recent"), ("4a", 6, "recent"),
+        ("f9", 0, "quote"), ("own", 8, "message")]
     assert context.count("[图片]") == 8 and context.index("recent_context") < context.index("李四")
 
 

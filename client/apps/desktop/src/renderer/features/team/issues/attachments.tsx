@@ -378,12 +378,14 @@ function AttachmentItem({
   canDelete,
   onDelete,
   imageLayout,
+  showImageFilename,
 }: {
   a: TeamAttachment;
   onOpen: () => void;
   canDelete: boolean;
   onDelete?: (a: TeamAttachment) => void;
   imageLayout?: CommentImageLayout;
+  showImageFilename: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const { downloading, download } = useAttachmentDownload(`blob:${a.blob_id}`);
@@ -407,14 +409,14 @@ function AttachmentItem({
       )}
     </>
   );
-  // 图片：缩略图原位铺开，文件名在下面一行，下载 / 删除悬停时浮在右上角
+  // 图片：缩略图按比例显示，下载 / 删除按钮在悬停时浮在右上角。
   if (image && thumb.state !== 'failed')
     return (
       <span className={cn('group/att relative inline-flex flex-col gap-1 text-xs',
         imageLayout === 'full' ? 'basis-full max-w-full' : 'max-w-[320px]')} data-attachment-id={a.id}>
         <ImageThumb file={a} thumb={thumb} innerRef={ref}
           variant={imageLayout === 'full' ? 'full' : imageLayout === 'thumbnails' ? 'thumbnail' : 'inline'} onOpen={onOpen} />
-        <span className="truncate text-[var(--text-tertiary)]">{a.filename}</span>
+        {showImageFilename && <span className="truncate text-[var(--text-tertiary)]">{a.filename}</span>}
         <span className="absolute right-1 top-1 flex gap-0.5 rounded bg-[var(--surface-chip)] opacity-0 shadow-sm focus-within:opacity-100 group-hover/att:opacity-100">{buttons}</span>
       </span>
     );
@@ -435,11 +437,13 @@ export function AttachmentCards({
   canDelete,
   onDelete,
   imageLayout,
+  showImageFilename = true,
 }: {
   attachments: TeamAttachment[];
   canDelete?: (a: TeamAttachment) => boolean;
   onDelete?: (a: TeamAttachment) => void;
   imageLayout?: CommentImageLayout;
+  showImageFilename?: boolean;
 }) {
   const openAt = useContext(OpenAtContext);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
@@ -448,7 +452,7 @@ export function AttachmentCards({
     <div className="mt-1.5 flex flex-wrap items-start gap-1.5">
       {attachments.map((a) => (
         <AttachmentItem key={a.id} a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))}
-          onDelete={onDelete} imageLayout={imageLayout} />
+          onDelete={onDelete} imageLayout={imageLayout} showImageFilename={showImageFilename} />
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </div>
