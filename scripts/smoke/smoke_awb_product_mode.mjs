@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 /**
- * Static + runtime smoke for Phase 4 product defaults (C1/C2/C7).
+ * Static smoke for Beatrice product defaults and desktop wiring.
  * Does not need Electron or monorepo install.
  *
  * Prints SMOKE_AWB_PRODUCT_MODE_OK
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -25,15 +24,16 @@ mustContain('client/apps/desktop/src/shared/awbProductMode.ts', [
   'isAwbProductModeEnabled',
   'preferLocalMode',
   'hiddenVendors: readonly []',
-  "hideSettingsTabs: ['im-bot', 'voice-input']",
+  "hideSettingsTabs: ['im-bot', 'voice-input', 'billing']",
 ]);
-mustContain('client/apps/desktop/src/main/awb/productBootstrap.ts', [
-  'maybeEnterAwbLocalMode',
-  'getAwbProductMode',
+mustContain('client/apps/desktop/src/main/authManager.ts', [
+  'if (getAwbProductMode().enabled)',
+  "if (getActiveAppSession().mode === 'local' || !readAwbSessionCredentials())",
+  'return enterLocalMode();',
 ]);
 mustContain('client/apps/desktop/src/main/bootstrap-electron.ts', [
-  'maybeEnterAwbLocalMode',
-  'awb/productBootstrap',
+  "ipcMain.handle('auth:initialize'",
+  'await authManager.initialize(',
 ]);
 mustContain('client/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx', [
   'awbHiddenVendors',
