@@ -41,6 +41,9 @@ it('does not ask the user to assign shared settings and honors a completed claim
     expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(false);
     expect(fs.existsSync(marker)).toBe(false);
     fs.writeFileSync(marker, JSON.stringify({ ownerKey, filesComplete: true, exclusive: true }));
+    migrateLegacyAwbPreferences(credentials('account-a'));
+    expect(hasConfirmedLegacyAwbPreferences('account-a')).toBe(false);
+    fs.writeFileSync(marker, JSON.stringify({ ownerKey, filesComplete: true }));
     migrateLegacyAwbPreferences(credentials('account-b'));
     expect(hasConfirmedLegacyAwbPreferences('account-b')).toBe(false);
     migrateLegacyAwbPreferences(credentials('account-a','https://other.test'));

@@ -28,8 +28,9 @@ export function migrateLegacyAwbPreferences(credentials: AwbSessionCredentials):
   const ownerKey = dataOwnerStorageKey(owner);
   try {
     if (!fs.existsSync(marker)) return;
-    const claim = JSON.parse(fs.readFileSync(marker, 'utf8')) as { ownerKey?: string; filesComplete?: boolean };
-    if (claim.ownerKey !== ownerKey || !claim.filesComplete) return;
+    const claim = JSON.parse(fs.readFileSync(marker, 'utf8')) as { ownerKey?: string; filesComplete?: boolean; exclusive?: boolean };
+    // The 2.0.4 single-account answer was not independent ownership evidence.
+    if (claim.ownerKey !== ownerKey || !claim.filesComplete || claim.exclusive === true) return;
     confirmedOwner = owner;
   } catch (error) {
     log.warn('legacy preference claim failed', { code: (error as NodeJS.ErrnoException).code });

@@ -22,10 +22,13 @@ export async function runLegacyMigrationPackagedSmoke(db: Database.Database, use
     const legacy = createBetterSqliteDatabase(sourcePath, { fileMustExist: true });
     try {
       legacy.prepare('UPDATE sessions SET title = ? WHERE id = ?').run('old title', KEEP);
-      legacy.prepare('INSERT INTO sessions (id,title,created_at,updated_at) VALUES (?,?,?,?)')
-        .run(RESTORE, 'original title', 1000, 1000);
+      legacy.prepare('INSERT INTO sessions (id,title,created_at,updated_at,awb_session_id) VALUES (?,?,?,?,?)')
+        .run(RESTORE, 'original title', 1000, 1000, 'sess_smoke');
       legacy.prepare('INSERT INTO messages (id,client_id,session_id,role,content,created_at) VALUES (?,?,?,?,?,?)')
         .run(RESTORE, RESTORE, RESTORE, 'user', 'original message', 1000);
+      legacy.prepare('INSERT INTO messages (id,client_id,session_id,role,content,created_at,agent_meta) VALUES (?,?,?,?,?,?,?)')
+        .run(RESTORE + '-answer', RESTORE + '-answer', RESTORE, 'assistant', 'original answer', 1001,
+          JSON.stringify({ sdkSessionId: 'native-smoke' }));
     } finally {
       legacy.close();
     }
@@ -37,6 +40,15 @@ export async function runLegacyMigrationPackagedSmoke(db: Database.Database, use
   const worker = startLegacyConversationMigrationWorker(sourcePath, db.name, true, () => true);
   try {
     await worker.configureExclusive();
+    if (!useProfileFixture) {
+      const original = (await worker.list()).find(candidate => candidate.id === RESTORE);
+      if (!original || await worker.apply(original, {
+        id: 'sess_smoke', title: RESTORE, engine: 'claude', resume_id: 'native-smoke',
+        workspace_name: 'fixture', created_at: '1970-01-01T00:00:00Z',
+      }, 'awb://fixture', false) !== 'restored') {
+        throw new Error('Packaged legacy worker failed to write a verified conversation');
+      }
+    }
     await worker.mergeExclusive();
     const report = await worker.complete();
     if (await worker.needsMigration() || report.presentSessions === 0) throw new Error('Legacy worker did not commit the smoke merge');
