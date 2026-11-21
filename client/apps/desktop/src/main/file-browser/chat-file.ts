@@ -28,6 +28,7 @@
  * index.ts 注册处组装。
  */
 
+import { reconstructSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import { toWorkdirRel } from '../../shared/workdirPath.js';
 import type { FetchProgressFn, RemoteFileIdentity } from './remote-file-cache.js';
 import { fetchRemoteFileToCache, findStaleCached, isFetchCancelled } from './remote-file-cache.js';
@@ -122,6 +123,12 @@ export function buildDevicePathUrl(absPath: string): string {
   return `xdt-file://local/?path=${encodeURIComponent(absPath)}`;
 }
 
+/** SSH 项目跨目录请求只接受远端 POSIX 绝对路径与当前用户的 home。 */
+function canStatOutside(origin: Extract<ChatFileOrigin, { kind: 'ssh' }>, workdir: string, path: string): boolean {
+  if (!reconstructSshProjectWorkingDir(workdir, origin.remoteHostId)) return true;
+  return path.startsWith('/') || path === '~' || path.startsWith('~/');
+}
+
 /**
  * 远端路径存在性判定(chip 点亮预检):
  *  - file      → 是文件,chip 点亮,点击走文件打开链路;
@@ -135,8 +142,12 @@ export type ChatFileStatVerdict = 'file' | 'directory' | 'nonfile' | 'unknown';
 /** 错误消息 → 「确定不存在」还是「链路/未知」。传输类错误绝不能当 nonfile
  *  (会把整条消息的 chip 全灭掉,断链时连缓存副本都点不进去)。 */
 function classifyStatError(err: unknown): ChatFileStatVerdict {
-  const msg = String((err as Error & { code?: string })?.code ?? '') + ' ' + String(err);
-  if (/ENOENT|NOT_FOUND|NO_SUCH|no such file/i.test(msg)) return 'nonfile';
+  const code = (err as Error & { code?: string })?.code;
+  if (code === 'bad_params' && err instanceof Error && err.message === 'remote path must be absolute') {
+    return 'nonfile';
+  }
+  const msg = String(code ?? '') + ' ' + String(err);
+  if (/ENOENT|NOT_FOUND|NO_SUCH|no such file|remote file not found:/i.test(msg)) return 'nonfile';
   return 'unknown';
 }
 
@@ -152,7 +163,7 @@ export async function statChatFile(
   if (!workdir || !absPath || !origin) return 'nonfile';
   const relPath = toWorkdirRel(workdir, absPath);
   if (origin.kind === 'ssh') {
-    if (!origin.remoteHostId) return 'nonfile';
+    if (!origin.remoteHostId || (!relPath && !canStatOutside(origin, workdir, absPath))) return 'nonfile';
     try {
       // workdir 外走绝对路径通道;远端说不在范围内(null)才保持纯文本。
       const stat = relPath
@@ -255,7 +266,10 @@ export async function fetchChatFile(
   const endpointId = deps.cacheEndpointId(origin);
 
   if (origin.kind === 'ssh') {
-    if (!relPath) return fetchOutsideWorkdir(args, endpointId, onProgress, deps, signal);
+    if (!relPath) {
+      if (!canStatOutside(origin, workdir, absPath)) return { ok: false, code: 'OUTSIDE_SCOPE' };
+      return fetchOutsideWorkdir(args, endpointId, onProgress, deps, signal);
+    }
     let stat: ChatFileStat;
     try {
       stat = await deps.sshStat(origin.remoteHostId, workdir, relPath);

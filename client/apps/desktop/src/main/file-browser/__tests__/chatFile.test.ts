@@ -206,6 +206,27 @@ describe('statChatFile / fetchChatFile — SSH 项目(ssh://host/dir)', () => {
   const origin = { kind: 'ssh', remoteHostId: 'web-1' } as const;
   const workdir = 'ssh://web-1/srv/app';
 
+  it('POSIX SSH 项目里的 Windows 文件示例不触发跨项目 stat 或下载', async () => {
+    const deps = makeDeps();
+    const args = { origin, workdir, absPath: 'C:/docs/test.md' };
+    expect(await statChatFile(args, deps)).toBe('nonfile');
+    expect(await fetchChatFile(args, noop, deps)).toEqual({ ok: false, code: 'OUTSIDE_SCOPE' });
+    expect(deps.statOutside).not.toHaveBeenCalled();
+  });
+
+  it('节点明确拒绝路径格式时结束重查', async () => {
+    const deps = makeDeps();
+    const error = Object.assign(new Error('remote path must be absolute'), { code: 'bad_params' });
+    vi.mocked(deps.statOutside).mockRejectedValueOnce(error);
+    expect(await statChatFile({ origin, workdir, absPath: '/~/doc' }, deps)).toBe('nonfile');
+  });
+
+  it('远程文件服务明确返回路径不存在时结束重查', async () => {
+    const deps = makeDeps();
+    vi.mocked(deps.sshStat).mockRejectedValueOnce(new Error('remote file not found: /srv/app/a.txt'));
+    expect(await statChatFile({ origin, workdir, absPath: '/srv/app/a.txt' }, deps)).toBe('nonfile');
+  });
+
   it('项目目录内:走 workdir 相对链路(与侧边栏共用缓存桶)', async () => {
     const deps = makeDeps();
     const res = await fetchChatFile({ origin, workdir, absPath: '/srv/app/conf/a.yml' }, noop, deps);
