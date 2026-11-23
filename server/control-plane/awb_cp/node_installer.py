@@ -356,8 +356,11 @@ class Installer:
                 cursor.execute("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s", (database,))
                 if cursor.fetchone():
                     self._database_owner(cursor, job, database)
+                    if config.get("mysql_account_routines"):
+                        cursor.execute("CALL beatrice_node_provision.drop_node_account(%s, %s)", (job["id"], config["mysql_source"]))
                     cursor.execute(f"DROP DATABASE `{database}`")
-                    cursor.execute("DROP USER IF EXISTS %s@%s", (database, config["mysql_source"]))
+                    if not config.get("mysql_account_routines"):
+                        cursor.execute("DROP USER IF EXISTS %s@%s", (database, config["mysql_source"]))
         finally:
             connection.close()
             ca.unlink(missing_ok=True)
@@ -380,10 +383,14 @@ class Installer:
                     cursor.execute(f"INSERT INTO `{database}`.beatrice_installation VALUES (%s)", (job["id"],))
                 else:
                     self._database_owner(cursor, job, database)
-                cursor.execute("SELECT User FROM mysql.user WHERE User=%s AND Host=%s", (user, config["mysql_source"]))
-                if not cursor.fetchone():
-                    cursor.execute("CREATE USER %s@%s IDENTIFIED BY %s REQUIRE SSL", (user, config["mysql_source"], secret["db_password"]))
-                cursor.execute(f"GRANT ALL PRIVILEGES ON `{database}`.* TO %s@%s", (user, config["mysql_source"]))
+                if config.get("mysql_account_routines"):
+                    cursor.execute("CALL beatrice_node_provision.ensure_node_account(%s, %s, %s)",
+                                   (job["id"], config["mysql_source"], secret["db_password"]))
+                else:
+                    cursor.execute("SELECT User FROM mysql.user WHERE User=%s AND Host=%s", (user, config["mysql_source"]))
+                    if not cursor.fetchone():
+                        cursor.execute("CREATE USER %s@%s IDENTIFIED BY %s REQUIRE SSL", (user, config["mysql_source"], secret["db_password"]))
+                    cursor.execute(f"GRANT ALL PRIVILEGES ON `{database}`.* TO %s@%s", (user, config["mysql_source"]))
                 cursor.execute(f"USE `{database}`")
                 sql = (ASSETS / "init-schema-node.sql").read_text()
                 sql = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))

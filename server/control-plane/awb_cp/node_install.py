@@ -124,11 +124,15 @@ class NodeInstallService:
                 "version": self._release_version()}
 
     def configure(self, params: dict[str, Any]) -> dict[str, Any]:
+        mysql_account_routines = params.get("mysql_account_routines", False)
+        if not isinstance(mysql_account_routines, bool):
+            raise NodeUpgradeError("mysql_account_routines 必须为布尔值", "invalid_parameter")
         public = {"control_url": url(params.get("control_url", self.service.public_base_url()), "控制面对外地址"),
                   "mysql_host": host(params.get("mysql_host", self.service.settings.mysql_host)),
                   "mysql_port": port(params.get("mysql_port", self.service.settings.mysql_port), "MySQL 端口"),
                   "mysql_user": text(params.get("mysql_user"), "建库账号", 128),
                   "mysql_source": text(params.get("mysql_source"), "节点数据库账号允许来源", 253),
+                  "mysql_account_routines": mysql_account_routines,
                   "node_https_port": port(params.get("node_https_port", 443), "节点 HTTPS 端口")}
         if not re.fullmatch(r"[A-Za-z0-9.%_:-]+", public["mysql_source"]):
             raise NodeUpgradeError("数据库来源只能填 IP、网段匹配或 %", "invalid_parameter")
@@ -153,7 +157,8 @@ class NodeInstallService:
                     old = job["config"].get("public", {})
                     if not job.get("external_tls"):
                         raise NodeUpgradeError("请先完成或清理使用旧证书配置的部署任务", "deployment_config_in_use", 409)
-                    if any(old.get(k) != public[k] for k in ("mysql_host", "mysql_port", "mysql_source")):
+                    if (any(old.get(k) != public[k] for k in ("mysql_host", "mysql_port", "mysql_source"))
+                            or old.get("mysql_account_routines", False) != mysql_account_routines):
                         raise NodeUpgradeError("未完成安装可能已创建数据库，请先清理，或保持数据库主机、端口与账号来源不变", "deployment_config_in_use", 409)
             state["config"] = {"public": public, "sealed": seal(state["executor_key"], private)}
             for job in state["jobs"]:

@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 import pytest
 import paramiko
 from awb_cp.deployment_crypto import unseal
@@ -14,6 +14,34 @@ from awb_cp.node_installer import Installer, InstallFailure, PinnedHost, fingerp
 @pytest.fixture
 def installer(tmp_path):
     return Installer(SimpleNamespace(work_dir=tmp_path, _request=Mock(return_value={}), _download=Mock()))
+
+
+def test_shared_mysql_delegates_node_account_creation_and_cleanup(installer, monkeypatch):
+    connection = MagicMock()
+    cursor = connection.cursor.return_value.__enter__.return_value
+    monkeypatch.setattr("awb_cp.node_installer.pymysql.connect", lambda **kwargs: connection)
+    monkeypatch.setattr("awb_cp.node_installer.ASSETS", Path(__file__).resolve().parents[2] / "deploy/production/sql")
+    owner = Mock()
+    monkeypatch.setattr(installer, "_database_owner", owner)
+    job = {"id": "1234567890abcdef"}
+    config = {"mysql_host": "mysql", "mysql_port": 3306, "mysql_user": "deployer",
+              "mysql_source": "10.0.9.%", "mysql_account_routines": True}
+    secret = {"mysql_ca": "test CA", "mysql_password": "test login", "db_password": "test node password"}
+    cursor.fetchone.return_value = ("bn_1234567890abcdef",)
+
+    installer._database(job, secret, config)
+    cursor.execute.assert_any_call(
+        "CALL beatrice_node_provision.ensure_node_account(%s, %s, %s)",
+        (job["id"], config["mysql_source"], secret["db_password"]),
+    )
+    cursor.reset_mock()
+    installer._drop_database(job, secret, config)
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert statements[1:] == [
+        "CALL beatrice_node_provision.drop_node_account(%s, %s)",
+        "DROP DATABASE `bn_1234567890abcdef`",
+    ]
+    assert owner.call_count == 2
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_login_only_publishes_official_authorization_links(engine):

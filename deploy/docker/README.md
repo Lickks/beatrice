@@ -94,3 +94,11 @@ docker exec -it awb-execution-node-a \
 - 单节点用户数不设产品限制，由管理员按资源情况手工分配。
 - 节点不部署 Admin Web；节点故障在控制面 Admin Web 处理，控制面也不可用时按 [`排查手册`](../../docs/guides/排查手册.md) 在服务器上看日志。
 - 生产环境不得使用 `.env.lab` 的示例密钥和密码。
+
+## 节点部署使用 lab MySQL
+
+与常驻 lab 共用 MySQL 时，以本地 MySQL 管理员导入
+`provision-node-accounts.sql`。给专用建库账号授予 `bn\_%` 下的数据库权限、
+两个过程的 `EXECUTE` 权限，并要求 TLS。账号来源限定为部署执行器所在的
+网络。在 `admin_node_install_configure` 中设置 `mysql_account_routines: true`，
+并提供节点可访问的 MySQL 地址、端口和 CA。
