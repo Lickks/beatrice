@@ -347,3 +347,26 @@ def test_manifest_etag_changes_on_publish_and_withdraw_drops_release(
     withdrawn = client.get("/client-updates/manifest-win32-x64.json")
     assert withdrawn.status_code == 404, withdrawn.text
     assert withdrawn.json()["code"] == "not_found"
+
+
+def test_admin_publish_wakes_delivery_of_the_public_manifest(release_app, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    app, store = release_app
+    asset = _publish_release(app, store, tmp_path, b"release-reconciliation")
+    app.state.client_releases.withdraw("1.0.0")
+    ctx = app.state.team
+    wake = Mock(wraps=ctx.jobs.wake)
+    monkeypatch.setattr(ctx.jobs, "wake", wake)
+    delivered = Mock()
+    monkeypatch.setattr(ctx.services["autopilots"], "client_release_published", delivered)
+    response = TestClient(app).post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+        "method": "admin_client_release_publish", "params": {"version": "1.0.0"},
+    })
+    assert response.status_code == 200
+    wake.assert_any_call("client-release-publications")
+    ctx.jobs.run_due(force=True)
+    delivered.assert_called_once()
+    _, payload = delivered.call_args.args
+    assert payload["version"] == "1.0.0"
+    assert payload["assets"]["win32-x64"]["sha256"] == asset["sha256"]
