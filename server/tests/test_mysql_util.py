@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 import uuid
@@ -45,7 +46,7 @@ def mysql_from_env(*, database: str | None = None) -> MysqlConfig:
     return base
 
 
-def ensure_test_database() -> None:
+def ensure_test_database(*, exclusive: bool = False) -> MysqlConfig:
     """建好 ``mysql_from_env()`` 指向的测试库（``awb`` 对 ``awb_test_%`` 有建库权限）。"""
     import pymysql
 
@@ -55,12 +56,25 @@ def ensure_test_database() -> None:
     connection = pymysql.connect(**kwargs)
     try:
         with connection.cursor() as cursor:
+            condition = "" if exclusive else "IF NOT EXISTS "
             cursor.execute(
-                f"CREATE DATABASE IF NOT EXISTS `{cfg.database}` "
+                f"CREATE DATABASE {condition}`{cfg.database}` "
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
             )
     finally:
         connection.close()
+    return cfg
+
+
+def drop_ephemeral_test_database(cfg: MysqlConfig) -> None:
+    import pymysql
+
+    if not re.fullmatch(r"awb_test_[a-z0-9_]+_run_[0-9a-f]{12}", cfg.database):
+        raise ValueError("测试进程只能删除本轮生成的测试库")
+    kwargs = cfg.connect_kwargs(database="")
+    kwargs.pop("database", None)
+    with pymysql.connect(**kwargs) as connection, connection.cursor() as cursor:
+        cursor.execute(f"DROP DATABASE IF EXISTS `{cfg.database}`")
 
 
 def wait_mysql(cfg: MysqlConfig, timeout: float = 60.0) -> None:

@@ -12,6 +12,7 @@
 
 import os
 import re
+import secrets
 import socket
 import threading
 from pathlib import Path
@@ -21,6 +22,8 @@ import pytest
 #: 数据库服务器的 lab MySQL（见 docs/guides/开发手册-远程测试机.md）。开发工作区没有
 #: MySQL，借它跑连库用例；测试机容器里 ``AWB_MYSQL_HOST`` 已设，不走这条。
 _LAB_MYSQL_HOST = "10.0.9.224"
+_MYSQL_OK = False
+_owned_mysql_database = None
 
 
 def _reachable(host: str, port: int, timeout: float = 1.0) -> bool:
@@ -33,6 +36,7 @@ def _reachable(host: str, port: int, timeout: float = 1.0) -> bool:
 
 def _configure_mysql() -> bool:
     """定下 ``AWB_MYSQL_HOST`` 与 ``AWB_MYSQL_TEST_DATABASE``，建好测试库；返回能否连库。"""
+    global _owned_mysql_database
     port = int(os.environ.get("AWB_MYSQL_PORT", "3306"))
     if "AWB_MYSQL_HOST" not in os.environ and not _reachable("127.0.0.1", port):
         if not _reachable(_LAB_MYSQL_HOST, port):
@@ -40,17 +44,44 @@ def _configure_mysql() -> bool:
         os.environ["AWB_MYSQL_HOST"] = _LAB_MYSQL_HOST
     if not _reachable(os.environ.get("AWB_MYSQL_HOST", "127.0.0.1"), port):
         return False
-    if "AWB_MYSQL_TEST_DATABASE" not in os.environ:
-        # ponytail: 按 checkout 目录分库；同一 checkout 同时跑两轮仍会互相清表
+    generated = "AWB_MYSQL_TEST_DATABASE" not in os.environ
+    if generated:
         slug = re.sub(r"[^a-z0-9]+", "_", Path(__file__).resolve().parents[2].name.lower())
-        os.environ["AWB_MYSQL_TEST_DATABASE"] = f"awb_test_{slug}"[:64]
+        os.environ["AWB_MYSQL_TEST_DATABASE"] = f"awb_test_{slug[:35]}_run_{secrets.token_hex(6)}"
     from test_mysql_util import ensure_test_database
 
-    ensure_test_database()
+    database = ensure_test_database(exclusive=generated)
+    if generated:
+        _owned_mysql_database = database
     return True
 
 
-_MYSQL_OK = _configure_mysql()
+def pytest_sessionstart(session):
+    global _MYSQL_OK
+    if not session.config.getoption("collectonly"):
+        _MYSQL_OK = _configure_mysql()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    global _owned_mysql_database
+    database = _owned_mysql_database
+    if database is None:
+        return
+    from test_mysql_util import drop_ephemeral_test_database
+
+    try:
+        drop_ephemeral_test_database(database)
+    except Exception as error:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            reporter.write_line(f"删除本轮 MySQL 测试库 {database.database} 失败：{error}", red=True)
+        if exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    finally:
+        _owned_mysql_database = None
+        if os.environ.get("AWB_MYSQL_TEST_DATABASE") == database.database:
+            os.environ.pop("AWB_MYSQL_TEST_DATABASE")
 
 
 @pytest.fixture(autouse=True)
