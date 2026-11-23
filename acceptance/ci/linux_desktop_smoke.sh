@@ -8,7 +8,7 @@ run_in_container() {
     cd client
     npm_config_nodedir=/usr/local bun run install:deps
     BEATRICE_BUILD_FLAVOR=awb AWB_CONTROL_PLANE_URL="$ACC_CP_URL" XDT_MIGRATION_BASE_REF=HEAD \
-      bun run release:package -- --region cn --no-sign
+      dbus-run-session -- xvfb-run -a bun run release:package -- --region cn --no-sign
     return
   fi
   if [[ "$1" == --prepare ]]; then

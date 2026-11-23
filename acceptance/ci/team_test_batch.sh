@@ -8,7 +8,7 @@ git checkout -q --detach "$TEAM_BATCH_SHA"
 mkdir -p team-batch
 if [[ "$TEAM_BATCH_CLIENT" == linux ]]; then
   bash acceptance/ci/linux_desktop_smoke.sh --package
-  pkgdir=release/unversioned/client/linux-x64
+  pkgdir=client/release/unversioned/client/linux-x64
   cp "$pkgdir/build-info.json" team-batch/
   python3 -c 'import json,os; assert json.load(open("team-batch/build-info.json"))["commitSha"] == os.environ["TEAM_BATCH_SHA"]'
   deb=("$pkgdir"/*.deb)
