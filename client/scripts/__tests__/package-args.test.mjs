@@ -125,3 +125,11 @@ test('artifactBaseName: 版本化与版本无关两种基名', () => {
   assert.equal(artifactBaseName({ version: '1.2.3', versionless: false }), 'beatrice-1.2.3');
   assert.equal(artifactBaseName({ version: null, versionless: true }), 'beatrice-unversioned');
 });
+
+test('正式包必须显式选择并完成版本化校验，测试包不发正式通知', () => {
+  assert.equal(parsePackageArgs(['--region','cn','--version','1.2.3']).purpose, 'test');
+  const formal = ['--purpose','release','--region','cn','--version','1.2.3'];
+  assert.equal(parsePackageArgs(formal).purpose, 'release');
+  assert.throws(() => parsePackageArgs([...formal,'--skip-smoke']), /正式包/);
+  assert.throws(() => parsePackageArgs(['--purpose','release']), /正式包/);
+});

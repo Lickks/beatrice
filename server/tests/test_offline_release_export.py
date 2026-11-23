@@ -154,6 +154,7 @@ def assert_rejected(release, result, reason):
 def test_default_exports_only_init_and_exact_target_sql(release):
     assert_ok(release.run("--tar"))
     folder = release.release()
+    assert not (release.output / "package-ready.json").exists()
     assert {p.name for p in (folder / "sql").iterdir()} == INIT_SQL | TARGET_SQL
     assert (release.repo / "deploy/production/sql/alter-control-0.3.0-to-1.0.0.sql").exists()
     manifest = json.loads((folder / "manifest.json").read_text())
@@ -318,3 +319,18 @@ def test_engine_version_checks_still_gate_both_modes(release, engine, reuse):
     assert result.returncode != 0
     assert "version mismatch" in result.stderr
     assert not any(cmd[1] == "save" for cmd in release.commands())
+
+
+def test_formal_archive_records_digest_even_when_notification_fails(release):
+    sender = Path("scripts/release/package-notice.mjs")
+    write(release.repo / sender, (EXPORTER.parents[3] / sender).read_text(encoding="utf-8"))
+    commit = release.checkpoint()
+    release.env["BEATRICE_PACKAGE_WEBHOOK_URL"] = "http://127.0.0.1:1"
+    run = release.run("--purpose", "release", "--tar")
+    assert run.returncode != 0 and "仅重发" in run.stderr
+    receipt = json.loads((release.output / "package-ready.json").read_text(encoding="utf-8"))
+    payload = receipt["eventPayload"]
+    assert payload["component"] == "server" and payload["commit"] == commit
+    archive = release.output / "beatrice-release-1.2.0.tar.gz"
+    assert payload["files"] == [{"name": archive.name, "size": archive.stat().st_size,
+                                 "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}]

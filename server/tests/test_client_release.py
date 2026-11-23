@@ -239,34 +239,3 @@ def test_empty_upload_is_rejected_and_stores_nothing(object_store) -> None:
         upload(service, "1.0.0", b"")
     assert error.value.code == "invalid_file"
     assert list(object_store.list_keys("client-releases/")) == []
-
-
-def test_publication_delivery_survives_retry_and_skips_drafts_and_withdrawals(object_store):
-    service = release_service(object_store)
-    asset = upload(service, "1.0.0")
-    service.save(release_payload("1.0.0", asset))
-    deliveries = []
-
-    def record(event_id, payload):
-        deliveries.append((event_id, payload))
-
-    service.deliver_publications(record)
-    assert not deliveries
-    service.publish("1.0.0")
-    service.publish("1.0.0")
-
-    def interrupt(event_id, payload):
-        record(event_id, payload)
-        raise RuntimeError("dispatch interrupted")
-
-    with pytest.raises(RuntimeError):
-        service.deliver_publications(interrupt)
-    ClientReleaseService(service.store, object_store, 1024).deliver_publications(record)
-    service.deliver_publications(record)
-    assert len(deliveries) == 2 and deliveries[0] == deliveries[1]
-    assert deliveries[0][1]["assets"] == {"win32-x64": {k: asset[k] for k in ("file", "sha256", "size")}}
-    service.withdraw("1.0.0")
-    service.publish("1.0.0")
-    service.withdraw("1.0.0")
-    service.deliver_publications(record)
-    assert len(deliveries) == 2

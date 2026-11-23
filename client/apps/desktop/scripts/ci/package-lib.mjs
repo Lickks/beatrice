@@ -42,6 +42,7 @@ export function parsePackageArgs(argv) {
     skipSmoke: false,
     allowUnsigned: false,
     noSign: false,
+    purpose: 'test',
   };
   let regionSpecified = false;
   const takeValue = (flag, i) => {
@@ -77,6 +78,10 @@ export function parsePackageArgs(argv) {
         out.region = takeValue(a, i);
         i++;
         break;
+      case '--purpose':
+        out.purpose = takeValue(a, i++);
+        if (!['test', 'release'].includes(out.purpose)) throw new Error('无效的打包用途');
+        break;
       case '--version': out.versionSpec = takeValue(a, i); i++; break;
       case '--skip-smoke': out.skipSmoke = true; break;
       case '--allow-unsigned': out.allowUnsigned = true; break;
@@ -89,6 +94,7 @@ export function parsePackageArgs(argv) {
     }
   }
 
+  if (out.purpose === 'release' && (!out.versionSpec || out.skipSmoke)) throw new Error('正式包必须指定版本并完成验证');
   if (!SUPPORTED_REGIONS.includes(out.region)) {
     throw new Error(`不支持的 region: ${out.region}(可选 ${SUPPORTED_REGIONS.join('/')})`);
   }

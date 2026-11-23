@@ -36,6 +36,7 @@
 //   build-info.json                                      发布侧唯一输入
 // =============================================================================
 
+import { packageReady } from '../../../../scripts/release/package-notice.mjs';
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -491,7 +492,10 @@ async function main() {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
   }
-  const { region, versionSpec, skipSmoke, allowUnsigned, noSign } = args;
+  const { region, versionSpec, skipSmoke, allowUnsigned, noSign, purpose } = args;
+  if (purpose === 'release' && execFileSync('git', ['status', '--porcelain'], { cwd: DESKTOP_ROOT, encoding: 'utf8' }).trim()) {
+    throw new Error('正式包需要干净的工作区，以便将产物对应到提交');
+  }
   // ensureBinary 的 CDN fallback 按此 region 选择清单基址；必须早于二进制准备。
   process.env.CINDY_AUTH_REGION = region;
 
@@ -611,6 +615,10 @@ async function main() {
     console.log(`  [${f.role}] ${f.name}  ${(f.size / 1024 / 1024).toFixed(1)} MB  sha256=${f.sha256.slice(0, 12)}…`);
   }
   console.log(`Build info: ${buildInfoPath}`);
+  if (purpose === 'release') {
+    await packageReady(artifactDir, { component: 'client', platform: TARGET_PLATFORM_KEY,
+      version, commit: meta.commitSha, files });
+  }
   if (versionless) {
     console.log('注意: 版本无关包(0.0.0)不参与热更新,仅供本地/社区使用,不能作为发布产物。');
   }

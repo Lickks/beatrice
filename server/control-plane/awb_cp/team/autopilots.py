@@ -89,7 +89,6 @@ MODES = ("create_issue", "run_only")
 ASSIGNEE_TYPES = (ACTOR_EMPLOYEE, ACTOR_SQUAD)
 DEFAULT_TZ = "Asia/Shanghai"
 MAX_WEBHOOK_BYTES = 256 * 1024
-CLIENT_RELEASE_EVENT = "client_release_published"
 WEBHOOK_PATH = "/team/hooks/autopilots/"
 TOKEN_PREFIX = "awt_"
 DUPLICATE_WINDOW = timedelta(seconds=60)
@@ -1454,24 +1453,6 @@ class AutopilotService:
     # Webhook 入口
     # ------------------------------------------------------------------
 
-    def client_release_published(self, event_id: str, payload: dict[str, Any]) -> None:
-        # 只唤醒明确订阅本控制面公开客户端发布事件的触发器。通配的外部 Webhook 不订阅站内事件。
-        envelope = normalize_payload({"event": CLIENT_RELEASE_EVENT, "eventPayload": payload}, {})
-        T, A, R = tm.TeamAutopilotTrigger, tm.TeamAutopilot, tm.TeamAutopilotRun
-        key = "client-release:" + event_id
-        with self.lock, self.ctx.session() as session:
-            for trigger, ap in session.execute(select(T, A).join(A, A.id == T.autopilot_id).where(
-                T.kind == "webhook", T.enabled.is_(True), A.status == "active",
-            )):
-                filters = trigger.event_filters_json
-                if not filters or not event_allowed(filters, envelope):
-                    continue
-                if session.scalar(select(R.id).where(R.trigger_id == trigger.id, R.dedupe_key == key).limit(1)):
-                    continue
-                self.dispatch(session, ap, source="webhook", trigger=trigger,
-                              payload=envelope, dedupe_key=key, event=CLIENT_RELEASE_EVENT)
-                trigger.last_fired_at = iso()
-
     def find_webhook(self, token: str) -> str | None:
         digest = sha256_hex(token or "")
         with self.ctx.session() as session:
@@ -1495,8 +1476,6 @@ class AutopilotService:
             return 400, {"error": "body must be a JSON object or array"}
         envelope = normalize_payload(parsed, headers)
         event = str(envelope["event"])
-        if _split_event(event)[1] == CLIENT_RELEASE_EVENT:
-            return 403, {"error": "client release publication is an internal event"}
         dedupe_key = ((headers.get("idempotency-key") or "").strip()
                       or (headers.get("x-github-delivery") or "").strip())[:256] or None
         sig_header = headers.get("x-hub-signature-256")
@@ -1724,7 +1703,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
             "ignore_case": {"type": "boolean"},
         },
     }
-    event_filters_prop = _p("array", "Webhook only: any event row may match; every condition in that row must hold. Use client_release_published to subscribe to this control plane’s successful desktop publications.",
+    event_filters_prop = _p("array", "Webhook only: any event row may match; every payload condition in that row must hold.",
                             items={"type": "object", "additionalProperties": False, "required": ["event"],
                                    "properties": {"event": {"type": "string"},
                                                   "actions": {"type": "array", "items": {"type": "string"}},

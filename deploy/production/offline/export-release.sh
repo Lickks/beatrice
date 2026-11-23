@@ -3,12 +3,13 @@ set -euo pipefail
 
 ALLOW_DIRTY=0
 CREATE_TARBALL=0
+PURPOSE=test
 OUTPUT_PARENT=""
 REUSE_MANIFEST=""
 
 usage() {
   printf '%s\n' \
-    'Usage: deploy/production/offline/export-release.sh [--allow-dirty] [--tar] [--output DIR] [--reuse-images-from MANIFEST] VERSION' \
+    'Usage: deploy/production/offline/export-release.sh [--purpose test|release] [--allow-dirty] [--tar] [--output DIR] [--reuse-images-from MANIFEST] VERSION' \
     '' 'Run from the repository root. Default: build images and verify both engine versions.' \
     'SQL: three init files plus ALTER files ending exactly in -to-VERSION.sql; zero ALTER files is allowed.' \
     'Reuse: require a clean tree and a clean same-version manifest with the two expected tags and exact current Docker image IDs.' \
@@ -24,6 +25,7 @@ while (($#)); do
   case "$1" in
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --tar) CREATE_TARBALL=1 ;;
+    --purpose) shift; PURPOSE=${1:-}; [[ $PURPOSE == test || $PURPOSE == release ]] || die "invalid purpose";;
     --output)
       shift
       (($#)) || die "--output requires a directory"
@@ -47,6 +49,10 @@ done
 
 [[ -n ${VERSION:-} ]] || { usage >&2; exit 2; }
 [[ $VERSION =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || die "version contains unsupported characters: $VERSION"
+
+if [[ $PURPOSE == release ]]; then
+  ((CREATE_TARBALL && !ALLOW_DIRTY)) || die "formal release requires --tar and a clean checkout"
+fi
 
 require_command git
 require_command node
@@ -300,3 +306,7 @@ if ((CREATE_TARBALL)); then
   printf 'Created %s\n' "$TAR_PATH"
 fi
 printf 'Created %s\n' "$RELEASE_DIR"
+
+if [[ $PURPOSE == release ]]; then
+  node "$REPO_ROOT/scripts/release/package-notice.mjs" server "$RELEASE_DIR/manifest.json" "$TAR_PATH"
+fi

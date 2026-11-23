@@ -1085,20 +1085,3 @@ def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> No
     assert "每年" in tools["autopilot_create"] and "not `issue_create` + `issue_wakeup_create`" in tools["autopilot_create"]
     wake = tools["issue_wakeup_create"]
     assert "EXISTING issue" in wake and "call `autopilot_create` instead" in wake and "for_reply.text" in wake
-
-
-def test_client_release_targets_explicit_subscriptions_and_queues_once():
-    e = Env()
-    ap = e.autopilot(execution_mode="run_only")
-    unrelated = e.autopilot()
-    e.webhook(unrelated["id"])
-    trigger = e.webhook(ap["id"], event_filters=[{"event": "client_release_published"}])
-    svc = e.h.ctx.services["autopilots"]
-    payload = {"version": "1.2.3", "assets": {"win32-x64": {"sha256": "a" * 64}}}
-    assert e.hook(trigger["webhook_path"], {"event": "client_release_published"}).status_code == 403
-    svc.client_release_published("publication-1", payload)
-    svc.client_release_published("publication-1", payload)
-    rows = e.runs(ap["id"])
-    assert len(rows) == 1 and rows[0]["run_id"]
-    assert rows[0]["trigger_payload"]["eventPayload"] == payload
-    assert not e.runs(unrelated["id"])

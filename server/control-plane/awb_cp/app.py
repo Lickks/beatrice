@@ -1893,8 +1893,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _change_client_release(params: dict[str, Any], *, publish: bool) -> dict[str, Any]:
         action = client_releases.publish if publish else client_releases.withdraw
         result = action(params.get("version"))
-        if publish:
-            team_ctx.jobs.wake("client-release-publications")
         team_ctx.hub.notify_client_release()
         return result
 
@@ -2602,12 +2600,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     feedback_updates.register_job(team_ctx)
     mount_team(app, team_ctx)
-
-    team_ctx.jobs.add_deadline(
-        "client-release-publications",
-        lambda: client_releases.deliver_publications(team_ctx.services["autopilots"].client_release_published),
-        threaded=True,
-    )
 
     # 控制面重启后已有在线节点和升级也有各自的截止时间。
     now = datetime.now(timezone.utc)

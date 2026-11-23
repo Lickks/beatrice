@@ -9,10 +9,9 @@ import json
 import mimetypes
 import re
 import threading
-import uuid
 from datetime import date as calendar_date
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable
+from typing import Any
 
 from awb_common.objectstore import ObjectNotFound
 
@@ -179,13 +178,12 @@ class ClientReleaseService:
         if isinstance(raw, dict) and isinstance(raw.get("value"), dict):
             raw = raw["value"]
         if not isinstance(raw, dict):
-            return {"releases": [], "current": None, "pending_publications": {}}
+            return {"releases": [], "current": None}
         return {
             "releases": copy.deepcopy(raw.get("releases"))
             if isinstance(raw.get("releases"), list)
             else [],
             "current": str(raw.get("current") or "").strip() or None,
-            "pending_publications": dict(raw.get("pending_publications", {})),
         }
 
     def _persist(self, state: dict[str, Any]) -> None:
@@ -293,23 +291,10 @@ class ClientReleaseService:
                 raise ClientReleaseError(
                     f"publish would downgrade stable from {current}", "release_downgrade", 409
                 )
-            if release["status"] != "published":
-                state["pending_publications"][version] = uuid.uuid4().hex
             release["status"] = "published"
             state["current"] = version
             self._persist(state)
             return copy.deepcopy(release)
-
-    def deliver_publications(self, deliver: Callable[[str, dict[str, Any]], None]) -> None:
-        # 事件与发布记录同次落库；提交投递后才清除。进程重启可用相同事件 ID 续投。
-        with self._lock:
-            state = self._load()
-            for version, event_id in list(state["pending_publications"].items()):
-                release = self._find(state, version)
-                if release and release["status"] == "published":
-                    deliver(event_id, {"version": version, "date": release["date"], "assets": release["assets"]})
-                del state["pending_publications"][version]
-                self._persist(state)
 
     def withdraw(self, version: Any) -> dict[str, Any]:
         version = str(version or "").strip()
@@ -319,7 +304,6 @@ class ClientReleaseService:
             release = self._find(state, version)
             if release is None:
                 raise ClientReleaseError("release not found", "not_found", 404)
-            state["pending_publications"].pop(version, None)
             release["status"] = "withdrawn"
             if state["current"] == version:
                 candidates = [

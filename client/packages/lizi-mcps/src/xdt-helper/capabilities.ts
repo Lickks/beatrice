@@ -429,7 +429,6 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 对话里的数字员工可用 chat_wakeup_create 在原对话约定后续。支持到点提醒，也可以在任务状态变化、子任务完成、运行结束、成员回复或已同步的合并请求变化时跟进，还可以限期定期检查。替用户请求答复、评审、决定或交办后，若用户需要结果就在答复前安排跟进。chat_wakeup_list / chat_wakeup_update / chat_wakeup_cancel 管当前对话，定期检查用 chat_wakeup_checkin / chat_wakeup_finish。用户在原对话看进度、取消或重试失败的汇报。',
       'Team 对话发送遇到连接中断，可以重试原输入。服务器返回首次接收的回执，同一提交只派发一次；对话历史显示当前仍保留的消息。',
       '工作流步骤可交给小队，由队长接手。新建工作流状态时可指定图标。issue_status_list / issue_status_get 可读团队状态库，所有者和管理员可用 issue_status_create / issue_status_update / issue_status_archive 管理状态。图标填空字符串可恢复分类默认图标。任务或命名工作流仍在使用的状态暂不能归档。',
-      'Team 自动化的 Webhook 可按 client_release_published 订阅本控制面的客户端正式发布，事件带版本、平台和已发布安装资源摘要。',
       'Team 工具：可使用 GitLab MR 链接或已同步 ID 为指定任务关联 MR，解除时也支持任务中唯一的 MR 编号。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。',
       '任务视图的「显示」可打开合并请求徽标或表格列，查看已关联 MR 的状态与剩余数量。',
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
