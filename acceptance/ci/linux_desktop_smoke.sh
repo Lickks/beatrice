@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 run_in_container() {
+  if [[ "$1" == --package ]]; then
+    cd client
+    npm_config_nodedir=/usr/local bun run install:deps
+    BEATRICE_BUILD_FLAVOR=awb AWB_CONTROL_PLANE_URL="$ACC_CP_URL" XDT_MIGRATION_BASE_REF=HEAD \
+      bun run release:package -- --region cn --no-sign
+    return
+  fi
   if [[ "$1" == --prepare ]]; then
     cd client
     npm_config_nodedir=/usr/local bun run install:deps
@@ -78,8 +85,8 @@ fi
 
 mode=${1:-run}
 case "$mode" in
-  --prepare|--startup|run) ;;
-  *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup]' >&2; exit 2 ;;
+  --package|--prepare|--startup|run) ;;
+  *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup|--package]' >&2; exit 2 ;;
 esac
 
 # 独立检出可缓存 workspace 依赖。不要让 lab 部署在试跑时切换这份源码。
@@ -98,7 +105,7 @@ exec 8>>"$locks/linux-desktop.lock"
 flock -w "${ACC_LOCK_WAIT:-1800}" 8 || { echo 'Linux 桌面验收正在运行，本次没跑。' >&2; exit 75; }
 
 image=beatrice-desktop-linux:acceptance
-if [[ "$mode" == --prepare ]]; then
+if [[ "$mode" == --prepare || "$mode" == --package ]]; then
   docker build --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \
     -t "$image" - < acceptance/ci/Dockerfile.linux-desktop
 fi
