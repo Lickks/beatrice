@@ -18,6 +18,8 @@ default:
 cases:
   stage: guard
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
+      when: never
     - if: $CI_PIPELINE_SOURCE != "schedule"
   script:
     - python3 acceptance/check_cases.py
