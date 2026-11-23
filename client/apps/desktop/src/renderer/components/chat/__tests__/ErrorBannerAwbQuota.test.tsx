@@ -69,6 +69,12 @@ describe('ErrorBanner Beatrice 额度', () => {
     },
   );
 
+  it('shows automatic Codex rate limit retry without asking to send again', () => {
+    renderBanner({ error: '219', errorReason: 'codex_rate_limit_retry', isRecoverable: true, retryText: null });
+    expect(screen.getByText('chat.errorBanner.codexRateLimitWait')).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.retry')).toBeNull();
+  });
+
   it('没有重置时刻(哨兵 0) → 额度恢复后自动继续', () => {
     renderBanner({ awbQuotaResumeAt: 0 });
     expect(screen.getByText('chat.errorBanner.awbQuotaAutoResumeOnRecovery')).toBeTruthy();

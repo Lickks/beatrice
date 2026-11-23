@@ -12059,7 +12059,7 @@ export class CodexAgent extends BaseAgent {
         if (!isTerminalError && targetsCurrentTurn) {
           const rawMessage = params.error?.message ?? '';
           const retrySignals = extractNonSecretErrorSignals(rawMessage);
-          const isRateLimitBackoff = retrySignals.errorStatus === 429 || retrySignals.usageLimit;
+          const isRateLimitBackoff = params.error?.awbRateLimitRetry === true || retrySignals.errorStatus === 429 || retrySignals.usageLimit;
           if (!isAuthRelatedErrorMessage(rawMessage) && !isRateLimitBackoff) {
             const decision = turnRetryTracker.track(
               params.turnId || currentTurnId || '(pending)',

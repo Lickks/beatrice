@@ -1430,6 +1430,13 @@ class CodexHost:
     def _managed_provider(self) -> str:
         return codex_auth.SUBSCRIPTION_PROVIDER_ID if self._is_subscription_mode() else codex_auth.GATEWAY_PROVIDER_ID
 
+    def retry_notice_reader(self, operator: Operator, thread: str, turn: str):
+        from awb_node.session.codex_retry_notice import CodexRetryNotice
+
+        identity = operator_identity(operator, self._settings)
+        return CodexRetryNotice(codex_home_dir(operator.personal_root), thread, turn,
+                                identity.unix_uid, identity.unix_gid)
+
     def prepare_imported_resume(self, operator: Operator, session: dict, thread_id: str) -> str:
         """Use the node-managed provider for a desktop-imported thread."""
         if not is_codex_import(session, thread_id):
@@ -1888,6 +1895,30 @@ class CodexHost:
                 except Exception:
                     pass
 
+        retry_tasks: dict[str, asyncio.Task] = {}
+
+        async def watch_retry(thread: str, turn: str) -> None:
+            reader = self.retry_notice_reader(operator, thread, turn)
+            while True:
+                await asyncio.sleep(2)
+                notice = await asyncio.to_thread(reader.read)
+                if notice:
+                    await websocket.send_text(json.dumps(notice))
+
+        def track_retry(frame: Any) -> None:
+            if not isinstance(frame, dict) or frame.get("method") not in ("turn/started", "turn/completed"):
+                return
+            params = frame.get("params") or {}
+            thread = params.get("threadId")
+            turn = (params.get("turn") or {}).get("id")
+            if thread not in tap.threads or not isinstance(turn, str) or not turn:
+                return
+            old = retry_tasks.pop(turn, None)
+            if old:
+                old.cancel()
+            if frame["method"] == "turn/started":
+                retry_tasks[turn] = asyncio.create_task(watch_retry(thread, turn))
+
         async def socket_to_ws() -> None:
             secrets = collect_secret_values()
             try:
@@ -1903,6 +1934,7 @@ class CodexHost:
                         frame = json.loads(raw)
                     except (ValueError, TypeError):
                         pass
+                    track_retry(frame)
                     if usage_context is not None and frame is not None:
                         await asyncio.to_thread(usage_context.observe, frame)
                     if (_TOKEN_REFRESH_METHOD in raw and isinstance(frame, dict)
@@ -1950,6 +1982,9 @@ class CodexHost:
         except asyncio.CancelledError:
             pass
         finally:
+            for task in retry_tasks.values():
+                task.cancel()
+            await asyncio.gather(*retry_tasks.values(), return_exceptions=True)
             with self._taps_lock:
                 taps = self._taps.get(operator.id, [])
                 if tap in taps:

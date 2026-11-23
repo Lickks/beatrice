@@ -14,6 +14,18 @@ const usage = (total: number) => ({ method: 'thread/tokenUsage/updated', params:
 const done = { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } };
 
 describe('Team provider conversation replay', () => {
+  it('keeps the Team run active during a node-reported rate limit', () => {
+    const adapter = createTeamEngineAdapter();
+    const run = codex();
+    adapter.start(run);
+    const accept = (event: unknown) => adapter.accept({ ...run, direction: 'inbound', event });
+    const events = accept({ method: 'error', params: { threadId: 'thread', turnId: 'turn', willRetry: true,
+      error: { message: 'Model rate limited', awbRateLimitRetry: true, retrySeconds: 219 } } });
+    expect(data(events, 'error')).toMatchObject([{ reason: 'codex_rate_limit_retry', isTerminal: false }]);
+    expect(data(accept(done), 'done')).toHaveLength(1);
+    adapter.dispose();
+  });
+
   it('accounts Codex requests once, subtracts cache and retains reasoning as an output subset', () => {
     const adapter = createTeamEngineAdapter(); const run = codex(); adapter.start(run);
     const accept = (event: unknown) => adapter.accept({ ...run, direction: 'inbound', event });

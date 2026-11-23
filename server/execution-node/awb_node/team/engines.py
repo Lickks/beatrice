@@ -1383,6 +1383,7 @@ class CodexTurn(NativeConversation):
         self._result.session_id = self._thread_id
         self.sink.session(self._thread_id)
         self._start_turn(self.req.prompt, include_selected_skills=True)
+        reader = None
         while not self._done.is_set():
             self._plan_wake.wait(1.0)
             with self._interaction_lock:
@@ -1394,6 +1395,13 @@ class CodexTurn(NativeConversation):
                 continue
             if followup:
                 self._start_turn(*followup)
+            if self.req.chat_id and self._turn_id and self._thread_id:
+                if reader is None or reader.turn != self._turn_id:
+                    reader = self.codex.retry_notice_reader(self.operator, self._thread_id, self._turn_id)
+                notice = reader.read()
+                if notice and not self._done.is_set() and reader.turn == self._turn_id:
+                    self._raw(notice)
+                    self._progress_seen = True
             stalled = self._stalled()
             if stalled:
                 # 先记下停滞再打断：打断后回来的 turn/completed(interrupted) 不能把它改成「已停止」

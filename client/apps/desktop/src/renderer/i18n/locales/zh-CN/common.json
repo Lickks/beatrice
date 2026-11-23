@@ -6834,6 +6834,8 @@
       "codexTurnReconnecting": "连接已断开，正在确认 Codex 原任务状态…",
       "codexTurnReconnectRequired": "暂时无法确认 Codex 原任务状态。重新连接后可以查看进度。",
       "reconnectTurn": "重新连接",
+      "codexRateLimitWait": "模型服务限流，约 {{minutes}} 分 {{seconds}} 秒后自动重试",
+      "codexRateLimitRetry": "模型服务限流，正在等待自动重试",
       "networkReconnecting": "网络连接中断，正在重新连接（{{attempt}}/{{maxAttempts}}）…",
       "overloadRetrying": "模型服务繁忙，正在自动重试（{{attempt}}/{{maxAttempts}}）…",
       "rateLimitRetrying": "请求受到限流，正在自动重试（{{attempt}}/{{maxAttempts}}）…",

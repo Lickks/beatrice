@@ -792,6 +792,17 @@ describe('Codex 原生重连进行态与终态接管交棒', () => {
     expect(afterTaskUpdate.recoverableError).toMatch(expected);
   });
 
+  it('replaces a Codex rate limit notice and clears it on the next model output', () => {
+    const event = reconnectEvent('219', false);
+    const notice = { ...event, data: { ...event.data, reason: 'codex_rate_limit_retry' } };
+    const waiting = handleStreamEvent(handleStreamEvent(EMPTY_SESSION_STATE, notice), notice);
+    expect(waiting.recoverableError).toBe('219');
+    expect(waiting.messages).toHaveLength(0);
+    const resumed = handleStreamEvent(waiting, { sessionId: SID, type: 'text', source: 'codex',
+      data: { text: '继续工作' } });
+    expect(resumed.recoverableError).toBeNull();
+  });
+
   it('已有 Cindy 接管活动行时,迟到的非终态重连继续保持接管态', () => {
     const next = handleStreamEvent(
       stateWithCindyPending(),
@@ -835,6 +846,17 @@ describe('Codex 原生重连进行态与终态接管交棒', () => {
       stringStatusNext.messages.some((m) => m.clientId === '__codex_reconnect_pending__'),
     ).toBe(false);
     expect(stringStatusNext.recoverableError).toContain('Reconnecting');
+  });
+
+  it('replaces a Codex rate limit notice and clears it on the next model output', () => {
+    const event = reconnectEvent('219', false);
+    const notice = { ...event, data: { ...event.data, reason: 'codex_rate_limit_retry' } };
+    const waiting = handleStreamEvent(handleStreamEvent(EMPTY_SESSION_STATE, notice), notice);
+    expect(waiting.recoverableError).toBe('219');
+    expect(waiting.messages).toHaveLength(0);
+    const resumed = handleStreamEvent(waiting, { sessionId: SID, type: 'text', source: 'codex',
+      data: { text: '继续工作' } });
+    expect(resumed.recoverableError).toBeNull();
   });
 
   it('已有 Cindy 接管活动行时,随后到达的终态 maker:event 不再点亮红 banner', () => {

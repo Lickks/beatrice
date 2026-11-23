@@ -18,6 +18,7 @@
  * 对话页和任务页「私聊」分栏都用它。分栏（dock）里头部只有「新对话」、标题（调用方可换成历史对话下拉）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的员工按钮里出现（不带引擎名）。
  */
+import { codexRateLimitNotice } from '@/lib/codexRateLimitNotice';
 import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
@@ -786,7 +787,9 @@ export function ChatWindow({
   }, [annotationJump, chatId, native.loaded, annotation.cardRef, annotation.editAnnotation, t]);
   useEffect(() => () => { if (shareSelectionStore.isActive(shareScope)) shareSelectionStore.exit(); }, [shareScope]);
 
-  const composer = (
+  const retryNotice = headRun && codexRateLimitNotice(native.state?.errorReason, native.state?.recoverableError, t);
+  const composer = (<>
+    {retryNotice && <p role="status" className="px-3 py-1 text-13 text-[var(--text-secondary)]">{retryNotice}</p>}
     <DraftChatComposer
       ref={chatComposer}
       draftKey={draftKey}
@@ -830,7 +833,7 @@ export function ChatWindow({
       onStop={() => void stop()}
       autoFocus={!blocked}
     />
-  );
+  </>);
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">

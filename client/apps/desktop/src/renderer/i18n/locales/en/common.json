@@ -6841,6 +6841,8 @@
       "codexTurnReconnecting": "Connection interrupted. Checking the current Codex turn…",
       "codexTurnReconnectRequired": "The current Codex turn could not be confirmed. Reconnect to check its progress.",
       "reconnectTurn": "Reconnect",
+      "codexRateLimitWait": "Model service rate limit reached. Retrying in about {{minutes}}m {{seconds}}s.",
+      "codexRateLimitRetry": "Model service rate limit reached. Waiting to retry automatically.",
       "networkReconnecting": "Connection interrupted — reconnecting ({{attempt}}/{{maxAttempts}})…",
       "overloadRetrying": "The model service is busy — retrying automatically ({{attempt}}/{{maxAttempts}})…",
       "rateLimitRetrying": "Request rate limited — retrying automatically ({{attempt}}/{{maxAttempts}})…",

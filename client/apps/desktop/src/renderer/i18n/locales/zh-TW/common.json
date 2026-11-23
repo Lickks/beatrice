@@ -10833,6 +10833,8 @@
     "native": {
       "permissionPromptTitleWithTool": "允許 {{toolName}}？",
       "alwaysAllowForSession": "本任務總是允許",
+      "codexRateLimitWait": "模型服務限流，約 {{minutes}} 分 {{seconds}} 秒後自動重試",
+      "codexRateLimitRetry": "模型服務限流，正在等待自動重試",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）網路連線中斷，正在重新連線…",
       "callingTool": "正在呼叫工具…",
       "newMessage": "新建訊息",

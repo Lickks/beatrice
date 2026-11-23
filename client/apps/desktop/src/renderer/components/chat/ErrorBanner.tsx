@@ -15,6 +15,7 @@
  *   不给普通 Retry,也不出订阅限流的提示和动作。
  */
 
+import { codexRateLimitNotice } from '@/lib/codexRateLimitNotice';
 import { useEffect, useRef, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
 import {
@@ -402,6 +403,7 @@ export function ErrorBanner({
   // 订阅套餐错误保留 Retry：用户重新连接 Anthropic 后可从当前错误卡片重试；
   // Gateway 错误则隐藏 Retry，改走切换到 Claude.ai 的明确恢复动作。
   const hideRetry =
+    (isRecoverable && errorReason === 'codex_rate_limit_retry') ||
     isAwbQuotaStop ||
     isSilentStopExhausted ||
     isClaudeGatewayOpusPlanMismatch ||
@@ -447,7 +449,10 @@ export function ErrorBanner({
   // else 兜底里翻转的标志, 而不是另写一遍条件取反，保证原始错误只在通用回退时展开。
   let displayError: string;
   let hasSpecialGuidance = true;
-  if (reconnectingTurn) {
+  const rateLimitNotice = isRecoverable && codexRateLimitNotice(errorReason, error, t);
+  if (rateLimitNotice) {
+    displayError = rateLimitNotice;
+  } else if (reconnectingTurn) {
     displayError = t('chat.errorBanner.codexTurnReconnecting');
   } else if (reconnectRequired) {
     displayError = t('chat.errorBanner.codexTurnReconnectRequired');

@@ -733,6 +733,15 @@ describe('translateErrorNotification', () => {
     expect(events).toHaveLength(0);
   });
 
+  it('surfaces the first node-confirmed sampling rate limit without ending the turn', async () => {
+    const q = createAsyncQueue<AgentEvent>();
+    const params = makeParams({ willRetry: true, message: 'Model rate limited' });
+    translateErrorNotification({ ...params, error: { ...params.error, awbRateLimitRetry: true, retrySeconds: 219 } },
+      q, makeCtx(newCodexRuntimeState()));
+    expect(await collect(q)).toMatchObject([{ type: 'error', data: { message: '219',
+      reason: 'codex_rate_limit_retry', isTerminal: false, willRetry: true } }]);
+  });
+
   it('willRetry=true + 401 → push first event', async () => {
     const rt = newCodexRuntimeState();
     const q = createAsyncQueue<AgentEvent>();

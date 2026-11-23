@@ -5523,7 +5523,7 @@ export function handleStreamEvent(
   const shouldClearCodexReconnectPendingCard =
     event.type === 'error' ? !isCodexReconnectProgress : hasCodexReconnectVisibleProgress;
   const stateBeforeReconnectCleanup =
-    !hasCodexReconnectRecoveryOutput || inputState.recoverableError == null
+    !(inputState.errorReason === 'codex_rate_limit_retry' ? hasCodexReconnectVisibleProgress : hasCodexReconnectRecoveryOutput) || inputState.recoverableError == null
       ? inputState
       : { ...inputState, recoverableError: null };
   const messagesAfterReconnectCleanup = shouldClearCodexReconnectPendingCard

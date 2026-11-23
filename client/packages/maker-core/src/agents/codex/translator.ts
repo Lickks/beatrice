@@ -691,6 +691,15 @@ export function translateErrorNotification(
   queue: AsyncQueue<AgentEvent>,
   ctx: CodexTranslateContext,
 ): void {
+  if (params.willRetry && params.error?.awbRateLimitRetry === true) {
+    const seconds = params.error.retrySeconds;
+    queue.push({ type: 'error', source: 'codex', data: {
+      message: typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0
+        ? String(seconds) : 'Model rate limited',
+      reason: 'codex_rate_limit_retry', isTerminal: false, willRetry: true,
+    } });
+    return;
+  }
   const message = params.error?.message ?? 'codex error';
   const hasMissingBearer = /\bMissing bearer\b/i.test(message);
   const hasAuthErrorMarker =
