@@ -24,7 +24,7 @@ x-mysql-env: &mysql-env
 # lab 的对象存储：控制面的附件、安装包、节点升级包、头像都存这里。
 # 生产用运维现有的 MinIO，只填这几项连接信息（见 docs/ops/部署手册-生产-CP.md）。
 x-object-store-env: &object-store-env
-  AWB_OBJECT_STORE_ENDPOINT: minio:9000
+  AWB_OBJECT_STORE_ENDPOINT: ${AWB_OBJECT_STORE_ENDPOINT:-10.0.9.224:9000}
   AWB_OBJECT_STORE_ACCESS_KEY: ${AWB_OBJECT_STORE_ACCESS_KEY:-beatrice-lab}
   AWB_OBJECT_STORE_SECRET_KEY: ${AWB_OBJECT_STORE_SECRET_KEY:-beatrice-lab-secret}
   AWB_OBJECT_STORE_BUCKET: ${AWB_OBJECT_STORE_BUCKET:-beatrice-lab}
@@ -65,25 +65,6 @@ services:
       - ../../acceptance/fake_model:/app:ro
       - /tmp/fake-model-dump:/dump
 
-  # 只给控制面用，不对外发布端口；桶由控制面首次启动时自己建。
-  # 官方 minio/minio 已从 Docker Hub 和国内镜像站下架，lab 用 Bitnami 打包的同一版 MinIO
-  # （2025.4.22 = RELEASE.2025-04-22T22-12-26Z）。测试机没外网，镜像需提前 docker load。
-  minio:
-    image: ${AWB_LAB_MINIO_IMAGE:-bitnamilegacy/minio:2025.4.22-debian-12-r2}
-    container_name: beatrice-minio
-    logging: *default-logging
-    environment:
-      MINIO_ROOT_USER: ${AWB_OBJECT_STORE_ACCESS_KEY:-beatrice-lab}
-      MINIO_ROOT_PASSWORD: ${AWB_OBJECT_STORE_SECRET_KEY:-beatrice-lab-secret}
-    volumes:
-      - beatrice-minio:/bitnami/minio/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 5s
-      retries: 18
-      start_period: 10s
-
   control-plane:
     build:
       context: ../..
@@ -96,9 +77,6 @@ services:
     image: beatrice-control-plane:lab
     logging: *default-logging
     container_name: beatrice-control-plane
-    depends_on:
-      minio:
-        condition: service_healthy
     environment:
       <<: [*mysql-env, *object-store-env]
       AWB_ROLE: control-plane
@@ -273,7 +251,6 @@ volumes:
   beatrice-node-a-data:
   beatrice-node-b-data:
   beatrice-signing-keys:
-  beatrice-minio:
 
 configs:
   beatrice-mysql-ca:
