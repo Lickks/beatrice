@@ -3,10 +3,14 @@
 set -euo pipefail
 [[ ${TEAM_BATCH_SHA:?} =~ ^[0-9a-f]{40}$ ]]
 git merge-base --is-ancestor "$TEAM_BATCH_SHA" "$CI_COMMIT_SHA"
-case "${TEAM_BATCH_CLIENT:?expected linux or none}" in linux|none) ;; *) exit 2 ;; esac
+case "${TEAM_BATCH_CLIENT:?expected linux, linux-package or none}" in linux|linux-package|none) ;; *) exit 2 ;; esac
 git checkout -q --detach "$TEAM_BATCH_SHA"
 mkdir -p team-batch
 if [[ "$TEAM_BATCH_CLIENT" == linux ]]; then
+  export ACC_LINUX_REPORT_DIR="$PWD/team-batch/source"
+  bash acceptance/ci/linux_desktop_smoke.sh --prepare
+  bash acceptance/ci/linux_desktop_smoke.sh --startup
+elif [[ "$TEAM_BATCH_CLIENT" == linux-package ]]; then
   bash acceptance/ci/linux_desktop_smoke.sh --package
   pkgdir=client/release/unversioned/client/linux-x64
   cp "$pkgdir/build-info.json" team-batch/
@@ -24,7 +28,7 @@ flock -w "${ACC_LOCK_WAIT:-10800}" 9 || exit 75
 printf '%s\n' "Team 批次 $CI_PIPELINE_ID（$TEAM_BATCH_SHA）" > "$locks/lab.owner"
 trap 'rm -f "$locks/lab.owner"' EXIT
 ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$TEAM_BATCH_SHA" sh acceptance/ci/lab_deploy.sh
-if [[ "$TEAM_BATCH_CLIENT" == linux ]]; then
+if [[ "$TEAM_BATCH_CLIENT" == linux-package ]]; then
   docker run --rm --init --memory 2g --shm-size 256m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e LANGUAGE=zh_CN:zh -v "$PWD/${deb[0]}:/input.deb:ro" \
     -v "$PWD/team-batch:/output" -v "$PWD/acceptance/ci/linux_packaged_probe.mjs:/probe.mjs:ro" \
@@ -35,6 +39,10 @@ if [[ "$TEAM_BATCH_CLIENT" == linux ]]; then
         node /probe.mjs \$!"
     '
 fi
+export BATCH_SERVER_SHA=$(git -C "$HOME/beatrice-lab/repo" rev-parse HEAD)
+[[ "$BATCH_SERVER_SHA" == "$TEAM_BATCH_SHA" ]]
+export BATCH_CHECKOUT_SHA=$(git rev-parse HEAD)
+[[ "$BATCH_CHECKOUT_SHA" == "$TEAM_BATCH_SHA" ]]
 python3 - <<'PY'
 import json
 import os
@@ -44,7 +52,9 @@ receipt = {
     "project": os.environ["CI_PROJECT_PATH"],
     "pipeline_id": os.environ["CI_PIPELINE_ID"],
     "job_id": os.environ["CI_JOB_ID"],
-    "server_sha": os.environ["TEAM_BATCH_SHA"],
+    "server_sha": os.environ["BATCH_SERVER_SHA"],
+    "client_mode": os.environ["TEAM_BATCH_CLIENT"],
+    "client_sha": os.environ["BATCH_CHECKOUT_SHA"] if os.environ["TEAM_BATCH_CLIENT"] != "none" else None,
     "linux_package_url": os.environ.get("TEAM_BATCH_PACKAGE_URL"),
 }
 Path("team-batch/ready.json").write_text(json.dumps(receipt, indent=2) + "\n")

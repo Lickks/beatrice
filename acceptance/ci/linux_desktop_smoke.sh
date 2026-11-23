@@ -58,11 +58,19 @@ run_in_container() {
       try {
         await page.getByTestId("login-panel-awb").waitFor({ timeout: 60000 });
         await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
+        await page.screenshot({ path: "/output/login.png" });
       } finally {
         await browser.close();
       }
     '
     echo 'Linux Beatrice-dev 登录页已就绪。'
+    return
+  fi
+
+  if [[ "$1" == --cases ]]; then
+    shift
+    export ACC_REPORT_PATH=/output/report.xml
+    bash acceptance/ci/desktop_test.sh "$@"
     return
   fi
 
@@ -79,12 +87,19 @@ if [[ "${1:-}" == --container ]]; then
     if [[ -r /sys/fs/cgroup/memory.swap.peak ]]; then cat /sys/fs/cgroup/memory.swap.peak > /output/swap-peak-bytes; fi
     if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events > /output/memory-events; fi
   ' EXIT
-  run_in_container "$2"
+  shift
+  run_in_container "$@"
   exit
 fi
 
 mode=${1:-run}
 case "$mode" in
+  --cases)
+    shift
+    (( $# > 0 )) || { echo '请指定本批桌面用例文件' >&2; exit 2; }
+    for file in "$@"; do
+      [[ "$file" =~ ^acceptance/desktop/[[:alnum:]_.-]+\.test\.mjs$ && -f "$file" ]] || exit 2
+    done ;;
   --package|--prepare|--startup|run) ;;
   *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup|--package]' >&2; exit 2 ;;
 esac
@@ -111,7 +126,7 @@ if [[ "$mode" == --prepare || "$mode" == --package ]]; then
 fi
 
 cp_url=${ACC_CP_URL:-http://10.0.9.227:8787}
-if [[ "$mode" == run ]]; then
+if [[ "$mode" == run || "$mode" == --cases ]]; then
   exec 9>>"$locks/lab.lock"
   if ! flock -n 9; then
     echo "lab 正被占用：$(cat "$locks/lab.owner" 2>/dev/null || echo 未知)" >&2
@@ -142,4 +157,5 @@ args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-3g}"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
   -e CI -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
-docker run "${args[@]}" "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode"
+if [[ "$mode" != --cases ]]; then set --; fi
+docker run "${args[@]}" -e ACC_CASE "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode" "$@"
