@@ -33,6 +33,8 @@ x-object-store-env: &object-store-env
 x-node-env: &node-env
   <<: *mysql-env
   AWB_ROLE: execution-node
+  AWB_OBJECT_STORE_ACCESS_KEY: ""
+  AWB_OBJECT_STORE_SECRET_KEY: ""
   AWB_CONTROL_PLANE_URL: http://control-plane:8788
   AWB_TOKEN_SIGNING_PUBLIC_KEY: /keys/node-token.pub
   AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
