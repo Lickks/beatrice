@@ -15,7 +15,7 @@ Control Plane：账号、节点、归属、Admin Web、客户端发版
 Execution Node：Claude、cc-mgr、终端、工作区、节点应急 API
 ```
 
-CP 和每个节点在同一 MySQL 实例中使用独立数据库。该目录是联调环境，不代表生产共享 MySQL 主机拓扑。Admin Web 只在 CP：`http://<AWB_LAB_HOST>:8787/admin/`。
+CP 和每个节点在 `10.0.9.224:3306` 的 MySQL 实例中使用独立数据库。启动前把共享数据库的 CA 放到 `~/beatrice-lab/mysql-224-ca.pem`。其他环境可通过 `AWB_MYSQL_HOST`、`AWB_MYSQL_PORT` 和 `AWB_LAB_MYSQL_CA_FILE` 指定连接。该目录是联调环境，不代表生产共享 MySQL 主机拓扑。Admin Web 只在 CP：`http://<AWB_LAB_HOST>:8787/admin/`。
 
 **节点地址由 `AWB_LAB_HOST` 决定**（`.env.lab`）。客户端直连节点（`/cc-mgr`、`/fs/watch`），这个值必须是**桌面能访问的地址**：本机 lab 用 `127.0.0.1`，远程测试机用那台机器地址。填错的表现是「能登录、一发消息就连不上」。
 

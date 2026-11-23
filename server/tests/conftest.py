@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-#: 远程测试机的 lab MySQL（见 docs/guides/开发手册-远程测试机.md）。开发工作区没有
+#: 数据库服务器的 lab MySQL（见 docs/guides/开发手册-远程测试机.md）。开发工作区没有
 #: MySQL，借它跑连库用例；测试机容器里 ``AWB_MYSQL_HOST`` 已设，不走这条。
-_LAB_MYSQL_HOST = "10.0.9.227"
+_LAB_MYSQL_HOST = "10.0.9.224"
 
 
 def _reachable(host: str, port: int, timeout: float = 1.0) -> bool:

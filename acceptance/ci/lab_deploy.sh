@@ -54,7 +54,19 @@ git checkout -q --detach "$sha"
 # team 分支会把 CP schema 升到更高版本，Beatrice 的 CP 遇到未来版本拒绝启动。team 多出的只是新表和带默认值的列，
 # 旧代码不碰它们，把版本号退回 Beatrice 的即可；本来就是 Beatrice 时这条什么都不改。
 want=$(grep -m1 '^SCHEMA_VERSION' server/control-plane/awb_cp/control_store.py | tr -dc 0-9)
-docker exec beatrice-mysql sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" beatrice_control -e \"UPDATE schema_meta SET version=$want WHERE component='control-plane' AND version>$want\"" 2>/dev/null || true
+docker exec -i -e AWB_LAB_SCHEMA_WANT="$want" beatrice-control-plane python - 2>/dev/null <<'PYTHON' || true
+import os
+
+import pymysql
+
+env = os.environ
+with pymysql.connect(host=env['AWB_MYSQL_HOST'], port=int(env['AWB_MYSQL_PORT']),
+                     user=env['AWB_MYSQL_USER'], password=env['AWB_MYSQL_PASSWORD'],
+                     database=env['AWB_MYSQL_DATABASE'], ssl_ca=env.get('AWB_MYSQL_SSL_CA'),
+                     connect_timeout=5, autocommit=True) as connection, connection.cursor() as cursor:
+    cursor.execute("UPDATE schema_meta SET version=%s WHERE component='control-plane' AND version>%s",
+                   (int(env['AWB_LAB_SCHEMA_WANT']),) * 2)
+PYTHON
 
 compose="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab"
 # 加假模型之前的分支没有 fake-model 服务（部署旧分支时也要能用）。

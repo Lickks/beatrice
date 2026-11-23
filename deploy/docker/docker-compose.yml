@@ -13,8 +13,10 @@
 # the Control Plane before starting nodes.
 
 x-mysql-env: &mysql-env
-  AWB_MYSQL_HOST: mysql
-  AWB_MYSQL_PORT: "3306"
+  AWB_MYSQL_HOST: ${AWB_MYSQL_HOST:-10.0.9.224}
+  AWB_MYSQL_PORT: ${AWB_MYSQL_PORT:-3306}
+  AWB_MYSQL_SSL_CA: /beatrice-mysql-ca
+  AWB_MYSQL_SSL_VERIFY_CERT: "true"
   AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}
   AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
   AWB_MYSQL_CREATE_DATABASE: "true"
@@ -63,28 +65,6 @@ services:
       - ../../acceptance/fake_model:/app:ro
       - /tmp/fake-model-dump:/dump
 
-  mysql:
-    image: mysql:8.0
-    container_name: beatrice-mysql
-    logging: *default-logging
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-awbroot}
-      MYSQL_DATABASE: beatrice_control
-      MYSQL_USER: ${AWB_MYSQL_USER:-awb}
-      MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
-    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
-    volumes:
-      - beatrice-mysql:/var/lib/mysql
-      - ./init-multinode.sql:/docker-entrypoint-initdb.d/10-multinode.sql:ro
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-awbroot}"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 25s
-    ports:
-      - "3306:3306"
-
   # 只给控制面用，不对外发布端口；桶由控制面首次启动时自己建。
   # 官方 minio/minio 已从 Docker Hub 和国内镜像站下架，lab 用 Bitnami 打包的同一版 MinIO
   # （2025.4.22 = RELEASE.2025-04-22T22-12-26Z）。测试机没外网，镜像需提前 docker load。
@@ -117,8 +97,6 @@ services:
     logging: *default-logging
     container_name: beatrice-control-plane
     depends_on:
-      mysql:
-        condition: service_healthy
       minio:
         condition: service_healthy
     environment:
@@ -138,6 +116,7 @@ services:
       AWB_RELEASE_SIGNING_PUBLIC_KEY: /lab-upgrader/release-signing-lab.pub
       AWB_BOOTSTRAP_NODES_JSON: >-
         [{"node_id":"node_a","name":"节点 A","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8789","credential":"${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}"},{"node_id":"node_b","name":"节点 B","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8790","credential":"${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}"}]
+    configs: [beatrice-mysql-ca]
     volumes:
       - beatrice-control-data:/data
       - beatrice-signing-keys:/data/signing
@@ -167,8 +146,6 @@ services:
     container_name: beatrice-node-a
     logging: *default-logging
     depends_on:
-      mysql:
-        condition: service_healthy
       control-plane:
         condition: service_healthy
       fake-model:
@@ -184,6 +161,7 @@ services:
       AWB_NODE_PUBLIC_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8789
       AWB_NODE_MANAGEMENT_URL: http://execution-node-a:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}
+    configs: [beatrice-mysql-ca]
     volumes:
       - beatrice-node-a-data:/data
       - beatrice-signing-keys:/keys:ro
@@ -212,8 +190,6 @@ services:
     container_name: beatrice-node-b
     logging: *default-logging
     depends_on:
-      mysql:
-        condition: service_healthy
       control-plane:
         condition: service_healthy
       fake-model:
@@ -229,6 +205,7 @@ services:
       AWB_NODE_PUBLIC_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8790
       AWB_NODE_MANAGEMENT_URL: http://execution-node-b:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}
+    configs: [beatrice-mysql-ca]
     volumes:
       - beatrice-node-b-data:/data
       - beatrice-signing-keys:/keys:ro
@@ -296,5 +273,8 @@ volumes:
   beatrice-node-a-data:
   beatrice-node-b-data:
   beatrice-signing-keys:
-  beatrice-mysql:
   beatrice-minio:
+
+configs:
+  beatrice-mysql-ca:
+    file: ${AWB_LAB_MYSQL_CA_FILE:-${HOME}/beatrice-lab/mysql-224-ca.pem}
