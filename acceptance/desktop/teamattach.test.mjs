@@ -186,7 +186,9 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
   const issue = await createIssue(space, {});
   const ids = [];
   for (let i = 0; i < 40; i += 1) ids.push(await uploadBlob(space, `acc-out-${String(i).padStart(2, '0')}.txt`));
-  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: 'acc 交付', attachment_ids: ids } });
+  for (let offset = 0; offset < ids.length; offset += 2) {
+    await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `acc 交付 ${offset}`, attachment_ids: ids.slice(offset, offset + 2) } });
+  }
   await openIssue(space, issue);
   const outputs = page.getByRole('region', { name: '产物', exact: true });
   await outputs.getByRole('button', { name: /acc-out-39\.txt/ }).waitFor();
@@ -200,6 +202,22 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   assert.ok(dialogBox && dialogBox.width >= viewport.width - 1 && dialogBox.height >= viewport.height - 1);
   assert.equal(await overview.getByRole('button', { name: /acc-out-\d+\.txt/ }).count(), 40);
+  const documents = overview.getByRole('button', { name: /^文档/ });
+  await documents.click();
+  const list = overview.locator('[data-deliverables-scroll]');
+  const file = overview.getByRole('button', { name: /acc-out-39\.txt/ });
+  await file.scrollIntoViewIfNeeded();
+  const initialScroll = await list.evaluate((el) => el.scrollTop);
+  assert.ok(initialScroll > 0, '产物总览没有滚动');
+  await file.click();
+  const preview = page.getByRole('dialog', { name: 'acc-out-39.txt', exact: true });
+  await preview.waitFor();
+  await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'hidden' });
+  await overview.waitFor();
+  assert.equal(await documents.getAttribute('aria-pressed'), 'true');
+  await until(() => file.evaluate((el) => el === document.activeElement), '关闭预览后焦点没有回到原文件');
+  assert.equal(await list.evaluate((el) => el.scrollTop), initialScroll);
   await page.keyboard.press('Escape');
   await overview.waitFor({ state: 'hidden' });
   await until(() => viewAll.evaluate((el) => el === document.activeElement), '关闭总览后焦点没有回到「查看全部」');

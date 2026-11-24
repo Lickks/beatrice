@@ -9,9 +9,9 @@
  *
  * 2. `notifications` — a Set of session IDs that need the user's attention
  *    (角标点;颜色由 sessionAttentionStore 的 kind 决定:done=橙 / error=红 /
- *    awaiting=黄)。A session enters this set when (均限非 active 会话):
- *    - It transitions from running to not-running while NOT active —— 正常完成记
- *      'done'(橙),以 error 结束记 'error'(红,V5 起出错也亮角标)。
+ *    awaiting=黄)。A session enters this set when:
+ *    - It completes outside the main and quick-chat views — 'done'.
+ *    - It ends with an unhandled error — 'error', including while viewed.
  *    - It has a pending ask-user question (`hasPendingAskUser`) while NOT
  *      being the active session —— 记 'awaiting'(黄)。
  *    - It has a pending permission request (`hasPendingPermission`) while NOT
@@ -53,6 +53,7 @@ import {
   isSessionTerminalNotificationOwnedByScheduler,
   isSessionDoneSilenced,
 } from '@/lib/silencedSessionDoneStore';
+import { getVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility';
 import { noteSessionTurnStartedForAlerts } from '@/hooks/usePendingAlertAttention';
 import {
   ensureAgentIslandActivitySubscribed,
@@ -244,7 +245,8 @@ export function useSessionRunningStatus(
         // 状态判断更 robust。存量 pending 若存在(理论上不会:起新 turn 就清了),覆盖掉。
         const existing = pendingDoneTimersRef.current.get(sessionId);
         if (existing !== undefined) clearTimeout(existing);
-        const wasActiveAtCompletion = sessionId === activeSessionId;
+        const wasViewedAtCompletion =
+          sessionId === activeSessionId || sessionId === getVisibleSoloQuickChatSessionId();
         const timer = setTimeout(() => {
           pendingDoneTimersRef.current.delete(sessionId);
           // Recovery may have been projected after this timer was scheduled.
@@ -267,7 +269,8 @@ export function useSessionRunningStatus(
           // section 3 在 section 2 之后跑、awaiting 天然覆盖 done;debounce 把 done 推迟到
           // section 3 之后,必须显式让 awaiting 优先。done 系统通知仍照常发(与原行为一致)。
           const cur = runningSnapshot.get(sessionId);
-          const isActive = sessionId === activeSessionIdRef.current;
+          const isViewed =
+            sessionId === activeSessionIdRef.current || sessionId === getVisibleSoloQuickChatSessionId();
           const isRunning = cur?.isRunning === true;
           // debounce 期间下一轮可能在真正进入 running 前失败并写入 terminal error。
           // error 红点由现有告警 owner 投影；这里必须避免旧 run 的延迟 done 把它
@@ -284,8 +287,8 @@ export function useSessionRunningStatus(
           if (!hasTerminalError && isSessionDoneSilenced(sessionId)) return;
           const ownedNow = isSessionTerminalNotificationOwnedByScheduler(sessionId);
           if (
-            !wasActiveAtCompletion &&
-            !isActive &&
+            !wasViewedAtCompletion &&
+            !isViewed &&
             !isRunning &&
             !hasTerminalError &&
             !stillPending &&

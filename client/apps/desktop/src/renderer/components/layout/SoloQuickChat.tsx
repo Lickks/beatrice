@@ -1,5 +1,5 @@
 import { ChevronDown, Expand, ExternalLink, MessageCircle, Minus, Plus, Shrink } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -13,6 +13,7 @@ import { resolveAgentIslandVisibleSessionIdFromPath } from '@/lib/agentIslandVis
 import { isOrcaWorkerSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { cn } from '@/lib/utils';
 import { clearSessionAttention, useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import { setVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility';
 import { setFloatingChatExpanded, setFloatingChatSize, useFloatingChatState } from '@/features/team/chat/floatingChatStore';
 import { shortcutLayerOpen } from '@/features/team/useTeamShortcut';
 import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
@@ -53,7 +54,12 @@ function SoloQuickChatForOwner({
   const draftScope = useId().replace(/[^a-z0-9_-]/gi, '');
   const [hasDraft, setHasDraft] = useState(false);
   const resize = useQuickChatPanelSize(narrow || !open ? null : panel, size, expanded, setFloatingChatSize, setFloatingChatExpanded);
-  const viewingId = open && sessionId ? sessionId : mainSessionId;
+  const floatingSessionId = open && sessionId !== mainSessionId ? sessionId : null;
+  useLayoutEffect(() => {
+    setVisibleSoloQuickChatSessionId(floatingSessionId);
+    return () => setVisibleSoloQuickChatSessionId(null);
+  }, [floatingSessionId]);
+  const viewingId = floatingSessionId ?? mainSessionId;
   const seenError = viewingId && attention.get(viewingId) === 'error' ? viewingId : undefined;
   useEffect(() => {
     const previous = previousAttention.current;
@@ -132,7 +138,7 @@ function SoloQuickChatForOwner({
 
   return (
     <>
-      {(hasDraft || (open && sessionId && sessionId !== mainSessionId)) && (
+      {(hasDraft || floatingSessionId) && (
         <div className={cn('pointer-events-none absolute inset-x-0 top-0', narrow ? 'bottom-0' : 'bottom-[29px] left-auto w-full')}
           style={narrow ? undefined : { width: contentWidth || undefined }}>
         <aside ref={setPanel} data-testid="solo-quick-chat-panel" aria-label={t('quickChat.ask')}
@@ -181,9 +187,9 @@ function SoloQuickChatForOwner({
             </button>
           </header>
           <div className={cn('min-h-0 flex-1', sessionId && 'chat-rail-compact')}>
-            {sessionId && open && sessionId !== mainSessionId && (
+            {floatingSessionId && (
               <SidebarActionNavigation.Provider value={navigateForSidebar}>
-                <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
+                <CCAgentSessionView key={floatingSessionId} sessionIdProp={floatingSessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
               </SidebarActionNavigation.Provider>
             )}
             {hasDraft && (
