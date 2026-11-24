@@ -26,11 +26,12 @@ if (!command) {
 
 const startupConfig = applyDesktopDevStartupConfig({ argv: rawArgs, mode: 'remote' });
 const args = stripDesktopDevRegionArgs(rawArgs);
-const env = withDesktopDevNodeOptions({
+const startupEnv = {
   ...process.env,
   XDT_DESKTOP_DEV_MODE: 'remote',
   VITE_CINDY_AUTH_REGION: startupConfig.region,
-});
+};
+const env = startupEnv.BEATRICE_SELFTEST_SHA_FILE ? startupEnv : withDesktopDevNodeOptions(startupEnv);
 const isWindows = process.platform === 'win32';
 
 // Windows 下 electron-forge 等 .cmd shim 需要经 shell 解析;shell 模式下 Node 不转义
