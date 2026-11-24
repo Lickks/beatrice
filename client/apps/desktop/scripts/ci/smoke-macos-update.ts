@@ -1,4 +1,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,10 +40,7 @@ int main(void) {
   return 0;
 }`,
   });
-  // The test fixture has a stable designated requirement across both builds.
-  execFileSync('/usr/bin/codesign', [
-    '--force', '--sign', '-', '-r', `=designated => identifier "${identifier}"`, bundle,
-  ]);
+  execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', bundle]);
   return bundle;
 }
 
@@ -53,8 +52,9 @@ async function waitForMarker(marker: string): Promise<string> {
   throw new Error('Application did not write its launch marker');
 }
 
-async function exercise(accept: boolean): Promise<void> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-beatrice-mac-update-'));
+async function exercise(scenario: 'success' | 'wrong-app' | 'wrong-digest'): Promise<void> {
+  const accept = scenario === 'success';
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-beatrice-mac-update-')));
   const log = path.join(root, 'apply.log');
   const marker = path.join(root, 'launch');
   const archive = path.join(root, 'patch.zip');
@@ -62,8 +62,25 @@ async function exercise(accept: boolean): Promise<void> {
   let oldProcess: ReturnType<typeof spawn> | undefined;
   try {
     const installed = makeBundle(path.join(root, 'installed'), marker, '2.1.0', bundleId);
-    const incoming = makeBundle(path.join(root, 'incoming'), marker, '2.1.1', accept ? bundleId : bundleId + '.other');
-    execFileSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', incoming, archive]);
+    const incoming = makeBundle(
+      path.join(root, 'incoming'), marker, '2.1.1', scenario === 'wrong-app' ? bundleId + '.other' : bundleId,
+    );
+    const releaseZip = path.join(root, 'release.zip');
+    execFileSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', incoming, releaseZip]);
+    const bytes = fs.readFileSync(releaseZip);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const server = createServer((_request, response) => response.end(bytes));
+    server.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected HTTP listener');
+      const response = await fetch(`http://127.0.0.1:${address.port}/beatrice-2.1.1-arm64-hotfix.zip`);
+      if (!response.ok) throw new Error('Local HTTP download failed');
+      fs.writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
     oldProcess = spawn(path.join(installed, 'Contents', 'MacOS', executableName), { stdio: 'ignore' });
     await once(oldProcess, 'spawn');
     if (!(await waitForMarker(marker)).startsWith('2.1.0:')) {
@@ -77,6 +94,8 @@ async function exercise(accept: boolean): Promise<void> {
       appPath: installed,
       zipPath: archive,
       version: '2.1.1',
+      sha256: scenario === 'wrong-digest' ? '0'.repeat(64) : sha256,
+      arch: 'arm64',
       lockFilePath: lock,
       logPath: log,
     }), { mode: 0o700 });
@@ -93,7 +112,7 @@ async function exercise(accept: boolean): Promise<void> {
     if (version !== expected || !launched.startsWith(expected + ':') || fs.existsSync(lock)) {
       throw new Error(`Expected installed and running version ${expected}, got ${version} and ${launched}`);
     }
-    console.log(accept ? 'Mac update installed and relaunched 2.1.1' : 'Mac update rejected a different identity and restarted 2.1.0');
+    console.log(`Mac update ${scenario}: installed and relaunched ${expected}`);
   } catch (error) {
     if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8'));
     throw error;
@@ -111,5 +130,6 @@ async function exercise(accept: boolean): Promise<void> {
   }
 }
 
-await exercise(true);
-await exercise(false);
+await exercise('success');
+await exercise('wrong-app');
+await exercise('wrong-digest');

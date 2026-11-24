@@ -49,9 +49,8 @@
 
 #### macOS 热更新
 
-- Developer ID Application 签名并经 Apple 公证的包启用应用内更新；安装在「应用程序」目录后，客户端按 macOS 架构取控制面的更新清单。更新器验证目标版本和签名身份，升级失败时还原上一个应用。
-- 签名构建用 `BEATRICE_MAC_SIGN_IDENTITY` 和 `BEATRICE_MAC_NOTARY_PROFILE` 指定已配置在 macOS 构建机钥匙串里的签名身份及公证配置，运行 `bun run release:package -- --region cn --version <版本>`。向控制面的 `darwin-arm64` 槽位上传 `*-arm64-hotfix.zip`。临时签名的验收包走手动升级。
-- 已通过更新逻辑与更新脚本单测。Developer ID 签名、公证和旧版到新版的真实升级待在配好签名身份的环境验证。
+- 内网 macOS arm64 包使用临时签名。安装在「应用程序」目录后，客户端从现有控制面按架构下载更新。替换前复核 ZIP 的 SHA256、应用标识、版本和架构，启动失败时恢复旧版。
+- 打包输出 `*.app.zip` 和 `*-arm64-hotfix.zip`。首次手动安装 `*.app.zip`，后续版本在管理端对应的 `darwin-arm64` 槽位上传热更新 ZIP。
 
 ## 2.0.7
 

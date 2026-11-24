@@ -7,6 +7,8 @@ type MacUpdateScriptParams = {
   appPath: string;
   zipPath: string;
   version: string;
+  sha256: string;
+  arch: string;
   lockFilePath: string;
   logPath: string;
 };
@@ -20,7 +22,7 @@ function escapeEre(value: string): string {
 }
 
 export function buildMacOSUpdateScript(params: MacUpdateScriptParams): string {
-  const { pid, appPath, zipPath, version, lockFilePath, logPath } = params;
+  const { pid, appPath, zipPath, version, sha256, arch, lockFilePath, logPath } = params;
   const bundlePattern = shell('^' + escapeEre(appPath + '/'));
   const executablePattern = shell('^' + escapeEre(appPath + '/Contents/MacOS/'));
   return `#!/bin/bash
@@ -28,6 +30,8 @@ set -e
 APP=${shell(appPath)}
 ZIP=${shell(zipPath)}
 VERSION=${shell(version)}
+SHA256=${shell(sha256)}
+ARCH=${shell(arch)}
 LOCK=${shell(lockFilePath)}
 OLD_PID=${pid}
 exec >> ${shell(logPath)} 2>&1
@@ -76,13 +80,18 @@ done
 if /bin/kill -0 "$OLD_PID" 2>/dev/null; then exit 1; fi
 printf 'updating\\n' > "$LOCK"
 
+DIGEST=$(/usr/bin/shasum -a 256 "$ZIP")
+[ "\${DIGEST%% *}" = "$SHA256" ]
 /usr/bin/ditto -x -k "$ZIP" "$STAGE"
 [ -d "$NEW" ] && [ ! -L "$NEW" ]
-REQUIREMENT=$(/usr/bin/codesign -d -r- "$APP" 2>&1 | /usr/bin/sed -n 's/^designated => //p')
-[ -n "$REQUIREMENT" ]
 /usr/bin/codesign --verify --deep --strict "$NEW"
-/usr/bin/codesign --verify --strict -R "=$REQUIREMENT" "$NEW"
+OLD_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
+NEW_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW/Contents/Info.plist")
+[ "$OLD_ID" = "$NEW_ID" ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$NEW/Contents/Info.plist")" = "$VERSION" ]
+EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$NEW/Contents/Info.plist")
+[ "$EXECUTABLE" = "$(basename "$EXECUTABLE")" ]
+/usr/bin/lipo "$NEW/Contents/MacOS/$EXECUTABLE" -verify_arch "$ARCH"
 
 # The Electron helpers can outlive the old main PID. Match only this bundle.
 for pid in $(/usr/bin/pgrep -f ${bundlePattern} || true); do

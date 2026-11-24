@@ -753,10 +753,7 @@ export function isVersionlessAppVersion(version: string): boolean {
 
 function requiresManualUpdate(): boolean {
   if (process.platform === 'linux') return true;
-  return process.platform === 'darwin' && (
-    !app.isInApplicationsFolder()
-    || !fs.existsSync(path.join(process.resourcesPath ?? '', 'macos-update-enabled'))
-  );
+  return process.platform === 'darwin' && !app.isInApplicationsFolder();
 }
 
 async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<CheckForUpdateResult> {
@@ -1014,6 +1011,12 @@ function executeUpdateMacOS(zipPath: string, version: string): void {
   let workDir: string | undefined;
   try {
     fs.accessSync(path.dirname(appPath), fs.constants.W_OK);
+    const updatesDir = getUpdatesDir();
+    const patch = JSON.parse(fs.readFileSync(path.join(updatesDir, PATCH_INFO_FILE), 'utf8')) as PatchInfo;
+    if (patch.version !== version || path.basename(zipPath) !== patch.fileName
+      || path.dirname(zipPath) !== updatesDir || !/^[a-f0-9]{64}$/.test(patch.sha256)) {
+      throw new Error('Invalid staged macOS update metadata');
+    }
     const logDir = path.join(app.getPath('userData'), 'logs');
     fs.mkdirSync(logDir, { recursive: true });
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-update-'));
@@ -1023,6 +1026,8 @@ function executeUpdateMacOS(zipPath: string, version: string): void {
       appPath,
       zipPath,
       version,
+      sha256: patch.sha256,
+      arch: process.arch === 'x64' ? 'x86_64' : 'arm64',
       lockFilePath: getUpdateLockPath(),
       logPath: path.join(logDir, 'cindy-update.log'),
     }), { mode: 0o700 });

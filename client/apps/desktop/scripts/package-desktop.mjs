@@ -502,11 +502,6 @@ async function main() {
   if (isMac && (!versionSpec || !/^\d+\.\d+\.\d+$/.test(versionSpec) || skipSmoke)) {
     throw new Error('macOS 打包要求显式版本和成品启动校验。');
   }
-  if (isMac && !noSign &&
-    (!process.env.BEATRICE_MAC_SIGN_IDENTITY?.trim() || !process.env.BEATRICE_MAC_NOTARY_PROFILE?.trim())) {
-    throw new Error('正式 Mac 更新包需要 Developer ID Application 签名身份和 notarytool 钥匙串配置。');
-  }
-
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
     fetchCdnBaselineVersion(TARGET_PLATFORM_KEY, region),
   );
@@ -573,11 +568,10 @@ async function main() {
   try {
     if (isMac) {
       const { archivePath, hotfixPath } = finishMacPackage({
-        packagedDir, artifactDir, baseName, appName, arch: TARGET_ARCH, noSign,
+        packagedDir, artifactDir, baseName, appName, arch: TARGET_ARCH,
       });
-      files = [fileEntry('installer', archivePath)];
-      if (hotfixPath) files.push(fileEntry('hotfix', hotfixPath));
-      signing = { mode: noSign ? 'adhoc' : 'developer-id+notarized' };
+      files = [fileEntry('installer', archivePath), fileEntry('hotfix', hotfixPath)];
+      signing = { mode: 'adhoc' };
     } else if (TARGET_PLATFORM === 'linux') {
       ({ files, signing } = finishLinux({ artifactDir, baseName, version, region }));
     } else {

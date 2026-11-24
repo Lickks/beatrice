@@ -7,6 +7,8 @@ const script = buildMacOSUpdateScript({
   appPath: "/Applications/Alice's Beatrice.app",
   zipPath: '/tmp/Beatrice update.zip',
   version: '2.1.1',
+  sha256: 'a'.repeat(64),
+  arch: 'arm64',
   lockFilePath: '/tmp/beatrice-update.lock',
   logPath: '/tmp/beatrice-update.log',
 });
@@ -16,13 +18,14 @@ it.runIf(process.platform !== 'win32')('renders valid bash for paths with spaces
   expect(script).toContain(`APP='/Applications/Alice'"'"'s Beatrice.app'`);
 });
 
-it('checks the existing signing identity and target version before moving the installed app', () => {
+it('checks hash, bundle identity, version and architecture before moving the installed app', () => {
   const swap = script.indexOf('/bin/mv "$APP" "$BACKUP"');
   expect(swap).toBeGreaterThan(-1);
   const beforeSwap = script.slice(0, swap);
-  expect(beforeSwap).toContain('/usr/bin/codesign -d -r- "$APP"');
+  expect(beforeSwap).toContain('/usr/bin/shasum -a 256 "$ZIP"');
   expect(beforeSwap).toContain('/usr/bin/codesign --verify --deep --strict "$NEW"');
-  expect(beforeSwap).toContain('/usr/bin/codesign --verify --strict -R "=$REQUIREMENT" "$NEW"');
+  expect(beforeSwap).toContain('[ "$OLD_ID" = "$NEW_ID" ]');
+  expect(beforeSwap).toContain('-verify_arch "$ARCH"');
   expect(beforeSwap).toContain('CFBundleShortVersionString');
 });
 
