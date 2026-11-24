@@ -13,6 +13,7 @@
 // D-2298 前台对话回复触发真正的角落角色和完成音，点击回到该对话。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
+import { dirname, join } from 'node:path';
 import { acc, accName, admin, after, app, before, CP_URL, detach, fake, go, openTeamQuickChat, PASSWORD, press, quickChatEntry, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
@@ -177,6 +178,9 @@ test(acc.case('D-2298', '前台对话回复弹角落角色、播放完成音，�
     }, { spaceName: space.name, reply: marker });
   }, '停在同一条对话时，角落角色未出现或完成音未开始播放', 90_000);
 
+  if (process.env.ACC_REPORT_PATH) {
+    await corner.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2298.png'), timeout: 1_000 });
+  }
   await go(page, '#/cc-agent');
   await corner.click('#pet', { timeout: 3_000 });
   await page.waitForURL((url) => url.hash === `#/team/${space.id}/chat?session=${chat.id}`, { timeout: 5_000 });
