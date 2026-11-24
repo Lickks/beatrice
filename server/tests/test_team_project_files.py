@@ -324,11 +324,17 @@ def test_ssh_browse_pins_host_identity_on_the_resource(monkeypatch) -> None:
 
     call(x, "PATCH", f"/projects/{p['id']}", x.bob,
          {"lead_type": "member", "lead_id": x.bob["id"]}, status=403)
+    # New logins already pin the host during the successful probe.
+    call(x, "GET", tree, x.alice)
+    with x.h.ctx.session() as session:
+        row = session.get(tm.TeamProjectResource, resource["id"])
+        row.ref_json = {key: value for key, value in row.ref_json.items() if key != "ssh_fingerprint"}
+    # Older resources are pinned on the first successful browse.
     call(x, "GET", tree, x.alice)
     call(x, "PATCH", f"/project-resources/{resource['id']}", x.alice,
          {"ref": {**MACHINE, "dir": "/data/other"}})
     call(x, "GET", tree, x.alice)
-    assert pins == ["", fingerprint]
+    assert pins == [fingerprint, "", fingerprint]
     assert "ssh_fingerprint" not in call(x, "GET", resource_path, x.alice)[0]["ref"]
 
 

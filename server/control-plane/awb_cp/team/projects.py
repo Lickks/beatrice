@@ -451,14 +451,18 @@ def _ssh_secret(fields: dict[str, Any]) -> str:
     return check_len(value, "secret", LONG_TEXT_MAX) if value.strip() else ""
 
 
-def _login_once(ctx: TeamContext, actor_id: str, ref: dict[str, Any], secret: str) -> None:
+def _login_once(ctx: TeamContext, actor_id: str, ref: dict[str, Any], secret: str) -> str:
     """以操作人自己的身份实际登录一次，登不上就不保存（同员工登记 SSH 主机）。最长几十秒，调用方先结束事务。"""
     from awb_cp.team.employees import ssh_host_call
 
     try:
-        ssh_host_call(ctx, actor_id, "team_ssh_host_test",
-                      {"host": ref["host"], "port": ref["port"], "user": ref["user"], "auth": ref["auth"],
-                       "secret": secret})
+        result = ssh_host_call(ctx, actor_id, "team_ssh_host_test",
+                               {"host": ref["host"], "port": ref["port"], "user": ref["user"], "auth": ref["auth"],
+                                "secret": secret})
+        fingerprint = (result or {}).get("fingerprint", "")
+        if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", fingerprint):
+            raise TeamError("missing SSH host fingerprint", "team_ssh_login_failed")
+        return fingerprint
     except TeamError as error:
         raise TeamError(f"SSH login to {ref['host_id']} failed: {error}", "team_ssh_login_failed") from error
 
@@ -472,7 +476,7 @@ def _prepare_machine(session: Session, ctx: TeamContext, project: tm.TeamProject
             raise TeamError("ssh: secret (password or private key) is required", "team_invalid")
         return keep
     session.commit()  # 登录最长几十秒，不占着事务（同 employee_ssh_host_add）
-    _login_once(ctx, actor_id, ref, secret)
+    ref["ssh_fingerprint"] = _login_once(ctx, actor_id, ref, secret)
     return secret
 
 
@@ -626,20 +630,22 @@ def create_project(
     if not isinstance(resources, list):
         raise TeamError("resources must be an array", "team_invalid")
     # SSH 机器先判权限、登录，全过了再写库：登录要在事务外做（最长几十秒），写到一半再登录失败就会留下半个项目
-    machines = [res for res in resources if isinstance(res, dict) and _str(res, "kind") == "ssh"]
-    for res in machines:
+    machines = [(i, res) for i, res in enumerate(resources) if isinstance(res, dict) and _str(res, "kind") == "ssh"]
+    for _, res in machines:
         _require_machine_role(session, row, actor_type, actor_id)
         if not _ssh_secret(res):
             raise TeamError("ssh: secret (password or private key) is required", "team_invalid")
         normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
+    fingerprints: dict[int, str] = {}
     if machines:
         session.commit()  # 还没写任何东西，只是不占着读事务
-        for res in machines:
-            _login_once(ctx, actor_id, normalize_resource_ref(session, space_id, "ssh", res.get("ref")), _ssh_secret(res))
+        for i, res in machines:
+            ref = normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
+            fingerprints[i] = _login_once(ctx, actor_id, ref, _ssh_secret(res))
     session.add(row)
     _add_members(session, row, requested, actor_id)
     session.flush()
-    added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i, logged_in=True)
+    added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i, fingerprint=fingerprints.get(i, ""))
              for i, res in enumerate(resources)]
     _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
     for res in added:
@@ -805,7 +811,7 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
 
 def _insert_resource(
     session: Session, ctx: TeamContext, project: tm.TeamProject, fields: Any, actor_type: str, actor_id: str,
-    position: int, *, logged_in: bool = False,
+    position: int, *, fingerprint: str = "",
 ) -> tm.TeamProjectResource:
     if not isinstance(fields, dict):
         raise TeamError("resource must be an object", "team_invalid")
@@ -815,7 +821,7 @@ def _insert_resource(
         ref = _new_repo(session, ctx, project, raw, actor_type, actor_id)
     else:
         ref = normalize_resource_ref(session, project.space_id, kind, raw)
-    if kind == "ssh" and not logged_in:
+    if kind == "ssh" and not fingerprint:
         _require_machine_role(session, project, actor_type, actor_id)  # 先判权限，再判重
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
@@ -823,7 +829,9 @@ def _insert_resource(
     secret = None
     if kind == "ssh":
         secret = _ssh_secret(fields)
-        if not logged_in:
+        if fingerprint:
+            ref["ssh_fingerprint"] = fingerprint
+        else:
             project_id = project.id
             lead = (project.lead_type, project.lead_id)
             secret = _prepare_machine(session, ctx, project, ref, secret, actor_type, actor_id)
@@ -881,6 +889,10 @@ def update_resource(
     """``ref`` 整体替换（重新校验），``kind`` 不能改。"""
     row = _get_resource(session, resource_id)
     if "ref" in fields:
+        if row.kind == "ssh":
+            # A directory-only edit must retain a fingerprint pinned by a
+            # concurrent first read of a previously saved resource.
+            session.refresh(row, with_for_update=True)
         ref = normalize_resource_ref(session, row.space_id, row.kind, fields["ref"])
         if (ref.get("source") == "shared") != ((row.ref_json or {}).get("source") == "shared"):
             # 共享文件夹里有文件：换成别的就丢了；要换就加一个新资源、删掉旧的

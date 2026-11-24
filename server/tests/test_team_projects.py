@@ -177,7 +177,7 @@ def test_resource_validation() -> None:
     x.h.node_handler = lambda node_id, method, params: (_ for _ in ()).throw(RuntimeError("Authentication failed"))
     failed = call(x, "POST", path, x.alice, machine, status=400)
     assert failed["code"] == "team_ssh_login_failed" and "Authentication failed" in failed["error"]
-    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    x.h.node_handler = x.h.default_node_handler
     ssh = call(x, "POST", path, x.alice, machine)
     assert ssh["ref"] == {"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy",
                           "auth": "password", "dir": "/data/proj"}
@@ -250,7 +250,7 @@ def test_create_project_with_a_machine_that_fails_to_log_in_leaves_nothing_behin
     with x.h.ctx.session() as s:
         assert s.query(tm.TeamProjectResource).count() == 0
     assert call(x, "POST", "/spaces/tsp/projects", x.bob, body, status=403)["code"] == "team_ssh_machine_forbidden"
-    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    x.h.node_handler = x.h.default_node_handler
     tried = len(probes(x))
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, body)
     assert p["resource_count"] == 2 and len(probes(x)) == tried + 1  # 只登录一次
@@ -339,7 +339,7 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
 
 def test_non_manager_gets_403_not_409_for_a_machine_already_attached() -> None:
     x = setup()
-    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    x.h.node_handler = x.h.default_node_handler
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
     path = f"/projects/{p['id']}/resources"
     machine = {"kind": "ssh", "label": "eda", "ref": MACHINE, "secret": "pw"}

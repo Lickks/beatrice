@@ -98,6 +98,8 @@ class TeamHarness:
         if method == "team_models":
             extra = "gpt-x" if params["engine"] == "codex" else "claude-x"
             return {"models": [{"id": model} for model in ("m", "m1", "m2", "model", extra)]}
+        if method == "team_ssh_host_test":
+            return {"ok": True, "fingerprint": "A" * 43 + "="}
         return {"ok": True}
 
     def _node_call(self, node_id: str, method: str, params: dict[str, Any], timeout: float = 30) -> Any:

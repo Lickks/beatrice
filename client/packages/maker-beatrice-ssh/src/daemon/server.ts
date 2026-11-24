@@ -22,7 +22,7 @@ import net from 'node:net';
 import path from 'node:path';
 
 import { readHosts, type HostEntry, type SshAuth } from '../hoststore.js';
-import { SshDiagError, execOnRemote } from '../ssh2/connect.js';
+import { SshDiagError, execOnRemote, hostKeyFingerprint, makeHostVerifier } from '../ssh2/connect.js';
 import { SshPool } from '../ssh2/pool.js';
 import * as remotefs from '../ssh2/remotefs.js';
 import { openShell, type RemoteShell } from '../ssh2/shell.js';
@@ -211,15 +211,24 @@ export class Daemon {
         // cost, but the Server can now persist the answer onto this host's
         // record (HostEntry.loginShell) so CommandShell skips its own probe
         // later (see command-shell.ts).
+        const host = hostFromArgs(args);
+        const home = args.home ? path.resolve(String(args.home)) : this.opts.home;
+        const verify = makeHostVerifier(home, host.host, host.port);
+        let fingerprint = '';
         const result = await execOnRemote({
-          host: hostFromArgs(args),
-          home: args.home ? path.resolve(String(args.home)) : this.opts.home,
+          host,
+          home,
           secret: String(args.secret || ''),
           command: 'echo "$SHELL"',
           connectTimeoutMs: 12_000,
           label: 'probe',
+          verifyHost: (key) => {
+            if (!verify(key)) return false;
+            fingerprint = hostKeyFingerprint(key);
+            return true;
+          },
         });
-        return { ok: true, loginShell: result.stdout.trim() || undefined };
+        return { ok: true, loginShell: result.stdout.trim() || undefined, fingerprint };
       }
 
       case 'exec': {
