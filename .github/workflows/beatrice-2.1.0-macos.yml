@@ -35,6 +35,11 @@ jobs:
             fs.writeFileSync('bun.lock', lock.replaceAll('http://10.0.9.226:4873/', 'https://registry.npmjs.org/'));
           "
           bun run install:deps
+      - name: Download pinned ripgrep
+        working-directory: client
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ensure-agent-binaries.mjs --kinds=ripgrep --platform=darwin-arm64
       - name: Package and smoke test the macOS app
         working-directory: client
         run: bun run release:package -- --region cn --version 2.1.0 --no-sign
