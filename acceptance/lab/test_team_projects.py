@@ -241,26 +241,39 @@ def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_acco
 
 @pytest.mark.case("W-1190")
 def test_download_project_ssh_directory(me: Node, space: str, project: str) -> None:
-    from io import BytesIO
-    from zipfile import ZipFile
+    import base64
+    import hashlib
     from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 
-    root = f"/home/{TARGET_USER}/{acc_name('ssh-zip')}"
+    root = f"/home/{TARGET_USER}/{acc_name('ssh-chunk')}"
+    size = 21 * 1024 * 1024 + 7
     try:
-        assert target_sh(f"mkdir -p '{root}/folder/empty' && printf '\\000data' > '{root}/folder/example.bin'")[0] == 0
+        assert target_sh(f"mkdir -p '{root}/folder/empty' && truncate -s {size} '{root}/folder/example.bin'")[0] == 0
+        assert target_sh(f"printf start | dd of='{root}/folder/example.bin' bs=1 conv=notrunc status=none && "
+                         f"printf end | dd of='{root}/folder/example.bin' bs=1 seek={size - 3} conv=notrunc status=none")[0] == 0
         assert target_sh(f"ln -s /etc '{root}/folder/link'")[0] == 0
         machine = must(me, "POST", f"/projects/{project}/resources", {
             "kind": "ssh",
             "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password", "dir": root},
             "secret": TARGET_PASSWORD,
         })
-        url = f"/project-resources/{machine['id']}/ssh/archive"
-        result = team(me, "GET", f"{url}?path=folder")
-        assert result.status == 200, result.body
-        with ZipFile(BytesIO(result.body)) as archive:
-            assert archive.read("example.bin") == b"\x00data"
-            assert set(archive.namelist()) == {"empty/", "example.bin"}
-        assert team(me, "GET", f"{url}?path=../").status == 400
+        url = f"/project-resources/{machine['id']}/ssh"
+        entries = must(me, "GET", f"{url}/tree?path=folder")["entries"]
+        assert [item["name"] for item in entries] == ["empty", "example.bin"]
+        info = must(me, "GET", f"{url}/stat?path=folder/example.bin")
+        assert info["size"] == size
+        actual = hashlib.sha256()
+        offset = 0
+        while offset < size:
+            chunk = must(me, "GET", f"{url}/chunk?path=folder/example.bin&offset={offset}")
+            data = base64.b64decode(chunk["data_b64"], validate=True)
+            assert 0 < len(data) <= 1024 * 1024 and chunk["size"] == size
+            actual.update(data)
+            offset += len(data)
+            assert chunk["eof"] == (offset == size)
+        assert actual.hexdigest() == hashlib.sha256(b"start" + bytes(size - 8) + b"end").hexdigest()
+        assert team(me, "GET", f"{url}/chunk?path=../&offset=0").status == 400
+        assert team(me, "GET", f"{url}/chunk?path=folder/link/passwd&offset=0").status == 400
     finally:
         assert target_sh(f"rm -rf '{root}'")[0] == 0
 

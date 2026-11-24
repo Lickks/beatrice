@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -119,7 +119,8 @@ class _DownloadPeerClosed(Exception):
 
 
 class FileDownload(StreamingResponse):
-    def __init__(self, content: Iterator[bytes], **options: Any) -> None:
+    def __init__(self, content: Iterator[bytes], *, close: Callable[[], None] | None = None, **options: Any) -> None:
+        self.close_source = close
         def read():
             try:
                 yield from content
@@ -143,6 +144,9 @@ class FileDownload(StreamingResponse):
                 await super().__call__(scope, receive, send_file)
         except _DownloadPeerClosed:
             log.debug("team file download canceled by the client")
+        finally:
+            if self.close_source is not None:
+                self.close_source()
 
 
 def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: str, size: int) -> StreamingResponse:

@@ -192,9 +192,9 @@ describe('ProjectFilesPage', () => {
     ] } });
     renderAt(`/team/s1/projects/p1/files?resource=${resource}`);
     fireEvent.click(await screen.findByRole('button', { name: 'files.downloadZip' }));
-    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/archive?path=reports`, 'reports.zip'));
+    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/archive?path=reports`, 'reports.zip', expect.objectContaining({ signal: expect.any(AbortSignal) })));
     fireEvent.click(screen.getByRole('button', { name: 'files.download', exact: true }));
-    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/content?path=note.txt`, 'note.txt'));
+    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/content?path=note.txt`, 'note.txt', expect.objectContaining({ signal: expect.any(AbortSignal) })));
     expect(screen.queryByRole('button', { name: /files.actions/ })).toBeNull();
   });
 

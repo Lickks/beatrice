@@ -180,6 +180,10 @@ export function ProjectFilesPage() {
   const [dialog, setDialog] = useState<{ kind: 'folder' | 'rename' | 'history' | 'deleted'; entry?: FileEntry } | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const downloadController = useRef<AbortController | null>(null);
+  const [transfer, setTransfer] = useState<{ phase: 'preparing' | 'downloading' | 'packing'; bytes: number; total: number } | null>(null);
+  useEffect(() => () => downloadController.current?.abort(), []);
+
 
   const refresh = () => {
     if (resource) void refreshTeamQueries({ queryKey: projectFileKeys.all(resource.id) });
@@ -206,6 +210,7 @@ export function ProjectFilesPage() {
       case 'team_project_files_quota':
       case 'team_project_archive_too_large':
       case 'team_project_archive_name_invalid':
+      case 'team_project_file_changed':
       case 'team_ssh_machine_forbidden':
       case 'team_project_ssh_no_login':
       case 'team_project_ssh_file_too_large':
@@ -246,14 +251,24 @@ export function ProjectFilesPage() {
   };
 
   const download = (entry: FileEntry) => {
-    if (!resource) return;
-    const url =
-      entry.kind === 'dir'
-        ? `/team/v1/project-resources/${resource.id}/${shared ? 'files' : kind}/archive?path=${encodeURIComponent(entry.path)}`
-        : projectFileUrl(resource.id, kind, entry.path);
-    void teamApi
-      .saveProjectFile(url, entry.kind === 'dir' ? `${entry.name}.zip` : entry.name)
-      .then((saved) => saved && toast.success(t('files.downloaded')), fail);
+    if (!resource || downloadController.current) return;
+    const url = entry.kind === 'dir'
+      ? `/team/v1/project-resources/${resource.id}/${shared ? 'files' : kind}/archive?path=${encodeURIComponent(entry.path)}`
+      : projectFileUrl(resource.id, kind, entry.path);
+    const filename = entry.kind === 'dir' ? `${entry.name}.zip` : entry.name;
+    if (shared) {
+      void teamApi.saveProjectFile(url, filename).then((saved) => saved && toast.success(t('files.downloaded')), fail);
+      return;
+    }
+    const controller = new AbortController();
+    downloadController.current = controller;
+    void teamApi.saveProjectFile(url, filename, {
+      signal: controller.signal,
+      onProgress: (progress) => setTransfer({ phase: progress.phase, bytes: progress.completedBytes, total: progress.totalBytes }),
+    }).then((saved) => saved && toast.success(t('files.downloaded')), fail).finally(() => {
+      downloadController.current = null;
+      setTransfer(null);
+    });
   };
   const remove = async (entry: FileEntry) => {
     if (!resource) return;
@@ -346,6 +361,17 @@ export function ProjectFilesPage() {
           </nav>
         </div>
 
+        {transfer && (
+          <div role="status" className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+            <span>
+              {transfer.phase === 'packing' ? t('files.downloadPacking') : t('files.downloading')}
+              {transfer.phase === 'downloading' && ` ${formatBytes(transfer.bytes)}${transfer.total ? ` / ${formatBytes(transfer.total)}` : ''}`}
+            </span>
+            <Button variant="secondary" tone="quiet" size="xs" onClick={() => downloadController.current?.abort()}>
+              {t('action.cancel')}
+            </Button>
+          </div>
+        )}
         {!resource && <p className="text-sm text-[var(--text-secondary)]">{t('files.noResources')}</p>}
         {resource && !browsable && (
           <p className="text-sm text-[var(--text-secondary)]" data-testid="files-unbrowsable">

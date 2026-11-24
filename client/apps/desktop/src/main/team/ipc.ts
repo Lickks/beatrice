@@ -34,6 +34,8 @@ import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument 
 import { showTeamInboxToast, type TeamInboxToastPayload } from '../notificationService.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { openTeamIssueInNewWindow } from '../secondary-windows.js';
+import { projectSshDownloadTarget, saveProjectSsh } from './projectSshDownload.js';
+import { type DownloadProgress } from '../file-browser/workdir-download.js';
 import { employeeSshHome, openEmployeeWorkspace } from './employeeWorkspace.js';
 import { TEAM_CONVERSATION_READ_FILE_CHANNEL, TEAM_CONVERSATION_REPLAY_CHANNEL } from '../../shared/teamConversation.js';
 import { parseTeamConversationFileInput, readTeamConversationFile } from './teamConversationFiles.js';
@@ -486,7 +488,17 @@ export function registerTeamIpc(): void {
       const filename = path.basename(typeof filenameRaw === 'string' && filenameRaw ? filenameRaw : 'file');
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'beatrice-team-'));
       const target = path.join(dir, filename);
-      await teamDownloadToFile(url, target);
+      const ssh = projectSshDownloadTarget(url);
+      if (ssh && !ssh.directory) {
+        try {
+          await saveProjectSsh(ssh, target, () => {});
+        } catch (error) {
+          await fs.rm(dir, { recursive: true, force: true });
+          throw error;
+        }
+      } else {
+        await teamDownloadToFile(url, target);
+      }
       await shell.openPath(target);
       return { path: target };
     } catch (error) {
@@ -494,17 +506,44 @@ export function registerTeamIpc(): void {
     }
   });
 
-  ipcMain.handle('team:projectFile:save', async (event, urlRaw: unknown, filenameRaw: unknown) => {
+  ipcMain.handle('team:projectFile:save', async (event, urlRaw: unknown, filenameRaw: unknown, downloadId?: unknown) => {
     assertTrustedAppRendererEvent(event);
     try {
       const url = projectFileUrl(urlRaw);
       const filename = path.basename(typeof filenameRaw === 'string' && filenameRaw ? filenameRaw : 'file');
-      const win = BrowserWindow.fromWebContents(event.sender);
-      const options = { defaultPath: filename };
-      const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
-      if (picked.canceled || !picked.filePath) return { canceled: true };
-      await teamDownloadToFile(url, picked.filePath, { maxBytes: 4 * 1024 * 1024 * 1024 });
-      return { canceled: false, path: picked.filePath };
+      return await withRead(event.sender, downloadId, async (signal) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const options = { defaultPath: filename };
+        const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+        if (picked.canceled || !picked.filePath) return { canceled: true };
+        signal?.throwIfAborted();
+        let lastProgress = 0;
+        let lastPhase: DownloadProgress['phase'] | undefined;
+        const emit = (progress: DownloadProgress): void => {
+          const now = Date.now();
+          if (progress.phase === lastPhase && now - lastProgress < 100) return;
+          lastProgress = now;
+          lastPhase = progress.phase;
+          if (downloadId && !event.sender.isDestroyed()) {
+            event.sender.send('maker:file-browser:download-progress', { downloadId, workdir: '', ...progress });
+          }
+        };
+        emit({ phase: 'preparing', totalFiles: 0, completedFiles: 0, totalBytes: 0, completedBytes: 0, currentPath: filename });
+        const ssh = projectSshDownloadTarget(url);
+        if (ssh) {
+          await saveProjectSsh(ssh, picked.filePath, emit, signal);
+        } else {
+          await teamDownloadToFile(url, picked.filePath, {
+            maxBytes: url.includes('/git/archive?') ? Number.POSITIVE_INFINITY : 4 * 1024 * 1024 * 1024,
+            signal,
+            onProgress: (bytes, total) => emit({
+              phase: 'downloading', totalFiles: 1, completedFiles: 0,
+              totalBytes: total, completedBytes: bytes, currentPath: filename,
+            }),
+          });
+        }
+        return { canceled: false, path: picked.filePath };
+      });
     } catch (error) {
       rethrow(error);
     }

@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import JSZip from 'jszip';
+import archiver from 'archiver';
 import { renameFile } from '../utils/renameFile.js';
 
 export const DEFAULT_DOWNLOAD_MAX_FILES = 5_000;
@@ -199,22 +199,9 @@ export async function writeWorkdirZip(
   destination: string,
   archiveRootName: string,
   onProgress: (progress: DownloadProgress) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const rootName = safeZipSegment(archiveRootName);
-  const zip = new JSZip();
-  zip.folder(rootName);
-
-  for (const emptyDir of plan.emptyDirs) {
-    zip.folder(`${rootName}/${safeOutputRel(emptyDir)}`);
-  }
-  for (const file of plan.files) {
-    const outputRel = safeOutputRel(file.outputRel);
-    const stagedPath = path.join(stagedRoot, ...outputRel.split('/'));
-    zip.file(`${rootName}/${outputRel}`, createReadStream(stagedPath), {
-      createFolders: false,
-    });
-  }
-
   onProgress({
     phase: 'packing',
     totalFiles: plan.files.length,
@@ -224,15 +211,27 @@ export async function writeWorkdirZip(
     currentPath: archiveRootName,
   });
   await atomicWrite(destination, async (partPath) => {
-    await pipeline(
-      zip.generateNodeStream({
-        type: 'nodebuffer',
-        streamFiles: true,
-        compression: 'DEFLATE',
-        compressionOptions: { level: 6 },
-      }),
-      createWriteStream(partPath, { flags: 'wx' }),
-    );
+    signal?.throwIfAborted();
+    const zip = archiver('zip', { zlib: { level: 6 } });
+    zip.on('warning', (error) => zip.destroy(error));
+    const output = pipeline(zip, createWriteStream(partPath, { flags: 'wx' }), { signal });
+    try {
+      zip.append('', { name: `${rootName}/`, type: 'directory' });
+      for (const emptyDir of plan.emptyDirs) {
+        zip.append('', { name: `${rootName}/${safeOutputRel(emptyDir)}/`, type: 'directory' });
+      }
+      for (const file of plan.files) {
+        const outputRel = safeOutputRel(file.outputRel);
+        const stagedPath = path.join(stagedRoot, ...outputRel.split('/'));
+        zip.file(stagedPath, { name: `${rootName}/${outputRel}` });
+      }
+      await Promise.all([output, zip.finalize()]);
+    } catch (error) {
+      zip.abort();
+      zip.destroy();
+      await output.catch(() => undefined);
+      throw error;
+    }
   });
   onProgress({
     phase: 'packing',

@@ -63,6 +63,9 @@ function call<T>(method: string, path: string, body?: unknown, signal?: AbortSig
   signal);
 }
 
+type ProjectDownloadProgress = Parameters<Parameters<typeof window.electronAPI.fileBrowser.onDownloadProgress>[0]>[0];
+type ProjectDownloadOptions = { signal: AbortSignal; onProgress: (progress: ProjectDownloadProgress) => void };
+
 export const teamApi = {
   get: <T>(path: string, signal?: AbortSignal) => call<T>('GET', path, undefined, signal),
   post: <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {}),
@@ -109,11 +112,29 @@ export const teamApi = {
       throw decodeTeamError(error);
     }
   },
-  saveProjectFile: async (url: string, filename: string): Promise<boolean> => {
+  saveProjectFile: async (url: string, filename: string, options?: ProjectDownloadOptions): Promise<boolean> => {
+    if (!options) {
+      try {
+        return !(await window.electronAPI.team.saveProjectFile(url, filename)).canceled;
+      } catch (error) {
+        throw decodeTeamError(error);
+      }
+    }
+    if (options.signal.aborted) return false;
+    const id = crypto.randomUUID();
+    const unsubscribe = window.electronAPI.fileBrowser.onDownloadProgress((progress) => {
+      if (progress.downloadId === id) options.onProgress(progress);
+    });
+    const cancel = () => { void window.electronAPI.team.cancelRequest(id).catch(() => undefined); };
+    options.signal.addEventListener('abort', cancel, { once: true });
     try {
-      return !(await window.electronAPI.team.saveProjectFile(url, filename)).canceled;
+      return !(await window.electronAPI.team.saveProjectFile(url, filename, id)).canceled;
     } catch (error) {
+      if (options.signal.aborted) return false;
       throw decodeTeamError(error);
+    } finally {
+      unsubscribe();
+      options.signal.removeEventListener('abort', cancel);
     }
   },
   readProjectFile: (url: string, signal?: AbortSignal): Promise<Uint8Array> => cancellable((id) =>

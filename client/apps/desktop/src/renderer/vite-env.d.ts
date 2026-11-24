@@ -1204,7 +1204,7 @@ interface ElectronAPI {
     readBlob: (blobId: string, readId?: string) => Promise<Uint8Array>;
     readBlobThumbnail: (blobId: string, readId?: string) => Promise<Uint8Array>;
     openProjectFile: (url: string, filename: string) => Promise<{ path: string }>;
-    saveProjectFile: (url: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
+    saveProjectFile: (url: string, filename: string, downloadId?: string) => Promise<{ canceled: boolean; path?: string }>;
     readProjectFile: (url: string, readId?: string) => Promise<Uint8Array>;
     uploadToSharedFolder: (resourceId: string, destDir: string, paths: string[]) => Promise<{ uploaded: number; skippedDirs: string[] }>;
     /** 把 HTML 交给隔离页托管，返回 iframe 地址（cindy-mcp-app:，自带 CSP）；用完 unmountHtmlPreview */

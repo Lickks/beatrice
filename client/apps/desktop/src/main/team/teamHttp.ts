@@ -330,7 +330,7 @@ export function teamDownloadBlobToFile(
 export function teamDownloadToFile(
   urlPath: string,
   destPath: string,
-  options: { maxBytes?: number } = {},
+  options: { maxBytes?: number; signal?: AbortSignal; onProgress?: (bytes: number, total: number) => void } = {},
 ): Promise<number> {
   const maxBytes = options.maxBytes ?? TEAM_BLOB_MAX_BYTES;
   return withRefresh(async ({ baseUrl, token }) => {
@@ -338,7 +338,7 @@ export function teamDownloadToFile(
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
       timeoutMs: 600_000,
-    });
+    }, options.signal);
     if (res.status < 200 || res.status >= 300) {
       parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
     }
@@ -352,20 +352,24 @@ export function teamDownloadToFile(
       transform(chunk: Buffer, _encoding, callback) {
         size += chunk.length;
         if (size > maxBytes) callback(new TeamHttpError('file too large', 'team_blob_too_large', 413));
-        else callback(null, chunk);
+        else {
+          options.onProgress?.(size, declared);
+          callback(null, chunk);
+        }
       },
     });
     // 先写到同目录的临时文件，写完再换上去：用户「另存为」覆盖一个已有文件时，下载中途失败不能把原文件弄没
     const tmp = nodePath.join(nodePath.dirname(destPath), `.${nodePath.basename(destPath)}.${randomUUID()}.part`);
     try {
-      await pipeline(res.stream, counter, createWriteStream(tmp, { flags: 'wx' }));
+      await pipeline(res.stream, counter, createWriteStream(tmp, { flags: 'wx' }), { signal: options.signal });
+      options.signal?.throwIfAborted();
       await fs.rename(tmp, destPath);
       return size;
     } catch (error) {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
       throw error;
     }
-  });
+  }, options.signal);
 }
 
 /** 读附件字节（应用内预览）：先看 Content-Length，超过上限直接拒绝，不把整份下下来。 */

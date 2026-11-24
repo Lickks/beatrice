@@ -115,7 +115,8 @@ type ProjectFileRequest = {
   secret: string;
   root: string;
   path: string;
-  action: 'list' | 'read' | 'archive';
+  action: 'list' | 'read' | 'stat' | 'chunk';
+  offset?: number;
   max_bytes: number;
   fingerprint: string;
 };
@@ -143,7 +144,7 @@ async function runProjectFiles(): Promise<void> {
   let idleTimer = startIdleTimer();
 
   async function handle(request: ProjectFileRequest): Promise<void> {
-    const { id, host, secret, root, path, action, max_bytes, fingerprint: pinned } = request;
+    const { id, host, secret, root, path, action, max_bytes, offset, fingerprint: pinned } = request;
     let response;
     try {
       const loginKey = createHash('sha256').update(JSON.stringify([host, secret])).digest('hex');
@@ -152,7 +153,7 @@ async function runProjectFiles(): Promise<void> {
         connection = projectConnection(home, loginKey, pinned);
       }
       const active = connection;
-      const result = await projectFiles(active.pool, host, secret, root, path, action, max_bytes);
+      const result = await projectFiles(active.pool, host, secret, root, path, action, max_bytes, offset);
       response = { ...result, fingerprint: active.fingerprint };
     } catch (error) {
       response = projectFileError(error);

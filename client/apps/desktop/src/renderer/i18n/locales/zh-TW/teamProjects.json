@@ -239,7 +239,8 @@
       "team_project_ssh_host_key_changed": "SSH 主機指紋已變更。請核對機器身分，再編輯資源並重新儲存登入資訊。",
       "team_project_ssh_unavailable": "無法讀取這台 SSH 機器。請檢查連線、目錄及遠端帳號的讀取權限後再試。",
       "team_project_file_too_large": "單一檔案不能超過 512 MB",
-      "team_project_archive_too_large": "目錄超出 ZIP 下載限制。請進入目錄，分開下載較小的資料夾或檔案。",
+      "team_project_archive_too_large": "目錄超過 5,000 個檔案，請分開下載。",
+      "team_project_file_changed": "下載期間檔案發生變更，請重新下載。",
       "team_project_archive_name_invalid": "目錄包含 ZIP 下載不支援的檔案名稱。請進入目錄，個別下載所需檔案。",
       "team_project_files_quota": "共享資料夾最多放 2 GB，已經放不下了，先刪掉一些不用的檔案"
     },
@@ -250,6 +251,8 @@
     "recentlyDeleted": "最近刪除",
     "uploaded": "已上傳 {{count}} 個檔案",
     "skippedDirs": "略過了 {{dirs}} 等目錄",
+    "downloading": "正在下載",
+    "downloadPacking": "正在打包 ZIP",
     "downloaded": "已下載",
     "deleteTitle": "刪除「{{name}}」？",
     "deleteDesc": "刪掉後可以在「最近刪除」裡復原。",

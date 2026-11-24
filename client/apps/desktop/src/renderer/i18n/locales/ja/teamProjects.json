@@ -239,7 +239,8 @@
       "team_project_ssh_host_key_changed": "SSH ホスト鍵が変更されました。マシンの身元を確認し、リソースを編集してログイン情報を再保存してください。",
       "team_project_ssh_unavailable": "SSH マシンを読み取れませんでした。接続、ディレクトリ、リモートアカウントの読み取り権限を確認してから再試行してください。",
       "team_project_file_too_large": "1 ファイルは 512 MB までです",
-      "team_project_archive_too_large": "ディレクトリが ZIP のダウンロード上限を超えています。小さいフォルダーまたはファイルを個別にダウンロードしてください。",
+      "team_project_archive_too_large": "フォルダーが 5,000 ファイルの上限を超えています。分けてダウンロードしてください。",
+      "team_project_file_changed": "ダウンロード中にファイルが変更されました。もう一度お試しください。",
       "team_project_archive_name_invalid": "アーカイブできないファイル名が含まれています。必要なファイルを個別にダウンロードしてください。",
       "team_project_files_quota": "共有フォルダーは 2 GB までで、空きがありません。不要なファイルを先に削除してください"
     },
@@ -250,6 +251,8 @@
     "recentlyDeleted": "最近削除した項目",
     "uploaded": "{{count}} 個のファイルをアップロードしました",
     "skippedDirs": "{{dirs}} などのフォルダーをスキップしました",
+    "downloading": "ダウンロード中",
+    "downloadPacking": "ZIP を作成中",
     "downloaded": "ダウンロードしました",
     "deleteTitle": "「{{name}}」を削除しますか？",
     "deleteDesc": "「最近削除した項目」から復元できます。",

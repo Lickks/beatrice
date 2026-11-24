@@ -28,7 +28,8 @@
     GET    /team/v1/project-resources/{rid}/git/archive?path=
     GET    /team/v1/project-resources/{rid}/ssh/tree?path=       SSH 机器只读
     GET    /team/v1/project-resources/{rid}/ssh/content?path=
-    GET    /team/v1/project-resources/{rid}/ssh/archive?path=
+    GET    /team/v1/project-resources/{rid}/ssh/stat?path=
+    GET    /team/v1/project-resources/{rid}/ssh/chunk?path=&offset=
 
 节点::
 
@@ -50,12 +51,11 @@ import re
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
 from time import monotonic
 from typing import Any, Iterator
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Body, Depends, Header, Request
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -104,7 +104,6 @@ log = logging.getLogger(__name__)
 
 #: SSH 文件经节点管理接口作为一次有上限的响应返回。
 MAX_SSH_FILE_BYTES = 20 * 1024 * 1024
-MAX_REMOTE_ARCHIVE_BYTES = 20 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -639,7 +638,7 @@ def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
     return chunks()
 
 
-def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, action: str) -> dict[str, Any]:
+def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, action: str, offset: int | None = None) -> dict[str, Any]:
     from awb_cp.team.employees import _node
     from awb_cp.team.projects import _require_machine_role
 
@@ -661,20 +660,20 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
             "root": ref.get("dir", ""),
             "path": path,
             "action": action,
-            "max_bytes": MAX_REMOTE_ARCHIVE_BYTES if action == "archive" else MAX_SSH_FILE_BYTES,
+            "max_bytes": MAX_SSH_FILE_BYTES,
             "fingerprint": ref.get("ssh_fingerprint", ""),
         }
 
-    if (not path and action in ("read", "archive")) or (path and
+    if (not path and action in ("read", "chunk")) or (path and
             (len(path) > MAX_PATH or "\x00" in path or any(part in ("", ".", "..") for part in path.split("/")))):
         raise TeamError("invalid SSH project path", "team_project_ssh_invalid_path")
+    if offset is not None:
+        args["offset"] = offset
     result = _node(ctx, user_id, "team_project_ssh_files", args, timeout=45)
     if result.get("error") == "host_key_changed":
         raise TeamError("SSH host key changed", "team_project_ssh_host_key_changed", status=502)
-    if result.get("error") == "archive_too_large":
-        raise TeamError("directory exceeds the download limit", "team_project_archive_too_large", status=413)
-    if result.get("error") == "archive_name_invalid":
-        raise TeamError("directory contains a filename that cannot be archived", "team_project_archive_name_invalid")
+    if result.get("error") == "file_changed":
+        raise TeamConflict("the file changed during download", "team_project_file_changed")
     if result.get("error") == "too_large":
         raise TeamError("SSH project file exceeds 20 MiB", "team_project_ssh_file_too_large", status=413)
     if result.get("error") == "outside_root":
@@ -705,12 +704,6 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
             if not pinned:
                 current.ref_json = {**saved_ref, "ssh_fingerprint": fingerprint}
     return result
-
-
-def _remote_archive_response(path: str, data: bytes) -> FileDownload:
-    return FileDownload(iter((data,)), media_type="application/zip",
-                        headers={"Content-Length": str(len(data)), "Cache-Control": "no-store",
-                                 "Content-Disposition": _disposition(f"{posixpath.basename(path)}.zip")})
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -902,14 +895,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
         target = git_target_for_member(resource_id, user["id"])
         where = norm_path(path)
-        data = vcs.gitlab_directory_archive(*target, where, limit=MAX_REMOTE_ARCHIVE_BYTES)
+        upstream = vcs.gitlab_directory_archive(*target, where)
         try:
-            with zipfile.ZipFile(BytesIO(data)) as archive:
-                if sum(entry.file_size for entry in archive.infolist()) > MAX_REMOTE_ARCHIVE_BYTES:
-                    raise TeamError("directory exceeds the download limit", "team_project_archive_too_large", status=413)
-        except zipfile.BadZipFile as error:
-            raise TeamError("GitLab did not return a ZIP archive", "team_vcs_unreachable", status=502) from error
-        return _remote_archive_response(where, data)
+            prefix = upstream.read(4)
+        except OSError as error:
+            upstream.close()
+            raise TeamError("could not read GitLab's ZIP", "team_vcs_unreachable", status=502) from error
+        if prefix not in (b"PK\x03\x04", b"PK\x05\x06"):
+            upstream.close()
+            raise TeamError("GitLab did not return a ZIP archive", "team_vcs_unreachable", status=502)
+
+        def chunks():
+            yield prefix
+            yield from iter(lambda: upstream.read(256 * 1024), b"")
+
+        headers = {"Cache-Control": "no-store",
+                   "Content-Disposition": _disposition(f"{posixpath.basename(where)}.zip")}
+        length = upstream.headers.get("Content-Length", "")
+        if length.isdigit():
+            headers["Content-Length"] = length
+        return FileDownload(chunks(), media_type="application/zip",
+                            headers=headers, close=upstream.close)
 
     @router.get("/v1/project-resources/{resource_id}/ssh/tree")
     def ssh_tree_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
@@ -933,18 +939,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                             headers={"Content-Length": str(len(data)), "Cache-Control": "no-store",
                                      "Content-Disposition": _disposition(posixpath.basename(path))})
 
-    @router.get("/v1/project-resources/{resource_id}/ssh/archive")
-    def ssh_archive_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
-        result = _ssh_files(ctx, resource_id, user["id"], path, action="archive")
-        buffer = BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            for entry in result["files"]:
-                name = entry["path"]
-                if "data_b64" in entry:
-                    archive.writestr(name, base64.b64decode(entry["data_b64"], validate=True))
-                else:
-                    archive.writestr(f"{name}/", b"")
-        return _remote_archive_response(path, buffer.getvalue())
+    @router.get("/v1/project-resources/{resource_id}/ssh/stat")
+    def ssh_stat_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        return ok(_ssh_files(ctx, resource_id, user["id"], path, action="stat"))
+
+    @router.get("/v1/project-resources/{resource_id}/ssh/chunk")
+    def ssh_chunk_route(resource_id: str, path: str, offset: int = Query(ge=0, le=2**53 - 1),
+                        user: dict[str, Any] = Depends(current_user)) -> Any:
+        return ok(_ssh_files(ctx, resource_id, user["id"], path, action="chunk", offset=offset))
 
     # ----- 节点 -----
 
