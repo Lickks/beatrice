@@ -49,6 +49,7 @@ interface TextLightboxProps {
   fileName?: string;
   /** Optional 1-based line number parsed from markdown file references. */
   initialLine?: number;
+  initialHeadingId?: string;
   /**
    * F6 — focus return target. The lightbox restores keyboard focus to this
    * element when closed (Esc / backdrop click), per spec "关闭后焦点回到入口
@@ -113,7 +114,7 @@ type LoadState =
   | { phase: 'oversize'; size: number; limitMb: number }
   | { phase: 'error'; message: string };
 
-export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onClose }: TextLightboxProps) {
+export function TextLightbox({ filePath, fileName, initialLine, initialHeadingId, triggerRef, onClose }: TextLightboxProps) {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>({ phase: 'loading' });
@@ -304,6 +305,21 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
     };
   }, [filePath, remoteOrigin, sessionFileCtx.workingDir, t]);
 
+
+  useEffect(() => {
+    if (!contentReady || loadState.phase !== 'ready' || renderable.kind !== 'markdown' || !initialHeadingId) return;
+
+    const raf = requestAnimationFrame(() => {
+      const scroller = bodyScrollRef.current;
+      if (!scroller) return;
+      const headings = scroller.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
+      const heading = Array.from(headings).find((element) => element.id === initialHeadingId);
+      if (heading) {
+        scroller.scrollTop += heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [contentReady, loadState, renderable.kind, initialHeadingId]);
 
   useEffect(() => {
     if (!contentReady || loadState.phase !== 'ready') return;

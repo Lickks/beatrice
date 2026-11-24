@@ -131,6 +131,32 @@ describe('classifyMarkdownLinkTarget', () => {
     });
   });
 
+  it.each([
+    ['/repo/docs/开发手册.md', '开发任务的-linux-桌面自测'],
+    ['docs/guide.md', 'installation'],
+    ['file:///C:/repo/readme.markdown', '中文章节'],
+  ])('separates the heading fragment from the filesystem path %s', (path, headingId) => {
+    const href = `${path}#${encodeURIComponent(headingId)}`;
+    expect(classifyMarkdownLinkTarget(href)).toEqual({
+      kind: 'local-candidate',
+      originalHref: href,
+      href: path,
+      localKind: 'text',
+      headingId,
+    });
+  });
+
+  it('preserves URL fragments and hash characters in non-Markdown file paths', () => {
+    expect(classifyMarkdownLinkTarget('https://example.com/guide.md#install')).toEqual({
+      kind: 'external',
+      href: 'https://example.com/guide.md#install',
+    });
+    expect(classifyMarkdownLinkTarget('/repo/a#b.txt')).toMatchObject({
+      kind: 'local-candidate',
+      href: '/repo/a#b.txt',
+    });
+  });
+
   it('keeps bare filenames as resolvable code references instead of unsafe external links', () => {
     expect(classifyMarkdownLinkTarget('MarkdownRenderer.tsx')).toEqual({
       kind: 'local-candidate',

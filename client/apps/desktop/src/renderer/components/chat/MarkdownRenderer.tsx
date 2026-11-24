@@ -1303,6 +1303,8 @@ function shouldRenderCodeReferenceLabel(target: MarkdownTarget, children: ReactN
   return false;
 }
 
+type TextPreviewFile = { path: string; name: string; line?: number; headingId?: string };
+
 function isResolvedForTarget(
   resolved: MarkdownTarget | null,
   target: MarkdownTarget,
@@ -1311,7 +1313,8 @@ function isResolvedForTarget(
   return (
     resolved.href === target.href &&
     resolved.line === target.line &&
-    resolved.column === target.column
+    resolved.column === target.column &&
+    resolved.headingId === target.headingId
   );
 }
 
@@ -1339,6 +1342,7 @@ function resolvedLocalFromResult(
         : localKindFromAbsPath(result.absPath, target.localKind),
     ...(target.line !== undefined ? { line: target.line } : {}),
     ...(target.column !== undefined ? { column: target.column } : {}),
+    ...(target.headingId !== undefined ? { headingId: target.headingId } : {}),
   };
 }
 
@@ -1447,7 +1451,7 @@ async function activateResolvedLocalTarget(
     sidebarTargetSessionId?: string;
   },
   setLightboxSrc: (src: string) => void,
-  setTextLightboxFile: (file: { path: string; name: string; line?: number } | null) => void,
+  setTextLightboxFile: (file: TextPreviewFile | null) => void,
   setModelLightboxPath: (absPath: string | null) => void,
 ): Promise<void> {
   const remoteOrigin = isRemoteFileOrigin(ctx.origin) ? ctx.origin : null;
@@ -1513,7 +1517,8 @@ async function activateResolvedLocalTarget(
   setTextLightboxFile({
     path: target.absPath,
     name: basename(target.absPath),
-    ...(target.line !== undefined ? { line: target.line } : {}),
+    line: target.line,
+    headingId: target.headingId,
   });
 }
 
@@ -1521,7 +1526,7 @@ async function activateResolvedLocalTarget(
 export function QuestionReferenceText({ text, onPreviewOpenChange }: { text: string; onPreviewOpenChange?: (open: boolean) => void }) {
   const ctx = useChatSessionFile();
   const [image, setImage] = useState<string | null>(null);
-  const [file, setFile] = useState<{ path: string; name: string; line?: number } | null>(null);
+  const [file, setFile] = useState<TextPreviewFile | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const previewOpen = !!(image || file || model);
   useEffect(() => {
@@ -1547,7 +1552,7 @@ export function QuestionReferenceText({ text, onPreviewOpenChange }: { text: str
       >{part.text}</MarkdownTargetLink>
     ) : part.text)}
     {image && <ImageLightbox src={image} onClose={() => setImage(null)} />}
-    {file && <TextLightbox filePath={file.path} fileName={file.name} initialLine={file.line} onClose={() => setFile(null)} />}
+    {file && <TextLightbox filePath={file.path} fileName={file.name} initialLine={file.line} initialHeadingId={file.headingId} onClose={() => setFile(null)} />}
     {model && <ModelLightbox source={{ kind: 'local', absPath: model }} onClose={() => setModel(null)} />}
   </>;
 }
@@ -1574,7 +1579,7 @@ function MarkdownTargetLink({
   isStreaming: boolean;
   localFileRefs?: readonly KnownLocalFileRef[];
   setLightboxSrc: (src: string) => void;
-  setTextLightboxFile: (file: { path: string; name: string; line?: number } | null) => void;
+  setTextLightboxFile: (file: TextPreviewFile | null) => void;
   setModelLightboxPath: (absPath: string | null) => void;
   anchorProps: Record<string, unknown>;
   allowPrivilegedLinks: boolean;
@@ -1703,7 +1708,7 @@ function MarkdownTargetLink({
           localKind={target.localKind}
           line={target.line}
           column={target.column}
-          href={target.href}
+          href={target.headingId !== undefined ? href ?? target.href : target.href}
           onOpen={openResolvedTarget}
           anchorProps={anchorProps}
           sessionId={sessionId}
@@ -1736,7 +1741,7 @@ function MarkdownTargetLink({
   return (
     <>
     <a
-      href={target.href}
+      href={target.kind === 'local-candidate' && target.headingId !== undefined ? target.originalHref : target.href}
       className={MARKDOWN_LINK_CLASS}
       onKeyDown={activateInlineLinkFromKeyboard}
       onClick={async (e) => {
@@ -1789,7 +1794,7 @@ function InlineCodeWithTarget({
   isStreaming: boolean;
   props: Record<string, unknown>;
   setLightboxSrc: (src: string) => void;
-  setTextLightboxFile: (file: { path: string; name: string; line?: number } | null) => void;
+  setTextLightboxFile: (file: TextPreviewFile | null) => void;
   setModelLightboxPath: (absPath: string | null) => void;
   /** 当前会话 id;透传给 FileTargetChip 的"打开方式"菜单。 */
   sessionId?: string;
@@ -1940,11 +1945,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
     [sessionFileCtx],
   );
   // F1: text-local <a> click → open TextLightbox with the resolved abs path.
-  const [textLightboxFile, setTextLightboxFile] = useState<{
-    path: string;
-    name: string;
-    line?: number;
-  } | null>(null);
+  const [textLightboxFile, setTextLightboxFile] = useState<TextPreviewFile | null>(null);
   // model-local chip/link click → in-app 3D preview (ModelLightbox, local mode).
   const [modelLightboxPath, setModelLightboxPath] = useState<string | null>(null);
   // workingDir and localFileRefs are stable within a session lifecycle — they
@@ -2203,6 +2204,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
           filePath={textLightboxFile.path}
           fileName={textLightboxFile.name}
           initialLine={textLightboxFile.line}
+          initialHeadingId={textLightboxFile.headingId}
           onClose={() => setTextLightboxFile(null)}
         />
       )}

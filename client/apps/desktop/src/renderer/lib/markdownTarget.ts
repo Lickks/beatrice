@@ -7,6 +7,7 @@ import {
   type KnownLocalFileRef,
   type LocalHrefKind,
 } from './localPathResolver';
+import { detectRenderable } from './textPreview';
 
 const HTTP_URL_RE = /^https?:\/\//i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
@@ -44,6 +45,7 @@ export type MarkdownTarget =
       localKind: MarkdownLocalKind;
       line?: number;
       column?: number;
+      headingId?: string;
     }
   | {
       kind: 'local-candidate';
@@ -52,6 +54,7 @@ export type MarkdownTarget =
       localKind: MarkdownLocalKind;
       line?: number;
       column?: number;
+      headingId?: string;
     }
   | {
       kind: 'code-reference';
@@ -159,9 +162,10 @@ function classifyLocalCandidate(
   href: string,
   localKind: MarkdownLocalKind,
   files?: readonly KnownLocalFileRef[],
+  headingId?: string,
 ): MarkdownTarget {
   const knownPath = resolveKnownLocalFileHref(href, files);
-  const lineInfo = splitLocalLineSuffix(originalHref);
+  const lineInfo = headingId === undefined ? splitLocalLineSuffix(originalHref) : {};
   if (knownPath) {
     return {
       kind: 'resolved-local',
@@ -170,6 +174,7 @@ function classifyLocalCandidate(
       localKind,
       ...(lineInfo.line !== undefined ? { line: lineInfo.line } : {}),
       ...(lineInfo.column !== undefined ? { column: lineInfo.column } : {}),
+      ...(headingId !== undefined ? { headingId } : {}),
     };
   }
   return {
@@ -179,6 +184,7 @@ function classifyLocalCandidate(
     localKind,
     ...(lineInfo.line !== undefined ? { line: lineInfo.line } : {}),
     ...(lineInfo.column !== undefined ? { column: lineInfo.column } : {}),
+    ...(headingId !== undefined ? { headingId } : {}),
   };
 }
 
@@ -280,6 +286,16 @@ export function classifyMarkdownLinkTarget(
 
   if (hasUnsupportedScheme(raw)) {
     return { kind: 'plain-text', href: raw, reason: 'unsupported-scheme' };
+  }
+
+  // Markdown 文件的章节片段随预览传递，文件查询只使用路径。
+  const fragmentStart = raw.indexOf('#');
+  if (fragmentStart > 0) {
+    const fileHref = raw.slice(0, fragmentStart);
+    if (detectRenderable(fileHref).kind === 'markdown' &&
+        classifyMarkdownHref(fileHref) === 'text-local') {
+      return classifyLocalCandidate(raw, fileHref, 'text', files, decodeAnchorId(raw.slice(fragmentStart + 1)));
+    }
   }
 
   const lineInfo = splitLocalLineSuffix(raw);

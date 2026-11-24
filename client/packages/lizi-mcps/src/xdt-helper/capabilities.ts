@@ -77,7 +77,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '与 Claude Code / Codex agent 实时对话,支持代码执行、工具调用、图片与文件输入。',
     detail: [
       `${BRAND_NAME} 的核心入口, 两套 agent 在同一个对话界面里用:基于 Claude Agent SDK 接入 Claude Code, 基于自建 AppServer 桥接入 Codex。两者的 agent 进程都由 ${BRAND_NAME} Server 托管(Claude 走 cc-mgr, Codex 走 per-operator 的 codex app-server daemon), 桌面端只负责界面与交互。`,
-      '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
+      '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。工作区文件链接支持 :行号 定位，Markdown 文件也支持 #章节锚点。',
       '选中聊天里自己已发送的文字，可用浮条按钮把它引用到当前任务或对话的输入框。',
       'Solo 在宽窗口底栏点「问 Beatrice」可打开浮窗新建会话。窄窗口使用右下角的圆形对话按钮。Solo 浮窗标题可切换历史对话，支持选择模型和权限，也可查看会话用量。宽窗口支持展开、还原与拖动边缘调整大小。',
       'Solo 的设置 → 通用 → 消息输入可选择运行中的默认发送方式：「等本轮结束」或「现在插话」。',
