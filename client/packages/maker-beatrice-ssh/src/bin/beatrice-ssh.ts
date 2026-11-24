@@ -23,8 +23,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 
 import { createBeatriceSshMcpServer, SSH_BUNDLE_VERSION } from '../mcp.js';
 import { startSshDaemon } from '../daemon/server.js';
-import { execOnRemote, SshDiagError } from '../ssh2/connect.js';
+import { execOnRemote, hostKeyFingerprint, openClient, SshDiagError } from '../ssh2/connect.js';
 import type { HostEntry, SshAuth } from '../hoststore.js';
+import { SshPool } from '../ssh2/pool.js';
+import { projectFiles } from '../ssh2/remotefs.js';
 
 export async function createBeatriceSshMcpServerStdio(opts?: {
   home?: string;
@@ -86,6 +88,38 @@ async function runProbe(): Promise<void> {
   }
 }
 
+/** Internal node worker. Project credentials arrive over a private stdin pipe. */
+async function runProjectFiles(): Promise<void> {
+  const home = os.homedir();
+  let fingerprint = '';
+  const pool = new SshPool({
+    home,
+    connect: (host, secret) => openClient({
+      host, home, secret, connectTimeoutMs: 12_000,
+      verifyHost: (key) => {
+        const presented = hostKeyFingerprint(key);
+        if (fingerprint && presented !== fingerprint) {
+          throw new SshDiagError('HOST_KEY_UNVERIFIED', 'SSH host key changed');
+        }
+        fingerprint = presented;
+        return true;
+      },
+    }),
+  });
+  try {
+    const { host, secret, root, path, action, max_bytes, fingerprint: pinned } = JSON.parse(await readStdin());
+    fingerprint = pinned;
+    const result = await projectFiles(pool, host, secret, root, path, action, max_bytes);
+    console.log(JSON.stringify({ ...result, fingerprint }));
+  } catch (error) {
+    const code = error instanceof SshDiagError && error.code === 'HOST_KEY_UNVERIFIED'
+      ? 'host_key_changed' : 'unavailable';
+    console.log(JSON.stringify({ error: code }));
+  } finally {
+    pool.closeAll();
+  }
+}
+
 /** Read `--flag value` from argv. */
 function argValue(flag: string): string | null {
   const idx = process.argv.indexOf(flag);
@@ -122,6 +156,10 @@ function main(): void {
   }
   if (process.argv.includes('--probe')) {
     void runProbe();
+    return;
+  }
+  if (process.argv.includes('--project-files')) {
+    void runProjectFiles();
     return;
   }
   if (process.argv.includes('--serve')) {

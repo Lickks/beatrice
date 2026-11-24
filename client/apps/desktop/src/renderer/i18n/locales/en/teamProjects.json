@@ -235,6 +235,11 @@
     "resource": "Resource",
     "path": "Path",
     "error": {
+      "team_ssh_machine_forbidden": "Only space owners, admins, and project leads with access to this project can browse this SSH machine.",
+      "team_project_ssh_no_login": "Edit the project resource and save its SSH login before browsing.",
+      "team_project_ssh_file_too_large": "This SSH file exceeds the 20 MiB limit.",
+      "team_project_ssh_host_key_changed": "The SSH host key changed. Verify the machine identity, then edit the resource and save its login again.",
+      "team_project_ssh_unavailable": "Could not read this SSH machine. Check the connection, directory, and remote account permissions, then try again.",
       "team_project_file_too_large": "A single file can be at most 512 MB",
       "team_project_files_quota": "The shared folder holds up to 2 GB and is full; delete some files you no longer need first"
     },

@@ -153,11 +153,22 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
 
         return handle
 
+    def team_project_ssh_files(params: dict[str, Any]) -> Any:
+        from awb_node.tools.sshhelper import SshHelperError
+
+        op = operator(params)
+        args = {key: params[key] for key in ("host", "secret", "root", "path", "action", "max_bytes", "fingerprint")}
+        try:
+            return node_router(node_ops).ssh_helper.project_files(op, args)
+        except SshHelperError as error:
+            raise NodeOpsError(error.message, error.code) from error
+
     handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
         "team_oneshot": team_oneshot,
         "team_draft": team_draft,
         "team_models": team_models,
         "team_quota_charge": team_quota_charge,
+        "team_project_ssh_files": team_project_ssh_files,
     }
     for name in _SSH_METHODS:
         handlers[f"team_ssh_host_{name}"] = ssh_handler(name)

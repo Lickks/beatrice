@@ -230,6 +230,11 @@
     "resource": "資源",
     "path": "路徑",
     "error": {
+      "team_ssh_machine_forbidden": "只有有權存取專案的空間擁有者、管理員及專案負責人可以瀏覽這台 SSH 機器。",
+      "team_project_ssh_no_login": "請先編輯專案資源，儲存這台 SSH 機器的登入資訊。",
+      "team_project_ssh_file_too_large": "SSH 檔案超過 20 MiB，無法在這裡讀取。",
+      "team_project_ssh_host_key_changed": "SSH 主機指紋已變更。請核對機器身分，再編輯資源並重新儲存登入資訊。",
+      "team_project_ssh_unavailable": "無法讀取這台 SSH 機器。請檢查連線、目錄及遠端帳號的讀取權限後再試。",
       "team_project_file_too_large": "單一檔案不能超過 512 MB",
       "team_project_files_quota": "共享資料夾最多放 2 GB，已經放不下了，先刪掉一些不用的檔案"
     },

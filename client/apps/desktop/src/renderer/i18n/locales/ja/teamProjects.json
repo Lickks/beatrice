@@ -230,6 +230,11 @@
     "resource": "リソース",
     "path": "パス",
     "error": {
+      "team_ssh_machine_forbidden": "この SSH マシンを閲覧できるのは、プロジェクトにアクセスできるスペースの所有者、管理者、プロジェクト責任者のみです。",
+      "team_project_ssh_no_login": "プロジェクトリソースを編集して、この SSH マシンのログイン情報を保存してください。",
+      "team_project_ssh_file_too_large": "この SSH ファイルは上限の 20 MiB を超えています。",
+      "team_project_ssh_host_key_changed": "SSH ホスト鍵が変更されました。マシンの身元を確認し、リソースを編集してログイン情報を再保存してください。",
+      "team_project_ssh_unavailable": "SSH マシンを読み取れませんでした。接続、ディレクトリ、リモートアカウントの読み取り権限を確認してから再試行してください。",
       "team_project_file_too_large": "1 ファイルは 512 MB までです",
       "team_project_files_quota": "共有フォルダーは 2 GB までで、空きがありません。不要なファイルを先に削除してください"
     },

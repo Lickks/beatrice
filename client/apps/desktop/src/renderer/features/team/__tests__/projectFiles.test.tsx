@@ -184,7 +184,7 @@ describe('ProjectFilesPage', () => {
     expect(confirmFn).toHaveBeenCalled();
   });
 
-  it('git is read-only through GitLab; an SSH project only shows where it is', async () => {
+  it('git is read-only through GitLab', async () => {
     respond({
       '/team/v1/project-resources/rg/git/tree?path=': {
         entries: [
@@ -202,9 +202,18 @@ describe('ProjectFilesPage', () => {
     expect(screen.queryByRole('button', { name: /files.upload$/ })).toBeNull();
     fireEvent.click(screen.getByText('README.md'));
     expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rg/git/content?path=README.md' });
-    cleanup();
-    respond({});
+  });
+
+  it('browses a project SSH folder and previews its file through the read-only route', async () => {
+    const base = '/team/v1/project-resources/rh/ssh';
+    respond({
+      [`${base}/tree?path=`]: { entries: [{ path: 'logs', name: 'logs', kind: 'dir' }] },
+      [`${base}/tree?path=logs`]: { entries: [{ path: 'logs/report.txt', name: 'report.txt', kind: 'file' }] },
+    });
     renderAt('/team/s1/projects/p1/files?resource=rh');
-    expect((await screen.findByTestId('files-unbrowsable')).textContent).toContain('eda1:/data/chip');
+    fireEvent.click(await screen.findByRole('button', { name: 'logs' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'report.txt' }));
+    expect(previewed.current?.file).toMatchObject({ url: `${base}/content?path=logs%2Freport.txt` });
+    expect(screen.queryByRole('button', { name: /files.upload$/ })).toBeNull();
   });
 });

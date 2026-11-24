@@ -1549,7 +1549,8 @@ _RESOURCE_PROPS = {
     # SVN 暂时隐藏（ADR-0039）：员工不能挂 SVN 仓库
     "kind": _p("string", "awb (a shared folder kept by Beatrice, or a Git repository checked out per task on its own "
                "branch) or ssh (a remote machine every digital employee working in this project can reach with "
-               "beatrice_ssh during its runs, with the login stored on the project; it is not a working directory)",
+               "beatrice_ssh during its runs, with the login stored on the project; authorized owners, admins, and project "
+               "leads can browse it read-only in the project Files page; it is not a working directory)",
                enum=["awb", "ssh"]),
     "ref": _p("object", "awb: {source: shared} for the project's shared folder (one per project; files are managed "
               "with the project_file_* tools), {source: git, git_url, ref?} for an existing repository, or {source: "

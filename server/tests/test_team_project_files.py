@@ -16,7 +16,7 @@ import pytest
 from awb_cp.team import models as tm
 from awb_cp.team import project_files, vcs
 from awb_cp.team.core import iso
-from test_team_projects import call, setup
+from test_team_projects import MACHINE, call, setup
 
 
 def sha(data: bytes) -> str:
@@ -303,6 +303,33 @@ def test_git_tree_keeps_entries_when_a_blob_size_batch_fails(monkeypatch) -> Non
     assert batches == [[entry["path"] for entry in blobs[:50]], [entry["path"] for entry in blobs[50:100]]]
     assert [entry["path"] for entry in entries] == [entry["path"] for entry in blobs]
     assert [entry.get("size_bytes") for entry in entries] == [1] * 50 + [None] * 52
+
+def test_ssh_browse_pins_host_identity_on_the_resource(monkeypatch) -> None:
+    from awb_cp.team import employees
+
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "SSH"})
+    resource_path = f"/projects/{p['id']}/resources"
+    resource = call(x, "POST", resource_path, x.alice, {"kind": "ssh", "ref": MACHINE, "secret": "pw"})
+    tree = f"/project-resources/{resource['id']}/ssh/tree?path="
+    fingerprint = base64.b64encode(bytes(32)).decode()
+    pins = []
+
+    def node(ctx, user_id, method, args, **kwargs):
+        assert method == "team_project_ssh_files"
+        pins.append(args["fingerprint"])
+        return {"entries": [], "fingerprint": fingerprint}
+
+    monkeypatch.setattr(employees, "_node", node)
+
+    call(x, "PATCH", f"/projects/{p['id']}", x.bob,
+         {"lead_type": "member", "lead_id": x.bob["id"]}, status=403)
+    call(x, "GET", tree, x.alice)
+    call(x, "PATCH", f"/project-resources/{resource['id']}", x.alice,
+         {"ref": {**MACHINE, "dir": "/data/other"}})
+    call(x, "GET", tree, x.alice)
+    assert pins == ["", fingerprint]
+    assert "ssh_fingerprint" not in call(x, "GET", resource_path, x.alice)[0]["ref"]
 
 
 @pytest.mark.parametrize("raw", ["a", "a/b.txt", "中文/文件 名.md"])

@@ -5,7 +5,7 @@
  * - 列表：文件夹在前；每行名称、大小、最近谁改的、在哪个任务里改的、时间。点文件夹进去，点文件弹出团队附件那个预览
  *   （同一目录左右翻），Office 这类在预览里「用系统程序打开」。冲突时另存的副本带「副本」标记
  * - 共享文件夹：整个列表区能拖入本机文件 / 文件夹上传；每行「…」里下载、改名、看历史（可下载旧版、恢复）、删除
- * - Git 仓库：经空间连的 GitLab 只读浏览默认分支；连不上的仓库、SSH 机器只给地址
+ * - Git 仓库：经空间连的 GitLab 只读浏览默认分支；SSH 机器经执行节点只读浏览常用目录
  * - 别人（含数字员工运行结束同步）改了共享文件夹：实时事件 project_files:changed 到了就刷新
  */
 import { useQuery } from '@tanstack/react-query';
@@ -85,14 +85,16 @@ export function ProjectFilesPage() {
   const resources = useQuery(projectResourcesOptions(spaceId, projectId), teamQueryClient).data ?? NO_RESOURCES;
   const resource = resources.find((r) => r.id === params.get('resource')) ?? resources.find(isShared) ?? resources[0];
   const path = params.get('path') ?? '';
-  const shared = !!resource && isShared(resource);
-  const browsable = !!resource && (shared || isGit(resource));
+  const kind = resource?.kind === 'ssh' ? 'ssh' : resource && isShared(resource) ? 'shared' : 'git';
+  const shared = kind === 'shared';
+  const ssh = kind === 'ssh';
+  const browsable = !!resource && (shared || ssh || isGit(resource));
   const listing = useQuery(
     {
       queryKey: projectFileKeys.list(resource?.id ?? '', path),
       queryFn: () =>
         teamApi.get<{ entries: FileEntry[] }>(
-          `/team/v1/project-resources/${resource!.id}/${shared ? 'files' : 'git/tree'}?path=${encodeURIComponent(path)}`,
+          `/team/v1/project-resources/${resource!.id}/${shared ? 'files' : `${kind}/tree`}?path=${encodeURIComponent(path)}`,
         ),
       enabled: browsable,
     },
@@ -123,11 +125,21 @@ export function ProjectFilesPage() {
     setParams(p, { replace: true });
   };
 
-  const fail = (e: unknown) => {
-    const err = decodeTeamError(e);
-    const known = err.code === 'team_project_file_too_large' || err.code === 'team_project_files_quota';
-    toast.error(known ? t(`files.error.${err.code}`) : err.message);
+  const errorMessage = (error: unknown) => {
+    const { code, message } = decodeTeamError(error);
+    switch (code) {
+      case 'team_project_file_too_large':
+      case 'team_project_files_quota':
+      case 'team_ssh_machine_forbidden':
+      case 'team_project_ssh_no_login':
+      case 'team_project_ssh_file_too_large':
+      case 'team_project_ssh_host_key_changed':
+        return t(`files.error.${code}`);
+      default:
+        return ssh ? t('files.error.team_project_ssh_unavailable') : message;
+    }
   };
+  const fail = (error: unknown) => toast.error(errorMessage(error));
   const upload = async (paths: string[]) => {
     if (!resource || !paths.length) return;
     setBusy(true);
@@ -162,7 +174,7 @@ export function ProjectFilesPage() {
     const url =
       entry.kind === 'dir'
         ? `/team/v1/project-resources/${resource.id}/files/archive?path=${encodeURIComponent(entry.path)}`
-        : projectFileUrl(resource.id, shared ? 'shared' : 'git', entry.path);
+        : projectFileUrl(resource.id, kind, entry.path);
     void teamApi
       .saveProjectFile(url, entry.kind === 'dir' ? `${entry.name}.zip` : entry.name)
       .then((saved) => saved && toast.success(t('files.downloaded')), fail);
@@ -270,7 +282,7 @@ export function ProjectFilesPage() {
               {t('files.gitUnbrowsable', { detail: resourceSummary(resource, t).detail })}
             </p>
           ) : (
-            <LoadFailed message={decodeTeamError(listing.error).message} onRetry={() => void listing.refetch()} />
+            <LoadFailed message={errorMessage(listing.error)} onRetry={() => void listing.refetch()} />
           )
         )}
 
@@ -375,7 +387,7 @@ export function ProjectFilesPage() {
 
       {current && resource && (
         <AttachmentPreviewLayer
-          file={{ blob_id: '', url: projectFileUrl(resource.id, shared ? 'shared' : 'git', current.path), filename: current.name, content_type: '', size_bytes: current.size_bytes ?? 0 }}
+          file={{ blob_id: '', url: projectFileUrl(resource.id, kind, current.path), filename: current.name, content_type: '', size_bytes: current.size_bytes ?? 0 }}
           onClose={() => setPreview(null)}
           sequence={{
             index: preview!,

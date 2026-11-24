@@ -733,31 +733,76 @@ export async function readFileChunk(
     const size = Number(st.size ?? 0);
     const mtime = Math.floor(Number(st.mtime ?? 0));
     const take = Math.max(0, Math.min(want, size - start));
-    const buf = Buffer.alloc(take);
-    let filled = 0;
-    if (take > 0) {
-      const handle = await sftpCall<Buffer>((cb) => sftp.open(target, 'r', cb as never));
-      try {
-        while (filled < take) {
-          const read = await sftpCall<number>((cb) =>
-            sftp.read(handle, buf, filled, take - filled, start + filled, cb as never),
-          );
-          if (!read) break;
-          filled += read;
-        }
-      } finally {
-        await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
-      }
-    }
+    const data = await readSftpRange(sftp, target, start, take);
     return {
       path: target,
-      data: filled === take ? buf : buf.subarray(0, filled),
-      eof: start + filled >= size,
+      data,
+      eof: start + data.length >= size,
       size,
       mtime,
       transport: 'sftp' as const,
     };
   }, undefined, budget);
+}
+
+async function readSftpRange(sftp: SFTPWrapper, target: string, start: number, take: number): Promise<Buffer> {
+  const buf = Buffer.alloc(take);
+  if (take === 0) return buf;
+  const handle = await sftpCall<Buffer>((cb) => sftp.open(target, 'r', cb as never));
+  let filled = 0;
+  try {
+    while (filled < take) {
+      const read = await sftpCall<number>((cb) =>
+        sftp.read(handle, buf, filled, take - filled, start + filled, cb as never),
+      );
+      if (!read) break;
+      filled += read;
+    }
+  } finally {
+    await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
+  }
+  return filled === take ? buf : buf.subarray(0, filled);
+}
+
+/**
+ * Browse a project machine over a private, one-shot SFTP connection. Resolve
+ * both paths on the remote host so directory symlinks cannot leave the root.
+ */
+export function projectFiles(
+  pool: SshPool,
+  host: HostEntry,
+  secret: string,
+  rootPath: string,
+  relative: string,
+  action: 'list' | 'read',
+  maxBytes: number,
+) {
+  return pool.withSftp(host, async (sftp) => {
+    const root = await sftpCall<string>((cb) => sftp.realpath(rootPath || '.', cb));
+    const target = relative
+      ? await sftpCall<string>((cb) => sftp.realpath(`${root.replace(/\/$/, '')}/${relative}`, cb))
+      : root;
+    if (target !== root && !target.startsWith(`${root.replace(/\/$/, '')}/`)) {
+      return { error: 'outside_root' };
+    }
+    if (action === 'list') {
+      const entries = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) => sftp.readdir(target, cb));
+      return {
+        entries: entries.flatMap(({ filename, attrs }) => {
+          const kind = resolvedTypeFromMode(attrs.mode);
+          if (kind === 'link' || !filename || filename === '.' || filename === '..' || filename.includes('/')) return [];
+          return [{ name: filename, kind, size_bytes: attrs.size, mtime: attrs.mtime }];
+        }),
+      };
+    }
+
+    const attrs = await sftpCall<Stats>((cb) => sftp.stat(target, cb));
+    if (resolvedTypeFromMode(attrs.mode) !== 'file') return { error: 'not_file' };
+    if (attrs.size > maxBytes) return { error: 'too_large' };
+    const data = await readSftpRange(sftp, target, 0, attrs.size);
+    if (data.length !== attrs.size) return { error: 'file_changed' };
+    return { data_b64: data.toString('base64') };
+  }, secret, { timeoutMs: 30_000 });
 }
 
 /** What `ssh_write`'s overwrite guard turns into a refusal message for. */

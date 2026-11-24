@@ -171,6 +171,36 @@ class SshHelperHost:
         env["TMPDIR"] = str(home / "tmp")
         return env
 
+    @root_only
+    def project_files(self, op: Operator, args: dict[str, Any]) -> dict[str, Any]:
+        """Use a private pipe for stored project credentials and close the SSH connection after each request."""
+        bundle = self.bundle
+        ensure_os_tree(op, self._settings)
+        proc = spawn_as_operator(
+            self._settings,
+            op,
+            [self.node_bin, str(bundle), "--project-files"],
+            cwd=Path(op.personal_root),
+            env=self._build_env(op),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            include_agent_tools=False,
+            extra_ro_binds=[str(bundle)],
+            new_session=False,
+        )
+        try:
+            result, _ = proc.communicate(json.dumps(args).encode(), timeout=35)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return {"error": "unavailable"}
+        try:
+            payload = json.loads(result)
+        except ValueError:
+            return {"error": "unavailable"}
+        return payload if proc.returncode == 0 and isinstance(payload, dict) else {"error": "unavailable"}
+
     def _prepare_state_dir(self, op: Operator, sock: Path) -> None:
         """Create the socket dir owned by the operator, and clear a stale socket."""
         sock_dir = sock.parent

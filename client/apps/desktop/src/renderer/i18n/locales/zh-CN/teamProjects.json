@@ -230,6 +230,11 @@
     "resource": "资源",
     "path": "路径",
     "error": {
+      "team_ssh_machine_forbidden": "只有有权访问项目的空间所有者、管理员和项目负责人可以浏览这台 SSH 机器。",
+      "team_project_ssh_no_login": "请先编辑项目资源，保存这台 SSH 机器的登录信息。",
+      "team_project_ssh_file_too_large": "SSH 文件超过 20 MiB，无法在这里读取。",
+      "team_project_ssh_host_key_changed": "SSH 主机指纹已变化。请核对机器身份，再编辑资源并重新保存登录信息。",
+      "team_project_ssh_unavailable": "无法读取这台 SSH 机器。请检查连接、目录和远程账号的读取权限后重试。",
       "team_project_file_too_large": "单个文件不能超过 512 MB",
       "team_project_files_quota": "共享文件夹最多放 2 GB，已经放不下了，先删掉一些不用的文件"
     },

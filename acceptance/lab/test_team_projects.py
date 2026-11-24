@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from typing import Any, Iterator
+from urllib.parse import urlencode
 
 import pytest
 
-from lab import CP_URL, Node, Resp, acc_name, http
+from lab import CP_URL, Node, Resp, acc_name, http, target_sh
 
 
 def team(node: Node, method: str, path: str, body: Any = None, **kw: Any) -> Resp:
@@ -135,6 +136,44 @@ def test_ssh_machine_lifecycle(me: Node, space: str, project: str, tmp_account) 
     assert must(me, "GET", path)[0]["ref"]["dir"] == "/tmp/acc-other"
     must(me, "DELETE", f"/project-resources/{res['id']}")
     assert must(me, "GET", path) == []
+
+
+@pytest.mark.case("W-1186")
+def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_account) -> None:
+    from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+
+    folder = acc_name("ssh-browse")
+    remote_home = f"/home/{TARGET_USER}"
+    root = f"{remote_home}/{folder}"
+    filename = "报告.bin"
+    try:
+        assert target_sh(f"mkdir -p '{root}/验收' && printf '\\000test' > '{root}/验收/{filename}'")[0] == 0
+        ref = {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password", "dir": root}
+        machine = must(me, "POST", f"/projects/{project}/resources",
+                       {"kind": "ssh", "ref": ref, "secret": TARGET_PASSWORD})
+        resource = f"/project-resources/{machine['id']}"
+        tree = f"{resource}/ssh/tree?path="
+        nested = f"{resource}/ssh/tree?" + urlencode({"path": "验收"})
+        content = f"{resource}/ssh/content?" + urlencode({"path": f"验收/{filename}"})
+
+        assert [(e["name"], e["kind"]) for e in must(me, "GET", tree)["entries"]] == [("验收", "dir")]
+        assert must(me, "GET", nested)["entries"][0]["path"] == f"验收/{filename}"
+        downloaded = team(me, "GET", content, timeout=90)
+        assert (downloaded.status, downloaded.body) == (200, b"\x00test")
+
+        acct = tmp_account()
+        member = acct.login()
+        must(me, "POST", f"/spaces/{space}/members", {"user_id": acct.user_id, "role": "member"})
+        for path in (tree, content):
+            denied = team(member, "GET", path)
+            assert (denied.status, denied.code) == (403, "team_ssh_machine_forbidden"), denied.body
+        must(me, "PATCH", f"/projects/{project}", {"lead_type": "member", "lead_id": acct.user_id})
+        assert must(member, "GET", tree)["entries"][0]["name"] == "验收"
+
+        must(me, "PATCH", resource, {"ref": {**ref, "dir": ""}})
+        assert folder in [e["name"] for e in must(me, "GET", tree)["entries"]]
+    finally:
+        assert target_sh(f"rm -rf '{root}'")[0] == 0
 
 
 @pytest.mark.case("W-13")

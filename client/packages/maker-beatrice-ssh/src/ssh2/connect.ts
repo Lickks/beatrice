@@ -72,6 +72,8 @@ export interface ConnectOptions {
   home: string;
   /** Inline secret for unsaved probe; when omitted, read from keys/<id>. */
   secret?: string;
+  /** Project connections use a fingerprint pinned on the project resource. */
+  verifyHost?: (key: Buffer) => boolean;
   /** Connection timeout ms (default 20s). */
   connectTimeoutMs?: number;
   /** Per-stream output byte cap; default 512KB. */
@@ -96,7 +98,7 @@ export const KEEPALIVE_INTERVAL_MS = 15_000;
 export const KEEPALIVE_COUNT_MAX = 3;
 
 /** sha256 fingerprint of the SSH host key, matching ssh2's hostVerifier input. */
-function hostKeyFingerprint(key: Buffer): string {
+export function hostKeyFingerprint(key: Buffer): string {
   return createHash('sha256').update(key).digest('base64');
 }
 
@@ -148,7 +150,7 @@ export function openClient(
     host.auth === 'password'
       ? { password: secret }
       : { privateKey: secret };
-  const verifyHost = makeHostVerifier(home, host.host, host.port || 22);
+  const verifyHost = opts.verifyHost ?? makeHostVerifier(home, host.host, host.port || 22);
   let verificationError: unknown;
   return new Promise<Client>((resolve, reject) => {
     client

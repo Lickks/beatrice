@@ -8,6 +8,7 @@
   共享文件夹里已经被别人改过就回 409 ``team_project_file_conflict``，由节点先做三方合并、合不了再另存副本
 - 成员：桌面「项目文件」页浏览、上传（覆盖，留历史）、下载、建文件夹、改名、删除、看历史、恢复
 - Git 资源在同一个页面只读浏览默认分支：用空间连的 GitLab 的令牌调 GitLab 接口
+- SSH 机器经执行节点在配置的目录（未指定时为远程账号的主目录）内只读浏览
 
 桌面（团队空间成员）::
 
@@ -23,6 +24,8 @@
     POST   /team/v1/project-resources/{rid}/files/restore        {version_id}
     GET    /team/v1/project-resources/{rid}/git/tree?path=       Git 资源只读
     GET    /team/v1/project-resources/{rid}/git/content?path=
+    GET    /team/v1/project-resources/{rid}/ssh/tree?path=       SSH 机器只读
+    GET    /team/v1/project-resources/{rid}/ssh/content?path=
 
 节点::
 
@@ -40,6 +43,7 @@ import asyncio
 import base64
 import logging
 import posixpath
+import re
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -90,6 +94,9 @@ GIT_BLOB_SIZE_BATCH = 50
 GIT_BLOB_SIZE_BUDGET = 10.0
 
 log = logging.getLogger(__name__)
+
+#: SSH 文件经节点管理接口作为一次有上限的响应返回。
+MAX_SSH_FILE_BYTES = 20 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +632,65 @@ def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
     return chunks()
 
 
+def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, action: str) -> dict[str, Any]:
+    from awb_cp.team.employees import _node
+    from awb_cp.team.projects import _require_machine_role
+
+    with ctx.session() as session:
+        row = session.get(tm.TeamProjectResource, resource_id)
+        if row is None or row.kind != "ssh":
+            raise TeamNotFound("SSH machine not found", "team_project_files_not_found")
+        require_member(session, row.space_id, user_id)
+        access.require_resource(session, row, access.member(user_id), "team_project_files_not_found")
+        project = session.get(tm.TeamProject, row.project_id)
+        _require_machine_role(session, project, ACTOR_MEMBER, user_id, action="browse")
+        if not row.secret:
+            raise TeamError("save the SSH login on this project before browsing", "team_project_ssh_no_login")
+        ref = row.ref_json
+        args = {
+            "host": {"id": ref["host_id"], **{key: ref[key] for key in ("host", "port", "user", "auth")}},
+            "secret": row.secret,
+            "root": ref.get("dir", ""),
+            "path": path,
+            "action": action,
+            "max_bytes": MAX_SSH_FILE_BYTES,
+            "fingerprint": ref.get("ssh_fingerprint", ""),
+        }
+
+    if (not path and action == "read") or (path and
+            (len(path) > MAX_PATH or "\x00" in path or any(part in ("", ".", "..") for part in path.split("/")))):
+        raise TeamError("invalid SSH project path", "team_project_ssh_invalid_path")
+    result = _node(ctx, user_id, "team_project_ssh_files", args, timeout=45)
+    if result.get("error") == "host_key_changed":
+        raise TeamError("SSH host key changed", "team_project_ssh_host_key_changed", status=502)
+    if result.get("error") == "too_large":
+        raise TeamError("SSH project file exceeds 20 MiB", "team_project_ssh_file_too_large", status=413)
+    if result.get("error") == "outside_root":
+        raise TeamError("path is outside the SSH project directory", "team_project_ssh_invalid_path")
+    if result.get("error") == "not_file":
+        raise TeamNotFound("SSH project file not found", "team_project_files_not_found")
+    if result.get("error"):
+        raise TeamError("could not read the SSH machine", "team_project_ssh_unavailable", status=502)
+    # The worker does not trust the operator's writable known_hosts. Pin the
+    # first successful connection on the resource, serialized against another
+    # first browse or an edit while the request was on the wire.
+    fingerprint = result.pop("fingerprint", "")
+    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", fingerprint) or (args["fingerprint"] and fingerprint != args["fingerprint"]):
+        raise TeamError("invalid SSH host fingerprint", "team_project_ssh_unavailable", status=502)
+    if not args["fingerprint"]:
+        with ctx.session() as session:
+            current = session.get(tm.TeamProjectResource, resource_id, with_for_update=True)
+            if current is None or current.secret != args["secret"]:
+                raise TeamError("SSH machine changed; refresh and retry", "team_project_ssh_unavailable", status=409)
+            saved_ref = dict(current.ref_json)
+            pinned = saved_ref.pop("ssh_fingerprint", "")
+            if saved_ref != ref or (pinned and pinned != fingerprint):
+                raise TeamError("SSH machine changed; refresh and retry", "team_project_ssh_unavailable", status=409)
+            if not pinned:
+                current.ref_json = {**saved_ref, "ssh_fingerprint": fingerprint}
+    return result
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
     ctx.jobs.add("team-legacy-project-dirs", 300.0, lambda: convert_legacy_resources(ctx), threaded=True)
@@ -800,6 +866,28 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return FileDownload(iter((data,)), media_type="application/octet-stream",
                             headers={"Content-Length": str(len(data)),
                                      "Content-Disposition": _disposition(posixpath.basename(where))})
+
+    @router.get("/v1/project-resources/{resource_id}/ssh/tree")
+    def ssh_tree_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        result = _ssh_files(ctx, resource_id, user["id"], path, action="list")
+        entries = []
+        for entry in result["entries"]:
+            name = entry["name"]
+            item = {"name": name, "path": f"{path}/{name}" if path else name, "kind": entry["kind"],
+                     "size_bytes": entry["size_bytes"]}
+            if entry.get("mtime"):
+                item["updated_at"] = iso(datetime.fromtimestamp(entry["mtime"], timezone.utc))
+            entries.append(item)
+        entries.sort(key=lambda item: (item["kind"] != "dir", item["name"].casefold()))
+        return ok({"path": path, "entries": entries})
+
+    @router.get("/v1/project-resources/{resource_id}/ssh/content")
+    def ssh_content_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        result = _ssh_files(ctx, resource_id, user["id"], path, action="read")
+        data = base64.b64decode(result["data_b64"], validate=True)
+        return FileDownload(iter((data,)), media_type="application/octet-stream",
+                            headers={"Content-Length": str(len(data)), "Cache-Control": "no-store",
+                                     "Content-Disposition": _disposition(posixpath.basename(path))})
 
     # ----- 节点 -----
 

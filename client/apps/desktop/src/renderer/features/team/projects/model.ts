@@ -109,9 +109,9 @@ export function resourceMode(res: ResourceInput): 'worktree' | 'shared' | 'per_e
 }
 
 /** 项目文件的下载地址（主进程只放行这几种，见 main/team/ipc.ts projectFileUrl）。 */
-export function projectFileUrl(resourceId: string, kind: 'shared' | 'git', path: string, versionId?: string): string {
+export function projectFileUrl(resourceId: string, kind: 'shared' | 'git' | 'ssh', path: string, versionId?: string): string {
   const query = versionId ? `version_id=${encodeURIComponent(versionId)}` : `path=${encodeURIComponent(path)}`;
-  return `/team/v1/project-resources/${resourceId}/${kind === 'shared' ? 'files' : 'git'}/content?${query}`;
+  return `/team/v1/project-resources/${resourceId}/${kind === 'shared' ? 'files' : kind}/content?${query}`;
 }
 
 /** SVN 资源的地址（不是 SVN 资源返回 null） */

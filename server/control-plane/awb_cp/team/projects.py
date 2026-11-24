@@ -137,7 +137,7 @@ def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
         "project_id": row.project_id,
         "space_id": row.space_id,
         "kind": row.kind,
-        "ref": row.ref_json or {},
+        "ref": {key: value for key, value in (row.ref_json or {}).items() if key != "ssh_fingerprint"},
         # SSH 机器的密码 / 私钥只存不回；老资源没存凭证，员工各自登记同 host_id 的主机去连
         **({"has_secret": bool(row.secret)} if row.kind == "ssh" else {}),
         "label": row.label,
@@ -427,7 +427,8 @@ def _require_delete_role(session: Session, space_id: str, actor_type: str, actor
         raise TeamForbidden("owner or admin required", "team_admin_required")
 
 
-def _require_machine_role(session: Session, project: tm.TeamProject, actor_type: str, actor_id: str) -> None:
+def _require_machine_role(session: Session, project: tm.TeamProject, actor_type: str, actor_id: str,
+                          *, action: str = "set up") -> None:
     """SSH 机器的凭证给项目里所有数字员工用：只有 owner / admin 和真人项目负责人能填、能改。数字员工按它的所有者判，
     它自己当负责人不算（同工作流切换，只认真人负责人）。"""
     user_id = actor_id
@@ -437,7 +438,7 @@ def _require_machine_role(session: Session, project: tm.TeamProject, actor_type:
     if project.lead_type == "member" and project.lead_id == user_id:
         return
     if member_role(session, project.space_id, user_id) not in (ROLE_OWNER, ROLE_ADMIN):
-        raise TeamForbidden("only team-space owners or admins, or the project lead, can set up an SSH machine",
+        raise TeamForbidden(f"only team-space owners or admins, or the project lead, can {action} an SSH machine",
                             "team_ssh_machine_forbidden")
 
 
@@ -666,6 +667,13 @@ def update_project(
     lead = row.lead_type, row.lead_id
     if "lead_type" in fields or "lead_id" in fields:
         lead = _lead(session, row.space_id, fields.get("lead_type", row.lead_type), fields.get("lead_id", row.lead_id))
+    if lead != (row.lead_type, row.lead_id) and session.scalar(
+        select(tm.TeamProjectResource.id).where(
+            tm.TeamProjectResource.project_id == row.id, tm.TeamProjectResource.kind == "ssh",
+        ).limit(1).with_for_update()
+    ):
+        # A change of lead can grant access to the project's shared SSH login.
+        _require_machine_role(session, row, actor_type, actor_id, action="change the lead of a project with")
     requested = _member_ids(fields.get("member_ids", []), "member_ids")
     if visibility != old_visibility or (old_visibility == access.PRIVATE and (requested or lead != (row.lead_type, row.lead_id))):
         _require_access_manager(session, row, actor_type, actor_id)
@@ -812,9 +820,20 @@ def _insert_resource(
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
         position = parse_int(fields["position"], "position", lo=-INT32_MAX)
-    secret = (_ssh_secret(fields) if logged_in else
-              _prepare_machine(session, ctx, project, ref, _ssh_secret(fields), actor_type, actor_id)
-              ) if kind == "ssh" else None
+    secret = None
+    if kind == "ssh":
+        secret = _ssh_secret(fields)
+        if not logged_in:
+            project_id = project.id
+            lead = (project.lead_type, project.lead_id)
+            secret = _prepare_machine(session, ctx, project, ref, secret, actor_type, actor_id)
+            # The login probe released the transaction. Serialize with lead
+            # changes before granting the project access to the remote machine.
+            project = _locked_project(session, project_id)
+            _require_machine_role(session, project, actor_type, actor_id)
+            if lead != (project.lead_type, project.lead_id):
+                raise TeamConflict("the project lead changed; review and retry", "team_ssh_project_lead_changed")
+            _check_duplicate(session, project.id, kind, ref)
     row = tm.TeamProjectResource(
         id=new_id("tpr"),
         project_id=project.id,
@@ -874,8 +893,11 @@ def update_resource(
         if row.kind == "ssh":
             old = dict(row.ref_json or {})
             same_login = all(old.get(k) == ref[k] for k in ("host", "port", "user", "auth"))
-            secret = _prepare_machine(session, ctx, project, ref, _ssh_secret(fields),
+            supplied = _ssh_secret(fields)
+            secret = _prepare_machine(session, ctx, project, ref, supplied,
                                       actor_type, actor_id, keep=(row.secret or "") if same_login else "")
+            if same_login and not supplied and old.get("ssh_fingerprint"):
+                ref["ssh_fingerprint"] = old["ssh_fingerprint"]
             row.secret = secret
         row.ref_json = ref
     if "label" in fields:
