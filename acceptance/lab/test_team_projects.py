@@ -239,6 +239,32 @@ def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_acco
             target(f"userdel -fr '{remote_user}'", user="root")
 
 
+@pytest.mark.case("W-1190")
+def test_download_project_ssh_directory(me: Node, space: str, project: str) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+    from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+
+    root = f"/home/{TARGET_USER}/{acc_name('ssh-zip')}"
+    try:
+        assert target_sh(f"mkdir -p '{root}/folder/empty' && printf '\\000data' > '{root}/folder/example.bin'")[0] == 0
+        assert target_sh(f"ln -s /etc '{root}/folder/link'")[0] == 0
+        machine = must(me, "POST", f"/projects/{project}/resources", {
+            "kind": "ssh",
+            "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password", "dir": root},
+            "secret": TARGET_PASSWORD,
+        })
+        url = f"/project-resources/{machine['id']}/ssh/archive"
+        result = team(me, "GET", f"{url}?path=folder")
+        assert result.status == 200, result.body
+        with ZipFile(BytesIO(result.body)) as archive:
+            assert archive.read("example.bin") == b"\x00data"
+            assert set(archive.namelist()) == {"empty/", "example.bin"}
+        assert team(me, "GET", f"{url}?path=../").status == 400
+    finally:
+        assert target_sh(f"rm -rf '{root}'")[0] == 0
+
+
 @pytest.mark.case("W-1187")
 def test_pick_project_ssh_directory(me: Node, space: str, project: str, tmp_account) -> None:
     from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER

@@ -184,6 +184,20 @@ describe('ProjectFilesPage', () => {
     expect(confirmFn).toHaveBeenCalled();
   });
 
+  it.each([['rg', 'git'], ['rh', 'ssh']])('downloads read-only entries directly from %s', async (resource, kind) => {
+    const base = `/team/v1/project-resources/${resource}/${kind}`;
+    respond({ [`${base}/tree?path=`]: { entries: [
+      { path: 'reports', name: 'reports', kind: 'dir' },
+      { path: 'note.txt', name: 'note.txt', kind: 'file' },
+    ] } });
+    renderAt(`/team/s1/projects/p1/files?resource=${resource}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'files.downloadZip' }));
+    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/archive?path=reports`, 'reports.zip'));
+    fireEvent.click(screen.getByRole('button', { name: 'files.download', exact: true }));
+    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/content?path=note.txt`, 'note.txt'));
+    expect(screen.queryByRole('button', { name: /files.actions/ })).toBeNull();
+  });
+
   it('git sizes arrive after the list and are reused by blob ID in another directory', async () => {
     const base = '/team/v1/project-resources/rg/git';
     let finishSizes!: (value: { sizes: Record<string, number> }) => void;

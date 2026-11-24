@@ -172,7 +172,7 @@ export async function uploadFolderAsBlob(
 }
 
 /** 项目文件（共享文件夹 / Git 和 SSH 只读浏览）能下载的地址：只认这几种，渲染进程给的地址不可信 */
-const PROJECT_FILE_URL = /^\/team\/v1\/project-resources\/[A-Za-z0-9_-]+\/(files\/content|files\/archive|git\/content|ssh\/content)\?[^#\s]*$/;
+const PROJECT_FILE_URL = /^\/team\/v1\/project-resources\/[A-Za-z0-9_-]+\/(files\/content|files\/archive|git\/(?:content|archive)|ssh\/(?:content|archive))\?[^#\s]*$/;
 
 export function projectFileUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !PROJECT_FILE_URL.test(raw)) throw new TeamHttpError('invalid project file url', 'invalid_params', 400);

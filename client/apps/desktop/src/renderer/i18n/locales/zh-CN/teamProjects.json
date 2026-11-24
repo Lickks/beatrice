@@ -239,6 +239,8 @@
       "team_project_ssh_host_key_changed": "SSH 主机指纹已变化。请核对机器身份，再编辑资源并重新保存登录信息。",
       "team_project_ssh_unavailable": "无法读取这台 SSH 机器。请检查连接、目录和远程账号的读取权限后重试。",
       "team_project_file_too_large": "单个文件不能超过 512 MB",
+      "team_project_archive_too_large": "目录超出 ZIP 下载限制。请进入目录，分开下载较小的文件夹或文件。",
+      "team_project_archive_name_invalid": "目录包含 ZIP 下载不支持的文件名。请进入目录，单独下载所需文件。",
       "team_project_files_quota": "共享文件夹最多放 2 GB，已经放不下了，先删掉一些不用的文件"
     },
     "upload": "上传",

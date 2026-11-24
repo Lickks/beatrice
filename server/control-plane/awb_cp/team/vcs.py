@@ -167,6 +167,29 @@ def _gitlab_json_request(instance_url: str, token: str, method: str, path: str,
                         status=502) from error
 
 
+def gitlab_directory_archive(instance_url: str, token: str, project: str, ref: str, path: str,
+                             *, limit: int) -> bytes:
+    """Use the same repository/ref as the tree view. Bound the download before relaying it."""
+    from urllib.parse import quote, urlencode
+
+    query = {"path": path}
+    if ref:
+        query["sha"] = ref
+    url = f"{instance_url}/api/v4/projects/{quote(project, safe='')}/repository/archive.zip?{urlencode(query)}"
+    request = urllib.request.Request(url, headers={"Accept": "application/zip"}, method="GET")
+    request.add_unredirected_header("PRIVATE-TOKEN", token)
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:  # noqa: S310 - validated GitLab connection
+            data = response.read(limit + 1)
+    except urllib.error.HTTPError as error:
+        raise GitLabHTTPError(f"GitLab archive request returned HTTP {error.code}", error.code) from error
+    except OSError as error:
+        raise TeamError("could not download the directory from GitLab", "team_vcs_unreachable", status=502) from error
+    if len(data) > limit:
+        raise TeamError("directory exceeds the download limit", "team_project_archive_too_large", status=413)
+    return data
+
+
 def gitlab_blob_sizes(instance_url: str, token: str, project: str, ref: str, paths: list[str],
                       *, timeout: float) -> dict[str, int]:
     """查一批 Git blob 的字节数，以对象 ID 为键。"""

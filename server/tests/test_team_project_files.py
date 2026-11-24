@@ -287,6 +287,25 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
     call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.carol, status=404)
 
 
+    def fake_archive(request, *, timeout):
+        assert request.full_url == "http://gitlab.x/api/v4/projects/grp%2Fapp/repository/archive.zip?path=src"
+        assert dict(request.header_items())["Private-token"] == "t"
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("app-main/src/readme.md", b"app")
+        return io.BytesIO(data.getvalue())
+
+    monkeypatch.setattr(vcs.urllib.request, "urlopen", fake_archive)
+    archive_path = f"/project-resources/{r['id']}/git/archive?path=src"
+    call(x, "GET", archive_path, x.carol, status=404)
+    downloaded = x.h.client.get(f"/team/v1{archive_path}", headers=x.bob["headers"])
+    assert downloaded.status_code == 200
+    assert downloaded.headers["content-disposition"] == 'attachment; filename="src.zip"'
+    with zipfile.ZipFile(io.BytesIO(downloaded.content)) as contents:
+        assert contents.read("app-main/src/readme.md") == b"app"
+    monkeypatch.setattr(project_files, "MAX_REMOTE_ARCHIVE_BYTES", 1)
+    call(x, "GET", archive_path, x.bob, status=413)
+
 def test_git_sizes_preserves_completed_batches_when_a_later_batch_fails(monkeypatch) -> None:
     blobs = [{"id": str(i), "path": f"src/{i:03}.txt", "name": f"{i:03}.txt", "type": "blob"}
              for i in range(102)]

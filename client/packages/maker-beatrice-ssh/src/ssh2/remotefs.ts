@@ -764,6 +764,42 @@ async function readSftpRange(sftp: SFTPWrapper, target: string, start: number, t
   return filled === take ? buf : buf.subarray(0, filled);
 }
 
+async function projectArchive(sftp: SFTPWrapper, target: string, maxBytes: number) {
+  const files: Array<{ path: string; data_b64?: string }> = [];
+  const directories = [''];
+  const prefix = target.replace(/\/$/, '');
+  let remaining = maxBytes;
+  for (const directory of directories) {
+    const absolute = directory ? `${prefix}/${directory}` : target;
+    if (await sftpCall<string>((cb) => sftp.realpath(absolute, cb)) !== absolute) return { error: 'outside_root' };
+    const entries = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) => sftp.readdir(absolute, cb));
+    for (const { filename, attrs } of entries) {
+      const kind = resolvedTypeFromMode(attrs.mode);
+      if (kind === 'link' || filename === '.' || filename === '..') continue;
+      if (!filename || /[\x00-\x1f/\\:<>|?*"]/u.test(filename) || /[. ]$/.test(filename)) {
+        return { error: 'archive_name_invalid' };
+      }
+      const path = directory ? `${directory}/${filename}` : filename;
+      if (files.length >= 1000 || path.length > 512) return { error: 'archive_too_large' };
+      if (kind === 'dir') {
+        directories.push(path);
+        files.push({ path });
+        continue;
+      }
+      const child = `${prefix}/${path}`;
+      if (await sftpCall<string>((cb) => sftp.realpath(child, cb)) !== child) return { error: 'outside_root' };
+      if (!Number.isSafeInteger(attrs.size) || attrs.size < 0 || attrs.size > remaining) {
+        return { error: 'archive_too_large' };
+      }
+      const data = await readSftpRange(sftp, child, 0, attrs.size);
+      if (data.length !== attrs.size) return { error: 'file_changed' };
+      remaining -= data.length;
+      files.push({ path, data_b64: data.toString('base64') });
+    }
+  }
+  return { files };
+}
+
 /**
  * Browse a project machine over a private SFTP connection. Resolve
  * both paths on the remote host so directory symlinks cannot leave the root.
@@ -774,7 +810,7 @@ export function projectFiles(
   secret: string,
   rootPath: string,
   relative: string,
-  action: 'list' | 'read',
+  action: 'list' | 'read' | 'archive',
   maxBytes: number,
 ) {
   return pool.withSftp(host, async (sftp) => {
@@ -785,6 +821,7 @@ export function projectFiles(
     if (target !== root && !target.startsWith(`${root.replace(/\/$/, '')}/`)) {
       return { error: 'outside_root' };
     }
+    if (action === 'archive') return projectArchive(sftp, target, maxBytes);
     if (action === 'list') {
       const entries = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) => sftp.readdir(target, cb));
       return {

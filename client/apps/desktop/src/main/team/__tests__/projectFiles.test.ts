@@ -53,7 +53,8 @@ import { projectFileUrl, uploadToSharedFolder } from '../ipc';
 describe('project files in main', () => {
   it('only accepts project file download urls', () => {
     for (const ok of ['/team/v1/project-resources/tpr_1/files/content?path=a.md', '/team/v1/project-resources/r/files/archive?path=',
-      '/team/v1/project-resources/r/git/content?path=src%2Fa.ts', '/team/v1/project-resources/r/ssh/content?path=logs%2Fa.txt']) {
+      '/team/v1/project-resources/r/git/content?path=src%2Fa.ts', '/team/v1/project-resources/r/ssh/content?path=logs%2Fa.txt',
+      '/team/v1/project-resources/r/git/archive?path=src', '/team/v1/project-resources/r/ssh/archive?path=logs']) {
       expect(projectFileUrl(ok)).toBe(ok);
     }
     for (const bad of ['/team/v1/blobs/x', 'http://evil/team/v1/project-resources/r/files/content?path=a', '/team/v1/project-resources/r/files?path=a',

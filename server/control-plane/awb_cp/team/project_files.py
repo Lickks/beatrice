@@ -25,8 +25,10 @@
     GET    /team/v1/project-resources/{rid}/git/tree?path=       Git 资源只读
     POST   /team/v1/project-resources/{rid}/git/sizes          {paths}
     GET    /team/v1/project-resources/{rid}/git/content?path=
+    GET    /team/v1/project-resources/{rid}/git/archive?path=
     GET    /team/v1/project-resources/{rid}/ssh/tree?path=       SSH 机器只读
     GET    /team/v1/project-resources/{rid}/ssh/content?path=
+    GET    /team/v1/project-resources/{rid}/ssh/archive?path=
 
 节点::
 
@@ -48,6 +50,7 @@ import re
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from time import monotonic
 from typing import Any, Iterator
 from urllib.parse import quote, urlparse
@@ -101,6 +104,7 @@ log = logging.getLogger(__name__)
 
 #: SSH 文件经节点管理接口作为一次有上限的响应返回。
 MAX_SSH_FILE_BYTES = 20 * 1024 * 1024
+MAX_REMOTE_ARCHIVE_BYTES = 20 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -657,16 +661,20 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
             "root": ref.get("dir", ""),
             "path": path,
             "action": action,
-            "max_bytes": MAX_SSH_FILE_BYTES,
+            "max_bytes": MAX_REMOTE_ARCHIVE_BYTES if action == "archive" else MAX_SSH_FILE_BYTES,
             "fingerprint": ref.get("ssh_fingerprint", ""),
         }
 
-    if (not path and action == "read") or (path and
+    if (not path and action in ("read", "archive")) or (path and
             (len(path) > MAX_PATH or "\x00" in path or any(part in ("", ".", "..") for part in path.split("/")))):
         raise TeamError("invalid SSH project path", "team_project_ssh_invalid_path")
     result = _node(ctx, user_id, "team_project_ssh_files", args, timeout=45)
     if result.get("error") == "host_key_changed":
         raise TeamError("SSH host key changed", "team_project_ssh_host_key_changed", status=502)
+    if result.get("error") == "archive_too_large":
+        raise TeamError("directory exceeds the download limit", "team_project_archive_too_large", status=413)
+    if result.get("error") == "archive_name_invalid":
+        raise TeamError("directory contains a filename that cannot be archived", "team_project_archive_name_invalid")
     if result.get("error") == "too_large":
         raise TeamError("SSH project file exceeds 20 MiB", "team_project_ssh_file_too_large", status=413)
     if result.get("error") == "outside_root":
@@ -697,6 +705,12 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
             if not pinned:
                 current.ref_json = {**saved_ref, "ssh_fingerprint": fingerprint}
     return result
+
+
+def _remote_archive_response(path: str, data: bytes) -> FileDownload:
+    return FileDownload(iter((data,)), media_type="application/zip",
+                        headers={"Content-Length": str(len(data)), "Cache-Control": "no-store",
+                                 "Content-Disposition": _disposition(f"{posixpath.basename(path)}.zip")})
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -882,6 +896,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                             headers={"Content-Length": str(len(data)),
                                      "Content-Disposition": _disposition(posixpath.basename(where))})
 
+    @router.get("/v1/project-resources/{resource_id}/git/archive")
+    def git_archive_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        from awb_cp.team import vcs
+
+        target = git_target_for_member(resource_id, user["id"])
+        where = norm_path(path)
+        data = vcs.gitlab_directory_archive(*target, where, limit=MAX_REMOTE_ARCHIVE_BYTES)
+        try:
+            with zipfile.ZipFile(BytesIO(data)) as archive:
+                if sum(entry.file_size for entry in archive.infolist()) > MAX_REMOTE_ARCHIVE_BYTES:
+                    raise TeamError("directory exceeds the download limit", "team_project_archive_too_large", status=413)
+        except zipfile.BadZipFile as error:
+            raise TeamError("GitLab did not return a ZIP archive", "team_vcs_unreachable", status=502) from error
+        return _remote_archive_response(where, data)
+
     @router.get("/v1/project-resources/{resource_id}/ssh/tree")
     def ssh_tree_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         result = _ssh_files(ctx, resource_id, user["id"], path, action="list")
@@ -903,6 +932,19 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return FileDownload(iter((data,)), media_type="application/octet-stream",
                             headers={"Content-Length": str(len(data)), "Cache-Control": "no-store",
                                      "Content-Disposition": _disposition(posixpath.basename(path))})
+
+    @router.get("/v1/project-resources/{resource_id}/ssh/archive")
+    def ssh_archive_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        result = _ssh_files(ctx, resource_id, user["id"], path, action="archive")
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for entry in result["files"]:
+                name = entry["path"]
+                if "data_b64" in entry:
+                    archive.writestr(name, base64.b64decode(entry["data_b64"], validate=True))
+                else:
+                    archive.writestr(f"{name}/", b"")
+        return _remote_archive_response(path, buffer.getvalue())
 
     # ----- 节点 -----
 

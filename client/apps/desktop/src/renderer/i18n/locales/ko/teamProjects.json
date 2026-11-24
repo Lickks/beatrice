@@ -239,6 +239,8 @@
       "team_project_ssh_host_key_changed": "SSH 호스트 키가 변경되었습니다. 머신의 신원을 확인한 뒤 리소스를 편집하고 로그인 정보를 다시 저장하세요.",
       "team_project_ssh_unavailable": "SSH 머신을 읽을 수 없습니다. 연결, 디렉터리, 원격 계정의 읽기 권한을 확인한 후 다시 시도하세요.",
       "team_project_file_too_large": "파일 하나는 512MB를 넘을 수 없습니다",
+      "team_project_archive_too_large": "디렉터리가 ZIP 다운로드 한도를 초과했습니다. 더 작은 폴더나 파일을 각각 다운로드하세요.",
+      "team_project_archive_name_invalid": "압축할 수 없는 파일 이름이 있습니다. 필요한 파일을 개별적으로 다운로드하세요.",
       "team_project_files_quota": "공유 폴더는 최대 2GB이며 공간이 없습니다. 먼저 필요 없는 파일을 삭제하세요"
     },
     "upload": "업로드",

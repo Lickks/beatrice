@@ -9,7 +9,7 @@
  * - 别人（含数字员工运行结束同步）改了共享文件夹：实时事件 project_files:changed 到了就刷新
  */
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, MoreHorizontal, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -204,6 +204,8 @@ export function ProjectFilesPage() {
     switch (code) {
       case 'team_project_file_too_large':
       case 'team_project_files_quota':
+      case 'team_project_archive_too_large':
+      case 'team_project_archive_name_invalid':
       case 'team_ssh_machine_forbidden':
       case 'team_project_ssh_no_login':
       case 'team_project_ssh_file_too_large':
@@ -247,7 +249,7 @@ export function ProjectFilesPage() {
     if (!resource) return;
     const url =
       entry.kind === 'dir'
-        ? `/team/v1/project-resources/${resource.id}/files/archive?path=${encodeURIComponent(entry.path)}`
+        ? `/team/v1/project-resources/${resource.id}/${shared ? 'files' : kind}/archive?path=${encodeURIComponent(entry.path)}`
         : projectFileUrl(resource.id, kind, entry.path);
     void teamApi
       .saveProjectFile(url, entry.kind === 'dir' ? `${entry.name}.zip` : entry.name)
@@ -424,36 +426,41 @@ export function ProjectFilesPage() {
                   )}
                 </span>
                 <span className="text-xs text-[var(--text-secondary)]">{when(entry.updated_at)}</span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('files.actions', { name: entry.name })}>
-                      <MoreHorizontal size={14} />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {(shared || entry.kind === 'file') && (
+                {shared ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('files.actions', { name: entry.name })}>
+                        <span aria-hidden="true" className="text-base leading-none">…</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => download(entry)}>
                         <Download size={14} /> {entry.kind === 'dir' ? t('files.downloadZip') : t('files.download')}
                       </DropdownMenuItem>
-                    )}
-                    {shared && (
-                      <>
-                        <DropdownMenuItem onSelect={() => setDialog({ kind: 'rename', entry })}>
-                          <Pencil size={14} /> {t('files.rename')}
+                      <DropdownMenuItem onSelect={() => setDialog({ kind: 'rename', entry })}>
+                        <Pencil size={14} /> {t('files.rename')}
+                      </DropdownMenuItem>
+                      {entry.kind === 'file' && (
+                        <DropdownMenuItem onSelect={() => setDialog({ kind: 'history', entry })}>
+                          <History size={14} /> {t('files.history')}
                         </DropdownMenuItem>
-                        {entry.kind === 'file' && (
-                          <DropdownMenuItem onSelect={() => setDialog({ kind: 'history', entry })}>
-                            <History size={14} /> {t('files.history')}
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="danger" onSelect={() => void remove(entry)}>
-                          <Trash2 size={14} /> {t('files.delete')}
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="danger" onSelect={() => void remove(entry)}>
+                        <Trash2 size={14} /> {t('files.delete')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <Button
+                    size="xs" variant="secondary" tone="quiet" compact
+                    aria-label={t(entry.kind === 'dir' ? 'files.downloadZip' : 'files.download')}
+                    title={t(entry.kind === 'dir' ? 'files.downloadZip' : 'files.download')}
+                    onClick={() => download(entry)}
+                  >
+                    <Download size={14} />
+                  </Button>
+                )}
               </div>
             ))}
             {shared && <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-secondary)]">{t('files.dropHint')}</p>}

@@ -115,7 +115,7 @@ type ProjectFileRequest = {
   secret: string;
   root: string;
   path: string;
-  action: 'list' | 'read';
+  action: 'list' | 'read' | 'archive';
   max_bytes: number;
   fingerprint: string;
 };
