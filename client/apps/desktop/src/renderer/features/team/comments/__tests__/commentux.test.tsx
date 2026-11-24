@@ -589,19 +589,29 @@ describe('inbox corner character', () => {
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'n2', kind: 'error', body: 'failure.generic' })));
   });
 
-  it('notifies for the same chat while the window is in the background', async () => {
+  const chatReply = { chat_id: 'c7', notification_title: 'My chat', message: { id: 'm1', content: 'Reply' } };
+  const chatRoute = '/team/s2/chat?session=c7';
+
+  it.each([
+    [chatRoute, 'visible'],
+    [chatRoute, 'hidden'],
+    ['/cc-agent', 'visible'],
+  ] as const)('hands chat replies to desktop on %s when %s', async (path, visibilityState) => {
     answer({});
-    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-    render(<MemoryRouter initialEntries={['/team/s2/chat?session=c7']}><Host /></MemoryRouter>);
-    const payload = { chat_id: 'c7', notification_title: 'My chat', message: { id: 'm1', content: 'Reply' } };
-    act(() => events.handler?.({ type: 'chat:done', space_id: 's2', payload }));
-    expect(notify).not.toHaveBeenCalled();
-    visibility.mockReturnValue('hidden');
-    act(() => events.handler?.({ type: 'chat:done', space_id: 's2', payload }));
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibilityState);
+    render(<MemoryRouter initialEntries={[path]}><Host /></MemoryRouter>);
+    act(() => events.handler?.({ type: 'chat:done', space_id: 's2', payload: chatReply }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
-      itemId: 'chat:m1', route: '/team/s2/chat?session=c7',
+      itemId: 'chat:m1', kind: 'done', route: chatRoute,
     })));
-    visibility.mockRestore();
+  });
+
+  it.each(['system_notifications', 'chat_replies'])('suppresses chat replies when %s is muted', async (key) => {
+    answer({ [key]: 'muted' });
+    render(<MemoryRouter initialEntries={[chatRoute]}><Host /></MemoryRouter>);
+    await act(async () => events.handler?.({ type: 'chat:done', space_id: 's2', payload: chatReply }));
+    expect(get).toHaveBeenCalledWith('/team/v1/spaces/s2/notification-preferences');
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('stays quiet when the space is muted or while I am looking at that issue', async () => {

@@ -10,9 +10,10 @@
 // D-1980 浮动面板 / 「私聊」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标。
 // D-2247 回复里裸写的任务编号变成任务卡片；D-2258 连问 5 个列任务的问题，回复里卡片旁不再重复任务标题。
+// D-2298 前台对话回复触发真正的角落角色和完成音，点击回到该对话。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, openTeamQuickChat, PASSWORD, press, quickChatEntry, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, fake, go, openTeamQuickChat, PASSWORD, press, quickChatEntry, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -141,6 +142,45 @@ async function sendText(text) {
   await input().fill(text);
   await press(page.getByRole('button', { name: '发送', exact: true }));
 }
+
+test(acc.case('D-2298', '前台对话回复弹角落角色、播放完成音，点开原对话'), async () => {
+  await go(page, '#/settings?tab=general');
+  const modes = page.getByRole('radiogroup', { name: '选择角落角色提示方式', exact: true });
+  const previousMode = (await modes.getByRole('radio', { checked: true }).innerText()).trim();
+  cleanups.push(async () => {
+    await go(page, '#/settings?tab=general');
+    await press(modes.getByRole('radio', { name: previousMode, exact: true }));
+  });
+  await press(modes.getByRole('radio', { name: '始终弹出', exact: true }));
+
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, accName('notify-chat'));
+  const marker = accName('reply');
+  await page.bringToFront();
+  await input().focus();
+  await page.waitForFunction(() => document.hasFocus() && document.visibilityState === 'visible');
+  await sendText(fake({ text: marker }));
+
+  const { browser } = await app();
+  let corner;
+  await until(async () => {
+    corner = browser.contexts().flatMap((context) => context.pages())
+      .find((target) => target.url().startsWith('data:text/html') && target.url().includes('cindy-chibi-activate'));
+    if (!corner) return false;
+    return corner.evaluate(({ spaceName, reply }) => {
+      const audio = document.querySelector('#chime');
+      return document.visibilityState === 'visible' &&
+        document.querySelector('#source')?.textContent?.trim() === spaceName &&
+        document.querySelector('#body')?.textContent?.includes(reply) &&
+        audio?.src.startsWith('data:audio/mpeg;base64,') &&
+        audio.played.length > 0;
+    }, { spaceName: space.name, reply: marker });
+  }, '停在同一条对话时，角落角色未出现或完成音未开始播放', 90_000);
+
+  await go(page, '#/cc-agent');
+  await corner.click('#pet', { timeout: 3_000 });
+  await page.waitForURL((url) => url.hash === `#/team/${space.id}/chat?session=${chat.id}`, { timeout: 5_000 });
+});
 
 test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框、置顶、项目上下文、归档横幅、删除'), async () => {
   const { space, emp } = await spaceWithEmployee();
