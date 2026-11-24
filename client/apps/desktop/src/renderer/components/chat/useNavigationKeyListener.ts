@@ -33,7 +33,7 @@ export const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
 
 export function shouldHandleNavigationKey(key: string, target: EventTarget | null): boolean {
   if (!NAVIGATION_KEYS.has(key)) return false;
-  if (key === ' ' && target != null && isEditableKeyboardTarget(target)) return false;
+  if (key === ' ' && (isEditableKeyboardTarget(target) || (target instanceof Element && target.matches('input[type=checkbox]')))) return false;
   return true;
 }
 

@@ -101,7 +101,7 @@ export function PermissionPrompt({ permission, onRespond }: PermissionPromptProp
   const { toolName, input, title, displayName, description, suggestions, autoReviewUnavailable } = permission;
   // Auto 审阅故障降级来的确认卡：说明「不是模型判定危险，是审阅器没跑起来」。
   const promptDescription = autoReviewUnavailable
-    ? t('newChat.permissionPrompt.autoReviewUnavailable')
+    ? t(permission.autoReviewQuotaExhausted ? 'chat.remoteError.AUTO_REVIEW_UNAVAILABLE_QUOTA' : 'newChat.permissionPrompt.autoReviewUnavailable')
     : description;
 
   const displayTitle = displayName

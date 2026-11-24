@@ -2732,6 +2732,34 @@ describe('GoalController', () => {
     await local.controller.dispose();
   });
 
+  it('rearms Goal after an ordinary turn supersedes a locked preparation', async () => {
+    const preparing = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let prepares = 0;
+    const local = makeController({
+      beforeDispatchUserTurn: async () => {
+        if (++prepares !== 2) return;
+        preparing.resolve();
+        await resume.promise;
+      },
+    });
+    try {
+      await startGoal(local);
+      local.session.emitGoalTurn({ toolUse: true });
+      await Promise.race([preparing.promise, new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Goal continuation did not reach preparation')), 1_000))]);
+      local.session.emitGoalTurn({ origin: 'user', toolUse: true });
+      await tick();
+      expect(local.session.sends).toHaveLength(1);
+      resume.resolve();
+      await vi.waitFor(() => expect(local.session.sends).toHaveLength(2));
+      expect(await local.storage.get('s1')).toMatchObject({ status: 'active', turnsUsed: 1 });
+    } finally {
+      resume.resolve();
+      await local.controller.dispose();
+    }
+  });
+
   it('continues after queued ordinary input and counts only the Goal turn', async () => {
     let inputBlocked = false;
     const local = makeController({ ensureInputReady: async () => !inputBlocked, isInputBlocked: () => inputBlocked });

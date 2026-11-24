@@ -536,6 +536,13 @@
       "loggedOut": "Beatrice Server からログアウトしました"
     },
     "appearance": {
+      "conversationWidth": "会話の幅",
+      "conversationWidthOptions": {
+        "default": "既定",
+        "standard": "標準",
+        "wide": "ワイド"
+      },
+      "conversationWidthReset": "既定に戻す",
       "title": "外観",
       "modeLabel": "表示モード",
       "sidebarAndPanels": "サイドバーとパネル",
@@ -6816,6 +6823,9 @@
       "failed": "画像を生成できませんでした。もう一度お試しください"
     },
     "errorBanner": {
+      "accountUsageReached": "モデルの使用上限に達しました。",
+      "accountUsageReachedWithReset": "モデルの使用上限に達しました。{{resetAt}} にリセット予定です。",
+      "queuedSendRecovery": "メッセージは送信されませんでした。再試行を選択してください。",
       "chooseAvailableModel": "利用可能なモデルを選択",
       "replyFailed": "返信を完了できませんでした",
       "retryTitle": "最後のメッセージを再送信",
@@ -7485,6 +7495,7 @@
       "MCP_APPROVAL_AUTO_BLOCKED_AUTHORIZATION_CHANGED": "認可範囲が変わったため、自動承認でブロックされました。",
       "MCP_APPROVAL_AUTO_BLOCKED_NO_AUTHORIZATION": "現在の依頼で許可されていないため、自動承認でブロックされました。",
       "MCP_APPROVAL_AUTO_BLOCKED_PLAN_NOT_CURRENT": "現在のタスク計画と照合できないため、自動承認でブロックされました。",
+      "AUTO_REVIEW_UNAVAILABLE_QUOTA": "自動審査モデルの利用上限に達しました。この操作には確認が必要です。",
       "AUTO_REVIEW_UNAVAILABLE": "自動レビューが判断できませんでした。レビューが必要な操作は、ご自身で確認する形に切り替わりました。中断を減らしたい場合は、このタスクを「フルアクセス」に切り替えてください。リスクはより高くなります。",
       "REMOTE_COMPAT_MODE_UNSUPPORTED": "リモートのタスクでは、このパソコン側の互換経路を使えません。Beatrice AI に切り替えるか、このパソコン上のタスクで続けてください。",
       "REMOTE_GATEWAY_ENDPOINT_UNAVAILABLE": "Beatrice AI の資格情報がまだ準備できていません(サインイン後に自動発行されます)。しばらくしてから再試行してください。続く場合は 設定 → モデルプロバイダー で Beatrice AI の接続状態を確認してください。",
@@ -7787,6 +7798,23 @@
       "notFound": "セッションが見つかりません"
     },
     "sidebar": {
+      "soloInbox": {
+        "title": "受信箱",
+        "tasks": "タスク一覧",
+        "pending": "保留中",
+        "working": "作業中",
+        "snoozed": "スヌーズ中",
+        "archived": "アーカイブ済み",
+        "empty": "タスクはありません",
+        "restore": "復元",
+        "wake": "今すぐ再開",
+        "snooze": "スヌーズ",
+        "markRead": "既読にする",
+        "hour": "1時間後",
+        "day": "明日",
+        "indefinite": "手動で再開",
+        "more": "もっと表示"
+      },
       "machineSwitcher": {
         "allMachines": "すべて",
         "localMachine": "このデバイス",
@@ -8421,6 +8449,7 @@
         "revealFolder": "フォルダで表示"
       },
       "fileBody": {
+        "showSource": "ソースを表示",
         "drawioLoading": "draw.io プレビューを読み込み中…",
         "pdfLoading": "PDF プレビューを読み込み中…",
         "selectFile": "ファイルを選択してプレビュー",
@@ -8780,6 +8809,7 @@
       "openWorkdirFailed": "フォルダを開けませんでした"
     },
     "runs": {
+      "queueWaitTimeoutRecovery": "送信前にキューの待機時間を超えました。{{action}}を選んで再実行します。",
       "status": {
         "running": "実行中",
         "success": "成功",

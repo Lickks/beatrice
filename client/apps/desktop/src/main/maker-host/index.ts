@@ -293,6 +293,9 @@ const reviewAutoPermissionAction = createAutoPermissionReviewer({
       ...(budget.reasoningEffort ? { reasoningEffort: budget.reasoningEffort } : {}),
     });
     if (result.ok) return result.text;
+    if (result.attempts.some((attempt) => attempt.reason === 'http_error' && attempt.quotaExhausted)) {
+      return { failure: 'quota_exhausted' } as const;
+    }
     return result.reason === 'no_candidate' &&
       result.attempts.every((attempt) => attempt.status === 'skipped' && attempt.reason !== 'auth_probe_failed')
       ? { failure: 'no_available_model' } as const : null;

@@ -1876,7 +1876,7 @@ describe('MakerScheduleRunner queued dispatch: slot accounting and wait cap', ()
     expect(result).toMatchObject({ sessionId: SESSION_ID, skipped: true });
   });
 
-  it('不能顺延的任务(一次性)排队超时 → 可见失败,不静默消失', async () => {
+  it('不能顺延的一次性任务排队超时 → 记录未派发', async () => {
     vi.useFakeTimers();
     try {
       const harness = createSessionHarness(async () => ({ accepted: true }));
@@ -1884,17 +1884,17 @@ describe('MakerScheduleRunner queued dispatch: slot accounting and wait cap', ()
       const { runner, notifier } = createRunnerHarness(harness.session, queue.deps);
 
       const firePromise = runner.fire(heartbeatSchedule({ recurring: false }), createFireContext());
-      // 先挂上 rejection handler 再推进假时钟:fire 会在 advance 期间同步 reject,
-      // 此时若还没有 handler,Node 会报 unhandled rejection 污染整个测试文件。
-      const rejection = expect(firePromise).rejects.toThrow();
+
       await vi.waitFor(() => expect(queue.enqueueCalls.length).toBe(1));
       await vi.advanceTimersByTimeAsync(
         QUEUED_DISPATCH_MAX_WAIT_MS + QUEUED_DISPATCH_TRACK_POLL_MS,
       );
 
-      await rejection;
+      await expect(firePromise).resolves.toMatchObject({
+        sessionId: SESSION_ID, skipped: true, resultText: expect.stringMatching(/^\[QUEUE_WAIT_TIMEOUT\]/),
+      });
       expect(queue.removeCalls).toEqual([{ sessionId: SESSION_ID, clientId: 'client-1' }]);
-      expect(notifier.notify).toHaveBeenCalled();
+      expect(notifier.notify).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

@@ -698,6 +698,13 @@
       "sseClaudeOnly": "SSE 僅支援 Claude。Codex 請使用服務提供的 Streamable HTTP 端點。"
     },
     "appearance": {
+      "conversationWidth": "對話寬度",
+      "conversationWidthOptions": {
+        "default": "預設",
+        "standard": "標準",
+        "wide": "寬版"
+      },
+      "conversationWidthReset": "恢復預設",
       "wallpaper": {
         "motionHint": "預設靜態；動態在視窗隱藏時暫停，並遵循系統減少動態效果設定。",
         "options": {
@@ -4867,6 +4874,23 @@
   },
   "ccAgent": {
     "sidebar": {
+      "soloInbox": {
+        "title": "收件匣",
+        "tasks": "任務清單",
+        "pending": "待處理",
+        "working": "進行中",
+        "snoozed": "稍後處理",
+        "archived": "已封存",
+        "empty": "暫無任務",
+        "restore": "恢復任務",
+        "wake": "立即恢復",
+        "snooze": "稍後處理",
+        "markRead": "標為已讀",
+        "hour": "一小時後",
+        "day": "明天",
+        "indefinite": "手動恢復",
+        "more": "顯示更多"
+      },
       "sessionMenu": {
         "browseProjectFolder": "選擇專案資料夾",
         "compacting": "正在壓縮…",
@@ -5409,6 +5433,7 @@
         "title": "刪除資料夾"
       },
       "fileBody": {
+        "showSource": "查看原始碼",
         "fetchingRemoteUpload": "遠端準備中（上傳至中轉 {{percent}}%，{{received}} / {{total}} · {{speed}}）",
         "tableMenu": {
           "addRowAbove": "在上方新增行",
@@ -6146,6 +6171,7 @@
       "MCP_APPROVAL_AUTO_BLOCKED_AUTHORIZATION_CHANGED": "自動審批已攔截。授權範圍已改變，請依目前範圍重試。",
       "MCP_APPROVAL_AUTO_BLOCKED_NO_AUTHORIZATION": "自動審批已攔截。目前的請求未授權此操作。",
       "MCP_APPROVAL_AUTO_BLOCKED_PLAN_NOT_CURRENT": "自動審批已攔截。無法核對操作與目前的任務計畫。",
+      "AUTO_REVIEW_UNAVAILABLE_QUOTA": "自動審批模型的額度已用完。這一步需要你確認。",
       "AUTO_REVIEW_UNAVAILABLE": "自動審批暫時無法給出判斷，需要審批的操作已改為由你確認。想少被打斷，可以把任務切到「完全訪問」，但風險更高。",
       "REMOTE_WORKDIR_UNAVAILABLE": "遠端工作目錄現在無法使用。請確認那台電腦上的目錄還在，然後重試。",
       "REMOTE_PI_CONTEXT_PROFILE_UNAVAILABLE": "遠端 Pi 任務不能使用這個上下文設定。請改用 Beatrice AI，或選擇遠端可以存取的模型。",
@@ -6315,6 +6341,9 @@
       "label_one": "{{count}} 條新訊息"
     },
     "errorBanner": {
+      "accountUsageReached": "模型帳號的使用額度已用完。",
+      "accountUsageReachedWithReset": "模型帳號的使用額度已用完，預計於 {{resetAt}} 重設。",
+      "queuedSendRecovery": "這則訊息尚未傳送。按「重試」可重新傳送。",
       "chooseAvailableModel": "選擇可用模型",
       "syncAuthSuccess": "已同步，請點選「重試」重新傳送",
       "codexResumeNotReady": "Codex 暫時無法恢復這個任務，請稍後重試",
@@ -9449,6 +9478,7 @@
       "delete": "刪除"
     },
     "runs": {
+      "queueWaitTimeoutRecovery": "訊息排隊逾時，尚未傳送。可按「{{action}}」重新執行。",
       "status": {
         "running": "執行中",
         "failed": "失敗",

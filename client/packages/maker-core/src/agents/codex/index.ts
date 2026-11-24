@@ -6859,7 +6859,7 @@ export class CodexAgent extends BaseAgent {
               autoReviewUnavailableNotice.notify(decision.unavailableReason);
               unavailableHandoff = true;
               if (approvalRequest.kind === 'permission') {
-                approvalRequest = annotatePermissionRequestForUnavailableReview(approvalRequest);
+                approvalRequest = annotatePermissionRequestForUnavailableReview(approvalRequest, decision.unavailableReason);
               }
             }
             forcePrompt = true;

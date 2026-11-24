@@ -790,7 +790,8 @@ export function AgentActionRow({
   const displayedToolResult = compactedToolResult
     ? t('chat.toolResultCompacted', {
         size: formatToolResultCompactionBytes(compactedToolResult.originalBytes),
-      })
+      }) + (compactedToolResult.diagnosticCodes?.length
+        ? ' · ' + compactedToolResult.diagnosticCodes.join(', ') : '')
     : resultText;
   // 会话文件来源:remote 时 Read 图片走远程媒体改写、文件打开走远程分流。
   const fileCtx = useChatSessionFile();

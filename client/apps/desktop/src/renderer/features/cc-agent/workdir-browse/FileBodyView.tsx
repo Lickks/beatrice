@@ -234,6 +234,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 完整传输端点 + workdir + relPath 的 keyed lifetime；旧写入完成不能
   // 污染切换后的编辑器，未卸载时继续使用当前文件的 refs。
   const [editMode, setEditMode] = useState(false);
+  const [htmlSource, setHtmlSource] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -938,6 +939,22 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     );
   }
 
+  if (!htmlSource && /\.html?$/i.test(relPath)) {
+    const preview = new DOMParser().parseFromString(content.content, 'text/html');
+    preview.querySelectorAll('script, base, meta[http-equiv]').forEach((node) => node.remove());
+    const restrictedDocument = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">` +
+      preview.documentElement.outerHTML;
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <button type="button" className="shrink-0 self-end px-3 py-1 text-12"
+          onClick={() => setHtmlSource(true)}>
+          {t('ccAgent.workdirBrowse.fileBody.showSource')}
+        </button>
+        <iframe sandbox="" srcDoc={restrictedDocument} title={basename(relPath)} className="min-h-0 flex-1 border-0" />
+      </div>
+    );
+  }
+
   // ── Text branch ─────────────────────────────────────────────────────────
   const renderable = detectRenderable(relPath);
   // Markdown live-preview 图片的相对路径基准 = 被预览文件自己的父目录(不是
@@ -1008,6 +1025,11 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
             保存通过 Ctrl+S 或右键菜单,UI 更干净。
           z-10 确保浮在内容上。 */}
       <div className="absolute right-[18px] top-[14px] z-10 flex items-center gap-2">
+        {htmlSource && !barVisible && !dirty && /\.html?$/i.test(relPath) && (
+          <Button variant="secondary" size="sm" onClick={() => setHtmlSource(false)}>
+            {t('attachmentPreview.rendered')}
+          </Button>
+        )}
         {isSvg && !barVisible && (
           <Button
             variant="secondary"

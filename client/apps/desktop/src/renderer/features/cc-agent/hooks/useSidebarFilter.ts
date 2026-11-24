@@ -161,6 +161,7 @@ export interface UseSidebarFilterReturn {
   ensureProjectIncluded: (workingDir: string) => void;
   /** 切回 'all'（不取消勾选状态，是显式 reset）。 */
   setProjectsAll: () => void;
+  removeProjects: (keys: readonly string[]) => void;
   /**
    * 由编排层在 sessions 首次加载完成后调用一次（带去重 ref guard），
    * 把 projects 数组里已不在 activeWorkingDirs 集合内的条目剔除。
@@ -451,6 +452,15 @@ export function useSidebarFilter(
     [ownerId],
   );
 
+  const removeProjects = useCallback((keys: readonly string[]) => {
+    const removed = new Set(keys);
+    setProjectsState((prev) => {
+      const next = removeProjectsFromFilter(prev, removed, window.electronAPI.platform);
+      if (next !== prev) persistProjects(next, ownerId);
+      return next;
+    });
+  }, [ownerId]);
+
   const setProjectsAll = useCallback(() => {
     setProjectsState((prev) => {
       if (prev === 'all') return prev;
@@ -614,6 +624,7 @@ export function useSidebarFilter(
     toggleProject,
     ensureProjectIncluded,
     setProjectsAll,
+    removeProjects,
     gc,
     setVendor,
     setLastActivity,

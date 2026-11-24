@@ -83,6 +83,12 @@ const DETERMINISTIC_USAGE_EXHAUSTION_PATTERNS = [
  * signal deliberately excludes transient rate limiting (`429`, `Too Many
  * Requests`, `rate limit`) and retry-budget exhaustion.
  */
+export function isAccountUsageLimitReachedText(input: string): boolean {
+  if (/\binsufficient|budget|\bspend(?:ing)?[-_ ]?cap\b|\bbilling|余额不足|欠费/i.test(input)) return false;
+  return /\byou(?:(?:'|’)ve|\s+have)\s+hit\s+your\s+(?:(?:claude session|session|chatgpt usage|usage|daily|weekly|monthly|\d+-hour)\s+)?limit\b/i.test(input) ||
+    /\busage[\s_-]?limit[\s_-]?(?:reached|exceeded)\b/i.test(input);
+}
+
 export function matchesDeterministicUsageExhaustionText(input: string): boolean {
   return DETERMINISTIC_USAGE_EXHAUSTION_PATTERNS.some((pattern) => pattern.test(input));
 }

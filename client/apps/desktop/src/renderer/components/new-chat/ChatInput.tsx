@@ -1,3 +1,4 @@
+import { detectTrigger, type TriggerState } from './composerTrigger';
 import {
   useCallback,
   useEffect,
@@ -841,139 +842,7 @@ function isEditorEmpty(editor: Editor | null): boolean {
   return composerDocIsEmpty(editor.state.doc);
 }
 
-/**
- * Detect the active command-palette trigger based on the current selection.
- * Returns:
- *   - { kind: 'slash', query }  if `/` is the very first character of the doc
- *     and the caret sits in the leading slash-run
- *   - { kind: 'at', query, from } if `@` preceded by whitespace/start exists
- *     in the current text block up to the caret with no whitespace between
- *   - { kind: 'none' } otherwise
- *
- * `from` is the absolute doc position of the `@` char — ChatInput uses it
- * later to replace the `@query` run with a chip + trailing space.
- */
-interface TriggerSlash {
-  kind: 'slash';
-  /** 触发符:'/' = 技能/命令,'$' = 意识指令(2026-07-09 定案分流)。 */
-  sigil: '/' | '$';
-  query: string;
-  from: number; // absolute position of the leading `/` or `$`
-}
-interface TriggerAt {
-  kind: 'at';
-  query: string;
-  from: number; // absolute position of the `@`
-}
-type TriggerState = TriggerSlash | TriggerAt | { kind: 'none' };
 
-/**
- * `$` 触发符的等价字符集:中文输入法下 Shift+4 产出的是全角 ¥(U+FFE5),
- * 全角标点模式/日文布局还可能产出全角 $(U+FF04)/半角 ¥(U+00A5)——
- * 一律视作 `$`,用户打中文时不必切输入法。面板选中后统一替换为 ASCII
- * `$cmd `(见 applySlashSelect),发送期 ghostCommand.ts 的 COMMAND_RE
- * 认同一字符集,两端必须保持一致。
- */
-const GHOST_SIGIL_CHARS = ['$', '＄', '¥', '￥'] as const;
-
-function detectTrigger(editor: Editor): TriggerState {
-  const { state } = editor;
-  const { selection } = state;
-  if (!selection.empty) return { kind: 'none' };
-
-  const pos = selection.from;
-  const $pos = state.doc.resolve(pos);
-
-  // Must be inside a paragraph
-  const parent = $pos.parent;
-  if (parent.type.name !== 'paragraph') return { kind: 'none' };
-
-  const offsetInParent = $pos.parentOffset;
-  // Collect paragraph text up to the caret. We iterate children because
-  // inline nodes (chips) break `textBetween` semantics — we want chips to
-  // act as hard boundaries that reset any @-run.
-  let textSoFar = '';
-  let consumed = 0;
-  parent.forEach((child) => {
-    if (consumed >= offsetInParent) return;
-    const size = child.nodeSize;
-    if (child.type.name === 'mentionChip' || child.type.name === COMPOSER_QUOTE_NODE_TYPE) {
-      textSoFar = ''; // chips reset the @ / slash run
-      consumed += size;
-      return;
-    }
-    if (child.isText) {
-      const remaining = offsetInParent - consumed;
-      const slice = (child.text ?? '').slice(0, remaining);
-      textSoFar += slice;
-      consumed += slice.length;
-    } else {
-      // hardBreak (Shift+Enter) → treat as whitespace so @ / / triggers
-      // fire at the start of a new line, not glued to the previous word.
-      if (child.type.name === 'hardBreak') textSoFar += '\n';
-      consumed += size;
-    }
-  });
-
-  // Slash detection — mirror @ semantics: trigger when `/` sits at the start
-  // of the current paragraph OR is preceded by whitespace, with no whitespace
-  // between it and the caret. The previous "must be doc[0]" rule was too
-  // strict — users couldn't fire / after a Shift+Enter or in a sentence.
-  const slashIdx = textSoFar.lastIndexOf('/');
-  if (slashIdx >= 0) {
-    const beforeSlash = slashIdx === 0 ? '' : textSoFar[slashIdx - 1];
-    const slashAllowed = slashIdx === 0 || /\s/.test(beforeSlash);
-    const afterSlash = textSoFar.slice(slashIdx + 1);
-    if (slashAllowed && !/\s/.test(afterSlash)) {
-      return {
-        kind: 'slash',
-        sigil: '/',
-        query: afterSlash,
-        from: pos - (textSoFar.length - slashIdx),
-      };
-    }
-  }
-
-  // `$` 检测 —— 与 `/` 同规则(段首或空白后,到光标无空白):意识指令面板。
-  // 全角变体(GHOST_SIGIL_CHARS)同权触发;都是单 UTF-16 code unit,位置
-  // 计算与 ASCII `$` 完全一致。
-  let dollarIdx = -1;
-  for (const sigil of GHOST_SIGIL_CHARS) {
-    const idx = textSoFar.lastIndexOf(sigil);
-    if (idx > dollarIdx) dollarIdx = idx;
-  }
-  if (dollarIdx >= 0) {
-    const beforeDollar = dollarIdx === 0 ? '' : textSoFar[dollarIdx - 1];
-    const dollarAllowed = dollarIdx === 0 || /\s/.test(beforeDollar);
-    const afterDollar = textSoFar.slice(dollarIdx + 1);
-    if (dollarAllowed && !/\s/.test(afterDollar)) {
-      return {
-        kind: 'slash',
-        sigil: '$',
-        query: afterDollar,
-        from: pos - (textSoFar.length - dollarIdx),
-      };
-    }
-  }
-
-  // @ detection — find the last `@` with whitespace or start-of-text before it.
-  const atIdx = textSoFar.lastIndexOf('@');
-  if (atIdx >= 0) {
-    const before = atIdx === 0 ? '' : textSoFar[atIdx - 1];
-    const allowed = atIdx === 0 || /\s/.test(before);
-    const after = textSoFar.slice(atIdx + 1);
-    const from = pos - (textSoFar.length - atIdx);
-    if (allowed && !/\s/.test(after)) {
-      return {
-        kind: 'at',
-        query: after,
-        from,
-      };
-    }
-  }
-
-  return { kind: 'none' };
-}
 
 /**
  * 合成激活(「+」按钮打开统一建议面板,Codex 模式)的 query 推导:
@@ -1191,6 +1060,7 @@ export function ChatInput({
   }, [sessionId, t]);
   // F-QUEUE-1 — preserve prior semantics
   const showStopButton = isAgentBusy ?? isStreaming;
+  const [showDeliveryMenu, setShowDeliveryMenu] = useState(false);
   const defaultDeliveryMode = showStopButton ? runningFollowUpMode : 'queue';
   const { confirm: confirmDialog } = useConfirmDialog();
 
@@ -1407,7 +1277,7 @@ export function ChatInput({
   // trigger:none 的普通输入吞掉,面板不过滤)。锚点失效时返回哨兵 query,
   // 放行一次刷新让清锚点 effect 跑掉。
   const composerTriggerSnapshotOf = (ed: Editor): TriggerState => {
-    const typed = detectTrigger(ed);
+    const typed = detectTrigger(ed.state);
     if (typed.kind !== 'none') return typed;
     const anchor = syntheticAtAnchorRef.current;
     if (anchor != null) {
@@ -2880,7 +2750,7 @@ export function ChatInput({
           // active, the suppressed-at check keeps it closed.
           const ed = editorRef.current;
           if (!ed) return;
-          const t = detectTrigger(ed);
+          const t = detectTrigger(ed.state);
           if (t.kind === 'slash') setSuppressedSlashAt(t.from);
           else if (t.kind === 'at') setSuppressedAtAt(t.from);
           // 合成打开的统一面板同样随失焦关闭(「+」按钮本身 mousedown
@@ -3568,7 +3438,7 @@ export function ChatInput({
 
   // ── Slash / At panel state ─────────────────────────────────────────
   const trigger: TriggerState = editor
-    ? detectTrigger(editor)
+    ? detectTrigger(editor.state)
     : { kind: 'none' };
 
   // Slash commands — palette refactor 后改成 loadAllCommands 一次性拉三源(desktop +
@@ -7654,6 +7524,19 @@ export function ChatInput({
                 setMentionDragCaret(editor, null);
                 return;
               }
+              const attachmentMime = 'application/x-cindy-composer-attachment-v1';
+              if (Array.from(e.dataTransfer.types).includes(attachmentMime)) {
+                const ticket = e.dataTransfer.getData(attachmentMime);
+                if (!sessionId || !ticket || ticket.length > 36) return;
+                void window.electronAPI.maker.mcpApps(sessionId, { op: 'take-composer-attachment', ticket })
+                  .then(async (value) => {
+                    if (storageKeyForDraftRef.current !== sessionId) return;
+                    const file = value as { name: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> };
+                    await attachComposerFiles([new File([file.bytes], file.name, { type: file.mimeType })]);
+                  })
+                  .catch(() => toast.error(t('extraDirs.awbUploadFailed', { message: 'MCP App attachment unavailable' })));
+                return;
+              }
               const mentionInserted = insertComposerMentionDrop(e);
               composerMentionDragActiveRef.current = false;
               internalMentionDragActiveRef.current = false;
@@ -8204,7 +8087,26 @@ export function ChatInput({
                       </button>
                     </Tip>
                   )}
-                  <span ref={sendButtonRef} className="inline-flex rounded-full">
+                  <span ref={sendButtonRef} className="relative inline-flex rounded-full"
+                    onContextMenu={(event) => {
+                      if (!showStopButton || !onQueueSteer || sendButtonDisabled || mainSlotIsStop || queueEditActive) return;
+                      event.preventDefault();
+                      setShowDeliveryMenu((open) => !open);
+                    }}>
+                    {showDeliveryMenu && showStopButton && onQueueSteer && !sendButtonDisabled && !queueEditActive && (
+                      <span role="group" className="absolute bottom-full right-0 z-20 mb-2 flex gap-1 rounded-md border border-[var(--border-default)] bg-[var(--content-area)] p-1"
+                        aria-label={t('newChat.sendButton.send')}>
+                        {(['queue', 'steer'] as const).map((mode) => (
+                          <button key={mode} type="button" className="whitespace-nowrap rounded-md px-2 py-1 text-xs hover:bg-[var(--cmd-palette-item-hover)]"
+                            onClick={() => {
+                              setShowDeliveryMenu(false);
+                              void handleClickSend(mode);
+                            }}>
+                            {t(`newChat.sendButton.${mode}`)}
+                          </button>
+                        ))}
+                      </span>
+                    )}
                     {mainSlotIsStop ? (
                       <SendButton
                         disabled={false}
@@ -8251,6 +8153,7 @@ export function ChatInput({
                                   : t('newChat.sendButton.send')
                             }
                             onClick={() => {
+                              setShowDeliveryMenu(false);
                               void handleClickSend(defaultDeliveryMode);
                             }}
                           />

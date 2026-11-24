@@ -1,3 +1,4 @@
+import { SoloTaskInbox } from './sidebar/SoloTaskInbox';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
  * CCAgentFeature 的 Sidebar 上半内容。
@@ -628,6 +629,7 @@ export function CCAgentSidebarUpper() {
   // (sessionsWithRemote),merge 保证其它机器的置顶不丢位、不被挪去末尾。
   const handleRailPinnedReorder = useCallback(
     (visibleNewOrder: string[]) => {
+      if (filter.pinnedSortBy !== 'manual') return;
       const pinnedSessionIds = pinnedSessionIdsInDisplayOrder([
         ...sessionsHook.sessions,
         ...remoteProjectSessions,
@@ -808,6 +810,7 @@ function ExpandedView({
     initialSnapshot: sidebarSettingsSnapshot,
   } = hiddenProjects;
   const projectPickerOptions = useProjectPickerOptions();
+  const [showSoloInbox, setShowSoloInbox] = useState(false);
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
   // session 是普通会话,按 project/dialogue 与普通排序/红点逻辑进入 sidebar。
@@ -1888,6 +1891,7 @@ function ExpandedView({
    */
   const handlePinnedReorder = useCallback(
     (visibleNewOrder: string[]) => {
+      if (filter.pinnedSortBy !== 'manual') return;
       // baseline 与置顶段同序(pinnedSessionIdsInDisplayOrder 内部按 status→pinnedAt desc 排,含归档
       // 置顶),保证首次过滤态拖拽、manualPinnedOrder 还空时,隐藏置顶项不因 baseline 顺序不符而跳位。
       const pinnedSessionIds = pinnedSessionIdsInDisplayOrder([
@@ -2094,8 +2098,10 @@ function ExpandedView({
   // 含远程会话:device-link 远程行也渲染在可选行里,bulk 选择/归档/删除必须能解析到它们
   // (否则选中远程行 → 计数加了但 archive/delete 查 sessionsById 落空、静默忽略)。
   const sessionsById = useMemo(
-    () => new Map([...sessions, ...remoteProjectSessions].map((session) => [session.id, session])),
-    [sessions, remoteProjectSessions],
+    () => new Map([
+      ...(showSoloInbox ? allSessionsForAttention : []), ...sessions, ...remoteProjectSessions,
+    ].map((session) => [session.id, session])),
+    [allSessionsForAttention, showSoloInbox, sessions, remoteProjectSessions],
   );
   // 与 sessionsRef 同理:行级 handler 只在「点击那一刻」查表,不该因为表换了引用就
   // 重建自身 —— 否则 SessionItem 的 memo 会被整表打穿(SessionItem.tsx 不变量第 3 条)。
@@ -2816,6 +2822,7 @@ function ExpandedView({
         toast.error(String(err instanceof Error ? err.message : err));
         return;
       }
+      filter.removeProjects([targetProjectKey]);
       await refreshKnownAwbProjects();
       await refreshSessions();
       emitRefresh();
@@ -2823,6 +2830,7 @@ function ExpandedView({
     [
       confirmDialog,
       displayRunningSessionIds,
+      filter.removeProjects,
       patchLocal,
       refreshSessions,
       runningSessionIds,
@@ -2854,6 +2862,8 @@ function ExpandedView({
       const orderedSessionIdsBeforeDelete = getVisibleSidebarSessionIds(sidebarScrollRef.current);
       try {
         const { removedSessionIds } = await deleteAwbProject(workspaceName);
+        const project = awbDeleteTarget;
+        if (project) filter.removeProjects([project.projectKey]);
         const removed = new Set(removedSessionIds);
         handleClearSelection();
         railPanelStore.closeAll();
@@ -2877,6 +2887,8 @@ function ExpandedView({
       }
     },
     [
+      awbDeleteTarget,
+      filter.removeProjects,
       handleClearSelection,
       navigate,
       refreshSessions,
@@ -3558,6 +3570,13 @@ function ExpandedView({
           {/* 顶部导航可滚动段:置于列表最上方,一起滚动。搜索打开时由 TopNav
               只钉搜索行,输入框保持同一份实例,结果替换下方列表。 */}
           <SidebarTopNav section="scrollable" />
+          {!searchActive && sidebarSettingsSnapshot.dataOwnerId && (
+            <button type="button" aria-pressed={showSoloInbox}
+              className="mx-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-[var(--cmd-palette-item-hover)]"
+              onClick={() => setShowSoloInbox((current) => !current)}>
+              {t(showSoloInbox ? 'ccAgent.sidebar.soloInbox.tasks' : 'ccAgent.sidebar.soloInbox.title')}
+            </button>
+          )}
           {searchActive ? (
             <div
               data-conversation-search-surface
@@ -3571,8 +3590,34 @@ function ExpandedView({
               />
             </div>
           ) : null}
+          {showSoloInbox && !searchActive && sidebarSettingsSnapshot.dataOwnerId && (
+            <SoloTaskInbox
+              key={sidebarSettingsSnapshot.dataOwnerId}
+              owner={sidebarSettingsSnapshot.dataOwnerId}
+              sessions={allSessionsForAttention.filter((session) =>
+                !isOrcaWorkerSession(session) && session.source !== 'side-chat' &&
+                (!filter.projectsAsSet || (projectIdentityKeyForSession(session) != null &&
+                  filter.projectsAsSet.has(projectIdentityKeyForSession(session)!))))}
+              awaitingIds={new Set([...attentionKinds].filter(([, kind]) => kind === 'awaiting' || kind === 'error').map(([id]) => id))}
+              activeSessionId={activeSessionId}
+              runningSessionIds={displayRunningSessionIds}
+              attachedSessionIds={attachedSessionIds}
+              notifications={sidebarNotifications}
+              selectedSessionIds={selectedSessionIds}
+              onSessionClick={handleSessionClick}
+              onAction={handleActionClick}
+              onRename={handleRename}
+              onTogglePin={handleTogglePin}
+              onScheduleAction={handleScheduleAction}
+              onMarkRead={(sessionId) => {
+                clearNotification(sessionId);
+                const info = scheduleSessionIndex.get(sessionId);
+                if (info?.hasUnreadRun) void markScheduleRunsReadAndSync(info.unreadRunIds);
+              }}
+            />
+          )}
           {/* 搜索时原列表只隐藏、不卸载:置顶段折叠等本地 state 才能保住。 */}
-          <div hidden={searchActive} className="flex flex-col gap-2">
+          <div hidden={searchActive || showSoloInbox} className="flex flex-col gap-2">
           {remoteDeviceDirectoryStatus === 'error' && !hasVisibleSidebarContent ? (
             <RemoteSidebarLoadNotice
               kind="devices"

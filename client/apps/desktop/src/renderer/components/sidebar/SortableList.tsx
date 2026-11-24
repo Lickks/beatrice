@@ -276,6 +276,12 @@ export function SortableList<T>({
   useEffect(() => {
     const sortable = sortableRef.current;
     if (!sortable) return;
+    if (disabled && (Sortable.active === sortable || Sortable.dragged?.parentElement === sortable.el)) {
+      abortNextEndRef.current = true;
+      sortable.el.ownerDocument.dispatchEvent(new Event('pointercancel'));
+      const dragging = Sortable.dragged;
+      if (dragging?.parentElement === sortable.el) dragging.dispatchEvent(new Event('dragend'));
+    }
     sortable.option('disabled', disabled);
     sortable.option('animation', reducedMotion ? 0 : 150);
     // handle 是 selector 字符串，undefined 表示整行可拖

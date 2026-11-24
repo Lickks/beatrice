@@ -1,3 +1,4 @@
+import { isAccountUsageLimitReachedText } from '@cindy/maker-shared/error-redaction';
 /**
  * ErrorBanner — 错误横幅 + Retry / Cancel
  * ---------------------------------------------------------------------------
@@ -63,6 +64,7 @@ interface ErrorBannerProps {
    *  续跑额度耗尽)时隐藏 Retry、改显「继续」按钮(onSilentStopContinue)。 */
   errorReason?: string | null;
   retryText?: string | null;
+  queuedSendRecovery?: boolean;
   onRetry: (text: string) => void;
   /** 已停止且有任务上下文，但无原始恢复记录：发送现有隐藏续跑指令。 */
   onContinueAfterError?: () => Promise<void>;
@@ -145,6 +147,7 @@ export function ErrorBanner({
   error,
   errorReason,
   retryText,
+  queuedSendRecovery,
   onRetry,
   onContinueAfterError,
   onReconnectTurn,
@@ -461,6 +464,10 @@ export function ErrorBanner({
     displayError = quotaRejectionHint ?? error;
   } else if (quotaRejectionHint) {
     displayError = quotaRejectionHint;
+  } else if (isCodexUsageLimitError || isAccountUsageLimitReachedText(error)) {
+    displayError = usageLimitResetAt
+      ? t('chat.errorBanner.accountUsageReachedWithReset', { resetAt: usageLimitResetAt })
+      : t('chat.errorBanner.accountUsageReached');
   } else if (remoteGuidance) {
     // 方括号错误码比下面各个具体条件更贴近实际失败原因(如传输失败可能带 HTTP 502
     // 这类会被误判成网络错误的措辞),优先级放在最前。
@@ -709,6 +716,9 @@ export function ErrorBanner({
       message={displayError}
       description={
         awbQuotaAutoResumeLine ??
+        (queuedSendRecovery && safeRetryText && !isRecoverable
+          ? t('chat.errorBanner.queuedSendRecovery')
+          : undefined) ??
         (showInvalidEncryptedContentRecovery && onForkStripEncrypted
           ? t('chat.errorBanner.readableHistoryRecoveryDescription')
           : undefined)

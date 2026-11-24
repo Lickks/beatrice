@@ -138,6 +138,14 @@ const MAX_CACHED_SESSIONS = 20;
  * 刻意不落盘（磁盘持久化超出本功能边界），应用重启后自然清零。
  */
 const rateHistoryBySession = new Map<string, RateHistory>();
+const recentTurnTraces = new Map<string, RateHistory[]>();
+
+export function findTurnRateHistory(sessionId: string, messageTime: number): RateHistory | undefined {
+  if (!Number.isFinite(messageTime)) return;
+  return recentTurnTraces.get(sessionId)?.findLast((history) =>
+    history.startedAt !== null && history.startedAt <= messageTime &&
+    history.latestSampleAt !== undefined && messageTime <= history.latestSampleAt + 2_000);
+}
 
 export function loadCachedRateHistory(sessionKey: string): RateHistory | null {
   const cached = rateHistoryBySession.get(sessionKey);
@@ -154,18 +162,28 @@ export function saveCachedRateHistory(
 ): void {
   // 没有采样点就没有可恢复的图表，不必占缓存名额。
   if (history.samples.length === 0) return;
+  if (history.startedAt !== null && history.latestSampleAt !== undefined) {
+    const traces = recentTurnTraces.get(sessionKey) ?? [];
+    const existing = traces.findIndex((trace) => trace.startedAt === history.startedAt);
+    if (existing < 0) traces.push(history);
+    else traces[existing] = history;
+    if (traces.length > 10) traces.shift();
+    recentTurnTraces.set(sessionKey, traces);
+  }
   rateHistoryBySession.delete(sessionKey);
   rateHistoryBySession.set(sessionKey, history);
   while (rateHistoryBySession.size > MAX_CACHED_SESSIONS) {
     const oldestKey = rateHistoryBySession.keys().next().value;
     if (oldestKey === undefined) break;
     rateHistoryBySession.delete(oldestKey);
+    recentTurnTraces.delete(oldestKey);
   }
 }
 
 /** 整体清空；供测试与将来的登出/数据清理流程使用。 */
 export function clearRateHistoryCache(): void {
   rateHistoryBySession.clear();
+  recentTurnTraces.clear();
 }
 
 /** The calibrated generation measurement used by the footer and its history. */

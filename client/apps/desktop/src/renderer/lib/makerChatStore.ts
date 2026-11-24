@@ -700,6 +700,7 @@ export interface PendingPermission {
   description?: string;
   suggestions?: unknown[];
   autoReviewUnavailable?: boolean;
+  autoReviewQuotaExhausted?: boolean;
 }
 
 /** F7.2: Pending ask-user-question data — holds ALL questions for the wizard. */
@@ -2705,6 +2706,7 @@ export type SessionChatLightState = Pick<
   | 'errorReason'
   | 'recoverableError'
   | 'errorRetryText'
+  | 'inputRecovery'
   | 'errorCanContinue'
   | 'errorPersistId'
   | 'disposedErrorPersistId'
@@ -6249,6 +6251,7 @@ export function handleStreamEvent(
         description?: string;
         suggestions?: unknown[];
         autoReviewUnavailable?: boolean;
+        autoReviewQuotaExhausted?: boolean;
       };
       return {
         ...state,
@@ -6261,6 +6264,7 @@ export function handleStreamEvent(
           description: data.description,
           suggestions: data.suggestions,
           autoReviewUnavailable: data.autoReviewUnavailable === true,
+          autoReviewQuotaExhausted: data.autoReviewQuotaExhausted === true,
         },
       };
     }
@@ -8030,6 +8034,7 @@ function initGlobalListeners(): void {
         description: typeof request.description === 'string' ? request.description : undefined,
         suggestions: Array.isArray(request.suggestions) ? request.suggestions : undefined,
         autoReviewUnavailable: metadata?.autoReviewUnavailable === true,
+        autoReviewQuotaExhausted: metadata?.autoReviewQuotaExhausted === true,
       };
       setState(sessionId, (s) =>
         handleStreamEvent(s, { sessionId, type: 'permission_request', data }),
@@ -9196,6 +9201,7 @@ function selectLightState(state: SessionChatState): SessionChatLightState {
     errorReason: state.errorReason,
     recoverableError: state.recoverableError,
     errorRetryText: state.errorRetryText,
+    inputRecovery: state.inputRecovery,
     errorCanContinue: state.errorCanContinue,
     errorPersistId: state.errorPersistId,
     disposedErrorPersistId: state.disposedErrorPersistId,
@@ -9242,6 +9248,7 @@ function lightStateEquals(a: SessionChatLightState, b: SessionChatLightState): b
     a.errorReason === b.errorReason &&
     a.recoverableError === b.recoverableError &&
     a.errorRetryText === b.errorRetryText &&
+    a.inputRecovery === b.inputRecovery &&
     a.errorCanContinue === b.errorCanContinue &&
     a.errorPersistId === b.errorPersistId &&
     a.disposedErrorPersistId === b.disposedErrorPersistId &&
@@ -16472,6 +16479,7 @@ export const makerChatStore = {
   getLightSnapshot,
   /** Non-creating read: session has a paused, non-empty pending queue (sidebar indicator). */
   hasPausedQueue,
+  hasPendingIssueConfirm: (id: string) => sessions.get(id)?.pendingIssueConfirm != null,
   isContinuationPreparing,
   mirrorSessionFields,
   /** F-SB-7: Subscribe to all session changes (for Sidebar running indicators). */

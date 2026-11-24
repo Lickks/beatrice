@@ -74,7 +74,7 @@ export const SendButton = forwardRef<HTMLButtonElement, SendButtonProps>(functio
     >
       {/* send / stop 两态图标叠放同格交叉淡切(150ms,opacity+scale,
           compositor-only),替代条件渲染的瞬间硬换。 */}
-      <span className="relative grid h-3.5 w-3.5 place-items-center" aria-hidden>
+      <span className="relative grid h-4 w-4 place-items-center" aria-hidden>
         <span
           className={cn(
             'col-start-1 row-start-1 flex items-center justify-center',

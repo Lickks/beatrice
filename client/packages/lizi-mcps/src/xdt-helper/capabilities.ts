@@ -31,6 +31,12 @@ export interface CapabilityEntry {
 
 export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
+    key: 'solo-task-inbox',
+    title: 'Solo 会话收件箱',
+    oneLiner: '在 Solo 侧栏按待处理、进行中、稍后处理、已归档查看自己的会话。',
+    detail: '在 Solo 点击侧栏「收件箱」切换视图。会话继续使用本人的 Solo 会话状态。可稍后处理、立即恢复、标为已读，或走会话本身的归档与恢复入口。稍后处理保存在当前桌面的账号内，新消息发送后会话重新进入当前状态。',
+  },
+  {
     key: 'node-usage',
     title: '节点组长用量报表',
     oneLiner: '管理员指定的节点组长可查看本节点历史用量及成员当前额度窗口。',
@@ -43,7 +49,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '设置 → 工具 → 外部工具中添加；也可通过 beatrice_mcp 的 list_custom_mcp / add_custom_mcp / update_custom_mcp / remove_custom_mcp 管理。',
       '配置跟随本机账号，个人 AWB 与 SSH 项目均可用；数字员工使用各自配置或团队空间分配的 MCP，不继承个人外部工具。',
-      '本机命令型 MCP 可以在个人会话中显示交互卡片。应用主动保存的草稿和筛选状态在重新打开同一张卡片时恢复。',
+      '本机命令型 MCP 可以在个人会话中显示交互卡片。应用主动保存的草稿和筛选状态在重新打开同一张卡片时恢复。应用通过 cindy/composer-attachment 提供的文件可拖入当前会话输入框，由用户决定何时发送。',
       'HTTP 从 Server 直连，stdio 在用户本机执行；SSE 仅 Claude 可用，Codex 需使用服务提供的 Streamable HTTP 端点。',
       '保存后新建或重启会话使用新配置；codexMcpRefreshed=false 表示刷新已排队，当前任务结束后自动生效。',
     ].join('\n'),

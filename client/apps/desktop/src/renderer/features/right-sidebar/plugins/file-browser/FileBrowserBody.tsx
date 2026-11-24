@@ -843,7 +843,7 @@ function FileBrowserBodyWithWorkdir({
           做到 CSS 路径能达到的最大对标度。 */}
       <div className="rsb-fbody-compact flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         <FileBodyView
-          key={externalFile?.absPath ?? 'project-file-browser'}
+          key={externalFile?.absPath ?? `${activeWorkdir}:${activeRelPath}`}
           workdir={activeWorkdir}
           remoteHostId={externalFile ? null : remoteHostId}
           deviceId={externalFile ? null : deviceId}

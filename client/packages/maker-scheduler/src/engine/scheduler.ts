@@ -293,6 +293,14 @@ export const RUN_LEGACY_STALE_MS = 2 * 60 * 60 * 1000;
  * 触发互斥不依赖本同步(靠 claimDueFire 的 CAS),同步只解决"不漏、不永久滞后"。
  */
 const DB_SYNC_INTERVAL_MS = 30_000;
+const STORAGE_DEADLINE_MS = 5_000;
+const MAX_OUTSTANDING_READS = 3;
+
+class SchedulerStorageTimeout extends Error {
+  constructor(operation: string) {
+    super(`Scheduler storage deadline exceeded: ${operation}`);
+  }
+}
 
 /** 公开快照字段之外，再保留最近一次长跑诊断时间用于日志节流。 */
 /**
@@ -400,6 +408,8 @@ export class Scheduler extends EventEmitter {
   private readonly validateTargetSession?: SchedulerOptions['validateTargetSession'];
   private readonly passive: boolean;
   private lastDbSyncAt = 0;
+  private readonly outstandingStorage = new Map<string, Set<Promise<unknown>>>();
+  private readonly replannedRunStart = new Map<string, number>();
 
   // ── 并发闸门状态 ──────────────────────────────────────────────────────────
   // fireOne / runNow 包装层在第一次 await 前同步写入 attempts，tick 直接读取 Map.size。
@@ -599,6 +609,7 @@ export class Scheduler extends EventEmitter {
   async stop(): Promise<void> {
     this.started = false;
     this.tickGeneration++;
+    this.replannedRunStart.clear();
     this.dispatchingDue = false;
     this.nextTickAt = Infinity;
     if (this.tickHandle) {
@@ -647,6 +658,36 @@ export class Scheduler extends EventEmitter {
   }
 
   // Public for testing. Manual ticks wait for the runs they dispatch.
+  private async boundedStorage<T>(operation: string, read: boolean, run: () => Promise<T>): Promise<T> {
+    let pending = this.outstandingStorage.get(operation);
+    if (!pending) {
+      pending = new Set();
+      this.outstandingStorage.set(operation, pending);
+    }
+    if (pending.size >= (read ? MAX_OUTSTANDING_READS : 1)) {
+      throw new SchedulerStorageTimeout(operation);
+    }
+    const calls = pending;
+    const request = Promise.resolve().then(run);
+    calls.add(request);
+    const settled = () => {
+      calls.delete(request);
+      if (calls.size === 0) this.outstandingStorage.delete(operation);
+    };
+    void request.then(settled, settled);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        request,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new SchedulerStorageTimeout(operation)), STORAGE_DEADLINE_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async tick(): Promise<void> {
     return this.dispatchDue(this.lastTickAt, true);
   }
@@ -670,7 +711,7 @@ export class Scheduler extends EventEmitter {
       this.lastDbSyncAt = now;
       try {
         const dispatchSnapshots = new Map(this.automaticDispatchSchedules);
-        const actives = await this.storage.listActive();
+        const actives = await this.boundedStorage('list-active', true, () => this.storage.listActive());
         if (this.tickGeneration !== generation) return;
         const previousSchedules = new Map(this.activeSchedules);
         this.activeSchedules.clear();
@@ -693,7 +734,9 @@ export class Scheduler extends EventEmitter {
         // its runner. Include rows that have just left listActive after expiry.
         const currentById = new Map(actives.map((sch) => [sch.id, sch]));
         for (const [runId, previous] of dispatchSnapshots) {
-          const current = currentById.get(previous.id) ?? await this.storage.get(previous.id);
+          const current = currentById.get(previous.id) ?? await this.boundedStorage(
+            `get:${previous.id}`, true, () => this.storage.get(previous.id),
+          );
           if (this.tickGeneration !== generation) return;
           // An awaited read must not overwrite a newer local edit or reinsert
           // a dispatch guard whose attempt has already finished.
@@ -771,18 +814,24 @@ export class Scheduler extends EventEmitter {
    * snapshot so another instance extending the deadline wins over this scan. */
   private async expireSchedule(schedule: Schedule, now: number): Promise<boolean> {
     if (!hasExpired(schedule, now)) return false;
+    const generation = this.tickGeneration;
+    const active = this.activeSchedules.get(schedule.id);
     try {
-      const updated = await this.storage.update(schedule.id, {
-        status: 'expired', nextFireAt: undefined,
-      }, schedule);
-      const current = updated ?? await this.storage.get(schedule.id);
+      const updated = await this.boundedStorage(`expire:${schedule.id}`, false, () =>
+        this.storage.update(schedule.id, { status: 'expired', nextFireAt: undefined }, schedule));
+      const current = updated ?? await this.boundedStorage(
+        `get:${schedule.id}`, true, () => this.storage.get(schedule.id),
+      );
+      if (this.tickGeneration !== generation || this.activeSchedules.get(schedule.id) !== active) return true;
       if (current) this.refreshAutomaticDispatchSchedules(current);
       if (current?.status === 'active') this.activeSchedules.set(current.id, current);
       else this.activeSchedules.delete(schedule.id);
       if (updated) this.emitEvent({ type: 'changed', scheduleId: schedule.id });
     } catch (err) {
       // Keep it available for persistence retry, but never dispatch past deadline.
-      this.activeSchedules.set(schedule.id, schedule);
+      if (this.tickGeneration === generation && this.activeSchedules.get(schedule.id) === active) {
+        this.activeSchedules.set(schedule.id, schedule);
+      }
       this.logger?.warn?.('scheduler: could not persist deadline expiry', { scheduleId: schedule.id, error: String(err) });
     }
     return true;
@@ -2046,17 +2095,19 @@ export class Scheduler extends EventEmitter {
    */
   private async sweepStaleRunningRuns(now: number): Promise<void> {
     if (now < this.sweepBlockedUntil) return;
+    const generation = this.tickGeneration;
     try {
       // 带心跳的行按心跳窗口(60s)判僵尸;NULL 心跳行(老版本实例写入,活着也不会
       // 续心跳)单独用宽得多的 RUN_LEGACY_STALE_MS 按 firedAt 判 —— 既不把跨版本
       // 双开时对方正在跑的 run 秒杀,也不让老版本崩溃残留永久卡死 busy probe
       // (codex review P2:一刀切跳过 NULL 行会让启动时未过期的残留永远无人收)。
-      const affected = await this.storage.markRunningAsInterrupted(
-        now - RUN_HEARTBEAT_STALE_MS,
-        [...this.inflightControllers.keys()],
-        { legacyStaleBefore: now - RUN_LEGACY_STALE_MS },
-      );
-      if (affected.length === 0) return;
+      const affected = await this.boundedStorage('sweep-runs', false, () =>
+        this.storage.markRunningAsInterrupted(
+          now - RUN_HEARTBEAT_STALE_MS,
+          [...this.inflightControllers.keys()],
+          { legacyStaleBefore: now - RUN_LEGACY_STALE_MS },
+        ));
+      if (this.tickGeneration !== generation || affected.length === 0) return;
       this.logger?.info?.(
         `scheduler: swept ${affected.length} stale running run(s) as interrupted`,
       );
@@ -2078,8 +2129,10 @@ export class Scheduler extends EventEmitter {
    * 语义就地补排(codex review P1)。
    */
   private async rescheduleAfterSweep(scheduleId: string, now: number): Promise<void> {
+    const generation = this.tickGeneration;
     try {
-      const schedule = await this.storage.get(scheduleId);
+      const schedule = await this.boundedStorage(`get:${scheduleId}`, true, () => this.storage.get(scheduleId));
+      if (this.tickGeneration !== generation) return;
       if (!schedule || schedule.status !== 'active') return;
       if (await this.expireSchedule(schedule, now)) return;
       // nextFireAt 仍在 = 悬置的不是认领(如 runNow 僵尸),排期没坏,不动。
@@ -2088,12 +2141,15 @@ export class Scheduler extends EventEmitter {
       // 实例执行)→ 不抢排,等执行方 fireOne 收口时按 recurring 语义重排。
       // 必须用无上限的状态查询:listRuns 带展示上限,活跃 claim run 被更新的
       // runNow/终态行挤出窗口会漏判并误补排(codex review P2)。
-      if (await this.storage.hasRunningRuns(scheduleId)) return;
+      if (await this.boundedStorage(`has-runs:${scheduleId}`, true, () =>
+        this.storage.hasRunningRuns(scheduleId)) || this.tickGeneration !== generation) return;
       // manual / 已消耗的一次性任务 computeNextFireAt 返回 undefined → 与 start()
       // 归一同款:保持无排期,不强行续命。
       const next = computeNextFireAt(schedule, now);
       if (next === undefined) return;
-      const updated = await this.storage.update(scheduleId, { nextFireAt: next });
+      const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () =>
+        this.storage.update(scheduleId, { nextFireAt: next }, schedule));
+      if (this.tickGeneration !== generation) return;
       // 内存副本同步跟上,不等下一轮 30s DB 同步。
       if (updated && updated.status === 'active') {
         this.activeSchedules.set(scheduleId, updated);
@@ -3113,15 +3169,24 @@ export class Scheduler extends EventEmitter {
    */
   private async replanAfterStalledClaim(attempt: StalledClaimPlan, now: number): Promise<void> {
     const { scheduleId } = attempt;
+    if (attempt.source !== 'automatic' || (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt) return;
+    const generation = this.tickGeneration;
     try {
-      await this.applyStalledClaimReplan(attempt, now);
+      await this.applyStalledClaimReplan(attempt, now, generation);
+      if (this.tickGeneration !== generation) return;
+      this.replannedRunStart.set(scheduleId, Math.max(this.replannedRunStart.get(scheduleId) ?? -Infinity, attempt.startedAt));
       // **任何确定性结论都要摘除重试凭据**:补上了 / 行已删 / 已 paused / 已消耗 /
       // 别的路径已经补过。只要还留着,这条凭据就永久上膛 —— 等那次合法触发被认领、
       // nextFireAt 又被清空时,重叠的 tick 会把这条陈旧重试再应用一次,凭空排出一次
       // 触发,与正在跑的那一轮重叠(第十八轮 P1:上一版只在 try 尾部 delete,函数体里
       // 每一个早退分支都绕过了它)。
-      this.pendingReplans.delete(scheduleId);
+      if ((this.pendingReplans.get(scheduleId)?.startedAt ?? -Infinity) <= attempt.startedAt) {
+        this.pendingReplans.delete(scheduleId);
+      }
     } catch (err) {
+      if (this.tickGeneration !== generation ||
+          (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt ||
+          (this.pendingReplans.get(scheduleId)?.startedAt ?? -Infinity) > attempt.startedAt) return;
       // 只有"这次没做成"才保留/上膛,由后续 tick 重试(见 retryPendingReplans)。
       this.pendingReplans.set(scheduleId, {
         scheduleId,
@@ -3138,7 +3203,7 @@ export class Scheduler extends EventEmitter {
   }
 
   /** replanAfterStalledClaim 的函数体;抛错即"本次没做成",由调用方决定重试。 */
-  private async applyStalledClaimReplan(attempt: StalledClaimPlan, now: number): Promise<void> {
+  private async applyStalledClaimReplan(attempt: StalledClaimPlan, now: number, generation: number): Promise<void> {
     const { scheduleId } = attempt;
     if (attempt.source !== 'automatic') {
       this.logger?.info?.('scheduler: skipping replan for stalled non-automatic run', {
@@ -3151,10 +3216,12 @@ export class Scheduler extends EventEmitter {
       return;
     }
     {
-      const current = await this.storage.get(scheduleId);
+      const current = await this.boundedStorage(`get:${scheduleId}`, true, () => this.storage.get(scheduleId));
+      if (this.tickGeneration !== generation ||
+          (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt) return;
       if (!current) return; // 行已删,无需补排
       if (current.status !== 'active') return; // paused / expired:resume 时自己会重算
-      if (await this.expireSchedule(current, now)) return;
+      if (await this.expireSchedule(current, now) || this.tickGeneration !== generation) return;
       if (current.nextFireAt !== undefined) return; // 已有排期(别的路径已补),不覆盖
       // 一次性任务(Once)必须**过期**而不是重排。强制收口没走 fireOneInner 的正常终态段,
       // lastFiredAt 从未落定,computeNextFireAt 因此把它当成"还没跑过"又排一次 —— 一个
@@ -3167,12 +3234,14 @@ export class Scheduler extends EventEmitter {
       // 自动 attempt,这个分支理论上到不了 manual 行;但真到了也不能把它标 expired ——
       // 那会让一个"只按需手动跑"的任务在 UI 上变成已过期。
       if (!current.recurring && !current.manual) {
-        const updated = await this.storage.update(scheduleId, {
+        const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () => this.storage.update(scheduleId, {
           lastFiredAt: attempt.startedAt,
           lastFinishedAt: now,
           status: 'expired',
           nextFireAt: undefined,
-        });
+        }, current));
+        if (this.tickGeneration !== generation) return;
+        if (!updated) throw new Error('Schedule changed during replan');
         this.activeSchedules.delete(scheduleId);
         this.logger?.info?.('scheduler: expired one-shot schedule after stalled run', {
           schedulerInstanceId: this.schedulerInstanceId,
@@ -3185,7 +3254,10 @@ export class Scheduler extends EventEmitter {
       }
       const next = computeNextFireAt(current, now);
       if (next === undefined) return; // manual:按语义不续命
-      const updated = await this.storage.update(scheduleId, { nextFireAt: next });
+      const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () =>
+        this.storage.update(scheduleId, { nextFireAt: next }, current));
+      if (this.tickGeneration !== generation) return;
+      if (!updated) throw new Error('Schedule changed during replan');
       if (updated && updated.status === 'active') {
         this.activeSchedules.set(scheduleId, updated);
       }

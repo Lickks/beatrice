@@ -11862,6 +11862,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
 
   const orcaLifecycleService = createOrcaLifecycleService({
+    promoteLeadSideChat: async (id) => {
+      const changed = await getDbClient().drizzle.update(sessions)
+        .set({ source: 'desktop' })
+        .where(and(
+          eq(sessions.id, id), eq(sessions.source, 'side-chat'), eq(sessions.status, 'active'),
+          sql`(${sessions.sdkSessionId} IS NOT NULL OR ${sessions.forkedAtMessageId} IS NOT NULL)`,
+        )).returning({ id: sessions.id });
+      if (changed.length) {
+        broadcastSessionCreated(id);
+        broadcastSessionPatched(id, { source: 'desktop' });
+      }
+    },
     getActiveTeamByLead,
     createActiveTeam: async (leadSessionId) => createActiveTeam({ leadSessionId }),
     getWorkerPermissionMode: getWorkerPermissionModeFromCreationPrefs,

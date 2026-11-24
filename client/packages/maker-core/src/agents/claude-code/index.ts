@@ -2158,6 +2158,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       // 尚未授权,一律交审阅器结合用户意图判断;只有审阅器 ask(含故障降级)才弹卡。
       let forcePrompt = mutablePermissionMode !== 'auto' && turnPolicyForcePrompt;
       let unavailableHandoff = false;
+      let autoReviewFailureReason: AutoReviewDecision['unavailableReason'];
       if (mutablePermissionMode === 'auto' && (mcpApprovalPolicy !== 'auto-approve' || turnPolicyForcePrompt)) {
         const workspaceRoots = [opts.workingDir, ...mutableExtraDirs].filter(
           (d): d is string => typeof d === 'string' && d.length > 0,
@@ -2206,6 +2207,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // 审阅器故障降级来的 ask 额外发一条会话级提示:用户需要知道自己为什么
           // 突然开始被问,否则 Auto 档看起来像坏了。
           if (autoDecision.unavailable) {
+            autoReviewFailureReason = autoDecision.unavailableReason;
             autoReviewUnavailableNotice.notify(autoDecision.unavailableReason);
             unavailableHandoff = true;
           }
@@ -2239,7 +2241,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       };
       const decision = await dispatchInteraction(
         unavailableHandoff
-          ? annotatePermissionRequestForUnavailableReview(permissionRequest)
+          ? annotatePermissionRequestForUnavailableReview(permissionRequest, autoReviewFailureReason)
           : permissionRequest,
         { turnPolicyForcePrompt },
       );
@@ -3404,6 +3406,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             );
             let remoteForcePrompt = mutablePermissionMode !== 'auto' && remoteTurnPolicyForcePrompt;
             let remoteUnavailableHandoff = false;
+            let autoReviewFailureReason: AutoReviewDecision['unavailableReason'];
             if (
               mutablePermissionMode === 'auto'
               && (remoteMcpPolicy !== 'auto-approve' || remoteTurnPolicyForcePrompt)
@@ -3444,6 +3447,7 @@ export class ClaudeCodeAgent extends BaseAgent {
               }
               // 与本地分支同口径:故障降级来的 ask 提示一次,让用户知道为何开始被问。
               if (autoDecision.unavailable) {
+                autoReviewFailureReason = autoDecision.unavailableReason;
                 autoReviewUnavailableNotice.notify(autoDecision.unavailableReason);
                 remoteUnavailableHandoff = true;
               }
@@ -3472,7 +3476,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             try {
               decision = await dispatchWithTimeout(
                 remoteUnavailableHandoff
-                  ? annotatePermissionRequestForUnavailableReview(remotePermissionRequest)
+                  ? annotatePermissionRequestForUnavailableReview(remotePermissionRequest, autoReviewFailureReason)
                   : remotePermissionRequest,
                 { turnPolicyForcePrompt: remoteTurnPolicyForcePrompt },
               );

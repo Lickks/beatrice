@@ -226,6 +226,12 @@ export class RunMarkerStore {
     }
   }
 
+  markFatalDuringQuit(): void {
+    if (this.current?.shutdownReason !== 'before-quit') return;
+    this.current.shutdownReason = 'uncaughtException';
+    this.persist();
+  }
+
   /** runQuitDisposers 全链完成。 */
   markDisposed(): void {
     if (!this.current) return;
@@ -275,7 +281,8 @@ export class RunMarkerStore {
       }
       const kind: PreviousRunReportKind =
         marker.state === 'exited'
-          ? (marker.exitCode != null && marker.exitCode !== 0 ? 'crash-exit' : 'clean')
+          ? (marker.shutdownReason === 'uncaughtException' || (marker.exitCode != null && marker.exitCode !== 0)
+              ? 'crash-exit' : 'clean')
           : marker.state === 'shutdown-begin'
             ? 'shutdown-incomplete'
             : endedWhileAsleep(marker, this.bootTimeMs()) ? 'ended-asleep' : 'abnormal';
@@ -510,6 +517,10 @@ export function getPreviousRunReports(): readonly PreviousRunReport[] {
 /** lifecycle.beginShutdown → 记录 shutdown 入口。init 前调用是 no-op。 */
 export function noteShutdownBegin(reason: string): void {
   _store?.markShutdownBegin(reason);
+}
+
+export function noteFatalDuringQuit(): void {
+  _store?.markFatalDuringQuit();
 }
 
 /** powerMonitor 'suspend' → 记录挂起时刻。init 前调用是 no-op。 */

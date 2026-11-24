@@ -5,6 +5,7 @@ export default {
   id: 'AppearanceSection',
   order: 30,
   entries: [
+    { id: 'conversationWidth', tab: 'appearance', targetId: 'conversation-width', titleKey: 'settings.appearance.conversationWidth', sectionKey: 'settings.tabs.appearance' },
     // 'general.appearance' / 'personalization.streamFade' 是拆分前的旧 id,保留为别名供旧深链解析(含旧具体锚点 targetId)。
     { id: 'appearance', tab: 'appearance', targetId: 'settings-panel-appearance', titleKey: 'settings.tabs.appearance', sectionKey: 'settings.tabs.appearance', aliases: ['general.appearance', 'settings-search-target-general-appearance'] },
     { id: 'appearance.fonts', tab: 'appearance', targetId: 'settings-search-target-appearance-fonts', titleKey: 'settings.appearance.font.title', sectionKey: 'settings.appearance.font.title' },

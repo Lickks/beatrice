@@ -130,7 +130,9 @@ function SideChatTabBody({
     setSaved(null);
     setSent(false);
     const off = onPatch((id, patch) => {
-      if (id === sessionId && patch.userSendAt) setSent(true);
+      if (id !== sessionId) return;
+      if (patch.userSendAt) setSent(true);
+      if (patch.source === 'desktop') setSaved(true);
     });
     void sessionService
       .get(sessionId)

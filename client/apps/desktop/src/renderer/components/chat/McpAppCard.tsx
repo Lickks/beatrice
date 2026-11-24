@@ -335,8 +335,14 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       sizeObserver.disconnect();
       // Atomic move preserves the Chromium frame during its bounded teardown handshake.
       if (frame) {
-        frame.style.cssText =
-          'position:fixed;width:1px;height:1px;visibility:hidden;pointer-events:none';
+        const { top, left, width, height } = frame.getBoundingClientRect();
+        Object.assign(frame.style, {
+          position: 'fixed',
+          top: `${top}px`, left: `${left}px`,
+          width: `${width}px`, height: `${height}px`,
+          opacity: '0', pointerEvents: 'none',
+        });
+        frame.inert = true;
         const body = document.body as HTMLElement & {
           moveBefore?: (node: Node, child: Node | null) => void;
         };
