@@ -14,6 +14,7 @@ import {
   BRAND_IDENTITY,
   allDeepLinkSchemes,
   brandAppId,
+  brandBundleIdPrefix,
   brandExecutableName,
   resolveCindyRegion,
 } from '@cindy/maker-shared/brand-identity';
@@ -34,12 +35,12 @@ import {
 
 const _require = createRequire(__filename);
 
-// ── 目标平台:Windows x64 / Linux x64 ────────────────────────────────────────
-// 正式发版发 Windows x64;Linux x64 按需手动打包(tar.gz + deb,无热更新)。
-// 目标平台跟随宿主:Windows 上打 win32-x64,Linux 上打 linux-x64,不交叉打包。
-const targetPlatform = process.platform === 'linux' ? 'linux' : 'win32';
+// Windows 与 Linux 使用 x64，macOS 验收包使用 Apple Silicon。
+const targetPlatform = process.platform;
+const isWindowsTarget = targetPlatform === 'win32';
 const isLinuxTarget = targetPlatform === 'linux';
-const targetArch = 'x64';
+const isMacTarget = targetPlatform === 'darwin';
+const targetArch = isMacTarget ? 'arm64' : 'x64';
 const TARGET_KEY = `${targetPlatform}-${targetArch}`;
 
 function assertPackageTarget(platform: string, arch: string): void {
@@ -231,11 +232,11 @@ const NATIVE_RUNTIME_DEPS = [
 
 /**
  * @parcel/watcher 的 prebuilt 二进制按 platform-arch 拆进独立子包, 主包运行时按
- * process.platform/arch 动态 require。桌面端只打 Windows x64, 所以只带这一个子包。
+ * process.platform/arch 动态 require。只带当前目标对应的子包。
  */
 const PARCEL_WATCHER_PLATFORM_PKG = isLinuxTarget
   ? '@parcel/watcher-linux-x64-glibc'
-  : '@parcel/watcher-win32-x64';
+  : `@parcel/watcher-${TARGET_KEY}`;
 
 /**
  * sharp 的 prebuilt 二进制按 platform-arch 拆进 @img/sharp-{platform}-{arch}。
@@ -244,9 +245,10 @@ const PARCEL_WATCHER_PLATFORM_PKG = isLinuxTarget
  * 一起塞在 @img/sharp-win32-x64/lib/ 里, 所以只带主包这一个就够了。
  * (asar.unpack 规则需要单独覆盖这个 dir, 见 packagerConfig.asar 注释。)
  */
-const SHARP_PLATFORM_PKGS = isLinuxTarget
-  ? ['@img/sharp-linux-x64', '@img/sharp-libvips-linux-x64']
-  : ['@img/sharp-win32-x64'];
+const SHARP_PLATFORM_PKGS = [
+  `@img/sharp-${TARGET_KEY}`,
+  ...(isWindowsTarget ? [] : [`@img/sharp-libvips-${TARGET_KEY}`]),
+];
 
 // Locate a package's directory on disk. Some packages ship a strict `exports`
 // map that hides the obvious resolve targets:
@@ -315,7 +317,7 @@ function copyRuntimeDependencyTrees(deps: readonly string[], destModules: string
 
 function resolveCachedElectronZipDir(version: string, arch: string): string | undefined {
   // Linux 由 @electron/get 自己读写 ~/.cache/electron。
-  if (isLinuxTarget) return undefined;
+  if (!isWindowsTarget) return undefined;
   // 只在 Windows 上查 electron 的 zip 缓存(路径是 Windows 的 AppData 布局,
   // 目标平台就是 win32,没有别的分支)。
   const fileName = `electron-v${version}-win32-${arch}.zip`;
@@ -347,12 +349,10 @@ function copyAgentIslandSounds(buildPath: string): void {
 }
 
 /**
- * sqlite-vec 的 loadable 扩展二进制(唯一一份 vec0.dll)を buildPath にコピー。
- * asar 内のパス: native/sqlite-vec/win32-x64/vec0.dll
- * 展開後パス:    app.asar.unpacked/native/sqlite-vec/win32-x64/vec0.dll
+ * 将当前目标的 sqlite-vec 动态库放入 app.asar.unpacked/native/sqlite-vec/。
  */
 function copySqliteVecBinary(buildPath: string): void {
-  const file = isLinuxTarget ? 'vec0.so' : 'vec0.dll';
+  const file = isMacTarget ? 'vec0.dylib' : isLinuxTarget ? 'vec0.so' : 'vec0.dll';
   const src = path.join(__dirname, 'native', 'sqlite-vec', TARGET_KEY, file);
   if (!fs.existsSync(src)) {
     throw new Error(`[forge:afterCopy] sqlite-vec binary not found at ${src}`);
@@ -458,19 +458,15 @@ async function rebuildNativeDepsInPackage(
   // Rebuild is done: drop build-only sources and other platforms' node-pty prebuilds.
   // The target's own prebuild dir stays as a fallback behind build/Release.
   prunePackagedRuntime(buildPath);
-  pruneNodePtyPrebuilds(buildPath, `win32-${arch}`);
+  pruneNodePtyPrebuilds(buildPath, `${targetPlatform}-${arch}`);
 }
 
 const isDev = process.env.NODE_ENV !== 'production' && !process.argv.includes('make') && !process.argv.includes('package');
-const prebuiltViteDir = !isDev && !isLinuxTarget && process.env.BEATRICE_RELEASE_VITE_DIR
+const prebuiltViteDir = !isDev && isWindowsTarget && process.env.BEATRICE_RELEASE_VITE_DIR
   ? verifyViteReleaseBundle(process.env.BEATRICE_RELEASE_VITE_DIR, __dirname)
   : undefined;
-// 桌面端是 Windows 应用:NSIS 安装器、AUMID、cindy-updater.exe、node-pty 的
-// winpty/conpty 都只有在 Windows 宿主上才成立。别在别的系统上加载这份配置。
-if (process.platform !== 'win32' && process.platform !== 'linux') {
-  throw new Error(
-    `[forge] 桌面端只在 Windows / Linux 上打包(当前宿主 ${process.platform})。`,
-  );
+if (!(isWindowsTarget || isLinuxTarget || isMacTarget) || (isMacTarget && process.arch !== targetArch)) {
+  throw new Error(`[forge] 不支持当前构建环境 ${process.platform}-${process.arch}。`);
 }
 
 function reuseReleasedUpdater(destExe: string): boolean {
@@ -731,7 +727,7 @@ function signPackagedExes(buildPath: string): void {
  * 过一遍 ensure:标记命中则快速跳过,缺失/不匹配/仍是旧二进制或 LFS pointer 则刷新。
  */
 function stageRipgrep(): void {
-  const file = isLinuxTarget ? 'rg' : 'rg.exe';
+  const file = isWindowsTarget ? 'rg.exe' : 'rg';
   const src = path.join(__dirname, '..', 'ripgrep-bin', TARGET_KEY, file);
   const destDir = path.join(__dirname, 'resources', 'tools', 'ripgrep');
   const dest = path.join(destDir, file);
@@ -761,9 +757,9 @@ function extraResourcesForTarget(): string[] {
     // cindy-updater.exe:Rust + Tauri 产出,由 buildCindyUpdater 在 prePackage 阶段
     // 构建并写入 resources/。更新器的 app-local VC++ Runtime(vcruntime140*.dll +
     // manifest/NOTICE),prePackage 先按 manifest 校验 sha256 再打包。Linux 包没有热更新。
-    ...(isLinuxTarget
-      ? []
-      : [`resources/${UPDATER_EXE}`, `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`]),
+    ...(isWindowsTarget
+      ? [`resources/${UPDATER_EXE}`, `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`]
+      : []),
     'resources/icon.png',
     'resources/chibi',
     'resources/cindy-source.json',
@@ -783,10 +779,10 @@ function extraResourcesForTarget(): string[] {
 }
 
 // 唯一 maker:NSIS 安装器(Windows-only 的原生依赖,故 require 而非顶层 import)。
-// 桌面端只发 Windows x64,没有别的平台分支。
+// Linux 和 macOS 在 release:package 中归档 Forge 生成的应用目录。
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const MakerNSIS = require('@felixrieseberg/electron-forge-maker-nsis').default;
-const makers: ForgeConfig['makers'] = [
+const MakerNSIS = isWindowsTarget ? require('@felixrieseberg/electron-forge-maker-nsis').default : undefined;
+const makers: ForgeConfig['makers'] = MakerNSIS ? [
   new MakerNSIS({
     getAppBuilderConfig: async () => ({
       directories: {
@@ -861,7 +857,7 @@ const makers: ForgeConfig['makers'] = [
       },
     }),
   }),
-];
+] : [];
 
 const config: ForgeConfig = {
   packagerConfig: {
@@ -875,7 +871,7 @@ const config: ForgeConfig = {
     // 到 asar 外才能被 spawn / 动态加载。AutoUnpackNativesPlugin 只 unpack .node,
     // 所以这里显式覆盖 sharp / loudness / node-pty 整个目录。
     // AutoUnpackNativesPlugin 的 .node 规则会以 ',' 拼接到这条后面。
-    asar: { unpack: '**/{@img/sharp-win32-x64,@img/sharp-linux-x64,@img/sharp-libvips-linux-x64,loudness,native/sqlite-vec,node-pty}/**' },
+    asar: { unpack: `**/{${SHARP_PLATFORM_PKGS.join(',')},loudness,native/sqlite-vec,node-pty}/**` },
     // 打包名(out 目录 / exe / 安装目录名 / 显示名基名)按区域派生:cn/global
     // 'Cindy'(2026-07-26 显示名统一)/ dev 'CindyDev'(显式设值防 packager 回落
     // package.json productName 让 dev 与正式包撞名)。
@@ -892,6 +888,12 @@ const config: ForgeConfig = {
       FileDescription: BRAND_IDENTITY.displayName,
     },
     icon: 'resources/icon',
+    ...(isMacTarget ? {
+      appBundleId: brandBundleIdPrefix(CINDY_REGION),
+      extendInfo: {
+        NSMicrophoneUsageDescription: 'Beatrice uses your microphone for voice input.',
+      },
+    } : {}),
     // 自定义 URL scheme: beatrice://session/<id> | beatrice://project/<encoded-workingDir>。
     // Windows 不读这个字段(走 app.setAsDefaultProtocolClient 写注册表), 见
     // main/deepLink.ts registerDeepLinkProtocol()。保留声明是为了与运行时的 scheme
@@ -931,7 +933,7 @@ const config: ForgeConfig = {
       (buildPath, _electronVersion, platform, arch, callback) => {
         try {
           assertPackageTarget(platform, arch);
-          prunePackagedMigrationSnapshots(packagedResourcesPath(buildPath));
+          prunePackagedMigrationSnapshots(packagedResourcesPath(buildPath, isMacTarget ? CINDY_EXE : undefined));
           callback();
         } catch (err) {
           callback(err as Error);
@@ -962,7 +964,7 @@ const config: ForgeConfig = {
     prePackage: async (_forgeConfig, platform, arch) => {
       assertPackageTarget(platform, arch);
       stageCindySourceMetadata();
-      if (!isLinuxTarget) {
+      if (isWindowsTarget) {
         const runtimeManifest = validateBundledWindowsUpdaterRuntime(
           path.join(__dirname, 'resources'),
         );
@@ -980,9 +982,11 @@ const config: ForgeConfig = {
       try {
         for (const buildPath of opts.outputPaths) {
           assertPackageTarget(opts.platform, opts.arch);
-          const noticeName = stagePackagedThirdPartyNotices(buildPath);
-          console.log(`[forge:postPackage] staged ${noticeName} + restricted component disclosure`);
-          signPackagedExes(buildPath);
+          if (!isMacTarget) {
+            const noticeName = stagePackagedThirdPartyNotices(buildPath);
+            console.log(`[forge:postPackage] staged ${noticeName} + restricted component disclosure`);
+          }
+          if (isWindowsTarget) signPackagedExes(buildPath);
         }
       } finally {
         removeCindySourceMetadata();

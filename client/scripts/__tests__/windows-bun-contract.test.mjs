@@ -14,7 +14,7 @@ import {
 	globToRegExp,
 } from "../shared/package-manager-allowlist.mjs";
 
-// 客户端打 Windows x64（正式发版）和 Linux x64 两种包，本仓的 JS/TS 包管理只有 bun。
+// 客户端正式发 Windows x64，另按需构建 Linux x64 和 macOS arm64 验收包。JS/TS 包管理统一用 Bun。
 // 这份契约测试把这两条钉成机器门禁：锁文件唯一、安装目标唯一、打包入口不经过
 // npm runner、活跃命令里不出现真实的本仓包管理调用。
 //
@@ -139,6 +139,7 @@ test("install:deps targets exactly win32/x64 on Windows and keeps the lockfile f
 	assert.deepEqual(installTargetArgs("win32"), ["--os=win32", "--cpu=x64"]);
 	// Linux 开发工作区只跑类型检查和单测：装宿主平台，不带任何 --os / --cpu
 	assert.deepEqual(installTargetArgs("linux"), ["--ignore-scripts"]);
+	assert.deepEqual(installTargetArgs("darwin"), []);
 
 	const wrapper = read("scripts/bun-install.mjs");
 	assert.match(wrapper, /--frozen-lockfile/);
@@ -260,10 +261,10 @@ test("the lockfile resolves the security floors that overrides cannot express", 
 	}
 });
 
-test("the package target follows the host: win32-x64 or linux-x64", () => {
+test("the package target follows the host", () => {
 	const packageLib = read("apps/desktop/scripts/ci/package-lib.mjs");
-	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*process\.platform === ['"]linux['"] \? ['"]linux['"] : ['"]win32['"]/);
-	assert.match(packageLib, /TARGET_ARCH\s*=\s*['"]x64['"]/);
+	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*process\.platform;/);
+	assert.match(packageLib, /TARGET_ARCH\s*=\s*TARGET_PLATFORM === 'darwin' \? 'arm64' : 'x64'/);
 	assert.doesNotMatch(
 		packageLib,
 		/PLATFORM_ARCHS|SUPPORTED_PLATFORMS|debianArch/,
@@ -272,11 +273,11 @@ test("the package target follows the host: win32-x64 or linux-x64", () => {
 
 	const packageDesktop = read("apps/desktop/scripts/package-desktop.mjs");
 	assert.doesNotMatch(packageDesktop, /\bnpx\b/, "打包入口不得调用 npx");
-	assert.doesNotMatch(packageDesktop, /darwin|\.dmg/, "打包入口不得再出现 macOS 分支");
+	assert.doesNotMatch(packageDesktop, /\.dmg/, "macOS 验收包走 ZIP");
 	// forge 只能由 bun 解析到的本地 bin 拉起，不经 npm runner。
 	assert.match(packageDesktop, /resolveBunInvocation\(\s*\/\/[^\n]*\n\s*\['run', '--cwd'/);
 	assert.match(packageDesktop, /'run', '--cwd'/);
-	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'linux' \? 'package' : 'make'/);
+	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'win32' \? 'make' : 'package'/);
 	assert.match(packageDesktop, /TARGET_PLATFORM/);
 	assert.match(packageDesktop, /TARGET_ARCH/);
 	// packaged 目录名是 <appName>-<platform>-<arch>（appName 由 region 派生），
@@ -296,7 +297,7 @@ test("the package target follows the host: win32-x64 or linux-x64", () => {
 	}
 });
 
-test("the forge config only builds and validates Windows / Linux x64", () => {
+test("the forge config validates the host target and keeps the Windows maker", () => {
 	const forge = read("apps/desktop/forge.config.ts");
 	assert.doesNotMatch(forge, /MakerDeb|MakerZIP/, "非 Windows maker 不得留在 forge 配置里");
 	assert.doesNotMatch(forge, /ios-simulator|android-platform-tools/, "退役平台资源不得留在 forge 配置里");
@@ -362,8 +363,11 @@ test("the installer notice set is Windows-only", () => {
 	}
 });
 
-test("the tracked tree carries no retired platform product path", () => {
+test("the tracked tree carries macOS arm64 sqlite-vec and excludes retired platform paths", () => {
 	const tracked = gitLsFiles();
+	assert.deepEqual(tracked.filter((file) => file.startsWith("apps/desktop/native/sqlite-vec/darwin")), [
+		"apps/desktop/native/sqlite-vec/darwin-arm64/vec0.dylib",
+	]);
 	for (const file of tracked) {
 		assert.doesNotMatch(
 			file,
@@ -379,11 +383,6 @@ test("the tracked tree carries no retired platform product path", () => {
 			file,
 			/^apps\/desktop\/resources\/(dmg|ios-simulator)\//,
 			`退役平台的打包资源不得被跟踪：${file}`,
-		);
-		assert.doesNotMatch(
-			file,
-			/^apps\/desktop\/native\/sqlite-vec\/darwin/,
-			`macOS 的 sqlite-vec 二进制不得被跟踪：${file}`,
 		);
 	}
 });

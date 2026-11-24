@@ -31,9 +31,11 @@ export interface SqliteVecLoadResult {
 /** module-level state: 最近一次加载结果 */
 let _lastResult: SqliteVecLoadResult | null = null;
 
-/** 随包分发的 sqlite-vec 扩展:win32-x64/vec0.dll 或 linux-x64/vec0.so。 */
+/** 随包分发的 sqlite-vec 扩展按平台和架构查找。 */
 const SQLITE_VEC_PLATFORM_DIR = `${process.platform}-${process.arch}`;
-const SQLITE_VEC_LIB_FILENAME = process.platform === 'linux' ? 'vec0.so' : 'vec0.dll';
+const SQLITE_VEC_LIB_FILENAME = process.platform === 'darwin'
+  ? 'vec0.dylib'
+  : process.platform === 'linux' ? 'vec0.so' : 'vec0.dll';
 
 /**
  * 解析 vec0 扩展库绝对路径。

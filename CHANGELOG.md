@@ -41,10 +41,18 @@
   - 227 Debian 12 容器验证了 `.deb` 安装与 `.tar.gz` 解包启动。两份成品均通过数据库初始化和迁移线程冒烟。
 - 测试：客户端全量单测与类型检查在 `b4972eee81` 通过，迁移标题的行高调整在 `3bc3243f2c` 定向复验 20 条通过。227 服务端全量在 `fb3e0607ac` 通过 4,403 条、跳过 7 条，其中 3 条随后按对应权限补跑通过。数据库结构对账和双引擎桥接冒烟均通过。lab 在 `fb3e0607ac` 跑到 4 小时时限，465 条通过、32 条失败、7 条错误、2 条跳过。正式发布门禁未通过。
 
-### macOS arm64 候选包
+### macOS arm64 验收包
 
-- 2.1.0 内网包基于 `95208f7e9b`，由 `task/release-2.1.0-mac` 的 `8af35c7b5b` 构建。安装包 `beatrice-2.1.0-macos-arm64.app.zip` 和热更新包 `beatrice-2.1.0-arm64-hotfix.zip` 的 SHA256 见[产物](https://github.com/Lickks/beatrice/actions/runs/45322041293/artifacts/14888126820)里的 `build-info.json`。
-- macOS 15 arm64 上，HTTP 测试包从 2.1.0 替换为 2.1.1 并重新启动。应用标识或 SHA256 不匹配时旧版仍能启动。实际安装包通过启动和数据库初始化验证，`schema_version=119`。
+- Apple Silicon 验收包基于 `95208f7e9b` 补齐打包支持，从 `41d320e0c7` 构建，Electron `42.11.12`，临时签名。
+- [GitHub Actions 产物](https://github.com/Lickks/beatrice/actions/runs/45310989347/artifacts/14883222414)内含 `beatrice-2.1.0-macos-arm64.app.zip`（248,474,617 字节）。下载后复核 SHA256 为 `d4c3a2137e6e47ff8aeb48e7f58ff640535c289aeb35c2dc1a328514384bb2d0`。
+- macOS 15 arm64 通过成品解包、签名、架构、数据库初始化和迁移线程冒烟，`schema_version=119`。正式发布门禁见本节共同测试记录。
+
+#### macOS 热更新
+
+- 内网 macOS arm64 包使用临时签名。安装在「应用程序」目录后，客户端从现有控制面按架构下载更新。替换前复核 ZIP 的 SHA256、应用标识、版本和架构，启动失败时恢复旧版。
+- 打包输出 `*.app.zip` 和 `*-arm64-hotfix.zip`。首次手动安装 `*.app.zip`，后续版本在管理端对应的 `darwin-arm64` 槽位上传热更新 ZIP。
+- 2.1.0 内网包从 `8af35c7b5b` 构建，安装包、热更新包和各自的 SHA256 见 [构建产物](https://github.com/Lickks/beatrice/actions/runs/45322041293/artifacts/14888126820)中的 `build-info.json`。
+- macOS 15 arm64 通过 HTTP 测试包的 2.1.0 → 2.1.1 替换和重启验证。应用标识或 SHA256 不匹配时恢复启动旧版。实际 2.1.0 安装包通过成品启动及数据库冒烟（`schema_version=119`）。
 
 ## 2.0.7
 

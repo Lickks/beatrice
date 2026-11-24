@@ -21,6 +21,7 @@
  */
 
 import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
+import { buildMacOSUpdateScript } from './updateScriptMacOS';
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -788,6 +789,11 @@ function currentSharedInstallResult(): 'shared_install' | 'idle' {
   return sharedInstall ? 'shared_install' : 'idle';
 }
 
+function requiresManualUpdate(): boolean {
+  if (process.platform === 'linux') return true;
+  return process.platform === 'darwin' && !app.isInApplicationsFolder();
+}
+
 async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<CheckForUpdateResult> {
   log.info('checkForUpdate() called, currentStatus=%s', currentStatus);
 
@@ -797,8 +803,8 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     return 'idle';
   }
 
-  if (process.platform === 'linux') {
-    log.info('Linux first-release guard: skipping in-app update flow');
+  if (requiresManualUpdate()) {
+    log.info('Manual installation on %s: skipping in-app update flow', process.platform);
     currentStatus = 'idle';
     return 'manual_download';
   }
@@ -1048,6 +1054,52 @@ function handleApplyFailure(reason: string): void {
 // ── F3: Platform Executors ────────────────────────────────────────────────
 
 
+function executeUpdateMacOS(zipPath: string, version: string): void {
+  const appPath = path.resolve(app.getPath('exe'), '../../..');
+  if (!appPath.endsWith('.app') || requiresManualUpdate()) {
+    handleApplyFailure('mac_bundle_not_updatable');
+    return;
+  }
+  let workDir: string | undefined;
+  try {
+    fs.accessSync(path.dirname(appPath), fs.constants.W_OK);
+    const updatesDir = getUpdatesDir();
+    const patch = JSON.parse(fs.readFileSync(path.join(updatesDir, PATCH_INFO_FILE), 'utf8')) as PatchInfo;
+    if (patch.version !== version || path.basename(zipPath) !== patch.fileName
+      || path.dirname(zipPath) !== updatesDir || !/^[a-f0-9]{64}$/.test(patch.sha256)) {
+      throw new Error('Invalid staged macOS update metadata');
+    }
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-update-'));
+    const scriptPath = path.join(workDir, 'apply.sh');
+    fs.writeFileSync(scriptPath, buildMacOSUpdateScript({
+      pid: process.pid,
+      appPath,
+      zipPath,
+      version,
+      sha256: patch.sha256,
+      arch: process.arch === 'x64' ? 'x86_64' : 'arm64',
+      lockFilePath: getUpdateLockPath(),
+      logPath: path.join(logDir, 'cindy-update.log'),
+    }), { mode: 0o700 });
+    incrementApplyAttempts();
+    const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
+    child.once('error', (err: NodeJS.ErrnoException) => {
+      fs.rmSync(scriptPath, { force: true });
+      handleApplyFailure(err.code ?? 'mac_updater_spawn_failed');
+    });
+    child.once('spawn', () => {
+      child.unref();
+      forceQuit();
+    });
+  } catch (err) {
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
+    log.error('macOS updater setup failed: %s', String(err));
+    handleApplyFailure('mac_updater_setup_failed');
+  }
+}
+
 function executeUpdateWindows(zipPath: string, theme: 'light' | 'dark'): void {
   const appExePath = app.getPath('exe');
   const appDir = path.dirname(appExePath);
@@ -1200,6 +1252,16 @@ function executeRelaunch(theme: 'light' | 'dark'): void {
     return;
   }
 
+  if (process.platform === 'darwin') {
+    if (readyVersion) executeUpdateMacOS(readyFilePath, readyVersion);
+    else handleApplyFailure('missing_patch_version');
+    return;
+  }
+  if (process.platform !== 'win32') {
+    handleApplyFailure('unsupported_platform');
+    return;
+  }
+
   // The Windows updater is an x64 MSVC binary. Prefer its verified app-local
   // Runtime and keep a machine-wide installation as the damaged-package
   // fallback. Run it before incrementing the durable attempt counter or
@@ -1331,7 +1393,7 @@ export function initUpdateService(): void {
     log.info('update-check-startup called');
     startupUpdateCheckInProgress = true;
     try {
-      if (isDev()) {
+      if (isDev() || requiresManualUpdate()) {
         return { hasUpdate: false, action: 'none' as const };
       }
 

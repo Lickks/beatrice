@@ -28,7 +28,8 @@ export function windowsInstallTargetArgs() {
  * 按宿主机决定 bun install 的旗标。
  *
  * - Windows（开发本机、CI、打包）：装发行目标 win32-x64。
- * - 其它宿主（Beatrice 的 Linux 开发工作区）：只跑类型检查和单测，不起 Electron，
+ * - macOS 构建机：按宿主架构安装依赖并执行安装脚本。
+ * - Linux 开发工作区：只跑类型检查和单测，不起 Electron，
  *   也没有编译工具链。装宿主平台自己的 optional 包——否则 vitest 依赖的 rollup /
  *   esbuild 装成 Windows 版，一跑就缺模块；并跳过依赖的 install 脚本——node-pty
  *   要现场编译、electron 要下二进制，这里都用不上。单测唯一要的原生模块
@@ -38,5 +39,6 @@ export function windowsInstallTargetArgs() {
  * @returns {string[]}
  */
 export function installTargetArgs(platform = process.platform) {
-  return platform === "win32" ? windowsInstallTargetArgs() : ["--ignore-scripts"];
+  if (platform === "win32") return windowsInstallTargetArgs();
+  return platform === "darwin" ? [] : ["--ignore-scripts"];
 }
