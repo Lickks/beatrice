@@ -759,8 +759,8 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     return 'idle';
   }
 
-  if (process.platform === 'linux') {
-    log.info('Linux first-release guard: skipping in-app update flow');
+  if (process.platform === 'linux' || process.platform === 'darwin') {
+    log.info('Manual installation on %s: skipping in-app update flow', process.platform);
     currentStatus = 'idle';
     return 'manual_download';
   }

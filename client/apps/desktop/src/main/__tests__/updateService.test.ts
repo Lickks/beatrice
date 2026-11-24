@@ -224,14 +224,14 @@ function updateManifest(version = '0.0.65') {
     app: {
       version,
       hotfix: {
-        file: `app/darwin-arm64/xdt-maker-${version}.zip`,
+        file: `app/win32-x64/xdt-maker-${version}.zip`,
         sha256: 'abc',
         size: 123,
       },
     },
     claudeCode: {
       version: '1.0.0',
-      file: 'claude-code/1.0.0/darwin-arm64/claude.gz',
+      file: 'claude-code/1.0.0/win32-x64/claude.exe.gz',
       sha256: 'def',
       size: 456,
     },
@@ -258,7 +258,7 @@ async function runStartupUpdate(
     return { path: targetPath, size: 123 };
   });
 
-  const service = await freshUpdateService(options.platform ?? 'darwin');
+  const service = await freshUpdateService(options.platform ?? 'win32');
   if (options.busy) service.setUpdateAutoRelaunchBusyProbe(() => true);
   service.initUpdateService();
   const handler = ipcHandlers.get('update-check-startup');
@@ -270,9 +270,9 @@ async function runStartupUpdate(
   }
 }
 
-describe('checkForUpdate Linux first-release guard', () => {
-  it('returns manual_download on Linux without fetching or downloading, even with a hotfix manifest override', async () => {
-    const { checkForUpdate, getUpdateStatus } = await freshUpdateService('linux');
+describe('checkForUpdate manual installation guard', () => {
+  it.each(['linux', 'darwin'] as const)('returns manual_download on %s without fetching or downloading a hotfix', async (platform) => {
+    const { checkForUpdate, getUpdateStatus } = await freshUpdateService(platform);
 
     const result = await checkForUpdate({
       app: {
@@ -321,7 +321,7 @@ describe('desktop release source and strict version gate', () => {
     await service.checkForUpdate(manifest);
 
     expect(download).toHaveBeenCalledWith(expect.objectContaining({
-      url: 'https://intranet.example/client-updates/app/darwin-arm64/xdt-maker-0.0.65.zip',
+      url: 'https://intranet.example/client-updates/app/win32-x64/xdt-maker-0.0.65.zip',
     }));
   });
 
@@ -354,7 +354,7 @@ describe('desktop release source and strict version gate', () => {
 describe('checkForUpdate 版本无关(占位 0.0.0)打包豁免', () => {
   it('占位版本 0.0.0 时直接 idle,不拉 manifest 不下载(即便传入含热更的 manifest)', async () => {
     appGetVersion.mockReturnValue('0.0.0');
-    const { checkForUpdate, getUpdateStatus } = await freshUpdateService('darwin');
+    const { checkForUpdate, getUpdateStatus } = await freshUpdateService('win32');
 
     const result = await checkForUpdate(updateManifest('9.9.9'));
 
@@ -461,7 +461,7 @@ describe('startup update relaunch safety', () => {
       return { path: targetPath, size: 123 };
     });
 
-    const service = await freshUpdateService('darwin');
+    const service = await freshUpdateService('win32');
     service.initUpdateService();
     try {
       const startupHandler = ipcHandlers.get('update-check-startup');
@@ -492,7 +492,7 @@ describe('startup update relaunch safety', () => {
       return { path: targetPath, size: 123 };
     });
 
-    const service = await freshUpdateService('darwin');
+    const service = await freshUpdateService('win32');
     service.initUpdateService();
     const handler = ipcHandlers.get('update-check-startup');
     if (!handler) throw new Error('update-check-startup handler not registered');
@@ -501,7 +501,7 @@ describe('startup update relaunch safety', () => {
   }
 
   it('is false with nothing staged', async () => {
-    const service = await freshUpdateService('darwin');
+    const service = await freshUpdateService('win32');
     try {
       expect(service.getUpdateStatus()).toBe('idle');
       expect(service.isUpdateRelaunchImminent()).toBe(false);
@@ -796,7 +796,7 @@ describe('splash 启动下载 0% 显式广播', () => {
       progressCountWhenDownloadStarted = progressSends().length;
     });
 
-    const { checkForUpdate } = await freshUpdateService('darwin');
+    const { checkForUpdate } = await freshUpdateService('win32');
     expect(await checkForUpdate(updateManifest())).toBe('ready');
 
     expect(progressCountWhenDownloadStarted).toBe(1);
@@ -809,7 +809,7 @@ describe('splash 启动下载 0% 显式广播', () => {
     const { sends, progressSends } = makeProgressCollector();
     mockDownloadSuccess();
 
-    const service = await freshUpdateService('darwin');
+    const service = await freshUpdateService('win32');
     expect(await service.checkForUpdate(updateManifest('0.0.65'))).toBe('ready');
 
     // 清空第一轮的广播,只观察 superseding 轮。
