@@ -312,8 +312,18 @@ export default defineConfig(({ command, mode }) => {
     '@beatrice/login-page': loginPage,
   };
   if (command !== 'build') {
+    const marker = process.env.BEATRICE_SELFTEST_SHA_FILE;
+    const versionPlugin: Plugin = {
+      name: 'beatrice-selftest-version',
+      transformIndexHtml() {
+        return [{ tag: 'meta', attrs: {
+          name: 'beatrice-selftest-sha', content: fs.readFileSync(marker!, 'utf8').trim(),
+        } }];
+      },
+    };
     return {
       ...rendererConfig,
+      plugins: marker ? [...rendererConfig.plugins, versionPlugin] : rendererConfig.plugins,
       resolve: { ...rendererConfig.resolve, alias: aliases },
     };
   }
@@ -339,17 +349,7 @@ export default defineConfig(({ command, mode }) => {
 const rendererConfig = {
   root: path.resolve(__dirname, 'src/renderer'),
   envDir: __dirname,
-  plugins: [
-    react(),
-    pdfjsAssetsPlugin(),
-    ...(command === 'serve' && process.env.BEATRICE_SELFTEST_SHA_FILE ? [{
-      name: 'beatrice-selftest-version',
-      transformIndexHtml() {
-        const sha = fs.readFileSync(process.env.BEATRICE_SELFTEST_SHA_FILE!, 'utf8').trim();
-        return [{ tag: 'meta', attrs: { name: 'beatrice-selftest-sha', content: sha } }];
-      },
-    }] : []),
-  ],
+  plugins: [react(), pdfjsAssetsPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src/renderer'),
