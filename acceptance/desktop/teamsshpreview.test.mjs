@@ -39,7 +39,14 @@ test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日�
   ];
   try {
     for (const [filename, content] of files) {
-      await connection.must('ssh_fs_write', { host: SSH_HOST, path: `${root}/${filename}`, content });
+      const path = `${root}/${filename}`;
+      if (filename.endsWith('.bin')) {
+        await connection.must('ssh_fs_write_chunk', {
+          host: SSH_HOST, path, data_b64: Buffer.from(content).toString('base64'), offset: 0, last: true,
+        });
+      } else {
+        await connection.must('ssh_fs_write', { host: SSH_HOST, path, content });
+      }
     }
     const project = await api('POST', `/spaces/${space.id}/projects`, { title: name });
     const resource = await api('POST', `/projects/${project.id}/resources`, {
