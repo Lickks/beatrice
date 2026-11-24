@@ -315,12 +315,12 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
         # beatrice_ssh 里这台机器的 id：一个账号一台机器一个，员工按它指定连哪台
         out: dict[str, Any] = {"host_id": f"{user}@{host}" + (f":{port}" if port != 22 else ""),
                                "host": host, "port": port, "user": user, "auth": auth}
-        directory = _str(ref, "dir").rstrip("/")
+        directory = _str(ref, "dir")
         if directory:
             # 常用目录：员工连上去默认在这里。与节点 add_ssh_project 同口径：去尾部 /，必须是绝对路径
             if not directory.startswith("/"):
                 raise TeamError("ssh: dir must be an absolute path", "team_invalid")
-            out["dir"] = posixpath.normpath(directory)
+            out["dir"] = posixpath.normpath("/" + directory.lstrip("/"))
         return out
     if kind == "svn":
         host_id = _str(ref, "host_id")
@@ -1162,6 +1162,56 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            actor_type=ACTOR_MEMBER, actor_id=uid, title=project.title,
                            details={"project_id": project.id})
             return ok(project_view(session, project))
+
+    @router.post("/v1/spaces/{space_id}/project-ssh-directories")
+    def project_ssh_directories(space_id: str, body: dict[str, Any] = Body(...),
+                                user: dict[str, Any] = Depends(current_user)) -> Any:
+        from awb_cp.team.employees import _node
+
+        user_id = user["id"]
+        project_id = _str(body, "project_id")
+        resource_id = _str(body, "resource_id")
+        with ctx.session() as session:
+            require_member(session, space_id, user_id)
+            if project_id:
+                project = _load_project(session, project_id, user_id)
+                if project.space_id != space_id:
+                    raise TeamNotFound("project not found", "team_project_not_found")
+                _require_machine_role(session, project, ACTOR_MEMBER, user_id, action="browse")
+            ref = normalize_resource_ref(session, space_id, "ssh", body.get("ref"))
+            secret = _ssh_secret(body)
+            fingerprint = ""
+            if resource_id:
+                row = _load_resource(session, resource_id, user_id)
+                if not project_id or row.project_id != project_id or row.kind != "ssh":
+                    raise TeamNotFound("project resource not found", "team_project_resource_not_found")
+                saved = row.ref_json
+                if all(ref[key] == saved.get(key) for key in ("host", "port", "user", "auth")):
+                    if not secret:
+                        secret = row.secret
+                    fingerprint = saved.get("ssh_fingerprint", "")
+            if not secret:
+                raise TeamError("SSH login is required", "team_invalid")
+
+        path = check_len(_str(body, "path"), "path", 4096)
+        if "\x00" in path or (path != "~" and not path.startswith("/")):
+            raise TeamError("SSH path must be absolute or ~", "team_invalid")
+        result = _node(ctx, user_id, "team_project_ssh_files", {
+            "host": {"id": ref["host_id"], **{key: ref[key] for key in ("host", "port", "user", "auth")}},
+            "secret": secret,
+            "root": "" if path == "~" else path,
+            "path": "",
+            "action": "list",
+            "max_bytes": 0,
+            "fingerprint": fingerprint,
+        }, timeout=45)
+        if result.get("error") == "host_key_changed":
+            raise TeamError("SSH host key changed", "team_project_ssh_host_key_changed", status=502)
+        if result.get("error"):
+            raise TeamError("could not list SSH directories", "team_project_ssh_unavailable", status=502)
+        return ok({"path": result["path"],
+                   "entries": [{"name": entry["name"], "type": "dir"}
+                               for entry in result["entries"] if entry["kind"] == "dir"]})
 
     @router.get("/v1/projects/{project_id}/resources")
     def list_resources_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:

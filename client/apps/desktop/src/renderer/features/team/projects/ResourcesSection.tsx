@@ -173,11 +173,12 @@ export function ResourcesSection({
           );
         })}
       </ul>
-      <ResourceDialog open={adding} onOpenChange={setAdding} spaceId={spaceId} canManageSsh={canManageSsh} onSubmit={save} />
+      <ResourceDialog open={adding} onOpenChange={setAdding} spaceId={spaceId} projectId={projectId} canManageSsh={canManageSsh} onSubmit={save} />
       <ResourceDialog
         open={editing !== null}
         onOpenChange={(open) => !open && setEditing(null)}
         spaceId={spaceId}
+        projectId={projectId}
         canManageSsh={canManageSsh}
         initial={editing ?? undefined}
         failure={editing ? resourceFailure(editing, failedRuns) : undefined}
