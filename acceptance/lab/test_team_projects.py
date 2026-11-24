@@ -280,7 +280,7 @@ def test_copy_solo_ssh_host_to_employee_and_project(cp, me: Node, tmp_account) -
             me.must("ssh_host_remove", {"id": alias})
             removed = True
             must(me, "POST", f"{employee_hosts}/test", {"id": alias})
-            tree = must(me, "GET", f"/project-resources/{resource['id']}/ssh/tree")
+            tree = must(me, "GET", f"/project-resources/{resource['id']}/ssh/tree?path=")
             assert isinstance(tree["entries"], list)
     finally:
         if not removed:
