@@ -52,7 +52,6 @@ import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { teamQueryClient } from '../../query/client';
 import { issueRunsOptions, runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
-import { RunSkillVersions } from '../../skills/RunSkillVersions';
 import { fmtCost, fmtTokens } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
@@ -1171,7 +1170,6 @@ export function RunTranscriptDialog({
               </>
             )}
           </div>
-          <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
           <RunPush run={view} />
           <RunSvn run={view} />
           <RunSync run={view} />

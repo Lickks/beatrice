@@ -629,6 +629,31 @@ describe('run transcript', () => {
     expect(screen.getByRole('dialog', { name: 'transcriptTitle|Eve' })).toBeTruthy();
   });
 
+  it('shows mounted Skill versions only inside the collapsed context receipt', async () => {
+    const done = run({
+      status: 'completed',
+      skill_versions: { review: 2 },
+      context_receipt: {
+        brief_bytes: 10,
+        input_bytes: 20,
+        inline_skill_bytes: 0,
+        resumed: false,
+        packages: [{ id: 'review', name: 'review-code', version: 2, size_bytes: 30, delivery: 'mounted' }],
+      },
+    });
+    get.mockImplementation(async (path: string) => path.endsWith('/messages?after=0') ? [] : done);
+
+    render(<RunTranscriptDialog run={done} onClose={() => {}} />);
+
+    const summary = await screen.findByText('contextReceipt.title');
+    const receipt = summary.closest('details')!;
+    expect(receipt.open).toBe(false);
+    expect(within(receipt).getByText('review-code · v2')).toBeTruthy();
+    expect(within(receipt).getByText('contextReceipt.mounted · 30 B')).toBeTruthy();
+    expect(screen.queryByTestId('run-skill-versions')).toBeNull();
+    expect(get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/skills');
+  });
+
   it('renders events with the Solo tool row / thinking block and filters to tools only', async () => {
     const done = run({ id: 'd1', status: 'completed', started_at: '2026-10-24T10:00:00Z', completed_at: '2026-10-24T10:01:05Z' });
     get.mockImplementation(async (path: string) =>

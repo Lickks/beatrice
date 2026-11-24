@@ -268,12 +268,6 @@
     "conflictDraft": "Your change was not saved — copy it out first if you need it, reloading discards it.",
     "reload": "Reload"
   },
-  "runSkills": {
-    "label": "Skills used:",
-    "item": "{{name}} v{{version}}",
-    "deleted": "Deleted skill",
-    "separator": ", "
-  },
   "filter": {
     "usage": "In use",
     "used": "Used",

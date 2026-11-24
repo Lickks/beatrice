@@ -265,12 +265,6 @@
     "conflictDraft": "你的修改没有保存；重新载入会丢掉它，需要的话先复制出来。",
     "reload": "重新载入"
   },
-  "runSkills": {
-    "label": "用到的 Skill：",
-    "item": "{{name}} 第 {{version}} 版",
-    "deleted": "已删除的 Skill",
-    "separator": "、"
-  },
   "filter": {
     "usage": "使用状态",
     "used": "已使用",

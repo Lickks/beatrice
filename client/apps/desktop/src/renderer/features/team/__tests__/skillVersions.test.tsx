@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 第 29 项：Skill 版本史（快照差异、保存带 expected_version、冲突提示、历史与恢复、运行详情里的版本）。 */
+/** 第 29 项：Skill 版本史（快照差异、保存带 expected_version、冲突提示、历史与恢复）。 */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,6 @@ import { TeamApiError } from '../api';
 import { SpaceCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
-import { RunSkillVersions } from '../skills/RunSkillVersions';
 import { formatBytes, snapshotChanges, versionConflictOf } from '../skills/skills';
 
 const DETAIL = {
@@ -170,21 +169,5 @@ describe('SkillDetailPage versions', () => {
     expect(screen.getByText('history.confirm{"version":2,"next":4,"current":3}')).toBeTruthy();
     fireEvent.click(screen.getByText('history.restoreConfirm'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/skills/sk1/versions/2/restore', { expected_version: 3 }));
-  });
-});
-
-describe('RunSkillVersions', () => {
-  it('names each skill with the version the run used', async () => {
-    api.get.mockResolvedValue([{ id: 'sk1', name: 'review' }]);
-    render(<RunSkillVersions spaceId="s1" versions={{ sk1: 2, gone: 5 }} />);
-    expect(await screen.findByText('runSkills.item{"name":"review","version":2}', { exact: false })).toBeTruthy();
-    expect(screen.getByText('runSkills.item{"name":"runSkills.deleted","version":5}', { exact: false })).toBeTruthy();
-    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/skills');
-  });
-
-  it('renders nothing without recorded versions', () => {
-    const { container } = render(<RunSkillVersions spaceId="s1" versions={{}} />);
-    expect(container.textContent).toBe('');
-    expect(api.get).not.toHaveBeenCalled();
   });
 });

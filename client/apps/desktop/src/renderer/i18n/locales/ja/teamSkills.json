@@ -265,12 +265,6 @@
     "conflictDraft": "変更は保存されていません。必要なら先にコピーしてください。再読み込みすると破棄されます。",
     "reload": "再読み込み"
   },
-  "runSkills": {
-    "label": "使用した Skill:",
-    "item": "{{name}} v{{version}}",
-    "deleted": "削除済みの Skill",
-    "separator": "、"
-  },
   "filter": {
     "usage": "使用有無",
     "used": "使用中",
