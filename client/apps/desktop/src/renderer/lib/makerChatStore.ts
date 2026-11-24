@@ -2912,7 +2912,7 @@ const sessions = new Map<string, SessionChatState>();
 let nextSessionIncarnation = 1;
 const sessionIncarnations = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
-type MessageRemovalListener = (clientIds: Iterable<string>) => void;
+type MessageRemovalListener = (clientIds: Iterable<string> | null) => void;
 const messageRemovalListeners = new Map<string, Set<MessageRemovalListener>>();
 const lightSnapshotCache = new Map<string, SessionChatLightState>();
 
@@ -9150,17 +9150,12 @@ function subscribeToMessageRemovals(sessionId: string, listener: MessageRemovalL
   };
 }
 
-function notifyMessageRemovals(sessionId: string, clientIds: Iterable<string>): void {
+function notifyMessageRemovals(sessionId: string, clientIds: Iterable<string> | null): void {
   for (const listener of messageRemovalListeners.get(sessionId) ?? []) listener(clientIds);
 }
 
-function notifyDeviceRewindTail(sessionId: string, clientId: string): void {
-  if (!remoteProjectsStore.getSessionDeviceId(sessionId)) return;
-  const messages = sessions.get(sessionId)?.messages ?? [];
-  const index = messages.findIndex((message) => message.clientId === clientId);
-  if (index >= 0) {
-    notifyMessageRemovals(sessionId, messages.slice(index).map((message) => message.clientId));
-  }
+function refreshDeviceRewindEstimate(sessionId: string): void {
+  if (getStickySessionDeviceId(sessionId)) notifyMessageRemovals(sessionId, null);
 }
 
 function subscribe(sessionId: string, cb: () => void): () => void {
@@ -11405,9 +11400,9 @@ async function continuePlanResolutionAfterIdleDiscovery(sessionId: string): Prom
  */
 function reloadMessages(
   sessionId: string,
-  opts?: { allowCacheHydrate?: boolean; rewindFromClientId?: string },
+  opts?: { allowCacheHydrate?: boolean; rewound?: boolean },
 ): void {
-  if (opts?.rewindFromClientId) notifyDeviceRewindTail(sessionId, opts.rewindFromClientId);
+  if (opts?.rewound) refreshDeviceRewindEstimate(sessionId);
   discardPendingTextDelta(sessionId);
   // 代际递增:作废 in-flight 的 loadOlderMessages 追页窗口(见 _messagesEpoch 注释)。
   invalidateMessageHistoryWindow(sessionId);
@@ -11557,7 +11552,7 @@ function removeMessageByClientId(sessionId: string, clientId: string): void {
  * selectRewindMessageIds(createdAt >= target)对齐。clientId 不在列表时 no-op。
  */
 function dropMessagesFromClientId(sessionId: string, clientId: string): void {
-  notifyDeviceRewindTail(sessionId, clientId);
+  refreshDeviceRewindEstimate(sessionId);
   // edit-last 已经在权威侧提交了 rewind,而"重发"可能失败(受支持的失败路径)—— 那时不会有
   // 任何最新页拉取来刷新缓存,盘上仍是 rewind 之前的尾巴(review: codex P1)。
   invalidateRemoteMessageCache(sessionId);

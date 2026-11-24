@@ -246,6 +246,7 @@ export function useSessionEstimatedValue(
   const storeClientIdsRef = useRef<string[]>([]);
   const transcriptClearedRef = useRef(false);
   const removedClientIdsRef = useRef(new Set<string>());
+  const [deviceRewindRefresh, setDeviceRewindRefresh] = useState<{ sessionId: string; generation: number } | null>(null);
   const [valueMoney, setValueMoney] = useState<RegionalMoney | null>(null);
   const subscribeSnapshot = useCallback(
     (cb: () => void) =>
@@ -275,6 +276,10 @@ export function useSessionEstimatedValue(
   useEffect(() => {
     if (!enabled || !sessionId) return undefined;
     return makerChatStore.subscribeToMessageRemovals(sessionId, (clientIds) => {
+      if (clientIds === null) {
+        setDeviceRewindRefresh((prev) => ({ sessionId, generation: (prev?.generation ?? 0) + 1 }));
+        return;
+      }
       let changed = false;
       for (const clientId of clientIds) {
         // A history read or turn-cost push already in flight can still contain this row.
@@ -342,9 +347,16 @@ export function useSessionEstimatedValue(
       },
     );
     // 按会话来源路由:device-link 远程会话查被控端(本地库无该会话的行,查本机恒 0)。
+    const refreshAfterRewind = deviceRewindRefresh?.sessionId === sessionId;
+    const costsAtRequest = costsRef.current;
     void estimatedSessionValueFor(sessionId)
       .then((snapshot) => {
         if (cancelled) return;
+        // Older device-link hosts send no authoritative IDs. Reread the DB
+        // without treating absent messages in the current page as deleted.
+        const replaceCosts = refreshAfterRewind && displaySnapshotRef.current?.chatRealtime !== false
+          ? new Map<string, RegionalMoney>()
+          : null;
         for (const entry of snapshot.entries) {
           const normalized =
             normalizeRegionalMoney(entry.money) ??
@@ -352,13 +364,22 @@ export function useSessionEstimatedValue(
               ? legacyEstimateMoney(entry.costUsd)
               : null);
           if (!normalized) continue;
-          mergeEntry({
-            clientId: entry.clientId,
-            money: correctStaleUsdEstimate(
-              asValueEstimate(normalized),
-              entry.turnUsageDetails,
-            ),
-          });
+          const cost = correctStaleUsdEstimate(asValueEstimate(normalized), entry.turnUsageDetails);
+          if (!replaceCosts) {
+            mergeEntry({ clientId: entry.clientId, money: cost });
+          } else if (cost.amount > 0 && !removedClientIdsRef.current.has(entry.clientId)) {
+            replaceCosts.set(entry.clientId, cost);
+          }
+        }
+        if (replaceCosts) {
+          // A concurrent turn-cost push can be newer than the DB snapshot.
+          for (const [id, money] of costsRef.current) {
+            const previous = costsAtRequest.get(id);
+            if (!removedClientIdsRef.current.has(id) && (!previous || !areMoneyEqual(previous, money))) {
+              replaceCosts.set(id, money);
+            }
+          }
+          applyCosts(replaceCosts);
         }
       })
       .catch(() => {
@@ -369,7 +390,7 @@ export function useSessionEstimatedValue(
       cancelled = true;
       unsubscribeTurnCost?.();
     };
-  }, [enabled, sessionId, shouldListenForDirectTurnCost]);
+  }, [enabled, sessionId, shouldListenForDirectTurnCost, deviceRewindRefresh]);
 
   return valueMoney;
 }
