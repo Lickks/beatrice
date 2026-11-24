@@ -9,7 +9,9 @@ import { Archive, ChevronDown, ListTodo, Pencil, Square } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -117,23 +119,20 @@ export function ChatHistoryMenu({
               {rowTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-visible:invisible group-has-[:focus-visible]:invisible">
-              {/* 在跑：扫光的「正在回复…」顶掉时间；「要我处理」的点（失败 / 未读）照样跟在后面，等我回答时让给蓝点 */}
               {typing && !waiting && (
-                <ShimmerText className="text-[var(--text-secondary)]" data-chat-typing>
-                  {t('list.typing')}
-                </ShimmerText>
+                <Spinner size={12} role="img" aria-label={t('list.typing')} data-chat-typing className="size-4 text-[var(--status-bar-accent)]" />
               )}
               {waiting ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.awaiting')} data-chat-history-awaiting>
-                  <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
+                  <AttentionDot tone="awaiting" size={8} />
                 </span>
               ) : failed ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.failed')} data-chat-history-failed>
-                  <span className="size-2 rounded-full bg-[var(--card-status-error)]" aria-hidden />
+                  <AttentionDot tone="error" size={8} />
                 </span>
               ) : unread ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.unread')} data-chat-history-unread>
-                  <span className="size-2 rounded-full bg-[var(--card-status-done)]" aria-hidden />
+                  <AttentionDot tone="done" size={8} />
                 </span>
               ) : typing ? null : (
                 <span className="text-[var(--text-tertiary)]">{formatChatTime(chat.last_message?.created_at ?? chat.updated_at, i18n.language)}</span>

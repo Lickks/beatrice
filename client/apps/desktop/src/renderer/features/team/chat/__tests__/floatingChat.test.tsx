@@ -231,7 +231,7 @@ describe('floating chat button', () => {
     serve({ '/team/v1/spaces/s1/chats/unread-count': { count: 2, by_chat: { c1: 2 } } });
     renderAt('/team/s1/issues');
     await waitFor(() => expect(fab()?.getAttribute('aria-label')).toBe('floating.unread'));
-    expect(document.querySelector('[data-floating-chat-dot]')).toBeTruthy();
+    expect(fab()?.querySelector('[class*="card-status-done"]')).toBeTruthy();
     cleanup();
 
     teamQueryClient.clear();
@@ -245,6 +245,27 @@ describe('floating chat button', () => {
     // 运行中是浮钮右上角一颗呼吸的点，整颗浮钮不闪
     expect(fab()?.className).not.toContain('animate-pulse');
     expect(fab()?.querySelector('[data-floating-chat-running]')?.className).toContain('animate-pulse');
+  });
+});
+
+describe('Team quick chat bar', () => {
+  it('shows an awaiting dot for a pending interaction and a red dot for a failed reply', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [
+        chat('waiting'),
+        chat('failed', {
+          has_unread: true,
+          last_message: { role: 'assistant', content: '', failure_reason: 'timeout', created_at: '2026-10-01T00:00:00Z' },
+        }),
+      ],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'waiting', awaiting: true }],
+    });
+    render(<TeamQuickChatActions spaceId="s1" visited={[]} onForget={() => {}} />);
+    const waiting = await screen.findByRole('button', { name: 'Chat waiting' });
+    const failed = await screen.findByRole('button', { name: 'Chat failed' });
+    expect(waiting.querySelector('[class*="card-status-awaiting"]')).toBeTruthy();
+    expect(waiting.querySelector('[class*="animate-spinner"]')).toBeNull();
+    expect(failed.querySelector('[class*="card-status-error"]')).toBeTruthy();
   });
 });
 
@@ -455,7 +476,9 @@ describe('floating chat panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
     const rows = [...document.querySelectorAll('[data-chat-history-row]')].map((r) => r.getAttribute('data-chat-history-row'));
     expect(rows).toEqual(['c1', 'c2']);
-    expect(document.querySelector('[data-chat-history-row="c1"] [data-chat-typing]')).toBeTruthy();
+    const runningRow = document.querySelector('[data-chat-history-row="c1"]');
+    expect(runningRow?.querySelector('[data-chat-typing]')?.className).toContain('animate-spinner');
+    expect(runningRow?.querySelector('[data-chat-history-unread] [class*="card-status-done"]')).toBeTruthy();
     expect(document.querySelector('[data-chat-history-row="c2"]')?.getAttribute('aria-current')).toBe('true');
     fireEvent.click(document.querySelector('[data-chat-history-row="c1"]')!);
     await waitFor(() => expect(title()).toBe('Chat c1'));

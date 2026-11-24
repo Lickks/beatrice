@@ -71,15 +71,20 @@ function SoloQuickChatForOwner({
   }, [attention, readError, readErrors, resetReadError, seenError]);
   const conversations = sessions
     .filter((session) => session.status === 'active' && session.source !== 'side-chat' && !isOrcaWorkerSession(session))
-    .map((session) => ({
-      id: session.id,
-      agentKind: session.agentKind,
-      activityAt: session.userSendAt && session.userSendAt > session.updatedAt ? session.userSendAt : session.updatedAt,
-      title: session.title || t('quickChat.untitled'),
-      running: runningSessionIds.has(session.id),
-      unread: attention.has(session.id) &&
-        (attention.get(session.id) !== 'error' || (session.id !== seenError && !readErrors.includes(session.id))),
-    }));
+    .map((session) => {
+      const kind = attention.get(session.id);
+      const unread = kind !== undefined &&
+        (kind !== 'error' || (session.id !== seenError && !readErrors.includes(session.id)));
+      return {
+        id: session.id,
+        agentKind: session.agentKind,
+        activityAt: session.userSendAt && session.userSendAt > session.updatedAt ? session.userSendAt : session.updatedAt,
+        title: session.title || t('quickChat.untitled'),
+        running: runningSessionIds.has(session.id),
+        unread,
+        attention: unread && (kind === 'awaiting' || kind === 'error') ? kind : undefined,
+      };
+    });
 
   const close = () => setOpen(false);
   const openFullSession = useCallback(async () => {

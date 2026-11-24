@@ -16,7 +16,8 @@ import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
 import { QuickChatResizeHandles, useQuickChatPanelSize } from '@/components/layout/QuickChatPanelSize';
-import { QuickChatActions } from '@/components/layout/QuickChatBar';
+import { QuickChatActions, type QuickChatItem } from '@/components/layout/QuickChatBar';
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
 
@@ -75,11 +76,7 @@ function FloatingFab({ spaceId }: { spaceId: string }) {
           />
         ) : (
           unread > 0 && (
-            <span
-              aria-hidden
-              data-floating-chat-dot
-              className="absolute right-0 top-0 size-2.5 rounded-full bg-[var(--accent-cta-bg-pure)] ring-2 ring-[var(--surface-elevated)]"
-            />
+            <AttentionDot tone="done" size={10} className="absolute right-0 top-0 ring-2 ring-[var(--surface-elevated)]" />
           )
         )}
       </button>
@@ -183,16 +180,21 @@ export function TeamQuickChatActions({ spaceId, visited, onForget }: { spaceId: 
   const chats = useQuery(chatListOptions(spaceId), teamQueryClient).data;
   const pending = useQuery(chatPendingOptions(spaceId), teamQueryClient).data;
   const runs = new Set(pending?.map((run) => run.chat_id));
+  const awaiting = new Set(pending?.filter((run) => run.awaiting).map((run) => run.chat_id));
   const conversations = (chats ?? [])
     .filter((chat) => chat.status === 'active')
     .sort((a, b) => (b.last_message?.created_at ?? b.updated_at).localeCompare(a.last_message?.created_at ?? a.updated_at))
-    .map((chat) => ({
-      id: chat.id,
-      activityAt: chat.last_message?.created_at ?? chat.updated_at,
-      title: chat.title || t('untitled'),
-      running: runs.has(chat.id),
-      unread: chat.has_unread,
-    }));
+    .map((chat): QuickChatItem => {
+      const running = runs.has(chat.id);
+      return {
+        id: chat.id,
+        activityAt: chat.last_message?.created_at ?? chat.updated_at,
+        title: chat.title || t('untitled'),
+        running,
+        unread: chat.has_unread,
+        attention: awaiting.has(chat.id) ? 'awaiting' : !running && chat.last_message?.failure_reason ? 'error' : undefined,
+      };
+    });
   const last = lastFloatingChat(spaceId);
   return <QuickChatActions conversations={conversations} visited={visited} onForget={(id) => {
       onForget(id);

@@ -8,7 +8,7 @@ import { getVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility'
 import { SoloQuickChat } from '../SoloQuickChat';
 
 const { attention, openSidebarPanel } = vi.hoisted(() => ({
-  attention: { snapshot: new Map<string, 'done' | 'error'>() },
+  attention: { snapshot: new Map<string, 'done' | 'error' | 'awaiting'>() },
   openSidebarPanel: vi.fn(),
 }));
 
@@ -140,13 +140,27 @@ describe('Solo quick chat', () => {
     expect(controls.getByRole('button', { name: 'Send first message' })).toBeTruthy();
   });
 
+  it('uses the conversation status colors in the footer and its overflow menu', () => {
+    attention.snapshot.set('new-chat', 'awaiting');
+    render(<MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>);
+    const footer = within(screen.getByTestId('quick-chat-bar'));
+    expect(footer.getByRole('button', { name: 'First chat' }).querySelector('[class*="card-status-awaiting"]')).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Running chat' }).querySelector('[class*="animate-spinner"]')).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Unread chat' }).querySelector('[class*="card-status-done"]')).toBeTruthy();
+
+    fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.more' }), { key: 'Enter' });
+    const failure = screen.getByRole('img', { name: 'list.failed' });
+    expect(failure.closest('[data-quick-chat-id]')?.getAttribute('data-quick-chat-id')).toBe('error-chat');
+    expect(failure.querySelector('[class*="card-status-error"]')).toBeTruthy();
+  });
+
   it('clears the error unread dot once seen and can close the tab while leaving it in history', () => {
     render(<MemoryRouter><SoloQuickChat narrow={false} /></MemoryRouter>);
     const footer = within(screen.getByTestId('quick-chat-bar'));
     const errorTab = footer.getByRole('button', { name: 'Error chat' });
-    expect(errorTab.querySelector('[data-quick-chat-unread]')).not.toBeNull();
+    expect(errorTab.getAttribute('data-quick-chat-status')).toBe('error');
     fireEvent.click(errorTab);
-    expect(errorTab.querySelector('[data-quick-chat-unread]')).toBeNull();
+    expect(errorTab.hasAttribute('data-quick-chat-status')).toBe(false);
     fireEvent.click(footer.getByRole('button', { name: 'quickChat.closeTab' }));
     expect(footer.queryByRole('button', { name: 'Error chat' })).toBeNull();
     fireEvent.click(footer.getByRole('button', { name: 'quickChat.ask' }));
@@ -165,13 +179,13 @@ describe('Solo quick chat', () => {
     attention.snapshot = new Map([['error-chat', 'error']]);
     second.rerender(view());
     const tab = screen.getByRole('button', { name: 'Error chat' });
-    expect(tab.querySelector('[data-quick-chat-unread]')).toBeNull();
+    expect(tab.hasAttribute('data-quick-chat-status')).toBe(false);
 
     attention.snapshot = new Map();
     second.rerender(view());
     attention.snapshot = new Map([['error-chat', 'error']]);
     second.rerender(view());
-    expect(screen.getByRole('button', { name: 'Error chat' }).querySelector('[data-quick-chat-unread]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Error chat' }).getAttribute('data-quick-chat-status')).toBe('error');
   });
 
   it('uses the floating button in narrow windows', () => {

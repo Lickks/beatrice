@@ -1,8 +1,10 @@
-import { LoaderCircle, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { AttentionDot, type DotTone } from '@/components/sidebar/AttentionDot';
+import { Spinner } from '@/components/ui/spinner';
 import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { formatChatTime } from '@/features/team/chat/model';
 import { LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TIME, LIST_ROW_TITLE, listRowState, listRowTitleWeight } from '@/features/team/components/listRow';
@@ -14,6 +16,7 @@ export interface QuickChatItem {
   title: string;
   running?: boolean;
   unread?: boolean;
+  attention?: Exclude<DotTone, 'done'>;
   agentKind?: AgentKind;
   activityAt?: string;
 }
@@ -65,17 +68,26 @@ export function useQuickChatRecents(scope: string, limit = 12) {
   return { ids, remember, forget };
 }
 
-function useQuickChatLabels() {
-  const { t } = useTranslation();
-  const status = (chat: QuickChatItem) => chat.running ? t('quickChat.running') : chat.unread ? t('quickChat.unread') : undefined;
-  return { t, status };
+function getChatActivity(chat: QuickChatItem): DotTone | 'running' | undefined {
+  return chat.attention ?? (chat.running ? 'running' : chat.unread ? 'done' : undefined);
 }
 
-function ChatActivity({ chat }: { chat: QuickChatItem }) {
-  if (chat.running) {
-    return <LoaderCircle aria-hidden size={12} className="shrink-0 animate-spin text-[var(--status-bar-accent)] motion-reduce:animate-none" />;
-  }
-  return chat.unread ? <span aria-hidden data-quick-chat-unread className="size-1.5 shrink-0 rounded-full bg-[var(--accent-cta-bg-pure)]" /> : null;
+function useQuickChatLabels() {
+  const { t, i18n } = useTranslation();
+  const { t: tChat } = useTranslation('teamChat');
+  const labels = {
+    running: t('quickChat.running'),
+    done: t('quickChat.unread'),
+    awaiting: tChat('list.awaiting'),
+    error: tChat('list.failed'),
+  };
+  return { t, i18n, tChat, labels };
+}
+
+function ChatActivity({ activity, dotSize }: { activity: DotTone | 'running'; dotSize: number }) {
+  return activity === 'running'
+    ? <Spinner aria-hidden size={12} className="text-[var(--status-bar-accent)]" />
+    : <AttentionDot tone={activity} size={dotSize} />;
 }
 
 export function QuickChatHistory({ label, children, conversations, onSelect, className, activeId, unavailableId, side = 'top' }: {
@@ -88,8 +100,7 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
   activeId?: string | null;
   unavailableId?: string;
 }) {
-  const { t, i18n } = useTranslation();
-  const { t: tChat } = useTranslation('teamChat');
+  const { t, i18n, tChat, labels } = useQuickChatLabels();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -102,27 +113,30 @@ export function QuickChatHistory({ label, children, conversations, onSelect, cla
             {tChat('list.recent')}
           </DropdownMenuLabel>
         )}
-        {conversations.length ? conversations.map((chat) => (
-          <DropdownMenuItem key={chat.id} disabled={chat.id === unavailableId} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)}
-            aria-current={chat.id === activeId ? 'true' : undefined}
-            className={cn(LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TITLE, listRowState(chat.id === activeId))}>
-            {chat.agentKind && (
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)]">
-                <VendorIcon vendor={agentKindToVendor(chat.agentKind)} size={14} />
-              </span>
-            )}
-            <span className={cn('min-w-0 flex-1 truncate', listRowTitleWeight(Boolean(chat.unread)))} title={chat.title}>{chat.title}</span>
-            {chat.id === unavailableId ? (
-              <span className={LIST_ROW_TIME}>{t('quickChat.currentPage')}</span>
-            ) : chat.running || chat.unread ? (
-              <span className="flex w-7 shrink-0 justify-center" role="img" aria-label={t(chat.running ? 'quickChat.running' : 'quickChat.unread')}>
-                {chat.running ? <ChatActivity chat={chat} /> : <span aria-hidden className="size-2 rounded-full bg-[var(--card-status-done)]" />}
-              </span>
-            ) : chat.activityAt && (
-              <time dateTime={chat.activityAt} className={LIST_ROW_TIME}>{formatChatTime(chat.activityAt, i18n?.language ?? 'en')}</time>
-            )}
-          </DropdownMenuItem>
-        )) : <DropdownMenuItem disabled>{t('quickChat.empty')}</DropdownMenuItem>}
+        {conversations.length ? conversations.map((chat) => {
+          const activity = getChatActivity(chat);
+          return (
+            <DropdownMenuItem key={chat.id} disabled={chat.id === unavailableId} data-quick-chat-id={chat.id} onSelect={() => onSelect(chat.id)}
+              aria-current={chat.id === activeId ? 'true' : undefined}
+              className={cn(LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TITLE, listRowState(chat.id === activeId))}>
+              {chat.agentKind && (
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)]">
+                  <VendorIcon vendor={agentKindToVendor(chat.agentKind)} size={14} />
+                </span>
+              )}
+              <span className={cn('min-w-0 flex-1 truncate', listRowTitleWeight(Boolean(chat.unread)))} title={chat.title}>{chat.title}</span>
+              {chat.id === unavailableId ? (
+                <span className={LIST_ROW_TIME}>{t('quickChat.currentPage')}</span>
+              ) : activity ? (
+                <span className="flex w-7 shrink-0 justify-center" role="img" aria-label={labels[activity]} data-quick-chat-status={activity}>
+                  <ChatActivity activity={activity} dotSize={8} />
+                </span>
+              ) : chat.activityAt && (
+                <time dateTime={chat.activityAt} className={LIST_ROW_TIME}>{formatChatTime(chat.activityAt, i18n?.language ?? 'en')}</time>
+              )}
+            </DropdownMenuItem>
+          );
+        }) : <DropdownMenuItem disabled>{t('quickChat.empty')}</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -140,7 +154,7 @@ export function QuickChatActions({
   onNew: () => void;
   onSelect: (id: string) => void;
 }) {
-  const { t, status } = useQuickChatLabels();
+  const { t, labels } = useQuickChatLabels();
   const byId = new Map(conversations.map((chat) => [chat.id, chat]));
   const eligible = [
     ...conversations.filter((chat) => chat.running || chat.unread).map((chat) => chat.id),
@@ -153,25 +167,29 @@ export function QuickChatActions({
 
   return (
     <div className="flex min-w-0 items-center justify-end gap-1">
-      {tabs.slice(0, 3).map((chat) => (
-        <div key={chat.id} className="group flex min-w-0 max-w-40 items-center rounded-md">
-          <button type="button" disabled={chat.id === unavailableId} aria-pressed={chat.id === openId}
-            title={status(chat) ? status(chat) + ' · ' + chat.title : chat.title}
-            className={cn(triggerClass, 'shrink aria-pressed:text-[var(--text-primary)]')}
-            onClick={() => onSelect(chat.id)}>
-            <ChatActivity chat={chat} />
-            <span className="truncate">{chat.title}</span>
-          </button>
-          {visited.includes(chat.id) && !chat.running && !chat.unread && (
-            <button type="button" title={t('quickChat.closeTab', { title: chat.title })}
-              aria-label={t('quickChat.closeTab', { title: chat.title })}
-              className="flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 hover:bg-sidebar-item-hover focus-visible:opacity-100 group-hover:opacity-100"
-              onClick={() => onForget(chat.id)}>
-              <X size={12} aria-hidden />
+      {tabs.slice(0, 3).map((chat) => {
+        const activity = getChatActivity(chat);
+        return (
+          <div key={chat.id} className="group flex min-w-0 max-w-40 items-center rounded-md">
+            <button type="button" disabled={chat.id === unavailableId} aria-pressed={chat.id === openId}
+              data-quick-chat-status={activity}
+              title={activity ? labels[activity] + ' · ' + chat.title : chat.title}
+              className={cn(triggerClass, 'shrink aria-pressed:text-[var(--text-primary)]')}
+              onClick={() => onSelect(chat.id)}>
+              {activity && <ChatActivity activity={activity} dotSize={6} />}
+              <span className="truncate">{chat.title}</span>
             </button>
-          )}
-        </div>
-      ))}
+            {visited.includes(chat.id) && !chat.running && !chat.unread && (
+              <button type="button" title={t('quickChat.closeTab', { title: chat.title })}
+                aria-label={t('quickChat.closeTab', { title: chat.title })}
+                className="flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 hover:bg-sidebar-item-hover focus-visible:opacity-100 group-hover:opacity-100"
+                onClick={() => onForget(chat.id)}>
+                <X size={12} aria-hidden />
+              </button>
+            )}
+          </div>
+        );
+      })}
       {tabs.length > 3 && (
         <QuickChatHistory label={t('quickChat.more', { count: tabs.length - 3 })} conversations={tabs.slice(3)} unavailableId={unavailableId} onSelect={onSelect}>
           {'+' + (tabs.length - 3)}
