@@ -1,11 +1,12 @@
 {
   "teamSoloSsh": {
+    "chooseFromSolo": "從 Solo 選擇",
+    "host": "Solo 主機",
     "fromSolo": "從 Solo 複製",
     "manualAdd": "手動新增",
     "manualFill": "手動填寫",
     "choose": "選擇 Solo 主機",
     "copy": "複製主機",
-    "change": "更換",
     "cancel": "取消",
     "empty": "Solo 中還沒有 SSH 主機。可在「設定 → 遠端連線」新增。",
     "loadFailed": "無法載入 Solo 主機。請關閉後重試。",

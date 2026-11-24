@@ -2,6 +2,7 @@ import { Check, Server } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 export interface SoloSshHost {
@@ -11,7 +12,7 @@ export interface SoloSshHost {
   user: string;
 }
 
-export function SoloSshHostRow({ host, end }: { host: SoloSshHost; end?: ReactNode }) {
+function SoloSshHostRow({ host, end }: { host: SoloSshHost; end?: ReactNode }) {
   const address = `${host.user}@${host.host}:${host.port}`;
   return (
     <>
@@ -32,22 +33,7 @@ export function SoloSshHostPicker({ selectedId, onSelect }: {
   onSelect: (host: SoloSshHost) => void;
 }) {
   const { t } = useTranslation();
-  const [hosts, setHosts] = useState<SoloSshHost[]>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const response = await window.electronAPI.awb.rpc('ssh_host_list', {});
-        if (active) setHosts((response as { result: { hosts: SoloSshHost[] } }).result.hosts);
-      } catch {
-        if (active) setFailed(true);
-      }
-    };
-    void load();
-    return () => { active = false; };
-  }, []);
+  const { hosts, failed } = useSoloSshHosts();
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--border-default)]">
@@ -77,5 +63,59 @@ export function SoloSshHostPicker({ selectedId, onSelect }: {
         </p>
       )}
     </div>
+  );
+}
+
+function useSoloSshHosts() {
+  const [hosts, setHosts] = useState<SoloSshHost[]>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const response = await window.electronAPI.awb.rpc('ssh_host_list', {});
+        if (active) setHosts((response as { result: { hosts: SoloSshHost[] } }).result.hosts);
+      } catch {
+        if (active) setFailed(true);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  return { hosts, failed };
+}
+
+export function SoloSshHostSelect({ host, disabled, onSelect }: {
+  host: SoloSshHost | undefined;
+  disabled: boolean;
+  onSelect: (host: SoloSshHost) => void;
+}) {
+  const { t } = useTranslation();
+  const { hosts, failed } = useSoloSshHosts();
+  if (!hosts?.length) {
+    return (
+      <p role={failed ? 'alert' : 'status'} className="break-words text-12 text-[var(--text-secondary)]">
+        {t(failed ? 'teamSoloSsh.loadFailed' : hosts ? 'teamSoloSsh.empty' : 'settings.remoteControl.awbHosts.loading')}
+      </p>
+    );
+  }
+  return (
+    <SelectField
+      value={host?.id ?? ''}
+      onValueChange={(id) => {
+        const selected = hosts.find((item) => item.id === id);
+        if (selected) onSelect(selected);
+      }}
+      options={hosts.map((item) => ({
+        value: item.id,
+        label: `${item.id} · ${item.user}@${item.host}:${item.port}`,
+      }))}
+      ariaLabel={t('teamSoloSsh.choose')}
+      className="w-full"
+      disabled={disabled}
+      placeholder={t('teamSoloSsh.choose')}
+    />
   );
 }

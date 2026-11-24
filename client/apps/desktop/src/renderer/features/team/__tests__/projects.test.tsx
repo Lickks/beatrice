@@ -1312,9 +1312,11 @@ describe('ResourceDialog', () => {
     electron.awb = { rpc: vi.fn(async () => ({ result: { hosts: [host] } })) };
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
-    fireEvent.click(screen.getByRole('button', { name: 'common:teamSoloSsh.fromSolo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common:teamSoloSsh.chooseFromSolo' }));
     expect(screen.queryByLabelText('resource.auth.password')).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: /lab-runner/ }));
+    const selector = await screen.findByRole('combobox', { name: 'teamSoloSsh.choose' });
+    fireEvent.keyDown(selector, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: /lab-runner/ }));
     fireEvent.change(screen.getByLabelText('resource.sshDir'), { target: { value: '/srv/app' } });
     fireEvent.click(screen.getByRole('button', { name: 'action.save' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({

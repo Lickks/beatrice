@@ -1,11 +1,12 @@
 {
   "teamSoloSsh": {
+    "chooseFromSolo": "从 Solo 选择",
+    "host": "Solo 主机",
     "fromSolo": "从 Solo 复制",
     "manualAdd": "手动添加",
     "manualFill": "手动填写",
     "choose": "选择 Solo 主机",
     "copy": "复制主机",
-    "change": "更换",
     "cancel": "取消",
     "empty": "Solo 中还没有 SSH 主机。可在「设置 → 远程连接」添加。",
     "loadFailed": "无法加载 Solo 主机。请关闭后重试。",

@@ -1,11 +1,12 @@
 {
   "teamSoloSsh": {
+    "chooseFromSolo": "Solo에서 선택",
+    "host": "Solo 호스트",
     "fromSolo": "Solo에서 복사",
     "manualAdd": "직접 추가",
     "manualFill": "직접 입력",
     "choose": "Solo 호스트 선택",
     "copy": "호스트 복사",
-    "change": "변경",
     "cancel": "취소",
     "empty": "Solo에 SSH 호스트가 없습니다. 설정 → 원격 연결에서 추가할 수 있습니다.",
     "loadFailed": "Solo 호스트를 불러오지 못했습니다. 닫은 후 다시 시도하세요.",
