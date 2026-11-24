@@ -39,7 +39,7 @@ vi.mock('@/components/sidebar/UserInfoSection', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/sidebar/UpdateBanner', () => ({ UpdateBanner: () => <div data-testid="update-banner" /> }));
+vi.mock('@/components/sidebar/UpdateBanner', () => ({ UpdateBanner: () => <div data-testid="update-banner" />, FloatingUpdateBanner: () => null }));
 vi.mock('@/components/UpdateNoticeDialog', () => ({
   UpdateNoticeDialog: ({ open }: { open: boolean }) => <div data-testid="update-notice-dialog" data-open={String(open)} />,
 }));
@@ -97,6 +97,7 @@ function respond(routes: Record<string, unknown>) {
       if (value instanceof Error) throw value;
       return value;
     }
+    if (path.endsWith('/issue-views')) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
@@ -329,6 +330,22 @@ describe('TeamLayout', () => {
       </MemoryRouter>,
     );
   }
+
+  it('links to shared issue views from Tasks, including an empty newly installed view', async () => {
+    respond({
+      '/team/v1/spaces': SPACES,
+      '/team/v1/spaces/s1/issue-views': [
+        { id: 'qa', name: 'Waiting for QA', shared: true, config: { scope: 'issues' } },
+        { id: 'private', name: 'Draft', shared: false, config: {} },
+      ],
+    });
+    renderAt('/team/s1/issues');
+    const link = await screen.findByRole('link', { name: 'Waiting for QA' });
+    expect(link.getAttribute('href')).toBe('/team/s1/issues?view=qa');
+    expect(screen.queryByRole('link', { name: 'Draft' })).toBeNull();
+    fireEvent.click(link);
+    await waitFor(() => expect(link.getAttribute('aria-current')).toBe('page'));
+  });
 
   it('renders the team navigation in its fixed order', async () => {
     respond({

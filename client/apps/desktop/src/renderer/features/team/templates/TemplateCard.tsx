@@ -5,12 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
-import { TEMPLATE_KINDS, type TeamTemplate } from './model';
+import { INSTALL_KINDS, type TeamTemplate } from './model';
 
 /** summary 里的计数：键可能是 `employees` 也可能是 `employee` */
 export function templateCounts(tpl: TeamTemplate) {
   const s = tpl.summary ?? {};
-  return TEMPLATE_KINDS.map((kind) => ({ kind, n: Number(s[`${kind}s`] ?? s[kind] ?? 0) || 0 })).filter((c) => c.n > 0);
+  const kinds = INSTALL_KINDS.filter((k) => k !== 'workflow' || !('projects' in s || 'goals' in s));
+  return kinds.map((kind) => ({ kind, n: Number(s[`${kind}s`] ?? s[kind] ?? 0) || 0 })).filter((c) => c.n > 0);
 }
 
 export function TemplateCard({ template, actions }: { template: TeamTemplate; actions?: ReactNode }) {

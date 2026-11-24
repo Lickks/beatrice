@@ -51,6 +51,7 @@ import {
   type Choice,
   type TeamTemplate,
 } from '../templates/model';
+import { InstallDialog } from '../templates/InstallDialog';
 import { TemplateDetail } from '../templates/TemplateDetail';
 import type { TeamSpace } from '../useTeamSpaces';
 import { finish } from './onboardingCommon';
@@ -122,6 +123,7 @@ export function TeamOnboarding() {
   /** 这一页建好的团队空间（后面哪步失败时重试不再重复建） */
   const [space, setSpace] = useState<TeamSpace | null>(null);
   const [installed, setInstalled] = useState(false);
+  const [bindingChoices, setBindingChoices] = useState<Record<string, Choice> | null>(null);
   const [amadeusOn, setAmadeusOn] = useState(true);
   /** Amadeus 和模板里的数字员工共用的引擎、模型、思考强度 */
   const [runtime, setRuntime] = useState(NEW_RUNTIME);
@@ -163,10 +165,23 @@ export function TeamOnboarding() {
   };
 
   const needsInstall = templateId !== '' && !installed && selected.size > 0;
-  const needsRuntime = needsInstall || amadeusOn;
+  const needsRuntime = (needsInstall && pickedEmployees > 0) || amadeusOn;
   // 选了模板就等快照到了再建（要按勾选装）
   const canSubmit =
     !busy && (space !== null || draft.valid) && (!needsRuntime || runtime.model !== '') && (templateId === '' || !!content);
+
+  const finishSpace = async (target: TeamSpace) => {
+    if (!amadeusOn) return done(teamPath(target.id, 'issues'));
+    try {
+      const bea = await employeeApi.enableBeatrice(target.id, {
+        ...runtime,
+        language: i18n.language.startsWith('zh') ? 'zh' : 'en',
+      });
+      done(teamPath(target.id, `chat?employee=${encodeURIComponent(bea.id)}`));
+    } catch (e) {
+      setFailure(t('onboarding.amadeusFailed', { name: target.name, reason: decodeTeamError(e).message }));
+    }
+  };
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -181,23 +196,21 @@ export function TeamOnboarding() {
       }
       if (needsInstall) {
         try {
-          await templatesApi.install(templateId, target.id, createAllChoices(content, runtime, selected));
+          const choices = createAllChoices(content, runtime, selected);
+          const needsBinding = [...(content?.workflows ?? []), ...(content?.views ?? []), ...(content?.autopilots ?? [])]
+            .some((item) => selected.has(item.key) && item.bindings?.length);
+          if (needsBinding) {
+            setBindingChoices(choices);
+            return;
+          }
+          await templatesApi.install(templateId, target.id, choices);
           setInstalled(true);
         } catch (e) {
           const reason = tt(`errors.${decodeTeamError(e).code}`, { defaultValue: tt('errors.generic') });
           return setFailure(t('onboarding.installFailed', { name: target.name, reason }));
         }
       }
-      if (!amadeusOn) return done(teamPath(target.id, 'issues'));
-      try {
-        const bea = await employeeApi.enableBeatrice(target.id, {
-          ...runtime,
-          language: i18n.language.startsWith('zh') ? 'zh' : 'en',
-        });
-        done(teamPath(target.id, `chat?employee=${encodeURIComponent(bea.id)}`));
-      } catch (e) {
-        setFailure(t('onboarding.amadeusFailed', { name: target.name, reason: decodeTeamError(e).message }));
-      }
+      await finishSpace(target);
     } finally {
       setBusy(false);
     }
@@ -271,6 +284,17 @@ export function TeamOnboarding() {
         <div className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2" style={WINDOW_NO_DRAG_STYLE}>
           <WindowControls />
         </div>
+      )}
+      {space && template && bindingChoices && (
+        <InstallDialog spaceId={space.id} template={template} open initialChoices={bindingChoices}
+          onOpenChange={(open) => { if (!open) setBindingChoices(null); }}
+          onInstalled={() => {
+            setBindingChoices(null);
+            setInstalled(true);
+            setBusy(true);
+            void finishSpace(space).finally(() => setBusy(false));
+          }}
+        />
       )}
       <main className="min-h-0 flex-1 overflow-y-auto px-6 pt-[46px] [scrollbar-gutter:stable]" aria-label={t('onboarding.label')}>
         <form

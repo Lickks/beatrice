@@ -51,12 +51,13 @@ const DETAIL = {
     employees: [{ key: 'e1', name: 'Ada', description: 'writes code', instructions: 'be careful', skill_keys: ['s1'], env_keys: ['GIT_TOKEN'] }],
     skills: [{ key: 's1', name: 'lint rules', description: 'how to lint', files: [{ path: 'a.md' }] }],
     squads: [{ key: 'q1', name: 'Core', leader_key: 'e1', members: [] }],
-    projects: [{ key: 'p1', title: 'Website', lead_key: 'e1', workflow_key: 'w1' }],
+    labels: [{ key: 'l1', name: 'Blocked' }],
+    views: [{ key: 'v1', name: 'Blocked work', config: {} }],
     workflows: [{ key: 'w1', name: 'Delivery', steps: [{ status_key: 'todo' }, { status_key: 'qa', status: { name: 'QA' } }] }],
     autopilots: [{ key: 'a1', title: 'Nightly', assignee: { type: 'employee', key: 'e1' }, triggers: [{ cron_expression: '0 2 * * *', timezone: 'UTC' }] }],
-    goals: [{ key: 'g1', title: 'Ship it', owner: { type: 'employee', key: 'e1' }, done_when: 'make test pass rate ≥ 98%\nDemo signed off' }],
+    quick_actions: [{ key: 'x1', name: 'Review', description: '', prompt: 'Check this issue', target_type: 'employee', target_key: 'e1' }],
   },
-  needs: { q1: ['e1'], a1: ['e1'], g1: ['e1'] },
+  needs: { q1: ['e1'], a1: ['e1'], x1: ['e1'], v1: ['l1'] },
 };
 
 function Where() {
@@ -94,9 +95,11 @@ const ALL_ITEMS = {
   s1: { action: 'create', name: 'lint rules' },
   e1: { action: 'create', name: 'Ada', ...RUNTIME, env: {} },
   q1: { action: 'create', name: 'Core' },
-  p1: { action: 'create', name: 'Website' },
+  l1: { action: 'create', name: 'Blocked' },
+  v1: { action: 'create', name: 'Blocked work' },
+  w1: { action: 'create', name: 'Delivery' },
   a1: { action: 'create', name: 'Nightly' },
-  g1: { action: 'create', name: 'Ship it' },
+  x1: { action: 'create', name: 'Review' },
 };
 /** 选好模板、等快照到了（每项前面有勾） */
 const pickTemplateLoaded = async () => {
@@ -238,11 +241,11 @@ describe('TeamOnboarding', () => {
     expect(emp.getByText('detail.fillEnv(GIT_TOKEN)')).toBeTruthy();
     expect((await section('squad')).getByText('Core')).toBeTruthy();
     expect((await section('skill')).getByText(/detail\.usedBy\(Ada\)/)).toBeTruthy();
-    const project = await section('project');
-    expect(project.getByText('Website')).toBeTruthy();
-    expect(project.getByText('QA')).toBeTruthy();
+    expect((await section('label')).getByText('Blocked')).toBeTruthy();
+    expect((await section('view')).getByText('Blocked work')).toBeTruthy();
+    expect((await section('workflow')).getByText(/QA/)).toBeTruthy();
     expect((await section('autopilot')).getByText('detail.paused')).toBeTruthy();
-    expect((await section('goal')).getByText(/make test pass rate ≥ 98%\s+Demo signed off/)).toBeTruthy();
+    expect((await section('quick_action')).getByText('Check this issue')).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
     // 摘要：名称还没填、Amadeus + 模板里的 1 名员工、建好去对话
     expect(screen.getByTestId('onboarding-summary').textContent).toBe(
@@ -255,9 +258,9 @@ describe('TeamOnboarding', () => {
     fillName();
     await pickTemplateLoaded();
     fireEvent.click(screen.getByLabelText('detail.include(Ada)'));
-    for (const name of ['Ada', 'Core', 'Nightly', 'Ship it'])
+    for (const name of ['Ada', 'Core', 'Nightly', 'Review'])
       expect(screen.getByLabelText(`detail.include(${name})`)).toHaveProperty('checked', false);
-    expect(screen.getByLabelText('detail.include(Website)')).toHaveProperty('checked', true);
+    expect(screen.getByLabelText('detail.include(Delivery)')).toHaveProperty('checked', true);
     // 勾回小队：它离不开的队长 Ada 一起勾回来
     fireEvent.click(screen.getByLabelText('detail.include(Core)'));
     expect(screen.getByLabelText('detail.include(Ada)')).toHaveProperty('checked', true);
@@ -270,7 +273,7 @@ describe('TeamOnboarding', () => {
     const skip = { action: 'skip' };
     expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
       space_id: 's9',
-      items: { s1: skip, e1: skip, q1: skip, p1: ALL_ITEMS.p1, a1: skip, g1: skip },
+      items: { s1: skip, e1: skip, q1: skip, l1: ALL_ITEMS.l1, v1: ALL_ITEMS.v1, w1: ALL_ITEMS.w1, a1: skip, x1: skip },
     });
   });
 

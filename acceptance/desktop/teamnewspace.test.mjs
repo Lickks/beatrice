@@ -160,7 +160,7 @@ test(acc.case('D-2008', '起点选 acc- 模板、关掉「启用 Amadeus」建�
     body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   const tpl = await api('POST', `/team/v1/spaces/${source.id}/templates`, {
-    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [emp.id], skill_ids: [], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [] },
+    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [emp.id], skill_ids: [], squad_ids: [], label_ids: [], workflow_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [] },
   });
   cleanups.push(async () => {
     const list = await api('GET', '/team/v1/templates');
@@ -205,13 +205,13 @@ test(acc.case('D-2009', '新建团队空间页点「取消」或左上角「返�
   assert.equal(await spaceNamed(name, false), null, '取消了还建出了团队空间');
 });
 
-test(acc.case('D-2021', '选模板后取消勾选员工 → 它当队长的小队一起取消；建好后新空间里没有这两样，项目照装'), async () => {
+test(acc.case('D-2021', '选模板后取消勾选员工 → 它当队长的小队一起取消；建好后新空间里没有这两样，标签照装'), async () => {
   const source = await createSpace();
   const lead = await api('POST', `/team/v1/spaces/${source.id}/employees`, { body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' } });
   const squad = await api('POST', `/team/v1/spaces/${source.id}/squads`, { body: { name: accName('squad'), leader_id: lead.id } });
-  const project = await api('POST', `/team/v1/spaces/${source.id}/projects`, { body: { title: accName('proj') } });
+  const label = await api('POST', `/team/v1/spaces/${source.id}/labels`, { body: { name: accName('label'), color: '#5522aa', resource_type: 'issue' } });
   const tpl = await api('POST', `/team/v1/spaces/${source.id}/templates`, {
-    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [lead.id], skill_ids: [], squad_ids: [squad.id], project_ids: [project.id], autopilot_ids: [], goal_ids: [] },
+    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [lead.id], skill_ids: [], squad_ids: [squad.id], label_ids: [label.id], workflow_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [] },
   });
   cleanups.push(async () => {
     const list = await api('GET', '/team/v1/templates');
@@ -223,10 +223,10 @@ test(acc.case('D-2021', '选模板后取消勾选员工 → 它当队长的小�
   await pickStart(tpl.name);
   const tick = (n) => flow().getByRole('checkbox', { name: `装「${n}」`, exact: true });
   await seen(tick(lead.name), '模板内容前面没有勾', 15_000);
-  for (const n of [lead.name, squad.name, project.title]) assert.ok(await tick(n).isChecked(), `「${n}」默认没勾上`);
+  for (const n of [lead.name, squad.name, label.name]) assert.ok(await tick(n).isChecked(), `「${n}」默认没勾上`);
   await press(tick(lead.name));
   await until(async () => !(await tick(squad.name).isChecked()), '取消员工后它当队长的小队没跟着取消');
-  assert.ok(await tick(project.title).isChecked(), '不相干的项目被一起取消了');
+  assert.ok(await tick(label.name).isChecked(), '不相干的标签被一起取消了');
   await flow().getByLabel('名称', { exact: true }).fill(name);
   await press(amadeusSwitch());
   await press(createButton());
@@ -237,6 +237,6 @@ test(acc.case('D-2021', '选模板后取消勾选员工 → 它当队长的小�
   assert.ok(!emps.some((e) => e.name === lead.name), '取消勾选的员工还是装进去了');
   const squads = await api('GET', `/team/v1/spaces/${space.id}/squads`);
   assert.ok(!squads.some((q) => q.name === squad.name), '跟着取消的小队还是装进去了');
-  const projects = await api('GET', `/team/v1/spaces/${space.id}/projects`);
-  assert.ok(projects.some((p) => p.title === project.title), '勾着的项目没装上');
+  const labels = await api('GET', `/team/v1/spaces/${space.id}/labels`);
+  assert.ok(labels.some((l) => l.name === label.name), '勾着的标签没装上');
 });

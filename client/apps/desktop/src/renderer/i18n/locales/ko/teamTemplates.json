@@ -7,7 +7,11 @@
     "squad": "스쿼드",
     "project": "프로젝트",
     "autopilot": "자동화",
-    "goal": "목표"
+    "goal": "목표",
+    "workflow": "워크플로",
+    "quick_action": "빠른 작업",
+    "label": "작업 라벨",
+    "view": "공유 보기"
   },
   "count": {
     "employee_one": "디지털 직원 {{count}}명",
@@ -16,10 +20,18 @@
     "skill_other": "Skill {{count}}개",
     "squad_one": "스쿼드 {{count}}개",
     "squad_other": "스쿼드 {{count}}개",
-    "project_one": "프로젝트 {{count}}개",
-    "project_other": "프로젝트 {{count}}개",
     "autopilot_one": "자동화 {{count}}개",
     "autopilot_other": "자동화 {{count}}개",
+    "workflow_one": "워크플로 {{count}}개",
+    "workflow_other": "워크플로 {{count}}개",
+    "quick_action_one": "빠른 작업 {{count}}개",
+    "quick_action_other": "빠른 작업 {{count}}개",
+    "label_one": "작업 라벨 {{count}}개",
+    "label_other": "작업 라벨 {{count}}개",
+    "view_one": "공유 보기 {{count}}개",
+    "view_other": "공유 보기 {{count}}개",
+    "project_one": "프로젝트 {{count}}개",
+    "project_other": "프로젝트 {{count}}개",
     "goal_one": "목표 {{count}}개",
     "goal_other": "목표 {{count}}개"
   },
@@ -45,7 +57,9 @@
       "employee": "디지털 직원 “{{name}}”의 Skill: {{needs}}",
       "squad": "스쿼드 “{{name}}”의 리더: {{needs}}",
       "autopilot": "자동화 “{{name}}”의 담당자: {{needs}}",
-      "goal": "목표 “{{name}}”의 소유자: {{needs}}"
+      "workflow": "「{{name}}」에 필요한 항목: {{needs}}",
+      "quick_action": "「{{name}}」에 필요한 항목: {{needs}}",
+      "view": "「{{name}}」에 필요한 항목: {{needs}}"
     },
     "addDeps": "함께 선택",
     "excluded": "다음 항목은 템플릿에 포함되지 않습니다: 환경 변수 값(이름만 유지), MCP 구성, GitLab 토큰, SSH 호스트, 프로젝트 리소스(저장소, 디렉터리), 메모리. “지정된 멤버” 액세스 목록도 비워집니다.",
@@ -105,7 +119,18 @@
     "nothing": "새로 만들 항목이 없습니다: 모두 설치 안 함이거나 기존 것을 사용합니다",
     "submitCount_other": "{{count}}개 항목 설치",
     "undoHint": "비어 있는 환경 변수는 각 디지털 직원 설정에서 입력하세요. 되돌리려면 설정 · 팀 템플릿의 “이 스페이스에 설치한 템플릿”에서 취소할 수 있습니다.",
-    "fromTemplate": "템플릿에서 설치"
+    "fromTemplate": "템플릿에서 설치",
+    "needs": "필요 항목: {{names}}",
+    "selectBinding": "이 공간에서 항목 선택",
+    "leaveEmpty": "미지정",
+    "workflowStatus": "워크플로의 같은 이름 상태 사용",
+    "noTargets": "이 공간에 선택할 항목이 없습니다. 이 항목은 건너뛸 수 있습니다.",
+    "binding": {
+      "member": "멤버 · {{name}}",
+      "project": "프로젝트 · {{name}}",
+      "status": "상태 · {{name}}",
+      "property": "속성 · {{name}}"
+    }
   },
   "errors": {
     "generic": "문제가 발생했습니다. 나중에 다시 시도하세요.",

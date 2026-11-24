@@ -54,7 +54,7 @@ async function publish(token, spaceId, ids) {
   const name = accName('tpl');
   const tpl = await api('POST', `/team/v1/spaces/${spaceId}/templates`, {
     token,
-    body: { name, description: 'acc：验收用例的模板', employee_ids: [], skill_ids: [], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [], ...ids },
+    body: { name, description: 'acc：验收用例的模板', employee_ids: [], skill_ids: [], squad_ids: [], label_ids: [], workflow_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [], ...ids },
   });
   withdrawLater(token, tpl.id);
   return tpl;
@@ -161,10 +161,10 @@ test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具�
     token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   const tpl = await publish(me.token, source.id, { employee_ids: [emp.id] });
-  const target = await createSpace(me.token);
+  // 在源空间装副本，预览与现有员工撞名，才会出现下面的改名框。
   const newName = accName('emp-new');
 
-  await go(page, `#/settings?space=${target.id}&team=templates`);
+  await go(page, `#/settings?space=${source.id}&team=templates`);
   await press((await openTemplate(tpl.name)).getByRole('button', { name: '装进本空间', exact: true }));
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });

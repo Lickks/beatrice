@@ -2,26 +2,20 @@
  * 团队模板（第 31 项）的接口形状与纯逻辑。接口见契约 9.10 / `awb_cp/team/templates.py`。
  * 快照、预览、安装结果的字段以契约描述为准，读的时候一律容错：缺字段不崩、复数 / 单数的 kind 都认。
  */
+import { teamPath, teamSettingsPath } from '../nav';
 import { teamApi } from '../api';
 import type { Engine } from '../employees/types';
 import { templateDetailOptions, templateInstallsOptions, templateListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
 
-export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'project', 'autopilot', 'goal'] as const;
-export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
+export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'workflow', 'quick_action', 'label', 'view', 'autopilot'] as const;
+export type PublishKind = (typeof TEMPLATE_KINDS)[number];
+/** Published snapshots retain the item types available when they were created. */
+export const INSTALL_KINDS = [...TEMPLATE_KINDS, 'project', 'goal'] as const;
+export type TemplateKind = (typeof INSTALL_KINDS)[number];
 
 /** 发布接口的字段名：`employee` → `employee_ids` */
 export const kindField = (kind: TemplateKind) => `${kind}_ids` as const;
-
-/** 结果页跳转：员工 → `employees/<id>` 这类团队空间内路径 */
-export const KIND_ROUTE: Record<TemplateKind, string> = {
-  employee: 'employees',
-  skill: 'skills',
-  squad: 'squads',
-  project: 'projects',
-  autopilot: 'autopilots',
-  goal: 'goals',
-};
 
 export interface TeamTemplate {
   id: string;
@@ -42,7 +36,7 @@ export interface TeamTemplate {
   created_at?: string;
   /** 详情接口才有：发布时的快照 */
   content?: TemplateContent;
-  /** 详情接口才有：模板内 key → 缺了就装不起来的 key（小队的队长、自动化的执行方、目标的负责人和命令检查的项目） */
+  /** 详情接口才有：模板内 key → 缺了就装不起来的 key（小队的队长、自动化的执行方、工作流处理人和筛选标签） */
   needs?: Record<string, string[]>;
   /** 详情接口才有：发布时在来源团队空间里选的对象 `{employee_ids: [...]}`，「发布新版本」预先勾上 */
   source_ids?: Partial<Record<string, string[]>>;
@@ -81,17 +75,34 @@ export interface TemplateWorkflowStep {
 export interface TemplateWorkflow {
   key: string;
   name: string;
+  description?: string;
+  bindings?: TemplateBinding[];
   steps?: TemplateWorkflowStep[];
 }
-export interface TemplateProject {
+export interface TemplateBinding {
   key: string;
-  title: string;
-  description?: string;
-  icon?: string;
-  lead_key?: string | null;
-  workflow_key?: string | null;
+  kind: string;
+  name: string;
+  required: boolean;
+  workflow_key?: string;
 }
-/** 自动化 / 目标的执行方：数字员工或小队 */
+
+export const TEMPLATE_NAME_LIMITS: Partial<Record<TemplateKind, number>> = { workflow: 64, quick_action: 32, label: 64, view: 80 };
+
+interface NamedItem {
+  key: string;
+  name: string;
+}
+interface TemplateQuickAction extends NamedItem {
+  description?: string;
+  prompt: string;
+  target_type: string;
+  target_key?: string;
+}
+interface TemplateView extends NamedItem {
+  config: { scope?: string };
+  bindings?: TemplateBinding[];
+}
 export interface TemplateActorRef {
   type: string;
   key: string | null;
@@ -100,8 +111,17 @@ export interface TemplateAutopilot {
   key: string;
   title: string;
   description?: string;
+  bindings?: TemplateBinding[];
   assignee?: TemplateActorRef;
   triggers?: { label?: string; cron_expression?: string; timezone?: string }[];
+}
+export interface TemplateProject {
+  key: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  lead_key?: string | null;
+  workflow_key?: string | null;
 }
 export interface TemplateGoal {
   key: string;
@@ -116,12 +136,15 @@ export interface TemplateGoal {
   token_budget?: number | null;
 }
 export interface TemplateContent {
+  projects?: TemplateProject[];
+  goals?: TemplateGoal[];
   employees?: TemplateEmployee[];
   skills?: TemplateSkill[];
   squads?: TemplateSquad[];
-  projects?: TemplateProject[];
+  quick_actions?: TemplateQuickAction[];
+  labels?: NamedItem[];
+  views?: TemplateView[];
   autopilots?: TemplateAutopilot[];
-  goals?: TemplateGoal[];
   workflows?: TemplateWorkflow[];
 }
 
@@ -136,6 +159,7 @@ export interface PreviewItem {
   existing_id: string | null;
   /** 缺了就装不起来的 key */
   needs: string[];
+  bindings?: TemplateBinding[];
   /** 数字员工：模板里的引擎、要填的环境变量名 */
   engine?: string;
   env_keys?: string[];
@@ -145,15 +169,15 @@ export interface ExistingOption {
   id: string;
   name: string;
 }
-/** 能「用本空间已有的」接上的种类；自动化、目标只能新建或不装 */
-export const USABLE_KINDS = ['employee', 'skill', 'squad', 'project'] as const satisfies readonly TemplateKind[];
+/** 能「用本空间已有的」接上的种类；自动化只能新建或不装 */
+export const USABLE_KINDS = ['employee', 'skill', 'squad', 'label', 'workflow', 'view', 'quick_action', 'project'] as const satisfies readonly TemplateKind[];
 export type UsableKind = (typeof USABLE_KINDS)[number];
 export const isUsable = (kind: TemplateKind): kind is UsableKind => (USABLE_KINDS as readonly string[]).includes(kind);
 
 export interface Preview {
   version: number;
   items: PreviewItem[];
-  existing: Record<UsableKind, ExistingOption[]>;
+  existing: Record<string, ExistingOption[]>;
 }
 
 export interface Runtime {
@@ -164,7 +188,7 @@ export interface Runtime {
 
 /** 每一项怎么装：新建（员工另带运行设置和环境变量）、用本空间已有的、不装 */
 export type Choice =
-  | { action: 'create'; name: string; runtime?: Runtime; env?: Record<string, string> }
+  | { action: 'create'; name: string; runtime?: Runtime; env?: Record<string, string>; bindings?: Record<string, string | null> }
   | { action: 'use'; id: string }
   | { action: 'skip' };
 
@@ -199,6 +223,17 @@ export interface CreatedItem {
   name: string;
 }
 
+export function installedItemPath(spaceId: string, item: CreatedItem): string {
+  const id = encodeURIComponent(item.id);
+  switch (item.kind) {
+    case 'workflow': return teamSettingsPath(spaceId, 'workflows', { workflow: item.id });
+    case 'quick_action': return teamSettingsPath(spaceId, 'quick-actions');
+    case 'label': return teamSettingsPath(spaceId, 'labels');
+    case 'view': return teamPath(spaceId, `issues?view=${id}`);
+    default: return teamPath(spaceId, `${item.kind}s/${id}`);
+  }
+}
+
 export const templatesApi = {
   publish: (spaceId: string, body: Record<string, unknown>) =>
     teamApi.post<TeamTemplate>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/templates`, body),
@@ -223,6 +258,7 @@ export function installItems(choices: Record<string, Choice>): Record<string, Re
     else {
       const item: Record<string, unknown> = { action: 'create', name: c.name.trim() };
       if (c.runtime) Object.assign(item, c.runtime, { env: c.env ?? {} });
+      if (c.bindings) item.bindings = c.bindings;
       out[key] = item;
     }
   }
@@ -250,7 +286,7 @@ export function useTemplateDetail(id: string) {
 /** `employees` / `Employee` → `employee`；认不出来的返回 null */
 export function normalizeKind(raw: unknown): TemplateKind | null {
   const k = String(raw ?? '').toLowerCase().replace(/s$/, '');
-  return (TEMPLATE_KINDS as readonly string[]).includes(k) ? (k as TemplateKind) : null;
+  return (INSTALL_KINDS as readonly string[]).includes(k) ? (k as TemplateKind) : null;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
@@ -273,6 +309,7 @@ export function normalizePreview(raw: unknown): PreviewItem[] {
       conflict: Boolean(r.conflict),
       existing_id: str(r.existing_id) || null,
       needs: Array.isArray(r.needs) ? r.needs.map(str).filter(Boolean) : [],
+      ...(Array.isArray(r.bindings) && { bindings: r.bindings as TemplateBinding[] }),
       ...(kind === 'employee' && {
         engine: str(r.engine),
         env_keys: Array.isArray(r.env_keys) ? r.env_keys.map(str).filter(Boolean) : [],
@@ -286,7 +323,7 @@ export function normalizeFullPreview(raw: unknown): Preview {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const ex = (r.existing && typeof r.existing === 'object' ? r.existing : {}) as Record<string, unknown>;
   const existing = Object.fromEntries(
-    USABLE_KINDS.map((kind) => [
+    Object.keys(ex).map((kind) => [
       kind,
       (Array.isArray(ex[kind]) ? (ex[kind] as Record<string, unknown>[]) : [])
         .map((o) => ({ id: str(o?.id), name: str(o?.name) }))
@@ -424,8 +461,12 @@ export function contentItems(content: TemplateContent | undefined): { kind: Temp
     ...pick('employee', content.employees, (o) => o.name),
     ...pick('squad', content.squads, (o) => o.name),
     ...pick('project', content.projects, (o) => o.title),
-    ...pick('autopilot', content.autopilots, (o) => o.title),
     ...pick('goal', content.goals, (o) => o.title),
+    ...pick('workflow', content.projects || content.goals ? undefined : content.workflows, (o) => o.name),
+    ...pick('quick_action', content.quick_actions, (o) => o.name),
+    ...pick('label', content.labels, (o) => o.name),
+    ...pick('view', content.views, (o) => o.name),
+    ...pick('autopilot', content.autopilots, (o) => o.title),
   ];
 }
 
@@ -437,17 +478,17 @@ export function canWithdraw(tpl: TeamTemplate, myId: string | null | undefined):
 
 export const canManageSpace = (role: string | null | undefined) => role === 'owner' || role === 'admin';
 
-/** 发布时勾选的一项依赖别的项（员工挂的 Skill、小队的 leader、自动化的执行员工、目标的负责人） */
+/** 发布时勾选的一项依赖别的项（员工挂的 Skill、小队的 leader、自动化的执行员工、快捷操作的执行方） */
 export interface Dependency {
-  kind: TemplateKind;
+  kind: PublishKind;
   id: string;
   name: string;
-  needs: { kind: TemplateKind; id: string; name: string }[];
+  needs: { kind: PublishKind; id: string; name: string }[];
 }
 
-export type Selection = Record<TemplateKind, string[]>;
+export type Selection = Record<PublishKind, string[]>;
 
-export const emptySelection = (): Selection => ({ employee: [], skill: [], squad: [], project: [], autopilot: [], goal: [] });
+export const emptySelection = (): Selection => ({ employee: [], skill: [], squad: [], workflow: [], quick_action: [], label: [], view: [], autopilot: [] });
 
 /** 已勾的项里还缺哪些依赖没勾：每个缺依赖的项一条，`needs` 只列没勾上的 */
 export function missingDeps(deps: Dependency[], selection: Selection): Dependency[] {

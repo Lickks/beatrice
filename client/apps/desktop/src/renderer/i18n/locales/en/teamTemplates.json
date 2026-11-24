@@ -7,7 +7,11 @@
     "squad": "Squad",
     "project": "Project",
     "autopilot": "Autopilot",
-    "goal": "Goal"
+    "goal": "Goal",
+    "workflow": "Workflow",
+    "quick_action": "Quick action",
+    "label": "Issue label",
+    "view": "Shared view"
   },
   "count": {
     "employee_one": "{{count}} employee",
@@ -16,10 +20,18 @@
     "skill_other": "{{count}} Skills",
     "squad_one": "{{count}} squad",
     "squad_other": "{{count}} squads",
-    "project_one": "{{count}} project",
-    "project_other": "{{count}} projects",
     "autopilot_one": "{{count}} autopilot",
     "autopilot_other": "{{count}} autopilots",
+    "workflow_one": "{{count}} workflow",
+    "workflow_other": "{{count}} workflows",
+    "quick_action_one": "{{count}} quick action",
+    "quick_action_other": "{{count}} quick actions",
+    "label_one": "{{count}} issue label",
+    "label_other": "{{count}} issue labels",
+    "view_one": "{{count}} shared view",
+    "view_other": "{{count}} shared views",
+    "project_one": "{{count}} project",
+    "project_other": "{{count}} projects",
     "goal_one": "{{count}} goal",
     "goal_other": "{{count}} goals"
   },
@@ -45,7 +57,9 @@
       "employee": "Employee \"{{name}}\" uses Skills: {{needs}}",
       "squad": "Leader of squad \"{{name}}\": {{needs}}",
       "autopilot": "Assignee of autopilot \"{{name}}\": {{needs}}",
-      "goal": "Owner of goal \"{{name}}\": {{needs}}"
+      "workflow": "{{name}} requires {{needs}}",
+      "quick_action": "{{name}} requires {{needs}}",
+      "view": "{{name}} requires {{needs}}"
     },
     "addDeps": "Check them too",
     "excluded": "Never included: environment variable values (only names are kept), MCP config, GitLab tokens, SSH hosts, project resources (repos, directories) and memory. \"Specific members\" access lists are cleared.",
@@ -106,7 +120,18 @@
     "submitCount_one": "Install {{count}} item",
     "submitCount_other": "Install {{count}} items",
     "undoHint": "Fill in any empty environment variables in each employee's settings. To undo, go to Settings · Team templates · Installed in this team space.",
-    "fromTemplate": "Install from template"
+    "fromTemplate": "Install from template",
+    "needs": "Requires {{names}}",
+    "selectBinding": "Choose from this space",
+    "leaveEmpty": "Leave unassigned",
+    "workflowStatus": "Use the matching workflow status",
+    "noTargets": "This space has no matching options. You can skip this item.",
+    "binding": {
+      "member": "Member · {{name}}",
+      "project": "Project · {{name}}",
+      "status": "Status · {{name}}",
+      "property": "Property · {{name}}"
+    }
   },
   "errors": {
     "generic": "Something went wrong. Try again later.",

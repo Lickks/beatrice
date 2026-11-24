@@ -7,14 +7,22 @@
     "squad": "小隊",
     "project": "專案",
     "autopilot": "自動化",
-    "goal": "目標"
+    "goal": "目標",
+    "workflow": "工作流程",
+    "quick_action": "快捷操作",
+    "label": "任務標籤",
+    "view": "共享檢視"
   },
   "count": {
     "employee_other": "{{count}} 名數位員工",
     "skill_other": "{{count}} 個 Skill",
     "squad_other": "{{count}} 個小隊",
-    "project_other": "{{count}} 個專案",
     "autopilot_other": "{{count}} 個自動化",
+    "workflow_other": "{{count}} 個工作流程",
+    "quick_action_other": "{{count}} 個快捷操作",
+    "label_other": "{{count}} 個任務標籤",
+    "view_other": "{{count}} 個共享檢視",
+    "project_other": "{{count}} 個專案",
     "goal_other": "{{count}} 個目標"
   },
   "card": {
@@ -38,7 +46,9 @@
       "employee": "數位員工「{{name}}」掛了 Skill：{{needs}}",
       "squad": "小隊「{{name}}」的隊長：{{needs}}",
       "autopilot": "自動化「{{name}}」的執行方：{{needs}}",
-      "goal": "目標「{{name}}」的負責人：{{needs}}"
+      "workflow": "「{{name}}」依賴 {{needs}}",
+      "quick_action": "「{{name}}」依賴 {{needs}}",
+      "view": "「{{name}}」依賴 {{needs}}"
     },
     "addDeps": "一起勾上",
     "excluded": "這些不會進模板：環境變數的值（只保留變數名）、MCP 配置、GitLab 權杖、SSH 主機、專案資源（倉庫、目錄）、記憶；「指定成員」的使用名單也會清空。",
@@ -97,7 +107,18 @@
     "nothing": "沒有要新建的：每一項都是不裝或用已有的",
     "submitCount_other": "安裝 {{count}} 項",
     "undoHint": "沒填的環境變數到數位員工設置裡補填。裝錯了可以到設置·團隊模板的「本空間裝過的模板」裡撤銷。",
-    "fromTemplate": "從模板安裝"
+    "fromTemplate": "從模板安裝",
+    "needs": "依賴 {{names}}",
+    "selectBinding": "選擇本空間的對應項目",
+    "leaveEmpty": "留空",
+    "workflowStatus": "使用工作流程中的同名狀態",
+    "noTargets": "此空間目前沒有可選項目，可先略過此項。",
+    "binding": {
+      "member": "成員 · {{name}}",
+      "project": "專案 · {{name}}",
+      "status": "狀態 · {{name}}",
+      "property": "屬性 · {{name}}"
+    }
   },
   "errors": {
     "generic": "操作失敗，請稍後再試",

@@ -44,6 +44,7 @@ import {
   addMissing,
   applyChoice,
   canWithdraw,
+  contentItems,
   defaultChoices,
   emptySelection,
   installItems,
@@ -95,7 +96,7 @@ describe('template model', () => {
     const items = [
       item({ key: 's1', kind: 'skill', name: 'lint', conflict: true, new_name: 'lint (2)', existing_id: 'sk9' }),
       item({ key: 'e1', name: 'Ada', engine: 'codex' }),
-      item({ key: 'p1', kind: 'project', name: 'Site', conflict: true, new_name: 'Site (2)', existing_id: 'p9' }),
+      item({ key: 'p1', kind: 'workflow', name: 'Site', conflict: true, new_name: 'Site (2)', existing_id: 'p9' }),
     ];
     expect(defaultChoices(items)).toEqual({
       s1: { action: 'use', id: 'sk9' },
@@ -155,14 +156,24 @@ describe('template model', () => {
   });
 
   it('reads the install result in all three shapes', () => {
-    const preview = [item({ key: 'e1', name: 'Ada', new_name: 'Ada 2', conflict: true }), item({ key: 'p1', kind: 'project', name: 'Chip' })];
+    const preview = [item({ key: 'e1', name: 'Ada', new_name: 'Ada 2', conflict: true }), item({ key: 'p1', kind: 'workflow', name: 'Chip' })];
     expect(normalizeCreated([{ kind: 'employee', id: 'u9', name: 'Ada 2' }])).toEqual([{ kind: 'employee', id: 'u9', name: 'Ada 2' }]);
-    expect(normalizeCreated({ projects: [{ id: 'p9', title: 'Chip' }] })).toEqual([{ kind: 'project', id: 'p9', name: 'Chip' }]);
-    expect(normalizeCreated({ employees: { e1: 'u9' }, projects: { p1: 'p9' } }, preview, { e1: 'Robert' })).toEqual([
+    expect(normalizeCreated({ workflows: [{ id: 'p9', title: 'Chip' }] })).toEqual([{ kind: 'workflow', id: 'p9', name: 'Chip' }]);
+    expect(normalizeCreated({ employees: { e1: 'u9' }, workflows: { p1: 'p9' } }, preview, { e1: 'Robert' })).toEqual([
       { kind: 'employee', id: 'u9', name: 'Robert' },
-      { kind: 'project', id: 'p9', name: 'Chip' },
+      { kind: 'workflow', id: 'p9', name: 'Chip' },
     ]);
     expect(normalizeCreated(null)).toEqual([]);
+  });
+
+  it('keeps projects and goals from published snapshots and installs a nested workflow with its project', () => {
+    const projects = [{ key: 'p1', title: 'Site', workflow_key: 'w1' }];
+    const goals = [{ key: 'g1', title: 'Launch' }];
+    const workflows = [{ key: 'w1', name: 'Review' }];
+    expect(contentItems({ projects, goals, workflows })).toEqual([
+      { kind: 'project', key: 'p1', name: 'Site' }, { kind: 'goal', key: 'g1', name: 'Launch' },
+    ]);
+    expect(contentItems({ workflows })).toEqual([{ kind: 'workflow', key: 'w1', name: 'Review' }]);
   });
 
   it('withdraw is allowed when the server says so, otherwise only for my own templates', () => {
@@ -363,7 +374,7 @@ describe('TemplatesSettings', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'publish.versionSubmit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/versions', {
-        name: 'Mine', description: 'old', employee_ids: ['e1'], skill_ids: [], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [],
+        name: 'Mine', description: 'old', employee_ids: ['e1'], skill_ids: [], squad_ids: [], workflow_ids: [], label_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [],
       }),
     );
   });
@@ -381,6 +392,31 @@ describe('TemplatesSettings', () => {
 });
 
 describe('PublishDialog', () => {
+  it('offers reusable team content and carries required labels into shared views', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/workflows')) return { workflows: [{ id: 'w1', name: 'Review' }, { id: 'w0', name: 'Default', is_default: true }] };
+      if (path.endsWith('/quick-actions')) return [
+        { id: 'qa', name: 'Ask reviewer', visibility: 'public', status: 'active' },
+        { id: 'qx', name: 'Private action', visibility: 'private', status: 'active' },
+      ];
+      if (path.endsWith('/labels')) return [{ id: 'l1', name: 'Blocked' }];
+      if (path.endsWith('/issue-views')) return [
+        { id: 'v1', name: 'Blockers', shared: true, config: { filters: { label: ['l1'] } } },
+        { id: 'v2', name: 'Personal', shared: false },
+      ];
+      return [];
+    });
+    render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Blockers' }));
+    fireEvent.click(screen.getByRole('button', { name: 'publish.addDeps' }));
+    expect(screen.getByRole('checkbox', { name: 'Blocked' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('checkbox', { name: 'Review' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Ask reviewer' })).toBeTruthy();
+    for (const name of ['Default', 'Private action', 'Personal']) expect(screen.queryByRole('checkbox', { name })).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/projects');
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/goals');
+  });
+
   it('warns about unchecked Skills of a checked employee, adds them, and publishes the ids', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada', skills: [{ id: 'sk1', name: 'lint' }] }];
@@ -403,7 +439,7 @@ describe('PublishDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'publish.submit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/templates', {
-        name: 'Crew', description: '', employee_ids: ['e1'], skill_ids: ['sk1'], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [],
+        name: 'Crew', description: '', employee_ids: ['e1'], skill_ids: ['sk1'], squad_ids: [], workflow_ids: [], label_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [],
       }),
     );
   });
@@ -509,6 +545,25 @@ describe('InstallDialog', () => {
     expect(await screen.findByRole('button', { name: 'install.openItem(Ada Lovelace)' })).toBeTruthy();
     expect(screen.getByText('install.autopilotsPaused')).toBeTruthy();
     expect(screen.getByText('install.undoHint')).toBeTruthy();
+  });
+
+  it('requires a local project for a filtered shared view and explicitly offers a matching workflow status', async () => {
+    api.post.mockImplementation(async (path: string) => path.endsWith('/preview') ? {
+      items: [{ kind: 'view', key: 'v1', name: 'Waiting', bindings: [
+        { key: 'project1', kind: 'project', name: 'Website', required: true },
+        { key: 'qa', kind: 'status', name: 'QA', required: false, workflow_key: 'w1' },
+      ] }],
+      existing: { project: [{ id: 'local', name: 'Our website' }], status: [] },
+    } : { created: { views: [{ id: 'v2', name: 'Waiting' }] } });
+    render(<MemoryRouter><InstallDialog spaceId="s1" template={{ id: 't1', name: 'Kit' }} open onOpenChange={() => {}} /></MemoryRouter>);
+    const install = await screen.findByRole('button', { name: 'install.submitCount(1)' });
+    expect(install).toHaveProperty('disabled', true);
+    await choose('install.binding.project(Website)', 'Our website');
+    await choose('install.binding.status(QA)', 'install.workflowStatus');
+    fireEvent.click(install);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
+      space_id: 's1', items: { v1: { action: 'create', name: 'Waiting', bindings: { project1: 'local', qa: null } } },
+    }));
   });
 
   it('an employee mapped onto an existing one sends its id; one with its own runtime keeps it', async () => {

@@ -2,7 +2,7 @@
  * 团队模板的展示件，设置·团队模板和新建团队空间页共用，两边看到的同一个模板长得一样：
  * - `TemplateRow`：模板库列表里的一行
  * - `TemplateDetail`：取详情接口的快照，上面是身份卡（名称、描述、发布信息和各类数量），
- *   下面按数字员工 / 小队 / Skill / 项目 / 自动化 / 目标逐类列出模板里的每一项
+ *   下面按数字员工 / 小队 / Skill / 工作流 / 快捷操作 / 标签 / 共享视图 / 自动化逐类列出模板里的每一项
  */
 import { LayoutTemplate, Users } from 'lucide-react';
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
@@ -14,11 +14,11 @@ import { SETTINGS_CARD_CLASS, SETTINGS_ROW_LABEL_CLASS } from '@/components/sett
 import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
 
+import { ProjectIcon } from '../projects/ProjectIcon';
 import { scheduleSummary } from '../autopilots/autopilotData';
 import { LoadFailed } from '../components/LoadStates';
 import { useStatusLabel } from '../issues/pickers';
 import { SettingsSection } from '../pages/settings/SettingsLayout';
-import { ProjectIcon } from '../projects/ProjectIcon';
 import {
   useTemplateDetail,
   type TeamTemplate,
@@ -35,8 +35,12 @@ const SECTIONS: { kind: TemplateKind; field: keyof TemplateContent }[] = [
   { kind: 'squad', field: 'squads' },
   { kind: 'skill', field: 'skills' },
   { kind: 'project', field: 'projects' },
-  { kind: 'autopilot', field: 'autopilots' },
   { kind: 'goal', field: 'goals' },
+  { kind: 'workflow', field: 'workflows' },
+  { kind: 'quick_action', field: 'quick_actions' },
+  { kind: 'label', field: 'labels' },
+  { kind: 'view', field: 'views' },
+  { kind: 'autopilot', field: 'autopilots' },
 ];
 
 export function TemplateIcon({ size = 36, className }: { size?: number; className?: string }) {
@@ -222,12 +226,12 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
   const dim = (key: string) => !!selection && !selection.selected.has(key) && 'opacity-60';
   const { t: ta } = useTranslation('teamAutopilots');
   const { t: tg } = useTranslation('teamGoals');
+  const workflows = new Map((content.workflows ?? []).map((w) => [w.key, w]));
   const statusLabel = useStatusLabel();
   const employees = content.employees ?? [];
   const byKey = new Map(employees.map((e) => [e.key, e]));
   const skillName = new Map((content.skills ?? []).map((s) => [s.key, s.name]));
   const squadByKey = new Map((content.squads ?? []).map((q) => [q.key, q]));
-  const workflows = new Map((content.workflows ?? []).map((w) => [w.key, w]));
 
   const person = (e: TemplateEmployee | undefined) =>
     e ? (
@@ -257,6 +261,14 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
     ) : null;
   const actor = (ref?: TemplateActorRef) =>
     !ref?.key ? null : ref.type === 'squad' ? squad(squadByKey.get(ref.key)) : person(byKey.get(ref.key));
+
+  const simpleList = (items: { key: string; name: string }[]) => (
+    <ListCard>
+      {items.map((item) => (
+        <Item key={item.key} lead={pick(item.key, item.name)} className={dim(item.key)} icon={<TemplateIcon size={28} />} title={item.name} />
+      ))}
+    </ListCard>
+  );
 
   const render: Record<TemplateKind, () => ReactNode> = {
     employee: () => (
@@ -354,23 +366,6 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
         })}
       </ListCard>
     ),
-    autopilot: () => (
-      <ListCard>
-        {(content.autopilots ?? []).map((a) => (
-          <Item key={a.key} lead={pick(a.key, a.title)} className={dim(a.key)} icon={<TemplateIcon size={28} />} title={a.title} badge={<Chip warn>{t('detail.paused')}</Chip>}>
-            <Desc text={a.description} />
-            <Meta>
-              {(a.triggers ?? []).map((tr) => scheduleSummary(ta, tr.cron_expression ?? null, tr.timezone ?? null)).filter(Boolean).join('；')}
-              {actor(a.assignee) && (
-                <>
-                  <span>·</span> {t('detail.assignee')} {actor(a.assignee)}
-                </>
-              )}
-            </Meta>
-          </Item>
-        ))}
-      </ListCard>
-    ),
     goal: () => (
       <ListCard>
         {(content.goals ?? []).map((g) => (
@@ -391,11 +386,51 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
         ))}
       </ListCard>
     ),
+    workflow: () => (
+      <ListCard>
+        {(content.workflows ?? []).map((w) => (
+          <Item key={w.key} lead={pick(w.key, w.name)} className={dim(w.key)} icon={<TemplateIcon size={28} />} title={w.name}>
+            <Desc text={w.description} />
+            <Meta>{(w.steps ?? []).map((step) => step.status?.name ?? statusLabel(undefined, step.status_key)).join(' → ')}</Meta>
+          </Item>
+        ))}
+      </ListCard>
+    ),
+    quick_action: () => (
+      <ListCard>
+        {(content.quick_actions ?? []).map((q) => (
+          <Item key={q.key} lead={pick(q.key, q.name)} className={dim(q.key)} icon={<TemplateIcon size={28} />} title={q.name}>
+            <Desc text={q.description} />
+            {q.target_key && <Meta>{t('detail.assignee')} {actor({ type: q.target_type, key: q.target_key })}</Meta>}
+            <Desc text={q.prompt} />
+          </Item>
+        ))}
+      </ListCard>
+    ),
+    label: () => simpleList(content.labels ?? []),
+    view: () => simpleList(content.views ?? []),
+    autopilot: () => (
+      <ListCard>
+        {(content.autopilots ?? []).map((a) => (
+          <Item key={a.key} lead={pick(a.key, a.title)} className={dim(a.key)} icon={<TemplateIcon size={28} />} title={a.title} badge={<Chip warn>{t('detail.paused')}</Chip>}>
+            <Desc text={a.description} />
+            <Meta>
+              {(a.triggers ?? []).map((tr) => scheduleSummary(ta, tr.cron_expression ?? null, tr.timezone ?? null)).filter(Boolean).join('；')}
+              {actor(a.assignee) && (
+                <>
+                  <span>·</span> {t('detail.assignee')} {actor(a.assignee)}
+                </>
+              )}
+            </Meta>
+          </Item>
+        ))}
+      </ListCard>
+    ),
   };
 
   return (
     <div className="flex flex-col gap-5">
-      {SECTIONS.filter(({ field }) => content[field]?.length).map(({ kind, field }) => (
+      {SECTIONS.filter(({ field }) => content[field]?.length && (field !== 'workflows' || !(content.projects || content.goals))).map(({ kind, field }) => (
         <section key={kind} aria-label={t(`kinds.${kind}`)}>
           <h4 className={cn(SETTINGS_ROW_LABEL_CLASS, 'mb-2 flex items-baseline gap-2')}>
             {t(`kinds.${kind}`)}

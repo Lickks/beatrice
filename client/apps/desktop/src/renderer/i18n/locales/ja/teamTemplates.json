@@ -7,7 +7,11 @@
     "squad": "スクワッド",
     "project": "プロジェクト",
     "autopilot": "自動化",
-    "goal": "目標"
+    "goal": "目標",
+    "workflow": "ワークフロー",
+    "quick_action": "クイックアクション",
+    "label": "タスクラベル",
+    "view": "共有ビュー"
   },
   "count": {
     "employee_one": "{{count}} 名のデジタル社員",
@@ -16,10 +20,18 @@
     "skill_other": "{{count}} 件の Skill",
     "squad_one": "{{count}} 件のスクワッド",
     "squad_other": "{{count}} 件のスクワッド",
-    "project_one": "{{count}} 件のプロジェクト",
-    "project_other": "{{count}} 件のプロジェクト",
     "autopilot_one": "{{count}} 件の自動化",
     "autopilot_other": "{{count}} 件の自動化",
+    "workflow_one": "{{count}} 件のワークフロー",
+    "workflow_other": "{{count}} 件のワークフロー",
+    "quick_action_one": "{{count}} 件のクイックアクション",
+    "quick_action_other": "{{count}} 件のクイックアクション",
+    "label_one": "{{count}} 件のタスクラベル",
+    "label_other": "{{count}} 件のタスクラベル",
+    "view_one": "{{count}} 件の共有ビュー",
+    "view_other": "{{count}} 件の共有ビュー",
+    "project_one": "{{count}} 件のプロジェクト",
+    "project_other": "{{count}} 件のプロジェクト",
     "goal_one": "{{count}} 件の目標",
     "goal_other": "{{count}} 件の目標"
   },
@@ -45,7 +57,9 @@
       "employee": "デジタル社員「{{name}}」が使用する Skill：{{needs}}",
       "squad": "スクワッド「{{name}}」のリーダー：{{needs}}",
       "autopilot": "自動化「{{name}}」の実行担当：{{needs}}",
-      "goal": "目標「{{name}}」のオーナー：{{needs}}"
+      "workflow": "「{{name}}」に必要：{{needs}}",
+      "quick_action": "「{{name}}」に必要：{{needs}}",
+      "view": "「{{name}}」に必要：{{needs}}"
     },
     "addDeps": "一緒に選択",
     "excluded": "以下はテンプレートに含まれません：環境変数の値（変数名のみ保持）、MCP 設定、GitLab トークン、SSH ホスト、プロジェクトリソース（リポジトリ、ディレクトリ）、メモリ。「指定メンバー」のアクセスリストもクリアされます。",
@@ -105,7 +119,18 @@
     "nothing": "新規作成するものがありません：すべてインストールしないか既存のものを使います",
     "submitCount_other": "{{count}} 件をインストール",
     "undoHint": "空欄の環境変数は各デジタル社員の設定で入力してください。取り消すには、設定・チームテンプレートの「このスペースにインストールしたもの」から行えます。",
-    "fromTemplate": "テンプレートからインストール"
+    "fromTemplate": "テンプレートからインストール",
+    "needs": "必要な項目：{{names}}",
+    "selectBinding": "このスペースの項目を選択",
+    "leaveEmpty": "未割り当て",
+    "workflowStatus": "ワークフロー内の同名ステータスを使用",
+    "noTargets": "このスペースに候補がありません。この項目はスキップできます。",
+    "binding": {
+      "member": "メンバー · {{name}}",
+      "project": "プロジェクト · {{name}}",
+      "status": "ステータス · {{name}}",
+      "property": "プロパティ · {{name}}"
+    }
   },
   "errors": {
     "generic": "エラーが発生しました。後でもう一度お試しください。",

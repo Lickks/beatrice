@@ -1,6 +1,6 @@
 /**
  * 把本团队空间调好的东西发布成团队模板（只有 owner / admin 打开得到）：填名称、描述，按类勾数字员工、Skills、小队、
- * 项目、自动化、目标。勾了的东西依赖没勾的（员工挂的 Skill、小队 leader、自动化执行员工、目标负责人）时提示并可一键补勾；
+ * 工作流、快捷操作、任务标签、共享视图、自动化。提示并可一键补勾依赖；
  * 底部写明哪些东西不会进模板。
  */
 import { ShieldOff, TriangleAlert } from 'lucide-react';
@@ -28,7 +28,7 @@ import {
   type Dependency,
   type Selection,
   type TeamTemplate,
-  type TemplateKind,
+  type PublishKind,
 } from './model';
 
 type Row = Record<string, unknown>;
@@ -37,13 +37,15 @@ interface Option {
   name: string;
 }
 
-const LIST_PATH: Record<TemplateKind, string> = {
+const LIST_PATH: Record<PublishKind, string> = {
   employee: 'employees',
   skill: 'skills',
   squad: 'squads',
-  project: 'projects',
+  workflow: 'workflows',
+  quick_action: 'quick-actions',
+  label: 'labels',
+  view: 'issue-views',
   autopilot: 'autopilots',
-  goal: 'goals',
 };
 
 /** `template_incomplete` 的 `data.missing`（缺哪个、被谁引用）转成 addMissing 吃的依赖；认不出的类跳过 */
@@ -54,7 +56,7 @@ function incompleteDeps(data: unknown): Dependency[] {
     const by = (m?.required_by ?? {}) as Row;
     const kind = normalizeKind(m?.kind);
     const byKind = normalizeKind(by.kind);
-    if (!kind || !byKind || !text(m.id)) return [];
+    if (!kind || kind === 'project' || kind === 'goal' || !byKind || byKind === 'project' || byKind === 'goal' || !text(m.id)) return [];
     return [{ kind: byKind, id: text(by.id), name: text(by.name), needs: [{ kind, id: text(m.id), name: text(m.name) || text(m.id) }] }];
   });
 }
@@ -62,9 +64,9 @@ function incompleteDeps(data: unknown): Dependency[] {
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const nameOf = (r: Row) => text(r.name) || text(r.title) || text(r.id);
 
-/** 取本空间六类东西，并算出依赖；任何一类取不到整体算失败（`failed`），由调用方显示重试 */
+/** 取本空间可发布的内容，并算出依赖；任何一类取不到整体算失败（`failed`），由调用方显示重试 */
 function useSpaceCatalog(spaceId: string, open: boolean) {
-  const [lists, setLists] = useState<Record<TemplateKind, Row[]> | null>(null);
+  const [lists, setLists] = useState<Record<PublishKind, Row[]> | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -74,14 +76,18 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
     setFailed(false);
     const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
     void Promise.all(
-      TEMPLATE_KINDS.map((kind) =>
-        teamApi
-          .get<Row[]>(`${base}/${LIST_PATH[kind]}`)
-          .then((rows) => (Array.isArray(rows) ? rows.filter((r) => r && !r.archived_at) : [])),
-      ),
+      TEMPLATE_KINDS.map(async (kind) => {
+        const result = await teamApi.get<Row[] | { workflows: Row[] }>(`${base}/${LIST_PATH[kind]}`);
+        const rows = Array.isArray(result) ? result : result?.workflows ?? [];
+        return rows.filter((r) => r && !r.archived_at && (
+          kind === 'workflow' ? !r.is_default :
+          kind === 'quick_action' ? r.visibility === 'public' && r.status !== 'archived' :
+          kind === 'view' ? r.shared === true && (r.config as { scope?: string } | undefined)?.scope !== 'my' : true
+        ));
+      }),
     ).then(
       (all) => {
-        if (alive) setLists(Object.fromEntries(TEMPLATE_KINDS.map((k, i) => [k, all[i]])) as Record<TemplateKind, Row[]>);
+        if (alive) setLists(Object.fromEntries(TEMPLATE_KINDS.map((k, i) => [k, all[i]])) as Record<PublishKind, Row[]>);
       },
       () => alive && setFailed(true),
     );
@@ -94,11 +100,11 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
   return useMemo(() => {
     const options = Object.fromEntries(
       TEMPLATE_KINDS.map((k) => [k, (lists?.[k] ?? []).map((r) => ({ id: text(r.id), name: nameOf(r) }))]),
-    ) as Record<TemplateKind, Option[]>;
+    ) as Record<PublishKind, Option[]>;
     const employeeName = new Map(options.employee.map((o) => [o.id, o.name]));
     const squadName = new Map(options.squad.map((o) => [o.id, o.name]));
     const deps: Dependency[] = [];
-    const add = (kind: TemplateKind, r: Row, needs: Dependency['needs']) => {
+    const add = (kind: PublishKind, r: Row, needs: Dependency['needs']) => {
       const real = needs.filter((n) => n.id);
       if (real.length) deps.push({ kind, id: text(r.id), name: nameOf(r), needs: real });
     };
@@ -108,11 +114,20 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
       add('employee', r, skills.map((s) => ({ kind: 'skill' as const, id: text(s.id), name: nameOf(s) })));
     }
     for (const r of lists?.squad ?? []) add('squad', r, employee(text(r.leader_id)));
-    for (const r of lists?.autopilot ?? []) if (r.assignee_type === 'employee') add('autopilot', r, employee(text(r.assignee_id)));
-    for (const r of lists?.goal ?? []) {
-      const id = text(r.owner_id);
-      if (r.owner_type === 'employee') add('goal', r, employee(id));
-      else if (r.owner_type === 'squad' && squadName.has(id)) add('goal', r, [{ kind: 'squad', id, name: squadName.get(id)! }]);
+    const actor = (type: unknown, id: string): Dependency['needs'] => {
+      if (type === 'employee') return employee(id);
+      return type === 'squad' && squadName.has(id) ? [{ kind: 'squad', id, name: squadName.get(id)! }] : [];
+    };
+    for (const r of lists?.autopilot ?? []) add('autopilot', r, actor(r.assignee_type, text(r.assignee_id)));
+    for (const r of lists?.quick_action ?? []) add('quick_action', r, actor(r.target_type, text(r.target_id)));
+    for (const r of lists?.workflow ?? []) {
+      const steps = (r.steps ?? []) as { handler: { type: string; id?: string } }[];
+      add('workflow', r, steps.flatMap(({ handler }) => actor(handler.type, text(handler.id))));
+    }
+    for (const r of lists?.view ?? []) {
+      const config = r.config as { filters?: { label?: string[] } } | undefined;
+      const labels = options.label.filter(({ id }) => config?.filters?.label?.includes(id));
+      add('view', r, labels.map((label) => ({ kind: 'label', ...label })));
     }
     return { loading: !lists && !failed, failed, retry, options, deps };
   }, [lists, failed, retry]);
@@ -169,7 +184,7 @@ export function PublishDialog({
   const picked = TEMPLATE_KINDS.reduce((n, k) => n + selection[k].length, 0);
   const blockedReason = !name.trim() ? t('publish.needName') : picked === 0 ? t('publish.needItems') : '';
 
-  const toggle = (kind: TemplateKind, id: string) =>
+  const toggle = (kind: PublishKind, id: string) =>
     setSelection((s) => ({ ...s, [kind]: s[kind].includes(id) ? s[kind].filter((x) => x !== id) : [...s[kind], id] }));
 
   const publish = async () => {
@@ -197,7 +212,7 @@ export function PublishDialog({
       } else {
         const names = (err.data as { names?: unknown } | undefined)?.names;
         setError(t(`errors.${err.code}`, {
-          defaultValue: t('errors.generic'),
+          defaultValue: err.code !== 'unknown' ? err.message : t('errors.generic'),
           names: Array.isArray(names) ? names.join('、') : '',
         }));
       }

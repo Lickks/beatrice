@@ -7,14 +7,22 @@
     "squad": "小队",
     "project": "项目",
     "autopilot": "自动化",
-    "goal": "目标"
+    "goal": "目标",
+    "workflow": "工作流",
+    "quick_action": "快捷操作",
+    "label": "任务标签",
+    "view": "共享视图"
   },
   "count": {
     "employee_other": "{{count}} 名数字员工",
     "skill_other": "{{count}} 个 Skill",
     "squad_other": "{{count}} 个小队",
-    "project_other": "{{count}} 个项目",
     "autopilot_other": "{{count}} 个自动化",
+    "workflow_other": "{{count}} 个工作流",
+    "quick_action_other": "{{count}} 个快捷操作",
+    "label_other": "{{count}} 个任务标签",
+    "view_other": "{{count}} 个共享视图",
+    "project_other": "{{count}} 个项目",
     "goal_other": "{{count}} 个目标"
   },
   "card": {
@@ -38,7 +46,9 @@
       "employee": "数字员工「{{name}}」挂了 Skill：{{needs}}",
       "squad": "小队「{{name}}」的队长：{{needs}}",
       "autopilot": "自动化「{{name}}」的执行方：{{needs}}",
-      "goal": "目标「{{name}}」的负责人：{{needs}}"
+      "workflow": "「{{name}}」依赖 {{needs}}",
+      "quick_action": "「{{name}}」依赖 {{needs}}",
+      "view": "「{{name}}」依赖 {{needs}}"
     },
     "addDeps": "一起勾上",
     "excluded": "这些不会进模板：环境变量的值（只保留变量名）、MCP 配置、GitLab 令牌、SSH 主机、项目资源（仓库、目录）、记忆；「指定成员」的使用名单也会清空。",
@@ -97,7 +107,18 @@
     "nothing": "没有要新建的：每一项都是不装或用已有的",
     "submitCount_other": "安装 {{count}} 项",
     "undoHint": "没填的环境变量到数字员工设置里补填。装错了可以到设置·团队模板的「本空间装过的模板」里撤销。",
-    "fromTemplate": "从模板安装"
+    "fromTemplate": "从模板安装",
+    "needs": "依赖 {{names}}",
+    "selectBinding": "选择本空间的对应项",
+    "leaveEmpty": "留空",
+    "workflowStatus": "使用工作流中的同名状态",
+    "noTargets": "本空间目前没有可选项。可先不装这一项。",
+    "binding": {
+      "member": "成员 · {{name}}",
+      "project": "项目 · {{name}}",
+      "status": "状态 · {{name}}",
+      "property": "属性 · {{name}}"
+    }
   },
   "errors": {
     "generic": "操作失败，请稍后再试",

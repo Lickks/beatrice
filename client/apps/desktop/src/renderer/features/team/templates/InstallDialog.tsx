@@ -17,29 +17,32 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorField, actorOption } from '../components/ActorField';
 import { LoadFailed } from '../components/LoadStates';
 import { EngineModelFields, FormSection } from '../employees/EmployeeForm';
-import { teamPath } from '../nav';
 import { Modal } from '../workflows/parts';
 import {
   applyChoice,
   defaultChoices,
   isUsable,
-  KIND_ROUTE,
+  installedItemPath,
   nameProblems,
   normalizeCreated,
   normalizeFullPreview,
   templateEngine,
   templatesApi,
-  TEMPLATE_KINDS,
+  INSTALL_KINDS,
+  TEMPLATE_NAME_LIMITS,
   useTemplates,
   type Choice,
   type CreatedItem,
+  type ExistingOption,
   type Preview,
   type PreviewItem,
   type RenameProblem,
   type Runtime,
   type TeamTemplate,
+  type TemplateBinding,
 } from './model';
 import { TemplateCard } from './TemplateCard';
 
@@ -62,12 +65,16 @@ export function InstallDialog({
   template,
   open,
   onOpenChange,
+  initialChoices,
+  onInstalled,
 }: {
   spaceId: string;
   /** 不给就先从模板库里挑 */
   template: TeamTemplate | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialChoices?: Record<string, Choice>;
+  onInstalled?: () => void;
 }) {
   const { t } = useTranslation('teamTemplates');
   const navigate = useNavigate();
@@ -86,7 +93,7 @@ export function InstallDialog({
 
   const fail = (e: unknown) => {
     const err = decodeTeamError(e);
-    setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
+    setError(t(`errors.${err.code}`, { defaultValue: err.code !== 'unknown' ? err.message : t('errors.generic') }));
   };
 
   // 选定模板后取预览（换空间、换模板重取），按预览给每项默认处理
@@ -103,13 +110,22 @@ export function InstallDialog({
         const pv = normalizeFullPreview(res);
         const engine = commonEngine(pv.items);
         setPreview(pv);
-        setChoices(defaultChoices(pv.items));
-        setShared({ ...NEW_RUNTIME, engine });
+        const defaults = defaultChoices(pv.items);
+        for (const [key, current] of Object.entries(initialChoices ?? {})) {
+          const initial = defaults[key];
+          if (current.action === 'skip') defaults[key] = current;
+          else if (initial?.action === 'create' && current.action === 'create' && current.runtime) {
+            defaults[key] = { ...initial, runtime: current.runtime };
+          }
+        }
+        setChoices(defaults);
+        const provided = Object.values(initialChoices ?? {}).find((c) => c.action === 'create' && c.runtime);
+        setShared(provided?.action === 'create' && provided.runtime ? provided.runtime : { ...NEW_RUNTIME, engine });
         setCustom(new Set(pv.items.filter((i) => i.kind === 'employee' && templateEngine(i.engine) !== engine).map((i) => i.key)));
       })
       .catch((e) => {
         if (!alive) return;
-        setPreview({ version: 1, items: [], existing: { employee: [], skill: [], squad: [], project: [] } });
+        setPreview({ version: 1, items: [], existing: {} });
         fail(e);
       });
     return () => {
@@ -146,6 +162,11 @@ export function InstallDialog({
   const problems = items ? nameProblems(items, choices) : {};
   const hasProblems = Object.keys(problems).length > 0;
   const creating = (items ?? []).filter((i) => choices[i.key]?.action === 'create');
+  const bindingsReady = creating.every((item) => {
+    const c = choices[item.key];
+    return c?.action === 'create' && (item.bindings ?? []).every((b) =>
+      b.required ? !!c.bindings?.[b.key] : c.bindings?.[b.key] !== undefined);
+  });
   const sharedUsed = creating.some((i) => i.kind === 'employee' && !custom.has(i.key));
   const modelsReady =
     (!sharedUsed || !!shared.model) &&
@@ -162,6 +183,7 @@ export function InstallDialog({
     const names = Object.fromEntries(Object.entries(final).flatMap(([k, c]) => (c.action === 'create' ? [[k, c.name.trim()]] : [])));
     try {
       const res = await templatesApi.install(tpl.id, spaceId, final);
+      if (onInstalled) { onInstalled(); return; }
       const list = normalizeCreated(res?.created, items, names);
       // 服务端没回 created 也算装好：结果页至少列出新建的那些（没法跳）
       setCreated(list.length ? list : creating.map((i) => ({ kind: i.kind, id: '', name: names[i.key] ?? i.name })));
@@ -174,7 +196,7 @@ export function InstallDialog({
 
   const open_ = (item: CreatedItem) => {
     close();
-    navigate(teamPath(spaceId, `${KIND_ROUTE[item.kind]}/${encodeURIComponent(item.id)}`));
+    navigate(installedItemPath(spaceId, item));
   };
 
   const title =
@@ -192,12 +214,14 @@ export function InstallDialog({
             <section aria-label={t('install.previewTitle')} className="flex flex-col gap-2">
               <h3 className="text-13 font-medium text-[var(--text-primary)]">{t('install.previewTitle')}</h3>
               <ul className="flex flex-col divide-y divide-[var(--settings-theme-card-border)] rounded-lg border border-[var(--settings-theme-card-border)]">
-                {TEMPLATE_KINDS.flatMap((kind) => items.filter((i) => i.kind === kind)).map((item) => (
+                {INSTALL_KINDS.flatMap((kind) => items.filter((i) => i.kind === kind)).map((item) => (
                   <ChoiceRow
                     key={item.key}
                     item={item}
                     choice={choices[item.key] ?? { action: 'skip' }}
-                    existing={isUsable(item.kind) ? preview!.existing[item.kind] : []}
+                    existing={isUsable(item.kind) ? preview!.existing[item.kind] ?? [] : []}
+                    targets={preview!.existing}
+                    needed={item.needs.map((k) => byKey.get(k)?.name ?? k)}
                     skippedNeeds={item.needs.filter((k) => choices[k]?.action === 'skip').map((k) => byKey.get(k)?.name ?? k)}
                     problem={problems[item.key]}
                     custom={custom.has(item.key)}
@@ -245,7 +269,7 @@ export function InstallDialog({
             <Button
               variant="cta"
               onClick={() => void install()}
-              disabled={!creating.length || hasProblems || !modelsReady || busy}
+              disabled={!creating.length || hasProblems || !modelsReady || !bindingsReady || busy}
               loading={busy}
             >
               {creating.length ? t('install.submitCount', { count: creating.length }) : t('install.submit')}
@@ -301,6 +325,8 @@ function ChoiceRow({
   choice,
   existing,
   skippedNeeds,
+  needed,
+  targets,
   problem,
   custom,
   disabled,
@@ -313,6 +339,8 @@ function ChoiceRow({
   existing: { id: string; name: string }[];
   /** 它离不开、但被设成不装的项（它因此也不装） */
   skippedNeeds: string[];
+  needed: string[];
+  targets: Record<string, ExistingOption[]>;
   problem?: RenameProblem;
   custom: boolean;
   disabled: boolean;
@@ -361,6 +389,15 @@ function ChoiceRow({
           onValueChange={pick}
         />
       </div>
+      {create && needed.length > 0 && (
+        <p className="text-12 text-[var(--text-tertiary)]">{t('install.needs', { names: needed.join('、') })}</p>
+      )}
+      {create && item.bindings?.map((slot) => (
+        <BindingField key={slot.key} slot={slot} name={item.kind === 'autopilot' && slot.kind === 'project' ? item.name : slot.name}
+          value={create.bindings?.[slot.key]} options={targets[slot.kind] ?? []} disabled={disabled}
+          onChange={(id) => onPatch({ bindings: { ...create.bindings, [slot.key]: id } })}
+        />
+      ))}
       {choice.action === 'skip' && skippedNeeds.length > 0 && (
         <p className="pl-[92px] text-12 text-[var(--text-tertiary)]">{t('install.skippedBecause', { names: skippedNeeds.join('、') })}</p>
       )}
@@ -371,7 +408,7 @@ function ChoiceRow({
               <Input
                 aria-label={t('install.renameLabel', { name: item.name })}
                 value={create.name}
-                maxLength={128}
+                maxLength={TEMPLATE_NAME_LIMITS[item.kind] ?? 128}
                 disabled={disabled}
                 onChange={(name) => onPatch({ name })}
               />
@@ -410,6 +447,33 @@ function ChoiceRow({
         </div>
       )}
     </li>
+  );
+}
+
+function BindingField({ slot, name, value, options, disabled, onChange }: {
+  slot: TemplateBinding;
+  name: string;
+  value: string | null | undefined;
+  options: ExistingOption[];
+  disabled: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const { t } = useTranslation('teamTemplates');
+  const label = t(`install.binding.${slot.kind.startsWith('property_') ? 'property' : slot.kind}`, { name });
+  const choices = [
+    ...(!slot.required ? [{ value: '__none', label: t(slot.workflow_key ? 'install.workflowStatus' : 'install.leaveEmpty') }] : []),
+    ...options.map((o) => slot.kind === 'member' ? actorOption('member', o.id, o.name, o.id) : { value: o.id, label: o.name }),
+  ];
+  const props = { ariaLabel: label, placeholder: t('install.selectBinding'), disabled, options: choices,
+    value: value === null ? '__none' : value ?? '' };
+  const select = (id: string) => onChange(id === '__none' ? null : id);
+  return (
+    <div className="flex flex-col gap-1 pl-3 text-12 text-[var(--text-secondary)]">
+      <span>{label}</span>
+      {slot.kind === 'member' ? <ActorField {...props} onChange={select} /> :
+        <SelectField {...props} size="sm" onValueChange={select} />}
+      {slot.required && !options.length && <span className="text-[var(--warning-fg)]">{t('install.noTargets')}</span>}
+    </div>
   );
 }
 
