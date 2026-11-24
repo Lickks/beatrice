@@ -1593,7 +1593,11 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
     elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
-        conds.append(or_(_my_work(space_id, user_id or ""), _created_by_user(user_id or "")))
+        conds.append(or_(
+            (I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
+            _involved(space_id, user_id or ""),
+            _created_by_user(user_id or ""),
+        ))
     elif scope is not None:
         raise _bad("scope must be all, assigned, created or involved")
     if "status" not in skip:

@@ -29,6 +29,7 @@ vi.mock('../catalog', async (orig) => {
       projects: [],
       frequency: new Map([['employee:e2', 3], ['squad:sq2', 1]]),
       loaded: true,
+      me: { user_id: 'u1' },
       refresh: () => {},
       status: () => undefined,
       actorName: (t: string, id: string) => (({ 'employee:e1': 'Eve', 'member:u1': 'Alice' }) as Record<string, string>)[`${t}:${id}`] ?? '',
@@ -97,13 +98,22 @@ describe('AssigneePicker', () => {
     expect(onChange).toHaveBeenCalledWith('employee', 'e1');
   });
 
-  it('puts the actors I assign to most often first within each group', () => {
-    render(<AssigneePicker type={null} id={null} onChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
-    const names = screen.getAllByRole('option').map((o) => o.textContent);
-    expect(names.findIndex((n) => n?.includes('Private Bot'))).toBeLessThan(names.findIndex((n) => n?.includes('Eve')));
-    expect(names.findIndex((n) => n?.includes('Locked'))).toBeLessThan(names.findIndex((n) => n?.includes('Core')));
-    // 组的顺序不变：成员在数字员工前面
-    expect(names.findIndex((n) => n?.includes('Alice'))).toBeLessThan(names.findIndex((n) => n?.includes('Private Bot')));
+  it('ranks only selectable actors from this member and space by manual picks', () => {
+    localStorage.setItem('team.assigneePicks:u1:s1', JSON.stringify([
+      ['employee:e1', 2], ['squad:sq1', 4], ['employee:e2', 80],
+    ]));
+    localStorage.setItem('team.assigneePicks:u2:s1', JSON.stringify([['member:u1', 200]]));
+    try {
+      render(<AssigneePicker type={null} id={null} onChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
+      const names = screen.getAllByRole('option').map((o) => o.textContent);
+      expect(names[0]).toContain('Core');
+      expect(names[1]).toContain('Eve');
+      expect(screen.getByRole('option', { name: /Private Bot/ })).toHaveProperty('disabled', true);
+      expect(names.findIndex((n) => n?.includes('Alice'))).toBeGreaterThan(1);
+    } finally {
+      localStorage.removeItem('team.assigneePicks:u1:s1');
+      localStorage.removeItem('team.assigneePicks:u2:s1');
+    }
   });
 });

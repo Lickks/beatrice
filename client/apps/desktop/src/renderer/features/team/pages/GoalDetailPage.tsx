@@ -6,6 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
+import { teamScrollBehavior } from '../components/motion';
 import { ArrowUp, PauseCircle, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -149,7 +150,7 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
   const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState({ props: true, progress: true, usage: true });
   const toggle = (k: keyof typeof open) => setOpen((o) => ({ ...o, [k]: !o[k] }));
-  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: teamScrollBehavior() });
   const dim = (text: ReactNode) => <span className="text-[var(--text-secondary)]">{text}</span>;
 
   const days = goal.due_date && goal.status === 'running' ? daysUntil(goal.due_date) : null;

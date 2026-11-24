@@ -23,7 +23,7 @@ import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { HoverCard } from '../components/HoverCard';
-import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent } from '../components/motion';
+import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent, teamScrollBehavior } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import type { CardProp } from '../issue-views/viewConfig';
@@ -710,6 +710,7 @@ export const IssueRow = memo(function IssueRow({
   drag?: DragBinding;
 }) {
   const { t } = useTranslation('teamIssueViews');
+  const { t: issueT } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const card = display.card;
   const assignee = issue.assignee_type ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
@@ -766,7 +767,7 @@ export const IssueRow = memo(function IssueRow({
       >
         {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
-        <span title={isBlocked(issue.status) && issue.unblock ? unblockText(t, issue.unblock) : undefined}>
+        <span title={isBlocked(issue.status) && issue.unblock ? unblockText(issueT, issue.unblock) : undefined}>
           <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
         </span>
         <span className="min-w-0 flex-1 truncate" title={issue.title}>
@@ -1067,7 +1068,7 @@ export function useScrollEdges(
         ? rects.find((r) => r.right > box.right - inset + 1)
         : rects.findLast((r) => r.left < box.left + inset - 1);
     const delta = !next ? null : to === 'right' ? next.right - (box.right - inset) : next.left - (box.left + inset);
-    el.scrollTo?.({ left: delta === null ? (to === 'left' ? 0 : el.scrollWidth) : el.scrollLeft + delta, behavior: 'smooth' });
+    el.scrollTo?.({ left: delta === null ? (to === 'left' ? 0 : el.scrollWidth) : el.scrollLeft + delta, behavior: teamScrollBehavior() });
   };
   const button = (side: 'left' | 'right') => {
     const label =
@@ -1566,6 +1567,7 @@ const IssueCard = memo(function IssueCard({
   onEdit?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
+  const { t: issueT } = useTranslation('teamIssues');
   const common = useTranslation().t;
   const catalog = useIssueCatalog();
   const card = display.card;
@@ -1620,7 +1622,7 @@ const IssueCard = memo(function IssueCard({
           ))}
         {issue.identifier}
         {isBlocked(issue.status) && issue.unblock && (
-          <span title={unblockText(t, issue.unblock)}>
+          <span title={unblockText(issueT, issue.unblock)}>
             <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
           </span>
         )}

@@ -356,6 +356,7 @@
     "ownerTransferred": "{{who}} 把 {{employee}} 的所有者转给了 {{to}}",
     "memberRoleChanged": "{{who}} 把 {{member}} 的角色从 {{from}} 改为 {{to}}",
     "other": "{{who}}：{{action}}",
+    "duplicateReferenceHidden": "{{who}} 更新了一条重复关系",
     "duplicateMarked": "{{who}} 把这个任务标记为 {{identifier}} 的重复",
     "duplicateUnmarked": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记",
     "duplicateUnmarkedTo": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记，并移至「{{status}}」",

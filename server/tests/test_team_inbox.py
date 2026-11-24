@@ -817,3 +817,31 @@ def test_opted_in_assignment_archives_only_the_initiator_notifications() -> None
     assert not (original & {row["id"] for row in e.inbox(e.bob)})
     assert any(event["payload"].get("reason") == "agent_triggered" for event in e.events(e.bob["id"]))
     assert any(row["issue_id"] == issue["id"] for row in e.inbox(e.carol))
+
+
+def test_muting_squad_handoffs_keeps_human_mentions_and_replies() -> None:
+    e = Env()
+    leader, member = e.employee(), e.employee()
+    squad = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "Review", "leader_id": leader})
+    squad_id = squad["id"]
+    e.req("POST", f"/squads/{squad_id}/members", json={"member_type": "employee", "member_id": member})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad_id)["id"]
+    e.req("POST", f"/issues/{issue_id}/subscribe", e.bob)
+    e.req("POST", f"/issues/{issue_id}/subscribe", e.carol)
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"squad_handoffs": "muted"}})
+
+    def leader_post(content, *, parent=None):
+        with e.h.ctx.session() as session:
+            comments = e.h.ctx.services["comments"]
+            return comments.create_comment(session, e.h.ctx, issue_id=issue_id, actor_type="employee",
+                                           actor_id=leader, content=content, parent_id=parent).id
+
+    internal = leader_post(m("employee", member))
+    assert internal not in {row["details"].get("comment_id") for row in e.inbox(e.bob)}
+    assert internal in {row["details"].get("comment_id") for row in e.inbox(e.carol)}
+    direct = leader_post(f"{m('employee', member)} {m('member', e.bob['id'])}")
+    assert any(row["type"] == "mentioned" and row["details"].get("comment_id") == direct for row in e.inbox(e.bob))
+    human = e.comment(issue_id, "Request", e.alice)["id"]
+    response = leader_post(m("employee", member), parent=human)
+    assert response in {row["details"].get("comment_id") for row in e.inbox(e.bob)}

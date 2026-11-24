@@ -63,7 +63,7 @@ import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
+import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useRecordAssigneePick, useStatusLabel } from './pickers';
 import { useIssueDispatchNotice } from './runConfirm';
 import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -455,6 +455,8 @@ export function CreateIssueDialog({
   useLayoutEffect(() => trySelectTitle(titleRef.current));
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
+  const manualAssignee = useRef<string | undefined>(undefined);
+  const recordAssignee = useRecordAssigneePick();
   const [mode, setMode] = useState<CreateMode>('manual');
   // 编辑器重挂（换模式、重置）时，旧编辑器里没传完的占位跟着没了
   useEffect(() => setUploadingInline(false), [editorKey, mode]);
@@ -533,6 +535,7 @@ export function CreateIssueDialog({
       // 字都写在另一种模式里：先不带过来，顶部问一句
       const elsewhere = !!restore && !(startMode === 'agent' ? restore.prompt.trim() : manualWords(saved));
       restoredRef.current = restore ?? null;
+      manualAssignee.current = restore?.pickedAssignee;
       setDraft(saved ?? initialDraft);
       setRestoredAt(restore ? restore.savedAt : null);
       setPendingAt(restore && elsewhere ? restore.savedAt : null);
@@ -555,7 +558,7 @@ export function CreateIssueDialog({
   const updateDraft = (change: (draft: IssueDraft) => IssueDraft) =>
     setDraft((d) => {
       const next = change(d);
-      if (keepDraft.current) issueDrafts.save(spaceId, { manual: next });
+      if (keepDraft.current) issueDrafts.save(spaceId, { manual: next, pickedAssignee: manualAssignee.current });
       return next;
     });
   const update = (patch: Partial<IssueDraft>) => updateDraft((draft) => ({ ...draft, ...patch }));
@@ -563,6 +566,7 @@ export function CreateIssueDialog({
   /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
     issueDrafts.delete(spaceId);
+    manualAssignee.current = undefined;
     restoredRef.current = null;
     setPrompt('');
     setFilesState([]);
@@ -710,6 +714,10 @@ export function CreateIssueDialog({
         : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
       if (!saved) return;
       const issue = showDispatchNotice(saved);
+      if (manualAssignee.current && manualAssignee.current === `${issue.assignee_type}:${issue.assignee_id}`) {
+        recordAssignee(manualAssignee.current);
+      }
+      manualAssignee.current = undefined;
       refreshCreatedIssue(spaceId, issue);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
@@ -998,7 +1006,11 @@ export function CreateIssueDialog({
                 <AssigneePicker
                   type={draft.assignee_type}
                   id={draft.assignee_id}
-                  onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
+                  trackPick={false}
+                  onChange={(type, id) => {
+                    manualAssignee.current = type && id ? `${type}:${id}` : undefined;
+                    update({ assignee_type: type, assignee_id: id });
+                  }}
                   defaultOpen={defaultOpen('assignee')}
                 />
               )}

@@ -39,7 +39,7 @@ import { usagePageOptions, type UsagePageData } from '../query/pageQueries';
 import { projectListOptions } from '../query/queries';
 import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
-import { TabIndicator } from '../components/motion';
+import { TabIndicator, teamScrollBehavior } from '../components/motion';
 import {
   bucketize,
   dayKeys,
@@ -753,7 +753,7 @@ function FailedRuns({ title, runs, hidden, onClose }: {
   const section = useRef<HTMLElement>(null);
   const [transcript, setTranscript] = useState<FailedRun | null>(null);
   useEffect(() => {
-    section.current?.scrollIntoView?.({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    section.current?.scrollIntoView?.({ block: 'nearest', behavior: teamScrollBehavior() });
   }, [title]);
   const parts = HIDDEN_CAUSES.map((cause) => {
     const count = hidden.filter((h) => h.cause === cause).reduce((sum, h) => sum + h.run_count, 0);

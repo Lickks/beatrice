@@ -288,7 +288,9 @@ def _available_commands(f: _Facts) -> str:
         "`description` string, with real line breaks. A file for it: `attachment_upload` first, then pass the returned "
         "`blob_id`s as `attachment_ids`.\n"
         "- `issue_update {issue_id, [title], [description], [priority], [status], [assignee], [parent], [stage], "
-        "[project], [due_date]}` — update fields; pass `parent: \"\"` to clear parent.\n"
+        "[project], [due_date], [expected_revision]}` — update fields. When changing the description, pass "
+        "`expected_revision` from the same `issue_get` that supplied the text. On conflict, re-read and merge. "
+        "Pass `parent: \"\"` to clear parent.\n"
         "- `issue_assign {issue_id, to | to_id | unassign}` — change ownership; assigning to a digital employee can "
         "start a run.\n"
     )

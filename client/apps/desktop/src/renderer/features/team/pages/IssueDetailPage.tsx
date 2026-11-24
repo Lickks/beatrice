@@ -365,7 +365,7 @@ export function IssueDetailBody({
     entry.type === 'comment' && !entry.deleted_at && entry.source_run_id === pinnedRun)?.id : undefined;
   const focusTarget = commentLandingTarget(requestedComment ?? postedComment, detail.entries);
   const hasLandingComment = detail.entries.some((e) => e.id === focusTarget);
-  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open, landingAttempt);
+  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && hasLandingComment && !find.open, landingAttempt, scroller);
   const navigationTarget = searchTarget ?? (!find.open ? focusTarget : null);
   const hasNavigationTarget = detail.entries.some((e) => e.id === navigationTarget);
   useEffect(() => {

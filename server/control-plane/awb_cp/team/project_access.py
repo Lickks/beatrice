@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import and_, exists, false, or_, select, true
 from sqlalchemy.orm import Session
@@ -178,15 +178,19 @@ def _issue_project(session: Session, issue_id: Any) -> str | None:
     return issue.project_id if issue else None
 
 
-def redact_deleted_activity_issue(session: Session, action: str, details: dict[str, Any]) -> dict[str, Any]:
-    if action in ("duplicate_marked", "duplicate_unmarked"):
-        prefix = "original"
-    elif action in ("duplicate_added", "duplicate_removed"):
-        prefix = "duplicate"
-    else:
+_DUPLICATE_ACTIVITY_REFS = {
+    "duplicate_marked": "original", "duplicate_unmarked": "original",
+    "duplicate_added": "duplicate", "duplicate_removed": "duplicate",
+}
+
+
+def redact_duplicate_activity(
+    action: str, details: dict[str, Any], visible: Callable[[str], bool],
+) -> dict[str, Any]:
+    if (prefix := _DUPLICATE_ACTIVITY_REFS.get(action)) is None:
         return details
     ref = details.get(f"{prefix}_id")
-    if ref and session.get(tm.TeamIssue, ref) is not None:
+    if isinstance(ref, str) and ref and visible(ref):
         return details
     return {key: value for key, value in details.items() if key not in (f"{prefix}_id", f"{prefix}_identifier")}
 
@@ -210,7 +214,9 @@ def _event_projects(session: Session, event_type: str, payload: dict[str, Any]) 
     projects: set[str] = set()
     if event_type == "activity:created" and isinstance(payload.get("entry"), dict):
         activity = payload["entry"]
-        projects.update(activity_projects(session, activity.get("action") or "", activity.get("details") or {}))
+        action = activity.get("action") or ""
+        details = redact_duplicate_activity(action, activity.get("details") or {}, lambda _ref: False)
+        projects.update(activity_projects(session, action, details))
     for view in (payload, payload.get("details"), payload.get("issue"), payload.get("resource"),
                  payload.get("merge_request"), payload.get("item"), payload.get("autopilot")):
         if not isinstance(view, dict):
@@ -278,14 +284,16 @@ _RUN_STATUS_EVENTS = frozenset({"run:queued", "run:dispatched", "run:running", "
                                "run:completed", "run:failed", "run:cancelled"})
 
 
-def _redact_event_activity(session: Session, event: dict[str, Any]) -> dict[str, Any]:
+def _redact_event_activity(event: dict[str, Any], visible: Callable[[str], bool]) -> dict[str, Any]:
     if event["type"] != "activity:created":
         return event
     payload = event["payload"]
     entry = payload.get("entry")
     if not isinstance(entry, dict):
         return event
-    details = redact_deleted_activity_issue(session, entry.get("action") or "", entry.get("details") or {})
+    if entry.get("action") not in _DUPLICATE_ACTIVITY_REFS:
+        return event
+    details = redact_duplicate_activity(entry["action"], entry.get("details") or {}, visible)
     return {**event, "payload": {**payload, "entry": {**entry, "details": details}}}
 
 
@@ -303,9 +311,10 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
         current = private.setdefault(pid, set())
         if uid:
             current.add(uid)
-    events = [
-        _redact_event_activity(session, event) for event in events
-    ]
+    def existing_issue(issue_id: str) -> bool:
+        return session.get(tm.TeamIssue, issue_id) is not None
+
+    events = [_redact_event_activity(event, existing_issue) for event in events]
     for event in events:
         for project_id, members in event.get("_deleted_projects", {}).items():
             private[project_id] = set(members)
@@ -341,6 +350,10 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
                    for field in ("unblock", "unblock_json"))
             for view in views.values()
         )
+        if event_type == "activity:created" and isinstance(entry := payload.get("entry"), dict):
+            if prefix := _DUPLICATE_ACTIVITY_REFS.get(entry.get("action")):
+                ref = (entry.get("details") or {}).get(f"{prefix}_id")
+                needs_projection |= _issue_project(session, ref) in private
         if not scopes and not needs_projection:
             output.append(event)
             continue
@@ -357,5 +370,7 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
                     projected.pop("prev", None)
                 else:
                     projected[key] = redact_issue_links(view, lambda issue_id: visible_issue(uid, issue_id))
-            output.append({**event, "user_id": uid, "payload": projected})
+            output.append(_redact_event_activity(
+                {**event, "user_id": uid, "payload": projected}, lambda ref: visible_issue(uid, ref),
+            ))
     return output

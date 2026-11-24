@@ -517,6 +517,7 @@ class RunService:
         goal_id: str | None = None,
         delegated_from_run_id: str | None = None,
         handoff_source_run_id: str | None = None,
+        usage_parent_run_id: str | None = None,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
@@ -524,7 +525,7 @@ class RunService:
         context = dict(context or {})
         context.pop("usage_squad_id", None)
         usage_squad = squad_id
-        source_id = delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
+        source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
             source = session.get(tm.TeamRun, source_id)
             if source is not None and source.space_id == employee.space_id:
@@ -709,7 +710,7 @@ class RunService:
             for sup in replay:
                 self.enqueue(session, employee_id=run.employee_id, trigger_source="mention", issue_id=run.issue_id,
                              trigger_comment_id=sup.comment_id, is_leader=run.is_leader, squad_id=run.squad_id,
-                             originator_user_id=run.originator_user_id)
+                             originator_user_id=run.originator_user_id, usage_parent_run_id=run.id)
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=prev)
 
     def _revoke_tokens(self, session: Session, run_id: str) -> None:
@@ -1702,7 +1703,8 @@ class RunService:
                 continue
             self.enqueue(session, employee_id=run.employee_id, trigger_source="conversation_continuation",
                          issue_id=run.issue_id, trigger_comment_id=comment_id,
-                         originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id)
+                         originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id,
+                         usage_parent_run_id=run.id)
 
     def ack_supplement(self, node_id: str, supplement_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:

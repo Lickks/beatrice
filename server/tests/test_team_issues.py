@@ -669,3 +669,20 @@ def test_slow_issue_list_logs_phases_under_its_request_id(monkeypatch, caplog) -
     request_id = response.headers["x-request-id"]
     line = next(r.message for r in caplog.records if f"request_id={request_id}" in r.message)
     assert all(field in line for field in ("before_handler_ms=", "checkout_ms=", "sql_ms=", "assembly_ms=", "json_ms="))
+
+
+def test_my_work_filters_squads_without_changing_my_issues_all_union() -> None:
+    e = Env()
+    leader = e.employee(e.alice, access="space")
+    sq = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "Review", "leader_id": leader}).json()["result"]
+    assert e.req("POST", f"/squads/{sq['id']}/members",
+                 json={"member_type": "member", "member_id": e.bob["id"]}).status_code == 200
+    issue = e.create(assignee_type="squad", assignee_id=sq["id"])
+
+    def ids(path):
+        response = e.req("GET", f"/spaces/{e.space}/{path}", e.bob)
+        return {row["id"] for row in response.json()["result"]["issues"]}
+
+    assert issue["id"] not in ids("issues?my_work=true")
+    assert issue["id"] in ids("my-issues?scope=involved")
+    assert issue["id"] in ids("my-issues?scope=all")

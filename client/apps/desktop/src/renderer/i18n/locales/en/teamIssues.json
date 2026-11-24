@@ -362,6 +362,7 @@
     "ownerTransferred": "{{who}} transferred ownership of {{employee}} to {{to}}",
     "memberRoleChanged": "{{who}} changed {{member}}'s role from {{from}} to {{to}}",
     "other": "{{who}}: {{action}}",
+    "duplicateReferenceHidden": "{{who}} changed a duplicate link",
     "duplicateMarked": "{{who}} marked this issue as a duplicate of {{identifier}}",
     "duplicateUnmarked": "{{who}} unmarked this issue as a duplicate of {{identifier}}",
     "duplicateUnmarkedTo": "{{who}} unmarked this issue as a duplicate of {{identifier}} and moved it to {{status}}",

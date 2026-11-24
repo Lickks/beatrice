@@ -508,6 +508,7 @@ export function CommentComposer({
     const files = { attachment_ids: attachmentIds, inline_attachment_ids: inlineIds };
     sending.current = true;
     setBusy(true);
+    let submittedId: string | undefined;
     try {
       const linked = await linkIssueRefs(markdown, prefix, issue.space_id);
       if (editing) {
@@ -540,6 +541,7 @@ export function CommentComposer({
         steer_run_ids: activeRun && action === 'steer' && !attachmentIds.length && !inlineIds.length ? [activeRun.id] : [],
       });
       const { requestId, signature: _signature, ...fields } = submission;
+      submittedId = requestId;
       const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
         ...fields, request_id: requestId,
       });
@@ -576,7 +578,11 @@ export function CommentComposer({
       setError(null);
       onSent?.(comment);
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      const failure = decodeTeamError(e);
+      if (submittedId && failure.status >= 400 && failure.status < 500 && failure.status !== 408) {
+        commentDrafts.clearCommentRequest(draftKey, submittedId);
+      }
+      setError(failure.message);
     } finally {
       sending.current = false;
       setBusy(false);

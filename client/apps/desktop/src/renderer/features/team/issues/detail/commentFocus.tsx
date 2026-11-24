@@ -46,7 +46,7 @@ const MAX_FRAMES = 30;
  * 只改它自己的滚动容器的 scrollTop、不用 scrollIntoView（照 Multica：后者会把外层 overflow:hidden 的壳一起推走）；
  * 线程展开、长评论展开、Markdown 渲染会让位置变，逐帧重新居中直到稳定。评论已被真删、找不到就什么都不做。
  */
-export function useCommentLanding(commentId: string | null | undefined, ready: boolean, attempt?: number): string | null {
+export function useCommentLanding(commentId: string | null | undefined, ready: boolean, attempt?: number, scroller?: HTMLElement | null): string | null {
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const landed = useRef<{ commentId: string; attempt?: number } | null>(null);
   useEffect(() => {
@@ -63,7 +63,12 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
       cancelled = true;
       cancelAnimationFrame(raf);
     };
-    for (const event of userEvents) document.addEventListener(event, cancel, { capture: true, passive: true });
+    const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (scrollKeys.has(event.key) && !event.isComposing) cancel();
+    };
+    for (const event of userEvents) scroller?.addEventListener(event, cancel, { passive: true });
+    document.addEventListener('keydown', onKeyDown, { capture: true, passive: true });
     const tick = () => {
       if (cancelled) return;
       // id 可能来自地址栏，不拼进选择器
@@ -78,7 +83,7 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
         setHighlighted(commentId);
         fade = window.setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);
       }
-      const box = scrollParent(el);
+      const box = scroller ?? scrollParent(el);
       if (!box) return;
       const c = box.getBoundingClientRect();
       const e = el.getBoundingClientRect();
@@ -92,8 +97,9 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(fade);
-      for (const event of userEvents) document.removeEventListener(event, cancel, true);
+      for (const event of userEvents) scroller?.removeEventListener(event, cancel);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [commentId, ready, attempt]);
+  }, [commentId, ready, attempt, scroller]);
   return highlighted;
 }

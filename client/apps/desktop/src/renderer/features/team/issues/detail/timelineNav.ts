@@ -2,7 +2,7 @@
  * 时间线虚拟化后，要跳的评论 / 运行块可能没挂在 DOM 里：Timeline 挂上时按任务登记跳转，
  * 小地图、头部「N 个数字员工工作中」在 DOM 里找不到锚点时调它（照 Multica：按索引 scrollToIndex，让 Virtuoso 把那一段画出来）。
  */
-import { LOCATE_FLASH_MS, motionEase } from '../../components/motion';
+import { LOCATE_FLASH_MS, motionEase, teamScrollBehavior } from '../../components/motion';
 
 interface TimelineNav {
   comment: (commentId: string) => void;
@@ -26,7 +26,7 @@ export const jumpToTimelineRun = (issueId: string, runId: string, flash = true):
 
 /** 落到一个运行块：滚到视口中间，描边闪一下（照 Multica jumpToRun 的高亮） */
 export function landOnRun(el: HTMLElement): void {
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.scrollIntoView({ block: 'center', behavior: teamScrollBehavior() });
   el.animate?.([{ boxShadow: '0 0 0 2px var(--accent-cta-bg)' }, { boxShadow: '0 0 0 2px transparent' }],
     { duration: LOCATE_FLASH_MS, easing: motionEase('ease-out') });
 }

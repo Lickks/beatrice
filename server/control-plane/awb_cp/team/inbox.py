@@ -781,21 +781,36 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
 
 def _squad_handoff(session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
                    mentions: list[Any]) -> bool:
-    if comment.author_type != ACTOR_EMPLOYEE or not comment.source_run_id:
+    if comment.author_type != ACTOR_EMPLOYEE or any(m.type in (ACTOR_MEMBER, "all") for m in mentions):
         return False
-    from awb_cp.team.runs import usage_squad_id
-
-    run = session.get(tm.TeamRun, comment.source_run_id)
-    if run is None or run.space_id != issue.space_id or run.issue_id != issue.id:
+    run = session.get(tm.TeamRun, comment.source_run_id) if comment.source_run_id else None
+    if run is not None and (run.space_id != issue.space_id or run.issue_id != issue.id
+                            or run.employee_id != comment.author_id):
         return False
-    squad_id = usage_squad_id(session, run)
+    for ref in (comment.parent_id, run.trigger_comment_id if run else None):
+        replied_to = session.get(tm.TeamComment, ref) if ref else None
+        if replied_to is not None and replied_to.issue_id == issue.id and replied_to.author_type == ACTOR_MEMBER:
+            return False
+    source = run
+    seen: set[str] = set()
+    squad_id = None
+    while (source is not None and source.space_id == issue.space_id and source.issue_id == issue.id
+           and source.id not in seen and len(seen) < 64):
+        seen.add(source.id)
+        if source.is_leader and source.squad_id:
+            squad_id = source.squad_id
+            break
+        source = session.get(tm.TeamRun, source.delegated_from_run_id) if source.delegated_from_run_id else None
+    if not squad_id and issue.assignee_type == ACTOR_SQUAD:
+        squad_id = issue.assignee_id
     squad = session.get(tm.TeamSquad, squad_id) if squad_id else None
-    if squad is None or squad.space_id != issue.space_id:
+    if squad is None or squad.space_id != issue.space_id or squad.archived_at:
         return False
     if squad.leader_id == comment.author_id:
         return any(mention.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for mention in mentions)
-    return bool(run.delegated_from_run_id or session.get(
-        tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, comment.author_id)))
+    if run is not None and source is not None and run.delegated_from_run_id == source.id and source.squad_id == squad.id:
+        return True
+    return session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, comment.author_id)) is not None
 
 
 def on_comment_created(session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str,

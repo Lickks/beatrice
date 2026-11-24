@@ -356,6 +356,7 @@
     "ownerTransferred": "{{who}}が{{employee}}の所有者を{{to}}に移譲しました",
     "memberRoleChanged": "{{who}}が{{member}}の役割を{{from}}から{{to}}に変更しました",
     "other": "{{who}}：{{action}}",
+    "duplicateReferenceHidden": "{{who}} が重複リンクを変更しました",
     "duplicateMarked": "{{who}}がこのイシューを{{identifier}}の重複としてマークしました",
     "duplicateUnmarked": "{{who}}がこのイシューの{{identifier}}との重複マークを解除しました",
     "duplicateUnmarkedTo": "{{who}}がこのイシューの{{identifier}}との重複マークを解除し、「{{status}}」に移動しました",

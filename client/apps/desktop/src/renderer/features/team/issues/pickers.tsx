@@ -544,6 +544,7 @@ export function squadBlocked(employees: TeamEmployeeLite[], squad: TeamSquadLite
 }
 
 interface AssigneePickerProps {
+  trackPick?: boolean;
   type: ActorType | null;
   id: string | null;
   onChange: (type: ActorType | null, id: string | null) => void;
@@ -671,6 +672,7 @@ function AssigneePickerImpl({
   trigger,
   allowNone = true,
   squads = true,
+  trackPick = true,
   ariaLabel,
   open,
   onOpenChange,
@@ -689,7 +691,7 @@ function AssigneePickerImpl({
       selected={[type && id ? `${type}:${id}` : 'none']}
       onSelect={(v) => {
         if (v === 'none') return onChange(null, null);
-        if (v !== `${type}:${id}`) recordPick(v);
+        if (trackPick && v !== `${type}:${id}`) recordPick(v);
         const [kind, ...rest] = v.split(':');
         onChange(kind as ActorType, rest.join(':'));
       }}
