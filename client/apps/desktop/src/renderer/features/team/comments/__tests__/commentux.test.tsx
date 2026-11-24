@@ -542,6 +542,9 @@ describe('inbox corner character', () => {
     };
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   const answer = (prefs: Record<string, string>) =>
     get.mockImplementation(async (path: string) =>
       path === '/team/v1/spaces' ? [{ id: 's2', name: '演示空间', slug: 'demo', icon: '🚀', role: 'member' }] : { preferences: prefs },
