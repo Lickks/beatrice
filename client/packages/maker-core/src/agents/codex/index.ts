@@ -5377,18 +5377,22 @@ export class CodexAgent extends BaseAgent {
       reason: string;
       cleanup: () => Promise<void>;
       retireHostOnFailure?: boolean;
+      protectOtherSessions?: boolean;
     }): Promise<boolean> => {
       try {
         await params.cleanup();
         return true;
       } catch (error) {
+        const otherWorkPending = params.protectOtherSessions === true &&
+          (host.hasPendingWork || (this.hostSessionBindingLeases.get(currentHostKey) ?? 0) > 0);
+        const shouldRetireHost = params.retireHostOnFailure !== false && !otherWorkPending;
         log.warn('Codex thread cleanup failed', {
           threadId: params.cleanupThreadId,
           reason: params.reason,
           error: error instanceof Error ? error.message : String(error),
-          retireHostOnFailure: params.retireHostOnFailure ?? true,
+          retireHostOnFailure: shouldRetireHost,
         });
-        if (params.retireHostOnFailure !== false) {
+        if (shouldRetireHost) {
           try {
             await retireCapturedHostAfterThreadCleanupFailure(params.reason);
           } catch (retireError) {
@@ -5405,15 +5409,18 @@ export class CodexAgent extends BaseAgent {
     };
     const releaseCurrentThreadSubscription = async (
       reason: string,
-      opts: { retireHostOnFailure?: boolean } = {},
+      opts: { retireHostOnFailure?: boolean; protectOtherSessions?: boolean } = {},
     ): Promise<boolean> => {
       const currentSubscription = subscription;
       if (!currentSubscription) return true;
       const released = await runThreadCleanupOrRetire({
         cleanupThreadId: threadId,
         reason,
-        cleanup: () => currentSubscription.release(),
+        cleanup: () => opts.protectOtherSessions
+          ? currentSubscription.release({ guardResume: true })
+          : currentSubscription.release(),
         retireHostOnFailure: opts.retireHostOnFailure ?? true,
+        protectOtherSessions: opts.protectOtherSessions,
       });
       if (subscription === currentSubscription) subscription = null;
       return released;
@@ -6070,6 +6077,10 @@ export class CodexAgent extends BaseAgent {
         if (!freshThreadStarted) {
           releaseHostBindingLeaseIfNeeded();
           log.error('thread/resume failed', { error: String(e), resumeSessionId: effectiveResumeSessionId });
+          if (e instanceof CodexResumePreparationBlockedError) {
+            eventQueue.end();
+            throw e;
+          }
           const message = `Failed to resume Codex thread: ${String(e)}`;
           eventQueue.push({
             type: 'error',
@@ -11046,7 +11057,13 @@ export class CodexAgent extends BaseAgent {
       return disconnected.recovery;
     }
 
+    const isSessionTurnRunning = () => manualCompact !== null || isTurnInFlight
+      || overloadRetryPending()
+      || yieldContinuationInFlight
+      || activeYieldContinuationClaim() != null
+      || interactionContinuation != null;
     const handlers: ThreadEventHandlers = {
+      hasPendingWork: () => isTurnStartPending || isSessionTurnRunning(),
       mcpStartupStatus: ({ name, status }) => {
         if (status === 'failed' && typeof name === 'string') failedMcpServers.add(name);
       },
@@ -12296,6 +12313,7 @@ export class CodexAgent extends BaseAgent {
       try { discardOverloadRetry('session_closed'); } catch (e) { log.warn('cancel overload retry threw', { error: String(e) }); }
       await releaseCurrentThreadSubscription('session close subscription release', {
         retireHostOnFailure: opts.retireHostOnCleanupFailure ?? true,
+        protectOtherSessions: opts.retireHostOnCleanupFailure !== false,
       });
       try { eventQueue.end(); } catch (e) { log.warn('eventQueue.end threw', { error: String(e) }); }
     }
@@ -13904,11 +13922,7 @@ export class CodexAgent extends BaseAgent {
         //
         // yield continuation claim 把 provider turn/completed 与产品结束拆开:
         // 等 cell / 续段尚未启动时 isTurnInFlight 已是 false, 但仍是同一产品请求。
-        return manualCompact !== null || isTurnInFlight
-          || overloadRetryPending()
-          || yieldContinuationInFlight
-          || activeYieldContinuationClaim() != null
-          || interactionContinuation != null;
+        return isSessionTurnRunning();
       },
 
       beginTurnContinuationWait(continuationId?: number) {

@@ -8173,6 +8173,74 @@ describe('CodexAgent MCP thread context hooks', () => {
     }
   });
 
+  it('keeps the other Codex turn running when close times out and retries cleanup before resume', async () => {
+    vi.useFakeTimers();
+    const agent = new CodexAgent(createDeps());
+    try {
+      const threadId = 'aaaaaaaa-0000-0000-0000-000000000001';
+      const sessionOptions = { model: 'gpt-5.4', workingDir: '/repo' };
+      MockCodexTransport.onCreate = (transport) => {
+        transport.setMockResponse(Method.ThreadResume, {
+          result: { thread: { id: threadId }, model: 'gpt-5.4', cwd: '/repo' },
+        });
+      };
+      const resumeOptions = { ...sessionOptions, sessionId: 'closing-session', resumeSessionId: threadId };
+      const closing = await agent.startSession(resumeOptions);
+      const second = await agent.startSession({ ...sessionOptions, sessionId: 'running-session' });
+      const [transport] = createdTransports;
+
+      transport.setMockResponse(Method.TurnStart, { result: { turn: { id: 'running-turn' } } });
+      const events: AgentEvent[] = [];
+      const consume = (async () => {
+        for await (const event of second.events()) events.push(event);
+      })();
+      await second.send({ type: 'user', content: 'finish this task' });
+      expect(second.isTurnRunning?.()).toBe(true);
+
+      MockCodexTransport.dropThreadUnsubscribe = true;
+      const close = closing.close();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await close;
+      expect(transport.closed).toBe(false);
+      expect(second.isTurnRunning?.()).toBe(true);
+
+      const requests = () => transport.lines.map((line) => JSON.parse(line) as {
+        method?: string;
+        params?: { threadId?: string };
+      });
+      const blocked = expect(agent.startSession(resumeOptions)).rejects.toThrow(
+        'Previous Codex thread subscription is still being released',
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await blocked;
+      expect(requests().filter((request) => request.method === Method.ThreadResume)).toHaveLength(1);
+
+      transport.emitMockLine({
+        method: 'turn/completed',
+        params: { threadId: second.id, turn: { id: 'running-turn', status: 'completed' } },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second.isTurnRunning?.()).toBe(false);
+      expect(events.some((event) => event.type === 'status' && event.data.status === 'Done')).toBe(true);
+      expect(events.some((event) => event.type === 'error')).toBe(false);
+
+      MockCodexTransport.dropThreadUnsubscribe = false;
+      const resumed = await agent.startSession(resumeOptions);
+      const nativeRequests = requests().filter((request) => request.params?.threadId === threadId);
+      expect(nativeRequests.slice(-2).map((request) => request.method)).toEqual([
+        Method.ThreadUnsubscribe,
+        Method.ThreadResume,
+      ]);
+      await resumed.close();
+      await second.close();
+      await consume;
+    } finally {
+      MockCodexTransport.dropThreadUnsubscribe = false;
+      await agent.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('retires the captured host and rejects an unused-thread replacement when release fails', async () => {
     const agent = new CodexAgent(createDeps());
     let threadStartSeq = 0;

@@ -26,7 +26,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Logger } from '../../../interfaces/logger.js';
-import type { CodexSubagentRoutingProfile } from '../../base-agent.js';
+import { CodexResumePreparationBlockedError, type CodexSubagentRoutingProfile } from '../../base-agent.js';
 import { AppServerClient, type OversizedNotification } from './client.js';
 import type { Transport } from './transport.js';
 import {
@@ -226,6 +226,7 @@ export interface ThreadEventHandlers {
    * pending/retry 会话收口）。未提供时保持旧行为（广播 transport error）。
    */
   hostForcedRetire?: (signal: { reason: string }) => void;
+  hasPendingWork?: () => boolean;
 
   // ── ServerRequest (Phase 2 approval) ─────────────────────────────────────
   // server → client 的 request, 必须返回 response (否则 server 卡 turn)。
@@ -267,7 +268,7 @@ export interface ServerRequestMeta {
 
 export interface ThreadSubscription {
   /** 幂等地解除本地路由，并释放 app-server 内对应 thread 的 live runtime。 */
-  release(): Promise<void>;
+  release(options?: { guardResume?: boolean }): Promise<void>;
 }
 
 export interface AppServerHostOptions {
@@ -343,6 +344,8 @@ export class AppServerHost {
   private shutdownPromise: Promise<void> | null = null;
 
   private readonly subscribers = new Map<string, ThreadEventHandlers>();
+  // null records an unconfirmed release that the next resume must retry.
+  private readonly pendingThreadReleases = new Map<string, Promise<void> | null>();
   /** root / descendant threadId → 当前拥有该子树订阅的 root threadId。 */
   private readonly lineageRoots = new Map<string, string>();
   /**
@@ -773,6 +776,12 @@ export class AppServerHost {
     params?: unknown,
     opts?: { timeoutMs?: number },
   ): Promise<R> {
+    if (method === Method.ThreadResume) {
+      const threadId = (params as { threadId?: string } | undefined)?.threadId;
+      if (threadId && this.pendingThreadReleases.has(threadId)) {
+        await this.finishPendingThreadRelease(threadId);
+      }
+    }
     // 冷启动 / transport 重建时 ensureStarted 本身也可能永不返回 (远端 daemon
     // bootstrap 挂死 / SSH 通道无响应) — 调用方显式给 timeoutMs 时同样给它
     // 上界, 否则「关键 RPC 加超时」在启动路径上形同虚设 (greptile R6 P1)。
@@ -811,6 +820,31 @@ export class AppServerHost {
     await started;
     if (!this.client) throw new Error('AppServerHost: client missing after ensureStarted (unreachable)');
     return this.client.request<R>(method, params, opts);
+  }
+
+  private trackThreadRelease(threadId: string, cleanup: Promise<unknown>): Promise<void> {
+    const tracked = cleanup.then(() => {
+      if (this.pendingThreadReleases.get(threadId) === tracked) this.pendingThreadReleases.delete(threadId);
+    }, (error: unknown) => {
+      if (this.pendingThreadReleases.get(threadId) === tracked) this.pendingThreadReleases.set(threadId, null);
+      throw error;
+    });
+    this.pendingThreadReleases.set(threadId, tracked);
+    return tracked;
+  }
+
+  private async finishPendingThreadRelease(threadId: string): Promise<void> {
+    try {
+      // A missing client after a reconnect is not proof that a remote thread was released.
+      const pending = this.pendingThreadReleases.get(threadId) ?? this.trackThreadRelease(
+        threadId,
+        this.request(Method.ThreadUnsubscribe, { threadId }, { timeoutMs: this.threadUnsubscribeTimeoutMs }),
+      );
+      await pending;
+    } catch (error) {
+      this.logger.warn('Codex thread cleanup retry failed', { threadId, error: String(error) });
+      throw new CodexResumePreparationBlockedError('Previous Codex thread subscription is still being released');
+    }
   }
 
   /** Release one thread's live runtime without archiving or deleting its history. */
@@ -896,6 +930,7 @@ export class AppServerHost {
    */
   async retire(reason = 'AppServerHost.retire()'): Promise<void> {
     this.retired = true;
+    this.pendingThreadReleases.clear();
     await this.shutdown(reason);
   }
 
@@ -1017,7 +1052,7 @@ export class AppServerHost {
     let serverReleased = false;
     let releasePromise: Promise<void> | null = null;
     return {
-      release: () => {
+      release: ({ guardResume = false } = {}) => {
         if (serverReleased) return Promise.resolve();
         if (releasePromise) return releasePromise;
 
@@ -1038,7 +1073,8 @@ export class AppServerHost {
           return Promise.resolve();
         }
 
-        releasePromise = this.unsubscribeThread(threadId)
+        const cleanup = this.unsubscribeThread(threadId);
+        releasePromise = (guardResume ? this.trackThreadRelease(threadId, cleanup) : cleanup)
           .then(() => {
             serverReleased = true;
           })
@@ -1647,6 +1683,13 @@ export class AppServerHost {
   /** 当前活跃 subscriber 数 — diagnostics, 不参与业务。 */
   get activeSubscriptions(): number {
     return this.subscribers.size;
+  }
+
+  get hasPendingWork(): boolean {
+    for (const handlers of this.subscribers.values()) {
+      if (handlers.hasPendingWork?.()) return true;
+    }
+    return false;
   }
 
   /** Whether this process already owns the live state for a root thread. */
