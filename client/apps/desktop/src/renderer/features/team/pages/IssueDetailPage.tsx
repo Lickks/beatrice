@@ -31,6 +31,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 
 import { TeamTip } from '../components/TeamTip';
@@ -327,6 +328,8 @@ export function IssueDetailBody({
   readsInbox?: boolean;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
+  const { dataOwnerId, user } = useAuth();
+  const viewerId = dataOwnerId ?? user?.id ?? null;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const archiveKey = useAppShortcutDisplay('team-archive-inbox');
@@ -452,7 +455,7 @@ export function IssueDetailBody({
         asideCollapseKey={ISSUE_ASIDE_COLLAPSE_KEY}
       >
         {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton heading={
-          summary?.id === issueId && summary.space_id === spaceId ? <>
+          viewerId && summary?.viewerId === viewerId && summary.id === issueId && summary.space_id === spaceId ? <>
             <h1 className="min-w-0 break-words text-xl font-semibold">{summary.title}</h1>
             <p className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
               <StatusIcon status={catalog.status(summary.status)} category={summary.status_category} />

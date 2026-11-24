@@ -278,6 +278,26 @@ describe('InboxPage', () => {
     expect(archiveRequests()).toHaveLength(1);
   });
 
+  it('does not refresh a previously paged archive in the background', async () => {
+    api.get.mockResolvedValue([item({ issue_title: 'Current row' })]);
+    renderPage();
+    const archived = () => teamQueryClient.getQueryCache().getAll().find((query) => query.queryKey[2] === 'archived');
+    await screen.findByText('Current row');
+    await waitFor(() => expect(archived()?.state.status).toBe('success'));
+    const key = archived()!.queryKey;
+    cleanup();
+    teamQueryClient.setQueryData(key, {
+      pageParams: [null, 'next'],
+      pages: [{ items: [], next_cursor: 'next', has_more: true }, { items: [], next_cursor: null, has_more: false }],
+    });
+    await teamQueryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' });
+    api.get.mockClear();
+    renderPage();
+    await screen.findByText('Current row');
+    expect(archived()?.state.fetchStatus).toBe('idle');
+    expect(api.get.mock.calls.some(([path]) => String(path).includes('/inbox/archived/page'))).toBe(false);
+  });
+
   it('offers compact single-line rows and restores the density on a later visit', async () => {
     localStorage.removeItem('team.inbox.compact');
     api.get.mockResolvedValue([item({ issue_title: 'Dense row', body: 'Second-line preview' })]);

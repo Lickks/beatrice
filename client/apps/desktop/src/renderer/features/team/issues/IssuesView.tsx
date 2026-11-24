@@ -17,6 +17,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -294,6 +295,8 @@ export function IssuesView({
   const tProject = useTranslation('teamProjects').t;
   const navigate = useNavigate();
   const location = useLocation();
+  const { dataOwnerId, user } = useAuth();
+  const viewerId = dataOwnerId ?? user?.id ?? null;
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const update = useUpdateIssue(spaceId);
@@ -457,8 +460,8 @@ export function IssuesView({
   }));
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
   const open = useStable((issue: TeamIssue, e?: MouseEvent) =>
-    peekClick(issue.id, e, issueOpeningSummary(issue)) || navigate(teamPath(spaceId, `issues/${issue.id}`), {
-      state: { from: location.pathname + location.search, issueSummary: issueOpeningSummary(issue) },
+    peekClick(issue.id, e, issueOpeningSummary(issue, viewerId)) || navigate(teamPath(spaceId, `issues/${issue.id}`), {
+      state: { from: location.pathname + location.search, issueSummary: issueOpeningSummary(issue, viewerId) },
     }));
   // 「运行失败」标签：打开那次运行的执行记录；弹窗加载不了（离线取不到分包）就进任务详情看执行日志
   const openRun = useStable((run: TeamRun) =>
@@ -899,7 +902,7 @@ export function IssuesView({
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
       <IssuePeekHost peek={peek} summaryFor={(id) => {
         const row = issues.find((issue) => issue.id === id);
-        return row ? issueOpeningSummary(row) : undefined;
+        return row ? issueOpeningSummary(row, viewerId) : undefined;
       }}>
       <IssueScrollParentContext.Provider value={body}>
       <div key={scrollKey} ref={attachBody} onContextMenuCapture={batchContext.onContextMenuCapture}

@@ -100,7 +100,11 @@ export function useInboxList(
   const hasMainPage = view === 'inbox' && paged.isSuccess && !paged.isPlaceholderData;
   useEffect(() => {
     if (!spaceId || !hasMainPage || archiveWarmQuery === undefined) return;
-    void teamQueryClient.prefetchInfiniteQuery(pageOptions(spaceId, true, archiveWarmQuery));
+    const archive = pageOptions(spaceId, true, archiveWarmQuery);
+    // Existing archive data may have many pages. Only prepare a cold first page here.
+    if (teamQueryClient.getQueryData(archive.queryKey) === undefined) {
+      void teamQueryClient.prefetchInfiniteQuery(archive);
+    }
   }, [spaceId, hasMainPage, archiveWarmQuery]);
 
   const facets = useQuery({

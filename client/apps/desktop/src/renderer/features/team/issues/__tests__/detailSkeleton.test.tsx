@@ -11,7 +11,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(async () => ({})), del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null, dataOwnerId: 'viewer' }) }));
 // 页面的其余部分和这条用例无关：骨架只看 IssueDetailBody 在数据没回来时的样子
 vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
 vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
@@ -85,11 +85,19 @@ describe('任务详情加载骨架', () => {
   it('renders the authorized title and status before the issue and timeline finish', () => {
     get.mockImplementation(() => new Promise(() => {}));
     mount(undefined, { id: 'i1', space_id: 's1', title: 'Known task', status: 'todo',
-      status_name: 'To do', status_category: 'unstarted' });
+      status_name: 'To do', status_category: 'unstarted', viewerId: 'viewer' });
     expect(screen.getByRole('heading', { name: 'Known task' })).toBeTruthy();
     expect(screen.getByText('To do')).toBeTruthy();
     expect(screen.getByTestId('timeline-skeleton')).toBeTruthy();
     expect(screen.queryByTestId('timeline')).toBeNull();
+  });
+
+  it('does not show a summary from another account', () => {
+    get.mockImplementation(() => new Promise(() => {}));
+    mount(undefined, { id: 'i1', space_id: 's1', title: 'Private title', status: 'todo',
+      status_name: 'To do', status_category: 'unstarted', viewerId: 'previous-viewer' });
+    expect(screen.queryByText('Private title')).toBeNull();
+    expect(screen.getByTestId('issue-detail-skeleton')).toBeTruthy();
   });
 
   it('预览形态也画骨架；任务取失败时出「加载失败」和重试，重试成功后进入正文', async () => {

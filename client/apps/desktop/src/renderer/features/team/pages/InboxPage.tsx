@@ -33,6 +33,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { STATE } from '../stateColors';
 import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -415,6 +416,22 @@ const InboxRow = memo(function InboxRow({
           {compact && statusMark}
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}
             title={compact ? (item.failed ? failureLabel(t, item.failure_text, lang) : title) : undefined}>{title}</span>
+          {compact && item.failed && (
+            <TeamTip text={failureLabel(t, item.failure_text, lang)}>
+              <span data-testid="inbox-failed-badge" role="img" aria-label={t('list.failed_badge')} className="shrink-0 text-[var(--error-fg)]">
+                <AlertCircle size={13} />
+              </span>
+            </TeamTip>
+          )}
+          {compact && activity && (
+            <TeamTip text={t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}>
+              <span data-testid="inbox-activity-badge" data-activity={activity} role="img"
+                aria-label={t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}
+                className={cn('shrink-0', activity === 'running' ? STATE.orange.text : 'text-muted-foreground')}>
+                {activity === 'running' ? <CircleDot size={12} /> : <Clock3 size={12} />}
+              </span>
+            </TeamTip>
+          )}
           <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
             {unread && (
               <TeamTip text={t('list.unread')}>
@@ -428,16 +445,6 @@ const InboxRow = memo(function InboxRow({
                 </span>
               </TeamTip>
             )}
-            {compact && item.failed && (
-              <TeamTip text={failureLabel(t, item.failure_text, lang)}>
-                <span data-testid="inbox-failed-badge" role="img" aria-label={t('list.failed_badge')} className="shrink-0 text-[var(--error-fg)]">
-                  <AlertCircle size={13} />
-                </span>
-              </TeamTip>
-            )}
-            {compact && activity && <TeamTip text={t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}>
-              <span data-testid="inbox-activity-badge" data-activity={activity} className="shrink-0"><CircleDot size={12} /></span>
-            </TeamTip>}
             {compact && <span className={LIST_ROW_TIME}>{time}</span>}
           </span>
         </div>
@@ -798,10 +805,10 @@ function detailGoalId(item: InboxItem | null): string {
   return GOAL_CONTRACT_TYPES.has(item.type) ? (goalIdOf(item) ?? '') : (!item.issue_id ? (item.goal_id ?? '') : '');
 }
 
-function notificationSummary(item: InboxItem | null, spaceId: string): IssueOpeningSummary | undefined {
+function notificationSummary(item: InboxItem | null, spaceId: string, viewerId: string | null): IssueOpeningSummary | undefined {
   if (!item?.issue_id || !item.issue_title || !item.issue_status) return undefined;
   return { id: item.issue_id, space_id: spaceId, title: item.issue_title, status: item.issue_status,
-    status_name: '', status_category: item.issue_status_category as StatusCategory | null };
+    status_name: '', status_category: item.issue_status_category as StatusCategory | null, viewerId };
 }
 
 type InboxSelection = { key: string; landing: InboxLanding | null; attempt?: number };
@@ -814,6 +821,8 @@ function InboxBody() {
   const { t: goalT } = useTranslation('teamGoals');
   const resizeLabel = useTranslation('teamChat').t('dock.resize');
   const t = rawT as unknown as T;
+  const { dataOwnerId, user } = useAuth();
+  const viewerId = dataOwnerId ?? user?.id ?? null;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -1447,7 +1456,7 @@ function InboxBody() {
           <IssueDetailEmbed
             key={shown.issue_id}
             issueId={shown.issue_id}
-            summary={notificationSummary(shown, spaceId)}
+            summary={notificationSummary(shown, spaceId, viewerId)}
             commentId={landing?.kind === 'comment' ? landing.id : undefined}
             runId={landing?.kind === 'run' ? landing.id : undefined}
             landingAttempt={landingAttempt}

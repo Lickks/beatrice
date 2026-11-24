@@ -13,11 +13,12 @@ import { cn } from '@/lib/utils';
 import { Skeleton } from '../../components/LoadStates';
 import type { TeamIssue } from '../types';
 
-export type IssueOpeningSummary = Pick<TeamIssue, 'id' | 'space_id' | 'title' | 'status' | 'status_category' | 'status_name'>;
+export type IssueOpeningSummary = Pick<TeamIssue, 'id' | 'space_id' | 'title' | 'status' | 'status_category' | 'status_name'>
+  & { viewerId: string | null };
 
-export function issueOpeningSummary(issue: IssueOpeningSummary): IssueOpeningSummary {
+export function issueOpeningSummary(issue: Omit<IssueOpeningSummary, 'viewerId'>, viewerId: string | null): IssueOpeningSummary {
   const { id, space_id, title, status, status_category, status_name } = issue;
-  return { id, space_id, title, status, status_category, status_name };
+  return { id, space_id, title, status, status_category, status_name, viewerId };
 }
 
 /** 正文栏：标题条 + 几行描述 + 两条评论 */
