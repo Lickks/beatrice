@@ -71,6 +71,9 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
             "triggers": [{"kind": "schedule", "cron_expression": "0 9 1 1 *", "timezone": "Asia/Shanghai"}]}),
             "建自动化")["id"]
         label = new_label(me, src)
+        skill_label = must(team("POST", f"/spaces/{src}/labels", me, {
+            "resource_type": "skill", "name": label["name"], "color": "#123456"}), "建同名 Skill 标签")
+        must(team("POST", f"/skills/{skill}/labels", me, {"label_id": skill_label["id"]}), "给 Skill 加标签")
         view = must(team("POST", f"/spaces/{src}/issue-views", me, {
             "name": acc_name("view"), "shared": True, "config": {"filters": {"label": [label["id"]]}}}), "建共享视图")
         action = must(team("POST", f"/spaces/{src}/quick-actions", me, {
@@ -83,8 +86,8 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
         new_employee(me, dst, made_dst, name=emp["name"])
 
         tpl = must(publish(me, src, skill_ids=[skill], employee_ids=[emp["id"]], squad_ids=[squad],
-                           autopilot_ids=[ap], label_ids=[label["id"]], workflow_ids=[workflow["id"]],
-                           quick_action_ids=[action["id"]], view_ids=[view["id"]]), "发布模板")
+                           autopilot_ids=[ap], label_ids=[label["id"]], skill_label_ids=[skill_label["id"]],
+                           workflow_ids=[workflow["id"]], quick_action_ids=[action["id"]], view_ids=[view["id"]]), "发布模板")
         try:
             assert tpl["id"] in library(me)
             detail = must(team("GET", f"/templates/{tpl['id']}", me), "读模板")
@@ -95,7 +98,7 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
             items = {i["key"]: i for i in listed}
             assert (items["e1"]["conflict"], items["e1"]["new_name"]) == (True, f"{emp['name']} (2)")
             assert {i["kind"] for i in items.values()} == {"skill", "employee", "squad", "autopilot",
-                                                           "label", "workflow", "quick_action", "view"}
+                                                           "label", "skill_label", "workflow", "quick_action", "view"}
 
             model = lab_model(me, dst, "claude")
             out = must(team("POST", f"/templates/{tpl['id']}/install", me,
@@ -108,7 +111,11 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
                 dst, f"{emp['name']} (2)", my_id, "claude", model)
             assert must(team("GET", f"/employees/{new_emp['id']}/env", me), "读环境变量")["env"] == {"ACC_TOKEN": ""}
             assert [s["id"] for s in new_emp["skills"]] == [made["skills"]["s1"]]
-            assert must(team("GET", f"/skills/{made['skills']['s1']}", me), "读 skill")["space_id"] == dst
+            new_skill = must(team("GET", f"/skills/{made['skills']['s1']}", me), "读新 Skill")
+            assert new_skill["space_id"] == dst
+            labels = must(team("GET", f"/skills/{new_skill['id']}/labels", me), "读新 Skill 的标签")
+            assert [tag["id"] for tag in labels] == [out["created"]["skill_labels"][0]["id"]]
+            assert labels[0]["id"] != out["created"]["labels"][0]["id"]
             assert must(team("GET", f"/squads/{made['squads']['q1']}", me), "读小队")["leader_id"] == new_emp["id"]
             flow = must(team("GET", f"/workflows/{out['created']['workflows'][0]['id']}", me), "读新工作流")
             assert any(s["handler"].get("id") == new_emp["id"] for s in flow["steps"])
