@@ -70,8 +70,9 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
 
     const extracted = path.join(temp, 'extracted');
     run('/usr/bin/ditto', ['-x', '-k', archivePath, extracted]);
-    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', path.join(extracted, path.basename(appPath))]);
-    run('/usr/bin/lipo', ['-verify_arch', arch, path.join(extracted, path.basename(appPath), 'Contents', 'MacOS', appName)]);
+    const extractedApp = path.join(extracted, path.basename(appPath));
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', extractedApp]);
+    run('/usr/bin/lipo', [path.join(extractedApp, 'Contents', 'MacOS', appName), '-verify_arch', arch]);
     run(process.execPath, [
       fileURLToPath(new URL('../smoke-packaged.mjs', import.meta.url)),
       '--platform=darwin', `--arch=${arch}`, `--app-name=${appName}`, `--out-dir=${extracted}`,
