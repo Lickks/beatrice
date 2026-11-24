@@ -69,6 +69,7 @@ export interface PickerOption {
   label: string;
   icon?: ReactNode;
   group?: string;
+  recent?: boolean;
   disabled?: boolean;
   hint?: string;
   /** 右侧的附加说明（如状态菜单里「交给谁」） */
@@ -83,6 +84,12 @@ const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.key
 /** 名字包含，或拼音（全拼、首字母、混拼）匹配，所以输入 zs / zhangsan 能找到「张三」 */
 export const matches = (label: string, q: string) =>
   label.toLowerCase().includes(q) || matchesPinyin(label, q);
+
+export function shownPickerOptions(options: PickerOption[], query: string): PickerOption[] {
+  if (query) return options.filter((option) => !option.recent && matches(option.label, query));
+  const recent = new Set(options.filter((option) => option.recent).map((option) => option.value));
+  return options.filter((option) => option.recent || !recent.has(option.value));
+}
 
 export function OptionsPicker({
   trigger,
@@ -148,7 +155,7 @@ export function OptionsPicker({
   const [query, setQuery] = useState('');
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => matches(o.label, q)) : options;
+    return shownPickerOptions(options, q);
   }, [options, query]);
   // 键盘高亮：下标对着「可选的行」（disabled 的跳过），-1 = 没有高亮
   const live = shown.filter((o) => !o.disabled);
@@ -584,14 +591,11 @@ export function AssigneePicker(props: AssigneePickerProps) {
   );
 }
 
-function manualAssigneePicks(spaceId: string, userId: string | undefined): [string, number][] {
+function manualAssigneePicks(spaceId: string, userId: string | undefined): string[] {
   if (!userId || !spaceId) return [];
   try {
     const value: unknown = JSON.parse(localStorage.getItem(`team.assigneePicks:${userId}:${spaceId}`) || '[]');
-    return Array.isArray(value)
-      ? value.filter((entry): entry is [string, number] => Array.isArray(entry) &&
-        typeof entry[0] === 'string' && typeof entry[1] === 'number' && Number.isFinite(entry[1]))
-      : [];
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string').slice(-100) : [];
   } catch {
     return [];
   }
@@ -601,11 +605,7 @@ export function useRecordAssigneePick() {
   const { spaceId, me } = useIssueCatalog();
   return (key: string) => {
     if (!spaceId || !me?.user_id || key === 'none') return;
-    const counts = new Map(manualAssigneePicks(spaceId, me.user_id));
-    const frequency = counts.get(key) ?? 0;
-    counts.delete(key);
-    counts.set(key, frequency + 1);
-    const latest = [...counts].slice(-100);
+    const latest = [...manualAssigneePicks(spaceId, me.user_id), key].slice(-100);
     try {
       localStorage.setItem(`team.assigneePicks:${me.user_id}:${spaceId}`, JSON.stringify(latest));
     } catch {
@@ -618,8 +618,11 @@ export function useRecordAssigneePick() {
 export function useAssigneeOptions({ allowNone = true, squads = true }: { allowNone?: boolean; squads?: boolean } = {}): PickerOption[] {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const recentOrder = manualAssigneePicks(catalog.spaceId, catalog.me?.user_id).reverse()
-    .sort((a, b) => b[1] - a[1]);
+  const counts = new Map<string, number>();
+  for (const key of manualAssigneePicks(catalog.spaceId, catalog.me?.user_id).reverse()) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const recentOrder = [...counts].sort((a, b) => b[1] - a[1]);
   const options: PickerOption[] = [];
   if (allowNone)
     options.push({
@@ -660,9 +663,7 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
   }
   const eligible = new Map(options.filter((option) => !option.disabled).map((option) => [option.value, option]));
   const recent = recentOrder.flatMap(([key]) => eligible.get(key) ?? []).slice(0, 3);
-  const selected = new Set(recent.map((option) => option.value));
-  return [...recent.map((option) => ({ ...option, group: t('assignee.recent') })),
-    ...options.filter((option) => !selected.has(option.value))];
+  return [...recent.map((option) => ({ ...option, group: t('assignee.recent'), recent: true })), ...options];
 }
 
 function AssigneePickerImpl({

@@ -48,7 +48,7 @@ import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
 import { canDeleteIssue } from './deletePermission';
 import { PriorityIcon, StatusIcon } from './icons';
-import { issueStatusChoices, matches, PRIORITIES, useAssigneeOptions, useRecordAssigneePick, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
+import { issueStatusChoices, PRIORITIES, useAssigneeOptions, useRecordAssigneePick, shownPickerOptions, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue, TeamRun } from './types';
 
@@ -448,7 +448,7 @@ function AssigneeSubMenu({
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
-  const shown = q ? options.filter((o) => matches(o.label, q)) : options;
+  const shown = shownPickerOptions(options, q);
   const current = issue.assignee_type && issue.assignee_id ? `${issue.assignee_type}:${issue.assignee_id}` : 'none';
   const pick = (o: PickerOption) => {
     if (o.disabled) return;

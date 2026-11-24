@@ -42,7 +42,7 @@ export function TeamBreadcrumb({
       {leading}
       {back && (
         <>
-          <button type="button" className={cn('-ml-1 flex shrink-0 items-center gap-0.5 font-normal', LINK)} onClick={back.onClick}>
+          <button type="button" className={cn('-ml-1 flex shrink-0 items-center gap-0.5 rounded-sm font-normal focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]', LINK)} onClick={back.onClick}>
             <ChevronLeft aria-hidden size={14} />
             {back.label}
           </button>

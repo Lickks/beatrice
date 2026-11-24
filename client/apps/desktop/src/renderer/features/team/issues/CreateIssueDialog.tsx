@@ -458,6 +458,7 @@ export function CreateIssueDialog({
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
   const manualAssignee = useRef<string | undefined>(undefined);
+  const assigneePickVersion = useRef(0);
   const recordAssignee = useRecordAssigneePick();
   const [mode, setMode] = useState<CreateMode>('manual');
   // 编辑器重挂（换模式、重置）时，旧编辑器里没传完的占位跟着没了
@@ -712,6 +713,7 @@ export function CreateIssueDialog({
         ...attachmentIds(draft.description),
       };
       const pickedAtSubmit = manualAssignee.current;
+      const pickVersionAtSubmit = assigneePickVersion.current;
       const saved = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
         : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
@@ -720,15 +722,21 @@ export function CreateIssueDialog({
       if (pickedAtSubmit && pickedAtSubmit === `${issue.assignee_type}:${issue.assignee_id}`) {
         recordAssignee(pickedAtSubmit);
       }
-      const changedAssignee = latestDraft.current.assignee_type !== draft.assignee_type ||
-        latestDraft.current.assignee_id !== draft.assignee_id;
-      if (!changedAssignee) manualAssignee.current = undefined;
+      const hasNewPick = assigneePickVersion.current !== pickVersionAtSubmit;
+      if (!hasNewPick) manualAssignee.current = undefined;
       refreshCreatedIssue(spaceId, issue);
+      if (latestDraft.current !== draft || hasNewPick) {
+        if (keepDraft.current) {
+          issueDrafts.save(spaceId, { manual: latestDraft.current, pickedAssignee: manualAssignee.current });
+        }
+        onCreated?.(issue);
+        return;
+      }
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
       setPendingAt(null);
-      if (another || changedAssignee) {
+      if (another) {
         // 继续创建（照 Multica resetForNextIssue）：状态、父任务、阶段、负责人和打开时的预填留着，项目和其余清空
         setDraft({
           ...EMPTY,
@@ -1014,6 +1022,7 @@ export function CreateIssueDialog({
                   trackPick={false}
                   onChange={(type, id) => {
                     if (type === draft.assignee_type && id === draft.assignee_id) return;
+                    assigneePickVersion.current += 1;
                     manualAssignee.current = type && id ? `${type}:${id}` : undefined;
                     update({ assignee_type: type, assignee_id: id });
                   }}

@@ -100,9 +100,9 @@ describe('AssigneePicker', () => {
 
   it('ranks only selectable actors from this member and space by manual picks', () => {
     localStorage.setItem('team.assigneePicks:u1:s1', JSON.stringify([
-      ['employee:e1', 2], ['squad:sq1', 4], ['employee:e2', 80],
+      ...Array(2).fill('employee:e1'), ...Array(4).fill('squad:sq1'), ...Array(80).fill('employee:e2'),
     ]));
-    localStorage.setItem('team.assigneePicks:u2:s1', JSON.stringify([['member:u1', 200]]));
+    localStorage.setItem('team.assigneePicks:u2:s1', JSON.stringify(Array(100).fill('member:u1')));
     try {
       render(<AssigneePicker type={null} id={null} onChange={vi.fn()} />);
       fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));

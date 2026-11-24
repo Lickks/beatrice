@@ -293,7 +293,7 @@ function UnsubscribeArchiveHeader({ item, actions, t }: Pick<RowMenuProps, 'item
   const label = t('context_menu.unsubscribe_archive');
   const button = (
     <button type="button" aria-label={label} title={label}
-      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={children?.issues.length === 0 ? action : undefined}>
       <BellOff size={14} />
     </button>
@@ -1237,7 +1237,7 @@ function InboxBody() {
               <TeamTip key={id} text={t(label)}>
                 <button
                   type="button" aria-label={t(label)} aria-pressed={view === id} onClick={() => switchView(id)}
-                  className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-sidebar-item-hover focus-visible:ring-2 focus-visible:ring-[var(--ring)]',
+                  className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-sidebar-item-hover focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
                     view === id ? 'bg-sidebar-item-hover font-medium' : 'shrink-0 text-muted-foreground')}
                 >
                   <Icon size={14} className="shrink-0" />
@@ -1263,7 +1263,7 @@ function InboxBody() {
                   <button
                     type="button"
                     aria-label={t('menu.more')}
-                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   >
                     <MoreHorizontal size={15} strokeWidth={1.8} />
                   </button>
@@ -1356,7 +1356,7 @@ function InboxBody() {
         {detailOnly && !shown && (
           <div className="flex h-[46px] shrink-0 items-center px-4" style={WINDOW_DRAG_STYLE}>
             <button type="button" aria-label={t('list.back_to_inbox')}
-              className="flex items-center gap-1 rounded-sm text-sm focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              className="flex items-center gap-1 rounded-sm text-sm focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
               <ArrowLeft size={15} />{t('page.title')}
             </button>
@@ -1403,7 +1403,7 @@ function InboxBody() {
                 onOpenChange={(open) => setSnoozeMenuKey((key) => open ? shownKey : key === shownKey ? '' : key)}>
                 <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
+                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                       <Clock3 size={14} />
                     </button>
                   </DropdownMenuTrigger>

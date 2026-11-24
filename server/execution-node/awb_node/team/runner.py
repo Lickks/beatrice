@@ -1194,9 +1194,10 @@ class RunExecution(threading.Thread):
             if self.cancelled.is_set() or result.interrupted:
                 self._report_final("complete", {**body, "output": result.output})
             elif result.failure_reason:
-                log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, (result.error or "")[:500])
+                safe_error = _redact_run_token(result.error or "", str(self.payload.get("run_token") or ""))
+                log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, safe_error[:500])
                 self._report_final("fail", {**body, "failure_reason": result.failure_reason,
-                                            "error": result.error or ""})
+                                            "error": safe_error})
             else:
                 # 正文里的本地图先换成团队附件：路径只在工作区里有效，团队里的人读不到
                 output = guarded("inline reply images", lambda: inline_local_images(

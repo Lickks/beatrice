@@ -93,7 +93,7 @@ function PinStatus({ pin }: { pin: TeamPinItem }) {
       // 行是可拖的，按住状态圈不能把它拖走
       onPointerDown={(e) => e.stopPropagation()}
       onClick={() => setAsked(true)}
-      className="absolute left-3 top-1/2 z-10 flex size-[15px] -translate-y-1/2 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:outline-ring"
+      className="absolute left-3 top-1/2 z-10 flex size-[15px] -translate-y-1/2 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-ring"
     >
       <StatusIcon statusKey={pin.status} category={pin.status_category} color={pin.status_color || undefined} />
     </button>
