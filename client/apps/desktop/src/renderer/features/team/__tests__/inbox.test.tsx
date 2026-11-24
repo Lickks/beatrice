@@ -810,6 +810,19 @@ describe('InboxPage layout & recovery', () => {
       </MemoryRouter>,
     );
 
+  it('keeps the opened issue when switching to an archived list without that issue', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.includes('/inbox/archived/page') ? [item({ id: 'n2', issue_id: 'i2', issue_title: 'Archived task', archived: true })]
+        : [item({ id: 'n1', read: true })],
+    );
+    renderAt('/team/s1/inbox?issue=i1');
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i1');
+    await openArchivedInbox();
+    await screen.findByText('Archived task');
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(screen.queryByRole('button', { name: 'detail-done' })).toBeNull();
+  });
+
   it('drops the deleted task and keeps the inbox open when the embedded detail is deleted', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Other task' })]);
     renderAt('/team/s1/inbox?issue=i1');
