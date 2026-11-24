@@ -31,6 +31,13 @@ const base = {
   route: '/team/s1/inbox?issue=i1',
 };
 
+const chat = {
+  ...base,
+  itemId: 'chat:tcmsg_1',
+  kind: 'done',
+  route: '/team/s1/chat?session=tchat_1',
+};
+
 describe('team:notify', () => {
   it('only accepts team routes, known kinds and trims the text', () => {
     expect(parseTeamNotify(base)).toEqual(base);
@@ -46,19 +53,29 @@ describe('team:notify', () => {
     expect(parseTeamNotify({ ...base, title: 'x'.repeat(300) })?.title.length).toBe(200);
   });
 
-  it('hands the item to the corner character and routes the sender window on click', () => {
+  it('requires a chat reply ID and chat route to be paired', () => {
+    expect(parseTeamNotify(chat)).toEqual(chat);
+    expect(parseTeamNotify({ ...chat, itemId: base.itemId })).toBeNull();
+    expect(parseTeamNotify({ ...chat, route: base.route })).toBeNull();
+    expect(parseTeamNotify({ ...chat, kind: base.kind })).toBeNull();
+    expect(parseTeamNotify({ ...chat, route: chat.route + '&employee=e1' })).toBeNull();
+    expect(parseTeamNotify({ ...chat, itemId: 'chat:' + 'a'.repeat(129) })).toBeNull();
+  });
+
+  it.each([base, chat])('hands $itemId to the corner character and routes the sender on click', (item) => {
     registerTeamIpc();
+    showTeamInboxToast.mockClear();
     const send = vi.fn();
     const sender = { send, isDestroyed: () => false };
     const notify = handlers.get('team:notify')!;
-    expect(notify({ sender }, { ...base, route: 'javascript:alert(1)' })).toBe(false);
+    expect(notify({ sender }, { ...item, route: 'javascript:alert(1)' })).toBe(false);
     expect(showTeamInboxToast).not.toHaveBeenCalled();
 
-    expect(notify({ sender }, base)).toBe(true);
+    expect(notify({ sender }, item)).toBe(true);
     const [getWindow, payload, onActivate] = showTeamInboxToast.mock.calls[0] as [() => unknown, unknown, () => void];
     expect(getWindow()).toBe(win);
-    expect(payload).toEqual(base);
+    expect(payload).toEqual(item);
     onActivate();
-    expect(send).toHaveBeenCalledWith('team:navigate', '/team/s1/inbox?issue=i1');
+    expect(send).toHaveBeenCalledWith('team:navigate', item.route);
   });
 });

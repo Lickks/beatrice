@@ -64,16 +64,13 @@ export function useInboxBanner(): void {
       const messageId = reply?.message?.id;
       if (!spaceId || !chatId || !messageId || reply?.notification_title == null || !window.electronAPI?.team?.notify) return;
       const page = teamPath(spaceId, 'chat');
-      const isViewing = () => isTeamWindowForeground() && here.current.pathname === page &&
-        new URLSearchParams(here.current.search).get('session') === chatId;
-      if (isViewing()) return;
       void Promise.all([
         teamApi.get<{ preferences?: Record<string, string> }>(
           `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`,
         ).catch(() => null),
         findSpace(spaceId),
       ]).then(([res, space]) => {
-        if (!active.current || !space || isViewing() ||
+        if (!active.current || !space ||
           res?.preferences?.system_notifications === 'muted' || res?.preferences?.chat_replies === 'muted') return;
         return window.electronAPI.team.notify({
           itemId: `chat:${messageId}`,

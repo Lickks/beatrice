@@ -236,15 +236,22 @@ const TEAM_NOTIFY_KINDS = new Set(['done', 'error', 'needs-reply']);
 export function parseTeamNotify(raw: unknown): (TeamInboxToastPayload & { route: string }) | null {
   const p = (raw ?? {}) as Record<string, unknown>;
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : null);
-  const itemId = str(p.itemId, 128);
+  const rawItemId = typeof p.itemId === 'string' ? p.itemId : '';
+  const isChatReply = rawItemId.startsWith('chat:');
+  const itemId = isChatReply ? rawItemId : rawItemId.slice(0, 128);
   const spaceName = str(p.spaceName, 200)?.trim();
   const spaceAvatar = str(p.spaceAvatar, 2_000_000);
   const title = str(p.title, 200)?.trim();
   const body = str(p.body, 500);
   const route = typeof p.route === 'string' ? p.route : '';
-  if (!itemId || !/^[\w-]+$/.test(itemId) || !spaceName || spaceAvatar === null || !title || body === null) return null;
+  if (!itemId || !spaceName || spaceAvatar === null || !title || body === null) return null;
   if (typeof p.kind !== 'string' || !TEAM_NOTIFY_KINDS.has(p.kind)) return null;
-  if (!/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) return null;
+  if (isChatReply) {
+    if (p.kind !== 'done' || !/^chat:[\w-]{1,128}$/.test(itemId) ||
+        !/^\/team\/[\w-]{1,128}\/chat\?session=[\w-]{1,128}$/.test(route)) return null;
+  } else if (!/^[\w-]+$/.test(itemId) || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) {
+    return null;
+  }
   return { itemId, spaceName, spaceAvatar, title, body, kind: p.kind as TeamInboxToastPayload['kind'], route };
 }
 
