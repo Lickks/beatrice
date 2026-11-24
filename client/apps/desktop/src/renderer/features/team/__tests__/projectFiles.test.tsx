@@ -218,6 +218,39 @@ describe('ProjectFilesPage', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  it('fills the visible Git rows before requesting the remaining rows', async () => {
+    let deliver!: IntersectionObserverCallback;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) { deliver = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const base = '/team/v1/project-resources/rg/git';
+    let finishVisible!: (value: { sizes: Record<string, number> }) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { finishVisible = resolve; }));
+    api.post.mockImplementationOnce(() => new Promise(() => {}));
+    respond({
+      [`${base}/tree?path=`]: { entries: [
+        { path: 'above.txt', name: 'above.txt', kind: 'file', blob_oid: 'above' },
+        { path: 'visible.txt', name: 'visible.txt', kind: 'file', blob_oid: 'visible' },
+      ] },
+    });
+    const page = renderAt('/team/s1/projects/p1/files?resource=rg');
+    try {
+      const rows = await screen.findAllByTestId('project-file');
+      expect(api.post).not.toHaveBeenCalled();
+      act(() => deliver([{ target: rows[1], isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      expect(api.post).toHaveBeenNthCalledWith(1, `${base}/sizes`, { paths: ['visible.txt'] });
+      await act(async () => { finishVisible({ sizes: { visible: 7 } }); });
+      expect(within(rows[1]).getByText('7 B')).toBeTruthy();
+      expect(within(rows[0]).getByText('—')).toBeTruthy();
+      expect(api.post).toHaveBeenNthCalledWith(2, `${base}/sizes`, { paths: ['above.txt'] });
+    } finally {
+      page.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens another Git directory while sizes are pending and ignores the stale response', async () => {
     const base = '/team/v1/project-resources/rg/git';
     let finishRoot!: (value: { sizes: Record<string, number> }) => void;

@@ -10,7 +10,7 @@
  */
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, MoreHorizontal, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
-import { useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -74,22 +74,61 @@ const NO_ENTRIES: FileEntry[] = [];
 const ROW = 'grid grid-cols-[minmax(0,1fr)_88px_minmax(0,140px)_120px_32px] items-center gap-3 px-3';
 
 type GitFileSizes = Record<string, number>;
+const GIT_SIZE_BATCH = 50;
+const GIT_SIZE_LOOKUP_BUDGET_MS = 10_000;
 
 function useGitFileSizes(resourceId: string | null, path: string, listingUpdatedAt: number, entries: FileEntry[]) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const visible = useRef(new Set<string>());
+  const [observedEntries, setObservedEntries] = useState<FileEntry[]>();
+  const canObserve = typeof IntersectionObserver !== 'undefined';
+  useEffect(() => {
+    const list = listRef.current;
+    if (!resourceId || !list || !entries.length || !canObserve) return;
+    const paths = new Set<string>();
+    visible.current = paths;
+    const observer = new IntersectionObserver((changes) => {
+      if (visible.current !== paths) return;
+      for (const change of changes) {
+        const filePath = (change.target as HTMLElement).dataset.gitSizePath!;
+        if (change.isIntersecting) paths.add(filePath);
+        else paths.delete(filePath);
+      }
+      setObservedEntries(entries);
+    });
+    const rows = list.querySelectorAll('[data-git-size-path]');
+    rows.forEach((row) => observer.observe(row));
+    return () => {
+      observer.disconnect();
+      if (visible.current === paths) visible.current = new Set();
+    };
+  }, [resourceId, entries, canObserve]);
+
   const cacheKey = projectFileKeys.blobSizes(resourceId ?? '');
   const { data: sizes } = useQuery<GitFileSizes>({ queryKey: cacheKey, queryFn: skipToken }, teamQueryClient);
   useQuery({
     queryKey: projectFileKeys.fetchBlobSizes(resourceId ?? '', path, listingUpdatedAt),
-    enabled: resourceId !== null && entries.some((file) => file.blob_oid && sizes?.[file.blob_oid] === undefined),
+    enabled: resourceId !== null && (!canObserve || observedEntries === entries)
+      && entries.some((file) => file.blob_oid && sizes?.[file.blob_oid] === undefined),
     staleTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const cached = teamQueryClient.getQueryData<GitFileSizes>(cacheKey);
-      const paths = entries.filter((file) => file.blob_oid && cached?.[file.blob_oid] === undefined).map((file) => file.path);
-      if (paths.length) {
+      const deadline = performance.now() + GIT_SIZE_LOOKUP_BUDGET_MS;
+      let remaining = entries.filter((entry) => entry.blob_oid);
+      while (remaining.length && !signal.aborted && performance.now() < deadline) {
+        const cached = teamQueryClient.getQueryData<GitFileSizes>(cacheKey);
+        remaining = remaining.filter((entry) => cached?.[entry.blob_oid!] === undefined);
+        // 每批结束后重新看视口，滚动时先补新露出来的行。
+        const shown = remaining.filter((entry) => visible.current.has(entry.path));
+        const next = shown.length ? shown : remaining;
+        const paths = next.slice(0, GIT_SIZE_BATCH).map((entry) => entry.path);
+        if (!paths.length) break;
+        const sent = new Set(paths);
+        remaining = remaining.filter((entry) => !sent.has(entry.path));
         const result = await teamApi.post<{ sizes: GitFileSizes }>(
           `/team/v1/project-resources/${resourceId}/git/sizes`, { paths },
         );
+        if (!Object.keys(result.sizes).length) break;
         if (!signal.aborted) {
           teamQueryClient.setQueryData<GitFileSizes>(cacheKey, (previous) => ({ ...previous, ...result.sizes }));
         }
@@ -97,7 +136,7 @@ function useGitFileSizes(resourceId: string | null, path: string, listingUpdated
       return null;
     },
   }, teamQueryClient);
-  return sizes;
+  return { sizes, listRef };
 }
 
 export function ProjectFilesPage() {
@@ -130,7 +169,7 @@ export function ProjectFilesPage() {
   );
   const listedEntries = listing.data?.entries ?? NO_ENTRIES;
   const gitResourceId = browsable && kind === 'git' ? resource!.id : null;
-  const gitSizes = useGitFileSizes(gitResourceId, path, listing.dataUpdatedAt, listedEntries);
+  const { sizes: gitSizes, listRef } = useGitFileSizes(gitResourceId, path, listing.dataUpdatedAt, listedEntries);
   const entries = useMemo(() => gitSizes ? listedEntries.map((entry) => (
     entry.blob_oid && gitSizes[entry.blob_oid] !== undefined
       ? { ...entry, size_bytes: gitSizes[entry.blob_oid] }
@@ -327,6 +366,7 @@ export function ProjectFilesPage() {
               'overflow-hidden rounded-xl border border-[var(--border-default)]',
               dragging && 'ring-2 ring-[var(--focus-ring)]',
             )}
+            ref={listRef}
             data-testid="project-files"
             onDragOver={(e) => {
               if (!shared) return;
@@ -354,7 +394,8 @@ export function ProjectFilesPage() {
               <p className="px-3 py-10 text-center text-sm text-[var(--text-secondary)]">{shared ? t('files.emptyShared') : t('files.empty')}</p>
             )}
             {entries.map((entry) => (
-              <div key={entry.path} className={cn(ROW, 'h-10 text-sm hover:bg-[var(--surface-hover)]')} data-testid="project-file">
+              <div key={entry.path} className={cn(ROW, 'h-10 text-sm hover:bg-[var(--surface-hover)]')} data-testid="project-file"
+                data-git-size-path={entry.blob_oid ? entry.path : undefined}>
                 <button
                   type="button"
                   className="flex min-w-0 items-center gap-2 text-left"
