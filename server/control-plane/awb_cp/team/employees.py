@@ -433,6 +433,16 @@ def ssh_host_call(ctx: TeamContext, employee_id: str, method: str, params: dict[
     return _node(ctx, employee_id, method, {k: v for k, v in params.items() if k in SSH_FIELDS}, timeout=90)
 
 
+def read_solo_ssh_host(ctx: TeamContext, user_id: str, source_host_id: Any) -> dict[str, Any]:
+    """读取登录者自己的 Solo 配置，仅在控制面内传递登录信息。"""
+    if not isinstance(source_host_id, str) or not re.fullmatch(r"[^\s*?!\x00]{1,64}", source_host_id):
+        raise TeamError("invalid Solo SSH host id", "team_invalid")
+    host = _node(ctx, user_id, "team_solo_ssh_host_read", {"id": source_host_id})
+    if not host or not host.get("secret"):
+        raise TeamNotFound("Solo SSH host or its login information is missing", "team_solo_ssh_host_not_found")
+    return {key: host[key] for key in ("id", "host", "port", "user", "auth", "secret")}
+
+
 # ---------------------------------------------------------------------------
 # 工位（ADR-0028）
 # ---------------------------------------------------------------------------
@@ -1572,6 +1582,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/employees/{employee_id}/ssh-hosts")
     def add_ssh_host(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)):
+        if "source_host_id" in body:
+            with ctx.session() as session:
+                _managed(session, employee_id, user["id"])
+            body = read_solo_ssh_host(ctx, user["id"], body["source_host_id"])
         return ok(_ssh(employee_id, user, "team_ssh_host_add", body))
 
     @router.post("/v1/employees/{employee_id}/ssh-hosts/test")

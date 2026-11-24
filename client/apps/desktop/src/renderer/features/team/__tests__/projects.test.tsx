@@ -1306,6 +1306,25 @@ describe('ResourceDialog', () => {
     );
   });
 
+  it('selects a Solo SSH host, submits its id and leaves the login details out of the request', async () => {
+    const host = { id: 'lab-runner', host: 'ssh.example.com', port: 2222, user: 'deploy' };
+    const electron = window.electronAPI as unknown as { awb: { rpc: ReturnType<typeof vi.fn> } };
+    electron.awb = { rpc: vi.fn(async () => ({ result: { hosts: [host] } })) };
+    const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common:teamSoloSsh.fromSolo' }));
+    expect(screen.queryByLabelText('resource.auth.password')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /lab-runner/ }));
+    fireEvent.change(screen.getByLabelText('resource.sshDir'), { target: { value: '/srv/app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'action.save' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      kind: 'ssh',
+      source_host_id: 'lab-runner',
+      ref: { dir: '/srv/app' },
+    }));
+    expect(electron.awb.rpc.mock.calls).toEqual([['ssh_host_list', {}]]);
+  });
+
   it('picks a remote directory and only saves it with the resource form', async () => {
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));

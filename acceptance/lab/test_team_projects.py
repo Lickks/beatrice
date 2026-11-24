@@ -234,3 +234,54 @@ def test_progress_and_delete_keeps_issues(me: Node, space: str, project: str, tm
     assert team(me, "GET", f"/projects/{project}/resources").status == 404
     for issue_id in issues:
         assert must(me, "GET", f"/issues/{issue_id}")["project_id"] is None
+
+
+@pytest.mark.case("W-1188")
+def test_copy_solo_ssh_host_to_employee_and_project(cp, me: Node, tmp_account) -> None:
+    from test_team_employees import (
+        TARGET_HOST, TARGET_PASSWORD, TARGET_USER, new_employee, space_with_employees, wait_owner,
+    )
+
+    alias = acc_name("solo-ssh")
+    source = {"source_host_id": alias}
+    machine = {"kind": "ssh", **source, "ref": {"dir": "/tmp"}}
+    me.must("ssh_host_add", {"id": alias, "host": TARGET_HOST, "port": 22, "user": TARGET_USER,
+                             "auth": "password", "secret": TARGET_PASSWORD})
+    removed = False
+    try:
+        with space_with_employees(cp, me) as (space_id, employees):
+            employee = new_employee(me, space_id, employees)
+            wait_owner(str(me.login["node"]["id"]), f"/data/operators/{employee['username']}/home")
+            employee_hosts = f"/employees/{employee['id']}/ssh-hosts"
+            projects = f"/spaces/{space_id}/projects"
+            project_id = must(me, "POST", projects, {"title": acc_name("project")})["id"]
+            resources = f"/projects/{project_id}/resources"
+            directories = f"/spaces/{space_id}/project-ssh-directories"
+
+            account = tmp_account()
+            other = account.login()
+            must(me, "POST", f"/spaces/{space_id}/members", {"user_id": account.user_id, "role": "admin"})
+            for path, fields in ((employee_hosts, source), (resources, machine)):
+                denied = team(other, "POST", path, fields)
+                assert (denied.status, denied.code) == (404, "team_solo_ssh_host_not_found"), denied.body
+
+            assert must(me, "POST", directories, {"project_id": project_id, "path": "/tmp", **source})["path"] == "/tmp"
+            assert must(me, "GET", resources) == []
+            resource = must(me, "POST", resources, machine)
+            assert resource["ref"]["dir"] == "/tmp" and resource["has_secret"]
+            created = must(me, "POST", projects, {"title": acc_name("project"), "resources": [machine]})
+            assert created["resources"][0]["has_secret"]
+
+            must(me, "POST", employee_hosts, source)
+            listed = must(me, "GET", employee_hosts)
+            assert [host["id"] for host in listed["hosts"]] == [alias]
+            assert TARGET_PASSWORD not in str([listed, resource, created])
+
+            me.must("ssh_host_remove", {"id": alias})
+            removed = True
+            must(me, "POST", f"{employee_hosts}/test", {"id": alias})
+            tree = must(me, "GET", f"/project-resources/{resource['id']}/ssh/tree")
+            assert isinstance(tree["entries"], list)
+    finally:
+        if not removed:
+            me.must("ssh_host_remove", {"id": alias})

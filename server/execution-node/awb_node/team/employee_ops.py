@@ -153,6 +153,16 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
 
         return handle
 
+    def team_solo_ssh_host_read(params: dict[str, Any]) -> Any:
+        op = operator(params)
+        ssh_dir = Path(op.personal_root).resolve() / "home" / ".ssh"
+        try:
+            return fsmod.get_ssh_host_secret(ssh_dir, id=params["id"])
+        except fsmod.FsError as error:
+            if error.code == "ssh_not_found":
+                return None
+            raise NodeOpsError(error.message, error.code) from error
+
     def team_project_ssh_files(params: dict[str, Any]) -> Any:
         from awb_node.tools.sshhelper import SshHelperError
 
@@ -169,6 +179,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
         "team_models": team_models,
         "team_quota_charge": team_quota_charge,
         "team_project_ssh_files": team_project_ssh_files,
+        "team_solo_ssh_host_read": team_solo_ssh_host_read,
     }
     for name in _SSH_METHODS:
         handlers[f"team_ssh_host_{name}"] = ssh_handler(name)

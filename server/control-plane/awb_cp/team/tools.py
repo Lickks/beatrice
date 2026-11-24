@@ -1567,7 +1567,7 @@ _RESOURCE_PROPS = {
 }
 
 
-@_tool("project_resource_add", "project", "Attach a resource to a project (multica project resource add).",
+@_tool("project_resource_add", "project", "Attach a resource to a project. To copy an SSH host from your personal Solo settings, use the desktop project resource form.",
        {"project_id": _PROJECT_REF, **_RESOURCE_PROPS}, required=("project_id", "kind", "ref"))
 def project_resource_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _project(session, ident, args["project_id"])
@@ -2456,7 +2456,7 @@ _tool("employee_ssh_host_list", "employee", "SSH hosts registered for a digital 
       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))(_ssh_host("list", {}))
 _tool("employee_ssh_host_add", "employee", "Register an SSH host for a digital employee. It connects once with these "
       "credentials as that employee and saves the host only if the login works; on a failure nothing is saved and "
-      "the error says why." + _SSH_NOTE,
+      "the error says why. To copy an SSH host from your personal Solo settings, use the desktop employee SSH settings." + _SSH_NOTE,
       {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID, **_SSH_CONN,
        "secret": _p("string", "Password, or the private key text")},
       required=("employee_id", "host_id", "host", "user", "auth", "secret"))(_ssh_host("add", {"host_id": "id"}))

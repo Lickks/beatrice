@@ -78,6 +78,8 @@ export interface ResourceInput {
   kind: 'awb' | 'svn' | 'ssh';
   ref: ResourceRef;
   label?: string;
+  /** 从当前账号的 Solo 主机复制时，仅提交源主机标识。 */
+  source_host_id?: string;
   /** 只在添加 / 修改 SSH 机器时：密码或私钥（改的时候不填 = 沿用已存的） */
   secret?: string;
 }
@@ -281,7 +283,7 @@ export function resourceTitle(res: ResourceInput): string {
   }
   if (res.kind === 'ssh') {
     const ref = res.ref as { host_id?: string; host_label?: string };
-    return ref.host_label || ref.host_id || '';
+    return res.source_host_id || ref.host_label || ref.host_id || '';
   }
   if ('source' in res.ref && res.ref.source === 'new') return res.ref.name ?? '';
   return '';

@@ -19,6 +19,7 @@
  * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
  * （手敲过程中不拆，免得敲到 `/tree/m` 就被截断）。
  */
+import { ArrowLeft, ChevronRight, Copy, Folder } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +30,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
+import { SoloSshHostPicker, SoloSshHostRow, type SoloSshHost } from '../SoloSshHostPicker';
 import type { TeamRun } from '../issues/types';
 import { teamApi, TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
@@ -123,7 +125,7 @@ export function ResourceForm({
   /** 每次填写变化：当前能提交的资源（没填完是 null）、现在还不能提交（Git 地址格式不对，或本机文件夹还在上传） */
   onDraft?: (input: ResourceInput | null, invalid: boolean) => void;
 }) {
-  const { t } = useTranslation('teamProjects');
+  const { t } = useTranslation(['teamProjects', 'common']);
   const ref = initial?.ref;
   const [choice, setChoice] = useState<Choice>(initialChoice(initial));
   const [gitUrl, setGitUrl] = useState(str(ref, 'git_url'));
@@ -133,6 +135,9 @@ export function ResourceForm({
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
   const [pickingDir, setPickingDir] = useState(false);
+  const [choosingSolo, setChoosingSolo] = useState(false);
+  const [soloHost, setSoloHost] = useState<SoloSshHost>();
+  const soloFlow = choosingSolo || !!soloHost;
   const [svnUrl, setSvnUrl] = useState(str(ref, 'url'));
   const [sshHost, setSshHost] = useState(str(ref, 'host'));
   const initialPort = initial?.kind === 'ssh' && typeof (ref as { port?: number } | undefined)?.port === 'number' ? String((ref as { port: number }).port) : '22';
@@ -181,6 +186,13 @@ export function ResourceForm({
     const host = hosts.find((h) => h.id === hostId.trim());
     const hostRef = { host_id: hostId.trim(), ...(host ? { host_label: host.label } : {}) };
     if (choice === 'svn') return hostId.trim() && svnUrl.trim() ? { ...base, kind: 'svn', ref: { ...hostRef, url: svnUrl.trim() } } : null;
+    if (choosingSolo) return null;
+    if (soloHost) return {
+      ...base,
+      kind: 'ssh',
+      source_host_id: soloHost.id,
+      ref: dir.trim() ? { dir: dir.trim() } : {},
+    };
     const portNum = Number(port.trim() || '22');
     if (!sshHost.trim() || !sshUser.trim() || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
     // 编辑时登录方式没变、已存过凭证，密码可以留空沿用
@@ -193,16 +205,16 @@ export function ResourceForm({
       ref: { host: sshHost.trim(), port: portNum, user: sshUser.trim(), auth, ...(dir.trim() ? { dir: dir.trim() } : {}) },
       ...(secret.trim() ? { secret } : {}),
     };
-  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial, sshHost, port, sshUser, auth, secret, ref, initialPort]);
+  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial, sshHost, port, sshUser, auth, secret, ref, initialPort, choosingSolo, soloHost]);
   // 本机文件夹还在打包上传（busy）时也算没填好：不然父弹窗点「创建」会建出一个空的共享文件夹
-  useEffect(() => onDraft?.(input, !!urlProblem || busy || pickingDir), [input, urlProblem, busy, pickingDir]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => onDraft?.(input, !!urlProblem || busy || pickingDir || (choice === 'ssh' && choosingSolo)), [input, urlProblem, busy, pickingDir, choice, choosingSolo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sshInput = input?.kind === 'ssh' ? input : null;
   const pickerHost = sshInput ? {
-    id: sshHost.trim(),
-    host: sshHost.trim(),
-    port: Number(port.trim() || '22'),
-    user: sshUser.trim(),
+    id: soloHost?.id ?? sshHost.trim(),
+    host: soloHost?.host ?? sshHost.trim(),
+    port: soloHost?.port ?? Number(port.trim() || '22'),
+    user: soloHost?.user ?? sshUser.trim(),
     projects: [],
   } : null;
 
@@ -229,7 +241,9 @@ export function ResourceForm({
       const code = e instanceof TeamApiError ? e.code : '';
       const message = e instanceof Error ? e.message : String(e);
       setError(
-        (ERROR_CODES as readonly string[]).includes(code)
+        code === 'team_solo_ssh_host_not_found'
+          ? t('common:teamSoloSsh.missing')
+          : (ERROR_CODES as readonly string[]).includes(code)
           ? t(`resource.error.${code}`)
           : code === 'team_ssh_login_failed'
             ? t('resource.error.team_ssh_login_failed', { reason: message })
@@ -352,61 +366,106 @@ export function ResourceForm({
 
       {choice === 'ssh' && (
         <>
-          <div className="flex gap-2">
-            <div className="min-w-0 flex-1">
-              <Field label={t('resource.sshHost')}>
-                <Input value={sshHost} onChange={setSshHost} {...enterSubmits} size="md" mono placeholder="10.0.9.50" ariaLabel={t('resource.sshHost')} />
-              </Field>
+          {!initial && (
+            <div className="mb-3 flex min-w-0 flex-col gap-2">
+              {soloFlow ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-13 font-semibold">{t('common:teamSoloSsh.fromSolo')}</span>
+                  <Button variant="secondary" tone="quiet" size="sm" disabled={busy} onClick={() => {
+                    setChoosingSolo(false);
+                    setSoloHost(undefined);
+                    setError('');
+                  }}>
+                    <ArrowLeft size={14} aria-hidden /> {t('common:teamSoloSsh.manualFill')}
+                  </Button>
+                </div>
+              ) : (
+                <Button className="self-start" variant="secondary" size="sm" onClick={() => {
+                  setChoosingSolo(true);
+                  setError('');
+                }}>
+                  <Copy size={14} aria-hidden /> {t('common:teamSoloSsh.fromSolo')}
+                </Button>
+              )}
+              {choosingSolo ? (
+                <SoloSshHostPicker selectedId={soloHost?.id} onSelect={(host) => {
+                  setSoloHost(host);
+                  setChoosingSolo(false);
+                  setError('');
+                }} />
+              ) : soloHost && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setChoosingSolo(true)}
+                  className="flex w-full min-w-0 items-center gap-3 rounded-xl border border-[var(--border-default)] px-3 py-2.5 text-left hover:bg-[var(--surface-hover)]"
+                >
+                  <SoloSshHostRow host={soloHost} end={<>{t('common:teamSoloSsh.change')} <ChevronRight size={14} aria-hidden /></>} />
+                </button>
+              )}
             </div>
-            <div className="w-24 shrink-0">
-              <Field label={t('resource.port')}>
-                <Input value={port} onChange={setPort} {...enterSubmits} size="md" mono placeholder="22" ariaLabel={t('resource.port')} />
-              </Field>
-            </div>
-          </div>
-          <Field label={t('resource.sshUser')}>
-            <Input value={sshUser} onChange={setSshUser} {...enterSubmits} size="md" mono placeholder="deploy" ariaLabel={t('resource.sshUser')} />
-          </Field>
-          <div className="mb-3">
-            <SegmentedControl<SshAuth>
-              value={auth}
-              onValueChange={setAuth}
-              options={[
-                { value: 'password', label: t('resource.auth.password') },
-                { value: 'key', label: t('resource.auth.key') },
-              ]}
-              fullWidth
-              aria-label={t('resource.auth.label')}
-            />
-          </div>
-          <Field
-            label={t(auth === 'key' ? 'resource.auth.key' : 'resource.auth.password')}
-            hint={initial?.kind === 'ssh' && initial.has_secret ? t('resource.secretKeepHint') : undefined}
-          >
-            {auth === 'key' ? (
-              <Textarea
-                value={secret}
-                onChange={setSecret}
-                rows={4}
-                spellCheck={false}
-                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                aria-label={t('resource.auth.key')}
-                className="font-mono text-xs"
-              />
-            ) : (
-              <Input value={secret} onChange={setSecret} {...enterSubmits} size="md" secret secretTipContentClassName="z-[10001]" ariaLabel={t('resource.auth.password')} />
-            )}
-          </Field>
-          <Field label={t('resource.sshDir')} hint={t('resource.dirHint')}>
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/srv/app" ariaLabel={t('resource.sshDir')} />
+          )}
+          {!soloFlow && (
+            <>
+              <div className="flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <Field label={t('resource.sshHost')}>
+                    <Input value={sshHost} onChange={setSshHost} {...enterSubmits} size="md" mono placeholder="10.0.9.50" ariaLabel={t('resource.sshHost')} />
+                  </Field>
+                </div>
+                <div className="w-24 shrink-0">
+                  <Field label={t('resource.port')}>
+                    <Input value={port} onChange={setPort} {...enterSubmits} size="md" mono placeholder="22" ariaLabel={t('resource.port')} />
+                  </Field>
+                </div>
               </div>
-              <Button variant="secondary" size="sm" disabled={!pickerHost || busy} onClick={() => setPickingDir(true)}>
-                {t('resource.chooseSshDir')}
-              </Button>
-            </div>
-          </Field>
+              <Field label={t('resource.sshUser')}>
+                <Input value={sshUser} onChange={setSshUser} {...enterSubmits} size="md" mono placeholder="deploy" ariaLabel={t('resource.sshUser')} />
+              </Field>
+              <div className="mb-3">
+                <SegmentedControl<SshAuth>
+                  value={auth}
+                  onValueChange={setAuth}
+                  options={[
+                    { value: 'password', label: t('resource.auth.password') },
+                    { value: 'key', label: t('resource.auth.key') },
+                  ]}
+                  fullWidth
+                  aria-label={t('resource.auth.label')}
+                />
+              </div>
+              <Field
+                label={t(auth === 'key' ? 'resource.auth.key' : 'resource.auth.password')}
+                hint={initial?.kind === 'ssh' && initial.has_secret ? t('resource.secretKeepHint') : undefined}
+              >
+                {auth === 'key' ? (
+                  <Textarea
+                    value={secret}
+                    onChange={setSecret}
+                    rows={4}
+                    spellCheck={false}
+                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                    aria-label={t('resource.auth.key')}
+                    className="font-mono text-xs"
+                  />
+                ) : (
+                  <Input value={secret} onChange={setSecret} {...enterSubmits} size="md" secret secretTipContentClassName="z-[10001]" ariaLabel={t('resource.auth.password')} />
+                )}
+              </Field>
+            </>
+          )}
+          {!choosingSolo && (
+            <Field label={t('resource.sshDir')} hint={t('resource.dirHint')}>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/srv/app" ariaLabel={t('resource.sshDir')} />
+                </div>
+                <Button variant="secondary" size="sm" disabled={!pickerHost || busy} onClick={() => setPickingDir(true)}>
+                  <Folder size={14} aria-hidden /> {t('resource.chooseSshDir')}
+                </Button>
+              </div>
+            </Field>
+          )}
         </>
       )}
 
@@ -425,8 +484,9 @@ export function ResourceForm({
                 return await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/project-ssh-directories`, {
                   project_id: projectId ?? initial?.project_id,
                   resource_id: initial?.kind === 'ssh' ? initial.id : undefined,
-                  ref: { host: pickerHost.host, port: pickerHost.port, user: pickerHost.user, auth },
-                  secret: sshInput.secret,
+                  ...(soloHost
+                    ? { source_host_id: soloHost.id }
+                    : { ref: { host: pickerHost.host, port: pickerHost.port, user: pickerHost.user, auth }, secret: sshInput.secret }),
                   path,
                 });
               } catch (error) {
@@ -476,12 +536,16 @@ export function ResourceForm({
         </>
       )}
 
-      <Field label={t('resource.label')}>
-        <Input value={label} onChange={setLabel} {...enterSubmits} size="md" ariaLabel={t('resource.label')} />
-      </Field>
+      {!(choice === 'ssh' && choosingSolo) && (
+        <Field label={t('resource.label')}>
+          <Input value={label} onChange={setLabel} {...enterSubmits} size="md" ariaLabel={t('resource.label')} maxLength={256} />
+        </Field>
+      )}
 
       {/* SSH 机器没填完也先说清它怎么用、谁能填 */}
-      {(input || choice === 'ssh') && <ModeHint input={input ?? { kind: 'ssh', ref: {} }} />}
+      {choice === 'ssh' && soloHost && !choosingSolo ? (
+        <p className="mt-1 text-12 text-[var(--text-secondary)]">{t('common:teamSoloSsh.projectAccess')}</p>
+      ) : (input || (choice === 'ssh' && !choosingSolo)) && <ModeHint input={input ?? { kind: 'ssh', ref: {} }} />}
       {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onDone}>
@@ -510,7 +574,7 @@ export function resourceSummary(res: ResourceInput, t: (key: string) => string):
   const ref = res.ref as Record<string, string>;
   if (res.kind === 'svn') return { kind: t('resource.kind.svn'), detail: `${ref.host_label || ref.host_id} · ${ref.url}` };
   if (res.kind === 'ssh') {
-    const id = ref.host_id || (ref.user && ref.host ? `${ref.user}@${ref.host}` : ref.host_label || '');
+    const id = res.source_host_id || ref.host_id || (ref.user && ref.host ? `${ref.user}@${ref.host}` : ref.host_label || '');
     return { kind: t('resource.kind.ssh'), detail: ref.dir ? `${id}:${ref.dir}` : id };
   }
   if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };

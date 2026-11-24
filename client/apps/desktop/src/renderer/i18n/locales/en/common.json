@@ -1,4 +1,18 @@
 {
+  "teamSoloSsh": {
+    "fromSolo": "Copy from Solo",
+    "manualAdd": "Add manually",
+    "manualFill": "Enter manually",
+    "choose": "Choose a Solo host",
+    "copy": "Copy host",
+    "change": "Change",
+    "cancel": "Cancel",
+    "empty": "No SSH hosts in Solo. Add one in Settings → Remote connections.",
+    "loadFailed": "Could not load Solo hosts. Close this picker and try again.",
+    "missing": "The Solo host or its login details are no longer available. Choose a host again.",
+    "copyFailed": "Could not copy the host. Check for a duplicate alias and confirm that the SSH connection works.",
+    "projectAccess": "After saving, digital employees in this project can use this machine."
+  },
   "trayPanel": {
     "detailUnavailable": "Unavailable",
     "remainingTokens": "Tokens remaining",

@@ -451,6 +451,17 @@ def _ssh_secret(fields: dict[str, Any]) -> str:
     return check_len(value, "secret", LONG_TEXT_MAX) if value.strip() else ""
 
 
+def _resolve_solo_ssh_source(ctx: TeamContext, user_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+    from awb_cp.team.employees import read_solo_ssh_host
+
+    host = read_solo_ssh_host(ctx, user_id, fields["source_host_id"])
+    ref = {key: host[key] for key in ("host", "port", "user", "auth")}
+    raw_ref = fields.get("ref")
+    if isinstance(raw_ref, dict) and "dir" in raw_ref:
+        ref["dir"] = raw_ref["dir"]
+    return {**fields, "ref": ref, "secret": host["secret"]}
+
+
 def _login_once(ctx: TeamContext, actor_id: str, ref: dict[str, Any], secret: str) -> str:
     """以操作人自己的身份实际登录一次，登不上就不保存（同员工登记 SSH 主机）。最长几十秒，调用方先结束事务。"""
     from awb_cp.team.employees import ssh_host_call
@@ -593,7 +604,8 @@ def _locked_project(session: Session, project_id: str) -> tm.TeamProject:
 
 
 def create_project(
-    session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any]
+    session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
+    fields: dict[str, Any], allow_solo_source: bool = False,
 ) -> tm.TeamProject:
     title = _str(fields, "title")
     if not title:
@@ -631,8 +643,11 @@ def create_project(
         raise TeamError("resources must be an array", "team_invalid")
     # SSH 机器先判权限、登录，全过了再写库：登录要在事务外做（最长几十秒），写到一半再登录失败就会留下半个项目
     machines = [(i, res) for i, res in enumerate(resources) if isinstance(res, dict) and _str(res, "kind") == "ssh"]
+    resources = list(resources)
     for _, res in machines:
         _require_machine_role(session, row, actor_type, actor_id)
+        if allow_solo_source and "source_host_id" in res:
+            continue
         if not _ssh_secret(res):
             raise TeamError("ssh: secret (password or private key) is required", "team_invalid")
         normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
@@ -640,6 +655,8 @@ def create_project(
     if machines:
         session.commit()  # 还没写任何东西，只是不占着读事务
         for i, res in machines:
+            if allow_solo_source and "source_host_id" in res:
+                res = resources[i] = _resolve_solo_ssh_source(ctx, actor_id, res)
             ref = normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
             fingerprints[i] = _login_once(ctx, actor_id, ref, _ssh_secret(res))
     session.add(row)
@@ -1072,7 +1089,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            row = create_project(session, ctx, space_id=space_id, fields=body, **as_member(user))
+            row = create_project(session, ctx, space_id=space_id, fields=body, allow_solo_source=True, **as_member(user))
             view = project_view(session, row)
             if body.get("resources"):
                 view["resources"] = [resource_view(r) for r in project_resources(session, row.id)]
@@ -1178,6 +1195,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if project.space_id != space_id:
                     raise TeamNotFound("project not found", "team_project_not_found")
                 _require_machine_role(session, project, ACTOR_MEMBER, user_id, action="browse")
+            if "source_host_id" in body:
+                if resource_id:
+                    raise TeamError("Solo SSH sources can only be used when adding a machine", "team_invalid")
+                session.commit()
+                body = _resolve_solo_ssh_source(ctx, user_id, body)
             ref = normalize_resource_ref(session, space_id, "ssh", body.get("ref"))
             secret = _ssh_secret(body)
             fingerprint = ""
@@ -1224,7 +1246,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         project_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
     ) -> Any:
         with ctx.session() as session:
-            _load_project(session, project_id, user["id"])
+            project = _load_project(session, project_id, user["id"])
+            if _str(body, "kind") == "ssh" and "source_host_id" in body:
+                _require_machine_role(session, project, ACTOR_MEMBER, user["id"])
+                session.commit()
+                body = _resolve_solo_ssh_source(ctx, user["id"], body)
+                _load_project(session, project_id, user["id"])
             return ok(resource_view(add_resource(session, ctx, project_id, fields=body, **as_member(user))))
 
     @router.api_route("/v1/project-resources/{resource_id}", methods=["PUT", "PATCH"])

@@ -180,7 +180,19 @@ export function AwbRemoteHostsSection({
   call = rpc,
   allowBrowse = true,
   renderHeader,
-}: { call?: AwbSshHostCall; allowBrowse?: boolean; renderHeader?: (action: ReactNode) => ReactNode } = {}) {
+  addLabel,
+  addDisabled,
+  onManualAdd,
+  beforeList,
+}: {
+  call?: AwbSshHostCall;
+  allowBrowse?: boolean;
+  renderHeader?: (action: ReactNode) => ReactNode;
+  addLabel?: string;
+  addDisabled?: boolean;
+  onManualAdd?: () => void;
+  beforeList?: ReactNode;
+} = {}) {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<AwbHost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -370,12 +382,14 @@ export function AwbRemoteHostsSection({
   const addButton = (
     <button
       type="button"
+      disabled={addDisabled}
       onClick={() => {
-        if (showForm && !isEditing) {
+        if (showForm && !isEditing && !beforeList) {
           setShowForm(false);
           resetForm();
           return;
         }
+        onManualAdd?.();
         resetForm();
         setShowForm(true);
       }}
@@ -387,13 +401,14 @@ export function AwbRemoteHostsSection({
       }}
     >
       <Plus size={14} />
-      <span className="relative top-px">{t('settings.remote.button.add')}</span>
+      <span className="relative top-px">{addLabel ?? t('settings.remote.button.add')}</span>
     </button>
   );
 
   return (
     <div className="flex flex-col gap-3">
       {renderHeader ? renderHeader(addButton) : <div className="flex justify-end">{addButton}</div>}
+      {beforeList}
 
       <div
         className="flex flex-col rounded-xl bg-[var(--settings-theme-card-bg)]"
@@ -558,7 +573,7 @@ export function AwbRemoteHostsSection({
         onAdded={refreshAfterProjectChange}
       />}
 
-      {showForm ? (
+      {showForm && !beforeList ? (
         <form
           onSubmit={(ev) => void onSubmit(ev)}
           className="flex flex-col gap-3 px-5 py-4"

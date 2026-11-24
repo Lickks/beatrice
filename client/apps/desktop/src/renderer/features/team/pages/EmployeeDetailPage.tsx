@@ -370,7 +370,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             </Suspense>
           )}
           {current === 'env' && manage && <EnvTab employee={employee} />}
-          {current === 'ssh' && manage && <SshTab employee={employee} />}
+          {current === 'ssh' && manage && <SshTab key={employee.id} employee={employee} />}
           {current === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
           {(current === 'general' || current === 'access' || current === 'tools') && (
             <SettingsTab key={current} part={current} employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />

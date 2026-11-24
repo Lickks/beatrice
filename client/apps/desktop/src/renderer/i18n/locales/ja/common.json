@@ -1,4 +1,18 @@
 {
+  "teamSoloSsh": {
+    "fromSolo": "Solo からコピー",
+    "manualAdd": "手動で追加",
+    "manualFill": "手動で入力",
+    "choose": "Solo のホストを選択",
+    "copy": "ホストをコピー",
+    "change": "変更",
+    "cancel": "キャンセル",
+    "empty": "Solo に SSH ホストがありません。「設定 → リモート接続」から追加できます。",
+    "loadFailed": "Solo のホストを読み込めませんでした。閉じてもう一度お試しください。",
+    "missing": "Solo のホストまたはログイン情報が見つかりません。ホストを選び直してください。",
+    "copyFailed": "コピーできませんでした。同じ名前のホストがないか、SSH 接続が可能か確認してください。",
+    "projectAccess": "保存すると、プロジェクト内のデジタル従業員がこのマシンを使用できます。"
+  },
   "trayPanel": {
     "back": "戻る",
     "traySettings": "トレイ設定",

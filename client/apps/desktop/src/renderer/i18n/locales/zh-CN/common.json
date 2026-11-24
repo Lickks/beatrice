@@ -1,4 +1,18 @@
 {
+  "teamSoloSsh": {
+    "fromSolo": "从 Solo 复制",
+    "manualAdd": "手动添加",
+    "manualFill": "手动填写",
+    "choose": "选择 Solo 主机",
+    "copy": "复制主机",
+    "change": "更换",
+    "cancel": "取消",
+    "empty": "Solo 中还没有 SSH 主机。可在「设置 → 远程连接」添加。",
+    "loadFailed": "无法加载 Solo 主机。请关闭后重试。",
+    "missing": "Solo 主机或登录信息已不存在。请重新选择。",
+    "copyFailed": "复制失败。请检查目标中是否已有同名主机，以及 SSH 连接是否可用。",
+    "projectAccess": "保存后，项目里的数字员工可以用这台机器。"
+  },
   "trayPanel": {
     "detailUnavailable": "暂无数据",
     "remainingTokens": "剩余 Token",
