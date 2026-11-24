@@ -232,7 +232,7 @@ const NATIVE_RUNTIME_DEPS = [
 
 /**
  * @parcel/watcher 的 prebuilt 二进制按 platform-arch 拆进独立子包, 主包运行时按
- * process.platform/arch 动态 require。桌面端只打 Windows x64, 所以只带这一个子包。
+ * process.platform/arch 动态 require。只带当前目标对应的子包。
  */
 const PARCEL_WATCHER_PLATFORM_PKG = isLinuxTarget
   ? '@parcel/watcher-linux-x64-glibc'
@@ -349,12 +349,10 @@ function copyAgentIslandSounds(buildPath: string): void {
 }
 
 /**
- * sqlite-vec 的 loadable 扩展二进制(唯一一份 vec0.dll)を buildPath にコピー。
- * asar 内のパス: native/sqlite-vec/win32-x64/vec0.dll
- * 展開後パス:    app.asar.unpacked/native/sqlite-vec/win32-x64/vec0.dll
+ * 将当前目标的 sqlite-vec 动态库放入 app.asar.unpacked/native/sqlite-vec/。
  */
 function copySqliteVecBinary(buildPath: string): void {
-  const file = { darwin: 'vec0.dylib', linux: 'vec0.so', win32: 'vec0.dll' }[targetPlatform as 'darwin' | 'linux' | 'win32'];
+  const file = isMacTarget ? 'vec0.dylib' : isLinuxTarget ? 'vec0.so' : 'vec0.dll';
   const src = path.join(__dirname, 'native', 'sqlite-vec', TARGET_KEY, file);
   if (!fs.existsSync(src)) {
     throw new Error(`[forge:afterCopy] sqlite-vec binary not found at ${src}`);
@@ -781,7 +779,7 @@ function extraResourcesForTarget(): string[] {
 }
 
 // 唯一 maker:NSIS 安装器(Windows-only 的原生依赖,故 require 而非顶层 import)。
-// 桌面端只发 Windows x64,没有别的平台分支。
+// Linux 和 macOS 在 release:package 中归档 Forge 生成的应用目录。
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const MakerNSIS = isWindowsTarget ? require('@felixrieseberg/electron-forge-maker-nsis').default : undefined;
 const makers: ForgeConfig['makers'] = MakerNSIS ? [
