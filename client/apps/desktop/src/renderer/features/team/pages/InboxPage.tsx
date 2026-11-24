@@ -2,7 +2,7 @@
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。详情打开即标已读；「标为未读」后即使开着也保持未读。
  * 运行失败的任务行带红色「执行失败」，第二行是归纳后的原因。归档后提示条可「撤销」。
- * 标题栏「⋯」菜单进入「已延后」或「已归档」。归档视图支持恢复、分页和服务端筛选。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
+ * 标题栏直接切换收件箱、已延后或已归档。归档视图支持恢复、分页和服务端筛选。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
  * `?issue=<任务 id 或通知 id>`（`&view=archived`）选中那一项：点角落角色时带上；
  * 「在任务页打开」前也把当前选中写进地址，从任务页返回时恢复。
@@ -33,6 +33,7 @@ import { STATE } from '../stateColors';
 import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -49,6 +50,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { useTeamEvents } from '../events';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { ShimmerText, TOAST_ACTION_MS, useReportNavigating, useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
@@ -291,7 +293,7 @@ function UnsubscribeArchiveHeader({ item, actions, t }: Pick<RowMenuProps, 'item
   const label = t('context_menu.unsubscribe_archive');
   const button = (
     <button type="button" aria-label={label} title={label}
-      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       onClick={children?.issues.length === 0 ? action : undefined}>
       <BellOff size={14} />
     </button>
@@ -804,6 +806,13 @@ function InboxBody() {
   const [displayed, setDisplayed] = useState<(InboxSelection & { scope: string; filters: InboxFilters }) | null>(null);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [archiveAll, setArchiveAll] = useState(false);
+  const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView } | null>(null);
+  const preserveTabNavigation = useRef(false);
+  const undoLatest = useRef<(() => void) | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const [canUndo, setCanUndo] = useState(false);
+  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
   const [snoozeMenuKey, setSnoozeMenuKey] = useState('');
@@ -812,7 +821,19 @@ function InboxBody() {
   const { key: navKey, pathname } = useLocation();
   const scope = `${spaceId}:${view}:${navKey}`;
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
-  useLayoutEffect(() => { setRequestedKey(urlIssue); setChosenLanding(null); setSnoozeMenuKey(''); }, [urlIssue, navKey]);
+  useLayoutEffect(() => {
+    if (preserveTabNavigation.current) {
+      preserveTabNavigation.current = false;
+      return;
+    }
+    setRequestedKey(urlIssue);
+    setChosenLanding(null);
+    setSnoozeMenuKey('');
+    setRetained(null);
+    undoLatest.current = null;
+    window.clearTimeout(undoTimer.current);
+    setCanUndo(false);
+  }, [spaceId, urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -872,7 +893,10 @@ function InboxBody() {
       }),
     [grouped, effectiveFilters, activeIssueIds, pinnedIdleKey, openGroupKey],
   );
-  const requested = visible.find((item) => groupKey(item) === requestedKey) ?? null;
+  const requestedRow = visible.find((item) => groupKey(item) === requestedKey);
+  const retainedRow = retained?.spaceId === spaceId && groupKey(retained.item) === requestedKey ? retained : null;
+  const requested = requestedRow ?? retainedRow?.item ?? null;
+  const isRetained = !requestedRow && !!retainedRow;
   const requestedGoal = detailGoalId(requested);
   const requestedIssue = requestedGoal ? '' : (requested?.issue_id ?? '');
   const issueQ = useQuery(issueDetailOptions(requestedIssue), teamQueryClient);
@@ -900,6 +924,14 @@ function InboxBody() {
   const landing = shownSelection ? shownSelection.landing : shown?.landing;
   const landingAttempt = shownSelection?.attempt;
   const shownGoal = detailGoalId(shown);
+  const canActOnShown = !!shown && (!isRetained || groupKey(shown) !== requestedKey);
+  useTeamEvents((event) => {
+    const payload = event.payload as { issue_id?: string; reason?: string } | undefined;
+    if (event.type === 'inbox:batch' && event.space_id === spaceId && payload?.reason === 'agent_triggered'
+        && shown?.issue_id && shown.issue_id === payload.issue_id) {
+      setRetained({ spaceId, item: { ...shown, archived: true }, view: 'archived' });
+    }
+  });
   useReportNavigating(switching);
   useLayoutEffect(() => {
     if (!shown || (previous?.key === shownKey && previous.filters === filters && previous.attempt === landingAttempt)) return;
@@ -932,10 +964,13 @@ function InboxBody() {
   const run = useCallback(async (path: string, errorKey: string) => {
     try {
       await teamApi.post(path);
+      return true;
     } catch {
       toast.error(t(errorKey));
+      return false;
+    } finally {
+      refresh();
     }
-    refresh();
   }, [refresh, t]);
 
   const patchLocal = useCallback((item: InboxItem, change: Partial<InboxItem>) =>
@@ -952,6 +987,7 @@ function InboxBody() {
   }, [chosenLanding, shown, shownKey, view, patchLocal, run]);
 
   const dropDisplayed = (key: string) => {
+    setRetained((current) => current && groupKey(current.item) === key ? null : current);
     setDisplayed((current) => current?.key === key ? null : current);
     setSnoozeMenuKey((current) => current === key ? '' : current);
   };
@@ -969,6 +1005,7 @@ function InboxBody() {
   };
 
   const select = (item: InboxItem) => {
+    setRetained(null);
     const key = groupKey(item);
     setRequestedKey(key);
     setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
@@ -1047,13 +1084,28 @@ function InboxBody() {
         return;
       }
       const archived = run(`/team/v1/inbox/${id}/archive`, 'errors.archive_failed');
+      const expires = Date.now() + TOAST_ACTION_MS;
+      let used = false;
+      const undo = () => {
+        if (used || Date.now() >= expires) return;
+        used = true;
+        if (undoLatest.current === undo) {
+          undoLatest.current = null;
+          window.clearTimeout(undoTimer.current);
+          setCanUndo(false);
+        }
+        void archived.then((saved) => saved && run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed'));
+      };
+      undoLatest.current = undo;
+      window.clearTimeout(undoTimer.current);
+      setCanUndo(true);
+      undoTimer.current = window.setTimeout(() => {
+        undoLatest.current = null;
+        setCanUndo(false);
+      }, TOAST_ACTION_MS);
       toast.info(t('toast.archived'), {
         duration: TOAST_ACTION_MS,
-        action: {
-          label: t('toast.undo'),
-          // 等归档请求落定再撤销，免得撤销先到
-          onClick: () => void archived.then(() => run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed')),
-        },
+        action: { label: t('toast.undo'), onClick: undo },
       });
     },
   };
@@ -1069,8 +1121,9 @@ function InboxBody() {
   };
 
   // E、H 和标题栏都操作此刻所见的通知。
-  useTeamShortcut('team-archive-inbox', shown ? () => actions.onToggleArchive(shown) : null);
-  useTeamShortcut('team-snooze-inbox', shown?.issue_id && !shownGoal && view !== 'archived' && !customSnooze
+  useTeamShortcut('team-undo-inbox', canUndo ? () => undoLatest.current?.() : null);
+  useTeamShortcut('team-archive-inbox', shown && canActOnShown ? () => actions.onToggleArchive(shown) : null);
+  useTeamShortcut('team-snooze-inbox', shown?.issue_id && canActOnShown && !shownGoal && view !== 'archived' && !customSnooze
     ? () => setSnoozeMenuKey(shownKey) : null);
 
   /** 列表里上下选（默认 ↑ ↓，「应用设置 → 键盘快捷键」可改） */
@@ -1085,17 +1138,25 @@ function InboxBody() {
   };
 
   const backToList = () => {
+    setRetained(null);
     setRequestedKey('');
     setDisplayed(null);
     setChosenLanding(null);
     setSnoozeMenuKey('');
   };
   const switchView = (next: InboxView) => {
-    backToList();
+    if (next === view) return;
+    setMenu(null);
+    if (shown && !narrow) {
+      setRetained(retainedRow ?? { spaceId, item: shown, view });
+      setRequestedKey(shownKey);
+      preserveTabNavigation.current = true;
+    } else backToList();
     resetExtra();
     setParams((current) => {
       const query = new URLSearchParams(current);
-      query.delete('issue');
+      if (shown && !narrow) query.set('issue', shownKey);
+      else query.delete('issue');
       if (next === 'inbox') query.delete('view');
       else query.set('view', next);
       return query;
@@ -1167,19 +1228,24 @@ function InboxBody() {
           className={LIST_PANE_HEADER}
           style={{ ...WINDOW_DRAG_STYLE, ...LIST_PANE_HEADER_STYLE }}
         >
-          {view !== 'inbox' ? (
-            <button
-              type="button"
-              onClick={() => switchView('inbox')}
-              className="-ml-1.5 flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm font-medium hover:bg-sidebar-item-hover"
-              style={WINDOW_NO_DRAG_STYLE}
-            >
-              <ArrowLeft size={15} />
-              <span className="truncate">{t(view === 'archived' ? 'list.archived_title' : 'snooze.view')}</span>
-            </button>
-          ) : (
-            <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('page.title')}</h1>
-          )}
+          <div className="flex min-w-0 flex-1 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE} role="group" aria-label={t('page.title')}>
+            {([
+              ['inbox', Inbox, 'page.title'],
+              ['snoozed', Clock3, 'snooze.view'],
+              ['archived', Archive, 'list.archived_title'],
+            ] as const).map(([id, Icon, label]) => (
+              <TeamTip key={id} text={t(label)}>
+                <button
+                  type="button" aria-label={t(label)} aria-pressed={view === id} onClick={() => switchView(id)}
+                  className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-sidebar-item-hover focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                    view === id ? 'bg-sidebar-item-hover font-medium' : 'shrink-0 text-muted-foreground')}
+                >
+                  <Icon size={14} className="shrink-0" />
+                  {view === id && <span className="truncate">{t(label)}</span>}
+                </button>
+              </TeamTip>
+            ))}
+          </div>
           <div className="flex shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
             <FilterMenu
               items={grouped}
@@ -1197,25 +1263,17 @@ function InboxBody() {
                   <button
                     type="button"
                     aria-label={t('menu.more')}
-                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                   >
                     <MoreHorizontal size={15} strokeWidth={1.8} />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => switchView('snoozed')}>
-                    <Clock3 size={14} className="mr-2" />
-                    {t('menu.view_snoozed')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => switchView('archived')}>
-                    <Archive size={14} className="mr-2" />
-                    {t('menu.view_archived')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
                   {BULK.map(({ action, label, icon: Icon }) => (
                     <DropdownMenuItem
                       key={action}
-                      onSelect={() => void run(`${base}/${action}`, `errors.${action.replace(/-/g, '_')}_failed`)}
+                      onSelect={() => action === 'archive-all' ? setArchiveAll(true)
+                        : void run(`${base}/${action}`, `errors.${action.replace(/-/g, '_')}_failed`)}
                     >
                       <Icon size={14} className="mr-2" />
                       {t(label)}
@@ -1297,7 +1355,9 @@ function InboxBody() {
         style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
         {detailOnly && !shown && (
           <div className="flex h-[46px] shrink-0 items-center px-4" style={WINDOW_DRAG_STYLE}>
-            <button type="button" className="flex items-center gap-1 text-sm" style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
+            <button type="button" aria-label={t('list.back_to_inbox')}
+              className="flex items-center gap-1 rounded-sm text-sm focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
               <ArrowLeft size={15} />{t('page.title')}
             </button>
           </div>
@@ -1309,7 +1369,7 @@ function InboxBody() {
             onRetry={detailMissing ? undefined : () => void requestedDetail?.refetch()}
           />
         )}
-        {!loaded || (switching && !shown) ? (
+        {(!loaded || switching) && !shown ? (
           <div className="flex min-w-0 flex-1 flex-col">
             {!detailOnly && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
             <div className="p-6">
@@ -1335,15 +1395,15 @@ function InboxBody() {
             landingAttempt={landingAttempt}
             returnTo={returnTo}
             onBack={detailOnly ? backToList : undefined}
-            onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
+            onDone={view === 'inbox' && canActOnShown ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
-            extraActions={view !== 'archived' && (<>
+            extraActions={isRetained && retainedRow?.view === 'archived' ? <span className="shrink-0 text-xs text-muted-foreground">{t('list.archived_title')}</span> : canActOnShown && view !== 'archived' && (<>
               {shown.can_unsubscribe_archive && <UnsubscribeArchiveHeader item={shown} actions={actions} t={t} />}
               <DropdownMenu open={snoozeMenuKey === shownKey}
                 onOpenChange={(open) => setSnoozeMenuKey((key) => open ? shownKey : key === shownKey ? '' : key)}>
                 <TeamTip text={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')}>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground">
+                    <button type="button" aria-label={t(view === 'snoozed' ? 'snooze.change' : 'snooze.action')} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                       <Clock3 size={14} />
                     </button>
                   </DropdownMenuTrigger>
@@ -1424,6 +1484,14 @@ function InboxBody() {
         )}
       </div>
 
+      <ConfirmDialog
+        open={archiveAll}
+        onOpenChange={setArchiveAll}
+        title={t('menu.archive_all')}
+        description={t('menu.archive_all_confirmation')}
+        confirmText={t('menu.archive_all')}
+        onConfirm={() => { setArchiveAll(false); void run(`${base}/archive-all`, 'errors.archive_all_failed'); }}
+      />
       <CreateIssueDialog
         spaceId={spaceId}
         open={manualDraft !== null}

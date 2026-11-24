@@ -106,3 +106,20 @@ describe('new issue dialog: closing and reopening restores the draft', () => {
     expect(body.description).toContain('![keep.png](attachment://d2)');
   });
 });
+
+it('keeps the next draft if the title changes while the prior task is being created', async () => {
+  issueDrafts.delete('s1');
+  let resolve!: (issue: object) => void;
+  post.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+  const close = vi.fn();
+  render(<CreateIssueDialog spaceId="s1" open onOpenChange={close} />);
+  fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'First task' } });
+  fireEvent.click(submit());
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Next task' } });
+  await act(async () => resolve({ id: 'new', identifier: 'S-1' }));
+  expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('Next task');
+  expect(issueDrafts.get('s1')?.manual?.title).toBe('Next task');
+  expect(close).not.toHaveBeenCalled();
+  issueDrafts.delete('s1');
+});

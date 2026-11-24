@@ -47,6 +47,7 @@ export interface TeamProject {
   created_at: string;
   issue_count: number;
   done_count: number;
+  cancelled_count: number;
   resource_count: number;
 }
 

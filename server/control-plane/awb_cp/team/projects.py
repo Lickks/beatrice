@@ -51,7 +51,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
-from awb_cp.team.statuses import PRIORITIES, is_terminal
+from awb_cp.team.statuses import PRIORITIES, effective_status
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
 AWB_SOURCES = ("shared", "git", "new")
@@ -68,8 +68,8 @@ GIT_REF_MAX = 255
 # ---------------------------------------------------------------------------
 
 
-def _issue_stats(session: Session, space_id: str, project_ids: list[str]) -> dict[str, tuple[int, int]]:
-    """{project_id: (任务总数, 已完成或取消数)}；自定义状态按分类算终态（Multica terminalIssueStatusKeys）。"""
+def _issue_stats(session: Session, space_id: str, project_ids: list[str]) -> dict[str, tuple[int, int, int]]:
+    """Return total, completed and cancelled counts by project, including custom status categories."""
     if not project_ids:
         return {}
     rows = session.execute(
@@ -77,13 +77,15 @@ def _issue_stats(session: Session, space_id: str, project_ids: list[str]) -> dic
         .where(tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id.in_(project_ids))
         .group_by(tm.TeamIssue.project_id, tm.TeamIssue.status)
     ).all()
-    terminal: dict[str, bool] = {}
-    out: dict[str, tuple[int, int]] = {}
+    effective: dict[str, str] = {}
+    out: dict[str, tuple[int, int, int]] = {}
     for project_id, status, count in rows:
-        if status not in terminal:
-            terminal[status] = is_terminal(session, space_id, status)
-        total, done = out.get(project_id, (0, 0))
-        out[project_id] = (total + count, done + (count if terminal[status] else 0))
+        if status not in effective:
+            effective[status] = effective_status(session, space_id, status)
+        total, done, cancelled = out.get(project_id, (0, 0, 0))
+        state = effective[status]
+        out[project_id] = (total + count, done + (count if state == "done" else 0),
+                           cancelled + (count if state == "cancelled" else 0))
     return out
 
 
@@ -98,7 +100,7 @@ def _resource_counts(session: Session, project_ids: list[str]) -> dict[str, int]
     return {project_id: count for project_id, count in rows}
 
 
-def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int, last_activity: str | None = None) -> dict[str, Any]:
+def _view(row: tm.TeamProject, stats: tuple[int, int, int], resource_count: int, last_activity: str | None = None) -> dict[str, Any]:
     return {
         "id": row.id,
         "space_id": row.space_id,
@@ -120,12 +122,13 @@ def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int, last
         "last_activity_at": max(row.updated_at, last_activity or row.updated_at),
         "issue_count": stats[0],
         "done_count": stats[1],
+        "cancelled_count": stats[2],
         "resource_count": resource_count,
     }
 
 
 def project_view(session: Session, project: tm.TeamProject) -> dict[str, Any]:
-    stats = _issue_stats(session, project.space_id, [project.id]).get(project.id, (0, 0))
+    stats = _issue_stats(session, project.space_id, [project.id]).get(project.id, (0, 0, 0))
     last_activity = session.scalar(select(func.max(tm.TeamIssue.last_activity_at))
                                    .where(tm.TeamIssue.project_id == project.id))
     return _view(project, stats, _resource_counts(session, [project.id]).get(project.id, 0), last_activity)
@@ -607,7 +610,7 @@ def create_project(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
     fields: dict[str, Any], allow_solo_source: bool = False,
 ) -> tm.TeamProject:
-    title = _str(fields, "title")
+    title = _str(fields, "title").replace("\x00", "").strip()
     if not title:
         raise TeamError("title is required", "team_invalid")
     lead_type, lead_id = _lead(session, space_id, fields.get("lead_type"), fields.get("lead_id"))
@@ -625,7 +628,7 @@ def create_project(
         id=new_id("tpj"),
         space_id=space_id,
         title=check_len(title, "title", 256),
-        description=check_len(_str(fields, "description"), "description", LONG_TEXT_MAX),
+        description=check_len(_str(fields, "description").replace("\x00", "").strip(), "description", LONG_TEXT_MAX),
         icon=check_len(_str(fields, "icon"), "icon", 256),
         status=_enum(_str(fields, "status") or "planned", "status", PROJECT_STATUSES),
         priority=_enum(_str(fields, "priority") or "none", "priority", PRIORITIES),
@@ -713,12 +716,12 @@ def update_project(
     row.visibility = visibility
     row.lead_type, row.lead_id = lead
     if "title" in fields:
-        title = _str(fields, "title")
+        title = _str(fields, "title").replace("\x00", "").strip()
         if not title:
             raise TeamError("title must not be empty", "team_invalid")
         row.title = check_len(title, "title", 256)
     if "description" in fields:
-        row.description = check_len(_str(fields, "description"), "description", LONG_TEXT_MAX)
+        row.description = check_len(_str(fields, "description").replace("\x00", "").strip(), "description", LONG_TEXT_MAX)
     if "icon" in fields:
         row.icon = check_len(_str(fields, "icon"), "icon", 256)
     if "status" in fields:
@@ -1005,7 +1008,7 @@ def list_projects(session: Session, space_id: str, principals: access.Principals
     stats, counts = _issue_stats(session, space_id, ids), _resource_counts(session, ids)
     activity = dict(session.execute(select(I.project_id, func.max(I.last_activity_at))
                                     .where(I.project_id.in_(ids)).group_by(I.project_id)).all())
-    views = [_view(row, stats.get(row.id, (0, 0)), counts.get(row.id, 0), activity.get(row.id)) for row in rows]
+    views = [_view(row, stats.get(row.id, (0, 0, 0)), counts.get(row.id, 0), activity.get(row.id)) for row in rows]
 
     def sort_value(view: dict[str, Any]) -> Any:
         if sort == "name":
@@ -1015,7 +1018,8 @@ def list_projects(session: Session, space_id: str, principals: access.Principals
         if sort == "status":
             return PROJECT_STATUSES.index(view["status"])
         if sort == "progress":
-            return view["done_count"] / view["issue_count"] if view["issue_count"] else 0
+            active = view["issue_count"] - view["cancelled_count"]
+            return view["done_count"] / active if active else 0
         return view[sort]
 
     views.sort(key=lambda view: (view["title"].casefold(), view["id"]))

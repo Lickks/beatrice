@@ -14,6 +14,7 @@
  * 手动填的表单随手存在本机（按团队空间 + 用户），离开再回来还是刚才填的，创建成功才清掉。
  * 等 AI 回话时可以点「停止」：客户端立刻放弃这一轮（话还回输入框），并告诉 Server 把这一轮作废；等待中显示已用秒数。
  */
+import { teamScrollBehavior } from '../components/motion';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -299,7 +300,7 @@ export function CreateEmployeePage() {
       setBusy(false);
       if (!isNameTaken(e)) return fail(e);
       setServerTaken(draft.name.trim());
-      nameRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      nameRef.current?.scrollIntoView({ block: 'center', behavior: teamScrollBehavior() });
       nameRef.current?.focus({ preventScroll: true });
     }
   };

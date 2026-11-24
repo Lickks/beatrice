@@ -151,8 +151,7 @@ function openMenu(trigger: HTMLElement) {
 }
 
 async function openArchivedInbox() {
-  openMenu(screen.getByRole('button', { name: 'menu.more' }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.view_archived' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'list.archived_title' }));
 }
 
 describe('inbox model', () => {
@@ -529,16 +528,13 @@ describe('InboxPage', () => {
     renderPage();
     const [row] = await liveRows();
     const pane = screen.getByTestId('inbox-list-pane');
-    expect(within(pane).queryAllByRole('button', { name: /list.archived_title|snooze.view/ })).toHaveLength(0);
-    const trigger = within(pane).getByRole('button', { name: 'menu.more' });
-    expect(trigger.closest('header')).not.toBeNull();
-    openMenu(trigger);
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.slice(0, 2).map((entry) => entry.textContent)).toEqual(['menu.view_snoozed', 'menu.view_archived']);
-    fireEvent.click(items[0]);
+    const snoozed = within(pane).getByRole('button', { name: 'snooze.view' });
+    expect(within(pane).getByRole('button', { name: 'list.archived_title' })).toBeTruthy();
+    expect(snoozed.closest('header')).not.toBeNull();
+    fireEvent.click(snoozed);
     expect(await screen.findByText('Postponed issue')).toBeTruthy();
     expect(row.isConnected).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'snooze.view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'page.title' }));
     await screen.findByText('Fix it');
   });
 
@@ -814,6 +810,19 @@ describe('InboxPage layout & recovery', () => {
       </MemoryRouter>,
     );
 
+  it('keeps the opened issue when switching to an archived list without that issue', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.includes('/inbox/archived/page') ? [item({ id: 'n2', issue_id: 'i2', issue_title: 'Archived task', archived: true })]
+        : [item({ id: 'n1', read: true })],
+    );
+    renderAt('/team/s1/inbox?issue=i1');
+    expect((await screen.findByTestId('issue-detail')).textContent).toBe('s1/i1');
+    await openArchivedInbox();
+    await screen.findByText('Archived task');
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(screen.queryByRole('button', { name: 'detail-done' })).toBeNull();
+  });
+
   it('drops the deleted task and keeps the inbox open when the embedded detail is deleted', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Other task' })]);
     renderAt('/team/s1/inbox?issue=i1');
@@ -904,7 +913,7 @@ describe('InboxPage layout & recovery', () => {
     const [row] = await liveRows();
     fireEvent.click(row);
     expect(row.closest('.hidden')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'page.title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'list.back_to_inbox' }));
     await act(async () => release({ id: 'i1' }));
     expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
     expect(screen.queryByTestId('issue-detail')).toBeNull();

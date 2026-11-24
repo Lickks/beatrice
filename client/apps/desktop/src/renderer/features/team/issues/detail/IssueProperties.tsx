@@ -69,7 +69,7 @@ function isSet(issue: TeamIssue, key: string): boolean {
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** 负责人：头像 + 名字 */
-function AssigneeField({
+export function AssigneeField({
   issue,
   onChange,
   className,

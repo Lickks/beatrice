@@ -10,6 +10,7 @@ import type { IssueDraft } from './CreateIssueDialog';
 /** savedAt 是最后一次改动的时间 */
 export interface SpaceDraft {
   manual: IssueDraft | null;
+  pickedAssignee?: string;
   prompt: string;
   /** 已上传的附件（含正文里嵌的图），两种模式共用一池；恢复草稿后创建，图才绑得到新任务 */
   files: UploadedBlob[];

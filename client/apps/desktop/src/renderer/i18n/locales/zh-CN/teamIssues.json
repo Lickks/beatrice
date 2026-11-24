@@ -68,6 +68,7 @@
     "none": "无优先级"
   },
   "assignee": {
+    "recent": "常用负责人",
     "none": "无负责人",
     "members": "成员",
     "employees": "数字员工",
@@ -355,10 +356,11 @@
     "ownerTransferred": "{{who}} 把 {{employee}} 的所有者转给了 {{to}}",
     "memberRoleChanged": "{{who}} 把 {{member}} 的角色从 {{from}} 改为 {{to}}",
     "other": "{{who}}：{{action}}",
+    "duplicateReferenceHidden": "{{who}} 更新了一条重复关系",
     "duplicateMarked": "{{who}} 把这个任务标记为 {{identifier}} 的重复",
     "duplicateUnmarked": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记",
     "duplicateUnmarkedTo": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记，并移至「{{status}}」",
-    "duplicateUnmarkedDeleted": "移除了重复标记，{{identifier}} 已被删除",
+    "duplicateUnmarkedDeleted": "原任务已删除，重复关系已清除。",
     "duplicateAdded": "{{who}} 把 {{identifier}} 标记为这个任务的重复",
     "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记",
     "count": "{{count}} 条动态",

@@ -330,6 +330,22 @@ def test_usage_overview_reads_the_window_once(monkeypatch) -> None:
 
     monkeypatch.setattr(usage_mod, "ended_runs", counted)
     out = e.call("GET", f"/spaces/{e.space}/usage/overview")
-    assert set(out) == {"daily", "by_employee", "failures_daily", "failures_by_employee", "failed_runs"}
+    assert set(out) == {"daily", "by_employee", "by_squad", "failures_daily", "failures_by_employee", "failed_runs"}
     assert len(calls) == 1 and out["daily"][0]["failed_count"] == 1 and len(out["failed_runs"]["runs"]) == 1
     assert e.raw("GET", f"/spaces/{e.space}/usage/daily").status_code == 404
+
+
+def test_squad_roster_rollup_follows_run_lineage_without_including_independent_runs() -> None:
+    e = Env()
+    emp, member = e.employee(name="Owner"), e.employee(name="Member")
+    issue_id = e.issue()
+    squad = e.call("POST", f"/spaces/{e.space}/squads", json={"name": "Review", "leader_id": emp})
+    first = e.run(emp, issue_id, cost=1)
+    second = e.run(member, issue_id, cost=2)
+    e.run(member, issue_id, cost=3)
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamRun, first).squad_id = squad["id"]
+        session.get(tm.TeamRun, second).delegated_from_run_id = first
+    report = e.call("GET", f"/spaces/{e.space}/usage/overview")
+    assert [(row["squad_id"], row["run_count"], row["cost_usd"]) for row in report["by_squad"]] == [(squad["id"], 2, 3)]
+    assert sum(row["run_count"] for row in report["by_employee"]) == 3

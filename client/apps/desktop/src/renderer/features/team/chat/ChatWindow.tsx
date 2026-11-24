@@ -684,8 +684,13 @@ export function ChatWindow({
     },
     renderAssistantPrefix: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata?.run_id && !native.events.some((entry) => entry.runId === metadata.run_id)
-        ? <ReplySteps runId={metadata.run_id} durationMs={metadata.elapsed_ms ?? undefined} reply={metadata.content} failed={Boolean(metadata.failure_reason)} onDetails={openDetails} /> : null;
+      if (!metadata) return null;
+      return <>
+        {!metadata.failure_reason && <ReplyTime value={metadata.created_at} />}
+        {metadata.run_id && !native.events.some((entry) => entry.runId === metadata.run_id) && (
+          <ReplySteps runId={metadata.run_id} durationMs={metadata.elapsed_ms ?? undefined} reply={metadata.content} failed={Boolean(metadata.failure_reason)} onDetails={openDetails} />
+        )}
+      </>;
     },
     renderUserPrefix: (clientId) => {
       const metadata = metadataById.get(clientId);
@@ -717,7 +722,7 @@ export function ChatWindow({
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /> : null;
+      return metadata ? <><ReplyTime value={metadata.created_at} /><RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /></> : null;
     },
     turnChangeSets,
     turnChangeActions: {
@@ -1151,4 +1156,13 @@ export function ChatWindow({
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
     </div>
   );
+}
+
+function ReplyTime({ value }: { value: string }) {
+  const { i18n } = useTranslation('teamChat');
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return null;
+  return <time dateTime={value} className="mb-1 block text-xs tabular-nums text-[var(--text-tertiary)]">
+    {date.toLocaleTimeString(i18n?.language || undefined, { hour: '2-digit', minute: '2-digit' })}
+  </time>;
 }

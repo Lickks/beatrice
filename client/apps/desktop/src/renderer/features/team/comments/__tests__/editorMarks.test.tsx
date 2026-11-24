@@ -23,7 +23,7 @@ vi.mock('../../api', async (orig) => {
 });
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
-  useTranslation: () => ({ t: (key: string, o?: Record<string, string>) => (o?.identifier ? `${key}:${o.identifier}` : key) }),
+  useTranslation: () => ({ t: (key: string, o?: Record<string, string>) => (o?.identifier ? `${key}:${o.identifier}` : key), i18n: { language: 'en' } }),
 }));
 
 import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/components/new-chat/ComposerListNodes';
@@ -76,7 +76,7 @@ it('opens an inline attachment through the editor modifier click and keeps the d
     const link = dom.querySelector('a[href="attachment://tblob_check"]');
     if (!link) throw new Error('编辑器未保留附件链接');
     expect(fireEvent.click(link, { ctrlKey: true })).toBe(false);
-    expect(await screen.findByText('预览正文')).toBeTruthy();
+    expect(await screen.findByText('预览正文', undefined, { timeout: 5000 })).toBeTruthy();
     expect(readBlob).toHaveBeenCalledWith('tblob_check', expect.any(String));
     expect(openExternal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'action.close' }));

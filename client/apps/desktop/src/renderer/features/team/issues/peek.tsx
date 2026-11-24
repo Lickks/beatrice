@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { teamPath, useTeamSpaceId } from '../nav';
-import { useEntered, usePresence } from '../components/motion';
+import { useEntered, usePresence, teamScrollBehavior } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { shortcutBlocked } from '../useTeamShortcut';
 
@@ -240,6 +240,7 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
   return (
     <div
       ref={hostRef}
+      tabIndex={-1}
       className="group/peek relative flex min-h-0 flex-1 flex-col"
       data-peek-open={peekId ? '' : undefined}
       data-peek-reserve={reserve ? '' : undefined}
@@ -285,6 +286,15 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
   positionRef.current = position;
   // 退场动画期间面板不再接按键（点击由 .team-slide-right 的 pointer-events:none 挡掉），照 Multica isPresent
   const present = presence.state === 'open';
+  const closeAndRestoreFocus = useCallback(() => {
+    const returnFocus = panelRef.current?.contains(document.activeElement);
+    if (returnFocus && host.current) {
+      const target = targetsIn(host.current).find((element) => element.dataset.issueId === issueId);
+      const opener = target?.matches('[data-issue-open]') ? target : target?.querySelector<HTMLElement>('[data-issue-open]');
+      (opener ?? host.current).focus({ preventScroll: true });
+    }
+    close();
+  }, [close, host, issueId]);
 
   // 视图顺序跟着页面走：换任务、列表增删 / 重排（实时推送、加载更多）都重算
   useEffect(() => {
@@ -316,7 +326,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
     // 照 Multica 用 offsetLeft 取它落定后的位置
     const panelLeft = hostEl.getBoundingClientRect().left + panel.offsetLeft;
     const covered = el.getBoundingClientRect().right - (panelLeft - 16);
-    if (covered > 0) scroller.scrollBy?.({ left: covered, behavior: 'smooth' });
+    if (covered > 0) scroller.scrollBy?.({ left: covered, behavior: teamScrollBehavior() });
   }, [host, issueId]);
 
   // Esc 关、J/K/H/L 和方向键换任务。捕获阶段先拿到 Esc，免得同一下还清掉了列表的多选
@@ -331,7 +341,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || shortcutBlocked(e.target)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        close();
+        closeAndRestoreFocus();
         return;
       }
       let step = LETTER_STEPS[e.key.toUpperCase()];
@@ -351,7 +361,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, close, present]);
+  }, [open, closeAndRestoreFocus, present]);
 
   const iconButton = 'flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
   const nav = (
@@ -380,7 +390,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
         </button>
       </TeamTip>
       <TeamTip text={t('peek.close')} keys="Esc">
-        <button type="button" className={iconButton} aria-label={t('peek.close')} onClick={close}>
+        <button type="button" className={iconButton} aria-label={t('peek.close')} onClick={closeAndRestoreFocus}>
           <X className="h-4 w-4" />
         </button>
       </TeamTip>
@@ -397,6 +407,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       aria-label={t('peek.panel')}
       data-issue-peek=""
       data-state={presence.state}
+      inert={presence.state === 'closed'}
       onAnimationEnd={(e) => {
         presence.onAnimationEnd(e);
         enter.onAnimationEnd(e);
@@ -406,7 +417,11 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       {enter.entered && (
         <Suspense fallback={null}>
           <div key={shownId} className="team-swap flex min-h-0 flex-1 flex-col">
-            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: close }} />
+            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: () => {
+              const neighbor = position?.nextId ?? position?.prevId;
+              if (neighbor) open(neighbor);
+              else closeAndRestoreFocus();
+            } }} />
           </div>
         </Suspense>
       )}

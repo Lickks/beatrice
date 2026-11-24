@@ -369,6 +369,7 @@ export interface WorkingRuns {
 
 export interface RunningRun {
   id?: string;
+  usage_squad_id?: string | null;
   issue_id: string | null;
   employee_id: string;
   employee_name: string;

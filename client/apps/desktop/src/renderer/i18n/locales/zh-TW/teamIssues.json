@@ -68,6 +68,7 @@
     "none": "無優先級"
   },
   "assignee": {
+    "recent": "常用負責人",
     "none": "無負責人",
     "members": "成員",
     "employees": "數字員工",
@@ -355,10 +356,11 @@
     "ownerTransferred": "{{who}} 把 {{employee}} 的擁有者轉給了 {{to}}",
     "memberRoleChanged": "{{who}} 把 {{member}} 的角色從 {{from}} 改為 {{to}}",
     "other": "{{who}}：{{action}}",
+    "duplicateReferenceHidden": "{{who}} 更新了重複關聯",
     "duplicateMarked": "{{who}} 把這個任務標記為 {{identifier}} 的重複",
     "duplicateUnmarked": "{{who}} 取消了這個任務對 {{identifier}} 的重複標記",
     "duplicateUnmarkedTo": "{{who}} 取消了這個任務對 {{identifier}} 的重複標記，並移至「{{status}}」",
-    "duplicateUnmarkedDeleted": "移除了重複標記，{{identifier}} 已被刪除",
+    "duplicateUnmarkedDeleted": "原始任務已刪除，重複關聯已清除。",
     "duplicateAdded": "{{who}} 把 {{identifier}} 標記為這個任務的重複",
     "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記",
     "count": "{{count}} 條動態",

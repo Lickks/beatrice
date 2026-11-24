@@ -95,7 +95,7 @@ export function useProjectArchive(spaceId: string) {
     try {
       if (!options?.confirmed) {
         const targetIds = new Set(rows.map((p) => p.id));
-        const openIssues = rows.reduce((sum, p) => sum + Math.max(0, p.issue_count - p.done_count), 0);
+        const openIssues = rows.reduce((sum, p) => sum + Math.max(0, p.issue_count - p.cancelled_count - p.done_count), 0);
         const automations = await teamQueryClient.fetchQuery({ ...autopilotListOptions(spaceId), staleTime: 0, retry: false })
           .then((result) => result.filter((ap) =>
             ap.status === 'active' && ap.execution_mode === 'create_issue' && ap.project_id && targetIds.has(ap.project_id)).length,

@@ -139,8 +139,7 @@ def test_duplicate_mark_unmark_and_rules() -> None:
     e.ok("DELETE", f"/issues/{orig['id']}")
     after = e.ok("GET", f"/issues/{dup['id']}")
     assert after["status"] == "cancelled" and after["duplicate_of"] is None
-    assert ("duplicate_unmarked", {"original_id": orig["id"], "original_identifier": "ACM-1",
-                                   "reason": "original_deleted"}) in e.actions(dup["id"])
+    assert ("duplicate_unmarked", {"reason": "original_deleted"}) in e.actions(dup["id"])
 
 
 def test_issue_status_tool_duplicate_of() -> None:

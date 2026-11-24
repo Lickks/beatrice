@@ -242,16 +242,20 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
               ask: val(d.ask),
             });
       case 'duplicate_marked':
-        return t('activity.duplicateMarked', { who, identifier: val(d.original_identifier) });
+        return d.original_identifier ? t('activity.duplicateMarked', { who, identifier: val(d.original_identifier) })
+          : t('activity.duplicateReferenceHidden', { who });
       case 'duplicate_unmarked':
-        if (d.reason === 'original_deleted') return t('activity.duplicateUnmarkedDeleted', { identifier: val(d.original_identifier) });
+        if (d.reason === 'original_deleted') return t('activity.duplicateUnmarkedDeleted');
+        if (!d.original_identifier) return t('activity.duplicateReferenceHidden', { who });
         return d.to
           ? t('activity.duplicateUnmarkedTo', { who, identifier: val(d.original_identifier), status: status(d.to) })
           : t('activity.duplicateUnmarked', { who, identifier: val(d.original_identifier) });
       case 'duplicate_added':
-        return t('activity.duplicateAdded', { who, identifier: val(d.duplicate_identifier) });
+        return d.duplicate_identifier ? t('activity.duplicateAdded', { who, identifier: val(d.duplicate_identifier) })
+          : t('activity.duplicateReferenceHidden', { who });
       case 'duplicate_removed':
-        return t('activity.duplicateRemoved', { who, identifier: val(d.duplicate_identifier) });
+        return d.duplicate_identifier ? t('activity.duplicateRemoved', { who, identifier: val(d.duplicate_identifier) })
+          : t('activity.duplicateReferenceHidden', { who });
       case 'labels_changed': {
         // 合并后的起点 / 终点比出增删；名字优先用现在的，标签删了用当时记下的
         const from = (e.details.from as string[] | undefined) ?? [];

@@ -3,6 +3,7 @@
     "title": "收件箱"
   },
   "menu": {
+    "archive_all_confirmation": "將此團隊空間收件匣的所有使用中通知移到「已封存」。",
     "more": "收件箱操作",
     "view_snoozed": "查看已延後",
     "view_archived": "查看已歸檔",
@@ -59,6 +60,7 @@
     "unarchive": "取消歸檔"
   },
   "list": {
+    "back_to_inbox": "返回收件匣",
     "empty": "暫無通知",
     "archived_title": "已歸檔",
     "archived_empty": "暫無已歸檔通知",
@@ -206,6 +208,8 @@
       "all": "全部動態"
     },
     "leaving": {
+      "auto_archive_agent_trigger": "觸發員工後封存",
+      "agent_trigger_description": "成功請數位員工處理任務後，封存該任務在你的收件匣中的通知。",
       "title": "移出收件匣",
       "auto_archive": "自動封存我完成的任務",
       "description": "你完成或取消任務時，封存你在該任務上的通知。"
@@ -213,6 +217,7 @@
     "title": "收件箱通知",
     "failed": "更新通知設置失敗",
     "groups": {
+      "squad_handoffs": {"label": "小隊交接留言", "description": "接收小隊內數位員工交接工作的通知。直接提及由獨立設定控制。"},
       "assignments": {
         "label": "分配",
         "description": "你被分配或取消分配某個任務時"

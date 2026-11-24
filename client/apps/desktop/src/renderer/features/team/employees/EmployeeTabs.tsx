@@ -5,6 +5,7 @@
  * 报错只显示中文，服务端原文放 title。
  * 指令有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
+import { teamScrollBehavior } from '../components/motion';
 import { Check, Copy, Eye, EyeOff, Plus, Server, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -551,7 +552,7 @@ export function SettingsTab({
           setError(employeeError(t, e));
         } else {
           setServerTaken(draft.name.trim());
-          nameRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          nameRef.current?.scrollIntoView({ block: 'center', behavior: teamScrollBehavior() });
           nameRef.current?.focus({ preventScroll: true });
         }
         throw e;

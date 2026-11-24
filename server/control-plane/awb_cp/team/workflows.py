@@ -68,7 +68,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.issues import identifier, is_blocked, issue_view, load_issue_for_user, status_map, status_view, validate_assignee
-from awb_cp.team.statuses import BUILTIN_CATEGORY, BUILTIN_KEYS, CATEGORIES
+from awb_cp.team.statuses import BUILTIN_CATEGORY, BUILTIN_KEYS, CATEGORIES, is_terminal
 
 # ---------------------------------------------------------------------------
 # 状态库
@@ -569,7 +569,7 @@ def _handlerless_span(flow: Flow, key: str) -> dict[str, str] | None:
 def brief(
     flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
     handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
-    bound_step: str = "", moved_by: str = "",
+    bound_step: str = "", moved_by: str = "", terminal: bool = False,
 ) -> str:
     """工作流说明（Multica issueworkflow.Brief）。
 
@@ -594,7 +594,7 @@ def brief(
         title = f"{title} ({project})"
     out = [f"This project's workflow — {title}\n"]
     step_moved = bool(bound_step and bound_step != status_key)
-    span = None if observer or step_moved else _handlerless_span(flow, status_key)
+    span = None if observer or step_moved or terminal else _handlerless_span(flow, status_key)
     until = span["until"] if span else ""
     if step_moved:
         out.append(f"This run remains bound to {_status_label(name(bound_step), bound_step)}, but {ident} is now at "
@@ -634,6 +634,19 @@ def brief(
     if observer:
         out.append("\nMoving the issue into a step that hands off reassigns it to that step's handler and starts "
                    "their run.\n")
+        return "".join(out)
+
+    if terminal:
+        next_key = step.get("next_status_key")
+        back_key = step.get("back_status_key")
+        if not next_key and not back_key:
+            out.append("\nLeave the issue at its terminal status unless a member explicitly asks you to reopen it.\n")
+            return "".join(out)
+        out.append("\nYour moves:\n")
+        if next_key:
+            out.append(f"Step done      → {_status_cmd(ident, next_key)}{hands_off_to(next_key)}\n")
+        if back_key:
+            out.append(f"Needs changes  → {_status_cmd(ident, back_key)}{hands_off_to(back_key)}\n")
         return "".join(out)
 
     # 每条动作自己带「交给谁」，所以不再需要一段讲交接的开场白
@@ -686,6 +699,7 @@ def issue_brief(session: Session, flow: Flow, project: tm.TeamProject | None, is
         f"{_prefix(session, issue.space_id)}-123",
         status_name=lambda k: catalog[k].name if k in catalog else k,
         handler_name=_step_handler_name(session, project), observer=observer,
+        terminal=is_terminal(session, issue.space_id, status_key),
         assignee_name=actor_label(session, issue.assignee_type, issue.assignee_id) if observer else "",
         bound_step=bound_step, moved_by=_last_status_mover(session, issue) if bound_step else "",
     )
@@ -1486,7 +1500,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
             text = brief(flow, project_name=project.title if project else "", status_key=step["status_key"],
                          ident=f"{_prefix(session, row.space_id)}-123",
-                         status_name=lambda k: catalog[k].name if k in catalog else k, handler_name=handler_name)
+                         status_name=lambda k: catalog[k].name if k in catalog else k, handler_name=handler_name,
+                         terminal=is_terminal(session, row.space_id, step["status_key"]))
             return ok({"brief": text})
 
     @router.put("/v1/workflows/{workflow_id}/handoffs/{status_key}")

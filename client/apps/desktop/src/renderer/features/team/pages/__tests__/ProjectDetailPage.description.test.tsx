@@ -26,7 +26,7 @@ import { ProjectDetailPage } from '../ProjectDetailPage';
 const PROJECT = {
   id: 'p1', space_id: 's1', title: 'Tapeout', description: '## 目标\n\n- 旧约定', icon: '🚀', status: 'in_progress', priority: 'high',
   lead_type: 'employee', lead_id: 'e1', start_date: null, due_date: null, created_at: '2026-10-01T00:00:00Z',
-  issue_count: 0, done_count: 0, resource_count: 0,
+  issue_count: 0, cancelled_count: 0, done_count: 0, resource_count: 0,
 };
 
 function respond() {

@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get, put, upload, events } = vi.hoisted(() => ({
+const { post, get, put, upload, events, readBlobThumbnail } = vi.hoisted(() => ({
   post: vi.fn(),
+  readBlobThumbnail: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
   upload: vi.fn(),
   get: vi.fn(),
   put: vi.fn(),
@@ -18,7 +19,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, put, upload, del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, put, upload, readBlobThumbnail, del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({
   useTeamEvents: (h: (e: Record<string, unknown>) => void) => {
     events.handler = h;
@@ -353,6 +354,7 @@ it('uses thumbnails for sent comment images until the full-size preference is se
   const { container } = render(<Timeline issue={ISSUE} entries={[comment({ attachments: [attachment] })]} runs={[]} supplements={{}} onChanged={() => {}} />);
   const image = container.querySelector<HTMLElement>('[data-image-variant="thumbnail"]');
   expect(image?.style.width).toBe('160px');
+  expect(readBlobThumbnail).toHaveBeenCalledWith('b1', expect.any(AbortSignal));
   expect(image?.style.aspectRatio).toBe('2 / 1');
   act(() => setComposerPrefs({ imageLayout: 'full' }));
   expect(container.querySelector<HTMLElement>('[data-image-variant="full"]')?.style.width).toBe('640px');

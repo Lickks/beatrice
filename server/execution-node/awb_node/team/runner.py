@@ -442,15 +442,28 @@ class _SpoolQueue:
             pass
 
 
+def _redact_run_token(value: Any, token: str) -> Any:
+    if not token:
+        return value
+    if isinstance(value, str):
+        return value.replace(token, "[REDACTED TEAM TOKEN]")
+    if isinstance(value, list):
+        return [_redact_run_token(item, token) for item in value]
+    if isinstance(value, dict):
+        return {_redact_run_token(key, token): _redact_run_token(item, token) for key, item in value.items()}
+    return value
+
+
 class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
     先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。
 
     发送失败时队列原样保留、按指数退避重发；控制面明确说运行不在了（404 / 410）就停发，不再重送。"""
 
-    def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None) -> None:
+    def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None, run_token: str = "") -> None:
         self.cp = cp
         self.run_id = run_id
+        self._run_token = run_token
         spool_path = (Path(spool_dir) / f"messages-{run_id[-12:]}-{uuid.uuid4().hex[:8]}.ndjson"
                       if spool_dir is not None else None)
         #: 待重发消息：内存最多 SPOOL_MEMORY_LIMIT_BYTES，超出按序落到文件。
@@ -483,7 +496,7 @@ class MessageSink:
             return
         self._seq += 1
         self._buf.append({"seq": self._seq, "type": self._pending[0], "tool": "", "call_id": "",
-                          "content": self._pending[1], "input": None, "output": "", "output_truncated": False})
+                          "content": _redact_run_token(self._pending[1], self._run_token), "input": None, "output": "", "output_truncated": False})
         self._pending = None
 
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
@@ -500,9 +513,10 @@ class MessageSink:
             else:
                 self._seal_pending()
                 self._seq += 1
-                output, truncated = tool_output_preview(output)
+                output, truncated = tool_output_preview(_redact_run_token(output, self._run_token))
                 self._buf.append({"seq": self._seq, "type": type, "tool": tool, "call_id": call_id,
-                                  "content": content, "input": input, "output": output,
+                                  "content": _redact_run_token(content, self._run_token),
+                                  "input": _redact_run_token(input, self._run_token), "output": output,
                                   "output_truncated": truncated})
             if not self._first_visible:
                 self._first_visible = True
@@ -613,6 +627,7 @@ class RawEventSink(MessageSink):
         self.cancel_requested = False
         self.on_delivery_error: Callable[[], None] | None = None
         self._raw_finished = False
+        self._delta_suffixes: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
         self.capture_files: Callable[[str, str], Any] | None = None
         self.register_files: Callable[[dict, str], dict] | None = None
         self.register_patch: Callable[[str, str, list[str]], dict] | None = None
@@ -629,7 +644,7 @@ class RawEventSink(MessageSink):
         self._acked_seq = 0
         self._interaction_count = 0
         self._acked_interactions = 0
-        super().__init__(cp, run_id, spool_dir=None)
+        super().__init__(cp, run_id, spool_dir=None, run_token=str(payload.get("run_token") or ""))
 
     def _loop(self) -> None:
         # First output after idle leads immediately; later ordinary events share
@@ -696,9 +711,90 @@ class RawEventSink(MessageSink):
         # 简化消息只属于任务；chat 的 SDK / JSON-RPC 内容已经完整记录。
         pass
 
-    def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
+    def _redact_delta(self, event: dict[str, Any]) -> dict[str, Any]:
+        token = self._run_token
+        if not token:
+            return event
+        key: tuple[str, ...]
+        params = event.get("params")
+        method = str(event.get("method") or "")
+        codex_delta = method.endswith(("/delta", "Delta")) and isinstance(params, dict) and isinstance(params.get("delta"), str)
+        if codex_delta:
+            key = ("codex", str(params.get("threadId")), str(params.get("turnId")), str(params.get("itemId")),
+                   method, str(params.get("contentIndex")), str(params.get("summaryIndex")))
+            delta = params["delta"]
+            target = "delta"
+        else:
+            stream = event.get("event")
+            if not isinstance(stream, dict) or stream.get("type") != "content_block_delta":
+                return event
+            payload = stream.get("delta")
+            if not isinstance(payload, dict):
+                return event
+            target = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(
+                payload.get("type"), "",
+            )
+            delta = payload.get(target)
+            if not isinstance(delta, str):
+                return event
+            key = ("claude", str(event.get("parent_tool_use_id")), str(stream.get("index")), target)
+
+        def with_delta(value: str) -> dict[str, Any]:
+            if codex_delta:
+                return {**event, "params": {**params, target: value}}
+            return {**event, "event": {**stream, "delta": {**payload, target: value}}}
+
+        pending = self._delta_suffixes.pop(key, None)
+        delta = _redact_run_token((pending[0] if pending else "") + delta, token)
+        for size in range(min(len(delta), len(token) - 1), 0, -1):
+            if delta.endswith(token[:size]):
+                suffix = delta[-size:]
+                closing = suffix if size < 4 else "[REDACTED TEAM TOKEN]"
+                self._delta_suffixes[key] = (suffix, with_delta(closing))
+                delta = delta[:-size]
+                break
+        if len(self._delta_suffixes) > 128:
+            self._delta_suffixes.pop(next(iter(self._delta_suffixes)))
+        return with_delta(delta)
+
+    def _queue_raw_event(self, event: dict[str, Any], direction: str) -> None:
         from datetime import datetime, timezone
 
+        self._seq += 1
+        self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
+            "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
+            "direction": direction, "event": _redact_run_token(event, self._run_token),
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+
+    def _finish_delta_streams(self, event: dict[str, Any] | None = None) -> None:
+        method = (event or {}).get("method")
+        kind = (event or {}).get("type")
+        native = (event or {}).get("event")
+        keys = []
+        if event is None or kind in ("team_run_finished", "result"):
+            keys = list(self._delta_suffixes)
+        elif method in ("item/completed", "turn/completed"):
+            params = (event or {}).get("params") or {}
+            thread_id = str(params.get("threadId"))
+            if method == "item/completed":
+                item_id = (params.get("item") or {}).get("id")
+                if item_id:
+                    keys = [key for key in self._delta_suffixes
+                            if key[0] == "codex" and key[1] == thread_id and key[3] == str(item_id)]
+            else:
+                turn_id = (params.get("turn") or {}).get("id") or params.get("turnId")
+                if turn_id:
+                    keys = [key for key in self._delta_suffixes if key[:3] == ("codex", thread_id, str(turn_id))]
+        elif isinstance(native, dict) and native.get("type") in ("content_block_start", "content_block_stop", "message_stop"):
+            parent_id = str((event or {}).get("parent_tool_use_id"))
+            keys = [key for key in self._delta_suffixes
+                    if key[:2] == ("claude", parent_id)
+                    and (native.get("type") == "message_stop" or key[2] == str(native.get("index")))]
+        for key in keys:
+            _, tail = self._delta_suffixes.pop(key)
+            self._queue_raw_event(tail, "inbound")
+
+    def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
         if self.turn_changes is not None and not str(event.get("type", "")).startswith("team_"):
             self.turn_changes.observe(event)
         if self.payload["engine"] == "codex":
@@ -712,20 +808,18 @@ class RawEventSink(MessageSink):
         with self._lock:
             if self._raw_finished:
                 return
+            self._finish_delta_streams(event)
             if event.get("type") == "team_run_finished":
                 self._raw_finished = True
             if event.get("type") in ("team_run_finished", "result", "control_request", "control_response", "error") or event.get("method") in ("turn/completed", "error"):
                 self._urgent_seq = self._seq + 1
-            self._seq += 1
-            self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
-                "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
-                "direction": direction, "event": event,
-                "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+            self._queue_raw_event(self._redact_delta(event), direction)
         self._wake.set()
 
     def interaction(self, request_id: Any, kind: str, request: dict[str, Any], *, status: str) -> None:
         with self._lock:
-            self._interaction_buf.append({"request_id": request_id, "kind": kind, "request": request,
+            self._interaction_buf.append({"request_id": request_id, "kind": kind,
+                                          "request": _redact_run_token(request, self._run_token),
                                           "status": status})
             self._interaction_count += 1
         self._wake.set()
@@ -793,6 +887,8 @@ class RawEventSink(MessageSink):
                     return
 
     def close(self) -> None:
+        with self._lock:
+            self._finish_delta_streams()
         self._stop.set()
         self._wake.set()
         self._thread.join(35)
@@ -941,7 +1037,8 @@ class RunExecution(threading.Thread):
         spool_dir = spool() if callable(spool) else None
         sink = (RawEventSink(self.runner.cp, self.payload, spool_dir=spool_dir)
                 if self.payload.get("chat_id")
-                else MessageSink(self.runner.cp, self.run_id, spool_dir=spool_dir))
+                else MessageSink(self.runner.cp, self.run_id, spool_dir=spool_dir,
+                                 run_token=str(self.payload.get("run_token") or "")))
         self.sink = sink
         if isinstance(sink, RawEventSink):
             sink.on_delivery_error = self.cancel
@@ -1137,9 +1234,10 @@ class RunExecution(threading.Thread):
             if self.cancelled.is_set() or result.interrupted:
                 self._report_final("complete", {**body, "output": result.output})
             elif result.failure_reason:
-                log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, (result.error or "")[:500])
+                safe_error = _redact_run_token(result.error or "", str(self.payload.get("run_token") or ""))
+                log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, safe_error[:500])
                 self._report_final("fail", {**body, "failure_reason": result.failure_reason,
-                                            "error": result.error or ""})
+                                            "error": safe_error})
             else:
                 # 正文里的本地图先换成团队附件：路径只在工作区里有效，团队里的人读不到
                 output = guarded("inline reply images", lambda: inline_local_images(
@@ -1156,6 +1254,9 @@ class RunExecution(threading.Thread):
     def _report_final(self, kind: str, body: dict[str, Any]) -> None:
         """完成 / 失败上报：控制面连不上、限流、5xx 时退避重发，别为一次网络抖动整轮重跑。
         重发期间运行仍是 running 状态报在长轮询里，控制面不会判它丢了；控制面按运行号幂等接收。"""
+        token = str(self.payload.get("run_token") or "")
+        body = {key: value if key == "run_token" else _redact_run_token(value, token)
+                for key, value in body.items()}
         deadline = time.monotonic() + FINAL_REPORT_RETRY_SEC
         attempt = 0
         while True:

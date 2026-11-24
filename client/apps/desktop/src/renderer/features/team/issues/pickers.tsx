@@ -69,6 +69,7 @@ export interface PickerOption {
   label: string;
   icon?: ReactNode;
   group?: string;
+  recent?: boolean;
   disabled?: boolean;
   hint?: string;
   /** 右侧的附加说明（如状态菜单里「交给谁」） */
@@ -83,6 +84,12 @@ const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.key
 /** 名字包含，或拼音（全拼、首字母、混拼）匹配，所以输入 zs / zhangsan 能找到「张三」 */
 export const matches = (label: string, q: string) =>
   label.toLowerCase().includes(q) || matchesPinyin(label, q);
+
+export function shownPickerOptions(options: PickerOption[], query: string): PickerOption[] {
+  if (query) return options.filter((option) => !option.recent && matches(option.label, query));
+  const recent = new Set(options.filter((option) => option.recent).map((option) => option.value));
+  return options.filter((option) => option.recent || !recent.has(option.value));
+}
 
 export function OptionsPicker({
   trigger,
@@ -148,7 +155,7 @@ export function OptionsPicker({
   const [query, setQuery] = useState('');
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => matches(o.label, q)) : options;
+    return shownPickerOptions(options, q);
   }, [options, query]);
   // 键盘高亮：下标对着「可选的行」（disabled 的跳过），-1 = 没有高亮
   const live = shown.filter((o) => !o.disabled);
@@ -539,10 +546,12 @@ export function PriorityPicker({
 
 /** 小队派活实际是派给 leader：leader 我调用不了，小队也不能选。 */
 export function squadBlocked(employees: TeamEmployeeLite[], squad: TeamSquadLite): boolean {
-  return employees.find((e) => e.id === squad.leader_id)?.can_invoke === false;
+  const leader = employees.find((employee) => employee.id === squad.leader_id);
+  return !leader || leader.can_invoke === false;
 }
 
 interface AssigneePickerProps {
+  trackPick?: boolean;
   type: ActorType | null;
   id: string | null;
   onChange: (type: ActorType | null, id: string | null) => void;
@@ -582,15 +591,38 @@ export function AssigneePicker(props: AssigneePickerProps) {
   );
 }
 
-/** 负责人能选的成员、数字员工、小队（选择器和任务菜单的「负责人」子菜单共用）；各组内按派活次数排 */
+function manualAssigneePicks(spaceId: string, userId: string | undefined): string[] {
+  if (!userId || !spaceId) return [];
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(`team.assigneePicks:${userId}:${spaceId}`) || '[]');
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string').slice(-100) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function useRecordAssigneePick() {
+  const { spaceId, me } = useIssueCatalog();
+  return (key: string) => {
+    if (!spaceId || !me?.user_id || key === 'none') return;
+    const latest = [...manualAssigneePicks(spaceId, me.user_id), key].slice(-100);
+    try {
+      localStorage.setItem(`team.assigneePicks:${me.user_id}:${spaceId}`, JSON.stringify(latest));
+    } catch {
+      return;
+    }
+  };
+}
+
+/** 负责人能选的成员、数字员工、小队。 */
 export function useAssigneeOptions({ allowNone = true, squads = true }: { allowNone?: boolean; squads?: boolean } = {}): PickerOption[] {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  // 照 Multica：成员、数字员工、小队各组内按我派活给它的次数排，常用的在前（次数相同保持原顺序）
-  const byUse = <T,>(rows: T[], key: (row: T) => string) =>
-    [...rows].sort(
-      (a, b) => (catalog.frequency?.get(key(b)) ?? 0) - (catalog.frequency?.get(key(a)) ?? 0),
-    );
+  const counts = new Map<string, number>();
+  for (const key of manualAssigneePicks(catalog.spaceId, catalog.me?.user_id).reverse()) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const recentOrder = [...counts].sort((a, b) => b[1] - a[1]);
   const options: PickerOption[] = [];
   if (allowNone)
     options.push({
@@ -599,7 +631,7 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
       icon: <CircleUser className="h-4 w-4" />,
       empty: true,
     });
-  for (const m of byUse(catalog.members, (x) => `member:${x.user_id}`)) {
+  for (const m of catalog.members) {
     const name = m.display_name || m.username;
     options.push({
       value: `member:${m.user_id}`,
@@ -608,10 +640,7 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
       icon: <ActorAvatar name={name} type="member" id={m.user_id} />,
     });
   }
-  for (const e of byUse(
-    catalog.employees.filter((x) => !x.archived_at),
-    (x) => `employee:${x.id}`,
-  )) {
+  for (const e of catalog.employees.filter((x) => !x.archived_at)) {
     options.push({
       value: `employee:${e.id}`,
       label: e.name,
@@ -621,7 +650,7 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
       hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
     });
   }
-  for (const s of squads ? byUse(catalog.squads, (x) => `squad:${x.id}`) : []) {
+  for (const s of squads ? catalog.squads : []) {
     const blocked = squadBlocked(catalog.employees, s);
     options.push({
       value: `squad:${s.id}`,
@@ -632,7 +661,9 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
       hint: blocked ? t('assignee.noAccess') : undefined,
     });
   }
-  return options;
+  const eligible = new Map(options.filter((option) => !option.disabled).map((option) => [option.value, option]));
+  const recent = recentOrder.flatMap(([key]) => eligible.get(key) ?? []).slice(0, 3);
+  return [...recent.map((option) => ({ ...option, group: t('assignee.recent'), recent: true })), ...options];
 }
 
 function AssigneePickerImpl({
@@ -642,6 +673,7 @@ function AssigneePickerImpl({
   trigger,
   allowNone = true,
   squads = true,
+  trackPick = true,
   ariaLabel,
   open,
   onOpenChange,
@@ -649,6 +681,7 @@ function AssigneePickerImpl({
 }: AssigneePickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
   const options = useAssigneeOptions({ allowNone, squads });
+  const recordPick = useRecordAssigneePick();
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
@@ -659,6 +692,7 @@ function AssigneePickerImpl({
       selected={[type && id ? `${type}:${id}` : 'none']}
       onSelect={(v) => {
         if (v === 'none') return onChange(null, null);
+        if (trackPick && v !== `${type}:${id}`) recordPick(v);
         const [kind, ...rest] = v.split(':');
         onChange(kind as ActorType, rest.join(':'));
       }}

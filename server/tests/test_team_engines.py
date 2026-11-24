@@ -325,6 +325,8 @@ def test_codex_resume_miss_is_resume_invalid_not_silent_fresh() -> None:
 
 
 def test_classify_error() -> None:
+    assert classify_error("Quota exceeded for tokens per minute (TPM)") == "agent_error.provider_capacity_or_rate_limit"
+    assert classify_error("429 Request too large for this model (TPM)") == "agent_error.context_overflow"
     assert classify_error("No conversation found with session ID: 01a177d4-4030-7950-b231-cc2f8b226025") == "resume_invalid"
     assert classify_error('["No conversation found with session ID: x-502-y"]') == "resume_invalid"
     assert classify_error("API Error: 529 overloaded") == "agent_error.provider_capacity_or_rate_limit"

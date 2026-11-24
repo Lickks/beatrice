@@ -325,6 +325,18 @@ def _context_receipt(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def usage_squad_id(session: Session, run: tm.TeamRun) -> str | None:
+    space_id = run.space_id
+    visited: set[str] = set()
+    while run is not None and run.space_id == space_id and run.id not in visited:
+        visited.add(run.id)
+        if squad_id := (run.context_json or {}).get("usage_squad_id") or run.squad_id:
+            return squad_id
+        source_id = run.delegated_from_run_id or run.handoff_source_run_id or run.retry_of_run_id
+        run = session.get(tm.TeamRun, source_id) if source_id else None
+    return None
+
+
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     timeline_output = None
@@ -351,6 +363,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "trigger_summary": run.trigger_summary,
         "is_leader": bool(run.is_leader),
         "squad_id": run.squad_id,
+        "usage_squad_id": (run.context_json or {}).get("usage_squad_id") or run.squad_id,
         "attempt": run.attempt,
         "max_attempts": run.max_attempts,
         "retry_of_run_id": run.retry_of_run_id,
@@ -504,11 +517,21 @@ class RunService:
         goal_id: str | None = None,
         delegated_from_run_id: str | None = None,
         handoff_source_run_id: str | None = None,
+        usage_parent_run_id: str | None = None,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
+        context.pop("usage_squad_id", None)
+        usage_squad = squad_id
+        source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
+        if not usage_squad and source_id:
+            source = session.get(tm.TeamRun, source_id)
+            if source is not None and source.space_id == employee.space_id:
+                usage_squad = usage_squad_id(session, source)
+        if usage_squad:
+            context["usage_squad_id"] = usage_squad
         if chat_id:
             from awb_cp.team.chat_native import locked_chat
             chat = locked_chat(session, chat_id)
@@ -570,6 +593,7 @@ class RunService:
                 if is_leader and squad_id:
                     pending.is_leader = True
                     pending.squad_id = squad_id
+                    pending.context_json = {**(pending.context_json or {}), "usage_squad_id": squad_id}
                 if trigger_comment_id and trigger_comment_id != pending.trigger_comment_id:
                     coalesced = [c for c in (pending.coalesced_comment_ids_json or []) if c != trigger_comment_id]
                     if pending.trigger_comment_id:
@@ -686,7 +710,7 @@ class RunService:
             for sup in replay:
                 self.enqueue(session, employee_id=run.employee_id, trigger_source="mention", issue_id=run.issue_id,
                              trigger_comment_id=sup.comment_id, is_leader=run.is_leader, squad_id=run.squad_id,
-                             originator_user_id=run.originator_user_id)
+                             originator_user_id=run.originator_user_id, usage_parent_run_id=run.id)
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=prev)
 
     def _revoke_tokens(self, session: Session, run_id: str) -> None:
@@ -796,9 +820,12 @@ class RunService:
                 tm.TeamRun.comment_thread_id == "", tm.TeamRun.status.in_(PENDING))):
             self._set_status(session, run, "cancelled", failure_reason="cancelled", completed_at=iso(),
                              cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
-        return self.enqueue(session, employee_id=employee.user_id, trigger_source="rerun", issue_id=issue.id,
-                            is_leader=squad is not None, squad_id=squad.id if squad else None,
-                            originator_user_id=originator_user_id, force_fresh_session=True)
+        result = self.enqueue(session, employee_id=employee.user_id, trigger_source="rerun", issue_id=issue.id,
+                              is_leader=squad is not None, squad_id=squad.id if squad else None,
+                              originator_user_id=originator_user_id, force_fresh_session=True)
+        from awb_cp.team.inbox import archive_on_agent_trigger
+        archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
+        return result
 
     def steer(self, session: Session, run: tm.TeamRun, comment: tm.TeamComment, author_id: str) -> tm.TeamRunSupplement | None:
         """把评论绑成运行中这一轮的插话（人在评论框里选的，或数字员工 @ 它）；运行不在跑就返回 None（调用方走普通触发）。"""
@@ -1676,7 +1703,8 @@ class RunService:
                 continue
             self.enqueue(session, employee_id=run.employee_id, trigger_source="conversation_continuation",
                          issue_id=run.issue_id, trigger_comment_id=comment_id,
-                         originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id)
+                         originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id,
+                         usage_parent_run_id=run.id)
 
     def ack_supplement(self, node_id: str, supplement_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:

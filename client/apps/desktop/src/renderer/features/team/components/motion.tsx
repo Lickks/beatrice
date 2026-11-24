@@ -297,3 +297,8 @@ export function NavigationProgress() {
     </div>
   );
 }
+
+
+export function teamScrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}

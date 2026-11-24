@@ -20,6 +20,7 @@ import { revisionApi } from '../employees/revisions';
 import { workspaceKeys } from './queries';
 import { employeeApi, type EmployeeRun, type TeamEmployee } from '../employees/types';
 import type { DailyUsage, EmployeeUsage, EmployeeUsageDetail, FailedRunsPage, FailureByEmployee, FailureDaily } from '../usage/model';
+import type { SquadUsage } from '../usage/model';
 import { viewerTz } from '../usage/model';
 import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
 import { mcpApi } from '../mcp/mcp';
@@ -458,6 +459,7 @@ export interface UsagePageData {
   projectId: string;
   daily: DailyUsage[];
   byEmployee: EmployeeUsage[];
+  bySquad: SquadUsage[];
   failuresDaily: FailureDaily[];
   failuresByEmployee: FailureByEmployee[];
   failedRuns: FailedRunsPage;
@@ -470,14 +472,14 @@ export const usagePageOptions = (spaceId: string, days: number, projectId: strin
     queryFn: async (): Promise<UsagePageData> => {
       // 一次请求拿齐五张图：服务端窗口内的运行只读一遍
       const page = await teamApi.get<{
-        daily: DailyUsage[]; by_employee: EmployeeUsage[]; failures_daily: FailureDaily[];
+        daily: DailyUsage[]; by_employee: EmployeeUsage[]; by_squad: SquadUsage[]; failures_daily: FailureDaily[];
         failures_by_employee: FailureByEmployee[]; failed_runs: FailedRunsPage;
       }>(`${base(spaceId)}/usage/overview${qs({ days, project_id: projectId || undefined, tz: viewerTz() })}`);
       const runs = page?.failed_runs;
       return {
         days,
         projectId,
-        daily: array(page?.daily), byEmployee: array(page?.by_employee), failuresDaily: array(page?.failures_daily),
+        daily: array(page?.daily), byEmployee: array(page?.by_employee), bySquad: array(page?.by_squad), failuresDaily: array(page?.failures_daily),
         failuresByEmployee: array(page?.failures_by_employee),
         failedRuns: runs && Array.isArray(runs.runs) ? { runs: runs.runs, hidden: array(runs.hidden) } : NO_RUNS,
       };

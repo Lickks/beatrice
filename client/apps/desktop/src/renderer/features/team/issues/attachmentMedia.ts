@@ -17,6 +17,11 @@ export function blobObjectUrl(blobId: string, contentType: string): Promise<stri
   return loadBlob(blobId, contentType).then((blob) => URL.createObjectURL(blob));
 }
 
+export function thumbnailBlob(blobId: string, signal: AbortSignal): Promise<Blob> {
+  return teamApi.readBlobThumbnail(blobId, signal)
+    .then((bytes) => new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/webp' }));
+}
+
 function probe(url: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -84,8 +89,8 @@ export function useImageThumb(
     };
     const loadOriginal = () => blobObjectUrl(blobId, contentType).then(measure);
     const load = thumbnail
-      ? teamApi.readBlobThumbnail(blobId, controller.signal)
-        .then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/webp' })))
+      ? thumbnailBlob(blobId, controller.signal)
+        .then((blob) => URL.createObjectURL(blob))
         .then(measure)
         .catch((error) => {
           const { status, code } = decodeTeamError(error);

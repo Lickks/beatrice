@@ -288,7 +288,9 @@ def _available_commands(f: _Facts) -> str:
         "`description` string, with real line breaks. A file for it: `attachment_upload` first, then pass the returned "
         "`blob_id`s as `attachment_ids`.\n"
         "- `issue_update {issue_id, [title], [description], [priority], [status], [assignee], [parent], [stage], "
-        "[project], [due_date]}` — update fields; pass `parent: \"\"` to clear parent.\n"
+        "[project], [due_date], [expected_revision]}` — update fields. When changing the description, pass "
+        "`expected_revision` from the same `issue_get` that supplied the text. On conflict, re-read and merge. "
+        "Pass `parent: \"\"` to clear parent.\n"
         "- `issue_assign {issue_id, to | to_id | unassign}` — change ownership; assigning to a digital employee can "
         "start a run.\n"
     )
@@ -553,6 +555,8 @@ def _workflow_issue(f: _Facts, has_custom_statuses: bool) -> str:
         "run that read instead of the scan. Only those explicit reports waive it — a message that simply says nothing "
         "about the rest of the issue has not checked, and you still run the scan, and when you do, its "
         "`last_activity_at` is what shows you which threads moved.\n"
+        "   Send the required issue and comment reads together in the same model turn when their inputs are known. "
+        "Do not truncate the responses. Expand additional threads after the scan identifies them.\n"
     )
     step3_rest = (
         "the task within your Agent Identity boundaries (`## Instruction Precedence` lists the actions Agent Identity "
@@ -771,7 +775,7 @@ def _resume_anchor(f: _Facts, resume: dict[str, Any] | None) -> tm.TeamRun | Non
 def _issue_state_hint(f: _Facts, anchor: tm.TeamRun | None, resumed: bool) -> str:
     """Multica BuildIssueStateHint。比较的是标题和正文（快照里 title + description_sha256）。"""
     read = call("issue_get", issue_id=f.ident)
-    cold = f"Start by running {read} to understand your task, then decide how to proceed.\n\n"
+    cold = f"Read the issue with {read} in the same turn as the independent comment reads below.\n\n"
     prev = dict(anchor.issue_snapshot_json or {}) if anchor is not None else {}
     if not resumed or f.issue is None or "description_sha256" not in prev:
         return cold

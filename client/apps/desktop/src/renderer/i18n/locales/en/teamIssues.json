@@ -68,6 +68,7 @@
     "none": "No priority"
   },
   "assignee": {
+    "recent": "Frequent picks",
     "none": "No assignee",
     "members": "Members",
     "employees": "Digital employees",
@@ -361,10 +362,11 @@
     "ownerTransferred": "{{who}} transferred ownership of {{employee}} to {{to}}",
     "memberRoleChanged": "{{who}} changed {{member}}'s role from {{from}} to {{to}}",
     "other": "{{who}}: {{action}}",
+    "duplicateReferenceHidden": "{{who}} changed a duplicate link",
     "duplicateMarked": "{{who}} marked this issue as a duplicate of {{identifier}}",
     "duplicateUnmarked": "{{who}} unmarked this issue as a duplicate of {{identifier}}",
     "duplicateUnmarkedTo": "{{who}} unmarked this issue as a duplicate of {{identifier}} and moved it to {{status}}",
-    "duplicateUnmarkedDeleted": "Removed the duplicate mark, {{identifier}} was deleted",
+    "duplicateUnmarkedDeleted": "Removed the duplicate link because the original issue was deleted.",
     "duplicateAdded": "{{who}} marked {{identifier}} as a duplicate of this issue",
     "duplicateRemoved": "{{who}} unmarked {{identifier}} as a duplicate of this issue",
     "count": "{{count}} activities",

@@ -840,3 +840,20 @@ def test_manual_trigger_on_a_fired_one_time_rule_is_refused() -> None:
     assert r.status_code == 400 and "already fired" in r.text
     e.tick()
     assert len(e.runs(i, trigger_source="wakeup")) == 1
+
+
+def test_once_rule_survives_its_employee_event_and_waits_for_a_member() -> None:
+    e = Env()
+    issue_id = e.issue()["id"]
+    source, _ = e.run_token(issue_id)
+    rule = e.tool(source, "issue_wakeup_create", {"issue_id": issue_id, "event": "comment.created",
+                                                  "mode": "once", "instruction": "reply to next external event"})
+    assert rule.status_code == 200
+    rule_id = rule.json()["result"]["id"]
+    same_employee, _ = e.run_token(issue_id)
+    assert e.tool(same_employee, "issue_comment_add", {"issue_id": issue_id, "content": "from myself"}).status_code == 200
+    e.tick()
+    assert e.rule(rule_id).enabled and not e.runs(issue_id, trigger_source="wakeup")
+    e.comment(issue_id, "from a member", e.bob)
+    e.tick()
+    assert not e.rule(rule_id).enabled and len(e.runs(issue_id, trigger_source="wakeup")) == 1

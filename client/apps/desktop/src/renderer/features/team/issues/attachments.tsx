@@ -417,7 +417,7 @@ function AttachmentItem({
   const { downloading, download } = useAttachmentDownload(`blob:${a.blob_id}`);
   const downloadLabel = t(downloading ? 'attachment.downloading' : 'attachment.download');
   const image = isThumbnailable(a);
-  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image);
+  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image, { thumbnail: imageLayout === 'thumbnails' });
   const buttons = (
     <>
       <TeamTip text={downloadLabel}>

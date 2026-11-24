@@ -88,7 +88,7 @@ NOTIF_GROUP = {
 PREF_GROUPS = tuple(dict.fromkeys(NOTIF_GROUP.values()))
 PREF_DEFAULTS = {"status_changes": "muted"}
 #: chat_replies 和 system_notifications 由桌面读取，只控制角落提醒
-PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies", "auto_archive_completed", "others_issues")
+PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies", "auto_archive_completed", "auto_archive_agent_trigger", "squad_handoffs", "others_issues")
 PASSIVE_SUBSCRIPTIONS = frozenset({"creator", "assignee", "commenter", "mentioned"})
 #: 只有状态变化会冒泡到父任务的订阅者
 PARENT_BUBBLE = {"status_changed"}
@@ -436,6 +436,9 @@ def _notify_issue_subscribers(
         uid = sub.user_id
         if uid == actor_id or uid in exclude:
             continue
+        if (notif_type == "new_comment" and details.get("squad_handoff")
+                and _prefs(session, issue.space_id, uid).get("squad_handoffs") == "muted"):
+            continue
         delivery = _subscription_delivery(session, subscription_issue, sub, owner_id)
         if delivery == "delegated":
             # 目标下的任务归负责人验收，代理人只收提及（ADR-0047）。
@@ -502,6 +505,20 @@ def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Menti
 def _publish_batch(session: Session, space_id: str, counts: dict[str, int], **payload: Any) -> None:
     for recipient_id, count in counts.items():
         publish(session, "inbox:batch", {**payload, "count": count}, space_id=space_id, user_id=recipient_id)
+
+
+def archive_on_agent_trigger(session: Session, issue: tm.TeamIssue, actor_type: str,
+                             actor_id: str, result: dict[str, Any]) -> None:
+    if actor_type != ACTOR_MEMBER or result.get("status") not in ("queued", "deferred", "coalesced", "steered"):
+        return
+    if result.get("status") != "steered" and not result.get("run_id"):
+        return
+    if _prefs(session, issue.space_id, actor_id).get("auto_archive_agent_trigger") != "all":
+        return
+    count = _archive_issue_notifications(session, issue.id, issue.space_id, actor_id)
+    if count:
+        _publish_batch(session, issue.space_id, {actor_id: count}, action="archive", issue_id=issue.id,
+                       reason="agent_triggered")
 
 
 def _archive_task_failed(session: Session, issue: tm.TeamIssue) -> None:
@@ -762,14 +779,51 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
             _notify_mentions(session, issue, added, skip={actor_id}, details={}, **common)
 
 
+def _squad_handoff(session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
+                   mentions: list[Any]) -> bool:
+    if comment.author_type != ACTOR_EMPLOYEE or any(m.type in (ACTOR_MEMBER, "all") for m in mentions):
+        return False
+    run = session.get(tm.TeamRun, comment.source_run_id) if comment.source_run_id else None
+    if run is not None and (run.space_id != issue.space_id or run.issue_id != issue.id
+                            or run.employee_id != comment.author_id):
+        return False
+    for ref in (comment.parent_id, run.trigger_comment_id if run else None):
+        replied_to = session.get(tm.TeamComment, ref) if ref else None
+        if replied_to is not None and replied_to.issue_id == issue.id and replied_to.author_type == ACTOR_MEMBER:
+            return False
+    source = run
+    seen: set[str] = set()
+    squad_id = None
+    while (source is not None and source.space_id == issue.space_id and source.issue_id == issue.id
+           and source.id not in seen and len(seen) < 64):
+        seen.add(source.id)
+        if source.is_leader and source.squad_id:
+            squad_id = source.squad_id
+            break
+        source = session.get(tm.TeamRun, source.delegated_from_run_id) if source.delegated_from_run_id else None
+    if not squad_id and issue.assignee_type == ACTOR_SQUAD:
+        squad_id = issue.assignee_id
+    squad = session.get(tm.TeamSquad, squad_id) if squad_id else None
+    if squad is None or squad.space_id != issue.space_id or squad.archived_at:
+        return False
+    if squad.leader_id == comment.author_id:
+        return any(mention.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for mention in mentions)
+    if run is not None and source is not None and run.delegated_from_run_id == source.id and source.squad_id == squad.id:
+        return True
+    return session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, comment.author_id)) is not None
+
+
 def on_comment_created(session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str,
                        actor_id: str, **_: Any) -> None:
     if comment.author_type == ACTOR_SYSTEM:
         return
     subscribe(session, issue.id, comment.author_id, "commenter")
     details = {"comment_id": comment.id}
-    mentioned = _notify_mentions(session, issue, parse_mentions(comment.content), actor_type=actor_type,
+    mentions = parse_mentions(comment.content)
+    mentioned = _notify_mentions(session, issue, mentions, actor_type=actor_type,
                                  actor_id=actor_id, skip={actor_id}, details=details, body=comment.content)
+    if _squad_handoff(session, issue, comment, mentions):
+        details = {**details, "squad_handoff": True}
     notify_subscribers(session, issue, "new_comment", body=comment.content, details=details,
                        actor_type=actor_type, actor_id=actor_id, exclude=mentioned)
 

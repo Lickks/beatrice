@@ -163,7 +163,7 @@ function ProjectCard({ id, label }: { id: string; label: string }) {
           )}
         </Row>
         <Row label={t('hoverCard.issues')}>
-          {t('hoverCard.issueProgress', { done: project.done_count, total: project.issue_count })}
+          {t('hoverCard.issueProgress', { done: project.done_count, total: project.issue_count - project.cancelled_count })}
         </Row>
       </dl>
     </div>

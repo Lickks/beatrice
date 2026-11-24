@@ -70,7 +70,7 @@ function ProjectBoardIssues({ spaceId, filters }: { spaceId: string; filters: Is
 const PROJECT = {
   id: 'p1', space_id: 's1', title: 'Tapeout', description: 'goal', icon: '🚀', status: 'in_progress', priority: 'high',
   lead_type: 'employee', lead_id: 'e1', start_date: null, due_date: null, created_at: '2026-10-01T00:00:00Z',
-  issue_count: 3, done_count: 1, resource_count: 2,
+  issue_count: 3, cancelled_count: 0, done_count: 1, resource_count: 2,
 };
 const RESOURCES = [
   { id: 'r1', project_id: 'p1', kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/chip.git', ref: 'main' }, label: '', position: 0 },
@@ -306,7 +306,7 @@ describe('ProjectsPage', () => {
   });
 
   const SECOND = { ...PROJECT, id: 'p2', title: 'Alpha', status: 'planned', priority: 'low', lead_type: null, lead_id: null,
-    created_at: '2026-09-01T00:00:00Z', issue_count: 0, done_count: 0 };
+    created_at: '2026-09-01T00:00:00Z', issue_count: 0, cancelled_count: 0, done_count: 0 };
   const titles = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].textContent?.replace('🚀', ''));
 
   it('filters by status / priority / lead, sorts by clicking a header, hides columns (Multica projects toolbar)', async () => {
@@ -514,7 +514,7 @@ describe('ProjectsPage', () => {
   });
 
   it('archives an empty project with no active automations and exposes a working Undo', async () => {
-    const project = { ...PROJECT, issue_count: 0, done_count: 0 };
+    const project = { ...PROJECT, issue_count: 0, cancelled_count: 0, done_count: 0 };
     respond('member', {
       '/team/v1/spaces/s1/projects': [project],
       '/team/v1/spaces/s1/autopilots': [{ project_id: project.id, status: 'active', execution_mode: 'run_only' }],

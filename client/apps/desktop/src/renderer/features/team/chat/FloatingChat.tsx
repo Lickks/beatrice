@@ -103,6 +103,7 @@ function FloatingPanel({ spaceId, presence, onChatChange }: { spaceId: string; p
         enter.ref(el);
       }}
       data-state={presence.state}
+      inert={presence.state === 'closed'}
       onAnimationEnd={(e) => {
         presence.onAnimationEnd(e);
         enter.onAnimationEnd(e);

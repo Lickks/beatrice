@@ -381,7 +381,7 @@ export function ProjectDetailPage() {
       </Section>
       {project.issue_count > 0 && (
         <Section title={t('field.progress')}>
-          <ProgressBar done={project.done_count} total={project.issue_count} wide />
+          <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
           <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
         </Section>
       )}
@@ -462,7 +462,7 @@ export function ProjectDetailPage() {
           <WhenAsideHidden>
             <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
               <div className="w-48">
-                <ProgressBar done={project.done_count} total={project.issue_count} wide />
+                <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
               </div>
               <FailedIssues
                 issues={issues}

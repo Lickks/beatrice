@@ -395,10 +395,10 @@ def _issue_result(session: Session, ctx: TeamContext, ident: RunIdentity, issue:
 
 
 def _update(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.TeamIssue, fields: dict[str, Any],
-            no_start: bool = False) -> dict[str, Any]:
+            no_start: bool = False, *, expected_revision: int | None = None) -> dict[str, Any]:
     outcomes: list[Any] = []
     _svc(ctx, "issues", "update_issue")(session, ctx, issue.id, fields=fields, suppress_run=bool(no_start),
-                                        run_id=ident.run_id, outcomes=outcomes, **_actor(ident))
+                                        run_id=ident.run_id, outcomes=outcomes, expected_revision=expected_revision, **_actor(ident))
     return _issue_result(session, ctx, ident, issue, outcomes)
 
 
@@ -785,13 +785,20 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 @_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update). Setting "
        "status blocked must also say who unblocks it and what they must do, or which issue it waits on. "
+       "When changing description, pass expected_revision from the issue_get response that supplied the description. "
+       "If it conflicts, re-read and reconcile the latest text before retrying. "
        "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.", {
     "issue_id": _ISSUE_REF, **_ISSUE_WRITE_PROPS, "position": _p("number", "Board position"),
+    "expected_revision": _p("integer", "Revision from issue_get; required when changing description", minimum=1),
     "duplicate_of": _DUPLICATE_OF},
     required=("issue_id",))
 def issue_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    return _update(session, ctx, ident, issue, _issue_fields(session, ctx, ident, args), args.get("no_start", False))
+    revision = args.get("expected_revision")
+    if "description" in args and revision is None:
+        raise _bad("expected_revision from issue_get is required to update the description")
+    return _update(session, ctx, ident, issue, _issue_fields(session, ctx, ident, args),
+                   args.get("no_start", False), expected_revision=revision)
 
 
 @_tool("issue_assign", "issue", "Assign or unassign (multica issue assign). Give exactly one of to / to_id / "
@@ -1083,6 +1090,7 @@ def issue_comment_list(session: Session, ctx: TeamContext, ident: RunIdentity, a
            "issue_id": _ISSUE_REF,
            "content": _p("string", "Markdown body"),
            "parent": _p("string", "Comment id to reply to"),
+           "request_id": _p("string", "Stable ID for this submission. Reuse it only when retrying the same comment", maxLength=128),
            "type": _p("string", "comment (default) or progress_update", enum=["comment", "progress_update"]),
            "attachment_ids": _ISSUE_WRITE_PROPS["attachment_ids"],
        }, required=("issue_id", "content"))
@@ -1103,6 +1111,7 @@ def issue_comment_add(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     comment = _svc(ctx, "comments", "create_comment")(
         session, ctx, issue_id=issue.id, content=args["content"], type=args.get("type") or "comment",
         parent_id=parent, attachment_ids=args.get("attachment_ids"), run_id=ident.run_id, outcomes=outcomes,
+        request_id=args.get("request_id"),
         **_actor(ident))
     return {**_svc(ctx, "comments", "comment_view")(session, comment), "trigger_outcomes": outcomes}
 

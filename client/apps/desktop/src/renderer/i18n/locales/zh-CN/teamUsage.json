@@ -50,6 +50,8 @@
     }
   },
   "leaderboard": {
+    "squads": "小队用量",
+    "squad": "小队",
     "title": "按数字员工",
     "empty": "这段时间没有运行。",
     "employee": "数字员工",

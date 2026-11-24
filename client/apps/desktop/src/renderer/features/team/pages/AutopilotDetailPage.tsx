@@ -76,7 +76,7 @@ import { rememberRecent } from '../search/recent';
 import { useSpace } from '../spaces/useSpace';
 import { useEmployees } from '../squads/squadData';
 import { useNarrowWindow } from '../useNarrowWindow';
-import { TOAST_ACTION_MS } from '../components/motion';
+import { TOAST_ACTION_MS, teamScrollBehavior } from '../components/motion';
 
 /** 分区：13px 加粗标题 + 卡片（和触发器卡片同款） */
 function Section({ title, children, danger = false, bare = false, id }: {
@@ -373,7 +373,7 @@ export function AutopilotDetailPage() {
   const showLatestFailure = () => {
     const latest = history.find((r) => r.status === 'failed');
     if (latest) setExpanded(latest.id);
-    document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: teamScrollBehavior(), block: 'start' });
   };
   const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
   const cols = narrow ? 5 : 6;

@@ -11,10 +11,10 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { loadBlob } from '../blobCache';
 import { AttachmentPreviewLayer, useOpenPreviewItem } from '../issues/attachments';
-import { useImageVisibility } from '../issues/attachmentMedia';
+import { thumbnailBlob, useImageVisibility } from '../issues/attachmentMedia';
 import { bodyImageFile, externalImageUrl, imageDimensions, type ImageDimensions } from '../issues/markdownMedia';
 import type { TeamAttachment } from '../issues/types';
 import { TeamTip } from '../components/TeamTip';
@@ -44,14 +44,21 @@ export function blobImageUrl(blobId: string, name: string): Promise<string> {
 }
 
 /** 附件图片的可显示地址；还在读是 null，读不到是 'failed' */
-export function useBlobImage(blobId: string | null, name: string): string | 'failed' | null {
+export function useBlobImage(blobId: string | null, name: string, thumbnail = false): string | 'failed' | null {
   const [url, setUrl] = useState<string | 'failed' | null>(null);
   useEffect(() => {
     if (!blobId) return;
+    const controller = new AbortController();
     let alive = true;
     let objectUrl: string | null = null;
     setUrl(null);
-    loadBlob(blobId, imageType(name)).then(
+    const original = () => loadBlob(blobId, imageType(name));
+    const request = thumbnail ? thumbnailBlob(blobId, controller.signal).catch((error) => {
+      const { status, code } = decodeTeamError(error);
+      if (alive && (status === 0 || status >= 500 || code === 'team_thumbnail_unavailable')) return original();
+      throw error;
+    }) : original();
+    request.then(
       (blob) => {
         if (!alive) return;
         objectUrl = URL.createObjectURL(blob);
@@ -61,9 +68,10 @@ export function useBlobImage(blobId: string | null, name: string): string | 'fai
     );
     return () => {
       alive = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [blobId, name]);
+  }, [blobId, name, thumbnail]);
   return url;
 }
 
@@ -113,7 +121,7 @@ export function AttachmentImage({ src, alt, selected, onDelete, dimensions, comp
   const intrinsic = (blobId ? known?.get(blobId) : undefined) ?? dimensions;
   const remote = blobId ? null : externalImageUrl(src);
   const { ref: observe, visible } = useImageVisibility(Boolean(selected));
-  const loaded = useBlobImage(visible ? blobId : null, alt);
+  const loaded = useBlobImage(visible ? blobId : null, alt, compact);
   const openAt = useOpenPreviewItem();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
