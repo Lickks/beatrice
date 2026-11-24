@@ -16,8 +16,8 @@ import { MentionChip } from '../comments/MentionChip';
 import { useLinkHoverCard } from '../comments/MentionHoverCard';
 import remarkBreaks from '../comments/remarkBreaks';
 import remarkHighlight from '../comments/remarkHighlight';
-import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachmentImage';
-import { AttachmentPreviewLayer, PreviewSequenceProvider, useOpenPreviewItem } from './attachments';
+import { AttachmentImage, attachmentRef } from '../comments/attachmentImage';
+import { AttachmentReferencePreview, PreviewSequenceProvider, useOpenPreviewItem } from './attachments';
 import { collectTeamPreviewSequence, externalImageUrl, imageDimensions, previewBlobId, renderedAttachmentUrl, remarkTeamHtmlImages } from './markdownMedia';
 import type { TeamAttachment } from './types';
 import { useIssueIdentifierLinks } from './issueRefs';
@@ -128,7 +128,7 @@ function AttachmentFileLink({ blobId, name }: { blobId: string; name: string }) 
       <button type="button" data-file-link={blobId} className="text-[var(--msg-link)] underline" onClick={() => openAt?.(blobId) || setOpen(true)}>
         {name}
       </button>
-      {open && <AttachmentPreviewLayer file={previewFile(blobId, name)} onClose={() => setOpen(false)} />}
+      {open && <AttachmentReferencePreview blobId={blobId} onClose={() => setOpen(false)} />}
     </>
   );
 }

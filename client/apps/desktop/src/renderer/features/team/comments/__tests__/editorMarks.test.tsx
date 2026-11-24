@@ -14,7 +14,12 @@ vi.mock('@/lib/toast', () => ({ toast }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../../api', async (orig) => {
   const m = await orig<typeof import('../../api')>();
-  return { ...m, teamApi: { ...m.teamApi, get: vi.fn().mockResolvedValue([]) } };
+  return { ...m, teamApi: { ...m.teamApi, get: vi.fn(async (path: string) => {
+    if (path === '/team/v1/blobs/tblob_check/metadata') {
+      return { blob_id: 'tblob_check', filename: '验收清单.txt', content_type: 'text/plain', size_bytes: 12 };
+    }
+    return [];
+  }) } };
 });
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),

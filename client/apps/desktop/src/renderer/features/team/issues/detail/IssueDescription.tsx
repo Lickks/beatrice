@@ -20,6 +20,7 @@ import { TeamTip } from '../../components/TeamTip';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
 import { AttachmentCards, AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useAttachmentRemoval, useFileDropZone, useTrayUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
+import { unreferencedAttachments } from '../markdownMedia';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
 import { createSubIssue, resolveIssueRef } from './CommentComposer';
@@ -89,7 +90,12 @@ export function IssueDescription({
           return false;
         }
         st.base = r.issue.description ?? '';
+        if (st.base !== value) editor.current?.flush();
         if (st.dirty === value) st.dirty = null;
+        if (st.dirty === null && st.base !== value) {
+          setDraft(st.base);
+          setEditorKey((key) => key + 1);
+        }
         cb.current.onError(null);
         return st.dirty === null;
       } catch (e) {
@@ -189,9 +195,9 @@ export function IssueDescription({
   const drop = useFileDropZone(attach);
 
   const reactions = issue.reactions ?? [];
-  // 嵌入的永远不列；其余（员工传的等非嵌入的）正文里已经引用的也不重复
+  // 正文已经显示的图片不重复列，普通链接仍保留原附件卡片。
   const cards = useMemo(
-    () => (issue.attachments ?? []).filter((a) => !a.embedded && !draft.includes(`attachment://${a.blob_id}`)),
+    () => unreferencedAttachments(draft, issue.attachments ?? [], { keepLinked: true }),
     [issue.attachments, draft],
   );
   return (

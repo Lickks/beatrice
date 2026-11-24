@@ -280,6 +280,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             meta = (row.filename, row.content_type, row.size_bytes)
         return _blob_response(ctx, blob_id, *meta)
 
+    @router.get("/v1/blobs/{blob_id}/metadata")
+    def blob_metadata(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            row = _member_blob(session, blob_id, user["id"])
+            return ok({
+                "blob_id": row.id, "filename": row.filename, "content_type": row.content_type,
+                "size_bytes": int(row.size_bytes),
+            })
+
     @router.get("/v1/blobs/{blob_id}/thumbnail")
     async def download_thumbnail(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Response:
         def eligible() -> bool:

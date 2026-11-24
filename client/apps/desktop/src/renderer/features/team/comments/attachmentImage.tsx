@@ -17,7 +17,6 @@ import { AttachmentPreviewLayer, useOpenPreviewItem } from '../issues/attachment
 import { useImageVisibility } from '../issues/attachmentMedia';
 import { bodyImageFile, externalImageUrl, imageDimensions, type ImageDimensions } from '../issues/markdownMedia';
 import type { TeamAttachment } from '../issues/types';
-import type { PreviewFile } from '../issues/AttachmentPreview';
 import { TeamTip } from '../components/TeamTip';
 
 const ATTACHMENT_SRC = /^attachment:\/\/([0-9A-Za-z_-]+)$/;
@@ -67,13 +66,6 @@ export function useBlobImage(blobId: string | null, name: string): string | 'fai
   }, [blobId, name]);
   return url;
 }
-
-export const previewFile = (blobId: string, filename: string): PreviewFile => ({
-  blob_id: blobId,
-  filename,
-  content_type: '',
-  size_bytes: 0,
-});
 
 const TOOL_BTN = 'flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 const TOOLBAR_MIDDLEWARE = [

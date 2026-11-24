@@ -401,10 +401,12 @@ class ControlStore:
         self._recolor_builtin_statuses()
         self._backfill_platform_details()
         if "team_issues" in existing_tables:
+            from awb_cp.team.issue_attachment_refs import repair_description_attachment_ids
             from awb_cp.team.schema_sql import issue_requester_backfill
 
             with self._session() as session:
                 session.execute(text(issue_requester_backfill()))
+                repair_description_attachment_ids(session)
         if "team_project_preferences" in existing_tables:
             from awb_cp.team.schema_sql import project_group_backfill
 

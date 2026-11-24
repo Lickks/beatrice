@@ -18,9 +18,9 @@ import { useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
-import { AttachmentPreviewLayer } from '../issues/attachments';
+import { AttachmentReferencePreview, useOpenPreviewItem } from '../issues/attachments';
 import { imageDimensions } from '../issues/markdownMedia';
-import { AttachmentImage, previewFile } from './attachmentImage';
+import { AttachmentImage } from './attachmentImage';
 
 // ---------------------------------------------------------------- 附件引用
 
@@ -47,18 +47,19 @@ export const RichImage = Image.configure({ inline: true, allowBase64: false }).e
 function FileCardView({ node }: NodeViewProps) {
   const { id, name } = node.attrs as { id: string; name: string };
   const [open, setOpen] = useState(false);
+  const openAt = useOpenPreviewItem();
   return (
     <NodeViewWrapper className="my-2" contentEditable={false}>
       <button
         type="button"
         data-file-card={id}
         className="inline-flex max-w-full items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] px-2.5 py-1.5 text-sm hover:bg-[var(--surface-hover)]"
-        onClick={() => setOpen(true)}
+        onClick={() => { if (!openAt?.(id)) setOpen(true); }}
       >
         <Paperclip className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
         <span className="truncate">{name}</span>
       </button>
-      {open && <AttachmentPreviewLayer file={previewFile(id, name)} onClose={() => setOpen(false)} />}
+      {open && <AttachmentReferencePreview blobId={id} onClose={() => setOpen(false)} />}
     </NodeViewWrapper>
   );
 }

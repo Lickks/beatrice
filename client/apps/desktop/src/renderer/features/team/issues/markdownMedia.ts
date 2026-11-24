@@ -154,8 +154,8 @@ export function hasBodyPreviewImages(content: string): boolean {
   return bodyReferences(content).some(({ url, image }) => image && Boolean(previewBlobId(url) || externalImageUrl(url)));
 }
 
-export function unreferencedAttachments(content: string, attachments: TeamAttachment[]): TeamAttachment[] {
-  const referenced = new Set(bodyReferences(content).map(({ url }) => previewBlobId(url)));
+export function unreferencedAttachments(content: string, attachments: readonly TeamAttachment[], { keepLinked = false } = {}): TeamAttachment[] {
+  const referenced = new Set(bodyReferences(content).filter(({ image }) => image || !keepLinked).map(({ url }) => previewBlobId(url)));
   return attachments.filter((file) => !file.embedded && !referenced.has(file.blob_id));
 }
 

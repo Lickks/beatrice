@@ -10,6 +10,7 @@ from sqlalchemy import select
 from awb_cp.team import models as tm
 from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, iso
 from awb_cp.team.issues import can_delete_issue
+from awb_cp.team.issue_attachment_refs import repair_description_attachment_ids
 from team_harness import TeamHarness
 
 
@@ -89,6 +90,59 @@ def test_repairs_space_number_counter_on_a_real_collision() -> None:
         session.get(tm.TeamSpace, e.space).issue_counter = 0
     assert e.create(title="Third")["identifier"] == "ACM-101"
     assert e.create(title="Fourth")["identifier"] == "ACM-102"
+
+
+def test_description_attachment_links_are_validated_and_repaired() -> None:
+    e = Env()
+
+    def upload(name: str, mime: str) -> str:
+        response = e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"data",
+                                   headers={**e.alice["headers"], "X-Filename": name, "Content-Type": mime})
+        assert response.status_code == 200, response.text
+        return response.json()["result"]["id"]
+
+    png = upload("shot.png", "image/png")
+    doc = upload("readme.txt", "text/plain")
+    issue = e.create(description=f"![PNG](attachment://{png})", attachment_ids=[png, doc])
+    record = next(attachment["id"] for attachment in issue["attachments"] if attachment["blob_id"] == png)
+    original = (
+        f"[Screenshot `name`](attachment://{record})\n\n"
+        f"`![example](attachment://missing)`\n\n"
+        f"    [Indented code](attachment://{record})\n\n"
+        f'<!-- [Comment](attachment://{record}) -->\n\n'
+        f'<pre>\n[HTML code](attachment://{record})\n</pre>\n\n'
+        f'[Example](/guide "[Title](attachment://{record})")'
+    )
+    fixed = original.replace(record, png, 1)
+    saved = e.patch(issue["id"], description=original)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["result"]["description"] == fixed
+    assert len(saved.json()["result"]["attachments"]) == 2
+    metadata = e.req("GET", f"/blobs/{png}/metadata").json()["result"]
+    assert metadata == {"blob_id": png, "filename": "shot.png", "content_type": "image/png", "size_bytes": 4}
+
+    for description, expected in (
+        ("[missing](attachment://tblob_missing)", "team_attachment_not_found"),
+        (f"![text](attachment://{doc})", "team_attachment_not_image"),
+        (f"![text][ref]\n\n[ref]: attachment://{doc}", "team_attachment_not_image"),
+    ):
+        rejected = e.patch(issue["id"], description=description)
+        assert rejected.status_code == 400 and rejected.json()["code"] == expected
+    other = e.create()
+    assert e.patch(other["id"], description=f"[foreign](attachment://{record})").json()["code"] == "team_attachment_not_found"
+
+    unresolvable = "[foreign](attachment://tatt_missing)"
+    with e.h.ctx.session() as session:
+        row = session.get(tm.TeamIssue, issue["id"])
+        row.description = f"{original}\n\n{unresolvable}"
+        revision = row.revision
+        assert repair_description_attachment_ids(session) == 1
+        assert row.description == f"{fixed}\n\n{unresolvable}"
+        assert row.revision == revision + 1
+        assert repair_description_attachment_ids(session) == 0
+    own_edit = f"{fixed}\n\n{unresolvable}\n\nNew text"
+    assert e.patch(issue["id"], description=own_edit).json()["result"]["description"] == own_edit
+    assert e.patch(issue["id"], description=f"{own_edit}\n\n{unresolvable}").json()["code"] == "team_attachment_not_found"
 
 
 def test_filters_sort_pagination_and_my_issues() -> None:

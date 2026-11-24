@@ -48,16 +48,15 @@ import {
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { AttachmentPreviewLayer, dedupFiles, isImageFile, useOpenPreviewItem } from '../issues/attachments';
+import { AttachmentReferencePreview, dedupFiles, isImageFile, useOpenPreviewItem } from '../issues/attachments';
 import { previewBlobId } from '../issues/markdownMedia';
 import { isNote, MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../issues/mentions';
-import type { PreviewFile } from '../issues/previewKind';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
 import { useLinkHoverCard } from './MentionHoverCard';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
-import { attachmentRef, previewFile } from './attachmentImage';
+import { attachmentRef } from './attachmentImage';
 import { taskItemEnter } from './richNodes';
 import { RichBubbleMenu, type CreatedSubIssue } from './RichBubbleMenu';
 import { classifyPaste, insertLiteral, pasteNative } from './richPaste';
@@ -324,7 +323,7 @@ export const CommentEditor = forwardRef<
 >(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, debounceMs = 0, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
   const { t } = useTranslation('teamIssues');
   const openPreviewItem = useOpenPreviewItem();
-  const [attachmentPreview, setAttachmentPreview] = useState<PreviewFile | null>(null);
+  const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t };
   const shownPlaceholder = useRef(placeholder ?? label);
@@ -484,7 +483,7 @@ export const CommentEditor = forwardRef<
           const blobId = previewBlobId(href);
           event.preventDefault();
           if (blobId) {
-            if (!handlers.current.openPreviewItem?.(blobId)) setAttachmentPreview(previewFile(blobId, a.textContent?.trim() || blobId));
+            if (!handlers.current.openPreviewItem?.(blobId)) setAttachmentPreview(blobId);
           } else {
             void window.electronAPI?.openExternal(href);
           }
@@ -619,7 +618,7 @@ export const CommentEditor = forwardRef<
       {linkCard}
       <EditorContent editor={editor} />
       {lists && editor && <RichBubbleMenu editor={editor} linkOpen={linkOpen} onLinkOpenChange={setLinkOpen} onCreateSubIssue={onCreateSubIssue} />}
-      {attachmentPreview && <AttachmentPreviewLayer file={attachmentPreview} onClose={() => setAttachmentPreview(null)} />}
+      {attachmentPreview && <AttachmentReferencePreview blobId={attachmentPreview} onClose={() => setAttachmentPreview(null)} />}
     </div>
   );
 });

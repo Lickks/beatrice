@@ -298,6 +298,27 @@ export function AttachmentPreviewLayer({ file, onClose, sequence }: { file: Prev
   );
 }
 
+/** 正文链接可以指向当前任务附件列表以外的文件。 */
+export function AttachmentReferencePreview({ blobId, onClose }: { blobId: string; onClose: () => void }) {
+  const { t } = useTranslation('teamIssues');
+  const [file, setFile] = useState<PreviewFile | null>(null);
+  const callbacks = useRef({ onClose, t });
+  callbacks.current = { onClose, t };
+  useEffect(() => {
+    const controller = new AbortController();
+    teamApi.get<PreviewFile>(`/team/v1/blobs/${encodeURIComponent(blobId)}/metadata`, controller.signal).then(
+      (metadata) => { if (!controller.signal.aborted) setFile(metadata); },
+      () => {
+        if (controller.signal.aborted) return;
+        toast.error(callbacks.current.t('attachment.previewFailed'));
+        callbacks.current.onClose();
+      },
+    );
+    return () => controller.abort();
+  }, [blobId]);
+  return file?.blob_id === blobId ? <AttachmentPreviewLayer file={file} onClose={onClose} /> : null;
+}
+
 /** 照 Multica DeleteAttachment：上传者本人，或团队空间 owner / admin */
 export function canDeleteAttachment(a: TeamAttachment, me: TeamMember | undefined): boolean {
   if (!me) return false;

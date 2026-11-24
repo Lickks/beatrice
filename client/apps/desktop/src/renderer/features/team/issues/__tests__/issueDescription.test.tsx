@@ -24,8 +24,9 @@ vi.mock('../catalog', async (orig) => ({
 import { TeamApiError } from '../../api';
 // 描述编辑器是懒加载的，先载好免得第一条用例等它
 import '../../comments/CommentEditor';
-import { canDeleteAttachment, AttachmentCards } from '../attachments';
+import { canDeleteAttachment, AttachmentCards, PreviewSequenceProvider } from '../attachments';
 import { IssueDescription } from '../detail/IssueDescription';
+import { collectIssuePreviewSequence } from '../markdownMedia';
 import { revisionConflictRows, saveTextField } from '../detail/RevisionConflict';
 import type { TeamAttachment, TeamIssue, TeamMember } from '../types';
 
@@ -64,6 +65,35 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn();
 });
 afterEach(cleanup);
+
+it('keeps a linked PNG in the attachment area and opens its image preview by metadata', async () => {
+  const png = att({ filename: 'shot.png', content_type: 'image/png' });
+  const issue = { ...ISSUE, description: '[Screenshot](attachment://b1)', attachments: [png] };
+  api.readBlob.mockResolvedValue(new Uint8Array([1, 2, 3]));
+  const { container } = render(
+    <PreviewSequenceProvider items={collectIssuePreviewSequence({ content: issue.description, attachments: issue.attachments }, [], [])}>
+      <IssueDescription issue={issue} onIssue={vi.fn()} onReload={vi.fn()} onError={vi.fn()} />
+    </PreviewSequenceProvider>,
+  );
+  const link = await screen.findByRole('button', { name: 'Screenshot' });
+  expect(container.querySelector('[data-description-image]')).toBeNull();
+  expect(await screen.findByText('shot.png')).toBeTruthy();
+  fireEvent.click(link);
+  await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b1', expect.any(AbortSignal)));
+  expect(document.querySelector('[data-preview-fallback]')).toBeNull();
+});
+
+it('loads authorized metadata for a link outside the task attachment list', async () => {
+  const png = att({ filename: 'shot.png', content_type: 'image/png' });
+  api.get.mockResolvedValue(png);
+  api.readBlob.mockResolvedValue(new Uint8Array([1, 2, 3]));
+  render(<IssueDescription issue={{ ...ISSUE, description: '[Screenshot](attachment://b1)' }}
+    onIssue={vi.fn()} onReload={vi.fn()} onError={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Screenshot' }));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/blobs/b1/metadata', expect.any(AbortSignal)));
+  await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b1', expect.any(AbortSignal)));
+  expect(document.querySelector('[data-preview-fallback]')).toBeNull();
+});
 
 describe('saveTextField', () => {
   it('saves with the latest revision, and retries once when only other fields moved the revision', async () => {

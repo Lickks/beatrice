@@ -320,7 +320,8 @@ _UNBLOCK_PROPS = {
 }
 _ISSUE_WRITE_PROPS = {
     "title": _p("string", "Issue title"),
-    "description": _p("string", "Markdown description. Mentions are [@Name](mention://employee|member|squad/<id>)"),
+    "description": _p("string", "Markdown description. Mentions are [@Name](mention://employee|member|squad/<id>). "
+                      "Use attachment_upload's markdown or link an available file by blob_id. Use image syntax only for images."),
     "status": _p("string", "Status key: backlog / todo / in_progress / in_review / blocked / done / cancelled, "
                            "or a custom status key (see space_get). It must be a status the issue's project workflow lists "
                            "(for an issue without a project, the Default workflow). blocked requires unblock_owner_type + "

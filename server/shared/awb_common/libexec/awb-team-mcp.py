@@ -297,6 +297,7 @@ def list_tools(arguments: dict) -> dict:
                 "unless you attached it directly to that task during upload. "
                 "For an existing attachment, use its blob_id in attachment:// URLs. "
                 "Use ![label](attachment://<blob_id>) for images and [label](attachment://<blob_id>) for other files."
+                " Task description saves reject unavailable attachments and image syntax on non-images."
             )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (

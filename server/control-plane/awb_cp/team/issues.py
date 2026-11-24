@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
+from awb_cp.team.issue_attachment_refs import validate_description_attachments
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -1096,6 +1097,7 @@ def create_issue(
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
     link_attachments(session, space_id=space_id, issue_id=issue.id, comment_id=None, blob_ids=inline_attachments,
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id, embedded=True)
+    issue.description = validate_description_attachments(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
     record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                     action="created", details={})
     if issue.pr_auto_complete_disabled:
@@ -1245,6 +1247,12 @@ def update_issue(
                         blob_ids=inline_attachments, uploader_type=actor_type, uploader_id=actor_id, run_id=run_id,
                         embedded=True):
         changes.add("attachments")
+    if "description" in f:
+        issue.description = validate_description_attachments(session, issue, principals, prev["description"] or "")
+        if issue.description == prev["description"]:
+            changes.discard("description")
+        else:
+            changes.add("description")
     if not changes:
         return issue
     now = iso()

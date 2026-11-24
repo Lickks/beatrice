@@ -35,6 +35,27 @@ def project(env, title="Private Project", **fields):
     })
 
 
+def test_private_attachment_reference_stays_in_its_project():
+    e = setup()
+    p = project(e)
+    response = e.h.client.post("/team/v1/spaces/space/blobs", content=b"data",
+                               headers={**e.member["headers"], "X-Filename": "shot.png", "Content-Type": "image/png"})
+    assert response.status_code == 200, response.text
+    blob = response.json()["result"]["id"]
+    description = f"![shot](attachment://{blob})"
+    issue = api(e, e.member, "POST", "/spaces/space/issues", {
+        "title": "Private", "project_id": p["id"], "attachment_ids": [blob], "description": description,
+    })
+    assert issue["description"] == description
+    api(e, e.colleague, "GET", f"/blobs/{blob}/metadata", status=404)
+    public = api(e, e.member, "POST", "/spaces/space/issues", {"title": "Public"})
+    for author in (e.member, e.colleague):
+        response = e.h.client.patch(f"/team/v1/issues/{public['id']}", json={"description": description},
+                                    headers=author["headers"])
+        assert response.status_code == 400
+        assert response.json()["code"] == "team_attachment_not_found"
+
+
 def test_visibility_members_and_owner_recovery():
     e = setup()
     p = project(e, lead_type="member", lead_id=e.colleague["id"])
