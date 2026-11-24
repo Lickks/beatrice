@@ -79,7 +79,7 @@ function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void
       data-thumb={thumb.state}
       onClick={onOpen}
       className={cn(
-        'aspect-[4/3] overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
+        'block aspect-[4/3] w-full overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
         (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
       )}
       style={{ backgroundImage: thumb.state === 'ready' ? `url("${thumb.url}")` : undefined }}

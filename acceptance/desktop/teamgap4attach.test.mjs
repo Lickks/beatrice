@@ -139,6 +139,12 @@ test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完�
   const tile = page.locator('[data-issue-sidebar-section="deliverables"]').getByRole('button', { name, exact: true });
   await tile.scrollIntoViewIfNeeded();
   await page.locator(`[data-issue-sidebar-section="deliverables"] [data-thumb="ready"][title="${name}"]`).waitFor();
+  const { width, height, columnWidth } = await tile.evaluate((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    return { width, height, columnWidth: el.parentElement.getBoundingClientRect().width };
+  });
+  assert.ok(columnWidth > 2 && Math.abs(width - columnWidth) < 1, `缩略图宽 ${width}px，应占满 ${columnWidth}px 的网格列`);
+  assert.ok(Math.abs(height - width * 3 / 4) < 1, `缩略图 ${width} × ${height}px，应为 4∶3`);
   const thumbnailSize = await tile.evaluate(async (el) => {
     const src = getComputedStyle(el).backgroundImage.match(/^url\("(blob:[^"]+)"\)$/)?.[1];
     if (!src) throw new Error('产物网格没有可读的小图');
@@ -148,7 +154,7 @@ test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完�
     finally { image.close(); }
   });
   assert.deepEqual(thumbnailSize, ['image/webp', 683, 480]);
-  await press(tile);
+  await tile.click();
   const viewer = bigImage();
   await viewer.waitFor();
   assert.deepEqual(await viewer.evaluate(async (image) => {
