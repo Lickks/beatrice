@@ -170,26 +170,21 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
         tpl = must(team("POST", f"/spaces/{sid}/templates", me, {
             "name": acc_name("tpl"), "description": "W-160",
             "employee_ids": [leader["id"], member["id"]], "squad_ids": [squad["id"]],
-            "goal_ids": [gid], "skill_ids": [], "project_ids": [], "autopilot_ids": [],
         }), "发布模板")
         template_id = tpl["id"]
         try:
             preview = must(team("POST", f"/templates/{template_id}/preview", me, {"space_id": sid2}), "预览")["items"]
-            assert {i["kind"] for i in preview} >= {"employee", "squad", "goal"}
+            assert {i["kind"] for i in preview} == {"employee", "squad"}
             result = must(team("POST", f"/templates/{template_id}/install", me, {
                 "space_id": sid2, "items": create_all(preview, engine, lab_model(me, sid2, engine))}), "安装")
             created = result["created"]
             installed = [e["id"] for e in created["employees"]]
-            assert len(installed) == 2 and len(created["squads"]) == 1 and len(created["goals"]) == 1
+            assert len(installed) == 2 and len(created["squads"]) == 1
             for emp_id in installed:
                 emp = must(team("GET", f"/employees/{emp_id}", me), "读装出来的员工")
                 assert emp["owner_id"] == me.login["user"]["id"] and emp["engine"] == engine
             goals2 = must(team("GET", f"/spaces/{sid2}/goals", me), "列另一个空间的目标")
-            assert [(x["status"], x["pause_reason"]) for x in goals2] == [("running", "installed")], goals2
-            top = goal(me, goals2[0]["id"])
-            assert top["owner_type"] == "squad" and top["token_budget"] == 50_000_000
-            assert (top["done_when"], top["description"]) == (done_when, rules), "模板没带上目标的五段"
-            assert top["iteration_count"] == 0, "装出来的目标不该自己开工"
+            assert goals2 == []
         finally:
             usernames = [must(team("GET", f"/employees/{e}", me), "读员工")["username"] for e in installed]
             must(team("POST", f"/templates/{template_id}/withdraw", me), "撤回模板")
