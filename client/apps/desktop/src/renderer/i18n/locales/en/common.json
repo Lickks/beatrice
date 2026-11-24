@@ -10,7 +10,12 @@
     "empty": "No SSH hosts in Solo. Add one in Settings → Remote connections.",
     "loadFailed": "Could not load Solo hosts. Close this picker and try again.",
     "missing": "The Solo host or its login details are no longer available. Choose a host again.",
-    "copyFailed": "Could not copy the host. Check for a duplicate alias and confirm that the SSH connection works.",
+    "copyFailed": "Could not copy the host. Test its connection in Solo, then try again.",
+    "copyDuplicate": "The employee already has an SSH host with this alias. Check the employee’s host list.",
+    "copyHostKey": "SSH host fingerprint verification failed. Check the fingerprint with the host administrator, then try again.",
+    "copyAuthFailed": "SSH authentication failed. Update the password or private key in Solo under Settings → Remote connections, then try again.",
+    "copyHandshakeTimeout": "The SSH handshake timed out. Check that the target SSH service and port are reachable, then try again.",
+    "copyConnectionFailed": "Could not connect to the SSH host. Check its address, port, and network, then try again.",
     "projectAccess": "After saving, digital employees in this project can use this machine."
   },
   "trayPanel": {

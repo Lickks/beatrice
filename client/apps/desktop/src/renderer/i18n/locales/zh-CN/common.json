@@ -10,7 +10,12 @@
     "empty": "Solo 中还没有 SSH 主机。可在「设置 → 远程连接」添加。",
     "loadFailed": "无法加载 Solo 主机。请关闭后重试。",
     "missing": "Solo 主机或登录信息已不存在。请重新选择。",
-    "copyFailed": "复制失败。请检查目标中是否已有同名主机，以及 SSH 连接是否可用。",
+    "copyFailed": "复制失败。请在 Solo 测试主机连接后重试。",
+    "copyDuplicate": "员工已添加同名 SSH 主机。请在员工的主机列表中查看。",
+    "copyHostKey": "SSH 主机指纹校验失败。请和主机管理员核对指纹后重试。",
+    "copyAuthFailed": "SSH 认证失败。请在 Solo 的「设置 → 远程连接」核对密码或私钥后重试。",
+    "copyHandshakeTimeout": "等待 SSH 握手超时。请检查目标机的 SSH 服务和端口是否可达后重试。",
+    "copyConnectionFailed": "连不上 SSH 主机。请检查地址、端口和网络后重试。",
     "projectAccess": "保存后，项目里的数字员工可以用这台机器。"
   },
   "trayPanel": {

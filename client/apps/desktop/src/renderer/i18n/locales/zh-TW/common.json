@@ -10,7 +10,12 @@
     "empty": "Solo 中還沒有 SSH 主機。可在「設定 → 遠端連線」新增。",
     "loadFailed": "無法載入 Solo 主機。請關閉後重試。",
     "missing": "Solo 主機或登入資訊已不存在。請重新選擇。",
-    "copyFailed": "複製失敗。請確認目標中是否已有同名主機，以及 SSH 連線是否可用。",
+    "copyFailed": "複製失敗。請在 Solo 測試主機連線後重試。",
+    "copyDuplicate": "員工已新增同名 SSH 主機。請到主機清單查看。",
+    "copyHostKey": "SSH 主機指紋驗證失敗。請向主機管理員確認指紋後重試。",
+    "copyAuthFailed": "SSH 驗證失敗。請在 Solo 的「設定 → 遠端連線」更新密碼或私鑰後重試。",
+    "copyHandshakeTimeout": "等待 SSH 交握逾時。請確認目標主機的 SSH 服務與連接埠可達後重試。",
+    "copyConnectionFailed": "無法連上 SSH 主機。請檢查位址、連接埠與網路後重試。",
     "projectAccess": "儲存後，專案中的數位員工可以使用這台機器。"
   },
   "trayPanel": {

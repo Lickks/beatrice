@@ -74,6 +74,7 @@ import { splitRuns } from '../EmployeeRuns';
 import { plainSummary } from '../../issues/mentions';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
+import { toast } from '@/lib/toast';
 import { SshTab } from '../EmployeeTabs';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';
 
@@ -191,6 +192,21 @@ it('copies an available Solo host in one menu selection and filters existing ali
   expect(api.post).toHaveBeenCalledTimes(1);
   expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts', { source_host_id: 'lab-runner' });
   expect(refreshHosts).toHaveBeenCalled();
+});
+
+it.each([
+  ['All configured authentication methods failed', 'copyAuthFailed'],
+  ['Timed out while waiting for handshake', 'copyHandshakeTimeout'],
+  ['host id already exists', 'copyDuplicate'],
+  ['host key for lab.example.com:22 changed; refusing to connect (potential MITM)', 'copyHostKey'],
+])('shows the SSH copy error for %s', async (message, key) => {
+  const hosts = [{ id: 'lab-runner', host: 'lab.example.com', port: 22, user: 'deploy' }];
+  vi.stubGlobal('electronAPI', { awb: { rpc: vi.fn(async () => ({ result: { hosts } })) } });
+  api.post.mockRejectedValue(new TeamApiError(`execution node returned HTTP 400: ${message}`, 'team_node_error', 502));
+  render(<SshTab employee={emp({ id: 'e1' })} />);
+  openMenu(screen.getByRole('button', { name: 'common:settings.remote.button.add' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'lab-runner' }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`common:teamSoloSsh.${key}`));
 });
 
 describe('employeeSshCall', () => {

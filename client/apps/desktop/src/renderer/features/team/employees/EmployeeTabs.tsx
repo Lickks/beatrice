@@ -341,6 +341,19 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
   );
 }
 
+function sshCopyErrorKey(error: unknown) {
+  if (!(error instanceof TeamApiError)) return 'copyFailed';
+  const { code, message } = error;
+  if (code === 'team_solo_ssh_host_not_found') return 'missing';
+  // The control plane wraps node errors as team_node_error and retains their detail.
+  if (code === 'ssh_duplicate_id' || /host id already exists/i.test(message)) return 'copyDuplicate';
+  if (code === 'host_key_unverified' || /host key (?:verification failed|(?:for .+ )?changed|unverified)/i.test(message)) return 'copyHostKey';
+  if (code === 'ssh_auth_failed' || /all configured authentication methods failed/i.test(message)) return 'copyAuthFailed';
+  if (/timed out while waiting for handshake/i.test(message)) return 'copyHandshakeTimeout';
+  if (code === 'ssh_connect_failed' || /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND/i.test(message)) return 'copyConnectionFailed';
+  return 'copyFailed';
+}
+
 export function SshTab({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation(['teamEmployees', 'common']);
   const call = useMemo(() => employeeSshCall(employee.id), [employee.id]);
@@ -358,8 +371,7 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
       setOpen(false);
       toast.success(t('common:settings.remoteControl.awbHosts.saved'));
     } catch (error) {
-      toast.error(t(error instanceof TeamApiError && error.code === 'team_solo_ssh_host_not_found'
-        ? 'common:teamSoloSsh.missing' : 'common:teamSoloSsh.copyFailed'));
+      toast.error(t(`common:teamSoloSsh.${sshCopyErrorKey(error)}`));
     } finally {
       copying.current = false;
       setPendingId('');
