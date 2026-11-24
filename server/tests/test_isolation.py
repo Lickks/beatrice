@@ -2248,3 +2248,12 @@ def test_daemon_survives_the_thread_that_spawned_it(tmp_path: Path) -> None:
     finally:
         proc.kill()
         proc.wait(timeout=5)
+
+
+def test_minimal_nss_logs_write_failure(tmp_path: Path, caplog) -> None:
+    from awb_common.isolation import OperatorIdentity, ensure_minimal_nss
+
+    (tmp_path / "nss").touch()
+    ident = OperatorIdentity(unix_user="awb_alice", unix_uid=30001, unix_gid=30001, home_dir=tmp_path)
+    assert ensure_minimal_nss(make_settings(data_dir=tmp_path), ident) is None
+    assert "minimal nss generation failed for awb_alice" in caplog.text

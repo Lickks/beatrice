@@ -858,7 +858,7 @@ def ensure_minimal_nss(settings: Settings, ident: OperatorIdentity) -> Path | No
                 path.write_text(body, encoding="utf-8")
             os.chmod(path, 0o644)
     except OSError as e:  # pragma: no cover - host dependent
-        log.warning("minimal nss generation failed for %s: %s", ident.unix_user, e)
+        logging.getLogger("awb.isolation").warning("minimal nss generation failed for %s: %s", ident.unix_user, e)
         return None
     return base
 
