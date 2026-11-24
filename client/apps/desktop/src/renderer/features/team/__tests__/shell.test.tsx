@@ -97,7 +97,6 @@ function respond(routes: Record<string, unknown>) {
       if (value instanceof Error) throw value;
       return value;
     }
-    if (path.endsWith('/issue-views')) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
@@ -331,18 +330,21 @@ describe('TeamLayout', () => {
     );
   }
 
-  it('links to shared issue views from Tasks, including an empty newly installed view', async () => {
+  it('shows saved issue views only when pinned and opens the pinned view', async () => {
     respond({
       '/team/v1/spaces': SPACES,
       '/team/v1/spaces/s1/issue-views': [
         { id: 'qa', name: 'Waiting for QA', shared: true, config: { scope: 'issues' } },
-        { id: 'private', name: 'Draft', shared: false, config: {} },
+        { id: 'review', name: 'Waiting for review', shared: true, config: { scope: 'issues' } },
+      ],
+      '/team/v1/spaces/s1/pins': [
+        { id: 'p1', item_type: 'view', item_id: 'qa', title: 'Waiting for QA' },
       ],
     });
     renderAt('/team/s1/issues');
     const link = await screen.findByRole('link', { name: 'Waiting for QA' });
     expect(link.getAttribute('href')).toBe('/team/s1/issues?view=qa');
-    expect(screen.queryByRole('link', { name: 'Draft' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Waiting for review' })).toBeNull();
     fireEvent.click(link);
     await waitFor(() => expect(link.getAttribute('aria-current')).toBe('page'));
   });

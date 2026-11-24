@@ -21,7 +21,6 @@ import {
   FolderKanban,
   Inbox,
   ListTodo,
-  ListFilter,
   MessageSquare,
   Settings,
   SquarePen,
@@ -30,10 +29,9 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
@@ -65,7 +63,6 @@ import { useChatUnread } from './chat/useChatUnread';
 import { useTeamWindowForeground } from './useTeamWindowForeground';
 import { chatApi } from './chat/model';
 import { useContextMenu } from './components/contextMenu';
-import { savedViewsOptions } from './query/pageQueries';
 import { teamQueryClient } from './query/client';
 import { applyChatReadReceipt } from './query/realtime';
 import { patchPins, refreshPins, usePinList } from './query/pins';
@@ -389,42 +386,8 @@ function TeamShell() {
   const { ids: quickChats, remember: rememberQuickChat, forget: forgetQuickChat } = useQuickChatRecents('team:' + spaceId);
   const navRef = useRef<HTMLElement>(null);
   const navFade = useScrollFade(navRef, 24);
-  const { data: views } = useQuery(savedViewsOptions(spaceId), teamQueryClient);
-  const sharedViews = views?.filter((v) => v.shared) ?? [];
-  const activeView = pathname === teamPath(spaceId, 'issues') ? new URLSearchParams(search).get('view') : null;
-  const viewsClosed = closedGroups.has('shared-views');
   const navRows = (items: NavItem[]) =>
-    items.map((item) => item.page === 'issues' && sharedViews.length > 0 ? (
-      <div key={item.page}>
-        <div className="flex items-center gap-1">
-          <Link to={teamPath(spaceId, 'issues')}
-            aria-current={pathname === teamPath(spaceId, 'issues') && (!activeView || viewsClosed) ? 'page' : undefined}
-            className={cn(NAV_ROW_CLASS, 'min-w-0 flex-1 aria-[current=page]:bg-sidebar-item-active')}>
-            <ListTodo size={15} strokeWidth={1.8} className="shrink-0" />
-            <span className="truncate">{t('nav.issues')}</span>
-          </Link>
-          <button type="button" aria-expanded={!viewsClosed} aria-label={t('teamTemplates:kinds.view')}
-            onClick={() => toggleGroup('shared-views')}
-            className="flex size-7 shrink-0 items-center justify-center rounded-full text-[var(--sidebar-list-muted)] hover:bg-sidebar-item-hover">
-            {viewsClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-          </button>
-        </div>
-        <SectionCollapse collapsed={viewsClosed}>
-          <div className="space-y-0.5 pl-4">
-            {sharedViews.map((v) => (
-              <TruncatedTooltip key={v.id} content={v.name} side="right">
-                <Link to={teamPath(spaceId, `issues?view=${encodeURIComponent(v.id)}`)}
-                  aria-current={activeView === v.id ? 'page' : undefined}
-                  className={cn(NAV_ROW_CLASS, activeView === v.id && NAV_ROW_ACTIVE_CLASS)}>
-                  <ListFilter size={14} strokeWidth={1.8} className="shrink-0" />
-                  <span data-truncated-text className="min-w-0 truncate">{v.name}</span>
-                </Link>
-              </TruncatedTooltip>
-            ))}
-          </div>
-        </SectionCollapse>
-      </div>
-    ) : (
+    items.map((item) => (
       <NavRow
         key={item.page}
         to={teamPath(spaceId, item.page)}
