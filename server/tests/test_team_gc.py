@@ -25,6 +25,13 @@ H = 3600.0
 GIT_ID = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
 
 
+def test_private_git_chat_gc_tracks_workspace_root(tmp_path: Path) -> None:
+    operator = SimpleNamespace(personal_root=str(tmp_path))
+    spec = {"type": "git", "workspace": "team-chat-private-tp-project-resource", "branch": "agent/e1/chat"}
+    payload = {"chat_id": "tchat_private", "workspace": spec}
+    assert gc.task_dir(operator, payload) == tmp_path / "workspaces" / spec["workspace"]
+
+
 def sh(cwd: Path, *args: str) -> str:
     env = {"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1", **GIT_ID}
     return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()

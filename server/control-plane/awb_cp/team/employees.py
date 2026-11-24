@@ -25,7 +25,7 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
   ADR-0028）：回它归属节点的地址、一张只够文件和终端的短票、工作目录清单（还在的目录 + 能连的 SSH 项目）、
   它登记的 SSH 主机，带 ``run_id`` 时多回 ``focus`` 指到那次运行的目录
 - ``POST   /team/v1/employees/{id}/workspace-events``          在工位里进了目录 / 开了终端
-  ``{action: dir|terminal, workspace | ssh: {host, dir}, title?}``，记进改动记录（同上权限）
+  ``{action: dir|terminal, workspace | ssh: {host, dir}}``，记进改动记录（同上权限）
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session, load_only
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
 from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
+from awb_common.store.types import is_team_chat_workspace
 from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm, project_access as project_access
@@ -471,8 +472,6 @@ def _run_subject(session: Session, run: tm.TeamRun) -> tuple[str, str, str | Non
     if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
         closed = effective_status(session, issue.space_id, issue.status) in ("done", "cancelled")
         return "issue", issue.title, identifier(session, issue), _cleanup_at(issue.updated_at) if closed else None
-    if run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
-        return "chat", chat.title, None, _cleanup_at(chat.updated_at) if chat.status == "archived" else None
     if run.goal_id and (goal := session.get(tm.TeamGoal, run.goal_id)) is not None:
         return "goal", goal.title, None, _cleanup_at(goal.updated_at) if goal.status in GOAL_CLOSED else None
     return "other", "", None, None
@@ -505,7 +504,8 @@ def _svn_copy(session: Session, row: tm.TeamEmployee, resource: tm.TeamProjectRe
 
 
 def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
-                      ssh_host_ids: set[str], focus_run_id: str | None, principals: project_access.Principals = None
+                      ssh_host_ids: set[str], focus_run_id: str | None, principals: project_access.Principals = None,
+                      blocked: frozenset[str] = frozenset(),
                       ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
     """员工手里的工作目录 → 人看得懂的清单。
 
@@ -515,13 +515,15 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
     """
     from awb_cp.team.projects import resource_workspace
 
-    rows = [r for r in node_rows if r.get("exists") and r.get("name") and r.get("path")]
+    rows = [r for r in node_rows if r.get("exists") and r.get("name") and r.get("path")
+            and r["name"] not in blocked and not is_team_chat_workspace(r["name"])]
     entries = {str(r["name"]): _entry(str(r["name"])) for r in rows}
     for resource, project in session.execute(
             select(tm.TeamProjectResource, tm.TeamProject)
             .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
             .where(tm.TeamProjectResource.space_id == row.space_id, project_access.predicate(principals))).all():
-        name = resource_workspace(resource)
+        original_name = resource_workspace(resource)
+        name = project_access.public_workspace_name(original_name, blocked)
         ref = dict(resource.ref_json or {})
         host = str(ref.get("host_id") or "")
         if resource.kind == "ssh" and host not in ssh_host_ids:
@@ -533,14 +535,14 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
                 continue
             entry = entries[name] = _entry(name, scratch=False)
         entry.update(kind="project", title=project.title)
-        if resource.kind == "ssh" or remote_dir:
+        if remote_dir and host in ssh_host_ids:
             entry["ssh"] = {"host": host, "dir": remote_dir}
     focus = None
     runs = session.scalars(
         select(tm.TeamRun)
         .options(load_only(tm.TeamRun.id, tm.TeamRun.work_dir, tm.TeamRun.status, tm.TeamRun.started_at,
                            tm.TeamRun.created_at, tm.TeamRun.issue_id, tm.TeamRun.chat_id, tm.TeamRun.goal_id))
-        .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
+        .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None), tm.TeamRun.chat_id.is_(None))
         .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(1000)
     )
     for run in runs:
@@ -591,20 +593,17 @@ def record_workspace_open(session: Session, row: tm.TeamEmployee, actor_id: str)
 def record_workspace_event(session: Session, row: tm.TeamEmployee, actor_id: str, body: dict[str, Any]) -> None:
     """桌面在「工位」里进了一个目录 / 开了终端时报上来：谁、哪个目录（SSH 的是主机:目录）。
 
-    写文件是桌面直连节点，控制面看不到，不记；``title`` 只是桌面当时显示的名字，定位以目录为准。
+    写文件是桌面直连节点，控制面看不到，不记。
     """
     action = WORKSPACE_EVENTS.get(str(body.get("action") or ""))
     if action is None:
         raise TeamError("action must be dir or terminal", "team_invalid")
-    title = body.get("title") or ""
     workspace, ssh = body.get("workspace"), body.get("ssh")
-    if not isinstance(title, str) or len(title) > 200:
-        raise TeamError("title must be a short string", "team_invalid")
     if isinstance(ssh, dict) and isinstance(ssh.get("host"), str) and isinstance(ssh.get("dir"), str) \
             and ssh["host"] and ssh["dir"].startswith("/") and workspace is None:
-        new: dict[str, Any] = {"title": title, "host": ssh["host"], "dir": ssh["dir"]}
+        new: dict[str, Any] = {"host": ssh["host"], "dir": ssh["dir"]}
     elif isinstance(workspace, str) and workspace and "/" not in workspace and ssh is None:
-        new = {"title": title, "workspace": workspace}
+        new = {"workspace": workspace}
     else:
         raise TeamError("either workspace or ssh {host, dir} is required", "team_invalid")
     if not _recently_recorded(session, row, actor_id, action, new):
@@ -1618,8 +1617,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                  if h.get("id")]
         with ctx.session() as session:
             row = _managed_workspace(session, employee_id, user["id"])
+            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            if ssh_denied:
+                hosts = []
             entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
-                                               {h["id"] for h in hosts}, run_id, project_access.member(user["id"]))
+                                               {h["id"] for h in hosts}, run_id, project_access.member(user["id"]), blocked)
             access = issue_workspace_access(ctx, employee_id, user["id"])
             record_workspace_open(session, row, user["id"])
         return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
@@ -1634,16 +1636,23 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not isinstance(actor, str) or assigned is None or assigned.node_id != node_id:
                 return ok({"allowed": False})
             try:
-                _managed_workspace(session, employee_id, actor)
+                row = _managed_workspace(session, employee_id, actor)
             except (TeamNotFound, TeamForbidden):
                 return ok({"allowed": False})
-            return ok({"allowed": True})
+            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied})
 
     @router.post("/v1/employees/{employee_id}/workspace-events")
     def workspace_event(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            record_workspace_event(session, _managed(session, employee_id, user["id"]), user["id"], body)
+            row = _managed_workspace(session, employee_id, user["id"])
+            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            workspace = body.get("workspace")
+            if (isinstance(workspace, str) and (is_team_chat_workspace(workspace) or workspace in blocked)
+                    or body.get("ssh") is not None and ssh_denied):
+                raise TeamForbidden("workspace access was withdrawn", "team_employee_workspace_forbidden")
+            record_workspace_event(session, row, user["id"], body)
         return ok({"recorded": True})
 
     # ------------------------------------------------------------------ 总线

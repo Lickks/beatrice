@@ -23,14 +23,12 @@ import { employeeRevisionsOptions } from '../query/pageQueries';
 import { TAB_BODY } from './EmployeeTabs';
 import { formatValue, isLongText, keyChanges, lineDiff, type EmployeeRevision } from './revisions';
 
-/** `new` 是 `{title, workspace}` 或 `{title, host, dir}`（控制面 `record_workspace_event`） */
+/** 工位记录只显示目录位置。 */
 function workspaceText(rev: EmployeeRevision, t: (key: string, opts?: Record<string, unknown>) => string): string {
   if (rev.action === 'workspace_open') return t('revisions.workspaceOpen');
-  const where = (rev.new ?? {}) as { title?: string; workspace?: string; host?: string; dir?: string };
+  const where = (rev.new ?? {}) as { workspace?: string; host?: string; dir?: string };
   const location = where.host ? `${where.host}:${where.dir ?? ''}` : (where.workspace ?? '');
-  // SSH 主机那条的名字就是主机名，位置里已经有了
-  const target = where.title && where.title !== location && where.title !== where.host ? `${where.title} · ${location}` : location;
-  return t(rev.action === 'workspace_dir' ? 'revisions.workspaceDir' : 'revisions.workspaceTerminal', { target });
+  return t(rev.action === 'workspace_dir' ? 'revisions.workspaceDir' : 'revisions.workspaceTerminal', { target: location });
 }
 
 export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spaceId: string }) {

@@ -739,9 +739,11 @@ class RunService:
 
     def cancel_for(self, session: Session, *, issue_id: str | None = None, employee_id: str | None = None,
                    trigger_comment_id: str | None = None, actor_type: str = ACTOR_SYSTEM, actor_id: str = "",
-                   trail: bool = False, principals: access.Principals = None) -> int:
+                   trail: bool = False, principals: access.Principals = None, exclude_chats: bool = False) -> int:
         """批量停止。``trail``：人手动停的，像 :meth:`cancel` 一样在各任务动态里留痕（ADR-0007）。"""
         q = select(tm.TeamRun).where(tm.TeamRun.status.in_(PENDING + ACTIVE))
+        if exclude_chats:
+            q = q.where(tm.TeamRun.chat_id.is_(None))
         if issue_id:
             q = q.where(tm.TeamRun.issue_id == issue_id)
         if employee_id:
@@ -1037,6 +1039,8 @@ class RunService:
                     project_ids.add(pid)
                 else:
                     resume = None
+            if resume and anchor.get("workspace_spec") and anchor["workspace_spec"]["workspace"] != spec["workspace"]:
+                resume = None
         if resume:
             project_ids.update(resume_project_ids)
         if pid := spec.get("project_id"):
@@ -1220,7 +1224,7 @@ class RunService:
         return None
 
     def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, project_id: str | None) -> bool:
-        """SSH 开关关着的员工不接 SVN 项目的任务（派单和聊天都一样）：结果记成 blocked / ssh_disabled，不起运行——
+        """SSH 开关关着的员工不接 SVN 项目的任务：结果记成 blocked / ssh_disabled，不起运行——
         它的工作副本在远程机上，没有 SSH 准备不了工位。判定与 _workspace_spec 一致（primary_resource）。
         项目里的 SSH 机器只是可以连的资源，开关关着照样派，只是这次运行不给它机器（_project_machines）。"""
         if project_id is None or employee.ssh_enabled:
@@ -1246,23 +1250,32 @@ class RunService:
             principals = access.for_run(session, run)
             project_id = access.chat_project(session, chat, principals)
             inherited = (chat.resume_anchor_json or {}).get("workspace_spec") if chat and (project_id or not chat.project_id) else None
-            if inherited and access.allows(session, run.space_id, inherited.get("project_id"), principals):
+            if inherited and inherited.get("project_id") == project_id:
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
         elif run.kind == "goal" and run.goal_id:
             # 目标跨项目：目标的每一轮在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
+            memory_scope = "ssh:awb:awb://team-scratch"
+            if access.legacy_chat_memory(session, run.employee_id, memory_scope):
+                memory_scope += "-tasks"
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
-                    "memory_scope": "ssh:awb:awb://team-scratch"}
+                    "memory_scope": memory_scope}
         projects = self.ctx.services.get("projects")
         if project_id and projects is not None:
             primary = projects.primary_resource(projects.project_resources(session, project_id))
-            if primary is not None:
+            if primary is not None and not (run.chat_id and primary.kind == "svn"):
                 exe = projects.resource_execution(primary, employee_id=run.employee_id)
                 ref = dict(primary.ref_json or {})
                 spec: dict[str, Any] = {
                     "type": exe["type"], "mode": exe["mode"], "lock": exe.get("lock"),
                     "workspace": exe["workspace"], "resource_id": primary.id, "project_id": project_id,
                 }
+                if run.chat_id:
+                    spec["workspace"] = f"team-chat-{run.chat_id[-12:]}-{exe['workspace']}"
+                    spec["lock"] = "chat:" + run.chat_id
+                else:
+                    blocked, _ssh_denied = access.private_workspace_scope(session, run.employee_id)
+                    spec["workspace"] = access.public_workspace_name(spec["workspace"], blocked)
                 if exe["type"] == "git":
                     spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
                     tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
@@ -1273,7 +1286,10 @@ class RunService:
                 if primary.kind == "svn":
                     # 节点用员工自己的 SSH 账号在远程机上 checkout / update，收尾按任务编号挑出这次的提交
                     spec["svn"] = {"host_id": ref.get("host_id"), "url": ref.get("url"), "issue_key": identifier or ""}
-                spec["memory_scope"] = f"ssh:awb:awb://{exe['workspace']}"
+                memory_scope = f"ssh:awb:awb://{spec['workspace']}"
+                if not run.chat_id and access.legacy_chat_memory(session, run.employee_id, memory_scope):
+                    memory_scope += "-tasks"
+                spec["memory_scope"] = memory_scope
                 return spec
         if run.issue_id and identifier:
             ws = f"team-{identifier.lower()}"
@@ -1281,15 +1297,17 @@ class RunService:
             ws = f"team-chat-{run.chat_id[-12:]}"
         else:
             ws = f"team-run-{run.id[-12:]}"
-        # 不挂项目的进数字员工自己的一个记忆分区（ADR-0008）；项目只挂了 SSH 机器的，记忆照旧按第一台机器分区
-        # （SSH 资源以前当工作目录时就是这个分区，存量记忆接着用）
-        memory = "team-scratch"
-        if project_id and projects is not None:
+        # 对话记忆按对话分区；任务记忆按项目或员工自己的分区。
+        memory = ws if run.chat_id else "team-scratch"
+        if not run.chat_id and project_id and projects is not None:
             machine = next((r for r in projects.project_resources(session, project_id) if r.kind == "ssh"), None)
             if machine is not None:
                 memory = projects.resource_workspace(machine)
+        memory_scope = f"ssh:awb:awb://{memory}"
+        if not run.chat_id and access.legacy_chat_memory(session, run.employee_id, memory_scope):
+            memory_scope += "-tasks"
         return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": ws,
-                "memory_scope": f"ssh:awb:awb://{memory}"}
+                "memory_scope": memory_scope}
 
     def _project_machines(self, session: Session, run: tm.TeamRun, employee: tm.TeamEmployee) -> list[dict[str, Any]]:
         """这次运行能连的项目机器（ADR-0045）：任务（没有任务就对话）所在项目的 SSH 资源。存了凭证的连同凭证下发，
@@ -2190,7 +2208,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/employees/{employee_id}/cancel-tasks")
     def cancel_employee_runs(employee_id: str, user: dict = Depends(current_user)) -> Any:
-        """停止某员工的全部排队 / 进行中运行（Multica CancelAgentTasks）：照 Multica 要能管这个员工；各任务动态里留痕。"""
+        """停止某员工排队 / 进行中的非私聊运行（Multica CancelAgentTasks）：照 Multica 要能管这个员工；各任务动态里留痕。"""
         from awb_cp.team.employees import _managed
 
         with ctx.session() as session:
@@ -2198,7 +2216,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             # 员工管理权限只负责这一步，运行仍有自己的项目可见范围。
             return ok({"cancelled": service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER,
                                                        actor_id=user["id"], trail=True,
-                                                       principals=access.member(user["id"]))})
+                                                       principals=access.member(user["id"]), exclude_chats=True)})
 
     @router.post("/v1/issues/{issue_id}/rerun")
     def rerun_issue(issue_id: str, user: dict = Depends(current_user)) -> Any:

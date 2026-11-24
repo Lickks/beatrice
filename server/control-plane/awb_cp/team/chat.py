@@ -616,7 +616,8 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
     for blob_id in dict.fromkeys(map(str, blob_ids)):
         blob = session.get(tm.TeamBlob, blob_id)
         if blob is None or blob.space_id != chat.space_id or not access.allows_blob(
-                session, blob, access.for_actor(session, uploader_type, uploader_id, run_id)):
+                session, blob, access.for_actor(session, uploader_type, uploader_id, run_id),
+                chat_user_id=chat.user_id):
             raise TeamError(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
         session.add(tm.TeamAttachment(
             id=new_id("tatt"), space_id=chat.space_id, blob_id=blob.id, chat_message_id=message.id, run_id=run_id,
@@ -1462,7 +1463,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if "title" in body:
                 chat.title = _str(body["title"], "title", TITLE_MAX, required=True)
             else:
-                chat.project_id = _project_id(session, chat.space_id, body["project_id"], user["id"], chat.employee_id)
+                project_id = _project_id(session, chat.space_id, body["project_id"], user["id"], chat.employee_id)
+                if chat.project_id != project_id and chat.resume_anchor_json:
+                    chat.resume_anchor_json = {key: value for key, value in chat.resume_anchor_json.items()
+                                               if key != "workspace_spec"}
+                chat.project_id = project_id
                 _touch(chat)
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))

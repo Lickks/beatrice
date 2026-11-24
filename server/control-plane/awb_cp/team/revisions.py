@@ -15,10 +15,10 @@ import sys
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access
 from awb_cp.team.core import (
     TeamContext,
     TeamError,
@@ -122,7 +122,7 @@ def _add(session: Session, employee: tm.TeamEmployee, *, actor_type: str, actor_
     )
     session.add(row)
     session.flush()
-    publish(session, "employee_revision:created", {"revision": revision_view(session, row)},
+    publish(session, "employee_revision:created", {"revision": {"id": row.id, "employee_id": employee.user_id}},
             space_id=employee.space_id, actor_type=actor_type, actor_id=actor_id or "")
     return row
 
@@ -154,16 +154,21 @@ def record_env_read(session: Session, employee: tm.TeamEmployee, *, actor_type: 
                 field="custom_env", old=None, new={"keys": keys})
 
 
-def revision_view(session: Session, row: tm.TeamEmployeeRevision) -> dict[str, Any]:
+def revision_view(session: Session, row: tm.TeamEmployeeRevision, user_id: str) -> dict[str, Any]:
     from awb_cp.team.issues import identifier
 
     run_view = None
     run = session.get(tm.TeamRun, row.run_id) if row.run_id else None
-    if run is not None:
+    if (run is not None and (not run.chat_id or project_access.chat_creator_for_run(session, run) == user_id)
+            and project_access.allows_run(session, run, project_access.member(user_id))):
         issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
         run_view = {"id": run.id, "kind": run.kind, "issue_id": run.issue_id, "chat_id": run.chat_id,
                     "issue_identifier": identifier(session, issue) if issue else None,
                     "issue_title": issue.title if issue else None}
+    new = row.new_json
+    if row.action in ("workspace_dir", "workspace_terminal") and isinstance(new, dict):
+        # 历史记录的 title 来自客户端，不能确认它是否带过私聊或私有项目标题。
+        new = {key: value for key, value in new.items() if key != "title"}
     users: dict[str, str] = {}
     if row.field in USER_FIELDS:
         for value in (row.old_json, row.new_json):
@@ -176,21 +181,28 @@ def revision_view(session: Session, row: tm.TeamEmployeeRevision) -> dict[str, A
         "actor_type": row.actor_type,
         "actor_id": row.actor_id,
         "actor_name": display_name(session, row.actor_id),
-        "run_id": row.run_id,
+        "run_id": row.run_id if run_view else None,
         "run": run_view,
         "action": row.action,
         "field": row.field,
         "old": row.old_json,
-        "new": row.new_json,
+        "new": new,
         "users": users,
         "created_at": row.created_at,
     }
 
 
-def history_page(session: Session, employee_id: str, *, before: str | None, limit: int) -> dict[str, Any]:
+def history_page(session: Session, employee_id: str, *, user_id: str, before: str | None, limit: int) -> dict[str, Any]:
     limit = max(1, min(int(limit or PAGE_DEFAULT), PAGE_MAX))
     R = tm.TeamEmployeeRevision
-    q = select(R).where(R.employee_id == employee_id)
+    scope = project_access.private_workspace_scope(session, employee_id)
+    blocked, ssh_denied = scope
+    workspace = R.new_json["workspace"].as_string()
+    location = or_(workspace.startswith("team-chat-"), workspace.in_(blocked))
+    if ssh_denied:
+        location = or_(location, R.new_json["host"].as_string().is_not(None))
+    private_location = and_(R.action.in_(("workspace_dir", "workspace_terminal")), location)
+    q = select(R).where(R.employee_id == employee_id, ~private_location.is_(True))
     if before:
         anchor = session.get(R, before)
         if anchor is None or anchor.employee_id != employee_id:
@@ -199,7 +211,7 @@ def history_page(session: Session, employee_id: str, *, before: str | None, limi
     rows = list(session.scalars(q.order_by(R.created_at.desc(), R.id.desc()).limit(limit + 1)))
     has_more = len(rows) > limit
     rows = rows[:limit]
-    return {"revisions": [revision_view(session, r) for r in rows], "has_more": has_more,
+    return {"revisions": [revision_view(session, r, user_id) for r in rows], "has_more": has_more,
             "next_cursor": rows[-1].id if has_more else None}
 
 
@@ -214,4 +226,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
         with ctx.session() as session:
             emp = _visible(session, employee_id, user["id"])
-            return ok(history_page(session, emp.user_id, before=before or None, limit=limit))
+            return ok(history_page(session, emp.user_id, user_id=user["id"], before=before or None, limit=limit))

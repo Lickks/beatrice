@@ -1204,13 +1204,14 @@ class RunExecution(threading.Thread):
             guarded("commit leftovers", lambda: self.runner.commit_leftovers(
                 op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("start_ref")))
             # 工位里的东西不算交付：分支推到远端，接手的人和评估才看得到
-            push = guarded("push branch", lambda: self.runner.push_branch(op, self.payload, prepared, branch))
+            if not self.payload.get("chat_id"):
+                push = guarded("push branch", lambda: self.runner.push_branch(op, self.payload, prepared, branch))
         svn_result = None
         if prepared.get("svn") and op is not None:
             # SVN 一提交就进主线，不替它提交；只记下这次提交了哪些版本、还剩哪些没提交
             svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, prepared))
         sync = None
-        if prepared.get("shared") and cwd and op is not None:
+        if prepared.get("shared") and cwd and op is not None and not self.payload.get("chat_id"):
             # 工位里的改动不算交付：传回共享文件夹，接手的人和评估才看得到
             sync = guarded("shared folder sync", lambda: self.runner.push_shared(op, self.payload, prepared, cwd))
         if gc_dir is not None:
@@ -2247,9 +2248,11 @@ class TeamRunner:
         refs = self._checkout_refs(op, spec, Path(info["path"]), ref)
         path = repos.ensure_issue_worktree(self.settings, op, refs["repo"], prepared["branch"], base_ref=refs["start_ref"])
         prepared.update(refs)
-        return {"path": path, "branch": prepared["branch"], "started_from": refs["start_ref"],
-                "note": "Your working directory is this checkout. Commit to this branch; when the run ends the "
-                        "platform commits anything left over and pushes the branch."}
+        note = ("Your working directory is this private checkout. The platform keeps changes local."
+                if payload.get("chat_id") else
+                "Your working directory is this checkout. Commit to this branch; when the run ends the "
+                "platform commits anything left over and pushes the branch.")
+        return {"path": path, "branch": prepared["branch"], "started_from": refs["start_ref"], "note": note}
 
     def push_branch(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], branch: str
                     ) -> dict[str, Any] | None:

@@ -196,6 +196,34 @@ def test_manager_gets_ticket_and_readable_workspace_list() -> None:
     assert body["focus"] == {"workspace": "team-acme-1", "path": "src"}
 
 
+def test_management_workspace_excludes_private_chat_locations() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob, "admin")
+    employee = _employee(h, alice, space)
+    private = "team-chat-private"
+    legacy = "tp-legacy"
+    for name in (private, legacy):
+        LISTED.append({"name": name, "path": f"{ROOT}/{name}", "exists": True})
+    run_id = _run(h, space, employee, work_dir=f"{ROOT}/{legacy}/worktrees/agent/chat")
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, run_id)
+        run.chat_id = "deleted-chat"
+        run.kind = "chat"
+
+    access_url = f"/team/v1/employees/{employee}/workspace-access"
+    for viewer in (alice, bob):
+        response = h.client.post(access_url, json={"run_id": run_id}, headers=viewer["headers"])
+        assert response.status_code == 200, response.text
+        result = response.json()["result"]
+        assert {item["name"] for item in result["workspaces"]} == {"team-acme-1"}
+        assert result["focus"] is None
+    check = f"/team/node/v1/employees/{employee}/workspace-permission"
+    result = h.client.post(check, headers=h.default_node["headers"], json={"actor_id": bob["id"]}).json()["result"]
+    assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False}
+
+
 def test_ssh_projects_are_listed_before_any_run_when_the_host_is_registered() -> None:
     h = _harness()
     alice = h.add_user("alice")

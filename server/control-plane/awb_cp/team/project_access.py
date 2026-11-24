@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from sqlalchemy import and_, exists, false, or_, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
+from awb_common.store.types import is_team_chat_workspace
 from awb_cp.team import models as tm
-from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, RunIdentity, TeamNotFound
+from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, RunIdentity, TeamNotFound, can_view_employee
 
 WORKSPACE = "workspace"
 PRIVATE = "private"
@@ -169,8 +170,82 @@ def blob_projects(session: Session, blob: tm.TeamBlob) -> set[str]:
     return projects
 
 
-def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals) -> bool:
+def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
+                chat_user_id: str | None = None, upload_user_id: str | None = None) -> bool:
+    """私聊附件和项目权限取交集，未挂接的用户上传只对上传者开放。"""
+    run = session.get(tm.TeamRun, blob.run_id) if blob.run_id else None
+    A, M, C = tm.TeamAttachment, tm.TeamChatMessage, tm.TeamChat
+    shared = bool(blob.project_id or session.scalar(
+        select(A.id).where(A.blob_id == blob.id, A.issue_id.is_not(None)).limit(1)
+    ))
+    chat_ids = set() if shared else set(session.scalars(
+        select(M.chat_id).join(A, A.chat_message_id == M.id).where(A.blob_id == blob.id).distinct()
+    ))
+    if run and run.chat_id:
+        chat_ids.add(run.chat_id)
+    if chat_ids:
+        if not chat_user_id:
+            return False
+        for chat_id in chat_ids:
+            chat = session.get(C, chat_id)
+            if chat is None or chat.user_id != chat_user_id:
+                return False
+            employee = session.get(tm.TeamEmployee, chat.employee_id)
+            if employee is None or not can_view_employee(session, employee, chat_user_id):
+                return False
+    elif blob.created_by_type == ACTOR_MEMBER and not shared:
+        uploader = upload_user_id or (principals[0] if principals and len(principals) == 1 else None)
+        if uploader != blob.created_by_id:
+            return False
     return all(allows(session, blob.space_id, project_id, principals) for project_id in blob_projects(session, blob))
+
+
+def private_workspace_scope(session: Session, employee_id: str) -> tuple[frozenset[str], bool]:
+    """历史私聊可能用过项目目录。文件留在原处供会话恢复，管理工位排除这些目录。"""
+    legacy = set()
+    svn = False
+    runs = session.scalars(select(tm.TeamRun).options(
+        load_only(tm.TeamRun.work_dir, tm.TeamRun.context_json, tm.TeamRun.lock_key)
+    ).where(tm.TeamRun.employee_id == employee_id, tm.TeamRun.chat_id.is_not(None)))
+    for run in runs:
+        context = run.context_json or {}
+        spec = (context.get("chat_dispatch") or {}).get("workspace") or {}
+        name = spec.get("workspace")
+        if name and not is_team_chat_workspace(name):
+            legacy.add(name)
+        parts = str(run.work_dir or "").split("/workspaces/", 1)
+        if len(parts) == 2:
+            name = parts[1].split("/", 1)[0]
+            if name and not is_team_chat_workspace(name):
+                legacy.add(name)
+        if spec.get("type") == "svn" or (run.lock_key or "").startswith("svn:") or context.get("svn"):
+            svn = True
+    return frozenset(legacy), svn
+
+
+def legacy_chat_memory(session: Session, employee_id: str, scope: str) -> bool:
+    """旧私聊跟任务共用的记忆分区没有条目级来源，留存但退出任务的提示上下文。"""
+    R = tm.TeamRun
+    memory_key = R.context_json["chat_dispatch"]["memory"]["scope_key"].as_string()
+    if scope == "ssh:awb:awb://team-scratch":
+        match = or_(memory_key == scope, and_(memory_key.is_(None), R.work_dir.like("%/workspaces/team-chat-%")))
+    else:
+        match = memory_key == scope
+    return bool(session.scalar(select(R.id).where(
+        R.employee_id == employee_id, R.chat_id.is_not(None), R.started_at.is_not(None), match
+    ).limit(1)))
+
+
+def public_workspace_name(original: str, blocked: frozenset[str]) -> str:
+    # 旧目录可能留有私聊草稿，普通任务从项目的共享版本重新建立工作副本。
+    while original in blocked:
+        original += "-tasks"
+    return original
+
+
+def chat_creator_for_run(session: Session, run: tm.TeamRun | None) -> str | None:
+    chat = session.get(tm.TeamChat, run.chat_id) if run and run.chat_id else None
+    return chat.user_id if chat else None
 
 
 def _issue_project(session: Session, issue_id: Any) -> str | None:

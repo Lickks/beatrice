@@ -108,7 +108,9 @@ def task_dir(op: Any, payload: dict[str, Any]) -> Path:
     spec = payload.get("workspace") or {}
     path = repos._workspaces_root(op) / workspace_name(payload)  # noqa: SLF001
     branch = str(spec.get("branch") or "")
-    if spec.get("type") == "git" and branch.startswith("agent/"):
+    if spec.get("type") == "git" and branch.startswith("agent/") and not (
+        payload.get("chat_id") and path.name.startswith("team-chat-")
+    ):
         path = path / repos.WORKTREES_DIR / branch[len("agent/"):]
     return path
 

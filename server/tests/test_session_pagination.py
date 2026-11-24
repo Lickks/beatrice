@@ -96,12 +96,16 @@ class _RecordingStore:
         limit: int | None = None,
         offset: int = 0,
         real_only: bool = False,
+        exclude_team_chats: bool = False,
     ) -> list[dict[str, Any]]:
+        assert exclude_team_chats
         self.calls.append((limit, offset))
         self.list_real_only.append(real_only)
         return [{"id": "s1"}]
 
-    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False) -> int:
+    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False, *,
+                           exclude_team_chats: bool = False) -> int:
+        assert exclude_team_chats
         self.count_real_only.append(real_only)
         return 137
 

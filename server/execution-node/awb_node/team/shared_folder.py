@@ -521,11 +521,14 @@ def pull(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path) -> 
     state = load_state(settings, op, workspace, resource_id)
     found = scan(op, ws, (state or {}).get("stat") or {})
     local = found["files"]
+    private = bool(payload.get("chat_id"))
+    if private and (state or local):
+        return {"resource_id": resource_id, "workspace": workspace}
     base: dict[str, str] = (state or {}).get("base") or {}
     remote, _ = remote_files(cp, resource_id, str(payload["run_id"]))
     # 只补传新增和修改；删除不在这里补（工位被回收后重建是空的，不能当成「全删了」）
     pending = [p for p, f in local.items() if base.get(p) != f["sha"] and remote.get(p) != f["sha"]]
-    if pending:
+    if not private and pending:
         uploaded, _ = upload_changes(settings, cp, op, ws, str(payload["run_id"]), resource_id, employee,
                                      local={p: local[p] for p in pending},
                                      base={p: base[p] for p in pending if p in base}, remote=remote)

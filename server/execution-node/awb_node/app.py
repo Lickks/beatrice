@@ -640,17 +640,25 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"}) from error
         if not isinstance(result, dict) or result.get("allowed") is not True:
             raise HTTPException(status_code=403, detail={"code": "auth_workspace_access_revoked"})
+        blocked, ssh_denied = result.get("blocked_workspaces"), result.get("ssh_denied")
+        if not isinstance(blocked, list) or not all(isinstance(name, str) for name in blocked) or type(ssh_denied) is not bool:
+            raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"})
+        auth.workspace_denied = frozenset(blocked)
+        auth.workspace_ssh_denied = ssh_denied
 
     async def _workspace_stream(websocket: WebSocket, auth: AuthContext, bridge: Any) -> None:
         if not auth.actor_id:
             await bridge
             return
         stream = asyncio.create_task(bridge)
+        original_scope = (auth.workspace_denied, auth.workspace_ssh_denied)
         try:
             while not stream.done():
                 done, _pending = await asyncio.wait({stream}, timeout=2)
                 if not done:
                     await asyncio.to_thread(_check_workspace_permission, auth)
+                    if original_scope != (auth.workspace_denied, auth.workspace_ssh_denied):
+                        raise HTTPException(status_code=403)
             await stream
         except HTTPException:
             try:
@@ -1053,7 +1061,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.post("/rpc")
     async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(workspace_auth)) -> Any:
-        if ctx.actor_id and payload.method not in WORKSPACE_TICKET_RPC_METHODS:
+        if ctx.actor_id and (payload.method not in WORKSPACE_TICKET_RPC_METHODS
+                             or ctx.workspace_ssh_denied and _is_ssh_rpc_method(payload.method)):
             return _error(RpcError("this method is not available with a workspace ticket", "auth_workspace_scope", 403))
         try:
             result = await _dispatch_rpc(
@@ -1499,6 +1508,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
+        if ctx.workspace_ssh_denied:
+            await websocket.close(code=4403)
+            return
         host = str(websocket.query_params.get("host") or "").strip()
         if not host:
             await websocket.accept()
@@ -1538,6 +1550,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
+        if ctx.workspace_ssh_denied:
+            await websocket.close(code=4403)
+            return
         from awb_node.tools.sshhelper import SshHelperError, bridge_ssh_fs_websocket
 
         helper = router.ssh_helper
@@ -1561,6 +1576,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.send_json({"error": "workspace query required", "code": "bad_params"})
             await websocket.close(code=4400)
             return
+        if ctx.actor_id:
+            try:
+                await asyncio.to_thread(router._workspace_root, ctx, {"workspace": workspace})
+            except RpcError:
+                await websocket.close(code=4403)
+                return
         try:
             await _workspace_stream(websocket, ctx, term_host.bridge_websocket(
                 websocket,

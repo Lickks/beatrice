@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from awb_node.workspace import fs as fsmod
+from awb_common.store.types import is_team_chat_workspace
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.engine import models as modelsmod
 from awb_common import fs_identity
@@ -558,7 +559,7 @@ class RpcRouter:
         return {
             "workspaces": [
                 {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
-                for w in items
+                for w in items if self._workspace_visible(ctx, w)
             ]
         }
 
@@ -607,7 +608,7 @@ class RpcRouter:
         if not key:
             raise RpcError("name or id required", "bad_params")
         w = self.store.get_workspace(ctx.operator, key)
-        if not w:
+        if not w or not self._workspace_visible(ctx, w):
             raise RpcError("workspace not found", "not_found", 404)
         return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
 
@@ -948,6 +949,14 @@ class RpcRouter:
 
     # --- fs ---
 
+    def _workspace_visible(self, ctx: AuthContext, workspace: Any) -> bool:
+        if not ctx.actor_id:
+            return True
+        root = Path(ctx.operator.personal_root).resolve() / "workspaces"
+        path = Path(workspace.path).resolve()
+        return (path.parent == root and path.name == workspace.name
+                and workspace.name not in ctx.workspace_denied and not is_team_chat_workspace(workspace.name))
+
     def _workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
         require_operator(ctx)
         assert ctx.operator is not None
@@ -955,7 +964,7 @@ class RpcRouter:
         if not ws_key:
             raise RpcError("workspace required", "bad_params")
         w = self.store.get_workspace(ctx.operator, ws_key)
-        if not w:
+        if not w or not self._workspace_visible(ctx, w):
             raise RpcError("workspace not found", "not_found", 404)
         root = Path(w.path).resolve()
         personal = Path(ctx.operator.personal_root).resolve()

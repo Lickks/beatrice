@@ -184,7 +184,7 @@ def test_failed_runs_list_for_drilldown() -> None:
 
     out = get()
     rows = out["runs"]
-    # 所有者：私有员工也看得见，任务删了的照样列；别人的私聊、删掉的对话不列，按缘由计数
+    # 所有者能看私有员工和已删任务的用量。私聊统计只计自己的有效对话。
     assert {r["id"] for r in rows} == {old, new, gone_issue, hidden, alice_chat}
     by_id = {r["id"]: r for r in rows}
     assert (by_id[new]["reason"], by_id[new]["failure_reason"]) == ("unclassified", None)
@@ -194,8 +194,7 @@ def test_failed_runs_list_for_drilldown() -> None:
     assert by_id[old]["issue_deleted"] is False
     assert (by_id[alice_chat]["issue_identifier"], by_id[alice_chat]["chat_title"]) == (None, "chat_alice title")
     assert [r["id"] for r in rows].index(new) < [r["id"] for r in rows].index(old)
-    assert out["hidden"] == [{"employee_id": emp, "reason": "unclassified", "cause": c, "run_count": 1}
-                             for c in ("deleted_chat", "private_chat")]
+    assert out["hidden"] == []
     # 列出的 + 没列出的 = failures_by_employee 里的失败数
     failed = sum(r["run_count"] for r in e.call("GET", f"/spaces/{e.space}/usage/overview")["failures_by_employee"]
                  if r["status"] == "failed")
@@ -205,7 +204,7 @@ def test_failed_runs_list_for_drilldown() -> None:
     bob = get(e.bob)
     assert {r["id"] for r in bob["runs"]} == {old, new, gone_issue, bob_chat}
     assert {(h["employee_id"], h["cause"], h["run_count"]) for h in bob["hidden"]} == {
-        (RESTRICTED, "restricted_employee", 1), (emp, "private_chat", 1), (emp, "deleted_chat", 1)}
+        (RESTRICTED, "restricted_employee", 1)}
     # 跟其余几张表一样按项目筛
     assert [r["id"] for r in get(project_id=project)["runs"]] == [old]
     assert e.raw("GET", f"/spaces/{e.space}/usage/overview", e.outsider).status_code in (403, 404)

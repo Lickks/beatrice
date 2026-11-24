@@ -521,7 +521,6 @@
     "listLabel": "Working directories",
     "running": "Running",
     "runningWarning": "It is working in this directory right now; your changes may conflict with it.",
-    "chatTitle": "Chat: {{title}}",
     "goalTitle": "Goal: {{title}}",
     "untitled": "Untitled",
     "sideLabel": "Which side",
@@ -541,7 +540,7 @@
     "groups": {
       "project": "Projects",
       "host": "SSH hosts",
-      "task": "Issues & chats",
+      "task": "Tasks and goals",
       "other": "Other"
     }
   },

@@ -99,6 +99,7 @@ class SessionMixin:
         limit: int | None = None,
         offset: int = 0,
         real_only: bool = False,
+        exclude_team_chats: bool = False,
     ) -> list[dict[str, Any]]:
         stmt = (
             select(SessionRow, *self._SESSION_WS_COLS, OperatorRow.name.label("operator"))
@@ -108,6 +109,8 @@ class SessionMixin:
         )
         if operator_name:
             stmt = stmt.where(OperatorRow.name == operator_name)
+        if exclude_team_chats:
+            stmt = stmt.where(~SessionRow.title.startswith("[team] chat "), ~WorkspaceRow.name.startswith("team-chat-"))
         if real_only:
             stmt = stmt.where(_real_session_clause())
         if limit is not None:
@@ -123,7 +126,8 @@ class SessionMixin:
                 for sess, ws_name, ws_path, op_name in s.execute(stmt).all()
             ]
 
-    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False) -> int:
+    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False, *,
+                           exclude_team_chats: bool = False) -> int:
         stmt = (
             select(func.count())
             .select_from(SessionRow)
@@ -132,6 +136,8 @@ class SessionMixin:
         )
         if operator_name:
             stmt = stmt.where(OperatorRow.name == operator_name)
+        if exclude_team_chats:
+            stmt = stmt.where(~SessionRow.title.startswith("[team] chat "), ~WorkspaceRow.name.startswith("team-chat-"))
         if real_only:
             stmt = stmt.where(_real_session_clause())
         with self._session() as s:

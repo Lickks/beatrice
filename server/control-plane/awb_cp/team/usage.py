@@ -32,7 +32,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from awb_cp.team import models as tm, project_access as access
@@ -168,8 +168,13 @@ _USAGE_RUN_FIELDS = (
 )
 
 
+def visible_usage_runs(user_id: str) -> Any:
+    own_chats = select(tm.TeamChat.id).where(tm.TeamChat.user_id == user_id)
+    return or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id.in_(own_chats))
+
+
 def ended_runs(session: Session, *, space_id: str | None = None, employee_id: str | None = None,
-               cutoff: str, project_id: str | None = None) -> list[tm.TeamRun]:
+               cutoff: str, project_id: str | None = None, viewer_id: str | None = None) -> list[tm.TeamRun]:
     """已结束、且在查看窗口内的运行。
 
     ``completed_at >= cutoff`` 与 ``completed_at IS NULL AND created_at >= cutoff`` 拆成两条
@@ -185,6 +190,8 @@ def ended_runs(session: Session, *, space_id: str | None = None, employee_id: st
             q = q.where(R.space_id == space_id)
         if employee_id:
             q = q.where(R.employee_id == employee_id)
+        if viewer_id is not None:
+            q = q.where(visible_usage_runs(viewer_id))
         if project_id:
             q = q.join(tm.TeamIssue, tm.TeamIssue.id == R.issue_id).where(tm.TeamIssue.project_id == project_id)
         return q
@@ -248,7 +255,8 @@ def employee_run_counts(session: Session, space_id: str, user_id: str) -> list[d
     """近 30 天建出的运行数（任何状态），按数字员工。"""
     R = tm.TeamRun
     cutoff = iso(now_dt() - timedelta(days=30))
-    rows = session.execute(select(R.employee_id, func.count()).where(R.space_id == space_id, R.created_at > cutoff)
+    rows = session.execute(select(R.employee_id, func.count()).where(
+        R.space_id == space_id, R.created_at > cutoff, visible_usage_runs(user_id))
                            .group_by(R.employee_id)).all()
     hidden = restricted_ids(session, space_id, user_id, (e for e, _ in rows))
     return [{"employee_id": e, "run_count": int(n)} for e, n in sorted(rows) if e not in hidden]
@@ -287,7 +295,7 @@ def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
     """``runs``：查看者看得到的失败运行（最新在前，最多 FAILED_RUNS_LIMIT 条），任务上的带编号 / 标题（任务删了
     ``issue_deleted``），私聊的带 ``chat_title``。``hidden``：没列出的按（员工、原因、缘由）计数，员工口径同
     failures_by_employee（看不见的合并成 RESTRICTED），前端按点开的那组加起来，和表里的失败数对得上。
-    看得到 = 员工看得见（owner/admin 全看得见）且不是对话运行或对话是自己的（同 ``GET /runs/{id}`` 的口径）。"""
+    查看者能读取运行详情时才列明细。调用方在查询用量时已按私聊创建者筛选。"""
     failed = [r for r in runs if r.status == "failed"]
     failed.sort(key=lambda r: (_ended_at(r), r.id), reverse=True)
     restricted = restricted_ids(session, space_id, user_id, (r.employee_id for r in failed))
@@ -372,7 +380,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, emp.space_id, user["id"])
             if not can_view_employee(session, emp, user["id"]):
                 raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
-            runs = ended_runs(session, employee_id=emp.user_id, cutoff=_cutoff(n, zone))
+            runs = ended_runs(session, employee_id=emp.user_id, cutoff=_cutoff(n, zone), viewer_id=user["id"])
             return ok({"employee_id": emp.user_id, "days": n, "totals": totals(runs), "daily": daily(runs, zone)})
 
     @router.get("/v1/spaces/{space_id}/usage/employee-run-counts")
@@ -388,7 +396,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             n, zone = _days(days), _tz(tz)
             with ctx.session() as session:
                 require_member(session, space_id, user["id"])
-                runs = ended_runs(session, space_id=space_id, cutoff=_cutoff(n, zone), project_id=project_id or None) \
+                runs = ended_runs(session, space_id=space_id, cutoff=_cutoff(n, zone),
+                                  project_id=project_id or None, viewer_id=user["id"]) \
                     if access.allows(session, space_id, project_id or None, access.member(user["id"])) else []
                 return ok(build(session, runs, space_id, user["id"], zone))
 

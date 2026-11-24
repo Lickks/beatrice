@@ -102,6 +102,18 @@ def push(env, cp, shared):  # noqa: ANN001, ANN201
     return shared_folder.push(env.settings, cp, env.op, env.payload, env.ws, shared)
 
 
+def test_private_chat_loads_project_snapshot_and_retains_its_draft(env: SimpleNamespace) -> None:
+    env.payload["chat_id"] = "tchat_private"
+    cp = FakeCP({"project.txt": b"project"})
+    pull(env, cp)
+    assert (env.ws / "project.txt").read_bytes() == b"project"
+    (env.ws / "project.txt").write_bytes(b"private draft")
+    pull(env, cp)
+    assert (env.ws / "project.txt").read_bytes() == b"private draft"
+    assert cp.files == {"project.txt": b"project"}
+    assert cp.puts == []
+
+
 def test_pull_then_push_adds_changes_and_deletes(env: SimpleNamespace) -> None:
     cp = FakeCP({"a.md": b"one\n", "docs/b.txt": b"b", "old.txt": b"x"})
     cp.dirs = ["empty"]

@@ -109,7 +109,7 @@ def _member_blob(session: Session, blob_id: str, user_id: str) -> tm.TeamBlob:
     if row is None:
         raise TeamNotFound("blob not found", "team_blob_not_found")
     require_member(session, row.space_id, user_id)
-    if not access.allows_blob(session, row, access.member(user_id)):
+    if not access.allows_blob(session, row, access.member(user_id), chat_user_id=user_id):
         raise TeamNotFound("blob not found", "team_blob_not_found")
     return row
 
@@ -321,7 +321,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = session.get(tm.TeamBlob, blob_id)
             run = session.get(tm.TeamRun, run_id) if run_id else None
             principals = access.for_run(session, run) if run and run.node_id == node_id and row and run.space_id == row.space_id else ()
-            if row is None or not access.allows_blob(session, row, principals):
+            if row is None or (run_id and not principals) or not access.allows_blob(
+                session, row, principals, chat_user_id=access.chat_creator_for_run(session, run),
+                upload_user_id=run.originator_user_id if run else row.created_by_id,
+            ):
                 raise TeamNotFound("blob not found", "team_blob_not_found")
             meta = (row.filename, row.content_type, row.size_bytes)
         return _blob_response(ctx, blob_id, *meta)

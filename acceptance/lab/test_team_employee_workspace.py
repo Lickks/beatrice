@@ -175,7 +175,7 @@ def test_workspace_lists_ssh_projects_before_any_run_and_records_where_i_went(cp
             home = ticket(access).must("ssh_fs_list", {"host": host_id, "path": "~"})["path"]
             assert home == f"/home/{TARGET_USER}", f"靶机家目录不对: {home}"
 
-            where = {"ssh": {"host": host_id, "dir": directory}, "title": title}
+            where = {"ssh": {"host": host_id, "dir": directory}}
             for action in ("dir", "terminal", "terminal"):
                 must(team("POST", f"/employees/{emp['id']}/workspace-events", me, {"action": action, **where}),
                      "记工位操作")

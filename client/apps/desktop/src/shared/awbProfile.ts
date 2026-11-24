@@ -24,12 +24,12 @@ export function employeeRemoteHostId(employeeId: string): string {
 /** 打开员工工位时控制面回的一条工作目录（`kind=project` 时 `title` 是项目名，SSH 项目带 `ssh`）。 */
 export interface EmployeeWorkspaceEntry {
   name: string;
-  kind: 'issue' | 'chat' | 'goal' | 'project' | 'other';
+  kind: 'issue' | 'goal' | 'project' | 'other';
   title: string;
   identifier: string | null;
   running: boolean;
   last_run_at: string | null;
-  /** 节点预计回收这个目录的时间（任务 / 目标关闭、对话归档后 24 小时）；不会被回收的为 null */
+  /** 节点预计回收这个目录的时间（任务 / 目标关闭后 24 小时）；不会被回收的为 null */
   cleanup_at: string | null;
   ssh: { host: string; dir: string } | null;
   /** Server 上有没有它的目录；没跑过任务的 SSH 项目只有远程目录 */

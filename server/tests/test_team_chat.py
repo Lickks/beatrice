@@ -210,6 +210,23 @@ def test_chat_is_private_to_creator_even_for_admins() -> None:
     assert all(uid == x.bob["id"] and sid == "tsp" for uid, sid, _ in events(h, type_="chat:session_created"))
 
 
+def test_chat_attachments_follow_creator_permissions() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x, x.bob)
+    blob = upload_blob(h, "tsp", x.bob)
+    path = f"/team/v1/blobs/{blob['id']}"
+    assert h.client.get(path, headers=x.carol["headers"]).status_code == 404
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.bob,
+        {"content": "", "attachment_ids": [blob["id"]]})
+    assert h.client.get(path, headers=x.bob["headers"]).status_code == 200
+    for viewer in (x.alice, x.carol):
+        for suffix in ("", "/metadata", "/thumbnail"):
+            assert h.client.get(path + suffix, headers=viewer["headers"]).status_code == 404
+    api(h, "DELETE", f"/v1/chats/{chat['id']}", x.bob)
+    assert h.client.get(path, headers=x.carol["headers"]).status_code == 404
+
+
 def test_create_requires_invoke_access_and_valid_project() -> None:
     h = TeamHarness()
     x = setup(h, access="private")
@@ -221,6 +238,26 @@ def test_create_requires_invoke_access_and_valid_project() -> None:
     chat = new_chat(h, x, project_id="tpj", title="hello")
     assert chat["project_id"] == "tpj" and chat["title"] == "hello"
     api(h, "POST", "/v1/spaces/tsp/chats", x.alice, {"employee_id": x.emp, "project_id": "nope"}, status=404)
+
+
+def test_project_chat_workspace_and_memory_are_private_to_the_project_context() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    resource = api(h, "POST", "/v1/projects/tpj/resources", x.alice,
+                   {"kind": "awb", "ref": {"source": "shared"}})
+    chat = new_chat(h, x, x.alice, project_id="tpj")
+    sent = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "Private draft"})
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, sent["run_id"])
+        service = h.ctx.services["runs"]
+        with_project = service._workspace_spec(session, run)
+        session.get(tm.TeamChat, chat["id"]).project_id = None
+        without_project = service._workspace_spec(session, run)
+    assert with_project["resource_id"] == resource["id"]
+    for spec in (with_project, without_project):
+        assert spec["workspace"].startswith("team-chat-")
+        assert spec["memory_scope"].endswith(spec["workspace"])
+    assert with_project["workspace"] != without_project["workspace"]
 
 
 def test_send_enqueues_chat_run_titles_and_queues_followups() -> None:

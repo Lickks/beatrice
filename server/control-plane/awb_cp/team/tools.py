@@ -2537,16 +2537,17 @@ def employee_disk_usage(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
 
 @_tool("employee_cancel_runs", "employee", "Stop all queued and running runs of a digital employee (multica agent "
-       "cancel-tasks); each affected issue records it. Same permission as employee_update.",
+       "cancel-tasks); each affected issue records it. Private chats are excluded. Same permission as employee_update.",
        {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
 def employee_cancel_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
     return {"cancelled": ctx.services["runs"].cancel_for(session, employee_id=target.user_id, **_actor(ident),
-                                                         trail=True, principals=access.for_identity(session, ident))}
+                                                         trail=True, principals=access.for_identity(session, ident),
+                                                         exclude_chats=True)}
 
 
 @_tool("employee_usage", "employee", "Token usage and cost of a digital employee's finished runs: totals and per "
-       "day (multica agent usage).", {
+       "day (multica agent usage). Private chats are included only for their creator.", {
            "employee_id": _EMPLOYEE_REF,
            "days": _p("integer", "Look back this many days including today (default 30)", minimum=1),
            "tz": _p("string", "IANA time zone for the day boundaries (default UTC)"),
@@ -2556,7 +2557,8 @@ def employee_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
     emp = _employee(session, ident, args["employee_id"])
     n, zone = usage._days(args.get("days")), usage._tz(args.get("tz"))  # noqa: SLF001 - 同 HTTP 的口径
-    runs = usage.ended_runs(session, employee_id=emp.user_id, cutoff=usage._cutoff(n, zone))  # noqa: SLF001
+    viewer = ident.employee_id if ident.actor_type == ACTOR_MEMBER else ""
+    runs = usage.ended_runs(session, employee_id=emp.user_id, cutoff=usage._cutoff(n, zone), viewer_id=viewer)  # noqa: SLF001
     return {"employee_id": emp.user_id, "days": n, "totals": usage.totals(runs), "daily": usage.daily(runs, zone)}
 
 
@@ -2568,8 +2570,9 @@ def employee_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args:
        }, required=("employee_id",))
 def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     emp = _employee(session, ident, args["employee_id"])
-    return _svc(ctx, "revisions", "history_page")(session, emp.user_id, before=args.get("before") or None,
-                                                  limit=args.get("limit") or 0)
+    viewer = ident.employee_id if ident.actor_type == ACTOR_MEMBER else ""
+    return _svc(ctx, "revisions", "history_page")(session, emp.user_id, user_id=viewer,
+                                                  before=args.get("before") or None, limit=args.get("limit") or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -2578,6 +2581,7 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
 
 
 @_tool("attachment_download", "attachment", "Download an attachment from a task, comment, or Team chat message. "
+       "Private chat attachments are available only to their creator or a run in their own chats. "
        "The file is saved into output_dir (default: your working directory) and its path is returned. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
@@ -2590,7 +2594,10 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
     blob = session.get(tm.TeamBlob, att.blob_id if att else ref)
     if blob is None or blob.space_id != ident.space_id or (att is not None and att.space_id != ident.space_id):
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
-    if not access.allows_blob(session, blob, access.for_identity(session, ident)):
+    run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+    actor = ident.employee_id if ident.actor_type == ACTOR_MEMBER else access.chat_creator_for_run(session, run)
+    if not access.allows_blob(session, blob, access.for_identity(session, ident), chat_user_id=actor,
+                              upload_user_id=ident.originator_user_id):
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
     if int(blob.size_bytes) > MAX_TOOL_BYTES:
         raise TeamError(f"attachment is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
@@ -2628,10 +2635,11 @@ def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     if len(data) > MAX_TOOL_BYTES:
         raise TeamError(f"file is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
     issue = _issue(session, ctx, ident, args["issue_id"]) if args.get("issue_id") else None
+    blob_run_id = None if issue is not None and ident.chat_id else ident.run_id
     blob = save_blob(session, ctx, space_id=ident.space_id, filename=args["filename"],
                      content_type=args.get("content_type") or ("text/plain" if "content" in args else ""),
                      data=data, created_by_type=ident.actor_type, created_by_id=ident.employee_id,
-                     run_id=ident.run_id)
+                     run_id=blob_run_id)
     session.flush()
     if issue is not None:
         _update(session, ctx, ident, issue, {"attachment_ids": [blob.id]})

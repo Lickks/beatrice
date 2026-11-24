@@ -365,6 +365,8 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
             finally:
                 os.close(existing)
         workspace_spec = {"type": "ssh" if kind == "ssh" else "scratch", "workspace": name}
+        if spec.get("project_id"):
+            workspace_spec["project_id"] = spec["project_id"]
         if kind == "ssh":
             workspace_spec["ssh"] = dict(spec.get("ssh") or {})
         target_payload = {**payload, "chat_id": target_id, "workspace": workspace_spec}

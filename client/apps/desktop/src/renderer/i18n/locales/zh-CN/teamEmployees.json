@@ -518,7 +518,6 @@
     "listLabel": "工作目录",
     "running": "运行中",
     "runningWarning": "它正在这个目录里干活，你的改动可能和它冲突。",
-    "chatTitle": "对话：{{title}}",
     "goalTitle": "目标：{{title}}",
     "untitled": "未命名",
     "sideLabel": "看哪边",
@@ -538,7 +537,7 @@
     "groups": {
       "project": "项目",
       "host": "SSH 主机",
-      "task": "任务与对话",
+      "task": "任务与目标",
       "other": "其他"
     }
   },

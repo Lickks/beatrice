@@ -53,6 +53,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from awb_common.skill_md import ensure_frontmatter, parse_frontmatter
+from awb_cp.team import project_access
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.blobs import read_blob
@@ -1131,7 +1132,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             if blob_id:
                 blob = session.get(tm.TeamBlob, blob_id)
-                if blob is None or blob.space_id != space_id:
+                if (blob is None or blob.space_id != space_id
+                        or not project_access.allows_blob(session, blob, project_access.member(user["id"]))):
                     raise TeamNotFound("blob not found", "team_blob_not_found")
                 if int(blob.size_bytes) > MAX_ARCHIVE_BYTES:
                     raise TeamError(f"skill archive exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large",

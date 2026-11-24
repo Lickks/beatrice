@@ -98,3 +98,9 @@ class AuthContext:
     operator: Operator | None = None
     #: 拿工位票代数字员工操作的人；空 = operator 本人的票
     actor_id: str = ""
+    workspace_denied: frozenset[str] = frozenset()
+    workspace_ssh_denied: bool = False
+
+
+def is_team_chat_workspace(name: str) -> bool:
+    return name.startswith("team-chat-")

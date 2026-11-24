@@ -888,7 +888,8 @@ def _seed_shared(session: Session, ctx: TeamContext, project: tm.TeamProject, ro
     from awb_cp.team.project_files import import_zip
 
     blob = session.get(tm.TeamBlob, blob_id)
-    if blob is None or blob.space_id != project.space_id or not blob.filename.lower().endswith(".zip"):
+    if (blob is None or blob.space_id != project.space_id or not blob.filename.lower().endswith(".zip")
+            or not access.allows_blob(session, blob, access.for_actor(session, actor_type, actor_id))):
         raise TeamError("blob_id must be a .zip uploaded to this team space", "team_invalid")
     import_zip(session, ctx, row, read_blob(ctx, blob_id), actor_type=actor_type, actor_id=actor_id)
 

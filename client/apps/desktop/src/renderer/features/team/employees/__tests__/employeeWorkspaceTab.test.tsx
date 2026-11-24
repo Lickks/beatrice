@@ -43,7 +43,7 @@ beforeEach(() => {
       { name: 'tp-a-b', kind: 'project', title: '板卡验证', identifier: null, running: false, last_run_at: at(-HOUR), cleanup_at: null, ssh: { host: 'lab-02', dir: '/srv/board' }, scratch: true },
       { name: 'tp-c-d', kind: 'project', title: '支付服务', identifier: null, running: false, last_run_at: null, cleanup_at: null, ssh: { host: 'lab-02', dir: '/srv/pay' }, scratch: false },
       { name: 'team-acme-2', kind: 'issue', title: '周报', identifier: 'ACME-2', running: false, last_run_at: at(-20 * HOUR), cleanup_at: at(6 * HOUR), ssh: null, scratch: true },
-      { name: 'team-chat-1', kind: 'chat', title: '发版前检查', identifier: null, running: false, last_run_at: at(-HOUR), cleanup_at: null, ssh: null, scratch: true },
+      { name: 'team-acme-3', kind: 'issue', title: '回归检查', identifier: 'ACME-3', running: false, last_run_at: at(-HOUR), cleanup_at: null, ssh: null, scratch: true },
       { name: 'acc-ws', kind: 'other', title: '', identifier: null, running: false, last_run_at: null, cleanup_at: null, ssh: null, scratch: true },
     ],
     sshHosts: [{ id: 'lab-02', user: 'deploy', host: '10.0.0.2' }],
@@ -76,7 +76,7 @@ describe('EmployeeWorkspaceTab', () => {
       );
     expect(names('project')).toEqual(['tp-a-b', 'tp-c-d']);
     expect(names('host')).toEqual(['lab-02']);
-    expect(names('task')).toEqual(['team-acme-1', 'team-acme-2', 'team-chat-1']);
+    expect(names('task')).toEqual(['team-acme-1', 'team-acme-2', 'team-acme-3']);
     expect(names('other')).toEqual(['acc-ws']);
     // 关闭的任务写清什么时候被清理，没在跑的写多久前跑过
     expect(screen.getByText(/^workspace\.closed · workspace\.cleanupAt:in 6 hours$/)).toBeTruthy();
@@ -91,10 +91,10 @@ describe('EmployeeWorkspaceTab', () => {
     expect(browser.dataset.host).toBe(HOST);
     expect(browser.dataset.tree).toBe('left');
     expect(open).toHaveBeenCalledWith('emp1', null);
-    await waitFor(() => expect(events()).toEqual([{ action: 'dir', title: 'ACME-1 修登录', workspace: 'team-acme-1' }]));
+    await waitFor(() => expect(events()).toEqual([{ action: 'dir', workspace: 'team-acme-1' }]));
   });
 
-  it('关闭的任务在「任务与对话」组里，那一行写着多久后清理', async () => {
+  it('关闭的任务在「任务与目标」组里，那一行写着多久后清理', async () => {
     render(<EmployeeWorkspaceTab employee={employee} runId={null} />);
     await screen.findByText('workspace.groups.project');
     const row = document.querySelector('[data-workspace-group="task"] [data-workspace="team-acme-2"]') as HTMLElement;
@@ -122,8 +122,8 @@ describe('EmployeeWorkspaceTab', () => {
     expect((await screen.findByTestId('terminal')).dataset.workdir).toBe('ssh://lab-02/home/deploy');
     await waitFor(() =>
       expect(events().slice(-2)).toEqual([
-        { action: 'dir', title: 'lab-02', ssh: { host: 'lab-02', dir: '/home/deploy' } },
-        { action: 'terminal', title: 'lab-02', ssh: { host: 'lab-02', dir: '/home/deploy' } },
+        { action: 'dir', ssh: { host: 'lab-02', dir: '/home/deploy' } },
+        { action: 'terminal', ssh: { host: 'lab-02', dir: '/home/deploy' } },
       ]),
     );
   });

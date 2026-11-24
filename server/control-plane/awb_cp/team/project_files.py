@@ -951,12 +951,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     # ----- 节点 -----
 
     def node_run(session: Session, request: Request, authorization: str | None, resource_id: str,
-                 run_id: str) -> tuple[tm.TeamProjectResource, tm.TeamRun]:
+                 run_id: str, *, sync_write: bool = False) -> tuple[tm.TeamProjectResource, tm.TeamRun]:
         node_id = authenticate_node(ctx, request, authorization)
         row = shared_resource(session, resource_id)
         run = session.get(tm.TeamRun, run_id) if run_id else None
         if run is None or run.node_id != node_id or run.space_id != row.space_id:
             raise TeamNotFound("run not found", "team_run_not_found")
+        if sync_write and run.chat_id:
+            raise TeamError("private chat workspaces cannot sync changes to projects",
+                            "team_chat_project_sync_forbidden", status=403)
         principals = access.for_run(session, run)
         project = session.get(tm.TeamProject, row.project_id)
         if project is None or (project.visibility == access.PRIVATE and (
@@ -999,13 +1002,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         where, expected = norm_path(path), node_base(base)
         origin = norm_path(conflict_of) if conflict_of else ""
         with ctx.session() as session:
-            node_run(session, request, authorization, resource_id, run_id)
+            node_run(session, request, authorization, resource_id, run_id, sync_write=True)
         key, sha, size = await receive(request, resource_id)
 
         def commit() -> dict[str, Any]:
             try:
                 with ctx.session() as session:
-                    row, run = node_run(session, request, authorization, resource_id, run_id)
+                    row, run = node_run(session, request, authorization, resource_id, run_id, sync_write=True)
                     changed = write_file(session, row, where, key=key, sha=sha, size=size, base=expected,
                                          actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id, run_id=run.id,
                                          issue_id=run.issue_id, conflict_of=origin)
@@ -1025,7 +1028,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     authorization: str | None = Header(default=None)) -> Any:
         where, expected = norm_path(path), node_base(base)
         with ctx.session() as session:
-            row, run = node_run(session, request, authorization, resource_id, run_id)
+            row, run = node_run(session, request, authorization, resource_id, run_id, sync_write=True)
             if expected == "none":
                 raise TeamError("base must be the sha256 the run started from", "team_invalid")
             delete_path(session, row, where, base=expected, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,

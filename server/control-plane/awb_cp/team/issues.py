@@ -866,9 +866,12 @@ def link_attachments(
     out = []
     issue = session.get(tm.TeamIssue, issue_id)
     principals = access.for_actor(session, uploader_type, uploader_id, run_id)
+    run = session.get(tm.TeamRun, run_id) if run_id else None
+    uploader = run.originator_user_id if run else uploader_id
     for blob_id in dict.fromkeys(map(str, blob_ids)):
         blob = session.get(tm.TeamBlob, blob_id, with_for_update=True, populate_existing=True)
-        if blob is None or blob.space_id != space_id or not access.allows_blob(session, blob, principals):
+        if blob is None or blob.space_id != space_id or not access.allows_blob(
+                session, blob, principals, upload_user_id=uploader):
             raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
         exists = session.scalar(select(tm.TeamAttachment.id).where(
             tm.TeamAttachment.blob_id == blob_id, tm.TeamAttachment.issue_id == issue_id,

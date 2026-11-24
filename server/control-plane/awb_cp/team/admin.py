@@ -74,7 +74,7 @@ def _run_stats(session: Session, employee_ids: list[str]) -> dict[str, dict[str,
         select(R.employee_id, func.max(R.created_at),
                func.sum(case((R.status.in_(LIVE_RUN), 1), else_=0)),
                func.sum(case((R.created_at > cutoff, 1), else_=0)))
-        .where(R.employee_id.in_(employee_ids)).group_by(R.employee_id)
+        .where(R.employee_id.in_(employee_ids), R.chat_id.is_(None)).group_by(R.employee_id)
     ).all()
     return {eid: {"last_run_at": last, "active_runs": int(active or 0), "runs_30d": int(recent or 0)}
             for eid, last, active, recent in rows}

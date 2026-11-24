@@ -16,7 +16,7 @@ from awb_common.admin.operator_transfer import wipe_personal_files
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
-from awb_common.store.types import UNCHANGED, Operator
+from awb_common.store.types import UNCHANGED, Operator, is_team_chat_workspace
 from awb_common.store.usage import parse_usage_task_range
 
 try:
@@ -669,10 +669,10 @@ class NodeOperations:
         # 为什么存在时传 include_placeholders=true 看全量。
         real_only = not bool(params.get("include_placeholders"))
         sessions = self.store.list_sessions_all(
-            operator_name, limit=limit, offset=offset, real_only=real_only
+            operator_name, limit=limit, offset=offset, real_only=real_only, exclude_team_chats=True
         )
         total = (
-            self.store.count_sessions_all(operator_name, real_only=real_only)
+            self.store.count_sessions_all(operator_name, real_only=real_only, exclude_team_chats=True)
             if limit is not None
             else len(sessions)
         )
@@ -1105,6 +1105,7 @@ class NodeOperations:
         return {"workspaces": [
             {**row, "exists": Path(str(row.get("path") or "")).is_dir()}
             for row in self.store.list_workspaces_all(operator.name)
+            if not is_team_chat_workspace(str(row.get("name") or ""))
         ]}
 
     def user_workspace_create(self, params: dict[str, Any]) -> dict[str, Any]:

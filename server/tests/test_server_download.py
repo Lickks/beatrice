@@ -597,7 +597,7 @@ class DownloadTests(unittest.TestCase):
     def test_workspace_ticket_reaches_workspace_files_only(self) -> None:
         from unittest.mock import patch
 
-        with patch("awb_node.team.runner.CPClient.post", return_value={"allowed": True}):
+        with patch("awb_node.team.runner.CPClient.post", return_value={"allowed": True, "blocked_workspaces": [], "ssh_denied": False}):
             self._assert_workspace_ticket_scope()
         with patch("awb_node.team.runner.CPClient.post", return_value={"allowed": False}) as recheck:
             denied = self._download(self.alice_workspace_ticket, "by-manager.txt")

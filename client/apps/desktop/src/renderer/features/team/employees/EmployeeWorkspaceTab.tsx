@@ -1,7 +1,7 @@
 /**
  * 「工位」页签（ADR-0028）：员工的所有者和空间 owner/admin 以员工身份浏览、修改它的工作目录，开终端。
  *
- * 左栏按「项目 / SSH 主机 / 任务与对话 / 其他」分组：SSH 项目和主机看的是远程机器，任务的临时目录标出
+ * 左栏按「项目 / SSH 主机 / 任务与目标 / 其他」分组：SSH 项目和主机看的是远程机器，任务的临时目录标出
  * 什么时候会被清理。右边是 Solo 的文件树（放左边）和正文，终端在底部。
  *
  * 文件树和终端直接用 Solo 的组件，只是 remoteHostId 换成 `awb-employee:<id>`：main 据此连员工归属的
@@ -15,7 +15,6 @@ import {
   Folder,
   FolderGit2,
   ListTodo,
-  MessageSquare,
   RefreshCw,
   Server,
   SquareTerminal,
@@ -58,7 +57,7 @@ const hostKey = (id: string): Selection => `host:${id}`;
 /** 一处具体位置，改动记录按它记 */
 type Location = { workspace: string } | { ssh: { host: string; dir: string } };
 
-const KIND_ICON = { issue: ListTodo, chat: MessageSquare, goal: Target, project: FolderGit2, other: Folder } as const;
+const KIND_ICON = { issue: ListTodo, goal: Target, project: FolderGit2, other: Folder } as const;
 
 function groupOf(entry: EmployeeWorkspaceEntry): GroupId {
   if (entry.kind === 'project') return 'project';
@@ -110,18 +109,17 @@ export function EmployeeWorkspaceTab({ employee, runId }: { employee: TeamEmploy
       .catch((err: unknown) => setHomes((prev) => ({ ...prev, [host.id]: { error: decodeTeamError(err).message } })));
   }, [employee.id, host, homes]);
 
-  const target = useMemo<{ workdir: string; location: Location; title: string } | null>(() => {
+  const target = useMemo<{ workdir: string; location: Location } | null>(() => {
     if (host) {
       const home = homes[host.id]?.path;
-      return home ? { workdir: buildSshProjectWorkingDir(host.id, home), location: { ssh: { host: host.id, dir: home } }, title: host.id } : null;
+      return home ? { workdir: buildSshProjectWorkingDir(host.id, home), location: { ssh: { host: host.id, dir: home } } } : null;
     }
     if (!entry) return null;
-    const title = workspaceTitle(entry, t);
     if (entry.ssh && (side === 'remote' || !entry.scratch)) {
-      return { workdir: buildSshProjectWorkingDir(entry.ssh.host, entry.ssh.dir), location: { ssh: entry.ssh }, title };
+      return { workdir: buildSshProjectWorkingDir(entry.ssh.host, entry.ssh.dir), location: { ssh: entry.ssh } };
     }
-    return { workdir: `awb://${entry.name}`, location: { workspace: entry.name }, title };
-  }, [host, homes, entry, side, t]);
+    return { workdir: `awb://${entry.name}`, location: { workspace: entry.name } };
+  }, [host, homes, entry, side]);
 
   if (error) {
     return <LoadFailed title={t('workspace.loadFailed')} message={error} onRetry={() => load(runId)} />;
@@ -258,7 +256,6 @@ function defaultSelection(res: EmployeeWorkspaceOpenResult): Selection | null {
 
 function workspaceTitle(entry: EmployeeWorkspaceEntry, t: T): string {
   if (entry.kind === 'issue') return [entry.identifier, entry.title].filter(Boolean).join(' ');
-  if (entry.kind === 'chat') return t('workspace.chatTitle', { title: entry.title || t('workspace.untitled') });
   if (entry.kind === 'goal') return t('workspace.goalTitle', { title: entry.title });
   if (entry.kind === 'project') return entry.title;
   return entry.name;
@@ -280,10 +277,9 @@ function entryDetail(entry: EmployeeWorkspaceEntry, t: T, language: string): { t
   }
   if (entry.kind === 'other') return { text: entry.name };
   if (entry.cleanup_at && !entry.running) {
-    const state = t(entry.kind === 'chat' ? 'workspace.archived' : 'workspace.closed');
     const soon = Date.parse(entry.cleanup_at) <= Date.now();
     const when = soon ? t('workspace.cleanupSoon') : t('workspace.cleanupAt', { when: relativeTime(entry.cleanup_at, language) });
-    return { text: `${state} · ${when}`, warn: true };
+    return { text: `${t("workspace.closed")} · ${when}`, warn: true };
   }
   if (entry.last_run_at && !entry.running) {
     return { text: t('workspace.idle', { when: relativeTime(entry.last_run_at, language) }) };
@@ -368,9 +364,9 @@ function HostRow({ host, active, onSelect }: { host: EmployeeSshHost; active: bo
   );
 }
 
-function recordEvent(employeeId: string, action: 'dir' | 'terminal', location: Location, title: string): void {
+function recordEvent(employeeId: string, action: 'dir' | 'terminal', location: Location): void {
   // 记不上不挡人用：签票那条「打开了工位」由控制面自己记，这里只是补上具体进了哪
-  teamApi.post(`/team/v1/employees/${employeeId}/workspace-events`, { action, title, ...location }).catch((err: unknown) => {
+  teamApi.post(`/team/v1/employees/${employeeId}/workspace-events`, { action, ...location }).catch((err: unknown) => {
     console.warn('[employee-workspace] record event failed', err);
   });
 }
@@ -388,7 +384,7 @@ function WorkspaceBody({
   employeeId: string;
   /** 选的是 SSH 主机时为 null */
   entry: EmployeeWorkspaceEntry | null;
-  target: { workdir: string; location: Location; title: string };
+  target: { workdir: string; location: Location };
   remoteHostId: string;
   side: Side;
   onSide: (side: Side) => void;
@@ -397,7 +393,7 @@ function WorkspaceBody({
 }) {
   const { t } = useTranslation('teamEmployees');
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const { workdir, location, title } = target;
+  const { workdir, location } = target;
   const ctx = useMemo<TabKindHostContext>(
     () => ({
       tabId: `employee-workspace:${remoteHostId}:${workdir}`,
@@ -412,8 +408,8 @@ function WorkspaceBody({
     [workdir, remoteHostId, onBrowser],
   );
   // 按目录挂载（父组件 key 带 workdir），挂上即「进了这个目录」
-  const [entered] = useState(() => ({ location, title }));
-  useEffect(() => recordEvent(employeeId, 'dir', entered.location, entered.title), [employeeId, entered]);
+  const [entered] = useState(() => location);
+  useEffect(() => recordEvent(employeeId, 'dir', entered), [employeeId, entered]);
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -454,7 +450,7 @@ function WorkspaceBody({
           <WorkspaceTerminal
             workdir={workdir}
             remoteHostId={remoteHostId}
-            onOpen={() => recordEvent(employeeId, 'terminal', location, title)}
+            onOpen={() => recordEvent(employeeId, 'terminal', location)}
           />
         )}
       </div>
