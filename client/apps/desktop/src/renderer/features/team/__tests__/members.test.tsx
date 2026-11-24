@@ -105,6 +105,23 @@ describe('成员头像', () => {
     expect(document.querySelector('[data-member-link="u2"]')?.textContent).toBe('B');
   });
 
+  it('成员和员工头像的资料卡贴合头像，文字链接沿用行内布局', () => {
+    const { container } = inSpace(
+      <>
+        <ActorAvatar name="Alice" type="member" id="u1" hoverCard />
+        <ActorAvatar name="Zed" type="employee" id="e1" hoverCard />
+        <MemberHoverCard userId="u1">
+          <span data-testid="requester-name">Alice</span>
+        </MemberHoverCard>
+      </>,
+    );
+    for (const selector of ['[data-member-link="u1"]', '[data-employee-link="e1"]']) {
+      const trigger = container.querySelector(selector)!.parentElement!;
+      expect(trigger.classList.contains('inline-flex')).toBe(true);
+    }
+    expect(screen.getByTestId('requester-name').parentElement!.classList.contains('inline')).toBe(true);
+  });
+
   it('悬停 0.5 秒弹资料卡：名字、角色、名下没归档的数字员工（前两个，其余写另有几个）', async () => {
     inSpace(
       <MemberHoverCard userId="u1">

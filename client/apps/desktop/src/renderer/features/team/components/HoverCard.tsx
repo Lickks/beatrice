@@ -28,18 +28,25 @@ export function HoverCard({
   card,
   children,
   delay,
+  avatarTrigger = false,
 }: {
   label: string;
   card: ReactNode;
   children: ReactNode;
   /** 悬停多久打开（毫秒），默认 500 */
   delay?: number;
+  /** 只包头像时，触发器贴合头像边界，不受文字基线影响。 */
+  avatarTrigger?: boolean;
 }) {
   const hover = useHoverOpen(delay);
   return (
     <Popover open={hover.open} onOpenChange={hover.setOpen}>
       <PopoverAnchor asChild>
-        <span className="inline" onMouseEnter={() => hover.schedule(true)} onMouseLeave={() => hover.schedule(false)}>
+        <span
+          className={avatarTrigger ? 'inline-flex shrink-0 items-center align-middle' : 'inline'}
+          onMouseEnter={() => hover.schedule(true)}
+          onMouseLeave={() => hover.schedule(false)}
+        >
           {children}
         </span>
       </PopoverAnchor>

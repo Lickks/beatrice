@@ -3,7 +3,7 @@
  * members/member-profile-card）。数据都从团队空间字典（IssueCatalog）取：成员名册带头像，数字员工带所有者。
  *
  *   <MemberLink userId={id}><img …/></MemberLink>           // 点头像进成员详情；在按钮、菜单项、选项里时让给外层
- *   <MemberHoverCard userId={id}>{avatar}</MemberHoverCard>  // 停 0.5 秒弹资料卡：头像、名字、角色、名下数字员工（提及成员也用这张卡）
+ *   <MemberHoverCard userId={id} avatarTrigger>{avatar}</MemberHoverCard>  // 停 0.5 秒弹资料卡：头像、名字、角色、名下数字员工（提及成员也用这张卡）
  */
 import { Crown, Shield, User, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -93,10 +93,14 @@ function ProfileLinkIn({
 }
 
 /** 悬停资料卡（照 Multica MemberAvatarHoverCard），壳和提及卡片共用 */
-export function MemberHoverCard({ userId, children }: { userId: string; children: ReactNode }) {
+export function MemberHoverCard({ userId, children, avatarTrigger }: {
+  userId: string;
+  children: ReactNode;
+  avatarTrigger?: boolean;
+}) {
   const { t } = useTranslation('teamSpaces');
   return (
-    <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />}>
+    <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />} avatarTrigger={avatarTrigger}>
       {children}
     </HoverCard>
   );
@@ -115,6 +119,7 @@ export function EmployeeHoverCard({
     <HoverCard
       label={t('profileCard.label')}
       card={<EmployeeProfileCard employeeId={employeeId} />}
+      avatarTrigger
     >
       {children}
     </HoverCard>

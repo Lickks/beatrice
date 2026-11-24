@@ -85,5 +85,5 @@ export function ActorAvatar({ hoverCard, ...props }: ActorFaceProps & {
   }
   if (type !== 'member' || !id) return face;
   const linked = <MemberLink userId={id}>{face}</MemberLink>;
-  return hoverCard ? <MemberHoverCard userId={id}>{linked}</MemberHoverCard> : linked;
+  return hoverCard ? <MemberHoverCard userId={id} avatarTrigger>{linked}</MemberHoverCard> : linked;
 }
