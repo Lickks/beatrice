@@ -165,6 +165,7 @@ import {
   consumeSideChatComposerCommand,
   isSideChatComposerCommandText,
 } from './sideChatComposerCommand';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
 import { useIsSideChatSession } from '@/features/cc-agent/embeddedSessionNavigation';
 import { PendingQueuePanel } from './PendingQueuePanel';
@@ -3607,6 +3608,7 @@ export function ChatInput({
   // 本身就是辅助对话时也不给,不嵌套。
   const isSideChatSession = useIsSideChatSession();
   const sideChatCommandAvailable = Boolean(sessionId) && !isSideChatSession;
+  const navigateForSidebar = useSidebarActionNavigation();
   const composerSlashCommands = useMemo(
     () =>
       addSideChatComposerCommand(
@@ -4301,7 +4303,8 @@ export function ChatInput({
         planModeEntry?.onToggle(!planModeEntry.enabled);
       }
       if (applied && sideChatCommandConsumed && sessionId) {
-        void openSideChatTab(sessionId).catch((err) => {
+        const open = () => openSideChatTab(sessionId);
+        void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch((err) => {
           log.error('open side chat from /side failed', err);
         });
       }
@@ -4310,6 +4313,7 @@ export function ChatInput({
       editor,
       planModeCommandAvailable,
       planModeEntry,
+      navigateForSidebar,
       sessionId,
       sideChatCommandAvailable,
       trigger,
@@ -4534,6 +4538,7 @@ export function ChatInput({
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
       if (!editor) return;
       if (disabled || sessionModelLoading) return;
+      if (isSideChatSession && isSideChatComposerCommandText(editor.getText(), true, [])) return;
       // React 的 disabled 状态可能尚未完成下一帧渲染；同步读协调器兜住点击、快捷键、
       // 语音发送等所有入口，确保 host 已登记切换意图后才允许 maker:send。
       if (sessionId && hasPendingAgentSendDispatch(sessionId)) return;
@@ -4670,7 +4675,8 @@ export function ChatInput({
               clearComposerDraft(sourceStorageKey);
             }
           }
-          void openSideChatTab(sessionId).catch((err) => {
+          const open = () => openSideChatTab(sessionId);
+          void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch((err) => {
             log.error('open side chat from /side failed', err);
           });
           return;
@@ -5234,6 +5240,9 @@ export function ChatInput({
       }
     },
     [
+      isSideChatSession,
+      navigateForSidebar,
+      sideChatCommandAvailable,
       editor,
       disabled,
       sessionModelLoading,

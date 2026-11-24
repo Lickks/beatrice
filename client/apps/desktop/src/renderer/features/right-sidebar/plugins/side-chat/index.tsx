@@ -222,6 +222,7 @@ function SideChatTabBody({
             viewVisible={viewVisible}
             chatRealtime={chatRealtime}
             navigationMode="sidebar-embedded"
+            isSideChatView
             sidebarTargetSessionId={ctx.sessionId}
           />
         </div>

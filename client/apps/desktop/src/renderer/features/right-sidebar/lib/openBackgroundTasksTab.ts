@@ -11,43 +11,39 @@
  *    renderer 执行,本窗口只在 'attached' 裁决时写本地 store。
  */
 
-import { addOrFocusSingletonTab, ensureHydrated, getBucket, patchTabState } from '../store';
+import { addOrFocusSingletonTab, ensureHydrated, patchTabState } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
-/** 打开(或聚焦)指定 session 的后台任务面板,并确保侧边栏可见。 */
+/** Open the panel in its host sidebar and read the tasks of the originating session. */
 export async function openBackgroundTasksTab(
   sessionId: string,
-  opts?: { focusTaskId?: string },
+  opts?: { focusTaskId?: string; hostSessionId?: string },
 ): Promise<void> {
+  const hostSessionId = opts?.hostSessionId ?? sessionId;
+  const targetSessionId = hostSessionId === sessionId ? null : sessionId;
+  const focusTaskId = opts?.focusTaskId ?? null;
   const routeResult = await routeSidebarCommand({
     type: 'open-background-tasks-tab',
-    sessionId,
-    focusTaskId: opts?.focusTaskId ?? null,
+    sessionId: hostSessionId,
+    ...(targetSessionId ? { targetSessionId } : {}),
+    focusTaskId,
   });
   if (routeResult !== 'attached') {
-    if (routeResult !== 'routed') return;
-    requestRightSidebarVisibility('open', { sessionId });
+    if (routeResult === 'routed') requestRightSidebarVisibility('open', { sessionId: hostSessionId });
     return;
   }
-  // addOrFocusSingletonTab 的乐观写以 bucket 已 hydrate 为前提(与
-  // openUrlInSidebarBrowser 同款竞态说明);已 hydrate 时是同步 no-op。
-  await ensureHydrated(sessionId);
-  const hadExisting = getBucket(sessionId).tabs.some((t) => t.kind === 'background-tasks');
-  const tab = await addOrFocusSingletonTab(sessionId, 'background-tasks', {
-    focusTaskId: opts?.focusTaskId ?? null,
+  await ensureHydrated(hostSessionId);
+  const tab = await addOrFocusSingletonTab(hostSessionId, 'background-tasks', {
+    focusTaskId,
+    ...(targetSessionId ? { targetSessionId } : {}),
   });
-  // 已有 tab 时 initialState 不生效,focusTaskId 需补写进现有 state。
-  if (hadExisting && opts?.focusTaskId) {
-    await patchTabState(sessionId, tab.id, (current) => {
-      const base =
-        typeof current === 'object' && current !== null
-          ? (current as Record<string, unknown>)
-          : {};
-      return { ...base, focusTaskId: opts.focusTaskId };
-    });
+  const current = tab.state as { focusTaskId?: string; targetSessionId?: string } | null;
+  if ((current?.focusTaskId ?? null) !== focusTaskId ||
+      (current?.targetSessionId ?? null) !== targetSessionId) {
+    await patchTabState(hostSessionId, tab.id, () => ({ focusTaskId, targetSessionId }));
   }
   yieldSidebarToTabs();
-  requestRightSidebarVisibility('open', { sessionId });
+  requestRightSidebarVisibility('open', { sessionId: hostSessionId });
 }

@@ -56,6 +56,7 @@ export type RsbWindowCommand =
   | {
       type: 'open-background-tasks-tab';
       sessionId: string;
+      targetSessionId?: string;
       focusTaskId?: string | null;
     }
   /** 打开/聚焦 Beatrice 持久化的 Subagent 工作区(每个父任务单例)。 */

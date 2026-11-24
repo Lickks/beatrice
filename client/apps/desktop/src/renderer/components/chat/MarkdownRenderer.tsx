@@ -114,6 +114,7 @@ import {
 import { i18n } from '@/i18n';
 import { toWorkdirRel } from '../../../shared/workdirPath';
 import { openDirInSidebarFileBrowser } from '@/features/right-sidebar/lib/openInSidebarFileBrowser';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { registerMedia } from '@/lib/mediaPlaybackBus';
 import {
@@ -1022,12 +1023,13 @@ async function openHtmlChatFile(
   workingDir: string,
   absPath: string,
   t: TFunction,
+  navigateForSidebar?: (() => Promise<void>) | null,
 ): Promise<void> {
   if (!sidebarTargetSessionId) return;
   const target = remoteOrigin
     ? await fetchChatFileWithToasts(remoteOrigin, workingDir, absPath)
     : absPath;
-  if (target) await openHtmlFileByPreference(sidebarTargetSessionId, target, t);
+  if (target) await openHtmlFileByPreference(sidebarTargetSessionId, target, t, navigateForSidebar);
 }
 
 /**
@@ -1091,6 +1093,7 @@ function FileTargetChip({
   const htmlWithSession =
     localKind !== 'directory' && isHtmlFilePath(resolvedAbsPath) && sessionId ? sessionId : undefined;
   const sidebarTargetSessionId = useSidebarTargetSessionId(htmlWithSession);
+  const navigateForSidebar = useSidebarActionNavigation();
   const ctxMenu = useFileChipContextMenu({
     fileName: resolvedAbsPath,
     getAbsPath: async () => resolvedAbsPath,
@@ -1106,7 +1109,7 @@ function FileTargetChip({
     setImagePreviewOpen(false);
     ctxMenu.onActivate(event, async () => {
       if (htmlWithSession) {
-        await openHtmlChatFile(sidebarTargetSessionId, chipRemoteOrigin, fileCtx.workingDir, resolvedAbsPath, t);
+        await openHtmlChatFile(sidebarTargetSessionId, chipRemoteOrigin, fileCtx.workingDir, resolvedAbsPath, t, navigateForSidebar);
       } else {
         await onOpen();
       }
@@ -1209,6 +1212,7 @@ function ResolvedLocalLink({
   const htmlWithSession =
     localKind !== 'directory' && isHtmlFilePath(resolvedAbsPath) && sessionId ? sessionId : undefined;
   const sidebarTargetSessionId = useSidebarTargetSessionId(htmlWithSession);
+  const navigateForSidebar = useSidebarActionNavigation();
   const ctxMenu = useFileChipContextMenu({
     fileName: resolvedAbsPath,
     getAbsPath: () => resolvedAbsPath,
@@ -1221,7 +1225,7 @@ function ResolvedLocalLink({
 
   const activate = (event: React.MouseEvent<HTMLElement>) => ctxMenu.onActivate(event, async () => {
     if (htmlWithSession) {
-      await openHtmlChatFile(sidebarTargetSessionId, linkRemoteOrigin, fileCtx.workingDir, resolvedAbsPath, t);
+      await openHtmlChatFile(sidebarTargetSessionId, linkRemoteOrigin, fileCtx.workingDir, resolvedAbsPath, t, navigateForSidebar);
       return;
     }
     await onOpen();
@@ -1587,6 +1591,7 @@ function MarkdownTargetLink({
   // 走远程分流(取回缓存副本 / URL 改写),与 remoteMediaOrigin 的媒体改写同源。
   const fileCtx = useChatSessionFile();
   const sidebarTargetSessionId = useSidebarTargetSessionId(sessionId ?? fileCtx.sessionId);
+  const navigateForSidebar = useSidebarActionNavigation();
   const initialTarget = useMemo(() => {
     const target = classifyMarkdownLinkTarget(href, localFileRefs);
     return allowPrivilegedLinks ? target : stripPrivilegedMarkdownTarget(target);
@@ -1638,6 +1643,7 @@ function MarkdownTargetLink({
             workingDir,
             resolved.absPath,
             t,
+            navigateForSidebar,
           );
         } else {
           await activateResolvedLocalTarget(
@@ -1734,7 +1740,7 @@ function MarkdownTargetLink({
           // 个性化 → 链接打开方式);右键弹"打开方式"菜单临时选另一种。
           // 修饰键点击(macOS ⌘ / Windows Ctrl)临时强制走系统浏览器,不改偏好。
           // 无会话上下文(Market 预览等)保持原有直开默认浏览器。
-          await activateMessageUrl(e, sidebarTargetSessionId, target.href, t);
+          await activateMessageUrl(e, sidebarTargetSessionId, target.href, t, navigateForSidebar);
           return;
         }
         openInlineTarget();
@@ -1742,7 +1748,7 @@ function MarkdownTargetLink({
       onAuxClick={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
-        if (target.kind === 'external') void activateMessageUrl(event, sidebarTargetSessionId, target.href, t);
+        if (target.kind === 'external') void activateMessageUrl(event, sidebarTargetSessionId, target.href, t, navigateForSidebar);
         else openInlineTarget();
       }}
       onContextMenu={(e) => {

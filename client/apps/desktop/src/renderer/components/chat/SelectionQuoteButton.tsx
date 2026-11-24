@@ -31,6 +31,7 @@ import type { ChatQuote } from '@/lib/chatQuotes';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import { createLogger } from '@/lib/logger';
 import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { useSidebarHostSessionId } from '@/features/right-sidebar/lib/sidebarHostSession';
 import { useIsSideChatSession } from '@/features/cc-agent/embeddedSessionNavigation';
 import { isProjectDraftRightSidebarSessionId } from '../../../shared/rightSidebarDraftSession';
@@ -296,6 +297,7 @@ export function SelectionQuoteButton({
 
   // 辅助对话要挂在右侧栏可见的那个会话旁边;草稿页还没有主任务,开不了;
   // 本身就是辅助对话时不给,不嵌套。
+  const navigateForSidebar = useSidebarActionNavigation();
   const sideChatHostSessionId = useSidebarHostSessionId() ?? sessionId;
   const isSideChatSession = useIsSideChatSession();
   const canAskInSideChat =
@@ -319,7 +321,9 @@ export function SelectionQuoteButton({
   }, [backend, buildQuote, sessionId]);
 
   const askInSideChat = (selectionAnchor: SelectionAnchor) => {
-    void openSideChatTab(sideChatHostSessionId, { quote: buildQuote(selectionAnchor) }).catch(
+    const quote = buildQuote(selectionAnchor);
+    const open = () => openSideChatTab(sideChatHostSessionId, { quote });
+    void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch(
       (err) => log.error('open side chat from selection failed', err),
     );
     window.getSelection()?.removeAllRanges();

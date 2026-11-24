@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { SoloQuickChat } from '../SoloQuickChat';
 
-const attention = vi.hoisted(() => ({ snapshot: new Map<string, 'done' | 'error'>() }));
+const { attention, openSidebarPanel } = vi.hoisted(() => ({
+  attention: { snapshot: new Map<string, 'done' | 'error'>() },
+  openSidebarPanel: vi.fn(),
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -18,7 +22,13 @@ vi.mock('@/features/cc-agent/NewMakerDraftRoute', () => ({
     <button onClick={() => onSessionCreated('new-chat')}>Send first message</button>,
 }));
 vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
-  CCAgentSessionView: ({ sessionIdProp }: { sessionIdProp: string }) => <span>Chat {sessionIdProp}</span>,
+  CCAgentSessionView: ({ sessionIdProp }: { sessionIdProp: string }) => {
+    const navigateForSidebar = useSidebarActionNavigation();
+    return <>
+      <span>Chat {sessionIdProp}</span>
+      <button onClick={() => void navigateForSidebar?.().then(openSidebarPanel)}>Open sidebar panel</button>
+    </>;
+  },
 }));
 vi.mock('@/features/team/useTeamShortcut', () => ({ shortcutLayerOpen: () => false }));
 vi.mock('@/hooks/useSessionRunningStatus', () => ({ useRunningSessionIds: () => new Set(['running-chat']) }));
@@ -57,6 +67,23 @@ afterEach(() => {
 });
 
 describe('Solo quick chat', () => {
+  it('opens the full conversation and waits for its sidebar before dispatching a panel action', async () => {
+    let sidebarReady!: () => void;
+    const waitForSidebarSession = vi.fn(() => new Promise<void>((resolve) => { sidebarReady = resolve; }));
+    render(<MemoryRouter initialEntries={['/cc-agent/scheduled']}>
+      <CurrentPage />
+      <SoloQuickChat narrow={false} waitForSidebarSession={waitForSidebarSession} />
+    </MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Running chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open sidebar panel' }));
+    expect(await screen.findByText('/cc-agent/running-chat')).toBeTruthy();
+    await waitFor(() => expect(waitForSidebarSession).toHaveBeenCalledWith('running-chat'));
+    expect(screen.queryByTestId('solo-quick-chat-panel')).toBeNull();
+    expect(openSidebarPanel).not.toHaveBeenCalled();
+    await act(async () => sidebarReady());
+    expect(openSidebarPanel).toHaveBeenCalledOnce();
+  });
+
   it('starts a session over the current page, then lets the user return to it from the bar', () => {
     render(<MemoryRouter initialEntries={['/cc-agent/scheduled']}>
       <CurrentPage />

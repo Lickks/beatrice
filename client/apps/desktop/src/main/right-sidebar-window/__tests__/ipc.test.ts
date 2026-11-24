@@ -359,6 +359,23 @@ describe('right-sidebar-window IPC', () => {
     ).rejects.toThrow(/command.absPath required/);
   });
 
+  it('routes auxiliary workflows to the host window while preserving the task session', async () => {
+    const controller = makeController();
+    const { handler, mainWebContents } = registerController(controller);
+    const command = {
+      type: 'open-background-tasks-tab',
+      sessionId: 'main-chat',
+      targetSessionId: 'side-chat',
+      focusTaskId: 'workflow-1',
+    };
+    await handler({ sender: mainWebContents }, { command, allowOpen: true });
+    expect(controller.routeCommand).toHaveBeenCalledWith({ command, allowOpen: true });
+    await expect(handler({ sender: mainWebContents }, {
+      command: { ...command, targetSessionId: 12 },
+      allowOpen: true,
+    })).rejects.toThrow(/targetSessionId/);
+  });
+
   it('accepts open-side-chat', async () => {
     // 白名单漏一条的失败方式是静默的:renderer 侧 routeSidebarCommand 被 reject,
     // /side 敲下去什么都不发生。2026-08-29 实报。

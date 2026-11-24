@@ -57,7 +57,8 @@ export async function executeSidebarCommand(command: RsbWindowCommand): Promise<
   if (command.type === 'open-background-tasks-tab') {
     // 被路由端再调 openBackgroundTasksTab:其内部 routeSidebarCommand 在子窗口
     // 直接裁决 'attached',落本地 store(与 open-file-browser 的复用同构)。
-    await openBackgroundTasksTab(command.sessionId, {
+    await openBackgroundTasksTab(command.targetSessionId ?? command.sessionId, {
+      ...(command.targetSessionId ? { hostSessionId: command.sessionId } : {}),
       ...(command.focusTaskId ? { focusTaskId: command.focusTaskId } : {}),
     });
     return;

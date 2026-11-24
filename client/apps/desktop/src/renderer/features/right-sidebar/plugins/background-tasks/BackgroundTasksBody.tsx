@@ -649,7 +649,7 @@ export function BackgroundTasksBody({
   shellVisible?: boolean;
 }) {
   const { t } = useTranslation();
-  const sessionId = ctx.sessionId || null;
+  const sessionId = (state.targetSessionId ?? ctx.sessionId) || null;
   // 不可见(非激活 tab / 壳子隐藏)时暂停 store 订阅;active/shellVisible 缺省视为可见。
   const visible = (active ?? true) && (shellVisible ?? true);
 

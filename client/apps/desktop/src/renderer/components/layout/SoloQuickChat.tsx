@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { useAuth } from '@/contexts/AuthContext';
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
+import { SidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { NewMakerDraftRoute } from '@/features/cc-agent/NewMakerDraftRoute';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useRunningSessionIds } from '@/hooks/useSessionRunningStatus';
@@ -19,12 +20,20 @@ import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 import { QuickChatResizeHandles, useQuickChatPanelSize } from './QuickChatPanelSize';
 import { QuickChatActions, QuickChatBar, QuickChatHistory, useQuickChatRecents } from './QuickChatBar';
 
-export function SoloQuickChat({ narrow, contentWidth }: { narrow: boolean; contentWidth?: number }) {
+type SoloQuickChatProps = {
+  narrow: boolean;
+  contentWidth?: number;
+  waitForSidebarSession?: (sessionId: string) => Promise<void>;
+};
+
+export function SoloQuickChat(props: SoloQuickChatProps) {
   const { dataOwnerId } = useAuth();
-  return <SoloQuickChatForOwner key={dataOwnerId ?? 'anonymous'} narrow={narrow} contentWidth={contentWidth} owner={dataOwnerId ?? 'anonymous'} />;
+  return <SoloQuickChatForOwner key={dataOwnerId ?? 'anonymous'} {...props} owner={dataOwnerId ?? 'anonymous'} />;
 }
 
-function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolean; contentWidth?: number; owner: string }) {
+function SoloQuickChatForOwner({
+  narrow, contentWidth, waitForSidebarSession, owner,
+}: SoloQuickChatProps & { owner: string }) {
   const { t } = useTranslation();
   const { t: tChat } = useTranslation('teamChat');
   const { pathname } = useLocation();
@@ -67,6 +76,18 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
     }));
 
   const close = () => setOpen(false);
+  const openFullSession = useCallback(async () => {
+    if (!sessionId) return;
+    const route = await resolveSessionRoute(sessionId);
+    await navigate(route);
+    setOpen(false);
+  }, [navigate, sessionId]);
+  const navigateForSidebar = useCallback(async () => {
+    if (!sessionId) return;
+    await openFullSession();
+    // The detached window accepts commands only for the context published by MainLayout.
+    await waitForSidebarSession?.(sessionId);
+  }, [openFullSession, sessionId, waitForSidebarSession]);
   const selected = sessionId ? sessions.find((session) => session.id === sessionId) : null;
   const onNew = (toggle = true) => {
     if (open && !sessionId && toggle) {
@@ -143,10 +164,7 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
             {sessionId && (
               <button type="button" aria-label={t('quickChat.openFull')} title={t('quickChat.openFull')}
                 className="rounded-md p-1.5 hover:bg-sidebar-item-hover"
-                onClick={() => {
-                  close();
-                  void resolveSessionRoute(sessionId).then((route) => navigate(route));
-                }}>
+                onClick={() => void openFullSession()}>
                 <ExternalLink size={14} aria-hidden />
               </button>
             )}
@@ -164,7 +182,9 @@ function SoloQuickChatForOwner({ narrow, contentWidth, owner }: { narrow: boolea
           </header>
           <div className={cn('min-h-0 flex-1', sessionId && 'chat-rail-compact')}>
             {sessionId && open && sessionId !== mainSessionId && (
-              <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
+              <SidebarActionNavigation.Provider value={navigateForSidebar}>
+                <CCAgentSessionView key={sessionId} sessionIdProp={sessionId} routeOwner={false} compact compactToolbar navigationMode="sidebar-embedded" />
+              </SidebarActionNavigation.Provider>
             )}
             {hasDraft && (
               <div hidden={Boolean(sessionId)} className="h-full">

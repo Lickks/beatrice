@@ -143,9 +143,15 @@ function parseCommand(raw: unknown): RsbWindowCommand {
     if (hasFocusTaskId && r.focusTaskId !== null && typeof r.focusTaskId !== 'string') {
       throwIpcError('INVALID_PARAMS', 'command.focusTaskId must be string | null');
     }
+    const targetSessionId = r.targetSessionId;
+    if (targetSessionId !== undefined &&
+        (typeof targetSessionId !== 'string' || !targetSessionId || targetSessionId.length > 256)) {
+      throwIpcError('INVALID_PARAMS', 'command.targetSessionId must be a non-empty string');
+    }
     return {
       type: 'open-background-tasks-tab',
       sessionId: r.sessionId,
+      ...(targetSessionId !== undefined ? { targetSessionId } : {}),
       ...(hasFocusTaskId ? { focusTaskId: r.focusTaskId as string | null } : {}),
     };
   }

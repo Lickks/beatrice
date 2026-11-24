@@ -62,6 +62,7 @@ import {
   revealRemoteChatFile,
 } from '@/lib/remoteFileOpen';
 import { toWorkdirRel } from '../../../shared/workdirPath';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { isSeparateLinkActivation, linkMenuPosition } from './linkInteraction';
@@ -117,6 +118,7 @@ export function useFileChipContextMenu({
   const sessionFileCtx = useChatSessionFile();
   const remoteOrigin = isRemoteFileOrigin(sessionFileCtx.origin) ? sessionFileCtx.origin : null;
   const remoteDirectory = remoteOrigin !== null && sidebarFileBrowserKind === 'directory';
+  const navigateForSidebar = useSidebarActionNavigation();
   const sidebarFileTargetSessionId = useSidebarTargetSessionId(sessionFileCtx.sessionId);
   const sidebarBrowserTargetSessionId = useSidebarTargetSessionId(
     sidebarOpenSessionId ?? sessionFileCtx.sessionId,
@@ -203,6 +205,7 @@ export function useFileChipContextMenu({
     const filePath = await localReadablePath(await getAbsPath());
     if (!filePath) return;
     try {
+      await navigateForSidebar?.();
       await openUrlInSidebarBrowser(sidebarBrowserTargetSessionId, pathToFileUrl(filePath));
     } catch {
       // store 层已 log(addTab 上限 / IPC 异常),这里只给用户反馈。

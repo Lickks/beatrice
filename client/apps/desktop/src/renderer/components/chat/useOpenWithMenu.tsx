@@ -39,6 +39,7 @@ import {
   getLinkOpenPreference,
   getLinkOpenPreferenceForUrl,
 } from '@/hooks/useLinkOpenPreference';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { isSeparateLinkActivation, linkMenuPosition } from './linkInteraction';
 import { parsePullRequestLink, pullRequestLinkKey } from '../../../shared/pullRequestLink';
@@ -59,8 +60,11 @@ export function isHtmlFilePath(filePath: string): boolean {
 }
 
 /** 在侧边栏浏览器打开 url,失败 toast(addTab 上限 / IPC 异常等)。 */
-async function openInSidebar(sessionId: string, url: string, t: TFunction): Promise<void> {
+async function openInSidebar(
+  sessionId: string, url: string, t: TFunction, navigateForSidebar?: (() => Promise<void>) | null,
+): Promise<void> {
   try {
+    await navigateForSidebar?.();
     await openUrlInSidebarBrowser(sessionId, url);
   } catch {
     // store 层已 log,这里只给用户反馈。
@@ -73,9 +77,10 @@ export async function openUrlByPreference(
   sessionId: string,
   url: string,
   t: TFunction,
+  navigateForSidebar?: (() => Promise<void>) | null,
 ): Promise<void> {
   if (getLinkOpenPreferenceForUrl(url) === 'sidebar') {
-    await openInSidebar(sessionId, url, t);
+    await openInSidebar(sessionId, url, t, navigateForSidebar);
     return;
   }
   const res = await window.electronAPI.openExternal(url);
@@ -91,12 +96,13 @@ export async function activateMessageUrl(
   sessionId: string | undefined,
   url: string,
   t: TFunction,
+  navigateForSidebar?: (() => Promise<void>) | null,
 ): Promise<void> {
   event.preventDefault();
   event.stopPropagation();
   try {
     if (sessionId && !isSeparateLinkActivation(event)) {
-      await openUrlByPreference(sessionId, url, t);
+      await openUrlByPreference(sessionId, url, t, navigateForSidebar);
     } else {
       const result = await window.electronAPI.openExternal(url);
       if (!result.success) toast.error(t('chat.markdownRenderer.openLinkFailed'));
@@ -111,9 +117,10 @@ export async function openHtmlFileByPreference(
   sessionId: string,
   absPath: string,
   t: TFunction,
+  navigateForSidebar?: (() => Promise<void>) | null,
 ): Promise<void> {
   if (getLinkOpenPreference('local') === 'sidebar') {
-    await openInSidebar(sessionId, pathToFileUrl(absPath), t);
+    await openInSidebar(sessionId, pathToFileUrl(absPath), t, navigateForSidebar);
     return;
   }
   try {
@@ -142,6 +149,7 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
     x: number; y: number; url: string; sessionId?: string; owner: DataOwnerGeneration;
   } | null>(null);
   const sidebarTargetSessionId = useSidebarTargetSessionId(sessionId);
+  const navigateForSidebar = useSidebarActionNavigation();
   const triggerRef = useRef<HTMLElement | null>(null);
   const task = sessionId ? sessionsStore.findById(sessionId) : null;
   const refs = usePrRefsForSession(sessionId ?? '');
@@ -166,7 +174,7 @@ export function useOpenWithMenu({ sessionId }: { sessionId?: string }): UseOpenW
     const target = state;
     setState(null);
     if (!target || !sidebarTargetSessionId) return;
-    await openInSidebar(sidebarTargetSessionId, target.url, t);
+    await openInSidebar(sidebarTargetSessionId, target.url, t, navigateForSidebar);
   }
 
   async function handleOpenInDefaultBrowser(): Promise<void> {

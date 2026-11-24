@@ -9,6 +9,7 @@
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { activateMessageUrl, useOpenWithMenu } from './useOpenWithMenu';
 import { activateInlineLinkFromKeyboard } from './linkInteraction';
@@ -16,10 +17,11 @@ import { activateInlineLinkFromKeyboard } from './linkInteraction';
 export function UserMessageUrlLink({ url, sessionId }: { url: string; sessionId?: string }) {
   const { t } = useTranslation();
   const sidebarTargetSessionId = useSidebarTargetSessionId(sessionId);
+  const navigateForSidebar = useSidebarActionNavigation();
   const openWith = useOpenWithMenu({ sessionId });
 
   async function handleClick(event: MouseEvent<HTMLAnchorElement>): Promise<void> {
-    await activateMessageUrl(event, sidebarTargetSessionId, url, t);
+    await activateMessageUrl(event, sidebarTargetSessionId, url, t, navigateForSidebar);
   }
 
   return (

@@ -201,6 +201,7 @@ import {
   type MessageDeliveryMode,
   type QueuedMessage,
 } from '@/lib/makerChatStore';
+import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { openBackgroundTasksTab } from '@/features/right-sidebar/lib/openBackgroundTasksTab';
 import { openSubagentsTab } from '@/features/right-sidebar/lib/openSubagentsTab';
 import { subscribeChatTaskFocus } from '@/features/right-sidebar/plugins/background-tasks/chatTaskFocusIntent';
@@ -474,6 +475,7 @@ interface CCAgentSessionViewProps {
   onSessionNavigate?: SessionNavigationIntentReporter;
   /** 内嵌聊天触发侧栏动作时使用的可见 RSB bucket；消息身份仍由 sessionIdProp 决定。 */
   sidebarTargetSessionId?: string;
+  isSideChatView?: boolean;
   /** 禁止该常驻视图在挂载时抢占键盘焦点（例如非 owner 的分屏 pane）。 */
   disableAutofocus?: boolean;
 }
@@ -626,6 +628,7 @@ export function CCAgentSessionView({
   navigationMode = 'route-owner',
   onSessionNavigate,
   sidebarTargetSessionId,
+  isSideChatView = false,
   disableAutofocus = false,
 }: CCAgentSessionViewProps = {}) {
   const { t } = useTranslation();
@@ -2375,6 +2378,7 @@ export function CCAgentSessionView({
 
   // /workflows 要在命令 handler 里读"当下"的任务表;走 ref 镜像,避免 taskUpdates
   // 高频变化把 IPC 命令监听反复重订阅。
+  const navigateForSidebar = useSidebarActionNavigation();
   const taskUpdatesRef = useRef(taskUpdates);
   useEffect(() => {
     taskUpdatesRef.current = taskUpdates;
@@ -2439,13 +2443,19 @@ export function CCAgentSessionView({
         // 全在本地,不回 SDK(原生 /workflows 在非交互 SDK 模式下不可用)。
         if (!sessionId) return;
         const latest = findLatestWorkflowTask(taskUpdatesRef.current);
-        void openBackgroundTasksTab(sessionId, latest ? { focusTaskId: latest.taskId } : {});
+        const open = () => openBackgroundTasksTab(sessionId, {
+          hostSessionId: isSideChatView ? sidebarTargetSessionId : undefined,
+          focusTaskId: latest?.taskId,
+        });
+        void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch((error) => {
+          log.error('open workflows panel failed', error);
+        });
         return;
       }
       // 'issue' 命令由下方独立 effect 处理(需要 handleSend,其声明在本 effect 之后)。
     });
     return unsub;
-  }, [insertHelpCard, clearSession, insertSystemCard, sessionId, t]);
+  }, [insertHelpCard, clearSession, insertSystemCard, sessionId, t, isSideChatView, sidebarTargetSessionId, navigateForSidebar]);
 
   // F-COLLAB: 协同模式真实状态。enabled 来自 session.orcaRole === 'lead'。
   // Lead 与 Worker 都要能从可见入口管理协同；MCP 仍是自动化入口。
@@ -5357,7 +5367,7 @@ export function CCAgentSessionView({
         sidebarPanelHostSessionId={
           ownsRoute || navigationMode === 'split-pane' ? sessionId : undefined
         }
-        isSideChat={session?.source === 'side-chat'}
+        isSideChat={isSideChatView || session?.source === 'side-chat'}
       >
         <ChatDisplaySnapshotProvider value={chatDisplaySnapshot}>
           <TopRightChipStackProvider>{content}</TopRightChipStackProvider>

@@ -917,6 +917,29 @@ export function MainLayout() {
   // 1) 上下文上推:sessionId / workdir / available 变化时无条件推给 main
   //    (main 缓存 + 只在子窗口开着时转发;无条件推让"开偏好瞬间"就有 context)。
   //    副窗的推送会被 main 按 sender 丢弃,这里不用特判。
+  const publishedSidebarSessionRef = useRef<string | null>(null);
+  const pendingSidebarNavigationRef = useRef<{
+    sessionId: string;
+    finish: (error?: Error) => void;
+  } | null>(null);
+  const waitForSidebarSession = useCallback((sessionId: string): Promise<void> => {
+    if (publishedSidebarSessionRef.current === sessionId) return Promise.resolve();
+    pendingSidebarNavigationRef.current?.finish(new Error('Sidebar navigation superseded'));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => finish(new Error('Sidebar session did not become available')), 5000);
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        pendingSidebarNavigationRef.current = null;
+        if (error) reject(error);
+        else resolve();
+      };
+      pendingSidebarNavigationRef.current = { sessionId, finish };
+    });
+  }, []);
+  useEffect(() => () => {
+    pendingSidebarNavigationRef.current?.finish(new Error('Sidebar host was closed'));
+  }, []);
+
   useEffect(() => {
     if (isSecondaryWindow()) return;
     window.electronAPI.rightSidebarWindow?.setContext({
@@ -926,6 +949,9 @@ export function MainLayout() {
       deviceLinkDeviceId: rightSidebarWorkdirInfo.deviceLinkDeviceId,
       available: rightSidebarAvailable,
     });
+    publishedSidebarSessionRef.current = rightSidebarAvailable ? rightSidebarSessionId : null;
+    const pending = pendingSidebarNavigationRef.current;
+    if (pending && pending.sessionId === publishedSidebarSessionRef.current) pending.finish();
   }, [rightSidebarSessionId, rightSidebarWorkdirInfo, rightSidebarAvailable]);
 
   // detached-closed 的 allowOpen=false intent 由 main 暂存；偏好切回 attached 时，
@@ -1705,7 +1731,13 @@ export function MainLayout() {
           </div>
         )}
       </div>
-      {showQuickChat && <SoloQuickChat narrow={narrowQuickChat} contentWidth={rightAvailableWidth} />}
+      {showQuickChat && (
+        <SoloQuickChat
+          narrow={narrowQuickChat}
+          contentWidth={rightAvailableWidth}
+          waitForSidebarSession={waitForSidebarSession}
+        />
+      )}
       </div>
       {/* 手动检查的结果在设置页、隐藏侧栏和窄轨模式也必须可见；复用原横幅及重启确认。 */}
       <FloatingUpdateBanner

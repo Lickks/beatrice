@@ -531,7 +531,11 @@ export function RightSidebarShell({
       const action = isSingleton
         ? addOrFocusSingletonTab(sessionId, kind, initialState, addOpts)
         : addTab(sessionId, kind, initialState, addOpts);
-      void action.catch((err) => {
+      void action.then((tab) => {
+        if (kind === 'background-tasks' && (tab.state as { targetSessionId?: string } | null)?.targetSessionId) {
+          return patchTabState(sessionId, tab.id, () => ({}));
+        }
+      }).catch((err) => {
         // 按错误码 toast:专属文案挂在全局 ipcError 命名空间(RIGHT_SIDEBAR_*),其余错误落通用 addFailed 兜底。
         toast.error(
           t(

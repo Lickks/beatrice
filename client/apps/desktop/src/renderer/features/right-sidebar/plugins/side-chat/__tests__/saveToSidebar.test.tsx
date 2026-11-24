@@ -16,7 +16,8 @@ vi.mock('@/lib/sessionService', () => ({
   promoteSideChat: h.promoteSideChat,
 }));
 vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
-  CCAgentSessionView: () => null,
+  CCAgentSessionView: ({ isSideChatView }: { isSideChatView?: boolean }) =>
+    <span data-testid="embedded-chat">{String(isSideChatView)}</span>,
 }));
 vi.mock('@/lib/toast', () => ({ toast: { error: h.toastError } }));
 
@@ -47,6 +48,7 @@ describe('side chat: save to sidebar', () => {
 
     await waitFor(() => expect(h.promoteSideChat).toHaveBeenCalledWith('side-1'));
     expect(await screen.findByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
+    expect(screen.getByTestId('embedded-chat').textContent).toBe('true');
     expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
   });
 
@@ -55,6 +57,7 @@ describe('side chat: save to sidebar', () => {
     render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);
 
     expect(await screen.findByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
+    expect(screen.getByTestId('embedded-chat').textContent).toBe('true');
     expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
   });
 
