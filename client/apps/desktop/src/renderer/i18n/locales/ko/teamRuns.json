@@ -108,6 +108,7 @@
   "timeline": "타임라인",
   "failedBanner": "{{name}} 실행 실패: {{reason}}",
   "meta": {
+    "summary": "실행 요약",
     "started": "{{time}}에 시작",
     "took": "{{duration}} 소요",
     "events": "이벤트 {{count}}개"

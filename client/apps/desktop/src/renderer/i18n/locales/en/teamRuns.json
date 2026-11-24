@@ -108,6 +108,7 @@
   "timeline": "Timeline",
   "failedBanner": "{{name}} run failed: {{reason}}",
   "meta": {
+    "summary": "Run summary",
     "started": "Started {{time}}",
     "took": "took {{duration}}",
     "events": "{{count}} events"

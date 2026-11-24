@@ -926,7 +926,7 @@ const TranscriptTimeline = memo(function TranscriptTimeline({
     });
   }, [items, completedMs]);
   return (
-    <div className="flex h-2 w-full gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
+    <div className="flex h-2 w-full shrink-0 gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
       {items.map((item, i) => (
         <button
           key={item.seq}
@@ -959,43 +959,50 @@ function RunContextReceipt({ receipt }: { receipt: TeamRunContextReceipt }) {
       <summary className="cursor-pointer select-none font-medium">
         {t('contextReceipt.title')}
       </summary>
-      <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[var(--text-secondary)]">
-        <dt>{t('contextReceipt.brief')}</dt><dd>{formatBytes(receipt.brief_bytes)}</dd>
-        <dt>{t('contextReceipt.input')}</dt><dd>{formatBytes(receipt.input_bytes)}</dd>
-        <dt>{t('contextReceipt.inlineSkills')}</dt><dd>{formatBytes(receipt.inline_skill_bytes)}</dd>
-        <dt>{t('contextReceipt.packages')}</dt><dd>{formatBytes(mounted)}</dd>
-      </dl>
-      {Boolean(receipt.model || receipt.mcp_servers?.length) && (
-        <p className="mt-2 break-words text-[var(--text-secondary)]">
-          {[receipt.model, receipt.mcp_servers?.length ? 'MCP · ' + receipt.mcp_servers.join(', ') : ''].filter(Boolean).join(' · ')}
-        </p>
-      )}
-      {!!receipt.sources?.length && (
-        <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
-          {receipt.sources.map((source) => (
-            <li key={source.kind + ':' + (source.name ?? '')} className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <span>{source.name || t('contextReceipt.source.' + source.kind)}</span>
-              <span className="shrink-0 text-[var(--text-secondary)]">
-                {source.delivery === 'available' ? t('contextReceipt.available') + ' · ' : ''}
-                {formatBytes(source.size_bytes)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {receipt.packages.length > 0 && (
-        <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
-          {receipt.packages.map((skill) => (
-            <li key={skill.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <span className="min-w-0 break-words">{skill.name} · v{skill.version}</span>
-              <span className="shrink-0 text-[var(--text-secondary)]">
-                {t('contextReceipt.' + skill.delivery)} · {formatBytes(skill.size_bytes)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {receipt.resumed && <p className="mt-2 text-[var(--text-tertiary)]">{t('contextReceipt.resumed')}</p>}
+      <div
+        className="max-h-[35vh] overflow-y-auto overscroll-contain"
+        tabIndex={0}
+        role="region"
+        aria-label={t('contextReceipt.title')}
+      >
+        <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+          <dt>{t('contextReceipt.brief')}</dt><dd>{formatBytes(receipt.brief_bytes)}</dd>
+          <dt>{t('contextReceipt.input')}</dt><dd>{formatBytes(receipt.input_bytes)}</dd>
+          <dt>{t('contextReceipt.inlineSkills')}</dt><dd>{formatBytes(receipt.inline_skill_bytes)}</dd>
+          <dt>{t('contextReceipt.packages')}</dt><dd>{formatBytes(mounted)}</dd>
+        </dl>
+        {Boolean(receipt.model || receipt.mcp_servers?.length) && (
+          <p className="mt-2 break-words text-[var(--text-secondary)]">
+            {[receipt.model, receipt.mcp_servers?.length ? 'MCP · ' + receipt.mcp_servers.join(', ') : ''].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        {!!receipt.sources?.length && (
+          <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
+            {receipt.sources.map((source) => (
+              <li key={source.kind + ':' + (source.name ?? '')} className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <span className="min-w-0 max-w-full break-words">{source.name || t('contextReceipt.source.' + source.kind)}</span>
+                <span className="shrink-0 text-[var(--text-secondary)]">
+                  {source.delivery === 'available' ? t('contextReceipt.available') + ' · ' : ''}
+                  {formatBytes(source.size_bytes)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {receipt.packages.length > 0 && (
+          <ul className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2">
+            {receipt.packages.map((skill) => (
+              <li key={skill.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                <span className="min-w-0 max-w-full break-words">{skill.name} · v{skill.version}</span>
+                <span className="shrink-0 text-[var(--text-secondary)]">
+                  {t('contextReceipt.' + skill.delivery)} · {formatBytes(skill.size_bytes)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {receipt.resumed && <p className="mt-2 text-[var(--text-tertiary)]">{t('contextReceipt.resumed')}</p>}
+      </div>
     </details>
   );
 }
@@ -1069,6 +1076,7 @@ export function RunTranscriptDialog({
   if (!view) return <Dialog.Root open={false} />;
 
   const active = live;
+  const hasRunSummary = (view.push && view.branch_name) || view.svn || view.sync;
   const failed = view.status === 'failed' ? failure(view.failure_reason, view.error) : null;
   const startMs = time(view.started_at ?? view.created_at);
   const endMs = time(view.completed_at ?? undefined) ?? (active ? Date.now() : null);
@@ -1097,7 +1105,7 @@ export function RunTranscriptDialog({
         <Dialog.Content
           // 没有事件时高度跟着内容（不留大片空白）；有事件时定高 80vh，虚拟列表需要确定的高度
           className={cn(
-            'modal-panel fixed inset-0 z-[10000] m-auto flex max-h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 p-4',
+            'modal-panel fixed inset-0 z-[10000] m-auto flex max-h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 overflow-y-auto p-4',
             items.length > 0 ? 'h-[80vh]' : 'h-fit',
           )}
           style={WINDOW_NO_DRAG_STYLE}
@@ -1170,9 +1178,18 @@ export function RunTranscriptDialog({
               </>
             )}
           </div>
-          <RunPush run={view} />
-          <RunSvn run={view} />
-          <RunSync run={view} />
+          {hasRunSummary && (
+            <div
+              className="flex max-h-[15vh] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain break-words"
+              tabIndex={0}
+              role="region"
+              aria-label={t('meta.summary')}
+            >
+              <RunPush run={view} />
+              <RunSvn run={view} />
+              <RunSync run={view} />
+            </div>
+          )}
           {items.length > 0 && <TranscriptTimeline items={items} completedMs={time(view.completed_at ?? undefined)} onSeek={seek} />}
           {failed && (
             // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
@@ -1217,7 +1234,7 @@ export function RunTranscriptDialog({
             </ErrorNotice>
           )}
           {shown.length > 0 && (
-            <div className="min-h-0 flex-1">
+            <div className="min-h-[64px] flex-1">
               <Virtuoso
                 // 换运行 / 换排序重建，让「进行中从最新一条开始」「最新在前从顶开始」重新生效
                 key={`${runId}:${newestFirst}`}

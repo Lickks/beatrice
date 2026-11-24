@@ -108,6 +108,7 @@
   "timeline": "タイムライン",
   "failedBanner": "{{name}} の実行に失敗しました：{{reason}}",
   "meta": {
+    "summary": "実行の概要",
     "started": "{{time}} に開始",
     "took": "所要 {{duration}}",
     "events": "{{count}} 件のイベント"

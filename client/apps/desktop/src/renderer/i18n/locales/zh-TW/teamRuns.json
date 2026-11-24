@@ -108,6 +108,7 @@
   "timeline": "時間軸",
   "failedBanner": "{{name}} 運行失敗：{{reason}}",
   "meta": {
+    "summary": "執行摘要",
     "started": "開始於 {{time}}",
     "took": "耗時 {{duration}}",
     "events": "{{count}} 個事件"
