@@ -1356,7 +1356,8 @@ function InboxBody() {
         {detailOnly && !shown && (
           <div className="flex h-[46px] shrink-0 items-center px-4" style={WINDOW_DRAG_STYLE}>
             <button type="button" aria-label={t('list.back_to_inbox')}
-              className="flex items-center gap-1 text-sm" style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
+              className="flex items-center gap-1 rounded-sm text-sm focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              style={WINDOW_NO_DRAG_STYLE} onClick={backToList}>
               <ArrowLeft size={15} />{t('page.title')}
             </button>
           </div>

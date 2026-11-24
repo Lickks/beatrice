@@ -627,6 +627,7 @@ class RawEventSink(MessageSink):
         self.cancel_requested = False
         self.on_delivery_error: Callable[[], None] | None = None
         self._raw_finished = False
+        self._delta_suffixes: dict[tuple[Any, ...], str] = {}
         self.capture_files: Callable[[str, str], Any] | None = None
         self.register_files: Callable[[dict, str], dict] | None = None
         self.register_patch: Callable[[str, str, list[str]], dict] | None = None
@@ -710,6 +711,47 @@ class RawEventSink(MessageSink):
         # 简化消息只属于任务；chat 的 SDK / JSON-RPC 内容已经完整记录。
         pass
 
+    def _redact_delta(self, event: dict[str, Any]) -> dict[str, Any]:
+        token = self._run_token
+        if not token:
+            return event
+        key: tuple[Any, ...]
+        params = event.get("params")
+        method = str(event.get("method") or "")
+        codex_delta = method.endswith("/delta") and isinstance(params, dict) and isinstance(params.get("delta"), str)
+        if codex_delta:
+            key = (method, str(params.get("itemId")), str(params.get("summaryIndex")))
+            delta = params["delta"]
+            target = "delta"
+        else:
+            stream = event.get("event")
+            if not isinstance(stream, dict) or stream.get("type") != "content_block_delta":
+                return event
+            payload = stream.get("delta")
+            if not isinstance(payload, dict):
+                return event
+            target = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(
+                payload.get("type"), "",
+            )
+            delta = payload.get(target)
+            if not isinstance(delta, str):
+                return event
+            key = ("claude", str(event.get("parent_tool_use_id")), str(stream.get("index")), target)
+
+        suffix = self._delta_suffixes.pop(key, "")
+        combined = suffix + delta
+        self._delta_suffixes[key] = combined[-(len(token) - 1):] if len(token) > 1 else ""
+        if len(self._delta_suffixes) > 128:
+            self._delta_suffixes.pop(next(iter(self._delta_suffixes)))
+        pos = combined.find(token)
+        if not suffix or pos < 0 or pos >= len(suffix):
+            return event
+        end = pos + len(token) - len(suffix)
+        delta = "[REDACTED TEAM TOKEN]" + delta[end:]
+        if codex_delta:
+            return {**event, "params": {**params, target: delta}}
+        return {**event, "event": {**stream, "delta": {**payload, target: delta}}}
+
     def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
         from datetime import datetime, timezone
 
@@ -733,7 +775,7 @@ class RawEventSink(MessageSink):
             self._seq += 1
             self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
                 "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
-                "direction": direction, "event": _redact_run_token(event, self._run_token),
+                "direction": direction, "event": _redact_run_token(self._redact_delta(event), self._run_token),
                 "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
         self._wake.set()
 

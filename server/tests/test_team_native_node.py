@@ -1395,3 +1395,26 @@ def test_native_runner_turn_changes_uses_real_native_snapshot_registration(tmp_p
             "native-turn:real-user:before", "native-turn:real-user:after"]
     finally:
         sink.close()
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_native_chat_output_redacts_a_run_token_split_across_deltas(engine):
+    cp = CP()
+    token = payload()["run_token"]
+    sink = RawEventSink(cp, {**payload(), "engine": engine})
+    try:
+        for part in (token[:4], token[4:8], token[8:] + " visible"):
+            if engine == "claude":
+                event = {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                         "delta": {"type": "text_delta", "text": part}}}
+            else:
+                event = {"method": "item/agentMessage/delta", "params": {"itemId": "i1", "delta": part}}
+            sink.raw_event(event)
+    finally:
+        sink.close()
+    events = [row["event"] for path, body in cp.calls if path.endswith("/raw-events")
+              for row in body["raw_events"]]
+    assert len(events) == 3
+    joined = "".join(event["event"]["delta"]["text"] if engine == "claude"
+                     else event["params"]["delta"] for event in events)
+    assert token not in joined and "[REDACTED TEAM TOKEN] visible" in joined

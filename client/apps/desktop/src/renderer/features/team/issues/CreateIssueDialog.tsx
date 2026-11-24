@@ -709,15 +709,16 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         ...attachmentIds(draft.description),
       };
+      const pickedAtSubmit = manualAssignee.current;
       const saved = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
         : await teamApi.post<IssueWriteResult>(`/team/v1/spaces/${spaceId}/issues`, body);
       if (!saved) return;
       const issue = showDispatchNotice(saved);
-      if (manualAssignee.current && manualAssignee.current === `${issue.assignee_type}:${issue.assignee_id}`) {
-        recordAssignee(manualAssignee.current);
+      if (pickedAtSubmit && pickedAtSubmit === `${issue.assignee_type}:${issue.assignee_id}`) {
+        recordAssignee(pickedAtSubmit);
       }
-      manualAssignee.current = undefined;
+      if (manualAssignee.current === pickedAtSubmit) manualAssignee.current = undefined;
       refreshCreatedIssue(spaceId, issue);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
@@ -1008,6 +1009,7 @@ export function CreateIssueDialog({
                   id={draft.assignee_id}
                   trackPick={false}
                   onChange={(type, id) => {
+                    if (type === draft.assignee_type && id === draft.assignee_id) return;
                     manualAssignee.current = type && id ? `${type}:${id}` : undefined;
                     update({ assignee_type: type, assignee_id: id });
                   }}
