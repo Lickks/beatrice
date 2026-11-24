@@ -993,6 +993,7 @@ export function isOrcaCollaborationInput(item: AgentInputQueuedMessage): item is
 }
 
 export class AgentInputCoordinator {
+  private readonly terminalErrorByInput = new WeakMap<AgentInputQueuedMessage, object>();
   private readonly directWorkerReceipts = new WeakMap<object, {
     generation: number;
     item: AgentInputQueuedMessage;
@@ -1358,6 +1359,17 @@ export class AgentInputCoordinator {
     this.queueRestorePromises.delete(sessionId);
     this.emit(sessionId);
     if (!state.queuePaused) this.scheduleDrain(sessionId, 'queue-snapshot-restored');
+  }
+
+  releaseGoalLimitRecovery(sessionId: string, terminalEvent: object): void {
+    const state = this.states.get(sessionId);
+    const recovery = state?.recovery;
+    if (!state || recovery?.kind !== 'active-turn' ||
+        this.terminalErrorByInput.get(recovery.item) !== terminalEvent) return;
+    this.terminalErrorByInput.delete(recovery.item);
+    this.abandonActiveTurnRecoveryForUserAction(state);
+    this.emit(sessionId);
+    this.scheduleDrain(sessionId, 'goal-limit-recovered');
   }
 
   /** The caller has checked persisted history for a matching, unadvanced user turn. */
@@ -3386,6 +3398,7 @@ export class AgentInputCoordinator {
     state.queueAbortPending = false;
     state.abortBoundaryToken = null;
     if (type === 'error') {
+      if (active?.item && meta) this.terminalErrorByInput.set(active.item, meta);
       state.providerContinuation = undefined;
       state.errorPersistBinding = undefined;
       if (

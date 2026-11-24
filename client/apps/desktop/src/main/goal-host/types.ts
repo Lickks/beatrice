@@ -191,6 +191,7 @@ export interface GoalControllerDeps {
   acquirePendingAgentSwitch?: (sessionId: string) => Promise<() => void>;
   /** ← maker-ipc/register.isSessionInTurn(main 侧 turn 活跃跟踪)。 */
   isSessionInTurn(sessionId: string): boolean;
+  releaseGoalLimitRecovery?: (sessionId: string, event: AgentEvent) => void;
   /** Restore the existing input queue, then yield to its FIFO/locks/recovery. */
   ensureInputReady?: (sessionId: string) => Promise<boolean>;
   isInputBlocked?: (sessionId: string) => boolean;

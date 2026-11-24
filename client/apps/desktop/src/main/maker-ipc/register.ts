@@ -3153,6 +3153,10 @@ export function describeGoalInputBlock(sessionId: string): string[] {
   return reasons;
 }
 
+export function releaseGoalLimitRecovery(sessionId: string, event: AgentEvent): void {
+  agentInputCoordinatorHolder?.releaseGoalLimitRecovery(sessionId, event);
+}
+
 export async function ensureGoalInputReady(sessionId: string): Promise<boolean> {
   const coordinator = agentInputCoordinatorHolder;
   if (!coordinator) return false;
@@ -4584,10 +4588,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 ? { errorStatus: errData.errorStatus }
                 : {}),
             },
-            {
-              sessionTurnGeneration: event.sessionTurnGeneration,
-              sessionInstanceId: event.sessionInstanceId,
-            },
+            event,
           );
         }
       }

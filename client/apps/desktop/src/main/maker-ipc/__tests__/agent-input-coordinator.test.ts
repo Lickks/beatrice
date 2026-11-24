@@ -3275,6 +3275,31 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(h.coordinator.admitSubscriptionResume(sid, 'limited')).toBe(false);
   });
 
+  it('releases only the Goal-owned terminal error and drains the queued user input first', async () => {
+    const h = createHarness();
+    const sid = 'goal-user-limit';
+    const limited = { sessionTurnGeneration: 7 };
+    h.coordinator.enqueue(sid, makeItem('user', 'work'));
+    await flush();
+    h.coordinator.enqueue(sid, makeItem('follow-up', 'user follow-up'));
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(sid, 'error', 'usage limit reached', undefined, limited);
+    h.coordinator.onTurnEvent(sid, 'done');
+    h.coordinator.releaseGoalLimitRecovery(sid, { ...limited });
+    await flush();
+    expect(latestProjection(h.projections).recovery?.kind).toBe('active-turn');
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+    h.coordinator.releaseGoalLimitRecovery(sid, limited);
+    await flush();
+    expect(latestProjection(h.projections).recovery).toBeNull();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(sid, 'error', 'different user error', undefined, { sessionTurnGeneration: 8 });
+    h.coordinator.releaseGoalLimitRecovery(sid, limited);
+    expect(latestProjection(h.projections).recovery?.kind).toBe('active-turn');
+  });
+
   it('releases a user follow-up queued before the limited turn failed', async () => {
     const h = createHarness();
     const sid = 'limited-with-follow-up';

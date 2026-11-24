@@ -3622,6 +3622,38 @@ describe('GoalController', () => {
     expect(h.session.sends[0].content).not.toContain(AWB_QUOTA_RESUME_NOTE);
   });
 
+  it.each([
+    ['claude-code', { sdkError: 'rate_limit' }],
+    ['codex', { message: 'usage limit reached' }],
+  ] as const)('resumes the Goal after a limited user turn (%s)', async (source, data) => {
+    vi.useFakeTimers();
+    let blocked = false;
+    const release = vi.fn(() => { blocked = false; });
+    const local = makeController({
+      releaseGoalLimitRecovery: release,
+      ensureInputReady: async () => !blocked,
+      isInputBlocked: () => blocked,
+    });
+    try {
+      await startGoal(local);
+      blocked = true;
+      const event: AgentEvent = {
+        type: 'error', source, turnOrigin: { kind: 'user' },
+        data: { ...data, isTerminal: true, usageResetAt: 2000 },
+      };
+      local.session.emit(event);
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await local.storage.get('s1'))?.status).toBe('usageLimited');
+      expect(release).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(release.mock.calls).toEqual([['s1', event]]);
+      expect(local.session.sends).toHaveLength(2);
+    } finally {
+      await local.controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('额度恢复时输入边界还拦着 → 不放弃,边界放开后自己补发', async () => {
     vi.useFakeTimers();
     let inputBlocked = false;

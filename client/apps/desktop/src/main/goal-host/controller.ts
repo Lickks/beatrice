@@ -394,6 +394,8 @@ export class GoalController {
   /** (Option B)已经用 AskUserQuestion 答案改写、或正在提交改写的会话。token 让失败调用
    *  只能释放自己的 claim，不能误删新目标 / 后续调用的闸门。setGoal 与 clearGoal 时重置。 */
   private readonly clarificationApplied = new Map<string, object>();
+  // 同一个终态事件同时送给输入队列和目标；恢复时只释放这条用户输入的重试状态。
+  private readonly limitedInputEvents = new Map<string, AgentEvent>();
   /** usageLimited 到点自动续跑 timer,按 sessionId。**stopSession 不清它**(它要熬到限额重置),
    *  只在 clearGoal / resumeGoal / dispose 取消。 */
   private readonly usageResumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -484,6 +486,7 @@ export class GoalController {
     // 连续过载计数是 per-goal 状态：换目标(含替换既有目标的编辑路径)必须清零，
     // 否则上一个目标撞过载上限变 blocked 后，新目标会继承耗尽的计数，第一次容量
     // 错误就直接 blocked、拿不到自己的重试预算。
+    this.limitedInputEvents.delete(sessionId);
     this.consecutiveOverloadTurns.delete(sessionId);
     if (entryBoundary?.pendingCompletion) {
       // 旧目标已经进入“达成记录 → clear”顺序提交区。新 /goal 先同步接管 owner，
@@ -910,6 +913,7 @@ export class GoalController {
   async clearGoal(sessionId: string): Promise<void> {
     if (this.disposed || this.disposing) return;
     this.clarificationApplied.delete(sessionId);
+    this.limitedInputEvents.delete(sessionId);
     this.consecutiveOverloadTurns.delete(sessionId);
     this.awbQuotaResumeNotes.delete(sessionId);
     this.cancelDeferredManualResume(sessionId);
@@ -1410,6 +1414,7 @@ export class GoalController {
     }
     this.deferredManualResumes.clear();
     this.deferredManualResumeContexts.clear();
+    this.limitedInputEvents.clear();
     this.consecutiveOverloadTurns.clear();
     this.disposePromise = Promise.allSettled(pendingWrites).then(() => {
       this.disposed = true;
@@ -1919,6 +1924,10 @@ export class GoalController {
       },
     );
     if (!isCurrentTurn()) return;
+    if (updated?.status === 'usageLimited' && errored &&
+        (!event.turnOrigin || event.turnOrigin.kind === 'user')) {
+      this.limitedInputEvents.set(sessionId, event);
+    }
     if (updated) this.emit(updated);
 
     this.resetTurn(sessionId);
@@ -2204,6 +2213,8 @@ export class GoalController {
     // FIFO, approvals, recovery and explicit input holds own dispatch priority.
     // Blocked → retryWhenInputReleased re-checks on a timer; terminal observers may wake us sooner.
     try {
+      const limitedEvent = this.limitedInputEvents.get(sessionId);
+      if (limitedEvent) this.deps.releaseGoalLimitRecovery?.(sessionId, limitedEvent);
       if (this.deps.ensureInputReady && !await this.deps.ensureInputReady(sessionId)) {
         if (isCurrentLifecycle()) this.retryWhenInputReleased(sessionId, 'input-not-ready');
         return;
@@ -2224,6 +2235,7 @@ export class GoalController {
       this.logTurnNotDispatched(sessionId, 'stale-after-input-ready');
       return;
     }
+    this.limitedInputEvents.delete(sessionId);
     // 首轮 vs 续轮由 state 派生(turnsUsed===0 = 首轮尚未真正跑完),不再由调用方指定。
     // 关键:首轮被 busy 跳过 / 被暂停后再发时,只要首轮还没跑过就仍按 first 发,否则首轮
     // 特有的"质量自检 + AskUserQuestion"约定(buildFirstTurnDirective)会丢,目标直接进
