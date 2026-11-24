@@ -21,7 +21,8 @@ it('checks the existing signing identity and target version before moving the in
   expect(swap).toBeGreaterThan(-1);
   const beforeSwap = script.slice(0, swap);
   expect(beforeSwap).toContain('/usr/bin/codesign -d -r- "$APP"');
-  expect(beforeSwap).toContain('/usr/bin/codesign --verify --deep --strict -R "$REQUIREMENT" "$NEW"');
+  expect(beforeSwap).toContain('/usr/bin/codesign --verify --deep --strict "$NEW"');
+  expect(beforeSwap).toContain('/usr/bin/codesign --verify --strict -R "=$REQUIREMENT" "$NEW"');
   expect(beforeSwap).toContain('CFBundleShortVersionString');
 });
 

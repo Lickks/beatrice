@@ -80,7 +80,8 @@ printf 'updating\\n' > "$LOCK"
 [ -d "$NEW" ] && [ ! -L "$NEW" ]
 REQUIREMENT=$(/usr/bin/codesign -d -r- "$APP" 2>&1 | /usr/bin/sed -n 's/^designated => //p')
 [ -n "$REQUIREMENT" ]
-/usr/bin/codesign --verify --deep --strict -R "$REQUIREMENT" "$NEW"
+/usr/bin/codesign --verify --deep --strict "$NEW"
+/usr/bin/codesign --verify --strict -R "=$REQUIREMENT" "$NEW"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$NEW/Contents/Info.plist")" = "$VERSION" ]
 
 # The Electron helpers can outlive the old main PID. Match only this bundle.

@@ -40,7 +40,7 @@ int main(void) {
   });
   // The test fixture has a stable designated requirement across both builds.
   execFileSync('/usr/bin/codesign', [
-    '--force', '--sign', '-', '-r', `designated => identifier "${identifier}"`, bundle,
+    '--force', '--sign', '-', '-r', `=designated => identifier "${identifier}"`, bundle,
   ]);
   return bundle;
 }
