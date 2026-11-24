@@ -48,6 +48,8 @@ class FakeNode:
         if path.endswith("/tools/list"):
             if body.get("category") == "chat":
                 return 200, {"result": {"category": "chat", "tools": [{"name": "chat_thread"}]}}
+            if body.get("category") == "attachment":
+                return 200, {"result": {"category": "attachment", "tools": [{"name": "attachment_upload"}]}}
             if body.get("category") == "workflow":
                 return 200, {"result": {"category": "workflow", "tools": [{"name": "issue_status_list"}]}}
             if body.get("category"):
@@ -154,6 +156,15 @@ def test_chat_tool_list_explains_quoted_images(tmp_path: Path) -> None:
     out, _, _ = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
     rules = payload(out[1])["rules"]["chat-attachments"]
     assert "[引用图片]" in rules and "attachment_download" in rules
+
+
+def test_attachment_tool_list_explains_markdown_references(tmp_path: Path) -> None:
+    node = FakeNode()
+    messages = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "list_tools", "arguments": {"category": "attachment"}}}]
+    out, _, _ = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+    rules = payload(out[1])["rules"]["attachment-markdown"]
+    assert "attachment_upload's markdown" in rules and "![label](attachment://<blob_id>)" in rules
 
 
 def test_bad_token_and_missing_config(tmp_path: Path) -> None:

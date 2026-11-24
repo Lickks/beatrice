@@ -249,7 +249,10 @@ def test_solo_attachments_roundtrip_as_the_user() -> None:
         assert (blob.created_by_type, blob.created_by_id) == ("member", e.alice["id"])
     got = e.ok(bob, "attachment_download", {"attachment_id": up["blob_id"]})
     assert base64.b64decode(got["content_base64"]) == b"hello" and got["filename"] == "a.txt"
-    mine = e.ok(bob, "attachment_upload", {"content_base64": base64.b64encode(b"x").decode(), "filename": "b.bin"})
+    mine = e.ok(bob, "attachment_upload", {
+        "content_base64": base64.b64encode(b"x").decode(), "filename": "b[1]", "content_type": "image/png",
+    })
+    assert mine["markdown"] == rf"![b\[1\]](attachment://{mine['blob_id']})"
     with e.h.ctx.session() as s:
         assert s.get(tm.TeamBlob, mine["blob_id"]).created_by_id == e.bob["id"]
     other = e.new_space("Beta", "beta", "BET")

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import mimetypes
 import re
 from typing import Any, Callable
 
@@ -2589,8 +2590,9 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
 
 @_tool("attachment_upload", "attachment", "Upload a file (multica attachment upload). Give path (a file in your "
-       "working directory, read by the tool bridge) or content_base64 / content. Returns blob_id: pass it in "
-       "attachment_ids of issue_comment_add / issue_create, or give issue_id to attach it to that issue directly.", {
+       "working directory, read by the tool bridge) or content_base64 / content. Paste the returned markdown into "
+       "a task description to embed the image or link the file. Pass blob_id in attachment_ids of "
+       "issue_create / issue_update / issue_comment_add, or give issue_id here to attach the file directly to the task.", {
            "path": _p("string", "Local file path, relative to your working directory"),
            "content_base64": _p("string", "File content, base64"),
            "content": _p("string", "Text file content"),
@@ -2622,7 +2624,12 @@ def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     session.flush()
     if issue is not None:
         _update(session, ctx, ident, issue, {"attachment_ids": [blob.id]})
-    return {**blob_view(blob), "blob_id": blob.id, "attached_to_issue": issue.id if issue else None}
+    label = " ".join(blob.filename.splitlines()).strip() or "file"
+    label = re.sub(r"([\\\[\]`*_~<&])", r"\\\1", label)
+    filename_type, _ = mimetypes.guess_type(blob.filename)
+    is_image = blob.content_type.strip().lower().startswith("image/") or (filename_type or "").startswith("image/")
+    markdown = f"{'!' if is_image else ''}[{label}](attachment://{blob.id})"
+    return {**blob_view(blob), "blob_id": blob.id, "markdown": markdown, "attached_to_issue": issue.id if issue else None}
 
 
 # ---------------------------------------------------------------------------

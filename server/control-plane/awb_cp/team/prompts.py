@@ -635,8 +635,8 @@ def _attachments() -> str:
         "## Attachments\n\n"
         "Fetch issue/comment attachments with `attachment_download {attachment_id}`; never open Beatrice resource URLs "
         "directly.\n"
-        "Images and files embedded in an issue description or comment show up in its Markdown as `![name](attachment://<id>)` "
-        "or `[name](attachment://<id>)`; `attachment://` is not a web address, pass its `<id>` to `attachment_download`.\n"
+        "Images and files embedded in an issue description or comment use `![name](attachment://<blob_id>)` "
+        "or `[name](attachment://<blob_id>)`. Pass the blob ID to `attachment_download` to read the file.\n"
         "An attachment you download lands in your own workdir: that local path is a private working copy, not "
         "something the reader can open — the link rules in `## Output` apply to it too.\n\n"
     )
@@ -685,8 +685,8 @@ def _output(f: _Facts) -> str:
             "automatically, and the platform turns it into the user's success or `quick_create_failed` inbox item based "
             "on whether `issue_create` succeeded. What to print in each case is stated once, under `### Workflow`.\n\n"
             "**Delivering files here:** your output is text-only. A file that belongs to the new issue goes on the "
-            "`issue_create` call itself: `attachment_upload` it, then pass the `blob_id` in `attachment_ids`; never put its path in the description or in your output "
-            "line.\n"
+            "`issue_create` call itself: `attachment_upload` it, then pass the `blob_id` in `attachment_ids`. "
+            "To show it inline, paste the returned `markdown` into the description.\n"
         )
     elif f.kind == "chat":
         out += "This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n"
@@ -721,7 +721,7 @@ def _output(f: _Facts) -> str:
             "commenting when there is nothing to report.\n\n"
             "Keep comments concise and natural — state the outcome, not the process.\n\n"
             "**Delivering files here:** `attachment_upload` the file, then pass the returned `blob_id` in `attachment_ids` of "
-            "`issue_comment_add` — the only way a screenshot or artifact reaches the reader.\n" + _INLINE_BLOCKS
+            "`issue_comment_add` to deliver the file as an attachment.\n" + _INLINE_BLOCKS
         )
     out += (
         "\n**Runtime-local paths are never deliverables.** Your working directory exists only on the machine running "

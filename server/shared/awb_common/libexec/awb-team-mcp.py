@@ -290,6 +290,14 @@ def list_tools(arguments: dict) -> dict:
                 "For imported chat-app messages, recent group attachments come first and are marked with their blob IDs. "
                 "Then come the quoted images, in [引用图片] marker order, followed by the current message's attachments."
             )
+        if "attachment_upload" in names:
+            result.setdefault("rules", {})["attachment-markdown"] = (
+                "Paste attachment_upload's markdown into the task description. "
+                "Bind a newly uploaded file with its blob_id in attachment_ids of the same write, "
+                "unless you attached it directly to that task during upload. "
+                "For an existing attachment, use its blob_id in attachment:// URLs. "
+                "Use ![label](attachment://<blob_id>) for images and [label](attachment://<blob_id>) for other files."
+            )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (
                 "Use issue_status_list and issue_status_get to read the team space's catalog. "

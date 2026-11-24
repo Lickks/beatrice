@@ -291,6 +291,7 @@ def test_attachment_upload_and_download() -> None:
     token, _ = e.token()
     up = e.ok(token, "attachment_upload", {"filename": "notes.txt", "content": "hello", "issue_id": issue["id"]})
     assert up["attached_to_issue"] == issue["id"] and up["size_bytes"] == 5
+    assert up["markdown"] == f"[notes.txt](attachment://{up['blob_id']})"
     att = e.ok(token, "issue_get", {"issue_id": issue["id"]})["attachments"][0]
     down = e.ok(token, "attachment_download", {"attachment_id": att["id"]})
     assert base64.b64decode(down["content_base64"]) == b"hello" and down["filename"] == "notes.txt"
@@ -305,10 +306,11 @@ def test_attachment_download_takes_the_id_of_an_embedded_attachment_link() -> No
     issue = e.issue()
     token, _ = e.token()
     up = e.ok(token, "attachment_upload", {"filename": "shot.png", "content": "png-bytes", "issue_id": issue["id"]})
-    description = f"see ![shot.png](attachment://{up['blob_id']})"
+    assert up["markdown"] == f"![shot.png](attachment://{up['blob_id']})"
+    description = f"see {up['markdown']}"
     e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"description": description}, headers=e.alice["headers"])
     got = e.ok(token, "issue_get", {"issue_id": issue["id"]})
-    assert f"attachment://{up['blob_id']}" in got["description"]
+    assert got["description"] == description
     down = e.ok(token, "attachment_download", {"attachment_id": up["blob_id"]})
     assert base64.b64decode(down["content_base64"]) == b"png-bytes" and down["filename"] == "shot.png"
     other = e.new_space("Other", "other", "OTH")
