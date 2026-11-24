@@ -51,6 +51,7 @@ from awb_cp.team.core import (
     deadline_delay,
     iso,
     iso_after,
+    member_role,
     new_id,
     new_token,
     now_dt,
@@ -980,8 +981,8 @@ class RunService:
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
                         tm.TeamChatCommand.type != "reply")):
                     continue
-                if not access.allows_run(session, run, access.for_run(session, run)):
-                    self.fail(session, run, "project_access_blocked", "project access was withdrawn")
+                if failure := self.access_failure(session, run):
+                    self.fail(session, run, *failure)
                     continue
                 if run.chat_id:
                     wakeups = self.ctx.services.get("chat_wakeups")
@@ -1372,8 +1373,8 @@ class RunService:
             if (run.status != "dispatched" or context.get("dispatch_received") is not False
                     or not self._valid_dispatch_token(session, run, token)):
                 return {"accepted": False}
-            if not access.allows_run(session, run, access.for_run(session, run)):
-                self.fail(session, run, "project_access_blocked", "project access was withdrawn")
+            if failure := self.access_failure(session, run):
+                self.fail(session, run, *failure)
                 return {"accepted": False}
             run.context_json = {**context, "dispatch_received": True}
             run.last_seen_at = iso()
@@ -1399,8 +1400,8 @@ class RunService:
             run = self._node_run(session, node_id, run_id)
             if run.status not in ("dispatched", "running"):
                 return {"status": run.status, "cancel": True}
-            if not access.allows_run(session, run, access.for_run(session, run)):
-                self.fail(session, run, "project_access_blocked", "project access was withdrawn")
+            if failure := self.access_failure(session, run):
+                self.fail(session, run, *failure)
                 return {"status": run.status, "cancel": True}
             if (run.context_json or {}).get("dispatch_received") is not True or not self._valid_dispatch_token(
                     session, run, body.get("run_token")):
@@ -1883,13 +1884,26 @@ class RunService:
                 self._set_status(session, run, "queued")
             return deadline_delay(session.scalar(select(func.min(R.fire_at)).where(R.status == "deferred")))
 
+    @staticmethod
+    def access_failure(session: Session, run: tm.TeamRun) -> tuple[str, str] | None:
+        if not access.allows_run(session, run, access.for_run(session, run)):
+            return "project_access_blocked", "project access was withdrawn"
+        if run.originator_user_id:
+            actor = session.get(cm.User, run.originator_user_id)
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if (actor is None or not actor.active or member_role(session, run.space_id, actor.id) is None
+                    or employee is None or not can_invoke_employee(
+                        session, employee, actor_type=ACTOR_MEMBER, actor_id=actor.id)):
+                return "invocation_not_allowed", "the run initiator no longer has permission"
+        return None
+
     def revoke_inaccessible(self) -> None:
         space_ids = self.ctx.jobs.take_keys("team-runs-access")
         if space_ids:
             with self.ctx.session() as session:
                 for run in session.scalars(select(tm.TeamRun).where(
-                        tm.TeamRun.space_id.in_(space_ids), tm.TeamRun.status.in_(("dispatched", "running")))).all():
-                    if not access.allows_run(session, run, access.for_run(session, run)):
+                        tm.TeamRun.space_id.in_(space_ids), tm.TeamRun.status.in_(PENDING + ACTIVE))).all():
+                    if self.access_failure(session, run):
                         self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
 
     def expire_supplement_acks(self) -> float | None:
@@ -1914,7 +1928,7 @@ class RunService:
         with self.ctx.session() as session:
             now = now_dt()
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
-                if not access.allows_run(session, run, access.for_run(session, run)):
+                if self.access_failure(session, run):
                     self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
                     continue
                 if self._node_stale(run.node_id, NODE_STALE_SEC):
@@ -1947,8 +1961,9 @@ class RunService:
         run = session.get(tm.TeamRun, row.run_id)
         if run is None or run.status in TERMINAL:
             raise TeamForbidden("run has ended", "team_run_token_invalid")
-        if not access.allows_run(session, run, access.for_run(session, run)):
-            raise TeamForbidden("project access was withdrawn", "team_project_access_blocked")
+        if failure := self.access_failure(session, run):
+            reason, message = failure
+            raise TeamForbidden(message, "team_project_access_blocked" if reason == "project_access_blocked" else reason)
         return RunIdentity(
             run_id=run.id, employee_id=run.employee_id, space_id=run.space_id, issue_id=run.issue_id,
             chat_id=run.chat_id, originator_user_id=run.originator_user_id, goal_id=run.goal_id,

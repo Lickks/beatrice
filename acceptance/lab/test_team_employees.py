@@ -167,6 +167,27 @@ def test_access_tiers_decide_who_can_invoke(cp: Cp, me: Node, tmp_account) -> No
         assert must(view(member, emp), "成员读详情")["can_invoke"] is True
 
 
+@pytest.mark.case("W-1191")
+def test_employee_events_refresh_access_without_disclosing_employee_data(cp: Cp, me: Node, tmp_account) -> None:
+    from test_team_spaces import listen
+
+    invited, excluded = tmp_account(), tmp_account()
+    viewer, other = invited.login(), excluded.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, invited.user_id)
+        add_member(me, sid, excluded.user_id)
+        with listen(viewer) as allowed, listen(other) as restricted:
+            emp = new_employee(me, sid, made, access="members", access_members=[invited.user_id])
+            allowed.wait(lambda event: event["type"] == "employee:created"
+                         and event["payload"]["employee"]["id"] == emp["id"], "可见员工的创建事件")
+            must(team("PATCH", f"/employees/{emp['id']}", me, {"access": "private"}), "收回员工访问")
+            events = allowed.wait(lambda event: event["type"] == "employee:access_changed"
+                                  and event["space_id"] == sid, "员工访问已刷新")
+            assert all(event["payload"] == {} for event in events if event["type"] == "employee:access_changed")
+            assert all(event["type"] not in ("employee:created", "employee:updated")
+                       for event in restricted.settle(1.0) if event["space_id"] == sid)
+
+
 @pytest.mark.case("W-07")
 def test_transfer_only_changes_owner(cp: Cp, me: Node, tmp_account) -> None:
     acct = tmp_account()

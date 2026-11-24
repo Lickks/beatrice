@@ -81,7 +81,9 @@ from awb_cp.team.core import (
     publish,
     record_activity,
     require_member,
+    space_member_ids,
     user_dependency,
+    wake_job,
 )
 from awb_cp.team.mcp import NAME_RE, own_servers
 
@@ -321,8 +323,12 @@ def employee_view(
 
 def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: str,
              actor_type: str = ACTOR_MEMBER) -> None:
-    publish(session, event_type, {"employee": employee_view(session, row)}, space_id=row.space_id,
-            actor_type=actor_type, actor_id=actor_id)
+    viewers = space_member_ids(session, row.space_id)
+    payload = {"employee": employee_view(session, row)}
+    for viewer in viewers:
+        if can_view_employee(session, row, viewer):
+            publish(session, event_type, payload, space_id=row.space_id, user_id=viewer,
+                    actor_type=actor_type, actor_id=actor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -836,6 +842,9 @@ def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor
         return
     previous = row.owner_id
     row.owner_id, row.updated_at = owner_id, iso()
+    if not can_view_employee(session, row, previous):
+        publish(session, "employee:access_changed", {}, space_id=row.space_id, user_id=previous)
+    wake_job(session, "team-runs-access", key=row.space_id)
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id, changes={"owner": (previous, owner_id)})
     record_activity(session, space_id=row.space_id, issue_id=None, actor_type=actor_type, actor_id=actor_id,
                     action="employee_owner_transferred",
@@ -1076,7 +1085,12 @@ def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
         return
     if actor_user_id != row.owner_id:
         raise TeamForbidden("only the employee owner can change access", "team_employee_access_owner_only")
+    previous = {uid for uid in space_member_ids(session, row.space_id) if can_view_employee(session, row, uid)}
     row.access, row.access_members_json = access, members
+    for uid in previous:
+        if not can_view_employee(session, row, uid):
+            publish(session, "employee:access_changed", {}, space_id=row.space_id, user_id=uid)
+    wake_job(session, "team-runs-access", key=row.space_id)
 
 
 def update_employee(

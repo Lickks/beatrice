@@ -65,6 +65,36 @@ def node(h, path, body):
     return r.json()["result"]
 
 
+def test_queued_work_requires_current_initiator_membership() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    queued = enqueue(h, x, originator_user_id=x.bob["id"])
+    assert queued["status"] == "queued"
+    with h.ctx.session() as session:
+        session.delete(session.get(tm.TeamMember, ("tsp", x.bob["id"])))
+    assert poll(h) == []
+    with h.ctx.session() as session:
+        row = session.get(tm.TeamRun, queued["run_id"])
+        assert (row.status, row.failure_reason) == ("failed", "invocation_not_allowed")
+
+
+def test_running_work_loses_tool_access_when_employee_access_changes() -> None:
+    from awb_cp.team.core import TeamForbidden
+    import pytest
+
+    h = TeamHarness()
+    x = setup(h)
+    queued = enqueue(h, x, originator_user_id=x.bob["id"])
+    dispatch = poll(h)[0]["run"]
+    assert dispatch["run_id"] == queued["run_id"]
+    h.start_dispatch(dispatch, {})
+    with h.ctx.session() as session:
+        session.get(tm.TeamEmployee, x.emp).access = "private"
+    with h.ctx.session() as session, pytest.raises(TeamForbidden) as error:
+        x.runs.resolve_token(session, dispatch["run_token"])
+    assert error.value.code == "invocation_not_allowed"
+
+
 def test_parent_execution_history_includes_descendant_sources_on_request() -> None:
     h = TeamHarness()
     x = setup(h)

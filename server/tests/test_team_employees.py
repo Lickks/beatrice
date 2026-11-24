@@ -94,6 +94,21 @@ def test_create_makes_ai_user_on_creators_node_that_cannot_sign_in() -> None:
     assert _events(h, alice, "employee:created")[0]["payload"]["employee"]["mcp_config"] is None
 
 
+def test_employee_events_follow_each_members_visibility() -> None:
+    h = TeamHarness()
+    alice, bob, carol = (h.add_user(name) for name in ("alice", "bob", "carol"))
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    _add(h, alice, sid, carol)
+    employee = _emp(h, alice, sid, access="members", access_members=[bob["id"]], instructions="private instructions")
+    assert _events(h, bob, "employee:created")[0]["payload"]["employee"]["instructions"] == "private instructions"
+    assert _events(h, carol, "employee:created") == []
+    response = h.client.patch(f"/team/v1/employees/{employee['id']}", headers=alice["headers"], json={"access": "private"})
+    assert response.status_code == 200, response.text
+    assert _events(h, bob, "employee:updated") == []
+    assert _events(h, bob, "employee:access_changed")[-1]["payload"] == {}
+
+
 def test_create_validation() -> None:
     h = TeamHarness()
     alice, outsider = h.add_user("alice"), h.add_user("zed")
