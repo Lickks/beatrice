@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
+import { getVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility';
 import { SoloQuickChat } from '../SoloQuickChat';
 
 const { attention, openSidebarPanel } = vi.hoisted(() => ({
@@ -96,9 +97,11 @@ describe('Solo quick chat', () => {
     fireEvent.click(footer.getByRole('button', { name: 'quickChat.ask' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send first message' }));
     expect(screen.getByText('Chat new-chat')).toBeTruthy();
+    expect(getVisibleSoloQuickChatSessionId()).toBe('new-chat');
     expect(screen.getByText('/cc-agent/scheduled')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'quickChat.minimize' }));
     expect(screen.queryByTestId('solo-quick-chat-panel')).toBeNull();
+    expect(getVisibleSoloQuickChatSessionId()).toBeNull();
     fireEvent.keyDown(footer.getByRole('button', { name: 'quickChat.more' }), { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: /First chat/ }));
     expect(screen.getByText('Chat new-chat')).toBeTruthy();

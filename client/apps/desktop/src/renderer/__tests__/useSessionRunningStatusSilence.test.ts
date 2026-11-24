@@ -14,6 +14,7 @@ import {
 import { markSessionStarting, resetSessionStartingStoreForTests } from '@/lib/sessionStartingStore';
 import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
 import { noteSessionTurnStartedForAlerts } from '@/hooks/usePendingAlertAttention';
+import { setVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility';
 import {
   addSessionAttention,
   clearSessionAttention,
@@ -95,9 +96,29 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     storeMock.pausedQueueSessions.clear();
     resetSilencedSessionDoneStoreForTests();
     resetSessionStartingStoreForTests();
+    setVisibleSoloQuickChatSessionId(null);
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it.each([true, false])('marks completion unread only when the quick chat was closed before the reply (open at completion: %s)', async (openAtCompletion) => {
+    vi.useFakeTimers();
+    const onSessionDone = vi.fn();
+    renderHook(() => useSessionRunningStatus('main-chat', { onSessionDone }));
+    setVisibleSoloQuickChatSessionId('quick-chat');
+    await emitSnapshot(new Map([['quick-chat', status(true)]]));
+    if (!openAtCompletion) setVisibleSoloQuickChatSessionId(null);
+    await emitSnapshot(new Map([['quick-chat', status(false)]]));
+    setVisibleSoloQuickChatSessionId(null);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+
+    expect(onSessionDone).toHaveBeenCalledExactlyOnceWith('quick-chat');
+    if (openAtCompletion) {
+      expect(addSessionAttention).not.toHaveBeenCalled();
+    } else {
+      expect(addSessionAttention).toHaveBeenCalledExactlyOnceWith('quick-chat', 'done');
+    }
   });
 
   it('notifies a background Worker once per pending interaction and stays quiet after resolved', async () => {
