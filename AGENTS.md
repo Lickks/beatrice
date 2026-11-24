@@ -53,7 +53,7 @@
 
 ## 硬约束
 
-- 客户端安装包只走 `client/` 的 `bun run release:package`，产物不对就修 Forge 配置
+- 每次客户端发版都要打 Windows x64、Linux x64 和 macOS arm64 三套包，统一走 `client/` 的 `bun run release:package`。对应构建环境和成品验收见[发版说明](docs/release/发版说明.md#二客户端打包)
 - 控制面新增「整个文件存、整个文件取」的内容（附件、安装包、头像这类），走对象存储 `awb_common/objectstore.py`，不往 `data_dir` 落盘；agent 工作区、凭证、socket 这类要 POSIX 语义的除外，见 [ADR-0027](docs/adr/0027-整文件存储统一走MinIO.md)
 - 改 `awb_cp/control_store.py` / `awb_common/store.py` 表结构，同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER
 - 动 `server/**` 目录结构后，在 `client/` 里 grep `awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`（文档、注释、集成测试会引用，客户端测试发现不了）

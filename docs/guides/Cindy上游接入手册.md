@@ -252,7 +252,7 @@ cd client && node scripts/check-i18n.mjs
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun run install:deps`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <本仓版本> <上游 base 版本> <上游新版本>`，三份都先用 `git show` 写成临时文件，merge commit 用 `<sha>^1` 当 base。不要用 `<(git show …)` 进程替换：在开发工作区的 shell 里它会静默什么都不合、退出码仍是 0，合出来的文件和原来一样。
-8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。**我们只发 `win32-x64`，上游的 `darwin` / `linux` 分支在客户端全部是死代码。**
+8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。桌面发行覆盖 `win32-x64`、`linux-x64` 和 `darwin-arm64`。涉及平台分支的改动，按实际打包配置和产品入口确认对应平台可达。
 9. **drizzle 迁移编号**：本仓与上游的迁移号各自增长、同号不同内容（本仓 journal 当前到 `0109`）。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
 10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
 11. **`client/apps/mobile`**：本仓没有移动端。上游提交里的移动端文件一律丢弃，别让 cherry-pick 凭空造出这个目录。
