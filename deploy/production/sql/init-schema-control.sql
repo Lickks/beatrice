@@ -1180,6 +1180,7 @@ CREATE TABLE IF NOT EXISTS team_pull_requests (
 	conflicted BOOL NOT NULL DEFAULT 0, 
 	conflict_sha VARCHAR(64), 
 	conflict_checked_at VARCHAR(40), 
+	diff_line_stats JSON,
 	changes_count VARCHAR(16) NOT NULL DEFAULT '', 
 	merge_status VARCHAR(32) NOT NULL DEFAULT '', 
 	merged_at VARCHAR(40), 

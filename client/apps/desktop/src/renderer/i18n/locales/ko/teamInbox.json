@@ -3,6 +3,7 @@
     "title": "받은편지함"
   },
   "menu": {
+    "compact": "간소화 표시",
     "archive_all_confirmation": "이 팀 공간의 받은 편지함에 있는 모든 활성 알림을 보관합니다.",
     "more": "받은편지함 작업",
     "view_snoozed": "미뤄둔 항목 보기",

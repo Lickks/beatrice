@@ -1,5 +1,6 @@
 {
   "pr": {
+    "lineStats": "{{additions}}줄 추가, {{deletions}}줄 삭제",
     "title": "병합 요청",
     "empty": "아직 연결된 병합 요청이 없습니다.",
     "link": "병합 요청 연결",

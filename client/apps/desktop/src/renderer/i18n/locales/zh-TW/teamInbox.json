@@ -3,6 +3,7 @@
     "title": "收件箱"
   },
   "menu": {
+    "compact": "緊湊顯示",
     "archive_all_confirmation": "將此團隊空間收件匣的所有使用中通知移到「已封存」。",
     "more": "收件箱操作",
     "view_snoozed": "查看已延後",

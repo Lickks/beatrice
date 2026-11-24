@@ -3,6 +3,7 @@
     "title": "Inbox"
   },
   "menu": {
+    "compact": "Compact inbox",
     "archive_all_confirmation": "This moves all active notifications in this team space to Archived.",
     "more": "Inbox actions",
     "view_snoozed": "View snoozed",

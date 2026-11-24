@@ -1,5 +1,6 @@
 {
   "pr": {
+    "lineStats": "{{additions}} lines added, {{deletions}} lines removed",
     "title": "Pull requests",
     "empty": "No merge requests linked yet.",
     "link": "Link merge request",

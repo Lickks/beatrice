@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import functools
+import json
+import logging
 import re
 from types import SimpleNamespace
 
@@ -304,6 +306,30 @@ def test_binding_then_message_runs_and_reply_goes_back() -> None:
     assert (sent["text"], sent["chat_id"], sent["reply_to"]) == ("**结果**", "c-1", "m-b")
     with x.h.ctx.session() as s:
         assert s.get(tm.TeamChannelRunDelivery, res["run_id"]).status == "sent"
+
+
+@pytest.mark.parametrize("platform", ("dingtalk", "weaver"))
+def test_router_logs_committed_channel_and_run_ids_without_message_text(platform: str, caplog) -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    services = x.h.ctx.services
+    with x.h.ctx.session() as session:
+        inst = session.get(tm.TeamChannelInstallation, x.inst)
+        inst.channel_type = platform
+    router = services["channels"]
+    private_text = "message contents must not appear in the route log"
+    msg = ce.InboundMessage(installation_id=x.inst, message_id="trace-message", chat_id="conversation",
+                            sender_id="u-alice", chat_type="p2p", text=private_text)
+    with caplog.at_level(logging.INFO, logger=ce.log.name):
+        receipt = router.handle(msg)
+        duplicate = router.handle(msg)
+    entries = [json.loads(record.getMessage().split(" ", 1)[1]) for record in caplog.records
+               if record.getMessage().startswith("channel.inbound_route ")]
+    assert [row["outcome"] for row in entries] == ["ingested", "dropped"]
+    assert entries[0]["channel"] == platform and entries[0]["message_id"] == "trace-message"
+    assert entries[0]["chat_id"] == receipt.chat_id and entries[0]["run_id"] == receipt.run_id
+    assert entries[0]["route_id"] and private_text not in caplog.text
+    assert duplicate.drop_reason == "duplicate" and entries[1]["run_id"] is None
 
 
 def test_rebound_platform_account_does_not_continue_previous_persons_chat() -> None:

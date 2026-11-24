@@ -5,18 +5,28 @@
  *   if (!issue) return <TeamPage title=… aside={peek ? undefined : <IssueAsideSkeleton />}><IssueBodySkeleton /></TeamPage>;
  *   {detail.timelineLoaded ? <Timeline … /> : <TimelineSkeleton />}
  */
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
 import { Skeleton } from '../../components/LoadStates';
+import type { TeamIssue } from '../types';
+
+export type IssueOpeningSummary = Pick<TeamIssue, 'id' | 'space_id' | 'title' | 'status' | 'status_category' | 'status_name'>
+  & { viewerId: string | null };
+
+export function issueOpeningSummary(issue: Omit<IssueOpeningSummary, 'viewerId'>, viewerId: string | null): IssueOpeningSummary {
+  const { id, space_id, title, status, status_category, status_name } = issue;
+  return { id, space_id, title, status, status_category, status_name, viewerId };
+}
 
 /** 正文栏：标题条 + 几行描述 + 两条评论 */
-export function IssueBodySkeleton() {
+export function IssueBodySkeleton({ heading }: { heading?: ReactNode } = {}) {
   const { t } = useTranslation('team');
   return (
     <div role="status" aria-label={t('state.loading')} data-testid="issue-detail-skeleton" className="mx-auto max-w-3xl px-6 py-4">
-      <Skeleton className="h-7 w-2/3" />
+      {heading ?? <Skeleton className="h-7 w-2/3" />}
       <div className="mt-5 flex flex-col gap-2.5">
         <Skeleton className="h-3.5 w-full" />
         <Skeleton className="h-3.5 w-11/12" />

@@ -27,6 +27,8 @@ import { shortcutBlocked } from '../useTeamShortcut';
 
 // 任务详情连带执行记录（Solo 的消息组件）单独成块；有预览宿主的页面空闲时先取回来，开预览时不再等下载
 const loadIssueDetail = () => import('../pages/IssueDetailPage');
+import type { IssueOpeningSummary } from './detail/IssueDetailSkeleton';
+
 const IssueDetailBody = lazy(() => loadIssueDetail().then((m) => ({ default: m.IssueDetailBody })));
 
 export type IssueOpenMode = 'page' | 'peek';
@@ -158,13 +160,13 @@ export function useIssuePeek(): IssuePeek {
  * 行 / 卡片的点击先交给它：该开预览就开（Shift+点击是显式的预览手势，再点一次关掉，和空格一样），
  * 偏好是预览时 Shift+点击进详情页；返回 true 表示处理了，调用方别再进详情页。
  */
-export function useIssuePeekClick(peek: IssuePeek): (id: string, e?: MouseEvent) => boolean {
+export function useIssuePeekClick(peek: IssuePeek): (id: string, e?: MouseEvent, summary?: IssueOpeningSummary) => boolean {
   const mode = useIssueOpenMode();
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
   const location = useLocation();
   return useCallback(
-    (id: string, e?: MouseEvent) => {
+    (id: string, e?: MouseEvent, summary?: IssueOpeningSummary) => {
       if (e?.defaultPrevented) return false;
       const target = e ? resolveIssueClick(e, mode) : mode;
       if (target === 'peek') {
@@ -174,7 +176,7 @@ export function useIssuePeekClick(peek: IssuePeek): (id: string, e?: MouseEvent)
         return true;
       }
       if (target === 'page' && e?.shiftKey) {
-        navigate(teamPath(spaceId, `issues/${id}`), { state: { from: location.pathname + location.search } });
+        navigate(teamPath(spaceId, `issues/${id}`), { state: { from: location.pathname + location.search, issueSummary: summary } });
         return true;
       }
       return false;
@@ -198,7 +200,9 @@ const ARROW_STEPS: Record<string, keyof PeekPosition> = { ArrowUp: 'prevId', Arr
 /**
  * 包住视图：一次只预览一条，面板浮在视图右侧（视图上方的工具条照常能用）。换视图（列表 ↔ 看板）面板不关。
  */
-export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: ReactNode }) {
+export function IssuePeekHost({ peek, children, summaryFor }: {
+  peek: IssuePeek; children: ReactNode; summaryFor?: (id: string) => IssueOpeningSummary | undefined;
+}) {
   const { peekId, toggle } = peek;
   // 关掉时面板先播完退场动画再卸（照 Multica AnimatePresence）；让位和高亮跟 peekId 走，关的瞬间就松手
   const presence = usePresence(peekId);
@@ -266,12 +270,12 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
           return `${sel}${out}{background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))}${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
         })()}</style>
       )}
-      {presence.value && <IssuePeekPanel key="peek" issueId={presence.value} presence={presence} peek={peek} host={hostRef} />}
+      {presence.value && <IssuePeekPanel key="peek" summaryFor={summaryFor} issueId={presence.value} presence={presence} peek={peek} host={hostRef} />}
     </div>
   );
 }
 
-function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; presence: ReturnType<typeof usePresence<string>>; peek: IssuePeek; host: RefObject<HTMLDivElement | null> }) {
+function IssuePeekPanel({ issueId, presence, peek, host, summaryFor }: { summaryFor?: (id: string) => IssueOpeningSummary | undefined; issueId: string; presence: ReturnType<typeof usePresence<string>>; peek: IssuePeek; host: RefObject<HTMLDivElement | null> }) {
   const { t } = useTranslation('teamIssues');
   const { open, close } = peek;
   const navigate = useNavigate();
@@ -385,7 +389,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
     <>
       <TeamTip text={t('peek.openFullPage')}>
         <button type="button" className={iconButton} aria-label={t('peek.openFullPage')}
-          onClick={() => navigate(teamPath(spaceId, `issues/${issueId}`), { state: { from: location.pathname + location.search } })}>
+          onClick={() => navigate(teamPath(spaceId, `issues/${issueId}`), { state: { from: location.pathname + location.search, issueSummary: summaryFor?.(issueId) } })}>
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
       </TeamTip>
@@ -417,7 +421,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       {enter.entered && (
         <Suspense fallback={null}>
           <div key={shownId} className="team-swap flex min-h-0 flex-1 flex-col">
-            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: () => {
+            <IssueDetailBody issueId={shownId} summary={summaryFor?.(shownId)} peek={{ leading: nav, trailing, onDeleted: () => {
               const neighbor = position?.nextId ?? position?.prevId;
               if (neighbor) open(neighbor);
               else closeAndRestoreFocus();

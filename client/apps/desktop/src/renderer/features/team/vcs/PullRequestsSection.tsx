@@ -182,10 +182,14 @@ function PullRequestRow({
             {t(`pr.state.${pr.state}`)}
           </span>
         </div>
-        {(pr.state === 'open' || pr.state === 'draft') && (pr.changed_files || pr.merge_status) && (
+        {(pr.line_stats || ((pr.state === 'open' || pr.state === 'draft') && (pr.changed_files || pr.merge_status))) && (
           <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]" data-testid="pr-merge">
             {pr.changed_files && <span>{t('pr.files', { n: pr.changed_files })}</span>}
-            {pr.changed_files && pr.merge_status && <span aria-hidden>·</span>}
+            {pr.line_stats && <span className="flex shrink-0 gap-1 tabular-nums" aria-label={t('pr.lineStats', pr.line_stats)}>
+              <span aria-hidden className="text-[var(--card-status-done)]">+{pr.line_stats.additions}</span>
+              <span aria-hidden className="text-[var(--error-fg)]">−{pr.line_stats.deletions}</span>
+            </span>}
+            {(pr.changed_files || pr.line_stats) && pr.merge_status && <span aria-hidden>·</span>}
             {pr.merge_status && <span className={MERGE_CLASS[pr.merge_status]}>{t(`pr.merge.${pr.merge_status}`)}</span>}
           </div>
         )}
