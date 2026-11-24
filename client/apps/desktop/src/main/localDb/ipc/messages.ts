@@ -731,6 +731,7 @@ export function broadcastMessageRow(
 }
 
 export interface MessageDeletedPayload {
+  reason?: 'rewind';
   sessionId: string;
   /** 兼容旧控制端：至少移除用户实际点击的目标行。 */
   clientId: string;

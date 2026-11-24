@@ -968,6 +968,10 @@ class EngineAuthTests(unittest.TestCase):
         assert engine_auth.parse_oauth_usage_response(
             {"extra_usage": {"is_enabled": True}}, now_ms=1
         ) is None
+        assert engine_auth.parse_oauth_usage_response(
+            {"extra_usage": {"is_enabled": True, "used_credits": False, "utilization": []}},
+            now_ms=1,
+        ) is None
 
     def test_parse_oauth_usage_limits_schema(self) -> None:
         snapshot = engine_auth.parse_oauth_usage_response(

@@ -1528,6 +1528,8 @@ function rewindCommit(readyDb, args) {
       readyDb.prepare('UPDATE sessions SET user_send_at = ?, updated_at = ?, context_tokens = 0, context_window = 0, codex_plan_json = NULL, list_preview = NULL, list_preview_role = NULL WHERE id = ?').run(now, now, sessionId);
     }
   })();
+  const rewoundIds = new Set(idsToRewind);
+  return rows.filter((row) => rewoundIds.has(row.id)).map((row) => row.client_id);
 }
 
 function parsedTreeObjectJson(value) {

@@ -360,7 +360,9 @@ export async function resolveLocalPathSmart(
   options: { refresh?: boolean } = {},
 ): Promise<SmartResolveResult> {
   const fallback = resolveLocalPath(href, workingDir);
-  if (isFileUrlHostHref(href, workingDir)) return { status: 'none', fallbackAbsPath: fallback };
+  if (isFileUrlHostHref(href, workingDir) && !options.refresh) {
+    return { status: 'none', fallbackAbsPath: fallback };
+  }
   const lookupHref = toMainLookupHref(href, workingDir);
   const api = (typeof window !== 'undefined' ? window.electronAPI : undefined) as
     | { resolvePath?: typeof window.electronAPI.resolvePath }

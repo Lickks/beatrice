@@ -232,12 +232,13 @@ export function GoalIndicator({ sessionId }: GoalIndicatorProps): React.ReactEle
   const elapsedMs = active ? Math.max(0, nowMs - goal.startedAt) : 0;
   const reason = goal.lastReason?.trim();
   const failedTurn = /^turn (dispatch )?failed:/i.test(reason ?? '');
-  const blockedText = !reason || ['agent reported blocked', 'turn failed: unknown error', 'unknown error'].includes(reason)
+  const unknownReason = !reason || ['agent reported blocked', 'turn failed: unknown error', 'unknown error'].includes(reason);
+  const blockedText = unknownReason
     ? t('goal.blockedReasonUnknown')
     : reason === 'tool_use_loop_detected'
       ? t('logic.errors.toolUseLoopDetected')
       : reason === GOAL_OVERLOAD_LAST_REASON ? t('goal.status.capacityLimited')
-        : failedTurn ? t('goal.blockedTurnFailed') : redactSensitiveText(reason);
+        : failedTurn ? t('goal.blockedTurnFailed') : redactSensitiveText(reason ?? '');
 
 
   return (
@@ -338,10 +339,13 @@ export function GoalIndicator({ sessionId }: GoalIndicatorProps): React.ReactEle
         </button>
       </div>
       {goal.status === 'blocked' && (
-        <div className="mb-1.5">
-          <ErrorNotice message={blockedText} details={failedTurn && reason ? redactSensitiveText(reason) : undefined} />
-          <p className="mt-1 text-12 text-[var(--text-secondary)]">{t('goal.blockedNextStep', { action: t('goal.resume') })}</p>
-        </div>
+        <ErrorNotice
+          key={sessionId}
+          className="mb-1.5"
+          message={<div className="max-h-32 overflow-y-auto whitespace-pre-wrap">{blockedText}</div>}
+          description={t('goal.blockedNextStep', { action: t('goal.resume') })}
+          details={failedTurn && !unknownReason && reason ? redactSensitiveText(reason) : undefined}
+        />
       )}
     </div>
   );

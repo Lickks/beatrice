@@ -21,3 +21,16 @@ export function claimFreeName(name: string, taken: Set<string>): string {
   taken.add(candidate);
   return candidate;
 }
+
+/** Paths that already live inside the remote workspace (composer upload path). */
+export function isWorkspaceRelativeAttachmentPath(p: string): boolean {
+  const s = p.trim().replace(/\\/g, '/');
+  if (!s) return false;
+  if (s.startsWith('~/')) return false;
+  if (s.startsWith('/') || s.startsWith('//')) return false;
+  if (/^[a-zA-Z]:\//.test(s)) return false;
+  if (s.includes('://')) return false;
+  // Reject `..` traversal — these are not safe workspace-relative refs.
+  if (s.split('/').some((seg) => seg === '..')) return false;
+  return true;
+}

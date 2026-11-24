@@ -117,6 +117,7 @@ describe('maker rewind IPC stop-then-rewind', () => {
     expect(mocks.commitRewindAtMessage).toHaveBeenCalledWith('session-1', 'message-1', {
       requireLatestUser: false,
       assertAccess: expect.any(Function),
+      onRewound: expect.any(Function),
     });
     expect(mocks.broadcastSubagentRunsInvalidated).toHaveBeenCalledWith(
       'session-1',
@@ -203,6 +204,7 @@ describe('maker rewind IPC stop-then-rewind', () => {
     expect(mocks.commitRewindAtMessage).toHaveBeenCalledWith('session-1', 'message-1', {
       requireLatestUser: true,
       assertAccess: expect.any(Function),
+      onRewound: expect.any(Function),
     });
   });
 

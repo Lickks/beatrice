@@ -131,12 +131,17 @@ function parseLegacyWindow(v: unknown): ClaudeUsageWindow | null {
   };
 }
 
+function extraUsageNumber(value: unknown): number | null {
+  return typeof value === 'number' || (typeof value === 'string' && value.trim())
+    ? toFiniteNumber(value) : null;
+}
+
 function parseExtraUsage(v: unknown): ClaudeExtraUsageSnapshot | null {
   if (!isPlainObject(v)) return null;
   const isEnabled = v.is_enabled === true;
-  const utilization = toFiniteNumber(v.utilization);
-  const usedCredits = toFiniteNumber(v.used_credits);
-  const monthlyLimit = toFiniteNumber(v.monthly_limit);
+  const utilization = extraUsageNumber(v.utilization);
+  const usedCredits = extraUsageNumber(v.used_credits);
+  const monthlyLimit = extraUsageNumber(v.monthly_limit);
   if (!isEnabled && utilization === null && usedCredits === null) return null;
   return {
     isEnabled,

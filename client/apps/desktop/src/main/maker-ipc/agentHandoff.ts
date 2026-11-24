@@ -12,6 +12,7 @@
  */
 
 import { projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
+import { isWorkspaceRelativeAttachmentPath } from '../../shared/attachmentNaming.js';
 
 /** DB 层引擎标识(sessions.agent_kind / messages.agent_kind 的值域)。 */
 export type DbAgentKind = 'cc' | 'codex' | 'pi';
@@ -248,10 +249,15 @@ function describeHandoffAttachments(content: unknown): string {
       const url = [item.url, item.mediaId, item.mediaUrl].find((value): value is string =>
         typeof value === 'string' && value.length <= 300 &&
         /^(?:cindy-media|xdt-image):\/\/[^\s\[\]]+$/.test(value));
-      if (!name && !(kind === 'image' && url)) return [];
-      return [kind === 'image' && url
-        ? `image ${name ?? ''} (${url})`
-        : `${kind} ${name}`];
+      const workspacePath = typeof item.path === 'string' && item.path.length <= 240 &&
+        isWorkspaceRelativeAttachmentPath(item.path) && clean(item.path) === item.path
+        ? item.path
+        : undefined;
+      if (!name && !workspacePath && !(kind === 'image' && url)) return [];
+      const location = workspacePath
+        ? `workspace path: ${workspacePath}`
+        : kind === 'image' && url ? `desktop preview reference: ${url}` : '';
+      return [[kind, name, location && `(${location})`].filter(Boolean).join(' ')];
     });
   if (!references.length) return '';
   const shown = references.slice(0, 4);
@@ -364,8 +370,12 @@ function includeAttachmentReferences(text: string, turns: readonly Turn[]): stri
 
   const lines: string[] = [];
   for (let index = turns.length - 1; index >= 0; index--) {
-    const reference = turns[index]?.attachmentReferences;
-    if (reference && reference.length + 1 <= remaining) {
+    const turn = turns[index];
+    if (!turn?.attachmentReferences) continue;
+    const excerpt = oneLine(turn.userText).slice(0, 72);
+    const label = excerpt ? `User message ${index + 1} ("${excerpt}")` : `User message ${index + 1}`;
+    const reference = `${label}: ${turn.attachmentReferences}`;
+    if (reference.length + 1 <= remaining) {
       lines.unshift(reference);
       remaining -= reference.length + 1;
     }

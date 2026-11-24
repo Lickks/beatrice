@@ -1072,7 +1072,7 @@ function claudeImportMessages(db: Database.Database, args: unknown): { changed: 
   return { changed: transaction() as number };
 }
 
-function rewindCommit(db: Database.Database, args: unknown): void {
+function rewindCommit(db: Database.Database, args: unknown): string[] {
   const payload = asRecord(args, 'rewind.commit args');
   const sessionId = expectString(payload.sessionId, 'sessionId');
   const targetCreatedAt = expectNumber(payload.targetCreatedAt, 'targetCreatedAt');
@@ -1212,6 +1212,8 @@ function rewindCommit(db: Database.Database, args: unknown): void {
     }
   });
   transaction();
+  const rewoundIds = new Set(idsToRewind);
+  return rows.filter((row) => rewoundIds.has(row.id)).map((row) => row.client_id);
 }
 
 interface TreeAttachmentSourceRow {

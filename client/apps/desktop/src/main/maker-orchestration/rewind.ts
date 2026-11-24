@@ -888,7 +888,7 @@ async function loadCodexRewindNativeBoundary(
 export async function commitRewindAtMessage(
   sessionId: string,
   clientId: string,
-  opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean; assertAccess?: () => void },
+  opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean; assertAccess?: () => void; onRewound?: (clientIds: string[]) => void },
 ): Promise<Session> {
   const ctx = await loadRewindContext(sessionId, clientId, opts);
   opts?.assertAccess?.();
@@ -1004,8 +1004,9 @@ export async function commitRewindAtMessage(
   // 对话未裁剪"的可恢复态并报错,也不静默软删刚追加的新轮次。
   const now = Date.now();
   opts?.assertAccess?.();
+  let rewoundClientIds: string[];
   try {
-    await getDbClient().tx('rewind.commit', {
+    rewoundClientIds = await getDbClient().tx('rewind.commit', {
       sessionId,
       targetCreatedAt: ctx.targetCreatedAt,
       targetMessageId: ctx.targetMessageId,
@@ -1054,6 +1055,12 @@ export async function commitRewindAtMessage(
       'REWIND_GIT_FAILED',
       `rewind 持久化失败(运行态已切换但 DB 未提交): ${err instanceof Error ? err.message : String(err)}`,
     );
+  }
+
+  try {
+    opts?.onRewound?.(rewoundClientIds);
+  } catch (error) {
+    log.warn('Could not publish committed rewind', { sessionId, error: String(error) });
   }
 
   const [row] = await getDbClient().drizzle.select().from(sessions).where(eq(sessions.id, sessionId));

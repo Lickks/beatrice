@@ -18,7 +18,8 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 
-import { claimFreeName } from '../../shared/attachmentNaming.js';
+import { claimFreeName, isWorkspaceRelativeAttachmentPath } from '../../shared/attachmentNaming.js';
+export { isWorkspaceRelativeAttachmentPath } from '../../shared/attachmentNaming.js';
 import { createLogger } from '../logger.js';
 import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
 import * as imageCacheStore from '../imageCacheStore.js';
@@ -122,18 +123,6 @@ function isAttachmentBlock(block: unknown): block is AttachmentBlock {
   return type === 'image' || type === 'file' || type === 'mention';
 }
 
-/** Paths that already live inside the remote workspace (composer upload path). */
-export function isWorkspaceRelativeAttachmentPath(p: string): boolean {
-  const s = p.trim().replace(/\\/g, '/');
-  if (!s) return false;
-  if (s.startsWith('~/')) return false;
-  if (s.startsWith('/') || s.startsWith('//')) return false;
-  if (/^[a-zA-Z]:\//.test(s)) return false;
-  if (s.includes('://')) return false;
-  // Reject `..` traversal — these are not safe workspace-relative refs.
-  if (s.split('/').some((seg) => seg === '..')) return false;
-  return true;
-}
 
 /** 桌面托管目录标记：Linux 桌面的 userData 在 /home/<用户>/.config 下，不能被远端根白名单当成 Server 路径。 */
 function hasControllerStoreMarker(norm: string): boolean {

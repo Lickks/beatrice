@@ -1,3 +1,4 @@
+import { broadcastMessageDeleted } from '../localDb/ipc/messages.js';
 /**
  * registerMakerRewindIpc — maker:rewind:preview / maker:rewind:commit
  *
@@ -46,10 +47,17 @@ function assertRewindOwner(scope: ReturnType<typeof captureDataOwnerBroadcastSco
   }
 }
 
+interface RewindCommitOptions {
+  requireLatestUser: boolean;
+  allowFileRestore?: boolean;
+  assertAccess: () => void;
+  onRewound: (clientIds: string[]) => void;
+}
+
 async function commitAfterStopping(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean; allowFileRestore?: boolean; assertAccess: () => void },
+  opts: RewindCommitOptions,
 ) {
   const deadline = Date.now() + STOPPED_REWIND_TIMEOUT_MS;
   while (true) {
@@ -67,7 +75,7 @@ async function commitAfterStopping(
 async function commitAfterPersistBarrier(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean; allowFileRestore?: boolean; assertAccess: () => void },
+  opts: RewindCommitOptions,
 ) {
   // Rewind must see every chat/Subagent observation that was already queued
   // before its transaction chooses the visible tail. Otherwise a delayed
@@ -139,6 +147,9 @@ export function registerMakerRewindIpc(): void {
       const commitOpts = {
         requireLatestUser,
         assertAccess: assertCurrent,
+        onRewound: (clientIds: string[]) => {
+          if (clientIds.length) broadcastMessageDeleted({ sessionId: sid, clientId: cid, clientIds, reason: 'rewind' }, ownerScope);
+        },
         ...(allowFileRestore === false ? { allowFileRestore: false as const } : {}),
       };
       let subagentFence: SubagentRewindFence | null = null;

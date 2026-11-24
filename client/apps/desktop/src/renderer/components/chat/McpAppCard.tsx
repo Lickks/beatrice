@@ -262,8 +262,10 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
     };
     window.addEventListener('message', receive);
     const paintBackdrop = () => {
+      if (frame) frame.style.backgroundColor = findMcpAppBackdropColor(element);
+    };
+    const syncSandboxScheme = () => {
       if (!frame || !localViewId) return;
-      frame.style.backgroundColor = findMcpAppBackdropColor(element);
       frame.contentWindow?.postMessage(
         { type: 'cindy:sandbox-color-scheme', scheme: readHostColorScheme() },
         `cindy-mcp-app://${localViewId}`,
@@ -303,7 +305,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
         frame.style.cssText = 'width:100%;height:100%;display:block;border:0;opacity:0;pointer-events:none';
         frame.src = `cindy-mcp-app://${localViewId}/sandbox?scheme=${readHostColorScheme()}`;
         frame.style.backgroundColor = findMcpAppBackdropColor(element);
-        frame.addEventListener('load', paintBackdrop);
+        frame.addEventListener('load', syncSandboxScheme);
         element.appendChild(frame);
         fallbackTimer = window.setTimeout(reveal, 1_500);
         update();
@@ -314,6 +316,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       });
     const stopThemeObserver = observeHostTheme(() => {
       paintBackdrop();
+      syncSandboxScheme();
       update();
     });
     const sizeObserver = new ResizeObserver(update);
@@ -328,7 +331,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       // teardown response arrives or the bounded wait expires.
       controller.prepareNativeClose();
       stopThemeObserver();
-      frame?.removeEventListener('load', paintBackdrop);
+      frame?.removeEventListener('load', syncSandboxScheme);
       sizeObserver.disconnect();
       // Atomic move preserves the Chromium frame during its bounded teardown handshake.
       if (frame) {

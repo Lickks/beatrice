@@ -914,7 +914,7 @@ export type DbTxResultByName = {
   'mcpApps.viewState.save': void;
   'codex.importMessages': { changed: number };
   'claude.importMessages': { changed: number };
-  'rewind.commit': undefined;
+  'rewind.commit': string[];
   'session.treeRehydrate': { messageCount: number; hiddenClientIds: string[] };
   'fork.session': { messageCount: number };
   'embedding.markDone': undefined;

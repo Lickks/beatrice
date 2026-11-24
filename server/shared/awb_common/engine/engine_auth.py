@@ -1889,13 +1889,21 @@ def _parse_legacy_window(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _extra_usage_number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) or isinstance(value, str) and value.strip():
+        return _to_finite_number(value)
+    return None
+
+
 def _parse_extra_usage(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     is_enabled = value.get("is_enabled") is True
-    utilization = _to_finite_number(value.get("utilization"))
-    used_credits = _to_finite_number(value.get("used_credits"))
-    monthly_limit = _to_finite_number(value.get("monthly_limit"))
+    utilization = _extra_usage_number(value.get("utilization"))
+    used_credits = _extra_usage_number(value.get("used_credits"))
+    monthly_limit = _extra_usage_number(value.get("monthly_limit"))
     if not is_enabled and utilization is None and used_credits is None:
         return None
     return {

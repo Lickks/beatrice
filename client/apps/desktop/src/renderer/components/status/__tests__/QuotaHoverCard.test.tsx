@@ -333,6 +333,17 @@ describe('QuotaHoverCard', () => {
     expect(screen.queryByText('1234', { exact: false })).toBeNull();
   });
 
+  it('shows zero extra usage even when regular quota windows are missing', () => {
+    render(<QuotaHoverCard nowMs={NOW_MS} snapshot={makeSnapshot({
+      fiveHour: null,
+      sevenDay: null,
+      scoped: [],
+      extraUsage: { isEnabled: true, usedCredits: 0 },
+    })} />);
+    expect(screen.getByText('quotaCard.extraUsageUnused')).toBeTruthy();
+    expect(screen.queryByText('quotaCard.noWindows')).toBeNull();
+  });
+
   it('hides present-but-disabled extra usage and its undocumented numbers', () => {
     render(
       <QuotaHoverCard

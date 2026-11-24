@@ -10237,7 +10237,7 @@ describe('AgentInputCoordinator atomic collaboration controls', () => {
     const runtime = { instanceId: 'worker-runtime' };
     h.setTurnSessionIdentity(runtime);
     h.setTurnGeneration(1);
-    const item = makeItem('assignment', 'write the third draft');
+    const item = makeItem('assignment', 'write the third draft', { origin: { kind: 'orca', senderLabel: 'Lead' } });
     item.createOpts.orcaRole = 'worker';
     if (boundary !== 'turn without a receipt') {
       h.coordinator.rememberDirectWorkerInput(runtime, 1, item, h.coordinator.getInputAbortSignal('worker'));
