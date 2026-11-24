@@ -2,6 +2,8 @@
  * 附件是什么类型（照 Multica utils/preview）。独立成文件：附件卡片只需要分类，不该为此把预览（看图层、pdf.js）拉进来。
  */
 
+import { detectRenderable } from '@/lib/textPreview';
+
 export interface PreviewFile {
   blob_id: string;
   /** 项目文件（共享文件夹 / Git 只读浏览）的下载地址；有它就按地址取，不按 blob_id */
@@ -46,7 +48,7 @@ export function previewKind(filename: string, contentType: string): PreviewKind 
   if (ext === 'md' || ext === 'markdown' || type === 'text/markdown') return 'markdown';
   if (VIDEO_EXT.has(ext) || type.startsWith('video/')) return 'video';
   if (AUDIO_EXT.has(ext) || type.startsWith('audio/')) return 'audio';
-  if (TEXT_EXT.has(ext) || type.startsWith('text/') || TEXT_TYPES.has(type)) return 'text';
+  if (TEXT_EXT.has(ext) || type.startsWith('text/') || TEXT_TYPES.has(type) || detectRenderable(filename).kind === 'code') return 'text';
   return null;
 }
 

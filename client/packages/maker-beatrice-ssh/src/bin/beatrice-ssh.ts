@@ -112,8 +112,14 @@ async function runProjectFiles(): Promise<void> {
     const result = await projectFiles(pool, host, secret, root, path, action, max_bytes);
     console.log(JSON.stringify({ ...result, fingerprint }));
   } catch (error) {
-    const code = error instanceof SshDiagError && error.code === 'HOST_KEY_UNVERIFIED'
-      ? 'host_key_changed' : 'unavailable';
+    let code = 'unavailable';
+    if (error instanceof SshDiagError) {
+      const status = (error.cause as { code?: unknown } | undefined)?.code;
+      if (error.code === 'HOST_KEY_UNVERIFIED') code = 'host_key_changed';
+      else if (status === 2) code = 'not_found'; // SSH_FX_NO_SUCH_FILE
+      else if (status === 3) code = 'permission_denied'; // SSH_FX_PERMISSION_DENIED
+      else if (error.code === 'SSH_CONNECT_FAILED' || error.code === 'SSH_HANDSHAKE_TIMEOUT') code = 'connect_failed';
+    }
     console.log(JSON.stringify({ error: code }));
   } finally {
     pool.closeAll();

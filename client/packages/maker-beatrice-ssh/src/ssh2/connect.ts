@@ -52,8 +52,8 @@ export type SshDiagErrorCode =
 
 export class SshDiagError extends Error {
   readonly code: SshDiagErrorCode;
-  constructor(code: SshDiagErrorCode, message: string) {
-    super(message);
+  constructor(code: SshDiagErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'SshDiagError';
     this.code = code;
   }
@@ -473,7 +473,7 @@ export async function execOnRemote(
 export function sftpErrorDiag(err: unknown): SshDiagError {
   const msg = err instanceof Error ? err.message : String(err);
   const status = (err as { code?: unknown } | null)?.code;
-  return new SshDiagError(typeof status === 'number' ? 'INTERNAL' : 'SSH_CONNECT_FAILED', msg);
+  return new SshDiagError(typeof status === 'number' ? 'INTERNAL' : 'SSH_CONNECT_FAILED', msg, { cause: err });
 }
 
 /**

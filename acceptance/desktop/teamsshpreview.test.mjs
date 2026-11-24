@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, SSH_HOST, test } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, SSH_HOST, test, withSshUploadEnabled } from './desktop.mjs';
 
 let page;
 let connection;
@@ -27,7 +27,7 @@ async function api(method, path, body) {
   return result.result;
 }
 
-test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日志'), async () => {
+test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日志'), () => withSshUploadEnabled(async () => {
   const name = accName('ssh-preview');
   const root = `${SSH_BASE}/${name}`;
   const space = await api('POST', '/spaces', { name, slug: name });
@@ -55,8 +55,9 @@ test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日�
       secret: 'sshtest123',
     });
     await go(page, `#/team/${space.id}/projects/${project.id}/files?resource=${resource.id}`);
-    for (const [filename, , marker] of files) {
-      await press(page.getByRole('button', { name: filename, exact: true }));
+    const [first] = files[0];
+    await press(page.getByRole('button', { name: first, exact: true }));
+    for (const [index, [filename, , marker]] of files.toSorted(([a], [b]) => a.localeCompare(b)).entries()) {
       const dialog = page.getByRole('dialog').filter({ hasText: filename });
       if (marker) {
         try {
@@ -67,9 +68,20 @@ test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日�
       } else {
         await dialog.getByText('这种文件不能在应用里预览').waitFor();
       }
-      await page.keyboard.press('Escape');
-      await dialog.waitFor({ state: 'hidden' });
+      if (index === 0) {
+        await page.keyboard.press('Control+f');
+        const search = dialog.locator('[data-doc-search-bar]');
+        await search.getByRole('textbox').fill(marker);
+        await search.getByText('1/1', { exact: true }).waitFor();
+        await search.getByRole('button').last().click();
+      }
+      if (index < files.length - 1) await dialog.getByRole('button', { name: '下一个', exact: true }).click();
     }
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '上一个', exact: true }).click();
+    await dialog.getByText('这种文件不能在应用里预览').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
   } finally {
     try {
       await connection.must('ssh_fs_delete', { host: SSH_HOST, path: root });
@@ -77,4 +89,4 @@ test(acc.case('D-2310', '团队项目 SSH 文件能预览脚本、配置和日�
       await api('DELETE', `/spaces/${space.id}`);
     }
   }
-});
+}));

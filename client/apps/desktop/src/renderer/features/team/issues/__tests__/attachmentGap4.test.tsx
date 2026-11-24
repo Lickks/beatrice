@@ -12,6 +12,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast }));
 vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
+vi.mock('@/features/cc-agent/workdir-browse/FileBodyView', () => ({
+  FileBodyView: ({ content }: { content: { content: string } }) => <div>{content.content}</div>,
+}));
 vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({ PdfPreview: () => <div /> }));
 
 import { AttachmentPreview, type PreviewFile } from '../AttachmentPreview';

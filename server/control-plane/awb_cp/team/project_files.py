@@ -68,6 +68,7 @@ from awb_cp.team.core import (
     TeamConflict,
     TeamContext,
     TeamError,
+    TeamForbidden,
     TeamNotFound,
     authenticate_node,
     iso,
@@ -669,8 +670,12 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
         raise TeamError("SSH project file exceeds 20 MiB", "team_project_ssh_file_too_large", status=413)
     if result.get("error") == "outside_root":
         raise TeamError("path is outside the SSH project directory", "team_project_ssh_invalid_path")
-    if result.get("error") == "not_file":
+    if result.get("error") in ("not_file", "not_found"):
         raise TeamNotFound("SSH project file not found", "team_project_files_not_found")
+    if result.get("error") == "permission_denied":
+        raise TeamForbidden("the SSH account cannot read this path", "team_project_ssh_permission_denied")
+    if result.get("error") == "connect_failed":
+        raise TeamError("could not connect to the SSH machine", "team_project_ssh_connect_failed", status=502)
     if result.get("error"):
         raise TeamError("could not read the SSH machine", "team_project_ssh_unavailable", status=502)
     # The worker does not trust the operator's writable known_hosts. Pin the

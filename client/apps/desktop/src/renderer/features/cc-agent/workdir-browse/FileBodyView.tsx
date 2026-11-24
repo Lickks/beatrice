@@ -158,6 +158,8 @@ export interface FileBodyViewProps {
   content: FileContent;
   /** false = 只读预览,用于侧边栏拖入工程外文件等不应隐式写盘的入口。 */
   allowEdit?: boolean;
+  /** Standalone previews do not own the workdir sidebar or its project search. */
+  enableProjectActions?: boolean;
   /**
    * 保存成功后回调,把 disk 上的最新数据回传给父层 useFileContent.setLocal。
    * 同步推 cache + state,避免 refresh() 走 IPC 时闪一帧空白。
@@ -214,6 +216,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     content,
     onSaved,
     allowEdit = true,
+    enableProjectActions = true,
     jumpQuery,
     jumpLine,
     onSearchJumpConsumed,
@@ -542,13 +545,14 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // lib/activeFileBodyHandle.ts)。effect 的 deps 跟着 useImperativeHandle 走,
   // editMode/dirty 变化时刷新 store 引用。unmount 时清空。
   useEffect(() => {
+    if (!enableProjectActions) return;
     setActiveFileBodyHandle({
       isDirty: () => allowEdit && editMode && !discardedRef.current && (dirtyRef.current || savingRef.current),
       save: () => (allowEdit ? writeToDisk() : Promise.resolve(true)),
       discard,
     });
     return () => setActiveFileBodyHandle(null);
-  }, [allowEdit, editMode, writeToDisk, discard]);
+  }, [allowEdit, editMode, writeToDisk, discard, enableProjectActions]);
 
   // ── find-in-page / search-in-project capture ───────────────────────────
   // 组合键定义在 shared/appShortcuts registry (默认 Ctrl/Cmd+F 与
@@ -591,7 +595,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   useAppShortcut(
     'search-in-project',
     () => {
-      if (mermaidModalOpen()) return false;
+      if (!enableProjectActions || mermaidModalOpen()) return false;
       window.dispatchEvent(new CustomEvent('workdir-open-project-search'));
       return true;
     },

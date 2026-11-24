@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ readBlob: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn(), get: vi.fn() }));
+const api = vi.hoisted(() => ({ readBlob: vi.fn(), readProjectFile: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn(), get: vi.fn() }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -12,10 +12,15 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src, browserImage }: { src: string; browserImage?: boolean }) =>
   <div data-lightbox={src} data-browser-image={browserImage || undefined} /> }));
+vi.mock('@/features/cc-agent/workdir-browse/FileBodyView', () => ({
+  FileBodyView: ({ content, allowEdit }: { content: { content: string }; allowEdit: boolean }) =>
+    <div data-editable={allowEdit}>{content.content}</div>,
+}));
 vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({
   PdfPreview: ({ relPath }: { relPath: string }) => <div data-pdf={relPath} />,
 }));
 
+import { TeamApiError } from '../../api';
 import { AttachmentPreview, previewKind } from '../AttachmentPreview';
 import { AttachmentCards } from '../attachments';
 import { DeliverablesSection } from '../detail/DeliverablesSection';
@@ -63,6 +68,25 @@ describe('AttachmentPreview', () => {
     expect(api.readBlob).toHaveBeenCalledWith('b-main.py', expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: 'attachment.openExternal' }));
     expect(api.openBlob).toHaveBeenCalledWith('b-main.py', 'main.py');
+  });
+
+  it('reads project files with unknown extensions and uses the shared read-only body for text', async () => {
+    const profile = { ...file('.bash_profile'), url: '/team/v1/project-resources/r/ssh/content?path=.bash_profile' };
+    const binary = { ...file('archive.bin'), url: '/team/v1/project-resources/r/ssh/content?path=archive.bin' };
+    api.readProjectFile.mockResolvedValueOnce(encode('export HOME_MODE=1')).mockResolvedValueOnce(encode('a\0b'));
+    const { rerender } = render(<AttachmentPreview file={profile} onClose={() => {}} />);
+    const content = await screen.findByText('export HOME_MODE=1');
+    expect(content.getAttribute('data-editable')).toBe('false');
+    rerender(<AttachmentPreview file={binary} onClose={() => {}} />);
+    expect(screen.queryByText('export HOME_MODE=1')).toBeNull();
+    expect(await screen.findByText('attachment.previewUnsupported')).toBeTruthy();
+    expect(api.readProjectFile).toHaveBeenNthCalledWith(2, binary.url, expect.any(AbortSignal));
+  });
+
+  it('shows an access error when a project file cannot be read', async () => {
+    api.readProjectFile.mockRejectedValue(new TeamApiError('forbidden', 'team_ssh_machine_forbidden', 403));
+    render(<AttachmentPreview file={{ ...file('run.sh'), url: '/team/v1/project-resources/r/ssh/content?path=run.sh' }} onClose={() => {}} />);
+    expect(await screen.findByText('attachment.previewAccessDenied')).toBeTruthy();
   });
 
   it('runs html in the isolated frame and can switch to its source', async () => {

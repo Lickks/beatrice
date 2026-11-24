@@ -160,6 +160,13 @@ def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_acco
         assert must(me, "GET", nested)["entries"][0]["path"] == f"验收/{filename}"
         downloaded = team(me, "GET", content, timeout=90)
         assert (downloaded.status, downloaded.body) == (200, b"\x00test")
+        unreadable = f"{root}/验收/{filename}"
+        assert target_sh(f"chmod 000 '{unreadable}'")[0] == 0
+        denied = team(me, "GET", content)
+        assert (denied.status, denied.code) == (403, "team_project_ssh_permission_denied"), denied.body
+        assert target_sh(f"rm '{unreadable}'")[0] == 0
+        missing = team(me, "GET", content)
+        assert (missing.status, missing.code) == (404, "team_project_files_not_found"), missing.body
 
         acct = tmp_account()
         member = acct.login()
