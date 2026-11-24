@@ -123,6 +123,28 @@ def test_create_validation() -> None:
     assert sum(1 for u in h.store.list_users() if u["kind"] == "ai") == 1
 
 
+def test_global_instructions_allow_32000_characters_on_create_and_update() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    headers = alice["headers"]
+    instructions = "📝" * 32_000
+    too_long = instructions + "字"
+
+    rejected = _create(h, alice, sid, instructions=too_long)
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_invalid")
+    emp = _emp(h, alice, sid, instructions=f"\n{instructions}\n")
+    assert emp["instructions"] == instructions
+
+    url = f"/team/v1/employees/{emp['id']}"
+    updated = "规" * 32_000
+    saved = h.client.patch(url, json={"instructions": updated}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    rejected = h.client.patch(url, json={"instructions": too_long}, headers=headers)
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_invalid")
+    assert h.client.get(url, headers=headers).json()["result"]["instructions"] == updated
+
+
 def test_create_model_must_be_listed_for_the_owners_engine() -> None:
     h = TeamHarness(node_handler=_catalogs)
     node_b = h.add_node("node-b")
@@ -519,6 +541,36 @@ def test_draft_goes_through_creators_node_oneshot() -> None:
     assert r.status_code == 502 and "quota" in r.json()["error"]
     # 失败的那一句不留下空对话
     assert [r["id"] for r in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [out["session_id"]]
+
+
+def test_draft_preserves_long_instructions_and_rejects_oversized_reply() -> None:
+    original = ("规📝\n\\" * 8_000)
+    updated = "审" + original[1:]
+    replies = iter([
+        json.dumps({"reply": "已修改", "instructions": updated}, ensure_ascii=False),
+        json.dumps({"reply": "超限", "instructions": updated + "字"}, ensure_ascii=False),
+    ])
+    h = TeamHarness(node_handler=_drafting(lambda: next(replies)))
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    headers = alice["headers"]
+    body = {"message": "改开头", "engine": "codex", "model": "m1", "draft": {"instructions": original}}
+
+    first = h.client.post(url, json=body, headers=headers)
+    assert first.status_code == 200, first.text
+    result = first.json()["result"]
+    assert result["patch"]["instructions"] == updated
+    prompt = h.node_calls[-1][2]["prompt"]
+    draft_json = prompt.split("Current draft:\n", 1)[1].split("\n\nAvailable skills:", 1)[0]
+    assert json.loads(draft_json)["instructions"] == original
+
+    rejected = h.client.post(url, json={**body, "session_id": result["session_id"]}, headers=headers)
+    assert (rejected.status_code, rejected.json().get("code")) == (502, "team_employee_draft_invalid")
+    session = h.client.get(f"/team/v1/employee-draft-sessions/{result['session_id']}", headers=headers)
+    saved = session.json()["result"]
+    assert saved["draft"]["instructions"] == updated
+    assert saved["messages"] == result["messages"]
 
 
 def test_draft_can_pick_model_and_access_only_from_listed_choices() -> None:

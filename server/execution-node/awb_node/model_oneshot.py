@@ -43,6 +43,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES, engine_auth
 from awb_common.engine import codex_auth, subscription_pool
 from awb_common.engine import models as modelsmod
@@ -58,8 +59,7 @@ MAX_OUTPUT_CHARS = 4_000
 DEFAULT_MAX_TOKENS = 256
 MAX_MAX_TOKENS = 1_024
 TIMEOUT_SEC = 30.0
-#: long_form（起草数字员工配置）：一次回整份指令，输出和等待都要放宽
-LONG_MAX_OUTPUT_CHARS = 16_000
+#: long_form（起草数字员工配置）：一次回整份指令，按响应字节上限保护完整 JSON
 LONG_MAX_TOKENS = 8_192
 LONG_TIMEOUT_SEC = 150.0
 MAX_RESPONSE_BYTES = 1_048_576
@@ -344,7 +344,7 @@ def _dispatch(
         }
     elif wire == WIRE_CHATGPT:
         # 不带 max_output_tokens:上游 Cindy 记录过这个私有端点对它回 400;输出长度
-        # 由 MAX_OUTPUT_CHARS 截断兜底。
+        # 受响应体字节上限约束，普通补全还会截断到 MAX_OUTPUT_CHARS。
         body = {
             "model": request_model,
             "instructions": "",
@@ -482,8 +482,9 @@ def run_oneshot(
         raise OneShotError(f"unknown engine: {engine!r}", "bad_params")
     if not isinstance(prompt, str) or not prompt.strip():
         raise OneShotError("prompt required", "bad_params")
-    if len(prompt) > MAX_PROMPT_CHARS:
-        raise OneShotError(f"prompt exceeds {MAX_PROMPT_CHARS} characters", "bad_params")
+    prompt_limit = MAX_DRAFT_PROMPT_CHARS if long_form else MAX_PROMPT_CHARS
+    if len(prompt) > prompt_limit:
+        raise OneShotError(f"prompt exceeds {prompt_limit} characters", "bad_params")
 
     candidates = resolve_model_candidates(
         None if model is None else str(model), engine
@@ -543,7 +544,7 @@ def run_oneshot(
         )
         _record_usage(store, operator, request_model, payload, wire, engine)
         return {
-            "text": text[:LONG_MAX_OUTPUT_CHARS if long_form else MAX_OUTPUT_CHARS],
+            "text": text if long_form else text[:MAX_OUTPUT_CHARS],
             "model": request_model,
             "elapsedMs": elapsed_ms,
         }

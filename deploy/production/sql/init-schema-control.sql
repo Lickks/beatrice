@@ -694,7 +694,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	name VARCHAR(128) NOT NULL, 
 	avatar TEXT NOT NULL, 
 	description TEXT NOT NULL, 
-	instructions TEXT NOT NULL, 
+	instructions MEDIUMTEXT NOT NULL, 
 	starters_json JSON NOT NULL, 
 	engine VARCHAR(16) NOT NULL, 
 	model VARCHAR(256) NOT NULL, 

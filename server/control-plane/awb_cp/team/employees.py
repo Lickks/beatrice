@@ -46,13 +46,13 @@ from sqlalchemy.orm import Session, load_only
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
+from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
 from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm, project_access as project_access
 from awb_cp.team import revisions
 from awb_cp.team.core import (
     ordered_runs,
-    LONG_TEXT_MAX,
     after_commit,
     iso_after,
     parse_iso,
@@ -90,6 +90,7 @@ ENGINES = ("claude", "codex")
 ACCESS_LEVELS = ("private", "members", "space")
 MAX_NAME = 128
 MAX_DESCRIPTION = 255
+MAX_INSTRUCTIONS = 32_000
 MAX_STARTERS = 3
 MAX_STARTER_LABEL = 80
 MAX_STARTER_PROMPT = 4000
@@ -718,7 +719,7 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "name": _text(body.get("name"), "name", MAX_NAME, required=True),
         "avatar": _avatar(body.get("avatar")),
         "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
-        "instructions": _text(body.get("instructions"), "instructions", LONG_TEXT_MAX),
+        "instructions": _text(body.get("instructions"), "instructions", MAX_INSTRUCTIONS),
         "starters_json": _starters(body.get("starters")),
         "engine": _engine(body.get("engine")),
         "model": _text(body.get("model"), "model", 256, required=True),
@@ -1035,7 +1036,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     parsers = {
         "avatar": _avatar,
         "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
-        "instructions": lambda v: _text(v, "instructions", LONG_TEXT_MAX),
+        "instructions": lambda v: _text(v, "instructions", MAX_INSTRUCTIONS),
         "starters": _starters,
         "model": lambda v: _text(v, "model", 256, required=True),
         "effort": lambda v: _text(v, "effort", 32),
@@ -1157,8 +1158,10 @@ Teammate's new message:
 #: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字
 MAX_DRAFT_MESSAGES = 60
 DRAFT_HISTORY_CHARS = 8000
-#: 节点 model_oneshot 的提示词上限；历史在其余内容放进去之后按剩下的字数装
-DRAFT_PROMPT_CHARS = 24_000
+#: 可选目录与历史的合计上限。大草稿只扩大正文预算。
+DRAFT_CONTEXT_CHARS = 24_000
+#: 对话回复存进历史。放宽整份 JSON 回包时，保留原来的回复字数上限。
+MAX_DRAFT_REPLY_CHARS = 16_000
 #: 列给 AI 挑的成员最多几个
 DRAFT_MEMBERS = 100
 MAX_DRAFT_BYTES = 1024 * 1024
@@ -1178,9 +1181,15 @@ def _parse_draft(text: str, valid_skills: set[str], models: dict[str, str], vali
         raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
                         "team_employee_draft_invalid", status=502)
     patch: dict[str, Any] = {}
-    for key, limit in (("name", MAX_NAME), ("description", MAX_DESCRIPTION), ("instructions", None)):
+    for key, limit in (("name", MAX_NAME), ("description", MAX_DESCRIPTION)):
         if isinstance(data.get(key), str):
             patch[key] = data[key].strip()[:limit]
+    if isinstance(data.get("instructions"), str):
+        instructions = data["instructions"].strip()
+        if len(instructions) > MAX_INSTRUCTIONS:
+            raise TeamError(f"instructions must be {MAX_INSTRUCTIONS} characters or fewer",
+                            "team_employee_draft_invalid", status=502)
+        patch["instructions"] = instructions
     if isinstance(data.get("starters"), list):
         patch["starters"] = [
             {"label": str(i["label"]).strip()[:MAX_STARTER_LABEL], "prompt": str(i["prompt"]).strip()[:MAX_STARTER_PROMPT]}
@@ -1196,10 +1205,11 @@ def _parse_draft(text: str, valid_skills: set[str], models: dict[str, str], vali
         patch["access"] = data["access"]
         members = data.get("access_members") if data["access"] == "members" else []
         patch["access_members"] = [m for m in dict.fromkeys(str(m) for m in members or []) if m in valid_members]
-    if not patch and not str(data.get("reply") or "").strip():
+    reply = str(data.get("reply") or "").strip()
+    if len(reply) > MAX_DRAFT_REPLY_CHARS or not (patch or reply):
         raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
                         "team_employee_draft_invalid", status=502)
-    return {"reply": str(data.get("reply") or "").strip(), "patch": patch}
+    return {"reply": reply, "patch": patch}
 
 
 def _draft_history(messages: list[dict[str, Any]], budget: int) -> str:
@@ -1208,11 +1218,28 @@ def _draft_history(messages: list[dict[str, Any]], budget: int) -> str:
     used = 0
     for m in reversed(messages):
         line = f"{'Teammate' if m['role'] == 'user' else 'You'}: {m['text']}"
-        if used + len(line) > budget:
+        length = len(line) + (1 if lines else 0)
+        if used + length > budget:
             break
         lines.append(line)
-        used += len(line)
-    return "\n".join(reversed(lines)) or "(none yet)"
+        used += length
+    if lines:
+        return "\n".join(reversed(lines))
+    placeholder = "(none yet)"
+    return placeholder if len(placeholder) <= budget else ""
+
+
+def _draft_choices(items: list[dict[str, Any]], budget: int) -> tuple[list[dict[str, Any]], str]:
+    """Choose complete entries within the space available beyond the JSON brackets."""
+    shown, encoded = [], []
+    for item in items:
+        entry = json.dumps(item, ensure_ascii=False)
+        length = len(entry) + (2 if encoded else 0)
+        if length <= budget:
+            shown.append(item)
+            encoded.append(entry)
+            budget -= length
+    return shown, "[" + ", ".join(encoded) + "]"
 
 
 #: 用户点了「停止」的起草轮（(user_id, turn_id) → 过期时刻）。CP 是单进程，放内存即可；
@@ -1320,21 +1347,37 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         _require_model_listed(catalog, model)
         draft = _draft_blob(body["draft"]) if isinstance(body.get("draft"), dict) else saved
         shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k not in ("skill_ids", "access_members") and draft.get(k)}
+        _text(shown.get("instructions"), "instructions", MAX_INSTRUCTIONS)
         shown["skill_ids"] = draft.get("skill_ids") or []
         shown["access_members"] = draft.get("access_members") or []
         fill = {
-            "engine": engine, "draft": json.dumps(shown, ensure_ascii=False), "skills": json.dumps(skills, ensure_ascii=False),
-            "models": json.dumps([{"id": m["id"], "name": m.get("display_name") or m["id"]} for m in catalog], ensure_ascii=False),
-            "members": json.dumps(members, ensure_ascii=False), "message": message,
+            "engine": engine, "draft": json.dumps(shown, ensure_ascii=False),
+            "skills": "[]", "models": "[]", "members": "[]", "message": message,
         }
-        room = DRAFT_PROMPT_CHARS - len(DRAFT_PROMPT.format(**fill, history=""))
-        prompt = DRAFT_PROMPT.format(**fill, history=_draft_history(history, min(DRAFT_HISTORY_CHARS, max(0, room))))
+        room = MAX_DRAFT_PROMPT_CHARS - len(DRAFT_PROMPT.format(**fill, history=""))
+        if room < 0:
+            raise TeamError("draft is too large", "team_employee_invalid")
+        room = min(DRAFT_CONTEXT_CHARS, room)
+        model_choices = [{"id": m["id"], "name": m.get("display_name") or m["id"]} for m in catalog]
+        model_choices.sort(key=lambda choice: choice["id"] != model)
+        shown_models, fill["models"] = _draft_choices(model_choices, room)
+        room -= len(fill["models"]) - 2
+        shown_skills, fill["skills"] = _draft_choices(skills, room)
+        room -= len(fill["skills"]) - 2
+        shown_members, fill["members"] = _draft_choices(members, room)
+        room -= len(fill["members"]) - 2
+        prompt = DRAFT_PROMPT.format(**fill, history=_draft_history(history, min(DRAFT_HISTORY_CHARS, room)))
         # 以创建者身份、用他在表单里选的模型跑：用量记在他名下，按他的模型分组选模型
         result = _node(ctx, user["id"], "team_draft", {"engine": engine, "model": model, "prompt": prompt}, timeout=180)
         # 用户在等待期间点了「停止」：这一轮作废，不写会话，免得对话里留下用户没看到的一轮
         if _draft_turn_cancelled(user["id"], turn_id):
             raise TeamError("draft turn cancelled", "team_employee_draft_cancelled", status=409)
-        out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills}, models, {m["id"] for m in members})
+        out = _parse_draft(
+            str((result or {}).get("text") or ""),
+            {s["id"] for s in shown_skills},
+            {m["id"]: models[m["id"]] for m in shown_models},
+            {m["id"] for m in shown_members},
+        )
         now = iso()
         turn = [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
         with ctx.session() as session:

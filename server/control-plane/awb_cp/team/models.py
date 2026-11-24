@@ -136,8 +136,8 @@ class TeamEmployee(ControlBase):
     avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     #: 只展示，不进提示词
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: 每次执行都带上
-    instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: 每次执行都带上。32,000 个字符的 UTF-8 正文可能超过 MySQL TEXT 的 65535 字节。
+    instructions: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
     #: 最多 3 条字符串
     starters_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: claude / codex

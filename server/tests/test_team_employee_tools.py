@@ -111,6 +111,32 @@ def test_create_tool_makes_private_employee_owned_by_my_owner() -> None:
     assert "employee_create" not in _names(e, t2)
 
 
+def test_employee_tools_accept_long_instructions_from_team_and_solo() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    assert _allow(e, e.emp).status_code == 200
+    team_token, _ = e.token()
+    solo_token = e.solo_token()
+    assert solo_token
+    draft = {"name": "Reviewer", "engine": "claude", "model": "m1", "instructions": "📝" * 32_000}
+    employee = e.ok(team_token, "employee_create", draft)
+    assert employee["instructions"] == draft["instructions"]
+    update = {"space": e.space, "employee_id": employee["id"], "instructions": "规" * 32_000}
+    assert e.ok(solo_token, "employee_update", update)["instructions"] == update["instructions"]
+
+    invalid = {**update, "instructions": update["instructions"] + "字"}
+    rejected = e.call(solo_token, "employee_update", invalid)
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_invalid")
+    saved = e.ok(team_token, "employee_get", {"employee_id": employee["id"]})
+    assert saved["instructions"] == update["instructions"]
+    for token in (team_token, solo_token):
+        tools = {t["name"]: t for t in e.list_tools(token, "employee")["tools"]}
+        for name in ("employee_create", "employee_update"):
+            field = tools[name]["input_schema"]["properties"]["instructions"]
+            assert field["type"] == "string" and "32,000" in field["description"]
+
+
 def test_copy_tool_copies_config_but_not_secrets() -> None:
     e = Env()
     src = _api_employee(e, e.alice, "Src", instructions="be nice", custom_env={"K": "v"}, mcp_config={"m": {"command": "x"}})
