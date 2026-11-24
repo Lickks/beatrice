@@ -419,27 +419,33 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
         return session.get(tm.TeamIssue, issue_id) is not None
 
     events = [_redact_event_activity(event, existing_issue) for event in events]
+    for event in events:
+        for project_id, members in event.get("_deleted_projects", {}).items():
+            private[project_id] = set(members)
     guest_rows = list(session.scalars(select(S).where(S.space_id.in_(spaces), S.role == ROLE_GUEST)))
     guest_changes = set()
     if guest_rows:
         for raw in events:
             kind = raw["type"]
-            if not kind.startswith(("issue:", "comment:", "project:", "project_member:")):
-                continue
             space_id, payload = raw["space_id"], raw["payload"]
+            if kind == "project_access:changed" and raw.get("user_id"):
+                if any(g.space_id == space_id and g.user_id == raw["user_id"] for g in guest_rows):
+                    guest_changes.add((space_id, raw["user_id"]))
+            if not kind.startswith(("issue:", "comment:", "project:")):
+                continue
             project_ids = _event_projects(session, kind, payload)
             project_ids.update(raw.get("_project_ids") or ())
             project_ids.update((raw.get("_deleted_projects") or {}).keys())
             if isinstance(previous := payload.get("prev"), dict):
                 project_ids.add(previous.get("project_id"))
             for guest in guest_rows:
-                if guest.space_id == space_id and project_ids.intersection(guest.guest_project_ids or []):
+                if guest.space_id == space_id and any(
+                        pid not in private or guest.user_id in private[pid]
+                        for pid in project_ids.intersection(guest.guest_project_ids or [])
+                ):
                     guest_changes.add((space_id, guest.user_id))
     events.extend({"type": "guest:scope_changed", "space_id": space_id, "user_id": uid, "payload": {}}
                   for space_id, uid in sorted(guest_changes))
-    for event in events:
-        for project_id, members in event.get("_deleted_projects", {}).items():
-            private[project_id] = set(members)
     if not private:
         return [{key: value for key, value in event.items() if not key.startswith("_")} for event in events]
 

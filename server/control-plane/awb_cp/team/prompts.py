@@ -1549,7 +1549,8 @@ def _issue_status_builtin(f: _Facts, has_custom_statuses: bool) -> str:
     if has_custom_statuses:
         out += (
             "- The workflow rules above refer to exact built-in status keys, not categories. Custom statuses share "
-            "lifecycle semantics only, not built-in automation behavior.\n"
+            "lifecycle semantics only, not built-in automation behavior. If asked to cancel, choose the exact key "
+            "of an allowed status in the closed category.\n"
         )
     out += (
         "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work "
@@ -1570,7 +1571,7 @@ def _issue_status_for_workflow(f: _Facts) -> str:
         "forbids)\n\n"
         "`[Project workflow]` in the per-turn message is this issue's status contract: its statuses, the step it is "
         "at, and the commands that finish that step. Move this issue only with its commands. Use its exact status keys. Completed and cancelled "
-        "are categories. To cancel, use a listed status in the cancelled category through an allowed route; "
+        "respectively fall in the done and closed categories. To cancel, use a listed status in the closed category through an allowed route; "
         "if there is no allowed route, leave the status and explain why.\n\n"
         "- You finished the work of your step → run its Step done command. Entering a step that hands off reassigns "
         "the issue and starts that handler's run.\n"

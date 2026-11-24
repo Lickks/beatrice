@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import posixpath
 import re
 from datetime import date
@@ -23,7 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -36,6 +38,7 @@ from awb_cp.team.core import (
     INT32_MAX,
     TeamConflict,
     ROLE_ADMIN,
+    ROLE_GUEST,
     ROLE_OWNER,
     TeamContext,
     TeamError,
@@ -150,19 +153,44 @@ def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
     }
 
 
-def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals) -> list[dict[str, Any]]:
+PROJECT_ACTIVITY_ACTIONS = (
+    "created", "status_changed", "assignee_changed", "project_changed", "priority_changed",
+    "start_date_changed", "due_date_changed", "title_changed", "duplicate_marked",
+)
+
+
+def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals,
+                     before: str | None = None) -> dict[str, Any]:
+    from awb_cp.team.comments import _timeline_cursor
     from awb_cp.team.issues import identifier
 
     A, I = tm.TeamActivity, tm.TeamIssue
-    rows = session.execute(select(A, I).join(I, I.id == A.issue_id)
-                           .where(I.project_id == project.id, A.space_id == project.space_id,
-                                  A.action.in_(("created", "status_changed", "assignee_changed", "project_changed")))
-                           .order_by(A.created_at.desc(), A.id.desc()).limit(50))
-    return [{"id": entry.id, "action": entry.action, "created_at": entry.created_at,
-             "actor_id": entry.actor_id, "actor_type": entry.actor_type,
-             "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title}}
-            for entry, issue in rows if access.activity_visible(
-                session, project.space_id, entry.action, entry.details_json or {}, principals)]
+    query = select(A, I).join(I, I.id == A.issue_id).where(
+        I.project_id == project.id, A.space_id == project.space_id, A.action.in_(PROJECT_ACTIVITY_ACTIONS)
+    )
+    if cursor := _timeline_cursor(before):
+        at, entry_id = cursor
+        query = query.where(or_(A.created_at < at, and_(A.created_at == at, A.id < entry_id)))
+    rows = session.execute(query.order_by(A.created_at.desc(), A.id.desc()).limit(31)).all()
+
+    def visible(issue_id: str) -> bool:
+        issue = session.get(I, issue_id)
+        return bool(issue and issue.space_id == project.space_id
+                    and access.allows(session, issue.space_id, issue.project_id, principals))
+
+    entries = []
+    for entry, issue in rows[:30]:
+        details = access.redact_activity_references(entry.action, entry.details_json or {}, visible)
+        if not access.activity_visible(session, project.space_id, entry.action, details, principals):
+            continue
+        entries.append({"id": entry.id, "action": entry.action, "created_at": entry.created_at,
+                        "actor_id": entry.actor_id, "actor_type": entry.actor_type, "details": details,
+                        "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title}})
+    next_cursor = None
+    if len(rows) > 30:
+        last, _ = rows[29]
+        next_cursor = base64.urlsafe_b64encode(json.dumps([last.created_at, last.id]).encode()).decode()
+    return {"entries": entries, "next_cursor": next_cursor}
 
 
 def project_resources(session: Session, project_id: str) -> list[tm.TeamProjectResource]:
@@ -755,6 +783,10 @@ def update_project(
         wake_job(session, "chat-wakeups", key=f"space:{row.space_id}")
         wake_job(session, "wakeups", key=f"space:{row.space_id}")
         publish(session, "project_access:changed", {}, space_id=row.space_id)
+        for guest in session.scalars(select(tm.TeamMember).where(
+                tm.TeamMember.space_id == row.space_id, tm.TeamMember.role == ROLE_GUEST)):
+            if row.id in (guest.guest_project_ids or []):
+                publish(session, "guest:scope_changed", {}, space_id=row.space_id, user_id=guest.user_id)
     _publish(session, "project:updated", {"project": project_view(session, row)}, row.space_id, actor_type, actor_id)
     return row
 
@@ -1121,10 +1153,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok(project_view(session, _load_project(session, project_id, user["id"])))
 
     @router.get("/v1/projects/{project_id}/activity")
-    def project_activity_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+    def project_activity_route(project_id: str, before: str | None = None,
+                               user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             row = _load_project(session, project_id, user["id"])
-            return ok(project_activity(session, row, access.member(user["id"])))
+            return ok(project_activity(session, row, access.member(user["id"]), before))
 
     @router.api_route("/v1/projects/{project_id}", methods=["PUT", "PATCH"])
     def update_project_route(

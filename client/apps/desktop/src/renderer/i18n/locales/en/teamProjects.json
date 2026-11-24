@@ -6,6 +6,13 @@
     "activity": "Activity"
   },
   "activity": {
+    "priority_changed": "changed the priority of",
+    "start_date_changed": "changed the start date of",
+    "due_date_changed": "changed the due date of",
+    "title_changed": "renamed",
+    "duplicate_marked": "marked as a duplicate",
+    "formerTitle": "Formerly {{title}}",
+    "more": "Load older activity",
     "loadFailed": "Could not load activity",
     "empty": "No activity yet",
     "system": "System",

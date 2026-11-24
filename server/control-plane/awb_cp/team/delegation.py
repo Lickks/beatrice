@@ -190,6 +190,12 @@ class DelegationService:
         if source is None or source.autopilot_run_id or not source.issue_id or source.employee_id == failed.employee_id:
             return None
         issue = session.get(tm.TeamIssue, source.issue_id)
+        if issue:
+            from awb_cp.team.squads import squad_for_member_run
+
+            squad = squad_for_member_run(session, issue, failed)
+            if squad and squad.collaboration_mode == "direct":
+                return None  # Small-squad failure routes through its leader when the run finally ends.
         employee = session.get(tm.TeamEmployee, source.employee_id)
         if issue is None or employee is None:
             return None
@@ -340,6 +346,11 @@ class DelegationService:
         issue = session.get(tm.TeamIssue, done.issue_id) if done.issue_id else None
         if issue is None or responsible(session, done, issue):
             return None  # 负责人自己的运行：状态推进由第 24 项和子任务唤醒接着
+        from awb_cp.team.squads import squad_for_member_run
+
+        squad = squad_for_member_run(session, issue, done)
+        if squad and squad.collaboration_mode == "direct":
+            return None  # The handoff recorded on the task controls whether to wait or return to the leader.
         source = session.get(tm.TeamRun, done.delegated_from_run_id)
         if source is None or source.autopilot_run_id or not source.issue_id or source.employee_id == done.employee_id:
             return None

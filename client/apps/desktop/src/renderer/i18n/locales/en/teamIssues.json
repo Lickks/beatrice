@@ -318,6 +318,7 @@
     "jumpLatestUnread": "Jump to latest · {{count}} new"
   },
   "activity": {
+    "squadHandoffRound": "{{who}} handed off to {{target}} · round {{round}}",
     "squadHandedOff": "{{who}} handed off to {{target}}",
     "squadHandedBack": "{{who}} handed back to {{target}} · {{reason}}",
     "handoffReason": {

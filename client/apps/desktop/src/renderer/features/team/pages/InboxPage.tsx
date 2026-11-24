@@ -1141,7 +1141,8 @@ function InboxBody() {
   };
 
   // E、H 和标题栏都操作此刻所见的通知。
-  useTeamShortcut('team-undo-inbox', canUndo ? () => undoLatest.current?.() : null);
+  useTeamShortcut('team-undo-inbox', settled ? () => void restoreSettled()
+    : canUndo ? () => undoLatest.current?.() : null);
   useTeamShortcut('team-archive-inbox', settled ? leaveSettled : shown && canActOnShown ? () => actions.onToggleArchive(shown) : null);
   useTeamShortcut('team-snooze-inbox', shown?.issue_id && canActOnShown && !shownGoal && view !== 'archived' && !customSnooze
     ? () => setSnoozeMenuKey(shownKey) : null);

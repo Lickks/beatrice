@@ -547,3 +547,24 @@ def test_direct_handoff_routes_to_member_then_returns_to_leader() -> None:
     assert [row["target_id"] for row in outcomes] == [squad["id"]]
     [back] = e.runs_of(issue_id, status="queued")
     assert back.employee_id == lead and back.trigger_source == "squad_handoff_return"
+
+
+def test_direct_member_failure_returns_only_to_the_leader() -> None:
+    e = Env()
+    lead, first, second = e.employee(name="Lead"), e.employee(name="First"), e.employee(name="Second")
+    squad = e.squad(lead, collaboration_mode="direct")
+    for emp in (first, second):
+        e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": emp})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    first_run = e.run(first, issue_id)
+    e.emp_comment(issue_id, first, m("employee", second), run_id=first_run)
+    [second_run] = [row for row in e.runs_of(issue_id, status="queued") if row.employee_id == second]
+    with e.h.ctx.session() as session:
+        run = session.get(tm.TeamRun, second_run.id)
+        run.status = "running"
+        run.max_attempts = 1
+        e.h.ctx.services["runs"].fail(session, run, "agent_error.engine_auth", "fixture failure")
+    assert [(row.employee_id, row.trigger_source) for row in e.runs_of(issue_id, status="queued")] == [
+        (lead, "squad_handoff_return"),
+    ]

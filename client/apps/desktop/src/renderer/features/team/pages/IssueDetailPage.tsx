@@ -518,6 +518,8 @@ export function IssueDetailBody({
   const sidebarUser = catalog.me?.user_id ?? '';
   const aside = (
     <IssueSidebarLayout key={sidebarUser} userId={sidebarUser} reveal={params.has('deliverable') ? 'deliverables' : undefined}
+      additions={<IssueActionsMenu issue={issue} variant="relations"
+        trigger={<Button variant="secondary" tone="quiet" size="sm" compact>{t('menu.relations')}</Button>} />}
       sections={[
         { id: 'properties', label: t('detail.properties'), content: (
           <IssueProperties issue={issue} runFailed={Boolean(latestFailedRun(detail.runs))}

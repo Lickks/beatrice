@@ -6,6 +6,13 @@
     "activity": "活动"
   },
   "activity": {
+    "priority_changed": "调整了优先级",
+    "start_date_changed": "调整了开始日期",
+    "due_date_changed": "调整了截止日期",
+    "title_changed": "重命名了",
+    "duplicate_marked": "标记为重复任务",
+    "formerTitle": "原名 {{title}}",
+    "more": "加载更早的活动",
     "loadFailed": "无法加载活动",
     "empty": "暂无活动",
     "system": "系统",

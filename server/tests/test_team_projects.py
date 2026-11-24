@@ -396,7 +396,8 @@ def test_project_activity_only_lists_visible_project_changes() -> None:
     issue = call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "Visible", "project_id": p["id"]})
     call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "Different project", "project_id": q["id"]})
     call(x, "PATCH", f"/issues/{issue['id']}", x.bob, {"status": "done"})
-    entries = call(x, "GET", f"/projects/{p['id']}/activity", x.bob)
-    assert [entry["action"] for entry in entries] == ["status_changed", "created"]
+    call(x, "PATCH", f"/issues/{issue['id']}", x.bob, {"priority": "high"})
+    entries = call(x, "GET", f"/projects/{p['id']}/activity", x.bob)["entries"]
+    assert [entry["action"] for entry in entries] == ["priority_changed", "status_changed", "created"]
     assert {entry["issue"]["id"] for entry in entries} == {issue["id"]}
     call(x, "GET", f"/projects/{p['id']}/activity", x.carol, status=404)

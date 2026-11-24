@@ -109,7 +109,7 @@ export function IssueActionsMenu({
   ctx?: ContextMenuState;
   trigger?: ReactNode;
   onDeleted?: () => void;
-  variant?: 'full' | 'sidebar';
+  variant?: 'full' | 'sidebar' | 'relations';
   onStopRun?: (run: TeamRun) => void;
 }) {
   const { t } = useTranslation('teamIssues');
@@ -134,6 +134,8 @@ export function IssueActionsMenu({
   const items =
     variant === 'sidebar' ? (
       <SidebarMenuItems issue={issue} change={change} onStatus={onStatus} onStopRun={onStopRun} />
+    ) : variant === 'relations' ? (
+      <IssueRelationItems issue={issue} change={change} open={open} />
     ) : (
       <IssueMenuItems issue={issue} change={change} open={open} onStatus={onStatus} onDeleted={onDeleted} />
     );
@@ -216,6 +218,45 @@ export function IssueActionsMenu({
           copyFromParent={issue}
           defaults={{ parent_id: issue.id, project_id: issue.project_id }}
         />
+      )}
+    </>
+  );
+}
+
+function IssueRelationItems({ issue, change, open }: {
+  issue: TeamIssue;
+  change: (patch: Record<string, unknown>) => Promise<TeamIssue | null>;
+  open: (kind: 'parent' | 'child' | 'duplicate' | 'blocker') => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const flow = useIssueStatuses(issue.space_id, issue.project_id);
+  return (
+    <>
+      {flow.isAllowed('blocked') && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('blocker')}>
+          <Network size={14} />
+          {t('blocked.addDependency')}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('parent')}>
+        <ArrowUp size={14} />
+        {t('menu.setParent')}
+      </DropdownMenuItem>
+      {issue.parent_id && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ parent_id: null })}>
+          <Unlink size={14} />
+          {t('menu.removeParent')}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('child')}>
+        <ArrowDown size={14} />
+        {t('menu.addSubIssue')}
+      </DropdownMenuItem>
+      {flow.isAllowed('cancelled') && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('duplicate')}>
+          <CircleEqual size={14} />
+          {t('menu.markDuplicate')}
+        </DropdownMenuItem>
       )}
     </>
   );
@@ -404,32 +445,7 @@ function IssueMenuItems({
           {t('menu.relations')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-40">
-          {flow.isAllowed('blocked') && (
-            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('blocker')}>
-              <Network size={14} />
-              {t('blocked.addDependency')}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('parent')}>
-            <ArrowUp size={14} />
-            {t('menu.setParent')}
-          </DropdownMenuItem>
-          {issue.parent_id && (
-            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ parent_id: null })}>
-              <Unlink size={14} />
-              {t('menu.removeParent')}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('child')}>
-            <ArrowDown size={14} />
-            {t('menu.addSubIssue')}
-          </DropdownMenuItem>
-          {flow.isAllowed('cancelled') && (
-            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('duplicate')}>
-              <CircleEqual size={14} />
-              {t('menu.markDuplicate')}
-            </DropdownMenuItem>
-          )}
+          <IssueRelationItems issue={issue} change={change} open={open} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSeparator />

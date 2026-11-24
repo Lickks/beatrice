@@ -6,6 +6,13 @@
     "activity": "アクティビティ"
   },
   "activity": {
+    "priority_changed": "優先度を変更",
+    "start_date_changed": "開始日を変更",
+    "due_date_changed": "期限を変更",
+    "title_changed": "名前を変更",
+    "duplicate_marked": "重複としてマーク",
+    "formerTitle": "旧名 {{title}}",
+    "more": "以前のアクティビティを読み込む",
     "loadFailed": "アクティビティを読み込めませんでした",
     "empty": "アクティビティなし",
     "system": "システム",

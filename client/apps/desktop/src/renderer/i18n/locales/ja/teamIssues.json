@@ -312,6 +312,7 @@
     "jumpLatestUnread": "最新に移動 · 新着 {{count}} 件"
   },
   "activity": {
+    "squadHandoffRound": "{{who}} が {{target}} に引き継ぎました · {{round}} 回目",
     "squadHandedOff": "{{who}} が {{target}} に引き継ぎました",
     "squadHandedBack": "{{who}} が {{target}} に戻しました · {{reason}}",
     "handoffReason": {

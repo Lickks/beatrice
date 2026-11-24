@@ -225,8 +225,9 @@ def list_member_spaces(session: Session, user_id: str) -> list[dict[str, Any]]:
 
 
 def set_space_pinned(session: Session, space_id: str, user_id: str, pinned: bool) -> dict[str, Any]:
-    require_member(session, space_id, user_id)
     member = session.get(tm.TeamMember, (space_id, user_id))
+    if member is None or session.get(tm.TeamSpace, space_id) is None:
+        raise TeamNotFound("team space not found", "team_space_not_found")
     if bool(member.pinned_at) != pinned:
         member.pinned_at = iso() if pinned else None
         publish(session, "space:pin_changed", {"space_id": space_id}, space_id=space_id,

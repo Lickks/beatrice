@@ -1537,12 +1537,13 @@ def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("project_activity", "project", "Read recent task activity in a visible project.",
-       {"project_id": _p("string", "Project ID.")}, ("project_id",))
-def project_activity(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+       {"project_id": _p("string", "Project ID."),
+        "before": _p("string", "next_cursor from the preceding activity page.")}, ("project_id",))
+def project_activity(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.projects import project_activity as activity
 
     row = _project(session, ident, args["project_id"])
-    return activity(session, row, access.for_identity(session, ident))
+    return activity(session, row, access.for_identity(session, ident), args.get("before"))
 
 
 @_tool("project_get", "project", "One project with its resources (multica project get).", {"project_id": _PROJECT_REF},

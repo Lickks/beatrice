@@ -41,6 +41,7 @@ from awb_cp.team.core import (
     new_id,
     ok,
     record_activity,
+    member_role,
     require_member,
     user_dependency,
 )
@@ -101,6 +102,7 @@ class Target:
     names: list[tuple[str, str]] = field(default_factory=list)
     handoff_squad_id: str | None = None
     handoff_reason: str | None = None
+    handoff_round: int | None = None
 
 
 @dataclass
@@ -571,6 +573,23 @@ class TriggerService:
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
                                                 comment_id=comment.id, run_id=run_id)
         steer = list(steer_run_ids or []) if actor_type == ACTOR_MEMBER else []
+        if actor_type == ACTOR_EMPLOYEE and run_id:
+            from awb_cp.team.squads import leader_squad, squad_for_member_run
+
+            author_run = session.get(tm.TeamRun, run_id)
+            if author_run and author_run.employee_id == actor_id and author_run.issue_id == issue.id:
+                squad = leader_squad(session, author_run)
+                if squad and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id and squad.collaboration_mode == "direct":
+                    for target in targets:
+                        if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target.employee.user_id)):
+                            target.handoff_squad_id, target.handoff_reason = squad.id, "leader_dispatch"
+                elif not targets and not blocked and (squad := squad_for_member_run(session, issue, author_run)) and squad.collaboration_mode == "direct":
+                    human = next((m for m in parse_mentions(comment.content) if m.type == ACTOR_MEMBER), None)
+                    if human and member_role(session, issue.space_id, human.id):
+                        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                                        actor_id=actor_id, action="squad_member_handoff",
+                                        details={"squad_id": squad.id, "to": human.id, "target_type": ACTOR_MEMBER,
+                                                 "reason": "human", "comment_id": comment.id, "run_id": author_run.id})
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [],
                    steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE)
@@ -710,7 +729,8 @@ class TriggerService:
                 record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
                                 actor_id=actor_id, action="squad_member_handoff",
                                 details={"squad_id": target.handoff_squad_id, "to": emp_id,
-                                         "reason": target.handoff_reason, "comment_id": comment.id})
+                                         "reason": target.handoff_reason, "comment_id": comment.id,
+                                         "round": target.handoff_round, "run_id": run_id})
             from awb_cp.team.inbox import archive_on_agent_trigger
             archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:

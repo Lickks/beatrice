@@ -6,6 +6,13 @@
     "activity": "활동"
   },
   "activity": {
+    "priority_changed": "우선순위 변경",
+    "start_date_changed": "시작일 변경",
+    "due_date_changed": "마감일 변경",
+    "title_changed": "이름 변경",
+    "duplicate_marked": "중복으로 표시",
+    "formerTitle": "이전 이름 {{title}}",
+    "more": "이전 활동 불러오기",
     "loadFailed": "활동을 불러올 수 없습니다",
     "empty": "활동 없음",
     "system": "시스템",

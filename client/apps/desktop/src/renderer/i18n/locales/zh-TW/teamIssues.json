@@ -312,6 +312,7 @@
     "jumpLatestUnread": "跳到最新 · {{count}} 則新留言"
   },
   "activity": {
+    "squadHandoffRound": "{{who}} 交接給 {{target}} · 第 {{round}} 輪",
     "squadHandedOff": "{{who}} 交接給 {{target}}",
     "squadHandedBack": "{{who}} 交回 {{target}} · {{reason}}",
     "handoffReason": {

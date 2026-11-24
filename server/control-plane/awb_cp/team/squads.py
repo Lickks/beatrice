@@ -61,7 +61,7 @@ WORKING = ("dispatched", "running")
 
 COLLABORATION_MODES = ("leader", "direct")
 DIRECT_DAILY_MAX = 20
-DIRECT_PAIR_MAX = 6
+DIRECT_PAIR_ROUNDS = 3
 
 
 def _collaboration_mode(value: Any) -> str:
@@ -665,7 +665,8 @@ def leader_squad_for_issue(session: Session, issue: tm.TeamIssue, employee_id: s
 
 
 def squad_for_member_run(session: Session, issue: tm.TeamIssue, run: tm.TeamRun | None) -> tm.TeamSquad | None:
-    if run is None or run.is_leader or run.issue_id != issue.id or run.space_id != issue.space_id:
+    if (run is None or run.is_leader or run.issue_id != issue.id or run.space_id != issue.space_id
+            or issue.assignee_type != ACTOR_SQUAD):
         return None
     candidate = (run.context_json or {}).get("handoff_squad_id")
     source = run
@@ -681,7 +682,8 @@ def squad_for_member_run(session: Session, issue: tm.TeamIssue, run: tm.TeamRun 
     if not candidate and issue.assignee_type == ACTOR_SQUAD:
         candidate = issue.assignee_id
     squad = session.get(tm.TeamSquad, candidate) if candidate else None
-    if not squad or squad.space_id != issue.space_id or squad.archived_at or squad.leader_id == run.employee_id:
+    if (not squad or squad.id != issue.assignee_id or squad.space_id != issue.space_id
+            or squad.archived_at or squad.leader_id == run.employee_id):
         return None
     if not session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, run.employee_id)):
         return None
@@ -693,45 +695,62 @@ def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad:
                   originator: str | None, trigger: Any) -> tuple[list[Any], list[dict[str, str]]]:
     from awb_cp.team.triggers import Target
 
-    if any(m.type in (ACTOR_SQUAD, "all") for m in mentions):
-        return targets, blocked
-    employee_mentions = [m for m in mentions if m.type == ACTOR_EMPLOYEE]
-    if not employee_mentions and any(m.type == ACTOR_MEMBER for m in mentions):
-        return targets, blocked
-    if any(m.id == squad.leader_id for m in employee_mentions):
-        return targets, blocked
-    inside = [t for t in targets if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, t.employee.user_id))]
-    if targets and len(inside) != len(targets):
-        return targets, blocked
-    reason = "missing_recipient"
-    if inside:
-        A = tm.TeamActivity
-        history = [row for row in session.scalars(select(A).where(
-            A.issue_id == issue.id, A.action == "squad_member_handoff", A.created_at >= iso_after(-86400)
-        )) if row.details_json.get("squad_id") == squad.id and row.details_json.get("reason") == "direct"]
-        reason = "daily_limit" if len(history) + len(inside) > DIRECT_DAILY_MAX else ""
-        if not reason and any(sum(
-            {row.actor_id, row.details_json.get("to")} == {run.employee_id, t.employee.user_id}
-            for row in history
-        ) >= DIRECT_PAIR_MAX for t in inside):
-            reason = "pair_limit"
-        if not reason:
-            for target in inside:
-                target.source = "squad_handoff_direct"
-                target.handoff_squad_id = squad.id
-                target.handoff_reason = "direct"
-            return targets, blocked
-    elif employee_mentions:
-        reason = "recipient_unavailable"
-    leader = trigger._space_employee(session, issue.space_id, squad.leader_id)
-    if leader is None or leader.archived_at or trigger._gate(session, leader, ACTOR_EMPLOYEE, run.employee_id, originator):
-        return [], blocked
-    return [Target(leader, "squad_handoff_return", squad.id, [(ACTOR_SQUAD, squad.id)],
-                   handoff_squad_id=squad.id, handoff_reason=reason)], blocked
+    A = tm.TeamActivity
+    activity = select(A).where(A.issue_id == issue.id, A.action == "squad_member_handoff",
+                               A.details_json["squad_id"].as_string() == squad.id)
+    history = list(session.scalars(activity.order_by(A.created_at.desc(), A.id.desc()).limit(24)))
+    today = session.scalar(select(func.count()).select_from(A).where(
+        A.issue_id == issue.id, A.action == "squad_member_handoff", A.created_at >= iso_after(-86400),
+        A.details_json["squad_id"].as_string() == squad.id, A.details_json["reason"].as_string() == "direct"
+    )) or 0
+    kept = []
+    redirect = ""
+
+    for target in targets:
+        target_id = target.employee.user_id
+        if target_id == squad.leader_id:
+            target.handoff_squad_id, target.handoff_reason = squad.id, "named_leader"
+        if (target.source != "mention" or target_id == squad.leader_id
+                or not session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target_id))):
+            kept.append(target)
+            continue
+        round_number = 1
+        for row in history:
+            pair = row.actor_id, row.details_json.get("to")
+            if row.details_json.get("reason") != "direct" or set(pair) != {run.employee_id, target_id}:
+                break
+            if pair == (run.employee_id, target_id):
+                round_number += 1
+        reason = "pair_limit" if round_number > DIRECT_PAIR_ROUNDS else (
+            "daily_limit" if today >= DIRECT_DAILY_MAX else ""
+        )
+        if reason:
+            redirect = redirect or reason
+            blocked.extend({"target_type": kind, "target_id": target_id, "status": "blocked",
+                            "reason_code": "handed_to_leader"} for kind, target_id in target.names)
+            continue
+        target.source = "squad_handoff_direct"
+        target.handoff_squad_id, target.handoff_reason, target.handoff_round = squad.id, "direct", round_number
+        kept.append(target)
+        today += 1
+
+    if not targets and not any(m.type in (ACTOR_MEMBER, "all") for m in mentions):
+        redirect = "recipient_unavailable" if blocked else "missing_recipient"
+    if redirect:
+        existing = next((t for t in kept if t.employee.user_id == squad.leader_id), None)
+        if existing:
+            existing.handoff_reason = redirect
+        else:
+            leader = trigger._space_employee(session, issue.space_id, squad.leader_id)
+            if leader and not leader.archived_at and not trigger._gate(
+                    session, leader, ACTOR_EMPLOYEE, run.employee_id, originator):
+                kept.append(Target(leader, "squad_handoff_return", squad.id, [(ACTOR_SQUAD, squad.id)],
+                                   handoff_squad_id=squad.id, handoff_reason=redirect))
+    return kept, blocked
 
 
-def _failed_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None:
-    if run.status != "failed" or not run.issue_id:
+def _ended_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None:
+    if run.status not in ("failed", "completed") or not run.issue_id:
         return
     issue = session.get(tm.TeamIssue, run.issue_id)
     squad = squad_for_member_run(session, issue, run) if issue else None
@@ -739,8 +758,18 @@ def _failed_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None
         return
     from awb_cp.team.issues import is_terminal
 
-    if is_terminal(session, issue.space_id, issue.status):
+    if issue.status == "backlog" or is_terminal(session, issue.space_id, issue.status):
         return
+    reason = "run_failed" if run.status == "failed" else "missing_recipient"
+    if run.status == "completed":
+        delegation = ctx.services.get("delegation")
+        A = tm.TeamActivity
+        human = session.scalar(select(A.id).where(
+            A.issue_id == issue.id, A.action == "squad_member_handoff",
+            A.details_json["run_id"].as_string() == run.id, A.details_json["reason"].as_string() == "human"
+        ).limit(1))
+        if human or (delegation and delegation.routed_anyone(session, run)):
+            return
     leader = ctx.services["triggers"]._space_employee(session, issue.space_id, squad.leader_id)
     if not leader or leader.archived_at or not can_invoke_employee(
             session, leader, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
@@ -749,12 +778,14 @@ def _failed_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None
     result = ctx.services["runs"].enqueue(
         session, employee_id=leader.user_id, kind="issue", trigger_source="squad_handoff_return",
         issue_id=issue.id, is_leader=True, squad_id=squad.id, delegated_from_run_id=run.id,
-        originator_user_id=run.originator_user_id, handoff_note="A squad member's run failed. Review the work and resolve the handoff.",
+        originator_user_id=run.originator_user_id,
+        handoff_note=("A squad member's run failed. Review the work and resolve the handoff." if reason == "run_failed"
+                      else "A squad member finished without routing the work. Review their result and decide the next step."),
     )
     if result.get("run_id"):
         record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_EMPLOYEE,
                         actor_id=run.employee_id, action="squad_member_handoff",
-                        details={"squad_id": squad.id, "to": leader.user_id, "reason": "run_failed"})
+                        details={"squad_id": squad.id, "to": leader.user_id, "reason": reason, "run_id": run.id})
 
 
 def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
@@ -1041,7 +1072,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["prompts"].register_brief_extension(brief_extension)
     ctx.services["prompts"].register_turn_extension(turn_extension)
     ctx.services["triggers"].employee_comment_routes.append(make_leader_route(ctx))
-    ctx.bus.on("run.ended", lambda session, run: _failed_handoff(ctx, session, run))
+    ctx.bus.on("run.ended", lambda session, run: _ended_handoff(ctx, session, run))
     register_tools(ctx)
 
     @router.get("/v1/spaces/{space_id}/squads")

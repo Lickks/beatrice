@@ -540,3 +540,21 @@ def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
     assert e.h.client.put(grants, json={"project_ids": []}, headers=e.alice["headers"]).status_code == 200
     assert e.h.client.get(base, headers=e.bob["headers"]).status_code == 404
     assert e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"] == []
+
+
+def test_removed_private_project_stops_guest_realtime_updates() -> None:
+    e = SoloEnv()
+    owner, guest = e.solo_token(), e.solo_token(e.bob)
+    project = e.ok(owner, "project_create", {"title": "Private guest project", "visibility": "private"})
+    workspace = f"/team/v1/spaces/{e.space}"
+    grants = f"{workspace}/guests/{e.bob['id']}"
+    assert e.h.client.put(grants, json={"project_ids": [project["id"]]}, headers=e.alice["headers"]).status_code == 200
+    assert [row["id"] for row in e.ok(guest, "guest_project_list")] == [project["id"]]
+    e.h.delivered.clear()
+    url = f"/team/v1/projects/{project['id']}/members/{e.bob['id']}"
+    assert e.h.client.delete(url, headers=e.alice["headers"]).status_code == 200
+    assert any(event["type"] == "guest:scope_changed" and event["user_id"] == e.bob["id"] for event in e.h.delivered)
+    assert e.ok(guest, "guest_project_list") == []
+    e.h.delivered.clear()
+    e.ok(owner, "issue_create", {"title": "Private follow-up", "project": project["id"]})
+    assert all(event["type"] != "guest:scope_changed" or event["user_id"] != e.bob["id"] for event in e.h.delivered)

@@ -222,3 +222,38 @@ def test_multiple_blockers_wake_once_after_the_last_dependency() -> None:
     e.patch(first["id"], status="in_progress")
     e.patch(first["id"], status="done")
     assert len(e.runs(e.emp, "unblock_resolved")) == 1
+
+
+def test_last_private_blocker_does_not_leak_into_the_resumed_run() -> None:
+    e = Env()
+    private = e.h.client.post(f"/team/v1/spaces/{e.space}/projects", headers=e.alice["headers"],
+                              json={"title": "Private", "visibility": "private"}).json()["result"]
+    blocker = e.issue(title="Confidential deployment", project_id=private["id"])
+    waiting = e.issue(assignee_type="employee", assignee_id=e.emp)
+    e.settle()
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).owner_id = e.bob["id"]
+    e.patch(waiting["id"], status="blocked", unblock={"issue_ids": [blocker["id"]]})
+    e.patch(blocker["id"], status="done")
+    [run] = e.runs(e.emp, "unblock_resolved")
+    assert run.issue_id == waiting["id"]
+    assert "The last dependency" in run.handoff_note
+    assert blocker["identifier"] not in run.handoff_note
+    assert "Confidential deployment" not in run.handoff_note
+
+
+def test_editing_visible_blockers_preserves_a_private_dependency() -> None:
+    e = Env()
+    private = e.h.client.post(f"/team/v1/spaces/{e.space}/projects", headers=e.alice["headers"],
+                              json={"title": "Private", "visibility": "private"}).json()["result"]
+    hidden = e.issue(title="Hidden dependency", project_id=private["id"])
+    first, second = e.issue(title="First public dependency"), e.issue(title="Second public dependency")
+    waiting = e.issue()
+    e.patch(waiting["id"], status="blocked", unblock={"issue_ids": [hidden["id"], first["id"]]})
+    response = e.h.client.patch(f"/team/v1/issues/{waiting['id']}", headers=e.bob["headers"],
+                                json={"unblock": {"issue_ids": [first["id"], second["id"]]}})
+    assert response.status_code == 200
+    assert {row["issue_id"] for row in response.json()["result"]["unblock"]["issues"]} == {first["id"], second["id"]}
+    assert {row["issue_id"] for row in e.get(waiting["id"])["unblock"]["issues"]} == {
+        hidden["id"], first["id"], second["id"],
+    }

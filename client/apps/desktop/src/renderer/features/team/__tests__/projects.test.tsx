@@ -599,8 +599,8 @@ describe('ProjectDetailPage', () => {
     respond('member', { '/team/v1/me': { id: 'u1', username: 'alice', display_name: 'Alice' } });
     const get = api.get.getMockImplementation()!;
     api.get.mockImplementation((path: string) => path === '/team/v1/projects/p1/activity'
-      ? Promise.resolve([{ id: 'a1', action: 'created', created_at: '2026-11-24T10:00:00Z',
-        actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan' } }])
+      ? Promise.resolve({ entries: [{ id: 'a1', action: 'created', created_at: '2026-11-24T10:00:00Z',
+        actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan' }, details: {} }], next_cursor: null })
       : get(path));
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));

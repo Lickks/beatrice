@@ -728,6 +728,31 @@ describe('InboxPage activity badge & detail done', () => {
       </TeamQueryProvider>,
     );
 
+  it('keeps the last auto-archived notification open with its own reason and restore action', async () => {
+    let archived = false;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=active')) return [];
+      if (path.includes('/inbox')) return archived ? [] : [item({ id: 'n1', issue_id: 'i1', issue_title: 'Focused issue' })];
+      return {};
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/n1/unarchive')) archived = false;
+      return {};
+    });
+    renderAt();
+    fireEvent.click(await screen.findByText('Focused issue'));
+    await screen.findByTestId('issue-detail');
+    archived = true;
+    await act(async () => {
+      events.handler?.({ type: 'inbox:batch', space_id: 's1',
+        payload: { issue_id: 'i1', action: 'archive', reason: 'agent_triggered' } });
+    });
+    expect(await screen.findByText('detail.archived_triggered')).toBeTruthy();
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    fireEvent.click(screen.getByRole('button', { name: 'toast.undo' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/unarchive'));
+  });
+
   it('shows 工作中 (orange) / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.includes('/runs?status=active'))

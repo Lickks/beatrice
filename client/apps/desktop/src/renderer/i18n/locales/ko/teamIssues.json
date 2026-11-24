@@ -312,6 +312,7 @@
     "jumpLatestUnread": "최신으로 이동 · 새 댓글 {{count}}개"
   },
   "activity": {
+    "squadHandoffRound": "{{who}} 님이 {{target}} 님에게 인계했습니다 · {{round}}회",
     "squadHandedOff": "{{who}} 님이 {{target}} 님에게 인계했습니다",
     "squadHandedBack": "{{who}} 님이 {{target}} 님에게 반환했습니다 · {{reason}}",
     "handoffReason": {

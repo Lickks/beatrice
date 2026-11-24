@@ -225,8 +225,12 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
       case 'wakeup_checkin':
         return d.note ? t('activity.wakeupCheckinNote', { who, note: d.note }) : t('activity.wakeupCheckin', { who });
       case 'squad_member_handoff': {
-        const target = catalog.actorName('employee', d.to) || t('activity.someone');
-        if (d.reason === 'direct') return t('activity.squadHandedOff', { who, target });
+        const target = catalog.actorName(d.target_type === 'member' ? 'member' : 'employee', d.to) || t('activity.someone');
+        if (d.reason === 'direct' || d.reason === 'leader_dispatch' || d.reason === 'human') {
+          return t(d.reason === 'direct' && d.round ? 'activity.squadHandoffRound' : 'activity.squadHandedOff',
+            { who, target, round: d.round });
+        }
+        if (d.reason === 'named_leader') return t('activity.squadHandedOff', { who, target });
         const reason = t(`activity.handoffReason.${d.reason || 'missing_recipient'}`);
         return t('activity.squadHandedBack', { who, target, reason });
       }

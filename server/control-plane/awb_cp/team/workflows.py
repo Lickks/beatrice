@@ -628,11 +628,14 @@ def brief(
             line += f" {n}"
         category, description = status_info(key) if status_info else (key, "")
         if category in ("done", "closed") or key == "cancelled":
-            line += " (completed)" if category == "done" else " (cancelled)"
+            line += " (done, completed)" if category == "done" else " (closed, cancelled)"
         if description := _brief_line(description):
             line += f" — {description}"
         if handler_name is not None and (who := _brief_line(handler_name(s))):
             line += f" — hands off to {who}"
+            if key != status_key and (hint := next((line for line in _brief_text(s["instructions"]).splitlines()
+                                                    if line.strip()), "")):
+                line += f". What they receive: {hint[:160]}"
         if s["status_key"] == status_key:
             line += "   ← current"
         out.append(line + "\n")

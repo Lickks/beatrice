@@ -8,7 +8,7 @@
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertCircle, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError, teamApi } from '../api';
+import { decodeTeamError, qs, teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
@@ -225,10 +225,12 @@ type ProjectTab = 'overview' | 'issues' | 'activity';
 
 interface ProjectActivity {
   id: string;
-  action: 'created' | 'status_changed' | 'assignee_changed' | 'project_changed';
+  action: 'created' | 'status_changed' | 'assignee_changed' | 'project_changed' | 'priority_changed'
+    | 'start_date_changed' | 'due_date_changed' | 'title_changed' | 'duplicate_marked';
   created_at: string;
   actor_id: string;
   actor_type: 'member' | 'employee' | 'squad' | 'system';
+  details: { from?: string; to?: string };
   issue: { id: string; identifier: string; title: string };
 }
 
@@ -240,24 +242,29 @@ function ProjectActivityList({ projectId, spaceId, onOpen }: {
   const { t, i18n } = useTranslation('teamProjects');
   const catalog = useIssueCatalog();
   const queryKey = [...projectDetailKeys.detail(spaceId, projectId), 'activity'] as const;
-  const { data, isError, refetch } = useQuery({
+  const { data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey,
-    queryFn: () => teamApi.get<ProjectActivity[]>(`/team/v1/projects/${encodeURIComponent(projectId)}/activity`),
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => teamApi.get<{ entries: ProjectActivity[]; next_cursor: string | null }>(
+      `/team/v1/projects/${encodeURIComponent(projectId)}/activity${qs({ before: pageParam })}`),
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
   }, teamQueryClient);
+  const entries = data?.pages.flatMap((page) => page.entries) ?? [];
   useTeamEvents((event) => {
     if (event.space_id !== spaceId || !event.type.startsWith('issue:')) return;
     const payload = event.payload as { issue?: { project_id?: string }; prev?: { project_id?: string }; issue_id?: string };
     if (payload?.issue?.project_id === projectId || payload?.prev?.project_id === projectId
-        || data?.some((entry) => entry.issue.id === payload?.issue_id)) {
+        || entries.some((entry) => entry.issue.id === payload?.issue_id)) {
       void refreshTeamQueries({ queryKey });
     }
   });
   if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
   if (!data) return <SkeletonDetail />;
-  if (!data.length) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
+  if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
-    <ul className="divide-y divide-[var(--border-default)] px-5">
-      {data.map((entry) => (
+    <div className="px-5">
+    <ul className="divide-y divide-[var(--border-default)]">
+      {entries.map((entry) => (
         <li key={entry.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-sm">
           <span className="max-w-full truncate">{catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}</span>
           <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
@@ -265,12 +272,20 @@ function ProjectActivityList({ projectId, spaceId, onOpen }: {
             onClick={() => onOpen(entry.issue.id)}>
             {entry.issue.identifier} {entry.issue.title}
           </button>
+          {entry.action === 'title_changed' && entry.details.from && (
+            <span className="max-w-full truncate text-xs text-muted-foreground" title={entry.details.from}>
+              {t('activity.formerTitle', { title: entry.details.from })}
+            </span>
+          )}
           <time dateTime={entry.created_at} className="text-xs text-muted-foreground">
             {new Date(entry.created_at).toLocaleString(i18n.language)}
           </time>
         </li>
       ))}
     </ul>
+    {hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
+      onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
+    </div>
   );
 }
 

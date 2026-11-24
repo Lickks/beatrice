@@ -807,7 +807,7 @@ def _unblock_value(session: Session, issue: tm.TeamIssue, value: Any, *, actor_t
             if other_id in seen:
                 continue
             seen.add(other_id)
-            other = session.get(tm.TeamIssue, other_id, populate_existing=True)
+            other = session.get(tm.TeamIssue, other_id, with_for_update=True, populate_existing=True)
             if other_id in direct and (other is None or other.space_id != issue.space_id
                                        or not access.allows(session, issue.space_id, other.project_id, principals)):
                 raise _bad("an issue this one waits on was not found in this team space")
@@ -846,6 +846,21 @@ def _apply_unblock(session: Session, issue: tm.TeamIssue, f: dict[str, Any], cha
         value = _unblock_value(session, issue, f["unblock"], actor_type=actor_type, actor_id=actor_id, run_id=run_id)
         if value is not None and not blocked:
             raise _bad("unblock only applies when the status is blocked")
+        if blocked and (existing := unblock_issue_ids(issue.unblock_json)):
+            principals = access.for_actor(session, actor_type, actor_id, run_id)
+            hidden = []
+            for issue_id in existing:
+                other = session.get(tm.TeamIssue, issue_id)
+                if other and not access.allows(session, issue.space_id, other.project_id, principals):
+                    hidden.append(issue_id)
+            if hidden:
+                if value and "issue_ids" not in value:
+                    raise TeamForbidden("the current dependencies cannot be replaced with a person",
+                                        "team_issue_dependency_forbidden")
+                remaining = [*hidden, *unblock_issue_ids(value)]
+                if len(remaining) > 50:
+                    raise _bad("an issue can wait for at most 50 tasks")
+                value = {"issue_ids": remaining}
         if blocked and value != issue.unblock_json:
             issue.unblock_json = value
             changes.add("unblock_json")
@@ -1095,6 +1110,8 @@ def create_issue(
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     inline_attachments = f.pop("inline_attachment_ids", None)
     _goal_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if isinstance(f.get("unblock"), dict) and f["unblock"].get("issue_ids"):
+        _lock_stage_write(session, space_id, f.get("project_id"))
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     if not allow_duplicate:  # 字段（含负责人权限）都校验过再查，照 Multica 的先后
         reject_active_duplicate(session, space_id, issue.project_id, issue.parent_id, issue.title)
@@ -1407,9 +1424,15 @@ def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, 
             continue
         squad = leader_squad_for_issue(session, issue, emp.user_id)
         ident = identifier(session, issue)
-        note = (f"{done_ident} ({done.title}), which {ident} was blocked on, is now {status}. Check whether {ident} "
-                f"can continue: if it can, pick the work back up and move {ident} off `blocked`; if it is still "
-                "blocked, set `blocked` again with who or what it now waits on.")
+        dependency_project = session.get(tm.TeamProject, done.project_id) if done.project_id else None
+        # The run may be claimed after private-project access has changed.
+        can_name_dependency = done.project_id is None or (
+            dependency_project is not None and dependency_project.visibility == access.WORKSPACE
+        )
+        label = (f"{done_ident} ({done.title}), which {ident} was blocked on, is now {status}."
+                 if can_name_dependency else f"The last dependency blocking {ident} is resolved.")
+        note = (f"{label} Check whether {ident} can continue: if it can, pick the work back up and move {ident} "
+                "off `blocked`; if it is still blocked, set `blocked` again with who or what it now waits on.")
         runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="unblock_resolved",
                      issue_id=issue.id, handoff_note=note, originator_user_id=originator,
                      is_leader=squad is not None, squad_id=squad.id if squad else None,
@@ -1501,6 +1524,8 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
     """删任务连同评论、附件行、表情、标签关联、动态、订阅、置顶；子任务脱离父任务。
     先发 ``issue.deleted``，让第 6 项在任务还在时取消运行。"""
     issue = get_issue(session, issue_id)
+    _lock_stage_write(session, issue.space_id, None)
+    session.refresh(issue, with_for_update=True)
     access.require_issue(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
     _forbid_delete(session, issue, actor_type, actor_id)
     ctx.bus.emit(session, "issue.deleted", issue=issue, actor_type=actor_type, actor_id=actor_id)
