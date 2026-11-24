@@ -701,3 +701,52 @@ def test_pull_request_diff_pages_and_truncates(env: Env, monkeypatch: pytest.Mon
     # 没关联到这个任务的 MR：404
     other = env.issue()
     assert env.raw("GET", f"/issues/{other['id']}/pull-requests/{pr['id']}/diff").status_code == 404
+
+
+def test_merge_request_line_stats_require_matching_revision_and_uncapped_file_count(monkeypatch) -> None:
+    data = {"sha": "head", "diff_refs": {"base_sha": "base", "head_sha": "head", "start_sha": "start"}, "changes_count": "14"}
+    assert vcs._verified_mr_diff_refs(data) == ("base", "head", "start", 14)
+    assert vcs._verified_mr_diff_refs({**data, "changes_count": "1000+"}) is None
+    assert vcs._verified_mr_diff_refs({**data, "sha": "new-head"}) is None
+    mr = {"diffRefs": {"baseSha": "base", "headSha": "head", "startSha": "start"},
+          "diffStats": [{"path": f"file-{i}", "additions": 17, "deletions": 3 + (i == 0)} for i in range(14)]}
+    monkeypatch.setattr(vcs, "_gitlab_json_request",
+                        lambda *_a, **_kw: {"data": {"project": {"mergeRequest": mr}}})
+    got = vcs.gitlab_merge_request_line_stats("http://gitlab.test", "fake", "ns/repo", 21, ("base", "head", "start", 14))
+    assert got == {"base_sha": "base", "head_sha": "head", "start_sha": "start", "files": 14, "additions": 238, "deletions": 43}
+    assert vcs.gitlab_merge_request_line_stats("http://gitlab.test", "fake", "ns/repo", 21, ("base", "head", "start", 15)) is None
+    assert vcs.gitlab_merge_request_line_stats("http://gitlab.test", "fake", "ns/repo", 21, ("other", "head", "start", 14)) is None
+
+
+def test_retarget_invalidates_stats_even_with_same_head_and_ci_updates_do_not_drop_new_stats(
+        env: Env, gitlab: FakeGitLab, monkeypatch) -> None:
+    issue = env.issue()
+    number = 84
+
+    def answer(base):
+        return {**conflict_answer(S1, conflicts=False), "changes_count": "1",
+                "diff_refs": {"base_sha": base, "head_sha": S1, "start_sha": base}}
+
+    def stats(_instance, _token, _repo, _number, refs):
+        base, head, start, count = refs
+        if base == "new-base":
+            # CI changes own display timestamps, not the mirrored merge request diff revision.
+            with env.h.ctx.session() as session:
+                mr = session.scalar(select(tm.TeamPullRequest).where(tm.TeamPullRequest.number == number))
+                mr.updated_at = "2030-01-02T00:00:00Z"
+        return {"base_sha": base, "head_sha": head, "start_sha": start, "files": count,
+                "additions": 2 if base == "base" else 3, "deletions": 1}
+
+    monkeypatch.setattr(vcs, "gitlab_merge_request_line_stats", stats)
+    gitlab.answers[number] = answer("base")
+    env.mr(iid=number, title=f"ACM-{issue['number']} version one", sha=S1)
+    assert env.prs(issue["id"])["pull_requests"][0]["line_stats"] == {"additions": 2, "deletions": 1}
+
+    gitlab.answers[number] = {**answer("new-base"), "changes_count": "522+"}
+    env.mr(iid=number, title=f"ACM-{issue['number']} retargeted", sha=S1,
+           updated_at="2026-01-01 10:02:00 UTC")
+    card = env.prs(issue["id"])["pull_requests"][0]
+    assert card["line_stats"] is None and card["changed_files"] == "522+"
+    gitlab.answers[number] = answer("new-base")
+    recheck(env, number)
+    assert env.prs(issue["id"])["pull_requests"][0]["line_stats"] == {"additions": 3, "deletions": 1}

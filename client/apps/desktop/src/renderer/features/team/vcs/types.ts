@@ -23,6 +23,7 @@ export interface TeamPullRequest {
   ci_url: string;
   /** GitLab 的改动文件数（字符串，可能是 "1000+"）；还没查到是 '' */
   changed_files: string;
+  line_stats?: { additions: number; deletions: number } | null;
   /** 开着的 MR 在当前提交上的合并状态；没查过、查的是旧提交、已合并 / 关闭都是 '' */
   merge_status: MergeStatus;
   merged_at: string | null;

@@ -1,5 +1,6 @@
 {
   "pr": {
+    "lineStats": "新增 {{additions}} 行，刪除 {{deletions}} 行",
     "title": "合併請求",
     "empty": "還沒有關聯的合併請求。",
     "link": "關聯 MR",

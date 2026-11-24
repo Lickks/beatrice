@@ -29,3 +29,9 @@ SET @stmt := IF(EXISTS (
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_autopilot_runs' AND COLUMN_NAME = 'project_scope_json'
 ), 'DO 0', 'ALTER TABLE team_autopilot_runs ADD COLUMN project_scope_json JSON NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'diff_line_stats'
+), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN diff_line_stats JSON NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

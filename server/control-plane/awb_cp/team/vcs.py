@@ -379,6 +379,8 @@ def pr_view(pr: tm.TeamPullRequest, link: tm.TeamIssuePullRequest | None = None,
         "ci_state": pr.ci_state if current else "",
         "ci_url": pr.ci_url if current else "",
         "changed_files": pr.changes_count,
+        "line_stats": ({"additions": pr.diff_line_stats["additions"], "deletions": pr.diff_line_stats["deletions"]}
+                       if pr.diff_line_stats and pr.diff_line_stats.get("head_sha") == pr.head_sha else None),
         "merge_status": merge_view(pr),
         "merged_at": pr.merged_at,
         "pr_updated_at": pr.pr_updated_at,
@@ -627,6 +629,8 @@ def mirror_merge_request(session: Session, ctx: TeamContext, conn: tm.TeamVcsCon
     pr.head_sha = str((attrs.get("last_commit") or {}).get("id") or pr.head_sha or "")[:64]
     pr.author_login = str((payload.get("user") or {}).get("username") or pr.author_login or "")[:256]
     pr.pr_updated_at = iso(updated or None)
+    # A retargeted MR can still point at the same source commit.
+    pr.diff_line_stats = {"snapshot": now}
     if state == "merged" and not pr.merged_at:
         pr.merged_at = iso(gitlab_time(attrs.get("merged_at")) or updated or None)
     pr.updated_at = now
@@ -851,6 +855,56 @@ def conflict_verdict(data: Any) -> tuple[bool, str] | None:
     return bool(data.get("has_conflicts")), sha[:64]
 
 
+def _verified_mr_diff_refs(data: Any) -> tuple[str, str, str, int] | None:
+    if not isinstance(data, dict) or not isinstance(refs := data.get("diff_refs"), dict):
+        return None
+    base, head, start = refs.get("base_sha"), refs.get("head_sha"), refs.get("start_sha")
+    count = str(data.get("changes_count", ""))
+    if (any(not isinstance(sha, str) or not sha for sha in (base, head, start))
+            or head != data.get("sha") or not count.isascii() or not count.isdecimal() or len(count) > 9):
+        return None
+    return base, head, start, int(count)
+
+
+def gitlab_merge_request_line_stats(instance: str, token: str, repo: str, number: int,
+                                    refs: tuple[str, str, str, int]) -> dict[str, Any] | None:
+    result = _gitlab_json_request(instance, token, "POST", "/graphql", {
+        "query": """
+            query MergeRequestLineStats($project: ID!, $iid: String!) {
+                project(fullPath: $project) {
+                    mergeRequest(iid: $iid) {
+                        diffRefs { baseSha headSha startSha }
+                        diffStats { path additions deletions }
+                    }
+                }
+            }
+        """,
+        "variables": {"project": repo, "iid": str(number)},
+    }, prefix="/api", timeout=5)
+    if not isinstance(result, dict) or result.get("errors"):
+        return None
+    mr = result
+    for key in ("data", "project", "mergeRequest"):
+        mr = mr.get(key) if isinstance(mr, dict) else None
+    if not isinstance(mr, dict):
+        return None
+    files, actual = mr.get("diffStats"), mr.get("diffRefs")
+    base, head, start, count = refs
+    if not isinstance(files, list) or len(files) != count or actual != {"baseSha": base, "headSha": head, "startSha": start}:
+        return None
+    paths: set[str] = set()
+    additions = deletions = 0
+    for row in files:
+        if (not isinstance(row, dict) or not isinstance(path := row.get("path"), str) or not path
+                or path in paths or any(type(row.get(key)) is not int or row[key] < 0 for key in ("additions", "deletions"))):
+            return None
+        paths.add(path)
+        additions += row["additions"]
+        deletions += row["deletions"]
+    return {"base_sha": base, "head_sha": head, "start_sha": start, "files": count,
+            "additions": additions, "deletions": deletions}
+
+
 def refresh_merge_status(ctx: TeamContext, pr_id: str) -> None:
     """查一个 MR 的合并状态（冲突结论、detailed_merge_status、改动文件数）。先读连接与 MR、关事务，再调 GitLab，
     最后开短事务写回，卡片上的有变化就推 ``pull_request:updated``。查失败只记日志，仍记查过的时间。"""
@@ -860,20 +914,40 @@ def refresh_merge_status(ctx: TeamContext, pr_id: str) -> None:
         if pr is None or conn is None:
             return
         instance, token, repo, number = conn.instance_url, conn.access_token, pr.repo, pr.number
+        cached_stats = pr.diff_line_stats or {}
+        snapshot, mirror_head = cached_stats.get("snapshot"), pr.head_sha
+        mirror_updated_at, connection_id = pr.pr_updated_at, pr.connection_id
+    started_at = iso()
     data: Any = None
     try:
         data = gitlab_request(instance, token, "GET", f"/projects/{quote(repo, safe='')}/merge_requests/{number}")
     except Exception:  # noqa: BLE001 - 一个 MR 查不到不能拖垮这一轮
         log.warning("vcs: merge status check of !%s in %s failed", number, repo, exc_info=True)
     verdict = conflict_verdict(data)
+    refs = _verified_mr_diff_refs(data)
+    stats = None
+    if refs is not None:
+        if isinstance(cached_stats, dict) and refs == (
+                cached_stats.get("base_sha"), cached_stats.get("head_sha"), cached_stats.get("start_sha"), cached_stats.get("files")):
+            stats = cached_stats
+        else:
+            try:
+                stats = gitlab_merge_request_line_stats(instance, token, repo, number, refs)
+            except Exception as error:  # Optional statistics must not prevent the REST result from being saved.
+                log.info("vcs: line stats unavailable for !%s in %s (%s)", number, repo, type(error).__name__)
     with ctx.session() as session:
-        pr = session.get(tm.TeamPullRequest, pr_id)
-        if pr is None:
+        pr = session.get(tm.TeamPullRequest, pr_id, with_for_update=True, populate_existing=True)
+        if (pr is None or pr.connection_id != connection_id or pr.head_sha != mirror_head
+                or pr.pr_updated_at != mirror_updated_at
+                or (pr.diff_line_stats or {}).get("snapshot") != snapshot
+                or (pr.conflict_checked_at and pr.conflict_checked_at > started_at)):
             return
         before = pr_view(pr)
-        pr.conflict_checked_at = iso()
+        pr.conflict_checked_at = started_at
         if isinstance(data, dict) and data.get("changes_count") is not None:
             pr.changes_count = str(data["changes_count"])[:16]
+        if isinstance(data, dict) and pr.head_sha == data.get("sha"):
+            pr.diff_line_stats = {**(stats or {}), "snapshot": snapshot} if stats or snapshot else None
         if verdict is not None:
             pr.conflicted, pr.conflict_sha = verdict
             pr.merge_status = str(data.get("detailed_merge_status") or "")[:32]
@@ -1254,7 +1328,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.tools.register(
         "issue_pull_requests", category="issue", input_schema=schema,
         description="GitLab merge requests linked to an issue, with state (open/draft/merged/closed), CI "
-                    "(passed/failed/pending), changed_files (file count, may be '1000+'), merge_status on the current "
+                    "(passed/failed/pending), changed_files (file count, may be '1000+'), line_stats (verified additions and deletions or null), merge_status on the current "
                     "commit of an open one (mergeable / conflict / behind = needs a rebase onto the target branch / "
                     "blocked = something else such as CI or approvals; empty = not checked yet) "
                     "and what merging them will do to the issue status (auto_complete). "

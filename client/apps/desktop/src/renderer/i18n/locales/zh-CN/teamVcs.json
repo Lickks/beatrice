@@ -1,5 +1,6 @@
 {
   "pr": {
+    "lineStats": "增加 {{additions}} 行，删除 {{deletions}} 行",
     "title": "合并请求",
     "empty": "还没有关联的合并请求。",
     "link": "关联 MR",
