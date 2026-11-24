@@ -8,7 +8,7 @@ import type { Engine } from '../employees/types';
 import { templateDetailOptions, templateInstallsOptions, templateListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
 
-export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'workflow', 'quick_action', 'label', 'view', 'autopilot'] as const;
+export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'workflow', 'quick_action', 'label', 'skill_label', 'view', 'autopilot'] as const;
 export type PublishKind = (typeof TEMPLATE_KINDS)[number];
 /** Published snapshots retain the item types available when they were created. */
 export const INSTALL_KINDS = [...TEMPLATE_KINDS, 'project', 'goal'] as const;
@@ -59,6 +59,7 @@ export interface TemplateSkill {
   name: string;
   description?: string;
   files?: { path: string }[];
+  label_keys?: string[];
 }
 export interface TemplateSquad {
   key: string;
@@ -87,7 +88,7 @@ export interface TemplateBinding {
   workflow_key?: string;
 }
 
-export const TEMPLATE_NAME_LIMITS: Partial<Record<TemplateKind, number>> = { workflow: 64, quick_action: 32, label: 64, view: 80 };
+export const TEMPLATE_NAME_LIMITS: Partial<Record<TemplateKind, number>> = { workflow: 64, quick_action: 32, label: 64, skill_label: 64, view: 80 };
 
 interface NamedItem {
   key: string;
@@ -143,6 +144,7 @@ export interface TemplateContent {
   squads?: TemplateSquad[];
   quick_actions?: TemplateQuickAction[];
   labels?: NamedItem[];
+  skill_labels?: (NamedItem & { color: string; description?: string })[];
   views?: TemplateView[];
   autopilots?: TemplateAutopilot[];
   workflows?: TemplateWorkflow[];
@@ -170,7 +172,7 @@ export interface ExistingOption {
   name: string;
 }
 /** 能「用本空间已有的」接上的种类；自动化只能新建或不装 */
-export const USABLE_KINDS = ['employee', 'skill', 'squad', 'label', 'workflow', 'view', 'quick_action', 'project'] as const satisfies readonly TemplateKind[];
+export const USABLE_KINDS = ['employee', 'skill', 'squad', 'label', 'skill_label', 'workflow', 'view', 'quick_action', 'project'] as const satisfies readonly TemplateKind[];
 export type UsableKind = (typeof USABLE_KINDS)[number];
 export const isUsable = (kind: TemplateKind): kind is UsableKind => (USABLE_KINDS as readonly string[]).includes(kind);
 
@@ -229,6 +231,7 @@ export function installedItemPath(spaceId: string, item: CreatedItem): string {
     case 'workflow': return teamSettingsPath(spaceId, 'workflows', { workflow: item.id });
     case 'quick_action': return teamSettingsPath(spaceId, 'quick-actions');
     case 'label': return teamSettingsPath(spaceId, 'labels');
+    case 'skill_label': return teamSettingsPath(spaceId, 'labels', { resource_type: 'skill' });
     case 'view': return teamPath(spaceId, `issues?view=${id}`);
     default: return teamPath(spaceId, `${item.kind}s/${id}`);
   }
@@ -400,23 +403,22 @@ export function applyChoice(
   revive: (key: string) => Choice,
 ): Record<string, Choice> {
   const out = { ...choices, [key]: next };
-  const walk = (start: string, step: (k: string) => string[], fix: (k: string) => void) => {
-    const seen = new Set([start]);
-    const queue = [start];
-    while (queue.length) {
-      for (const k of step(queue.shift()!)) {
-        if (seen.has(k) || !(k in out)) continue;
-        seen.add(k);
-        fix(k);
-        queue.push(k);
-      }
+  const queue = [key];
+  const visited = new Set(queue);
+  while (queue.length) {
+    const current = queue.shift()!;
+    const action = out[current].action;
+    if (action === 'use') continue;
+    const related = action === 'skip' ? dependents(needs, current) : needs[current] ?? [];
+    for (const relatedKey of related) {
+      if (visited.has(relatedKey) || !out[relatedKey]) continue;
+      visited.add(relatedKey);
+      if (out[relatedKey].action === 'use') continue;
+      if (action === 'skip') out[relatedKey] = { action: 'skip' };
+      else if (out[relatedKey].action === 'skip') out[relatedKey] = revive(relatedKey);
+      queue.push(relatedKey);
     }
-  };
-  if (next.action === 'skip') walk(key, (k) => dependents(needs, k), (k) => (out[k] = { action: 'skip' }));
-  else
-    walk(key, (k) => needs[k] ?? [], (k) => {
-      if (out[k]?.action === 'skip') out[k] = revive(k);
-    });
+  }
   return out;
 }
 
@@ -457,6 +459,7 @@ export function contentItems(content: TemplateContent | undefined): { kind: Temp
   const pick = <T extends { key: string }>(kind: TemplateKind, list: T[] | undefined, name: (o: T) => string) =>
     (list ?? []).map((o) => ({ kind, key: o.key, name: name(o) }));
   return [
+    ...pick('skill_label', content.skill_labels, (o) => o.name),
     ...pick('skill', content.skills, (o) => o.name),
     ...pick('employee', content.employees, (o) => o.name),
     ...pick('squad', content.squads, (o) => o.name),
@@ -488,7 +491,7 @@ export interface Dependency {
 
 export type Selection = Record<PublishKind, string[]>;
 
-export const emptySelection = (): Selection => ({ employee: [], skill: [], squad: [], workflow: [], quick_action: [], label: [], view: [], autopilot: [] });
+export const emptySelection = (): Selection => ({ employee: [], skill: [], squad: [], workflow: [], quick_action: [], label: [], skill_label: [], view: [], autopilot: [] });
 
 /** 已勾的项里还缺哪些依赖没勾：每个缺依赖的项一条，`needs` 只列没勾上的 */
 export function missingDeps(deps: Dependency[], selection: Selection): Dependency[] {
@@ -501,10 +504,17 @@ export function missingDeps(deps: Dependency[], selection: Selection): Dependenc
   return out;
 }
 
-/** 把缺的依赖全勾上 */
-export function addMissing(selection: Selection, missing: Dependency[]): Selection {
+/** 补齐已勾项的全部依赖，包括刚补勾的项自己的依赖。 */
+export function addMissing(selection: Selection, deps: Dependency[]): Selection {
   const next = { ...selection };
-  for (const dep of missing)
-    for (const n of dep.needs) if (!next[n.kind].includes(n.id)) next[n.kind] = [...next[n.kind], n.id];
+  let missing = missingDeps(deps, next);
+  while (missing.length) {
+    for (const dep of missing) {
+      for (const n of dep.needs) {
+        if (!next[n.kind].includes(n.id)) next[n.kind] = [...next[n.kind], n.id];
+      }
+    }
+    missing = missingDeps(deps, next);
+  }
   return next;
 }

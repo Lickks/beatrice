@@ -11,7 +11,8 @@
     "workflow": "ワークフロー",
     "quick_action": "クイックアクション",
     "label": "タスクラベル",
-    "view": "共有ビュー"
+    "view": "共有ビュー",
+    "skill_label": "Skill ラベル"
   },
   "count": {
     "employee_one": "{{count}} 名のデジタル社員",
@@ -33,7 +34,9 @@
     "project_one": "{{count}} 件のプロジェクト",
     "project_other": "{{count}} 件のプロジェクト",
     "goal_one": "{{count}} 件の目標",
-    "goal_other": "{{count}} 件の目標"
+    "goal_other": "{{count}} 件の目標",
+    "skill_label_one": "{{count}} 件の Skill ラベル",
+    "skill_label_other": "{{count}} 件の Skill ラベル"
   },
   "card": {
     "by": "{{name}} が公開",
@@ -55,11 +58,12 @@
     "depsTitle": "以下の依存関係が未選択です。選択しないとインストールしたものが動作しません：",
     "deps": {
       "employee": "デジタル社員「{{name}}」が使用する Skill：{{needs}}",
-      "squad": "スクワッド「{{name}}」のリーダー：{{needs}}",
+      "squad": "スクワッド「{{name}}」のデジタル社員：{{needs}}",
       "autopilot": "自動化「{{name}}」の実行担当：{{needs}}",
       "workflow": "「{{name}}」に必要：{{needs}}",
       "quick_action": "「{{name}}」に必要：{{needs}}",
-      "view": "「{{name}}」に必要：{{needs}}"
+      "view": "「{{name}}」に必要：{{needs}}",
+      "skill": "Skill「{{name}}」のラベル：{{needs}}"
     },
     "addDeps": "一緒に選択",
     "excluded": "以下はテンプレートに含まれません：環境変数の値（変数名のみ保持）、MCP 設定、GitLab トークン、SSH ホスト、プロジェクトリソース（リポジトリ、ディレクトリ）、メモリ。「指定メンバー」のアクセスリストもクリアされます。",

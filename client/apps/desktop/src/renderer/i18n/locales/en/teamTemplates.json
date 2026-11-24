@@ -11,7 +11,8 @@
     "workflow": "Workflow",
     "quick_action": "Quick action",
     "label": "Issue label",
-    "view": "Shared view"
+    "view": "Shared view",
+    "skill_label": "Skill label"
   },
   "count": {
     "employee_one": "{{count}} employee",
@@ -33,7 +34,9 @@
     "project_one": "{{count}} project",
     "project_other": "{{count}} projects",
     "goal_one": "{{count}} goal",
-    "goal_other": "{{count}} goals"
+    "goal_other": "{{count}} goals",
+    "skill_label_one": "{{count}} Skill label",
+    "skill_label_other": "{{count}} Skill labels"
   },
   "card": {
     "by": "Published by {{name}}",
@@ -55,11 +58,12 @@
     "depsTitle": "These dependencies are not checked; without them the installed copies won't work:",
     "deps": {
       "employee": "Employee \"{{name}}\" uses Skills: {{needs}}",
-      "squad": "Leader of squad \"{{name}}\": {{needs}}",
+      "squad": "Squad \"{{name}}\" includes {{needs}}",
       "autopilot": "Assignee of autopilot \"{{name}}\": {{needs}}",
       "workflow": "{{name}} requires {{needs}}",
       "quick_action": "{{name}} requires {{needs}}",
-      "view": "{{name}} requires {{needs}}"
+      "view": "{{name}} requires {{needs}}",
+      "skill": "Labels for \"{{name}}\" include {{needs}}"
     },
     "addDeps": "Check them too",
     "excluded": "Never included: environment variable values (only names are kept), MCP config, GitLab tokens, SSH hosts, project resources (repos, directories) and memory. \"Specific members\" access lists are cleared.",

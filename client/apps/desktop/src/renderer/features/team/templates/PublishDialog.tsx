@@ -1,8 +1,9 @@
 /**
  * 把本团队空间调好的东西发布成团队模板（只有 owner / admin 打开得到）：填名称、描述，按类勾数字员工、Skills、小队、
- * 工作流、快捷操作、任务标签、共享视图、自动化。提示并可一键补勾依赖；
+ * 工作流、快捷操作、任务标签、Skill 标签、共享视图、自动化。提示并可一键补勾依赖；
  * 底部写明哪些东西不会进模板。
  */
+import { useQueries } from '@tanstack/react-query';
 import { ShieldOff, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +16,8 @@ import { toast } from '@/lib/toast';
 import { decodeTeamError, teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed } from '../components/LoadStates';
+import { squadMembersOptions } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
 import { Modal } from '../workflows/parts';
 import {
   addMissing,
@@ -44,6 +47,7 @@ const LIST_PATH: Record<PublishKind, string> = {
   workflow: 'workflows',
   quick_action: 'quick-actions',
   label: 'labels',
+  skill_label: 'labels?resource_type=skill',
   view: 'issue-views',
   autopilot: 'autopilots',
 };
@@ -65,7 +69,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const nameOf = (r: Row) => text(r.name) || text(r.title) || text(r.id);
 
 /** 取本空间可发布的内容，并算出依赖；任何一类取不到整体算失败（`failed`），由调用方显示重试 */
-function useSpaceCatalog(spaceId: string, open: boolean) {
+function useSpaceCatalog(spaceId: string, open: boolean, selection: Selection) {
   const [lists, setLists] = useState<Record<PublishKind, Row[]> | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -97,7 +101,7 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
   }, [spaceId, open, attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return useMemo(() => {
+  const catalog = useMemo(() => {
     const options = Object.fromEntries(
       TEMPLATE_KINDS.map((k) => [k, (lists?.[k] ?? []).map((r) => ({ id: text(r.id), name: nameOf(r) }))]),
     ) as Record<PublishKind, Option[]>;
@@ -109,11 +113,14 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
       if (real.length) deps.push({ kind, id: text(r.id), name: nameOf(r), needs: real });
     };
     const employee = (id: string) => (employeeName.has(id) ? [{ kind: 'employee' as const, id, name: employeeName.get(id)! }] : []);
+    for (const r of lists?.skill ?? []) {
+      const labels = Array.isArray(r.labels) ? r.labels as Row[] : [];
+      add('skill', r, labels.map((l) => ({ kind: 'skill_label', id: text(l.id), name: nameOf(l) })));
+    }
     for (const r of lists?.employee ?? []) {
       const skills = Array.isArray(r.skills) ? (r.skills as Row[]) : [];
-      add('employee', r, skills.map((s) => ({ kind: 'skill' as const, id: text(s.id), name: nameOf(s) })));
+      add('employee', r, skills.filter((s) => s.enabled !== false).map((s) => ({ kind: 'skill' as const, id: text(s.id), name: nameOf(s) })));
     }
-    for (const r of lists?.squad ?? []) add('squad', r, employee(text(r.leader_id)));
     const actor = (type: unknown, id: string): Dependency['needs'] => {
       if (type === 'employee') return employee(id);
       return type === 'squad' && squadName.has(id) ? [{ kind: 'squad', id, name: squadName.get(id)! }] : [];
@@ -125,12 +132,49 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
       add('workflow', r, steps.flatMap(({ handler }) => actor(handler.type, text(handler.id))));
     }
     for (const r of lists?.view ?? []) {
-      const config = r.config as { filters?: { label?: string[] } } | undefined;
-      const labels = options.label.filter(({ id }) => config?.filters?.label?.includes(id));
-      add('view', r, labels.map((label) => ({ kind: 'label', ...label })));
+      const filters = (r.config as { filters?: { label?: string[]; assignee?: string[]; creator?: string[] } } | undefined)?.filters;
+      const labels = options.label.filter(({ id }) => filters?.label?.includes(id));
+      const actors = [...new Set([...(filters?.assignee ?? []), ...(filters?.creator ?? [])])];
+      add('view', r, [
+        ...labels.map((label) => ({ kind: 'label' as const, ...label })),
+        ...actors.flatMap((value) => {
+          const [type, id] = value.split(':');
+          return actor(type, id);
+        }),
+      ]);
     }
-    return { loading: !lists && !failed, failed, retry, options, deps };
-  }, [lists, failed, retry]);
+    return { options, deps };
+  }, [lists]);
+
+  // 直接选中的小队、随工作流等依赖将要勾入的小队，预览不足时才补取完整成员。
+  const expandedSquads = useMemo(() => {
+    const required = new Set(selection.squad);
+    for (const dep of catalog.deps) {
+      if (selection[dep.kind].includes(dep.id)) {
+        for (const need of dep.needs) if (need.kind === 'squad') required.add(need.id);
+      }
+    }
+    return (lists?.squad ?? []).filter((r) => open && required.has(text(r.id))
+      && Number(r.member_count) > (Array.isArray(r.member_preview) ? r.member_preview.length : 0));
+  }, [catalog, lists, open, selection]);
+  const memberQueries = useQueries({
+    queries: expandedSquads.map((r) => squadMembersOptions(spaceId, text(r.id))),
+    combine: (results) => ({ members: results.map((q) => q.data), loading: results.some((q) => q.isFetching) }),
+  }, teamQueryClient);
+  const deps = useMemo(() => {
+    const fullMembers = new Map(expandedSquads.map((r, i) => [text(r.id), memberQueries.members[i]]));
+    const roster = (lists?.squad ?? []).map((r): Dependency => {
+      const members = fullMembers.get(text(r.id)) ?? (Array.isArray(r.member_preview) ? r.member_preview as Row[] : []);
+      const ids = new Set([text(r.leader_id)]);
+      for (const m of members) {
+        if (m.member_type === 'employee') ids.add(text(m.member_id));
+      }
+      const employees = catalog.options.employee.filter((e) => ids.has(e.id));
+      return { kind: 'squad', id: text(r.id), name: nameOf(r), needs: employees.map((e) => ({ ...e, kind: 'employee' })) };
+    });
+    return [...catalog.deps, ...roster];
+  }, [catalog, lists, expandedSquads, memberQueries]);
+  return { loading: !lists && !failed, failed, retry, options: catalog.options, deps, loadingMembers: memberQueries.loading };
 }
 
 export function PublishDialog({
@@ -148,11 +192,11 @@ export function PublishDialog({
   template?: TeamTemplate | null;
 }) {
   const { t } = useTranslation('teamTemplates');
-  const { loading, failed, retry, options, deps } = useSpaceCatalog(spaceId, open);
+  const [selection, setSelection] = useState<Selection>(emptySelection);
+  const { loading, failed, retry, options, deps, loadingMembers } = useSpaceCatalog(spaceId, open, selection);
   const { template: detail } = useTemplateDetail(open && template ? template.id : '');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [selection, setSelection] = useState<Selection>(emptySelection);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -207,7 +251,7 @@ export function PublishDialog({
       const lacks = err.code === 'template_incomplete' ? incompleteDeps(err.data) : [];
       if (lacks.length) {
         // 服务端算出缺的依赖：直接勾上，提示缺了谁，用户确认后再发布一次
-        setSelection((s) => addMissing(s, lacks));
+        setSelection((s) => addMissing(s, [...deps, ...lacks]));
         setError(t('errors.template_incomplete', { names: lacks.flatMap((d) => d.needs.map((n) => n.name)).join('、') }));
       } else {
         const names = (err.data as { names?: unknown } | undefined)?.names;
@@ -279,7 +323,7 @@ export function PublishDialog({
               </li>
             ))}
           </ul>
-          <Button size="sm" variant="secondary" className="self-start" onClick={() => setSelection((s) => addMissing(s, missing))}>
+          <Button size="sm" variant="secondary" className="self-start" disabled={loadingMembers} onClick={() => setSelection((s) => addMissing(s, deps))}>
             {t('publish.addDeps')}
           </Button>
         </div>
@@ -299,7 +343,7 @@ export function PublishDialog({
         <Button variant="secondary" onClick={() => close(false)} disabled={busy}>
           {t('cancel')}
         </Button>
-        <Button variant="cta" onClick={() => void publish()} disabled={!!blockedReason || busy} loading={busy}>
+        <Button variant="cta" onClick={() => void publish()} disabled={!!blockedReason || busy || loadingMembers} loading={busy}>
           {template ? t('publish.versionSubmit') : t('publish.submit')}
         </Button>
       </div>

@@ -17,7 +17,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('../issues/catalog', async (orig) => ({
   ...(await orig<typeof import('../issues/catalog')>()),
-  useIssueCatalog: () => ({ actorName: () => '', actorAvatar: () => undefined }),
+  useIssueCatalog: () => ({ actorName: () => '', actorAvatar: () => undefined, squadMemberPreview: () => [] }),
 }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
@@ -114,10 +114,23 @@ describe('template model', () => {
     const back = applyChoice(skipped, needs, 'a1', { action: 'create', name: 'a1' }, revive);
     expect(back.q1).toEqual({ action: 'create', name: 'new q1' });
     expect(back.e1).toEqual({ action: 'create', name: 'new e1' });
-    // 改成用已有的也算「装」：离不开它的不动、它离不开的拉回来
+    // 复用本地小队，继续使用它自己的队长。
     const used = applyChoice(skipped, needs, 'q1', { action: 'use', id: 'sq9' }, revive);
-    expect(used.e1).toEqual({ action: 'create', name: 'new e1' });
+    expect(used.e1).toEqual({ action: 'skip' });
     expect(used.a1).toEqual({ action: 'skip' });
+  });
+
+  it('stops cascading at reused objects in either direction, including a reused Skill restored by default', () => {
+    const needs = { employee: ['skill'], skill: ['tag'], squad: ['employee'] };
+    const create = (key: string): Choice => ({ action: 'create', name: key });
+    const use: Choice = { action: 'use', id: 'local-skill' };
+    const initial = { tag: create('tag'), skill: use, employee: create('employee'), squad: create('squad') };
+    const skipped = applyChoice(initial, needs, 'tag', { action: 'skip' }, create);
+    expect(skipped).toEqual({ ...initial, tag: { action: 'skip' } });
+    const withoutSkill = applyChoice(skipped, needs, 'skill', { action: 'skip' }, create);
+    expect(Object.values(withoutSkill).every((choice) => choice.action === 'skip')).toBe(true);
+    expect(applyChoice(withoutSkill, needs, 'squad', create('squad'), (k) => k === 'skill' ? use : create(k))).toEqual(skipped);
+    expect(applyChoice(skipped, needs, 'skill', create('skill'), create)).toEqual({ ...initial, skill: create('skill') });
   });
 
   it('flags empty, still-taken and duplicate names of created items only', () => {
@@ -374,7 +387,7 @@ describe('TemplatesSettings', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'publish.versionSubmit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/versions', {
-        name: 'Mine', description: 'old', employee_ids: ['e1'], skill_ids: [], squad_ids: [], workflow_ids: [], label_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [],
+        name: 'Mine', description: 'old', employee_ids: ['e1'], skill_ids: [], squad_ids: [], workflow_ids: [], label_ids: [], skill_label_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [],
       }),
     );
   });
@@ -417,10 +430,33 @@ describe('PublishDialog', () => {
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/goals');
   });
 
+  it('loads all members of a selected squad and adds ordinary employees outside its preview', async () => {
+    const employees = ['Alice', 'Bob', 'Chloe', 'Dana'].map((name) => ({ id: name, name }));
+    const members = employees.map((e) => ({ member_id: e.id, member_type: 'employee' }));
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees')) return employees;
+      if (path.endsWith('/quick-actions')) return [{ id: 'qa', name: 'Review', target_type: 'squad', target_id: 'q1', visibility: 'public', status: 'active' }];
+      if (path.endsWith('/squads')) return [{ id: 'q1', name: 'Crew', leader_id: 'Alice', member_count: 4, member_preview: members.slice(0, 3) }];
+      if (path.endsWith('/squads/q1/members')) return members;
+      return [];
+    });
+    render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
+    const crew = await screen.findByRole('checkbox', { name: 'Crew' });
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/squads/q1/members');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Review' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/squads/q1/members'));
+    const add = await screen.findByRole('button', { name: 'publish.addDeps' });
+    await waitFor(() => expect(add).toHaveProperty('disabled', false));
+    fireEvent.click(add);
+    expect(crew).toHaveProperty('checked', true);
+    for (const e of employees) expect(screen.getByRole('checkbox', { name: e.name })).toHaveProperty('checked', true);
+  });
+
   it('warns about unchecked Skills of a checked employee, adds them, and publishes the ids', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada', skills: [{ id: 'sk1', name: 'lint' }] }];
-      if (path.endsWith('/skills')) return [{ id: 'sk1', name: 'lint' }];
+      if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada', skills: [{ id: 'sk1', name: 'lint' }, { id: 'sk2', name: 'unused', enabled: false }] }];
+      if (path.endsWith('/skills')) return [{ id: 'sk1', name: 'lint', labels: [{ id: 'sl1', name: 'Engineering' }] }];
+      if (path.endsWith('/labels?resource_type=skill')) return [{ id: 'sl1', name: 'Engineering' }];
       return [];
     });
     render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
@@ -435,11 +471,12 @@ describe('PublishDialog', () => {
     expect(screen.queryByTestId('template-missing-deps')).toBeNull();
     expect(screen.getByRole('checkbox', { name: 'lint' })).toHaveProperty('checked', true);
 
+    expect(screen.getByRole('checkbox', { name: 'Engineering' })).toHaveProperty('checked', true);
     fireEvent.change(screen.getByLabelText('publish.name'), { target: { value: ' Crew ' } });
     fireEvent.click(screen.getByRole('button', { name: 'publish.submit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/templates', {
-        name: 'Crew', description: '', employee_ids: ['e1'], skill_ids: ['sk1'], squad_ids: [], workflow_ids: [], label_ids: [], view_ids: [], quick_action_ids: [], autopilot_ids: [],
+        name: 'Crew', description: '', employee_ids: ['e1'], skill_ids: ['sk1'], squad_ids: [], workflow_ids: [], label_ids: [], skill_label_ids: ['sl1'], view_ids: [], quick_action_ids: [], autopilot_ids: [],
       }),
     );
   });

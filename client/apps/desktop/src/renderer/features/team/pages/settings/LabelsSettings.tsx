@@ -7,6 +7,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -153,7 +154,8 @@ export function LabelsSettings() {
   const tabList = useRef<HTMLDivElement>(null);
   const { confirm } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
-  const [scope, setScope] = useState<Scope>('issue');
+  const [params, setParams] = useSearchParams();
+  const scope: Scope = params.get('resource_type') === 'skill' ? 'skill' : 'issue';
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<{ label: Label | null } | null>(null);
   // 行上右键弹「…」那份菜单，记住右键的是哪一行
@@ -224,7 +226,10 @@ export function LabelsSettings() {
             role="tab"
             aria-selected={scope === s}
             onClick={() => {
-              setScope(s);
+              const next = new URLSearchParams(params);
+              if (s === 'skill') next.set('resource_type', s);
+              else next.delete('resource_type');
+              setParams(next, { replace: true });
               setQuery('');
             }}
             className={cn(

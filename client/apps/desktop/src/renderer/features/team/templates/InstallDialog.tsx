@@ -148,10 +148,7 @@ export function InstallDialog({
   const needs = useMemo(() => Object.fromEntries((items ?? []).map((i) => [i.key, i.needs])), [items]);
   const byKey = useMemo(() => new Map((items ?? []).map((i) => [i.key, i])), [items]);
   const fresh = useMemo(() => (items ? defaultChoices(items) : {}), [items]);
-  const revive = (key: string): Choice => {
-    const base = fresh[key];
-    return base?.action === 'use' ? { action: 'create', name: byKey.get(key)?.new_name ?? '' } : base ?? { action: 'skip' };
-  };
+  const revive = (key: string): Choice => fresh[key];
   const choose = (key: string, next: Choice) => setChoices((c) => applyChoice(c, needs, key, next, revive));
   const patchCreate = (key: string, patch: Partial<Extract<Choice, { action: 'create' }>>) =>
     setChoices((c) => {

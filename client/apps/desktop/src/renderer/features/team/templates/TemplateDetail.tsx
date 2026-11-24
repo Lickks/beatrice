@@ -17,7 +17,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { ProjectIcon } from '../projects/ProjectIcon';
 import { scheduleSummary } from '../autopilots/autopilotData';
 import { LoadFailed } from '../components/LoadStates';
-import { useStatusLabel } from '../issues/pickers';
+import { LabelDot, useStatusLabel } from '../issues/pickers';
 import { SettingsSection } from '../pages/settings/SettingsLayout';
 import {
   useTemplateDetail,
@@ -34,6 +34,7 @@ const SECTIONS: { kind: TemplateKind; field: keyof TemplateContent }[] = [
   { kind: 'employee', field: 'employees' },
   { kind: 'squad', field: 'squads' },
   { kind: 'skill', field: 'skills' },
+  { kind: 'skill_label', field: 'skill_labels' },
   { kind: 'project', field: 'projects' },
   { kind: 'goal', field: 'goals' },
   { kind: 'workflow', field: 'workflows' },
@@ -230,6 +231,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
   const statusLabel = useStatusLabel();
   const employees = content.employees ?? [];
   const byKey = new Map(employees.map((e) => [e.key, e]));
+  const skillLabels = new Map((content.skill_labels ?? []).map((l) => [l.key, l]));
   const skillName = new Map((content.skills ?? []).map((s) => [s.key, s.name]));
   const squadByKey = new Map((content.squads ?? []).map((q) => [q.key, q]));
 
@@ -323,6 +325,14 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
           return (
             <Item key={s.key} lead={pick(s.key, s.name)} className={dim(s.key)} icon={<TemplateIcon size={28} />} title={s.name}>
               <Desc text={s.description} />
+              {!!s.label_keys?.length && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {s.label_keys.map((key) => {
+                    const label = skillLabels.get(key);
+                    return label && <Chip key={key}><LabelDot color={label.color} />{label.name}</Chip>;
+                  })}
+                </div>
+              )}
               {(s.files?.length || users.length > 0) && (
                 <Meta>
                   {s.files?.length ? <span>{t('detail.files', { count: s.files.length })}</span> : null}
@@ -403,6 +413,16 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
             <Desc text={q.description} />
             {q.target_key && <Meta>{t('detail.assignee')} {actor({ type: q.target_type, key: q.target_key })}</Meta>}
             <Desc text={q.prompt} />
+          </Item>
+        ))}
+      </ListCard>
+    ),
+    skill_label: () => (
+      <ListCard>
+        {(content.skill_labels ?? []).map((label) => (
+          <Item key={label.key} lead={pick(label.key, label.name)} className={dim(label.key)}
+            icon={<LabelDot color={label.color} />} title={label.name}>
+            <Desc text={label.description} />
           </Item>
         ))}
       </ListCard>

@@ -11,7 +11,8 @@
     "workflow": "워크플로",
     "quick_action": "빠른 작업",
     "label": "작업 라벨",
-    "view": "공유 보기"
+    "view": "공유 보기",
+    "skill_label": "Skill 라벨"
   },
   "count": {
     "employee_one": "디지털 직원 {{count}}명",
@@ -33,7 +34,9 @@
     "project_one": "프로젝트 {{count}}개",
     "project_other": "프로젝트 {{count}}개",
     "goal_one": "목표 {{count}}개",
-    "goal_other": "목표 {{count}}개"
+    "goal_other": "목표 {{count}}개",
+    "skill_label_one": "Skill 라벨 {{count}}개",
+    "skill_label_other": "Skill 라벨 {{count}}개"
   },
   "card": {
     "by": "{{name}} 게시",
@@ -55,11 +58,12 @@
     "depsTitle": "다음 종속 항목이 선택되지 않았습니다. 선택하지 않으면 설치된 복사본이 작동하지 않습니다:",
     "deps": {
       "employee": "디지털 직원 “{{name}}”의 Skill: {{needs}}",
-      "squad": "스쿼드 “{{name}}”의 리더: {{needs}}",
+      "squad": "스쿼드 “{{name}}”의 디지털 직원: {{needs}}",
       "autopilot": "자동화 “{{name}}”의 담당자: {{needs}}",
       "workflow": "「{{name}}」에 필요한 항목: {{needs}}",
       "quick_action": "「{{name}}」에 필요한 항목: {{needs}}",
-      "view": "「{{name}}」에 필요한 항목: {{needs}}"
+      "view": "「{{name}}」에 필요한 항목: {{needs}}",
+      "skill": "Skill “{{name}}”의 라벨: {{needs}}"
     },
     "addDeps": "함께 선택",
     "excluded": "다음 항목은 템플릿에 포함되지 않습니다: 환경 변수 값(이름만 유지), MCP 구성, GitLab 토큰, SSH 호스트, 프로젝트 리소스(저장소, 디렉터리), 메모리. “지정된 멤버” 액세스 목록도 비워집니다.",

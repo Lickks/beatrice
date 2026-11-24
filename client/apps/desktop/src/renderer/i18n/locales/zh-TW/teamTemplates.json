@@ -11,7 +11,8 @@
     "workflow": "工作流程",
     "quick_action": "快捷操作",
     "label": "任務標籤",
-    "view": "共享檢視"
+    "view": "共享檢視",
+    "skill_label": "Skill 標籤"
   },
   "count": {
     "employee_other": "{{count}} 名數位員工",
@@ -23,7 +24,8 @@
     "label_other": "{{count}} 個任務標籤",
     "view_other": "{{count}} 個共享檢視",
     "project_other": "{{count}} 個專案",
-    "goal_other": "{{count}} 個目標"
+    "goal_other": "{{count}} 個目標",
+    "skill_label_other": "{{count}} 個 Skill 標籤"
   },
   "card": {
     "by": "{{name}} 發布",
@@ -44,11 +46,12 @@
     "depsTitle": "下面這些依賴沒勾上，不勾的話裝好後它們用不了：",
     "deps": {
       "employee": "數位員工「{{name}}」掛了 Skill：{{needs}}",
-      "squad": "小隊「{{name}}」的隊長：{{needs}}",
+      "squad": "小隊「{{name}}」包含數位員工 {{needs}}",
       "autopilot": "自動化「{{name}}」的執行方：{{needs}}",
       "workflow": "「{{name}}」依賴 {{needs}}",
       "quick_action": "「{{name}}」依賴 {{needs}}",
-      "view": "「{{name}}」依賴 {{needs}}"
+      "view": "「{{name}}」依賴 {{needs}}",
+      "skill": "Skill「{{name}}」使用了標籤 {{needs}}"
     },
     "addDeps": "一起勾上",
     "excluded": "這些不會進模板：環境變數的值（只保留變數名）、MCP 配置、GitLab 權杖、SSH 主機、專案資源（倉庫、目錄）、記憶；「指定成員」的使用名單也會清空。",

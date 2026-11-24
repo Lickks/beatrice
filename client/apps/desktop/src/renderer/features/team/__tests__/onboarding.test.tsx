@@ -49,7 +49,8 @@ const DETAIL = {
   published_by_name: 'Bob',
   content: {
     employees: [{ key: 'e1', name: 'Ada', description: 'writes code', instructions: 'be careful', skill_keys: ['s1'], env_keys: ['GIT_TOKEN'] }],
-    skills: [{ key: 's1', name: 'lint rules', description: 'how to lint', files: [{ path: 'a.md' }] }],
+    skills: [{ key: 's1', name: 'lint rules', description: 'how to lint', label_keys: ['sl1'], files: [{ path: 'a.md' }] }],
+    skill_labels: [{ key: 'sl1', name: 'Engineering', color: '#123456' }],
     squads: [{ key: 'q1', name: 'Core', leader_key: 'e1', members: [] }],
     labels: [{ key: 'l1', name: 'Blocked' }],
     views: [{ key: 'v1', name: 'Blocked work', config: {} }],
@@ -57,7 +58,7 @@ const DETAIL = {
     autopilots: [{ key: 'a1', title: 'Nightly', assignee: { type: 'employee', key: 'e1' }, triggers: [{ cron_expression: '0 2 * * *', timezone: 'UTC' }] }],
     quick_actions: [{ key: 'x1', name: 'Review', description: '', prompt: 'Check this issue', target_type: 'employee', target_key: 'e1' }],
   },
-  needs: { q1: ['e1'], a1: ['e1'], x1: ['e1'], v1: ['l1'] },
+  needs: { e1: ['s1'], s1: ['sl1'], q1: ['e1'], a1: ['e1'], x1: ['e1'], v1: ['l1'] },
 };
 
 function Where() {
@@ -92,6 +93,7 @@ const pickTemplate = () => pickStart('Starter kit');
 const RUNTIME = { engine: 'codex', model: 'm-codex', effort: 'high' };
 /** 模板里全部新建、用模板里的名字；员工用「团队助手」那一套运行设置 */
 const ALL_ITEMS = {
+  sl1: { action: 'create', name: 'Engineering' },
   s1: { action: 'create', name: 'lint rules' },
   e1: { action: 'create', name: 'Ada', ...RUNTIME, env: {} },
   q1: { action: 'create', name: 'Core' },
@@ -241,6 +243,8 @@ describe('TeamOnboarding', () => {
     expect(emp.getByText('detail.fillEnv(GIT_TOKEN)')).toBeTruthy();
     expect((await section('squad')).getByText('Core')).toBeTruthy();
     expect((await section('skill')).getByText(/detail\.usedBy\(Ada\)/)).toBeTruthy();
+    expect((await section('skill')).getByText('Engineering')).toBeTruthy();
+    expect((await section('skill_label')).getByText('Engineering')).toBeTruthy();
     expect((await section('label')).getByText('Blocked')).toBeTruthy();
     expect((await section('view')).getByText('Blocked work')).toBeTruthy();
     expect((await section('workflow')).getByText(/QA/)).toBeTruthy();
@@ -257,14 +261,14 @@ describe('TeamOnboarding', () => {
     renderFlow();
     fillName();
     await pickTemplateLoaded();
-    fireEvent.click(screen.getByLabelText('detail.include(Ada)'));
-    for (const name of ['Ada', 'Core', 'Nightly', 'Review'])
+    fireEvent.click(screen.getByLabelText('detail.include(Engineering)'));
+    for (const name of ['Engineering', 'lint rules', 'Ada', 'Core', 'Nightly', 'Review'])
       expect(screen.getByLabelText(`detail.include(${name})`)).toHaveProperty('checked', false);
     expect(screen.getByLabelText('detail.include(Delivery)')).toHaveProperty('checked', true);
     // 勾回小队：它离不开的队长 Ada 一起勾回来
     fireEvent.click(screen.getByLabelText('detail.include(Core)'));
-    expect(screen.getByLabelText('detail.include(Ada)')).toHaveProperty('checked', true);
-    fireEvent.click(screen.getByLabelText('detail.include(Ada)'));
+    for (const name of ['Ada', 'lint rules', 'Engineering'])
+      expect(screen.getByLabelText(`detail.include(${name})`)).toHaveProperty('checked', true);
     fireEvent.click(screen.getByLabelText('detail.include(lint rules)'));
     expect(screen.getByTestId('onboarding-summary').textContent).toContain('onboarding.summaryEmployees(1)');
     pickRuntime();
@@ -273,7 +277,7 @@ describe('TeamOnboarding', () => {
     const skip = { action: 'skip' };
     expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
       space_id: 's9',
-      items: { s1: skip, e1: skip, q1: skip, l1: ALL_ITEMS.l1, v1: ALL_ITEMS.v1, w1: ALL_ITEMS.w1, a1: skip, x1: skip },
+      items: { sl1: ALL_ITEMS.sl1, s1: skip, e1: skip, q1: skip, l1: ALL_ITEMS.l1, v1: ALL_ITEMS.v1, w1: ALL_ITEMS.w1, a1: skip, x1: skip },
     });
   });
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +38,7 @@ afterEach(() => {
 
 describe('设置·标签', () => {
   it('每行显示使用数；删除确认写明会从几个任务上摘掉', async () => {
-    render(<LabelsSettings />);
+    render(<MemoryRouter><LabelsSettings /></MemoryRouter>);
     const row = (await screen.findByText('bug')).closest('tr') as HTMLElement;
     expect(within(row).getByText('labels.usageIssue(3)')).toBeTruthy();
     expect(within(screen.getByText('idle').closest('tr') as HTMLElement).getByText('labels.usageIssue(0)')).toBeTruthy();
@@ -51,7 +52,7 @@ describe('设置·标签', () => {
 
   it('新建标签弹窗有取色器，选的色值随创建一起提交', async () => {
     api.post.mockResolvedValue({});
-    render(<LabelsSettings />);
+    render(<MemoryRouter><LabelsSettings /></MemoryRouter>);
     await screen.findByText('bug');
     fireEvent.click(screen.getByRole('button', { name: /labels\.new/ }));
     const dialog = await screen.findByRole('dialog');

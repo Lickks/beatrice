@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -504,7 +504,7 @@ describe('LabelsSettings', () => {
 
   it('lists issue labels, switches to skill labels, and creates one in the current list', async () => {
     api.post.mockResolvedValue({});
-    render(<LabelsSettings />);
+    render(<MemoryRouter><LabelsSettings /></MemoryRouter>);
     expect(await screen.findByText('bug')).toBeTruthy();
     expect(screen.queryByText('infra')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /labels.scopes.skill/ }));
@@ -518,10 +518,16 @@ describe('LabelsSettings', () => {
       { name: 'ops', description: '', color: '#22c55e', resource_type: 'skill' }));
   });
 
+  it('opens the Skill label tab from the template install result', async () => {
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=labels&resource_type=skill']}><LabelsSettings /></MemoryRouter>);
+    expect(await screen.findByText('infra')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /labels.scopes.skill/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('renames and deletes a label from the row menu', async () => {
     api.patch.mockResolvedValue({});
     api.del.mockResolvedValue({});
-    render(<LabelsSettings />);
+    render(<MemoryRouter><LabelsSettings /></MemoryRouter>);
     await screen.findByText('bug');
     openMenu('labels.actions');
     fireEvent.click(await screen.findByRole('menuitem', { name: 'labels.edit' }));
@@ -539,7 +545,7 @@ describe('LabelsSettings', () => {
   });
 
   it('right-clicking a label row opens the same menu as 「…」', async () => {
-    render(<LabelsSettings />);
+    render(<MemoryRouter><LabelsSettings /></MemoryRouter>);
     fireEvent.contextMenu(await screen.findByText('bug'), { clientX: 5, clientY: 5 });
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['labels.edit', 'labels.delete']);
   });

@@ -11,7 +11,8 @@
     "workflow": "工作流",
     "quick_action": "快捷操作",
     "label": "任务标签",
-    "view": "共享视图"
+    "view": "共享视图",
+    "skill_label": "Skill 标签"
   },
   "count": {
     "employee_other": "{{count}} 名数字员工",
@@ -23,7 +24,8 @@
     "label_other": "{{count}} 个任务标签",
     "view_other": "{{count}} 个共享视图",
     "project_other": "{{count}} 个项目",
-    "goal_other": "{{count}} 个目标"
+    "goal_other": "{{count}} 个目标",
+    "skill_label_other": "{{count}} 个 Skill 标签"
   },
   "card": {
     "by": "{{name}} 发布",
@@ -44,11 +46,12 @@
     "depsTitle": "下面这些依赖没勾上，不勾的话装好后它们用不了：",
     "deps": {
       "employee": "数字员工「{{name}}」挂了 Skill：{{needs}}",
-      "squad": "小队「{{name}}」的队长：{{needs}}",
+      "squad": "小队「{{name}}」包含数字员工 {{needs}}",
       "autopilot": "自动化「{{name}}」的执行方：{{needs}}",
       "workflow": "「{{name}}」依赖 {{needs}}",
       "quick_action": "「{{name}}」依赖 {{needs}}",
-      "view": "「{{name}}」依赖 {{needs}}"
+      "view": "「{{name}}」依赖 {{needs}}",
+      "skill": "Skill「{{name}}」使用了标签 {{needs}}"
     },
     "addDeps": "一起勾上",
     "excluded": "这些不会进模板：环境变量的值（只保留变量名）、MCP 配置、GitLab 令牌、SSH 主机、项目资源（仓库、目录）、记忆；「指定成员」的使用名单也会清空。",
