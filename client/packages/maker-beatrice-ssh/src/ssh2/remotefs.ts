@@ -788,6 +788,7 @@ export function projectFiles(
     if (action === 'list') {
       const entries = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) => sftp.readdir(target, cb));
       return {
+        path: target,
         entries: entries.flatMap(({ filename, attrs }) => {
           const kind = resolvedTypeFromMode(attrs.mode);
           if (kind === 'link' || !filename || filename === '.' || filename === '..' || filename.includes('/')) return [];

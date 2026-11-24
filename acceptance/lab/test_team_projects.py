@@ -176,6 +176,36 @@ def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_acco
         assert target_sh(f"rm -rf '{root}'")[0] == 0
 
 
+@pytest.mark.case("W-1187")
+def test_pick_project_ssh_directory(me: Node, space: str, project: str, tmp_account) -> None:
+    from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+
+    browse = f"/spaces/{space}/project-ssh-directories"
+    resources = f"/projects/{project}/resources"
+    ref = {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password"}
+    home = f"/home/{TARGET_USER}"
+    folder = acc_name("ssh-folder")
+    try:
+        assert target_sh(f"mkdir '{home}/{folder}' && touch '{home}/{folder}/acc-file'")[0] == 0
+        draft = {"project_id": project, "ref": ref, "path": "~"}
+        result = must(me, "POST", browse, {**draft, "secret": TARGET_PASSWORD})
+        assert result["path"] == home and {"name": folder, "type": "dir"} in result["entries"]
+        assert must(me, "POST", browse, {"ref": ref, "path": "~", "secret": TARGET_PASSWORD})["path"] == home
+        assert must(me, "GET", resources) == []
+        machine = must(me, "POST", resources, {"kind": "ssh", "ref": ref, "secret": TARGET_PASSWORD})
+        edit = {**draft, "resource_id": machine["id"], "path": f"{home}/{folder}"}
+        assert must(me, "POST", browse, edit) == {"path": f"{home}/{folder}", "entries": []}
+        assert "dir" not in must(me, "GET", resources)[0]["ref"]
+
+        acct = tmp_account()
+        member = acct.login()
+        must(me, "POST", f"/spaces/{space}/members", {"user_id": acct.user_id, "role": "member"})
+        denied = team(member, "POST", browse, edit)
+        assert (denied.status, denied.code) == (403, "team_ssh_machine_forbidden")
+    finally:
+        assert target_sh(f"rm -rf '{home}/{folder}'")[0] == 0
+
+
 @pytest.mark.case("W-13")
 def test_progress_and_delete_keeps_issues(me: Node, space: str, project: str, tmp_account) -> None:
     issues = [must(me, "POST", f"/spaces/{space}/issues", {"title": acc_name("issue"), "project_id": project,

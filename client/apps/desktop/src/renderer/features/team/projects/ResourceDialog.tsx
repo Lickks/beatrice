@@ -23,13 +23,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AwbSshBrowseDialog } from '@/components/settings/AwbSshBrowseDialog';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import type { TeamRun } from '../issues/types';
-import { TeamApiError } from '../api';
+import { teamApi, TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
 import { sshHostCandidatesOptions, vcsConnectionsOptions, type HostCandidate } from '../query/pageQueries';
 import { Field, ProjectDialog } from './controls';
@@ -57,6 +58,7 @@ export function ResourceDialog({
   open,
   onOpenChange,
   spaceId,
+  projectId,
   initial,
   failure,
   onSubmit,
@@ -65,6 +67,7 @@ export function ResourceDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
+  projectId?: string;
   /** 能不能填 SSH 机器（见 canManageSshMachine）；不能就不出「SSH 机器」页签 */
   canManageSsh: boolean;
   /** 编辑时传入 */
@@ -78,6 +81,7 @@ export function ResourceDialog({
     <ProjectDialog open={open} onOpenChange={onOpenChange} title={initial ? t('resource.edit') : t('resource.add')}>
       <ResourceForm
         spaceId={spaceId}
+        projectId={projectId}
         initial={initial}
         failure={failure}
         onSubmit={onSubmit}
@@ -95,6 +99,7 @@ export function ResourceDialog({
  */
 export function ResourceForm({
   spaceId,
+  projectId,
   initial,
   failure,
   onSubmit,
@@ -105,6 +110,7 @@ export function ResourceForm({
   canManageSsh,
 }: {
   spaceId: string;
+  projectId?: string;
   initial?: TeamProjectResource;
   failure?: TeamRun;
   /** 能不能填 SSH 机器（见 canManageSshMachine）；不能就不出「SSH 机器」页签 */
@@ -126,6 +132,7 @@ export function ResourceForm({
   const [repoName, setRepoName] = useState('');
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
+  const [pickingDir, setPickingDir] = useState(false);
   const [svnUrl, setSvnUrl] = useState(str(ref, 'url'));
   const [sshHost, setSshHost] = useState(str(ref, 'host'));
   const initialPort = initial?.kind === 'ssh' && typeof (ref as { port?: number } | undefined)?.port === 'number' ? String((ref as { port: number }).port) : '22';
@@ -188,7 +195,16 @@ export function ResourceForm({
     };
   }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial, sshHost, port, sshUser, auth, secret, ref, initialPort]);
   // 本机文件夹还在打包上传（busy）时也算没填好：不然父弹窗点「创建」会建出一个空的共享文件夹
-  useEffect(() => onDraft?.(input, !!urlProblem || busy), [input, urlProblem, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => onDraft?.(input, !!urlProblem || busy || pickingDir), [input, urlProblem, busy, pickingDir]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sshInput = input?.kind === 'ssh' ? input : null;
+  const pickerHost = sshInput ? {
+    id: sshHost.trim(),
+    host: sshHost.trim(),
+    port: Number(port.trim() || '22'),
+    user: sshUser.trim(),
+    projects: [],
+  } : null;
 
   // 拉取失败过：Git 标地址；SVN 标地址。SSH 机器不当工作目录，不会拉取失败。改了那个字段就不再标
   const problemField = !failure || initial?.kind === 'ssh' ? null : initial?.kind === 'svn' ? 'svnUrl' : 'gitUrl';
@@ -382,9 +398,46 @@ export function ResourceForm({
             )}
           </Field>
           <Field label={t('resource.sshDir')} hint={t('resource.dirHint')}>
-            <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/srv/app" ariaLabel={t('resource.sshDir')} />
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/srv/app" ariaLabel={t('resource.sshDir')} />
+              </div>
+              <Button variant="secondary" size="sm" disabled={!pickerHost || busy} onClick={() => setPickingDir(true)}>
+                {t('resource.chooseSshDir')}
+              </Button>
+            </div>
           </Field>
         </>
+      )}
+
+      {pickingDir && sshInput && pickerHost && (
+        <AwbSshBrowseDialog
+          open
+          host={pickerHost}
+          onOpenChange={setPickingDir}
+          picker={{
+            title: t('resource.chooseSshDir'),
+            hint: t('resource.chooseSshDirHint'),
+            confirmLabel: t('resource.useSshDir'),
+            initialPath: dir.trim().startsWith('/') ? dir.trim() : '',
+            list: async (path) => {
+              try {
+                return await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/project-ssh-directories`, {
+                  project_id: projectId ?? initial?.project_id,
+                  resource_id: initial?.kind === 'ssh' ? initial.id : undefined,
+                  ref: { host: pickerHost.host, port: pickerHost.port, user: pickerHost.user, auth },
+                  secret: sshInput.secret,
+                  path,
+                });
+              } catch (error) {
+                const key = error instanceof TeamApiError && error.code === 'team_project_ssh_host_key_changed'
+                  ? 'files.error.team_project_ssh_host_key_changed' : 'files.error.team_project_ssh_unavailable';
+                throw new Error(t(key));
+              }
+            },
+            select: setDir,
+          }}
+        />
       )}
 
       {choice === 'svn' && (

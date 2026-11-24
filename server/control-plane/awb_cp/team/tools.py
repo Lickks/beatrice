@@ -1556,7 +1556,7 @@ _RESOURCE_PROPS = {
     "ref": _p("object", "awb: {source: shared} for the project's shared folder (one per project; files are managed "
               "with the project_file_* tools), {source: git, git_url, ref?} for an existing repository, or {source: "
               "new, name?} to create a new private repository on the team space's GitLab (add only); ssh: {host, port?, user, auth (password or key), dir?} "
-              "where dir is the usual absolute directory employees start in; the machine's id in beatrice_ssh "
+              "where dir is the usual absolute directory employees start in (people can choose it in the resource form); the machine's id in beatrice_ssh "
               "becomes user@host (with :port when not 22)"),
     "secret": _p("string", "ssh only: the password, or the private key text. Required when adding, and when changing "
                  "the host, port, user or auth; leave it out to keep the saved one. Never returned. Only team-space "

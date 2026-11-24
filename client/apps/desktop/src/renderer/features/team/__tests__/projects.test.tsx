@@ -1306,6 +1306,32 @@ describe('ResourceDialog', () => {
     );
   });
 
+  it('picks a remote directory and only saves it with the resource form', async () => {
+    const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
+    fireEvent.change(screen.getByLabelText('resource.sshHost'), { target: { value: 'lab' } });
+    fireEvent.change(screen.getByLabelText('resource.sshUser'), { target: { value: 'deploy' } });
+    const choose = screen.getByRole('button', { name: 'resource.chooseSshDir' }) as HTMLButtonElement;
+    expect(choose.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('resource.auth.password'), { target: { value: 'pw' } });
+    api.post.mockResolvedValueOnce({ path: '/home/deploy', entries: [{ name: 'app', type: 'dir' }] })
+      .mockResolvedValueOnce({ path: '/home/deploy/app', entries: [] });
+    fireEvent.click(choose);
+    fireEvent.click(await screen.findByRole('button', { name: 'app' }));
+    const confirm = screen.getByRole('button', { name: 'resource.useSshDir' }) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('resource.sshDir') as HTMLInputElement).value).toBe('/home/deploy/app');
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/project-ssh-directories', expect.objectContaining({
+      path: '~', secret: 'pw', ref: { host: 'lab', port: 22, user: 'deploy', auth: 'password' },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'action.save' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      ref: { host: 'lab', port: 22, user: 'deploy', auth: 'password', dir: '/home/deploy/app' },
+    })));
+  });
+
   it('a private key is pasted into a multi-line box', async () => {
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));

@@ -32,7 +32,16 @@ interface Props {
   /** 多主机入口(如新会话下拉「添加远程项目」):传了就在标题下渲染主机下拉。 */
   hosts?: AwbSshBrowseHost[];
   onOpenChange: (open: boolean) => void;
-  onAdded: () => Promise<void> | void;
+  onAdded?: () => Promise<void> | void;
+  /** Directory-only use in a form, with its own connection credentials. */
+  picker?: {
+    title: string;
+    hint: string;
+    confirmLabel: string;
+    initialPath: string;
+    list: (path: string) => Promise<unknown>;
+    select: (path: string) => void;
+  };
   /** `ssh_project_add` 成功后的回调,带 (hostId, dir) 供调用方绑草稿等。 */
   onProjectAdded?: (hostId: string, dir: string) => void | Promise<void>;
 }
@@ -55,6 +64,7 @@ export function AwbSshBrowseDialog({
   onOpenChange,
   onAdded,
   onProjectAdded,
+  picker,
 }: Props) {
   const { t } = useTranslation();
   const pathInputRef = useRef<HTMLInputElement>(null);
@@ -92,7 +102,7 @@ export function AwbSshBrowseDialog({
       setLoading(true);
       setError(null);
       try {
-        const raw = await rpc('ssh_fs_list', { host: targetHostId, path: targetPath });
+        const raw = picker ? await picker.list(targetPath) : await rpc('ssh_fs_list', { host: targetHostId, path: targetPath });
         if (mySeq !== requestSeqRef.current) return;
         const parsed = parseSshListResult(raw, targetPath);
         const resolved = normalizeProjectDir(parsed.path) || '/';
@@ -107,7 +117,7 @@ export function AwbSshBrowseDialog({
         if (mySeq === requestSeqRef.current) setLoading(false);
       }
     },
-    [t],
+    [picker, t],
   );
 
   // 打开时同步到初始主机。多台主机的新会话入口(hosts, host=null)先停在「选择主机」态,
@@ -119,13 +129,13 @@ export function AwbSshBrowseDialog({
     const initialId = !pickHost ? (host?.id ?? hostList[0]?.id ?? '') : '';
     setSelectedHostId(initialId);
     requestSeqRef.current += 1;
-    setPath('');
+    setPath(picker?.initialPath || '');
     setListedPath('');
     setRawEntries([]);
     setError(null);
     setShowHidden(false);
     setBusy(false);
-    if (initialId) void listDir(initialId, '~');
+    if (initialId) void listDir(initialId, picker?.initialPath || '~');
     // 只在 open / 外部 host / hostList 首项变化时重列;切主机走 handleHostChange。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, host?.id]);
@@ -153,6 +163,13 @@ export function AwbSshBrowseDialog({
 
   const addProject = useCallback(async () => {
     if (!hostId) return;
+    if (picker) {
+      if (listedPath && path === listedPath && !error) {
+        picker.select(listedPath);
+        onOpenChange(false);
+      }
+      return;
+    }
     const target = normalizeProjectDir(path);
     if (!target) {
       setError(t('settings.remoteControl.awbHosts.browseDialog.pathEmpty'));
@@ -176,7 +193,7 @@ export function AwbSshBrowseDialog({
       }
       await rpc('ssh_project_add', { host: hostId, dir: resolved });
       toast.success(t('settings.remoteControl.awbHosts.browseDialog.added'));
-      await onAdded();
+      await onAdded?.();
       await onProjectAdded?.(hostId, resolved);
       onOpenChange(false);
     } catch (err) {
@@ -184,18 +201,20 @@ export function AwbSshBrowseDialog({
     } finally {
       setBusy(false);
     }
-  }, [existingDirs, hostId, onAdded, onOpenChange, onProjectAdded, path, t]);
+  }, [existingDirs, hostId, onAdded, onOpenChange, onProjectAdded, path, t, picker, listedPath, error]);
 
   const hostLabel = activeHost
     ? `${activeHost.user}@${activeHost.host}:${activeHost.port}`
     : '';
 
+  const cannotConfirm = busy || loading || !hostId || !path.trim() || Boolean(picker && (path !== listedPath || error));
+
   return (
     <Dialog.Root open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-scrim fixed inset-0 z-50" />
+        <Dialog.Overlay className={cn('modal-scrim fixed inset-0', picker ? 'z-[10001]' : 'z-50')} />
         <Dialog.Content
-          className="modal-panel fixed left-1/2 top-1/2 z-50 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col"
+          className={cn('modal-panel fixed left-1/2 top-1/2 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col', picker ? 'z-[10001]' : 'z-50')}
           style={{ maxHeight: '88vh' }}
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
           onInteractOutside={(e) => e.preventDefault()}
@@ -219,7 +238,7 @@ export function AwbSshBrowseDialog({
                 className="text-15 font-medium"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {t('settings.remoteControl.awbHosts.browseDialog.title')}
+                {picker?.title ?? t('settings.remoteControl.awbHosts.browseDialog.title')}
                 {activeHost ? ` · ${activeHost.id}` : ''}
               </Dialog.Title>
               <Dialog.Close asChild disabled={busy}>
@@ -235,7 +254,7 @@ export function AwbSshBrowseDialog({
               </Dialog.Close>
             </div>
             <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>
-              {t('newChat.addRemoteProject.hint')}
+              {picker?.hint ?? t('newChat.addRemoteProject.hint')}
             </p>
           </div>
 
@@ -434,16 +453,16 @@ export function AwbSshBrowseDialog({
             <button
               type="button"
               onClick={() => void addProject()}
-              disabled={busy || loading || !hostId || !path.trim()}
+              disabled={cannotConfirm}
               className={cn(
                 'inline-flex min-w-[96px] items-center justify-center gap-1 rounded-full px-6 py-2.5 text-13 font-medium',
                 'bg-[var(--confirm-btn-primary-bg)] text-[var(--confirm-btn-primary-text)]',
-                (busy || loading || !hostId || !path.trim()) &&
+                cannotConfirm &&
                   'cursor-not-allowed opacity-60 hover:bg-[var(--confirm-btn-primary-bg)]',
               )}
             >
               {busy ? <Loader2 size={12} className="animate-spin" /> : null}
-              {t('settings.remoteControl.awbHosts.browseDialog.add')}
+              {picker?.confirmLabel ?? t('settings.remoteControl.awbHosts.browseDialog.add')}
             </button>
           </div>
         </Dialog.Content>

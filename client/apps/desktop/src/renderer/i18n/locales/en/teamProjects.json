@@ -163,6 +163,9 @@
       "key": "Private key"
     },
     "secretKeepHint": "Leave empty to keep the saved one; re-enter it if you change the address, port, user or sign-in method.",
+    "chooseSshDir": "Choose directory",
+    "chooseSshDirHint": "Browse the remote machine to select a starting directory.",
+    "useSshDir": "Use this directory",
     "sshDir": "Usual directory (optional)",
     "dirHint": "Where agents start when they connect. Absolute path on the remote machine.",
     "label": "Label (optional)",
