@@ -148,7 +148,7 @@ export function extractPlainText(content: unknown): string {
 
 function isStringifyUserContentEnvelope(
   value: unknown,
-): value is { text: string } {
+): value is { text: string; images: unknown[]; files: unknown[] } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return typeof record.text === 'string'
@@ -237,7 +237,7 @@ function describeHandoffAttachments(content: unknown): string {
     try { envelope = JSON.parse(content); } catch { return ''; }
   }
   if (!isStringifyUserContentEnvelope(envelope)) return '';
-  const { images, files } = envelope as { images: unknown[]; files: unknown[] };
+  const { images, files } = envelope;
   const clean = (value: unknown): string =>
     typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f\[\]]/g, ' ').trim() : '';
   const references = [...images.map(entry => ({ kind: 'image', entry })), ...files.map(entry => ({ kind: 'file', entry }))]

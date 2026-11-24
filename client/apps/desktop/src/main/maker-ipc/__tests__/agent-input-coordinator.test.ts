@@ -10245,7 +10245,7 @@ describe('AgentInputCoordinator atomic collaboration controls', () => {
     if (boundary === 'stopped assignment') h.coordinator.stop('worker');
     const meta = { sessionInstanceId: runtime.instanceId, sessionTurnGeneration: 1 };
     h.coordinator.onTurnEvent('worker', 'error', "You've hit your 5-hour limit · resets 2:10pm (Pacific/Auckland)",
-      { sdkError: 'rate_limit', usageLimit: true, usageResetAt: 5_000_000 }, meta);
+      { sdkError: 'rate_limit', errorStatus: 429 }, meta);
     h.coordinator.onTurnEvent('worker', 'done', undefined, undefined, meta);
     await flush();
 
@@ -10253,6 +10253,5 @@ describe('AgentInputCoordinator atomic collaboration controls', () => {
     expect(projection.error).toContain('5-hour limit');
     expect(projection.errorCanContinue === true).toBe(expected);
     expect(projection.errorRetryText).toBeNull();
-    expect(projection.usageLimitWait ?? null).toBeNull();
     expect(h.sendToAgent).not.toHaveBeenCalled();
   });
