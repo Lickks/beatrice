@@ -125,7 +125,7 @@ start() {
   local cache=$HOME/beatrice-desktop-linux/cache
   mkdir -p "$cache/electron-gyp"
   docker build -q -t "$image" --build-arg "NPM_REGISTRY=${npm_config_registry:-http://10.0.9.226:4873}" - < "$repo/acceptance/ci/Dockerfile.linux-desktop"
-  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" --shm-size 256m \
+  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" \
     -v "$PWD/acceptance/ci/linux_selftest_window.mjs:/opt/selftest-window.mjs:ro" \
     -v "$repo:/workspace" -v "$state:/selftest" -v "$cache:/cache" -v "$cache/electron-gyp:/tmp/.electron-gyp" -w /workspace \
     -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun \
@@ -143,7 +143,7 @@ start() {
         mkdir -p apps/desktop/node_modules
         ln -s ../../../node_modules/electron apps/desktop/node_modules/electron
       fi
-      exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
+      exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox --disable-dev-shm-usage
     '
 }
 probe() { docker exec "$name" node /opt/selftest-window.mjs "$sha" "$@"; }
