@@ -1949,13 +1949,17 @@ def parse_oauth_usage_response(data: Any, *, now_ms: int) -> dict[str, Any] | No
             window = _parse_legacy_window(raw)
             if window:
                 scoped.append({**window, "modelDisplayName": display_name, "modelId": None})
-    if five_hour is None and seven_day is None and not scoped:
+    extra_usage = _parse_extra_usage(data.get("extra_usage"))
+    has_extra_reading = extra_usage is not None and extra_usage["isEnabled"] and (
+        extra_usage["usedCredits"] is not None or extra_usage["utilization"] is not None
+    )
+    if five_hour is None and seven_day is None and not scoped and not has_extra_reading:
         return None
     return {
         "fiveHour": five_hour,
         "sevenDay": seven_day,
         "scoped": scoped,
-        "extraUsage": _parse_extra_usage(data.get("extra_usage")),
+        "extraUsage": extra_usage,
         "source": "oauth-endpoint",
         "updatedAt": now_ms,
     }

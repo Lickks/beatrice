@@ -4857,6 +4857,8 @@
     "noWindows": "No quota window data available",
     "limitRejected": "Plan limit reached; requests may be rejected",
     "limitWarning": "Approaching plan limit",
+    "extraUsageUtilization": "Extra usage used {{percent}}%",
+    "extraUsageUnused": "No extra usage yet",
     "extraUsageEnabled": "Extra usage enabled",
     "sharedNodeNote": "Shared node subscription",
     "costLine": "Cost this message: {{cost}}",
@@ -6924,6 +6926,7 @@
     },
     "unreadFailedScheduleBanner": {
       "text": "Some scheduled runs did not finish. Check the run history.",
+      "preRunBlocked": "The pre-run check failed. This run did not start.",
       "precheck": "Automatic checks are temporarily blocked.",
       "rateLimited": "Automatic checks are temporarily blocked by a request rate limit.",
       "dismissTitle": "Dismiss past failure notice"
@@ -10400,6 +10403,9 @@
     "turnsWithMax": "{{used}} / {{max}} turns",
     "clear": "Clear goal",
     "pause": "Pause goal",
+    "blockedTurnFailed": "This turn failed.",
+    "blockedReasonUnknown": "No specific reason was provided for this block.",
+    "blockedNextStep": "You can add information in this task. After addressing the cause, click “{{action}}” to continue.",
     "resume": "Resume goal",
     "tokensTooltip": "{{used}} / {{budget}} tokens used",
     "tokensUsedLabel": "{{used}} tokens used",

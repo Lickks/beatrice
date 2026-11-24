@@ -955,6 +955,20 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(status.status, "host_store_readonly")
         self.assertIn("不可写", str(status.error))
 
+    def test_parse_oauth_usage_with_only_extra_usage(self) -> None:
+        snapshot = engine_auth.parse_oauth_usage_response(
+            {"extra_usage": {"is_enabled": True, "used_credits": 0, "monthly_limit": None}},
+            now_ms=1,
+        )
+        assert snapshot is not None
+        assert snapshot["fiveHour"] is None
+        assert snapshot["sevenDay"] is None
+        assert snapshot["extraUsage"]["usedCredits"] == 0
+        assert snapshot["extraUsage"]["monthlyLimit"] is None
+        assert engine_auth.parse_oauth_usage_response(
+            {"extra_usage": {"is_enabled": True}}, now_ms=1
+        ) is None
+
     def test_parse_oauth_usage_limits_schema(self) -> None:
         snapshot = engine_auth.parse_oauth_usage_response(
             {

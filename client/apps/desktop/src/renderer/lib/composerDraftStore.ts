@@ -21,7 +21,7 @@
  * - `getDraft` is called by `useAttachments` and `ChatInput` after the
  *   sessionId switches, to restore whatever the user left in the new session.
  * - `clearDraft` is called from `dispatchSend` (after a successful send) and
- *   from the session delete/archive flow in `CCAgentSidebarUpper` (to avoid
+ *   from the session deletion flow in `CCAgentSidebarUpper` (to avoid
  *   the Map holding orphan entries for sessions that no longer exist).
  *
  * Why a separate module instead of expanding `makerChatStore`:
@@ -93,7 +93,7 @@ export interface RemoteOptimisticDraftSnapshot {
  * Process-local discard boundary captured by async composer work. A successful
  * send uses `clearDraft` and deliberately does not invalidate this token:
  * files added while the send is settling are newer composer input. Explicit
- * discard (session delete/archive) advances the generation so late work can
+ * discard (session deletion) advances the generation so late work can
  * recycle its files instead of resurrecting the removed draft.
  */
 export interface ComposerDraftDiscardToken {
@@ -452,7 +452,7 @@ export function saveDraft(
  *
  * Call sites:
  * - After successful send (the composer is already cleared).
- * - When a session is deleted or archived (avoid Map leak).
+ * - When a session is deleted (archiving keeps the draft).
  */
 export function clearDraft(sessionId: string): void {
   const key = draftKey(sessionId);

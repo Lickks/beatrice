@@ -4853,6 +4853,8 @@
     "noWindows": "할당량 구간 데이터가 없습니다",
     "limitRejected": "플랜 한도에 도달하여 요청이 거부될 수 있습니다",
     "limitWarning": "플랜 한도에 근접했습니다",
+    "extraUsageUtilization": "추가 사용량 {{percent}}% 사용",
+    "extraUsageUnused": "아직 추가 사용량 없음",
     "extraUsageEnabled": "추가 사용량 활성화됨",
     "sharedNodeNote": "노드 공유 구독",
     "costLine": "이번 메시지 비용: {{cost}}",
@@ -6915,6 +6917,7 @@
     },
     "unreadFailedScheduleBanner": {
       "text": "일부 예약 작업이 완료되지 않았습니다. 실행 기록을 확인하세요.",
+      "preRunBlocked": "실행 전 검사에 실패해 이번 실행이 시작되지 않았습니다.",
       "precheck": "자동 확인이 일시적으로 차단되었습니다.",
       "rateLimited": "요청 한도 초과로 자동 확인이 일시적으로 차단되었습니다.",
       "dismissTitle": "지난 실패 알림 닫기"
@@ -10379,6 +10382,9 @@
     "turnsWithMax": "{{used}} / {{max}} 턴",
     "clear": "목표 지우기",
     "pause": "목표 일시중지",
+    "blockedTurnFailed": "이번 턴을 실행하지 못했습니다.",
+    "blockedReasonUnknown": "진행이 막힌 구체적인 이유가 제공되지 않았습니다.",
+    "blockedNextStep": "현재 작업에 정보를 추가할 수 있습니다. 원인을 해결한 후 “{{action}}” 버튼을 눌러 계속할 수 있습니다.",
     "resume": "목표 재개",
     "tokensTooltip": "{{used}} / {{budget}} 토큰 사용",
     "tokensUsedLabel": "{{used}} 토큰 사용",

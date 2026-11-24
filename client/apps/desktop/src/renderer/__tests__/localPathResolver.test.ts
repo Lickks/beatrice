@@ -27,6 +27,7 @@ import {
   peekResolveLocalPathSmart,
   resolveKnownLocalFileHref,
   resolveLocalPath,
+  normalizeMarkdownImageSrc,
   resolveLocalPathSmart,
   resolveLocalPathSmartCached,
   resolveToolFilePath,
@@ -596,5 +597,13 @@ describe('toLocalFileUrl', () => {
     expect(toLocalFileUrl('/abs/icon image.png', '12:34.5')).toBe(
       'xdt-file://local/?path=%2Fabs%2Ficon%20image.png&v=12%3A34.5',
     );
+  });
+});
+
+describe('Windows file URL authority', () => {
+  it('keeps host paths separate from the workspace and skips automatic image loads', () => {
+    expect(resolveLocalPath('file://nas/share/a.pdf', 'C:\\repo')).toBe('\\\\nas\\share\\a.pdf');
+    expect(resolveLocalPath('file://localhost/C:/a.pdf', 'C:\\repo')).toBe('C:/a.pdf');
+    expect(normalizeMarkdownImageSrc('file://nas/share/a.png', 'C:\\repo', true)).toBeUndefined();
   });
 });

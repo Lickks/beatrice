@@ -6699,6 +6699,7 @@
     "unreadFailedScheduleBanner": {
       "dismissTitle": "關閉歷史失敗提示",
       "rateLimited": "自動檢查暫時受阻：請求限流。",
+      "preRunBlocked": "啟動前檢查未通過，本輪未開始。",
       "precheck": "自動檢查暫時受阻。",
       "text": "此前有定時任務未完成，可查看執行記錄。"
     },
@@ -8635,6 +8636,8 @@
     "dailyLabel": "每日軟限額",
     "usedPercent": "已用 {{percent}}%",
     "waiting": "等待配額資料更新。",
+    "extraUsageUtilization": "額外用量已使用 {{percent}}%",
+    "extraUsageUnused": "尚未使用額外額度",
     "extraUsageEnabled": "額外用量已啟用",
     "modelWeeklyLabel": "{{model}} 週限",
     "valueLine": "本輪 token 價值：{{cost}}",
@@ -10327,6 +10330,9 @@
     "turnsWithMax": "{{used}} / {{max}} 輪",
     "clear": "清除目標",
     "pause": "暫停目標",
+    "blockedTurnFailed": "本輪執行失敗。",
+    "blockedReasonUnknown": "未提供具體受阻原因。",
+    "blockedNextStep": "可在目前任務中補充資訊；處理受阻原因後，點擊「{{action}}」繼續。",
     "resume": "繼續目標",
     "tokensTooltip": "已用 {{used}} / 上限 {{budget}} tokens",
     "tokensUsedLabel": "已用 {{used}} tokens",

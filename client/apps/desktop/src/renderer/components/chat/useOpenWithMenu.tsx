@@ -118,8 +118,9 @@ export async function openHtmlFileByPreference(
   absPath: string,
   t: TFunction,
   navigateForSidebar?: (() => Promise<void>) | null,
+  forceSystemBrowser = false,
 ): Promise<void> {
-  if (getLinkOpenPreference('local') === 'sidebar') {
+  if (!forceSystemBrowser && getLinkOpenPreference('local') === 'sidebar') {
     await openInSidebar(sessionId, pathToFileUrl(absPath), t, navigateForSidebar);
     return;
   }

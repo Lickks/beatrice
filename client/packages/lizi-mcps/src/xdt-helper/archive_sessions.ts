@@ -53,7 +53,7 @@ export interface ArchiveSessionsDeps {
 
 const ARCHIVE_DESCRIPTION =
   `批量归档 ${BRAND_NAME} 历史对话/session(把 status 置为 archived,从侧栏 active 列表移出)。` +
-  '归档可逆、不删数据,要恢复用 unarchive_sessions；已删除的 session 不能归档或恢复。' +
+  '归档可逆，保留会话数据和未发送的草稿，要恢复用 unarchive_sessions；已删除的 session 不能归档或恢复。' +
   '适合"清理已完成/过期会话"。' +
   '建议先用 history/list_sessions 找到目标 session_id。' +
   '失败码: NOT_FOUND(某些 id 不存在,整批不写) / PRECONDITION_FAILED(目标已删除) / NO_SESSION_CONTEXT / HOST_NOT_READY / INVALID_ARGS。';

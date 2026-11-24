@@ -1,3 +1,5 @@
+import { observeHostTheme, readHostColorScheme } from '@/beatrice-brain/ghostPanelTheme';
+import { findMcpAppBackdropColor } from './mcpAppBackdrop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Maximize2 } from 'lucide-react';
@@ -72,6 +74,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
   const root = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<McpAppController | undefined>(undefined);
   const updateContextRef = useRef<() => void>(undefined);
+  const paintBackdropRef = useRef<() => void>(undefined);
   const retentionKey = useRef({}).current;
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<ReturnType<typeof mcpAppFailureKey>>();
@@ -258,6 +261,15 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       } else controller.receive(message);
     };
     window.addEventListener('message', receive);
+    const paintBackdrop = () => {
+      if (!frame || !localViewId) return;
+      frame.style.backgroundColor = findMcpAppBackdropColor(element);
+      frame.contentWindow?.postMessage(
+        { type: 'cindy:sandbox-color-scheme', scheme: readHostColorScheme() },
+        `cindy-mcp-app://${localViewId}`,
+      );
+    };
+    paintBackdropRef.current = paintBackdrop;
     const readContext = () => hostContext(localeRef.current, element, modeRef.current === 'fullscreen');
     let lastContext = JSON.stringify(readContext());
     const update = () => {
@@ -289,7 +301,9 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
           "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-write 'none'",
         );
         frame.style.cssText = 'width:100%;height:100%;display:block;border:0;opacity:0;pointer-events:none';
-        frame.src = `cindy-mcp-app://${localViewId}/sandbox`;
+        frame.src = `cindy-mcp-app://${localViewId}/sandbox?scheme=${readHostColorScheme()}`;
+        frame.style.backgroundColor = findMcpAppBackdropColor(element);
+        frame.addEventListener('load', paintBackdrop);
         element.appendChild(frame);
         fallbackTimer = window.setTimeout(reveal, 1_500);
         update();
@@ -298,10 +312,9 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
         fail(error);
         void controller.close().catch(() => {});
       });
-    const themeObserver = new MutationObserver(update);
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style', 'data-theme'],
+    const stopThemeObserver = observeHostTheme(() => {
+      paintBackdrop();
+      update();
     });
     const sizeObserver = new ResizeObserver(update);
     sizeObserver.observe(element);
@@ -310,10 +323,12 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       clearTimers();
       controllerRef.current = undefined;
       updateContextRef.current = undefined;
+      paintBackdropRef.current = undefined;
       // Notify before hiding the frame; close() retains the View until the
       // teardown response arrives or the bounded wait expires.
       controller.prepareNativeClose();
-      themeObserver.disconnect();
+      stopThemeObserver();
+      frame?.removeEventListener('load', paintBackdrop);
       sizeObserver.disconnect();
       // Atomic move preserves the Chromium frame during its bounded teardown handshake.
       if (frame) {
@@ -362,6 +377,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
     };
   }, [mode]);
   useLayoutEffect(() => { updateContextRef.current?.(); }, [locale, mode]);
+  useLayoutEffect(() => { paintBackdropRef.current?.(); }, [mode]);
   const isFullscreen = mode === 'fullscreen';
   const fullscreenLabel = t(isFullscreen ? 'mcpApps.exitFullscreen' : 'mcpApps.openFullscreen');
   return (
@@ -370,7 +386,7 @@ export function McpAppCard({ sessionId, clientId, title, customMcpName, fallback
       open
       className={
         isFullscreen
-          ? 'fixed inset-4 z-50 m-0 flex h-auto max-h-none w-auto max-w-none flex-col rounded-xl border border-border bg-[var(--surface-elevated)] p-0 text-inherit backdrop:bg-transparent'
+          ? 'mcp-app-fullscreen fixed inset-4 z-50 m-0 flex h-auto max-h-none w-auto max-w-none flex-col rounded-xl border border-border bg-[var(--surface-elevated)] p-0 text-inherit'
           : `static mx-0 my-3 w-full max-w-none overflow-hidden rounded-xl bg-transparent p-0 text-inherit ${border ? 'border border-border' : 'border-0'}`
       }
       role={isFullscreen ? 'dialog' : 'region'}

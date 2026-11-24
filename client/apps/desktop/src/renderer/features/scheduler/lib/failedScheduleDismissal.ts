@@ -8,15 +8,16 @@ export interface FailedScheduleRunSnapshot {
   autoResumeFailed?: boolean;
   /** 只决定提示文案（前置检查受阻 / 限流 / 执行失败），不参与先后比较。 */
   failureKind?: 'precheck' | 'rate-limit' | 'execution';
+  preRunBlocked?: true;
 }
 
 export function scheduleFailureMessageKey(
-  run: Pick<FailedScheduleRunSnapshot, 'failureKind'>,
-): 'text' | 'precheck' | 'rateLimited' {
+  run: Pick<FailedScheduleRunSnapshot, 'failureKind' | 'preRunBlocked'>,
+): 'text' | 'precheck' | 'preRunBlocked' | 'rateLimited' {
   return run.failureKind === 'rate-limit'
     ? 'rateLimited'
     : run.failureKind === 'precheck'
-      ? 'precheck'
+      ? run.preRunBlocked ? 'preRunBlocked' : 'precheck'
       : 'text';
 }
 

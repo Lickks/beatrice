@@ -2802,7 +2802,6 @@ function ExpandedView({
           await sessionService.setStatus(session.id, 'archived');
           patchLocal(session.id, { status: 'archived', pinnedAt: null });
           makerChatStore.purgeSession(session.id);
-          discardComposerDraft(session.id);
         } catch (err) {
           log.error('[remove ssh project] archive failed', err);
         }
@@ -3390,7 +3389,6 @@ function ExpandedView({
             patchLocal(session.id, { status: 'archived', pinnedAt: null });
           }
           makerChatStore.purgeSession(session.id);
-          discardComposerDraft(session.id);
         } catch (err) {
           log.error('[bulk session archive]', err);
           failed.push(session.id);

@@ -183,6 +183,10 @@ function defaultTarget(): HiddenAnimationGateTarget {
   return { document, window: window as Window & GateWindow };
 }
 
+export function isWindowHidden(): boolean {
+  return (window as Window & GateWindow).__xdtHiddenAnimationGateLastHidden ?? false;
+}
+
 export function installHiddenAnimationGate(
   target: HiddenAnimationGateTarget = defaultTarget(),
 ): () => void {

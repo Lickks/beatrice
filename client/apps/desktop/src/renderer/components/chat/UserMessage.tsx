@@ -1296,9 +1296,9 @@ export function UserMessage({
         userSendAt: session.userSendAt,
       });
       // Force chat store to re-fetch messages (server filters rewind_at).
-      makerChatStore.reloadMessages(sessionId);
+      makerChatStore.reloadMessages(sessionId, { rewindFromClientId: messageClientId });
     },
-    [sessionId, bubbleBody, quoteDraftDocument, images, files],
+    [sessionId, messageClientId, bubbleBody, quoteDraftDocument, images, files],
   );
 
   // 第一条 user 消息没有可作为锚点的 prior assistant uuid → 后端必抛

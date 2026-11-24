@@ -161,6 +161,7 @@ import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js
 import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
+import { normalizeClaudeContextUsage } from './context-usage.js';
 import { translateSdkMessage, newRuntimeState, beginClaudeConversationTurn, newClaudeTurnState, type TurnState, type RuntimeState } from './translator.js';
 import { classifyBackgroundCommand, type BackgroundCommandKind } from './background-command-kind.js';
 import { resetClaudeGenerationTiming } from './generation-timing.js';
@@ -6542,7 +6543,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         const usage = await getContextUsage.call(q) as import('../../types/context-usage.js').ContextUsageData;
         return {
-          ...usage,
+          ...normalizeClaudeContextUsage(usage),
           cacheStats: usageTracker.getCacheStats(),
         };
       },

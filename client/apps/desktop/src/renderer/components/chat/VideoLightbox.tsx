@@ -64,11 +64,7 @@ export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
     const el = videoRef.current;
     if (!el) return;
     if (!el.hasAttribute('src')) el.setAttribute('src', currentSrc.current);
-    const unregister = registerMedia(el);
-    return () => {
-      unregister();
-      releaseVideo(el);
-    };
+    return registerMedia(el);
   }, []);
 
   useEffect(() => {

@@ -18,6 +18,7 @@ export interface ScheduleSidebarIndexRun {
   autoResumeFailed?: boolean;
   /** 仅 failed / interrupted 携带：失败分类与是否已被之后的运行证实恢复。 */
   failureKind?: 'precheck' | 'rate-limit' | 'execution';
+  preRunBlocked?: true;
   failureRecovered?: boolean;
 }
 

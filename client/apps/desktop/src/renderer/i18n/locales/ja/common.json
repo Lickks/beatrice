@@ -4853,6 +4853,8 @@
     "noWindows": "クォータ期間のデータはありません",
     "limitRejected": "プランの上限に到達しました。リクエストが拒否される可能性があります",
     "limitWarning": "プランの上限に近づいています",
+    "extraUsageUtilization": "追加使用量 {{percent}}% を使用",
+    "extraUsageUnused": "追加使用量はまだありません",
     "extraUsageEnabled": "追加使用量が有効です",
     "sharedNodeNote": "ノード共有サブスクリプション",
     "costLine": "このメッセージの消費: {{cost}}",
@@ -6915,6 +6917,7 @@
     },
     "unreadFailedScheduleBanner": {
       "text": "一部の自動実行が完了しませんでした。実行履歴をご確認ください。",
+      "preRunBlocked": "実行前のチェックに失敗しました。今回の実行は開始されていません。",
       "precheck": "自動チェックが一時的に停止しています。",
       "rateLimited": "リクエスト制限により自動チェックが一時的に停止しています。",
       "dismissTitle": "過去の失敗通知を閉じる"
@@ -10379,6 +10382,9 @@
     "turnsWithMax": "{{used}} / {{max}} ターン",
     "clear": "目標をクリア",
     "pause": "目標を一時停止",
+    "blockedTurnFailed": "このターンの実行に失敗しました。",
+    "blockedReasonUnknown": "停止した具体的な理由は示されていません。",
+    "blockedNextStep": "このタスクで情報を補足できます。原因に対処した後、「{{action}}」で続行できます。",
     "resume": "目標を再開",
     "tokensTooltip": "{{used}} / {{budget}} トークン使用",
     "tokensUsedLabel": "{{used}} トークン使用",

@@ -183,6 +183,7 @@ export function extractAgentIslandPromptText(content: unknown): string | null {
 
 interface Turn {
   userText: string;
+  attachmentReferences?: string;
   /** 轮内按序的展示行(assistant 文本 / 工具行 / 错误行)。 */
   detailLines: string[];
   /** 轮内最后一段 assistant 文本(提要区用)。 */
@@ -228,6 +229,36 @@ function extractWorkState(messages: HandoffSourceMessage[]): WorkState {
   };
 }
 
+/** Retain managed references without reading files or forwarding a local path. */
+function describeHandoffAttachments(content: unknown): string {
+  let envelope: unknown = content;
+  if (typeof content === 'string' && content.trimStart().startsWith('{')) {
+    try { envelope = JSON.parse(content); } catch { return ''; }
+  }
+  if (!isStringifyUserContentEnvelope(envelope)) return '';
+  const { images, files } = envelope as { images: unknown[]; files: unknown[] };
+  const clean = (value: unknown): string =>
+    typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f\[\]]/g, ' ').trim() : '';
+  const references = [...images.map(entry => ({ kind: 'image', entry })), ...files.map(entry => ({ kind: 'file', entry }))]
+    .flatMap(({ kind, entry }) => {
+      if (typeof entry !== 'object' || entry === null) return [];
+      const item = entry as Record<string, unknown>;
+      const name = clean(item.originalName ?? item.name ?? item.fileName)
+        .split(/[\\/]/).pop()?.slice(0, 120);
+      const url = [item.url, item.mediaId, item.mediaUrl].find((value): value is string =>
+        typeof value === 'string' && value.length <= 300 &&
+        /^(?:cindy-media|xdt-image):\/\/[^\s\[\]]+$/.test(value));
+      if (!name && !(kind === 'image' && url)) return [];
+      return [kind === 'image' && url
+        ? `image ${name ?? ''} (${url})`
+        : `${kind} ${name}`];
+    });
+  if (!references.length) return '';
+  const shown = references.slice(0, 4);
+  if (references.length > shown.length) shown.push(`and ${references.length - shown.length} more`);
+  return `[Attachment references: ${shown.join('; ')}]`;
+}
+
 /** 把消息流按 user 行切成轮次。首个 user 行之前的孤儿行并入首轮 detail。 */
 function splitTurns(messages: HandoffSourceMessage[]): Turn[] {
   const turns: Turn[] = [];
@@ -236,7 +267,8 @@ function splitTurns(messages: HandoffSourceMessage[]): Turn[] {
     if (msg.role === 'user') {
       const text = extractPlainText(msg.content);
       if (text.startsWith(SYNTHETIC_TRIGGER_PREFIX)) continue;
-      current = { userText: text, detailLines: [], lastAssistantText: '' };
+      const attachments = describeHandoffAttachments(msg.content);
+      current = { userText: text, attachmentReferences: attachments || undefined, detailLines: [], lastAssistantText: '' };
       turns.push(current);
       continue;
     }
@@ -316,11 +348,30 @@ export function buildHandoffText(
   for (let recentCount = RECENT_TURNS; recentCount >= 1; recentCount--) {
     const text = assembleHandoffText(turns, messages, opts, recentCount);
     if (text.length <= HANDOFF_HARD_CAP || recentCount === 1) {
-      return capPreservingTerminator(text, opts);
+      return includeAttachmentReferences(capPreservingTerminator(text, opts), turns);
     }
   }
   /* istanbul ignore next -- 循环必然 return */
   return capPreservingTerminator(assembleHandoffText(turns, messages, opts, 1), opts);
+}
+
+/** Append only complete references after the conversation has received its full budget. */
+function includeAttachmentReferences(text: string, turns: readonly Turn[]): string {
+  const heading = '== Attachment references from earlier user messages ==';
+  const [body, terminator] = splitTrailingTerminator(text);
+  let remaining = HANDOFF_HARD_CAP - text.length - heading.length - 3;
+  if (!terminator || remaining <= 0) return text;
+
+  const lines: string[] = [];
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const reference = turns[index]?.attachmentReferences;
+    if (reference && reference.length + 1 <= remaining) {
+      lines.unshift(reference);
+      remaining -= reference.length + 1;
+    }
+  }
+  if (!lines.length) return text;
+  return [body.trimEnd(), [heading, ...lines].join('\n'), terminator].join('\n\n');
 }
 
 const REBUILD_TERMINATOR = "== End of rebuild note; the user's new message follows ==";

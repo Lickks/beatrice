@@ -1,3 +1,5 @@
+import { DownloadImageMenuItem } from './DownloadImageMenuItem';
+import { isSeparateLinkActivation } from './linkInteraction';
 /**
  * MarkdownRenderer
  * ---------------------------------------------------------------------------
@@ -71,6 +73,7 @@ import {
   looksLikeFilePath,
   MODEL_EXT_RE,
   normalizeMarkdownImageSrc,
+  isFileUrlHostHref,
   resolveLocalPath,
   resolveLocalPathSmart,
   resolveLocalPathSmartCached,
@@ -988,6 +991,7 @@ function LightboxImage({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" sideOffset={2}>
+            {src && <DownloadImageMenuItem src={src} />}
             {canCopy && (
               <DropdownMenuItem onClick={handleCopyImage}>
                 <Copy className="mr-2 h-4 w-4" />
@@ -1024,12 +1028,13 @@ async function openHtmlChatFile(
   absPath: string,
   t: TFunction,
   navigateForSidebar?: (() => Promise<void>) | null,
+  forceSystemBrowser = false,
 ): Promise<void> {
   if (!sidebarTargetSessionId) return;
   const target = remoteOrigin
     ? await fetchChatFileWithToasts(remoteOrigin, workingDir, absPath)
     : absPath;
-  if (target) await openHtmlFileByPreference(sidebarTargetSessionId, target, t, navigateForSidebar);
+  if (target) await openHtmlFileByPreference(sidebarTargetSessionId, target, t, navigateForSidebar, forceSystemBrowser);
 }
 
 /**
@@ -1361,7 +1366,8 @@ function useResolvedMarkdownTarget(
   // 三条都是「组件自己存了一份、而真值在可变缓存里」的同一个病。合并成纯派生后,
   // 任何一条边都只有 resolveFromCache 一个地方需要改对(PR #1144 第 10 轮止损重构)。
   const remoteAbsPath = useMemo(() => {
-    if (isStreaming || target.kind !== 'local-candidate' || !remoteOrigin) return '';
+    if (isStreaming || target.kind !== 'local-candidate' || !remoteOrigin ||
+        isFileUrlHostHref(target.href, workingDir)) return '';
     return resolveLocalPath(target.href, workingDir) || '';
   }, [isStreaming, target, workingDir, remoteOrigin]);
 
@@ -1597,7 +1603,7 @@ function MarkdownTargetLink({
     return allowPrivilegedLinks ? target : stripPrivilegedMarkdownTarget(target);
   }, [href, localFileRefs, allowPrivilegedLinks]);
   const target = useResolvedMarkdownTarget(initialTarget, workingDir, isStreaming);
-  const openInlineTarget = async () => {
+  const openInlineTarget = async (forceSystemBrowser = false) => {
     if (target.kind === 'anchor') {
       if (!target.id) return;
       const element = document.getElementById(target.id);
@@ -1644,6 +1650,7 @@ function MarkdownTargetLink({
             resolved.absPath,
             t,
             navigateForSidebar,
+            forceSystemBrowser,
           );
         } else {
           await activateResolvedLocalTarget(
@@ -1659,7 +1666,7 @@ function MarkdownTargetLink({
   const inlineMenu = useLinkContextMenu(href ?? '', [{
     label: t('chat.markdownRenderer.openLink'),
     icon: <ArrowUpRight className="mr-2 h-4 w-4" />,
-    run: openInlineTarget,
+    run: () => openInlineTarget(),
   }]);
 
   if (target.kind === 'audio') {
@@ -1743,13 +1750,13 @@ function MarkdownTargetLink({
           await activateMessageUrl(e, sidebarTargetSessionId, target.href, t, navigateForSidebar);
           return;
         }
-        openInlineTarget();
+        await openInlineTarget(isSeparateLinkActivation(e));
       }}
       onAuxClick={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
         if (target.kind === 'external') void activateMessageUrl(event, sidebarTargetSessionId, target.href, t, navigateForSidebar);
-        else openInlineTarget();
+        else void openInlineTarget(true);
       }}
       onContextMenu={(e) => {
         if (target.kind === 'external') openWith.onContextMenu(e, target.href);

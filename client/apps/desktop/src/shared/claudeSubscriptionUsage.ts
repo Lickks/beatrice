@@ -210,13 +210,16 @@ export function parseClaudeOAuthUsageResponse(
     if (window) scoped.push({ ...window, modelDisplayName: displayName });
   }
 
-  if (!fiveHour && !sevenDay && scoped.length === 0) return null;
+  const extraUsage = parseExtraUsage(data.extra_usage);
+  const hasExtraReading = extraUsage?.isEnabled === true &&
+    (extraUsage.usedCredits != null || extraUsage.utilization != null);
+  if (!fiveHour && !sevenDay && scoped.length === 0 && !hasExtraReading) return null;
 
   return {
     fiveHour,
     sevenDay,
     scoped,
-    extraUsage: parseExtraUsage(data.extra_usage),
+    extraUsage,
     source: 'oauth-endpoint',
     updatedAt: now,
   };

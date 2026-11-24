@@ -248,17 +248,42 @@ export function resolveKnownLocalFileHref(
  * @param href markdown href (may have `file://` prefix) OR @-chip ref (no `@`)
  * @param cwd  session.workingDir, expected to be an absolute path
  */
+function stripWindowsFileUrlSlash(path: string): string {
+  return /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path;
+}
+
+function fileUrlToPath(href: string): string {
+  const rest = href.slice('file://'.length);
+  // URL parsers treat `\` like `/` in file URLs, so either ends the authority.
+  const authorityEnd = rest.search(/[\\/]/);
+  const host = authorityEnd >= 0 ? rest.slice(0, authorityEnd) : rest;
+  // Decode the host on its own so an escaped separator cannot move the share
+  // boundary (`file://a%2Fb/share` names host `a%2Fb`, not host `a`).
+  const decodedHost = safeDecodeURIComponent(host);
+  if (!host || /^(?:\.\.?|\?)$/.test(decodedHost)) {
+    return stripWindowsFileUrlSlash(safeDecodeURIComponent(rest));
+  }
+  if (/^[A-Za-z]:$/.test(host)) return safeDecodeURIComponent(rest);
+  if (host.toLowerCase() === 'localhost') {
+    // localhost names this machine, never a share: `file://localhost//nas/x`
+    // is the local `/nas/x`, not `//nas/x`.
+    const localPath = safeDecodeURIComponent(rest.slice(host.length) || '/').replace(/^[\\/]+/, '/');
+    return stripWindowsFileUrlSlash(localPath);
+  }
+  const uncHost = /[\\/]/.test(decodedHost) ? host : decodedHost;
+  const sharePath = safeDecodeURIComponent(rest.slice(host.length)).replace(/\//g, '\\');
+  return `\\\\${uncHost}${sharePath}`;
+}
+
+export function isFileUrlHostHref(href: string, workingDir: string): boolean {
+  if (!href.startsWith('file://') || !/^[\\/]{2}/.test(fileUrlToPath(href))) return false;
+  return /^file:\/\/[^\\/]/.test(href) || /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(workingDir);
+}
+
 export function resolveLocalPath(href: string, cwd: string): string {
   if (href.startsWith('file://')) {
-    // safeDecode: filenames with a literal `%` ("100%完成.md") form invalid
-    // escape sequences — a bare decodeURIComponent throws URIError and, since
-    // remote sessions call this synchronously during render, took down the
-    // whole route with react-router's error page. Fall back to the raw path.
-    let p = safeDecodeURIComponent(href.slice(7));
-    // Windows file URL: 'file:///C:/x.png' → after slice(7): '/C:/x.png'
-    // → strip leading '/' → 'C:/x.png'
-    if (/^\/[A-Za-z]:[\\/]/.test(p)) p = p.slice(1);
-    return p;
+    const filePath = fileUrlToPath(href);
+    return isFileUrlHostHref(href, cwd) ? filePath.replace(/\//g, '\\') : filePath;
   }
   if (href.startsWith('/')) return href;
   if (WIN_ABS_RE.test(href)) return href;
@@ -335,6 +360,7 @@ export async function resolveLocalPathSmart(
   options: { refresh?: boolean } = {},
 ): Promise<SmartResolveResult> {
   const fallback = resolveLocalPath(href, workingDir);
+  if (isFileUrlHostHref(href, workingDir)) return { status: 'none', fallbackAbsPath: fallback };
   const lookupHref = toMainLookupHref(href, workingDir);
   const api = (typeof window !== 'undefined' ? window.electronAPI : undefined) as
     | { resolvePath?: typeof window.electronAPI.resolvePath }
@@ -449,7 +475,18 @@ async function runBatchForDir(
   workingDir: string,
   hrefMap: Map<string, PendingBatchEntry>,
 ): Promise<void> {
-  const hrefs = [...hrefMap.keys()];
+  const hrefs: string[] = [];
+  for (const href of hrefMap.keys()) {
+    if (isFileUrlHostHref(href, workingDir)) {
+      settleSmartResult(workingDir, href, hrefMap, {
+        status: 'none',
+        fallbackAbsPath: resolveLocalPath(href, workingDir),
+      });
+    } else {
+      hrefs.push(href);
+    }
+  }
+  if (hrefs.length === 0) return;
   const api = (typeof window !== 'undefined' ? window.electronAPI : undefined) as
     | { resolvePathBatch?: typeof window.electronAPI.resolvePathBatch }
     | undefined;
@@ -650,12 +687,6 @@ export function normalizeMarkdownImageSrc(
   }
   if (src.startsWith('xdt-file://')) return normalizeXdtFileUrlForRenderer(src);
 
-  let localPath = src;
-  if (localPath.startsWith('file://')) {
-    localPath = safeDecodeURIComponent(localPath.slice(7));
-  }
-  // file:///C:/x.png -> /C:/x.png after stripping the scheme. Drop the
-  // URL-only leading slash before handing the native Windows path onward.
-  if (/^\/[A-Za-z]:[\\/]/.test(localPath)) localPath = localPath.slice(1);
-  return toLocalFileUrl(resolveLocalPath(localPath, workingDir));
+  if (isFileUrlHostHref(src, workingDir)) return undefined;
+  return toLocalFileUrl(resolveLocalPath(stripWindowsFileUrlSlash(src), workingDir));
 }

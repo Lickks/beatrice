@@ -101,6 +101,7 @@ export interface ScheduleSidebarIndexRun {
   autoResumeFailed?: boolean;
   /** 仅 failed / interrupted 携带：失败分类与是否已被之后的运行证实恢复。 */
   failureKind?: 'precheck' | 'rate-limit' | 'execution';
+  preRunBlocked?: true;
   failureRecovered?: boolean;
 }
 
@@ -732,6 +733,8 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
           OR ${scheduleRuns.errorMsg} LIKE ${SCHEDULE_AUTO_RESUME_FAILURE + ': %'}`,
         failureRecovered: failureRecoveredSql('schedule_runs'),
         failureKind: failureKindSql('schedule_runs'),
+        preRunBlocked: sql<number>`CASE WHEN json_valid(${scheduleRuns.preRunHookResult})
+          THEN json_extract(${scheduleRuns.preRunHookResult}, '$.decision') = 'block' ELSE 0 END`,
       };
       // 顺序读取：后台读不并发占满 DB worker，给写入让路。
       const latestSessionRows = await db
@@ -797,6 +800,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
           ? {
               failureRecovered: Boolean(row.failureRecovered),
               failureKind: row.failureKind,
+              ...(row.status === 'failed' && row.preRunBlocked === 1 ? { preRunBlocked: true as const } : {}),
               finishedAt: row.finishedAt ?? undefined,
               autoResumeFailed: Boolean(row.autoResumeFailed),
             }

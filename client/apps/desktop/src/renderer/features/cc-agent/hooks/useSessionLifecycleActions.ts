@@ -179,11 +179,8 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
       // MEM-1: Free all in-memory state (messages, base64 images, listeners)
       // for the deleted/archived session now that the server update succeeded.
       makerChatStore.purgeSession(sessionId);
-      // composer-draft-per-session: drop any leftover composer draft (text /
-      // attachments) for this session — without this the draft Map would
-      // hold an orphan entry forever.
-      discardComposerDraft(sessionId);
       if (action === 'delete') {
+        discardComposerDraft(sessionId);
         void window.electronAPI.cleanupSessionImages(sessionId).catch((err: unknown) => {
           log.warn('[session delete] cleanup images failed', err);
         });

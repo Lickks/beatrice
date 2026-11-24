@@ -175,6 +175,14 @@ export function buildClaudeUsageCard(
       scoped,
     );
   }
+  const extra = snapshot.extraUsage?.isEnabled ? snapshot.extraUsage : null;
+  const extraDetails = extra ? [t('quotaCard.extraUsageEnabled')] : [];
+  const hasExtraReading = extra != null && (extra.utilization != null || extra.usedCredits != null);
+  if (windows.length === 0 && extra?.utilization != null) {
+    extraDetails.push(t('quotaCard.extraUsageUtilization', { percent: extra.utilization }));
+  } else if (windows.length === 0 && extra?.usedCredits === 0) {
+    extraDetails.push(t('quotaCard.extraUsageUnused'));
+  }
   const rawRateLimitStatus = snapshot.rateLimitStatus;
   const status =
     typeof rawRateLimitStatus === 'string' ? rawRateLimitStatus.trim().toLowerCase() : undefined;
@@ -183,14 +191,14 @@ export function buildClaudeUsageCard(
     planLabel: formatClaudePlan(snapshot),
     windows,
     updatedAt: snapshot.updatedAt,
-    emptyText: windows.length ? undefined : t('quotaCard.noWindows'),
+    emptyText: windows.length || hasExtraReading ? undefined : t('quotaCard.noWindows'),
     notices:
       status === 'rejected'
         ? [{ text: t('quotaCard.limitRejected'), tone: 'crit' }]
         : status === 'allowed_warning'
           ? [{ text: t('quotaCard.limitWarning'), tone: 'warn' }]
           : [],
-    details: snapshot.extraUsage?.isEnabled === true ? [t('quotaCard.extraUsageEnabled')] : [],
+    details: extraDetails,
     note,
   };
 }

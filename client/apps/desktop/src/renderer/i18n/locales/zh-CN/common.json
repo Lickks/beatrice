@@ -4854,6 +4854,8 @@
     "noWindows": "暂无配额窗口数据",
     "limitRejected": "已触发套餐限额，请求可能被拒绝",
     "limitWarning": "接近套餐限额",
+    "extraUsageUtilization": "额外用量已使用 {{percent}}%",
+    "extraUsageUnused": "尚未使用额外额度",
     "extraUsageEnabled": "额外用量已启用",
     "sharedNodeNote": "节点共享订阅",
     "costLine": "本轮消耗：{{cost}}",
@@ -6917,6 +6919,7 @@
     },
     "unreadFailedScheduleBanner": {
       "text": "此前有定时任务未完成，可查看运行记录。",
+      "preRunBlocked": "启动前检查未通过，本轮未开始。",
       "precheck": "自动检查暂时受阻。",
       "rateLimited": "自动检查暂时受阻：请求限流。",
       "dismissTitle": "关闭历史失败提示"
@@ -10381,6 +10384,9 @@
     "turnsWithMax": "{{used}} / {{max}} 轮",
     "clear": "清除目标",
     "pause": "暂停目标",
+    "blockedTurnFailed": "本轮执行失败。",
+    "blockedReasonUnknown": "未提供具体受阻原因。",
+    "blockedNextStep": "可在当前任务中补充信息；处理受阻原因后，点击“{{action}}”继续。",
     "resume": "继续目标",
     "tokensTooltip": "已用 {{used}} / 上限 {{budget}} tokens",
     "tokensUsedLabel": "已用 {{used}} tokens",

@@ -16,7 +16,7 @@ export function registerScheduleListRunsTool(
     name: 'schedule_list_runs',
     category: 'scheduler',
     description:
-      '列出某条 schedule 的历史触发记录（ScheduleRun[]，按 firedAt DESC 倒序）。可调 limit；storage 默认 50。',
+      '列出某条 schedule 的历史触发记录（ScheduleRun[]，按 firedAt DESC 倒序）。preRunHookResult.decision 为 block 表示启动前检查阻止了本轮派发。可调 limit；storage 默认 50。',
     inputShape: {
       scheduleId: z.string().min(1).describe('Schedule id'),
       limit: z

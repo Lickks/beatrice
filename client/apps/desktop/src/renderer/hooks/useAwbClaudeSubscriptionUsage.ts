@@ -116,7 +116,10 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
         ];
       })
     : [];
-  if (!fiveHour && !sevenDay && scoped.length === 0) {
+  const extraUsage = parseExtraUsage(rec.extraUsage);
+  const hasExtraReading = extraUsage?.isEnabled === true &&
+    (extraUsage.usedCredits != null || extraUsage.utilization != null);
+  if (!fiveHour && !sevenDay && scoped.length === 0 && !hasExtraReading) {
     return { snapshot: null, available: false, reason: reason ?? 'empty' };
   }
   const updatedAt = finiteNumber(rec.updatedAt);
@@ -127,7 +130,7 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
       fiveHour,
       sevenDay,
       scoped,
-      extraUsage: parseExtraUsage(rec.extraUsage),
+      extraUsage,
       subscriptionType: typeof rec.subscriptionType === 'string' ? rec.subscriptionType : null,
       planDisplayName: typeof rec.planDisplayName === 'string' ? rec.planDisplayName : null,
       planTier: typeof rec.planTier === 'string' ? rec.planTier : null,

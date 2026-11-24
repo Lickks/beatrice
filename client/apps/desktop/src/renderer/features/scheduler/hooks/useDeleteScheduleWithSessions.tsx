@@ -202,7 +202,7 @@ async function applyGeneratedSessionDisposition(
         void window.electronAPI.cleanupSessionImages(sessionId).catch(() => undefined);
       }
       makerChatStore.purgeSession(sessionId);
-      discardComposerDraft(sessionId);
+      if (disposition === 'delete') discardComposerDraft(sessionId);
     } catch {
       failed.push(sessionId);
     }

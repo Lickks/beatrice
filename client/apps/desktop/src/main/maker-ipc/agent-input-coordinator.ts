@@ -3382,14 +3382,15 @@ export class AgentInputCoordinator {
     const active = state.activeTurn;
     const runtime = this.deps.getTurnSessionIdentity?.(sessionId);
     let directWorkerItem: AgentInputQueuedMessage | undefined;
+    let directWorkerCanContinue = false;
     if (runtime && meta?.sessionInstanceId && meta.sessionInstanceId === readSessionInstanceId(runtime)) {
       const receipt = this.directWorkerReceipts.get(runtime);
       if (receipt && receipt.generation === meta.sessionTurnGeneration) {
         this.directWorkerReceipts.delete(runtime);
         if (!active && !receipt.signal.aborted && !state.queuePaused && !state.queueAbortPending &&
-          !state.pendingQueue.length && !state.recovery && type === 'error' &&
-          isUnexpectedWorkerStreamEnd({ ...signals, message })) {
-          directWorkerItem = receipt.item;
+          !state.pendingQueue.length && !state.recovery && type === 'error') {
+          if (isUnexpectedWorkerStreamEnd({ ...signals, message })) directWorkerItem = receipt.item;
+          else directWorkerCanContinue = true;
         }
       }
     }
@@ -3513,6 +3514,7 @@ export class AgentInputCoordinator {
         return;
       }
       state.error = message ?? state.error;
+      state.errorCanContinue = directWorkerCanContinue;
       // 外部发起的 turn(scheduler/goal 直调 Session.send, active=null)失败时,
       // codex 与 claude-code 的失败收尾都是 terminal error → 紧随的 done 连发
       // (claude 的 is_error 收尾已对齐 codex 序列)。打上 pending 标记, 让配对的

@@ -243,6 +243,7 @@ export function useAutomationScheduleSessionIndex(
             finishedAt: run.finishedAt,
             autoResumeFailed: run.autoResumeFailed,
             failureKind: run.failureKind,
+            preRunBlocked: run.preRunBlocked,
           };
           if (!latestFailedRun || compareFailedScheduleRuns(candidate, latestFailedRun) > 0)
             latestFailedRun = candidate;

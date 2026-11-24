@@ -81,6 +81,20 @@ describe('extractAgentIslandPromptText', () => {
 describe('buildHandoffText', () => {
   const opts = { fromLabel: 'Claude Code', toLabel: 'Codex' };
 
+  it('keeps bounded attachment references without replaying local file paths', () => {
+    const body = 'x'.repeat(1960) + ' Preserve the final instruction.';
+    const message = msg('user', JSON.stringify({
+      images: [{ url: 'cindy-media://blobs/image.png', name: 'example.png' }],
+      files: [{ name: 'report.txt', path: '/workspace/private/report.txt' }],
+      text: body,
+    }));
+    const text = buildHandoffText([message], opts);
+    expect(text).toContain('cindy-media://blobs/image.png');
+    expect(text).toContain('report.txt');
+    expect(text).toContain(body);
+    expect(text).not.toContain('/workspace/private/');
+  });
+
   it('framing 包含续接指令与双引擎名,并以结束标记收尾', () => {
     const text = buildHandoffText([msg('user', '第一个问题'), msg('assistant', '第一个回答')], opts);
     expect(text).toContain('Claude Code');
