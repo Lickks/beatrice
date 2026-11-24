@@ -27,6 +27,11 @@ if [ "${ACC_LOCK_HELD:-}" != 1 ]; then
     flock -w "${ACC_LOCK_WAIT:-1800}" 9 || { echo "lab 一直被占用，本次没跑" >&2; exit 75; }
   fi
 fi
+# 部署期间持有 lab 锁，开发自测若在运行也持有这把锁。
+if [ "${ACC_SELFTEST_KEEP_WINDOW:-}" != 1 ]; then
+  warm_name=beatrice-selftest-$(id -u)
+  if docker container inspect "$warm_name" >/dev/null 2>&1; then docker rm -f "$warm_name" >/dev/null; fi
+fi
 suite="${ACC_SUITE:-}"
 echo "${ACC_LOCK_OWNER:-${CI_JOB_URL:-手动部署}}（$(date '+%m-%d %H:%M') 起，重建 lab${1:+ 并跑用例}）" >"$locks/lab.owner"
 cd "$HOME/beatrice-lab/repo"

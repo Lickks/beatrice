@@ -119,6 +119,10 @@ mkdir -p "$locks"
 exec 8>>"$locks/linux-desktop.lock"
 flock -w "${ACC_LOCK_WAIT:-1800}" 8 || { echo 'Linux 桌面验收正在运行，本次没跑。' >&2; exit 75; }
 
+# 同一把桌面锁在手，先释放开发自测留用的窗口，再为本轮构建或验包腾出内存。
+warm_name=beatrice-selftest-$(id -u)
+if docker container inspect "$warm_name" >/dev/null 2>&1; then docker rm -f "$warm_name" >/dev/null; fi
+
 image=beatrice-desktop-linux:acceptance
 if [[ "$mode" == --prepare || "$mode" == --package ]]; then
   docker build --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \

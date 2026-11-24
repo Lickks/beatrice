@@ -339,7 +339,17 @@ export default defineConfig(({ command, mode }) => {
 const rendererConfig = {
   root: path.resolve(__dirname, 'src/renderer'),
   envDir: __dirname,
-  plugins: [react(), pdfjsAssetsPlugin()],
+  plugins: [
+    react(),
+    pdfjsAssetsPlugin(),
+    ...(command === 'serve' && process.env.BEATRICE_SELFTEST_SHA_FILE ? [{
+      name: 'beatrice-selftest-version',
+      transformIndexHtml() {
+        const sha = fs.readFileSync(process.env.BEATRICE_SELFTEST_SHA_FILE!, 'utf8').trim();
+        return [{ tag: 'meta', attrs: { name: 'beatrice-selftest-sha', content: sha } }];
+      },
+    }] : []),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src/renderer'),
