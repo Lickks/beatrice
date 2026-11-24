@@ -1120,12 +1120,17 @@ export async function closeTab(
     }
     if (plugin?.onBeforeClose) {
       try {
+        const ownerGeneration = storeGeneration;
+        let state = tab.state;
         if (tab.kind === 'side-chat') {
           await pendingTabCreates.get(tabId);
           await settleTabStateWrites(sessionId, tabId);
+          const current = getBucket(sessionId).tabs.find((entry) => entry.id === tabId);
+          if (!current || current.kind !== tab.kind || ownerGeneration !== storeGeneration) return;
+          state = current.state;
         }
-        const shouldContinue = await plugin.onBeforeClose(tab.state, { tabId, sessionId });
-        if (shouldContinue === false) return;
+        const shouldContinue = await plugin.onBeforeClose(state, { tabId, sessionId });
+        if (shouldContinue === false || ownerGeneration !== storeGeneration) return;
       } catch (err) {
         log.warn('plugin onBeforeClose failed (ignored)', {
           sessionId,
