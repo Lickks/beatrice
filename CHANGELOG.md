@@ -51,6 +51,8 @@
 
 - 内网 macOS arm64 包使用临时签名。安装在「应用程序」目录后，客户端从现有控制面按架构下载更新。替换前复核 ZIP 的 SHA256、应用标识、版本和架构，启动失败时恢复旧版。
 - 打包输出 `*.app.zip` 和 `*-arm64-hotfix.zip`。首次手动安装 `*.app.zip`，后续版本在管理端对应的 `darwin-arm64` 槽位上传热更新 ZIP。
+- 2.1.0 内网包从 `8af35c7b5b` 构建，安装包、热更新包和各自的 SHA256 见 [构建产物](https://github.com/Lickks/beatrice/actions/runs/45322041293/artifacts/14888126820)中的 `build-info.json`。
+- macOS 15 arm64 通过 HTTP 测试包的 2.1.0 → 2.1.1 替换和重启验证。应用标识或 SHA256 不匹配时恢复启动旧版。实际 2.1.0 安装包通过成品启动及数据库冒烟（`schema_version=119`）。
 
 ## 2.0.7
 
