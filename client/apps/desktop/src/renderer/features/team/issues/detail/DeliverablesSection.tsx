@@ -4,18 +4,23 @@
  * 没有文件时不显示。点文件是应用内预览（AttachmentPreview），右上角可以改用系统程序打开。
  * 数据在 `issueDetailKeys.deliverables` 缓存里，本任务的评论事件和 `reset` 由实时层失效重取。
  */
-import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, type LucideIcon } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, LayoutGrid, X, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
 
+import { TeamTip } from '../../components/TeamTip';
 import { teamQueryClient } from '../../query/client';
 import { issueDeliverablesOptions } from '../../query/issueDetail';
 import { AttachmentPreviewLayer } from '../attachments';
 import { useImageThumb } from '../attachmentMedia';
+import { useIssueCatalog } from '../catalog';
 import { isThumbnailable, previewKind, structuredKind } from '../previewKind';
 import type { TeamAttachment } from '../types';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
@@ -32,6 +37,16 @@ export interface Deliverables {
 }
 
 const EMPTY: Deliverables = { files: [] };
+const FILTERS = ['all', 'image', 'document', 'video', 'other'] as const;
+type FileFilter = typeof FILTERS[number];
+
+function fileCategory(file: TeamAttachment): Exclude<FileFilter, 'all'> {
+  const kind = previewKind(file.filename, file.content_type);
+  if (kind === 'image' || kind === 'video') return kind;
+  if (kind === 'pdf' || kind === 'markdown' ||
+      /\.(txt|rtf|docx?|odt|pptx?|odp|xlsx?|ods)$/i.test(file.filename)) return 'document';
+  return 'other';
+}
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -67,8 +82,10 @@ function fileIcon(a: TeamAttachment): LucideIcon {
 /** 图片产物进视口再读小图，加载失败时仍能按文件名打开。 */
 function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
   const a = file.latest;
-  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, true, {
-    thumbnail: file.has_thumbnail, fallbackToOriginal: isThumbnailable(a),
+  const canReadOriginal = isThumbnailable(a);
+  const canLoad = file.has_thumbnail || canReadOriginal;
+  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, canLoad, {
+    thumbnail: file.has_thumbnail, fallbackToOriginal: canReadOriginal,
   });
   return (
     <button
@@ -80,11 +97,11 @@ function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void
       onClick={onOpen}
       className={cn(
         'block aspect-[4/3] w-full overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
-        (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
+        canLoad && (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
       )}
       style={{ backgroundImage: thumb.state === 'ready' ? `url("${thumb.url}")` : undefined }}
     >
-      {thumb.state === 'failed' && <span className="block truncate px-1 text-xs">{a.filename}</span>}
+      {(!canLoad || thumb.state === 'failed') && <span className="block truncate px-1 text-xs">{a.filename}</span>}
     </button>
   );
 }
@@ -111,11 +128,102 @@ function FileRow({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }
   );
 }
 
-export function DeliverablesSection({ issueId, requested }: { issueId: string; requested?: string | null }) {
+function DeliverablesOverview({
+  identifier, files, onOpenFile, onLocate,
+}: {
+  identifier: string;
+  files: DeliverableFile[];
+  onOpenFile: (file: TeamAttachment) => void;
+  onLocate?: (commentId: string) => void;
+}) {
+  const { t, i18n } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const [filter, setFilter] = useState<FileFilter>('all');
+  const counts: Record<FileFilter, number> = { all: files.length, image: 0, document: 0, video: 0, other: 0 };
+  const groups = new Map<string | null, DeliverableFile[]>();
+  for (const file of files) {
+    const category = fileCategory(file.latest);
+    counts[category] += 1;
+    if (filter !== 'all' && filter !== category) continue;
+    const commentId = file.latest.comment_id;
+    const group = groups.get(commentId);
+    if (group) group.push(file);
+    else groups.set(commentId, [file]);
+  }
+
+  return (
+    <Dialog.Portal>
+      <Dialog.Content className="fixed inset-0 z-[10000] flex flex-col bg-background text-[var(--text-primary)]"
+        style={WINDOW_NO_DRAG_STYLE} aria-describedby={undefined}>
+        <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--border-default)] px-4 py-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <Dialog.Title className="truncate text-base font-semibold">{t('deliverables.overviewTitle', { identifier })}</Dialog.Title>
+            <p className="text-xs text-[var(--text-secondary)]">{t('deliverables.summary', { count: files.length, size: size(files.reduce((bytes, file) => bytes + file.latest.size_bytes, 0)) })}</p>
+          </div>
+          <div className="order-last flex w-full flex-wrap gap-1 sm:order-none sm:w-auto" role="group" aria-label={t('deliverables.filterLabel')}>
+            {FILTERS.map((category) => (
+              <Button key={category} type="button" size="sm" variant="secondary" tone={filter === category ? 'default' : 'quiet'}
+                aria-pressed={filter === category} onClick={() => setFilter(category)}>
+                {t(`deliverables.filters.${category}`)} <span className="tabular-nums text-[var(--text-tertiary)]">{counts[category]}</span>
+              </Button>
+            ))}
+          </div>
+          <Dialog.Close asChild>
+            <Button type="button" size="xs" variant="secondary" tone="quiet" compact aria-label={t('action.close')}><X className="size-4" /></Button>
+          </Dialog.Close>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          {groups.size === 0 && <p className="pt-12 text-center text-sm text-[var(--text-secondary)]">{t('deliverables.empty')}</p>}
+          <div className="mx-auto max-w-6xl space-y-6">
+            {[...groups].reverse().map(([commentId, group]) => {
+              const first = group[group.length - 1].latest;
+              const author = catalog.actorName(first.uploader_type, first.uploader_id) || t('deliverables.comment');
+              return (
+                <section key={commentId ?? ''} className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <h3 className="max-w-full truncate text-sm font-medium" title={author}>{author}</h3>
+                    <time dateTime={first.created_at} className="text-xs text-[var(--text-secondary)]">
+                      {first.created_at && new Date(first.created_at).toLocaleString(i18n?.language)}
+                    </time>
+                    {onLocate && commentId && (
+                      <Button type="button" size="sm" variant="secondary" tone="quiet" className="ml-auto" onClick={() => onLocate(commentId)}>
+                        {t('deliverables.locateComment')}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-3">
+                    {[...group].reverse().map((file) => (
+                      <div key={file.key} className="min-w-0 rounded-md border border-[var(--border-default)] p-2">
+                        {fileCategory(file.latest) === 'image' ? (
+                          <>
+                            <ImageCell file={file} onOpen={() => onOpenFile(file.latest)} />
+                            <p className="mt-1 truncate text-xs" title={file.latest.filename}>{file.latest.filename}</p>
+                          </>
+                        ) : <FileRow file={file} onOpen={() => onOpenFile(file.latest)} />}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  );
+}
+
+export function DeliverablesSection({ issueId, identifier, requested, onLocate }: {
+  issueId: string;
+  identifier?: string;
+  requested?: string | null;
+  onLocate?: (commentId: string) => void;
+}) {
   const { t } = useTranslation('teamIssues');
   const { data = EMPTY } = useQuery(issueDeliverablesOptions(issueId), teamQueryClient);
   const [preview, setPreview] = useState<TeamAttachment | null>(null);
   const [open, setOpen] = useState(true);
+  const [overview, setOverview] = useState(false);
 
   const { files } = data;
   useEffect(() => {
@@ -132,29 +240,41 @@ export function DeliverablesSection({ issueId, requested }: { issueId: string; r
     return () => { cancelled = true; };
   }, [issueId, requested, t]);
   if (!files.length) return null;
-  const imageTile = (f: DeliverableFile) => f.has_thumbnail || isThumbnailable(f.latest);
-  const images = files.filter(imageTile);
-  const others = files.filter((f) => !imageTile(f));
+  const images = files.filter((file) => fileCategory(file.latest) === 'image').slice(0, 3);
+  const others = files.filter((file) => fileCategory(file.latest) !== 'image').slice(0, 4);
+  const viewAll = t('deliverables.viewAll', { count: files.length });
   return (
-    <section aria-label={t('deliverables.title')}>
-      <SidebarSectionHeader title={t('deliverables.title')} count={files.length} open={open} onToggle={() => setOpen((v) => !v)} />
-      {open && (
-        <div className="pl-2">
-          {images.length > 0 && (
-            <div className="mb-1.5 grid grid-cols-3 gap-1.5">
-              {images.map((f) => (
-                <div key={f.key} className="min-w-0">
-                  <ImageCell key={f.latest.blob_id} file={f} onOpen={() => setPreview(f.latest)} />
-                </div>
-              ))}
-            </div>
-          )}
-          {others.map((f) => (
-            <FileRow key={f.key} file={f} onOpen={() => setPreview(f.latest)} />
-          ))}
-        </div>
-      )}
-      {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
-    </section>
+    <Dialog.Root open={overview} onOpenChange={setOverview}>
+      <section aria-label={t('deliverables.title')}>
+        <SidebarSectionHeader title={t('deliverables.title')} count={files.length} open={open} onToggle={() => setOpen((v) => !v)}
+          actions={(
+            <TeamTip text={viewAll}>
+              <Dialog.Trigger asChild>
+                <Button type="button" size="xs" variant="secondary" tone="quiet" compact aria-label={viewAll}><LayoutGrid className="size-4" /></Button>
+              </Dialog.Trigger>
+            </TeamTip>
+          )} />
+        {open && (
+          <div className="pl-2">
+            {images.length > 0 && (
+              <div className="mb-1.5 grid grid-cols-3 gap-1.5">
+                {images.map((f) => (
+                  <div key={f.key} className="min-w-0">
+                    <ImageCell key={f.latest.blob_id} file={f} onOpen={() => setPreview(f.latest)} />
+                  </div>
+                ))}
+              </div>
+            )}
+            {others.map((f) => (
+              <FileRow key={f.key} file={f} onOpen={() => setPreview(f.latest)} />
+            ))}
+          </div>
+        )}
+        {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
+      </section>
+      {overview && <DeliverablesOverview identifier={identifier ?? ''} files={files}
+        onOpenFile={(file) => { setOverview(false); setPreview(file); }}
+        onLocate={onLocate && ((commentId) => { setOverview(false); onLocate(commentId); })} />}
+    </Dialog.Root>
   );
 }

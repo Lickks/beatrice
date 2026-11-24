@@ -492,6 +492,20 @@
     "changeOriginal": "元のイシューを変更"
   },
   "deliverables": {
+    "viewAll": "成果物 {{count}} 件をすべて表示",
+    "overviewTitle": "{{identifier}} の成果物",
+    "summary": "成果物 {{count}} 件 · {{size}}",
+    "filterLabel": "成果物を絞り込む",
+    "filters": {
+      "all": "すべて",
+      "image": "画像",
+      "document": "ドキュメント",
+      "video": "動画",
+      "other": "その他"
+    },
+    "empty": "この種類の成果物はありません",
+    "comment": "コメント",
+    "locateComment": "コメントを表示",
     "linkMissing": "成果物が見つかりません",
     "linkLoadFailed": "最新版を読み込めませんでした",
     "title": "成果物",

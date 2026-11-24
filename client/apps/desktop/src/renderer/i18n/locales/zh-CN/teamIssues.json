@@ -492,6 +492,20 @@
     "changeOriginal": "更改原任务"
   },
   "deliverables": {
+    "viewAll": "查看全部 {{count}} 个产物",
+    "overviewTitle": "{{identifier}} 的产物",
+    "summary": "{{count}} 个产物 · {{size}}",
+    "filterLabel": "筛选产物",
+    "filters": {
+      "all": "全部",
+      "image": "图片",
+      "document": "文档",
+      "video": "视频",
+      "other": "其他"
+    },
+    "empty": "没有此类型的产物",
+    "comment": "评论",
+    "locateComment": "定位到评论",
     "linkMissing": "找不到这份交付物",
     "linkLoadFailed": "无法加载交付物的最新版本",
     "title": "产物",

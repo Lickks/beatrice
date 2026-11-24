@@ -492,6 +492,20 @@
     "changeOriginal": "원본 변경"
   },
   "deliverables": {
+    "viewAll": "산출물 {{count}}개 모두 보기",
+    "overviewTitle": "{{identifier}}의 산출물",
+    "summary": "산출물 {{count}}개 · {{size}}",
+    "filterLabel": "산출물 필터",
+    "filters": {
+      "all": "전체",
+      "image": "이미지",
+      "document": "문서",
+      "video": "동영상",
+      "other": "기타"
+    },
+    "empty": "이 유형의 산출물이 없습니다",
+    "comment": "댓글",
+    "locateComment": "댓글로 이동",
     "linkMissing": "산출물을 찾을 수 없습니다",
     "linkLoadFailed": "최신 버전을 불러오지 못했습니다",
     "title": "산출물",

@@ -498,6 +498,22 @@
     "changeOriginal": "Change original"
   },
   "deliverables": {
+    "viewAll": "View all {{count}} deliverables",
+    "overviewTitle": "{{identifier}} deliverables",
+    "summary": "{{count}} deliverables · {{size}}",
+    "filterLabel": "Filter deliverables",
+    "filters": {
+      "all": "All",
+      "image": "Images",
+      "document": "Documents",
+      "video": "Videos",
+      "other": "Other"
+    },
+    "empty": "No deliverables of this type",
+    "comment": "Comment",
+    "locateComment": "Show in comments",
+    "viewAll_one": "View all {{count}} deliverable",
+    "summary_one": "{{count}} deliverable · {{size}}",
     "linkMissing": "Deliverable not found",
     "linkLoadFailed": "Could not load the latest version",
     "title": "Outputs",

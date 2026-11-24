@@ -531,7 +531,10 @@ export function IssueDetailBody({
         { id: 'children', label: t('detail.subIssues'), content: <SidebarSubIssues key={issue.id} data={detail.children} /> },
         { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
         { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
-        { id: 'deliverables', label: t('sidebar.deliverables'), content: <DeliverablesSection issueId={issue.id} requested={params.get('deliverable')} /> },
+        { id: 'deliverables', label: t('sidebar.deliverables'), content: (
+          <DeliverablesSection key={issue.id} issueId={issue.id} identifier={issue.identifier} requested={params.get('deliverable')}
+            onLocate={(commentId) => navigate(`${teamPath(spaceId, `issues/${issue.id}`)}?comment=${encodeURIComponent(commentId)}`)} />
+        ) },
         { id: 'execution', label: t('sidebar.execution'), content: (
           <ExecutionLog key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
             runs={detail.runs} onChanged={detail.loadRuns} />

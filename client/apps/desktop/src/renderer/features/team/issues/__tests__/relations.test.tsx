@@ -155,6 +155,44 @@ describe('DeliverablesSection', () => {
     expect(api.readBlob).toHaveBeenCalledTimes(state === 'ready' ? 1 : 0);
   });
 
+  it('summarizes recent files and filters the full overview by type and source comment', async () => {
+    const onLocate = vi.fn();
+    const upload = (filename: string, content_type: string, comment_id: string) => {
+      const latest = {
+        id: filename, blob_id: filename, filename, content_type, comment_id,
+        size_bytes: 9_000_000, created_at: '', uploader_type: 'member', uploader_id: 'u1',
+      };
+      return { key: filename, latest, versions: [latest], has_thumbnail: false };
+    };
+    api.get.mockResolvedValue({
+      files: [
+        ...[5, 4, 3, 2, 1].map((n) => upload(`photo-${n}.png`, 'image/png', 'c1')),
+        ...[5, 4, 3, 2, 1].map((n) => upload(`notes-${n}.txt`, 'text/plain', 'c2')),
+        upload('movie.mp4', 'video/mp4', 'c3'),
+        upload('archive.zip', 'application/zip', 'c4'),
+      ],
+    });
+    wrap(<DeliverablesSection issueId="i1" identifier="ACM-1" onLocate={onLocate} />);
+
+    const sidebar = await screen.findByRole('region', { name: 'deliverables.title' });
+    expect(within(sidebar).getAllByRole('button', { name: /photo-/ })).toHaveLength(3);
+    expect(within(sidebar).getAllByRole('button', { name: /notes-/ })).toHaveLength(4);
+    expect(within(sidebar).queryByRole('button', { name: /photo-1/ })).toBeNull();
+    expect(within(sidebar).queryByRole('button', { name: /notes-1/ })).toBeNull();
+
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'deliverables.viewAll|12' }));
+    const overview = await screen.findByRole('dialog', { name: 'deliverables.overviewTitle|ACM-1' });
+    expect(within(overview).getByRole('button', { name: /photo-1/ })).toBeTruthy();
+    expect(within(overview).getByRole('button', { name: /notes-1/ })).toBeTruthy();
+    expect(within(overview).getAllByRole('button', { name: 'deliverables.locateComment' })).toHaveLength(4);
+    fireEvent.click(within(overview).getByRole('button', { name: /^deliverables.filters.video/ }));
+    expect(within(overview).getByRole('button', { name: /movie.mp4/ })).toBeTruthy();
+    expect(within(overview).queryByRole('button', { name: /notes-1/ })).toBeNull();
+    fireEvent.click(within(overview).getByRole('button', { name: 'deliverables.locateComment' }));
+    expect(onLocate).toHaveBeenCalledWith('c3');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('renders nothing when there are no deliverables', async () => {
     api.get.mockResolvedValue({ files: [] });
     const { container } = wrap(<DeliverablesSection issueId="i1" />);
