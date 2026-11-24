@@ -131,7 +131,8 @@ def test_long_form_raises_the_caps_for_drafting(monkeypatch: pytest.MonkeyPatch)
     """起草数字员工配置（long_form）：输出 token、等待时间、回给调用方的字数都放宽；默认档不变。"""
     _patch_target(monkeypatch)
     seen: list[tuple[int, float]] = []
-    long_text = "x" * 12_000
+    long_prompt = "规📝\n\\" * 8_000
+    long_text = json.dumps({"instructions": long_prompt}, ensure_ascii=False)
 
     class _Response:
         def __enter__(self) -> "_Response":
@@ -144,15 +145,19 @@ def test_long_form_raises_the_caps_for_drafting(monkeypatch: pytest.MonkeyPatch)
             return json.dumps({"content": [{"type": "text", "text": long_text}]}).encode()
 
     def _urlopen(request: Any, timeout: float) -> _Response:
-        seen.append((json.loads(request.data)["max_tokens"], timeout))
+        request_body = json.loads(request.data)
+        seen.append((request_body["max_tokens"], timeout))
+        if timeout == model_oneshot.LONG_TIMEOUT_SEC:
+            assert request_body["messages"][0]["content"] == long_prompt
         return _Response()
 
     monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
-    drafted = run_oneshot(_Store(), _operator(), prompt="draft", model="claude-haiku-4-5", max_tokens=10_000, long_form=True)
+    drafted = run_oneshot(_Store(), _operator(), prompt=long_prompt, model="claude-haiku-4-5", max_tokens=10_000, long_form=True)
     plain = run_oneshot(_Store(), _operator(), prompt="title", max_tokens=10_000)
     assert seen == [(model_oneshot.LONG_MAX_TOKENS, model_oneshot.LONG_TIMEOUT_SEC),
                     (model_oneshot.MAX_MAX_TOKENS, model_oneshot.TIMEOUT_SEC)]
-    assert len(drafted["text"]) == 12_000 and len(plain["text"]) == model_oneshot.MAX_OUTPUT_CHARS
+    assert json.loads(drafted["text"])["instructions"] == long_prompt
+    assert len(plain["text"]) == model_oneshot.MAX_OUTPUT_CHARS
 
 
 def test_every_gateway_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> None:

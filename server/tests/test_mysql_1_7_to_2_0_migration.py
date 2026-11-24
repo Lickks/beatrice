@@ -8,17 +8,24 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
-from test_mysql_1_1_to_1_2_migration import _connect, _fetch_all, _run_sql_file, _temporary_database
-from test_mysql_util import mysql_from_env  # noqa: F401 - 连库用例标记：连不上 MySQL 时整文件跳过
+import pytest
+
+from awb_common.db import MysqlConfig
+from test_mysql_1_1_to_1_2_migration import _connect, _fetch_all, _run_sql_file
+from test_mysql_util import drop_ephemeral_test_database, ensure_test_database
+from test_mysql_util import mysql_from_env  # noqa: F401 - 连库用例标记
 
 _REPO = Path(__file__).resolve().parents[2]
 _SQL_DIR = _REPO / "deploy" / "production" / "sql"
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mysql-1.7.0" / "init-schema-control.sql"
 _FIXTURE_SHA256 = "bbd56d5c6afa79fd33f410f88d8adae62b21318583ac81b8e07c3cba004fa988"
 _ALTER = _SQL_DIR / "alter-control-1.7.1-to-2.0.0.sql"
-_ALTER_EMPLOYEE_INSTRUCTIONS = _SQL_DIR / "alter-control-employee-instructions.sql"
+_ALTER_2_0_TO_2_1 = _SQL_DIR / "alter-control-2.0.0-to-2.1.0.sql"
 
 
 def test_frozen_1_7_0_schema_matches_release() -> None:
@@ -52,8 +59,20 @@ def _exec(config, *sql: str) -> None:
         connection.close()
 
 
-def test_1_7_0_database_upgrades_to_current_schema() -> None:
-    with _temporary_database("awb_test_cp_1_7") as old, _temporary_database("awb_test_cp_now") as now:
+@contextmanager
+def _migration_database(monkeypatch: pytest.MonkeyPatch, role: str) -> Iterator[MysqlConfig]:
+    name = f"awb_test_cp_{role}_run_{secrets.token_hex(6)}"
+    with monkeypatch.context() as env:
+        env.setenv("AWB_MYSQL_TEST_DATABASE", name)
+        config = ensure_test_database(exclusive=True)
+    try:
+        yield config
+    finally:
+        drop_ephemeral_test_database(config)
+
+
+def test_1_7_0_database_upgrades_to_current_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _migration_database(monkeypatch, "1_7") as old, _migration_database(monkeypatch, "now") as now:
         _run_sql_file(old, _FIXTURE)
         _exec(old,
               # 一条回答过的、一条没回答的待定决策，外加「有待定决策」的通知
@@ -72,8 +91,7 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
               "('e', 's', 'u', 'Reviewer', '', '', '原有指令', '[]', 'codex', '', '', 'private', '[]', '{}', '{}', '[]', 't', 't')")
         _run_sql_file(old, _ALTER)
         _run_sql_file(old, _ALTER)  # 可重入
-        _run_sql_file(old, _ALTER_EMPLOYEE_INSTRUCTIONS)
-        _run_sql_file(old, _ALTER_EMPLOYEE_INSTRUCTIONS)
+        _run_sql_file(old, _ALTER_2_0_TO_2_1)
         _run_sql_file(now, _SQL_DIR / "init-schema-control.sql")
 
         got, want = _shape(old), _shape(now)
@@ -95,6 +113,7 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
             {"instructions": "原有指令"},
         ]
         _exec(old, "UPDATE team_employees SET instructions = REPEAT('📝', 32000) WHERE user_id = 'e'")
+        _run_sql_file(old, _ALTER_2_0_TO_2_1)  # 重跑不能改掉既有长指令
         assert _fetch_all(old, "SELECT instructions FROM team_employees WHERE user_id = 'e'") == [
             {"instructions": "📝" * 32_000},
         ]

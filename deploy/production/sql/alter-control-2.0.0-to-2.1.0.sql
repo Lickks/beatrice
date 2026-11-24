@@ -1,4 +1,5 @@
--- 对现有控制面数据库执行。新库已由 init-schema-control.sql 建好。
+-- 现有 2.0.0 控制面升级到含此脚本的 2.1.0 时执行。
+-- 新库使用 init-schema-control.sql。
 -- 这一步会重建 team_employees 表，请在停写窗口执行。既有指令会保留。
 -- 已是 MEDIUMTEXT 时跳过；已有长指令的库回滚应用时保留列宽。
 
