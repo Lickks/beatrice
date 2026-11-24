@@ -1,3 +1,5 @@
+export const MACOS_UPDATE_RELAUNCH_ARG = '--beatrice-update-relaunch';
+
 export type UpdateSystemIdleState = 'active' | 'idle' | 'locked' | 'unknown';
 
 export interface UpdateRelaunchBusyProbeDeps {

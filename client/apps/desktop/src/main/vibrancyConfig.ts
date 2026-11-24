@@ -25,6 +25,11 @@ export interface ResolveVibrancyConfigOptions {
 // Coverage belongs to the rendered window, not the shared wallpaper selection:
 // another window may still be loading its canvas. Never persist this display state.
 const wallpaperCoveredWindows = new WeakSet<BrowserWindow>();
+let macDesktopMaterial: 'hud' | 'under-window' | 'opaque' | undefined;
+
+export function rememberMacDesktopMaterial(value: unknown): void {
+  if (value === 'hud' || value === 'under-window' || value === 'opaque') macDesktopMaterial = value;
+}
 
 export function setWindowWallpaperCovered(win: BrowserWindow, covered: boolean): void {
   if (covered) wallpaperCoveredWindows.add(win);
@@ -98,7 +103,8 @@ export function resolveVibrancyConfig(
   if (platform === 'darwin') {
     // 材质 A/B 旋钮(dev 调参用):XDT_VIBRANCY_MATERIAL=sidebar|hud|under-window|fullscreen-ui|
     // popover|menu|none('none'=无材质纯透明,壁纸不模糊直透)。缺省 'hud'(用户实测定稿,2026-07-19 回写)。
-    const material = process.env.XDT_VIBRANCY_MATERIAL || 'hud';
+    const material = macDesktopMaterial ?? (process.env.XDT_VIBRANCY_MATERIAL || 'hud');
+    if (material === 'opaque') return { vibrancy: null, backgroundColor: opaqueBg };
     return {
       vibrancy: isCindy && material !== 'none' ? material : null,
       backgroundColor: isCindy ? '#00000000' : opaqueBg,

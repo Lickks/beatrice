@@ -458,6 +458,7 @@ const fanOutAuthSessionExpired = createIpcFanOut('auth:session-expired');
 const fanOutAnalyticsSettingsChange = createIpcFanOut(ANALYTICS_SETTINGS_CHANGE_CHANNEL);
 // 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门用它兜底 —— backgroundThrottling
 // 关闭时 Renderer 的 document.visibilityState 会一直停在 visible,见 main 侧注释。
+const fanOutFullscreenChange = createIpcFanOut('fullscreen-change');
 const fanOutWindowHiddenChange = createIpcFanOut('window-hidden-change');
 const fanOutWindowsTrayPanelOpen = createIpcFanOut(WINDOWS_TRAY_PANEL_OPEN);
 const fanOutWindowsTrayPanelClosed = createIpcFanOut(WINDOWS_TRAY_PANEL_CLOSED);
@@ -2563,8 +2564,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // E4D 毛玻璃:family 切换/启动时通知 main 开关 macOS vibrancy(仅 CINDY 透壁纸)
   theme: {
-    applyVibrancy: (familyId: string, isDark: boolean, wallpaperCovered?: boolean): void => {
-      ipcRenderer.send('theme:apply-vibrancy', { familyId, isDark, wallpaperCovered });
+    applyVibrancy: (familyId: string, isDark: boolean, wallpaperCovered?: boolean, macMaterial?: string): void => {
+      ipcRenderer.send('theme:apply-vibrancy', { familyId, isDark, wallpaperCovered, macMaterial });
     },
   },
   onAppUpdateProgress: fanOutAppUpdateProgress,
@@ -3681,7 +3682,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onDeepLinkNavigate: (
     callback: (
       payload:
-        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
+        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandArchive?: true }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
         | { type: 'team-project'; spaceId: string; projectId: string }
@@ -3769,7 +3770,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // MainLayout mount 后调一次,take 一次清空——已运行场景始终返回 null。
   // 详见 main/deepLink.ts 的 pending buffer 段。
   takePendingDeepLink: (): Promise<
-    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
+    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandArchive?: true }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
     | { type: 'team-project'; spaceId: string; projectId: string }
@@ -4237,7 +4238,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   moveToApplicationsFolder: (): Promise<{ moved: boolean }> =>
     ipcRenderer.invoke('update-move-to-applications'),
 
-  // Fullscreen state
+  setMacDockIcon: (style: 'rounded' | 'classic'): Promise<boolean> => ipcRenderer.invoke('mac-dock:set-icon', style),
+  onFullscreenChange: fanOutFullscreenChange,
+  getFullscreenState: (): Promise<boolean> => ipcRenderer.invoke('get-fullscreen-state'),
 
   // 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门订阅它来决定要不要冻结常驻动画;
   // 关掉 backgroundThrottling 的窗口里 document.visibilityState 不可信,只能靠这条。

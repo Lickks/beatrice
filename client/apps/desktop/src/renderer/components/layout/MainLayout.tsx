@@ -1,3 +1,6 @@
+import { toast } from '@/lib/toast';
+import { toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
+import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';
 import { useRightSidebarMaximizeEscape } from './useRightSidebarMaximizeEscape';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -557,7 +560,7 @@ export function MainLayout() {
   // 不能把用户已经点开的更新目标覆盖掉。
   const sessionNavigationSeqRef = useRef(0);
   const navigateToSession = useCallback(
-    (sessionId: string, messageClientId?: string) => {
+    (sessionId: string, messageClientId?: string, islandArchive?: true) => {
       const seq = ++sessionNavigationSeqRef.current;
       // 传入远程镜像的角色信息，让 Orca 会话直接进入目标路由；
       // Worker 后续转到 Lead 时保留查询参数和 searchJump。
@@ -566,7 +569,9 @@ export function MainLayout() {
       void resolveSessionRoute(sessionId, remoteSession).then((target) => {
         if (seq !== sessionNavigationSeqRef.current) return;
         const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);
-        if (messageClientId) {
+        if (islandArchive) {
+          navigate(target, { state: { islandArchiveSessionId: sessionId } });
+        } else if (messageClientId) {
           // 带消息锚点:即使已在目标路由也要 navigate——新的 location.state 才能
           // 触发 CCAgentSessionView 的 searchJump 消费 effect(定位 + 高亮)。
           navigate(target, {
@@ -672,7 +677,7 @@ export function MainLayout() {
         return;
       }
       if (payload.type === 'session') {
-        navigateToSession(payload.id, payload.messageClientId);
+        navigateToSession(payload.id, payload.messageClientId, payload.islandArchive);
         return;
       }
       if (payload.type === 'project') {
@@ -685,6 +690,17 @@ export function MainLayout() {
         return;
       }
       if (payload.type === 'new-session') {
+        if (window.electronAPI?.platform === 'darwin' && isAwbProductModeEnabled()) {
+          void importLocalProjectToAwb(t, payload.workingDir).then((result) => {
+            if (!result.ok) {
+              if (result.reason !== 'canceled') toast.error(result.message ?? t('ccAgent.sidebar.createProjectFailed'));
+              return;
+            }
+            patchDraft({ workingDir: result.imported.workingDir, remoteHostId: 'awb', extraDirs: [] });
+            navigate('/cc-agent/new');
+          });
+          return;
+        }
         patchDraft({ workingDir: payload.workingDir, extraDirs: [] });
         navigate('/cc-agent/new');
         return;
@@ -697,7 +713,7 @@ export function MainLayout() {
         navigate(`/settings?tab=${payload.tab}`);
       }
     },
-    [joinByShareLink, navigate, navigateToSession, openShareImport],
+    [joinByShareLink, navigate, navigateToSession, openShareImport, t],
   );
   useEffect(() => {
     const unsubscribe = window.electronAPI.onDeepLinkNavigate(handleDeepLinkPayload);
@@ -1165,6 +1181,12 @@ export function MainLayout() {
           if (currentPathRef.current !== '/settings') {
             navigate('/settings');
           }
+          break;
+        case 'open-agent-island-settings':
+          navigate('/settings?tab=agent-island');
+          break;
+        case 'toggle-agent-island-sound':
+          toggleAgentIslandSoundEnabled();
           break;
         case 'check-for-updates':
           void checkForUpdateWithToast(t);

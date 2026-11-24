@@ -1236,6 +1236,9 @@ if (process.argv[2] === "--macos-arm64") {
   }));
   fs.writeFileSync(path.join(resourceDir, "THIRD-PARTY-RESTRICTED.txt"),
     buildRestrictedOutput(closure.excluded, productName));
+  fs.writeFileSync(path.join(resourceDir, "THIRD-PARTY-SBOM.spdx.json"),
+    JSON.stringify(buildSpdxDocument("desktop-macos-arm64",
+      mergeComponents(closure.packages, manualEntries)), null, 2) + "\n");
   process.exit(0);
 }
 

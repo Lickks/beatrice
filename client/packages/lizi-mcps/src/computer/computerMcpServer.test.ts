@@ -150,7 +150,8 @@ describe('createComputerMcpServer', () => {
     expect(listWindows?.inputSchema?.properties).toHaveProperty('process_name');
     expect(payload.workflow).toContain('query/workspace_root/process_name');
     expect(listWindows?.description).toContain('{"process_name":"Simulator"}');
-    expect(payload.workflow).toContain('cindy_ios_simulator first');
+    expect(payload.workflow).toContain('Accessibility or Screen Recording setup');
+    expect(payload.workflow).not.toContain('cindy_ios_simulator');
     expect(listWindows?.description).toContain('external desktop UI work');
     expect(payload.tools.find((tool) => tool.name === 'get_window_state')?.description)
       .toContain('include_screenshot:false');

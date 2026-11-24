@@ -183,6 +183,7 @@
   },
   "agentIsland": {
     "native": {
+      "markRead": "Mark as read",
       "newConversationTitle": "New Session",
       "newConversationHint": "Start a new session",
       "muteSound": "Mute Agent Island",
@@ -210,6 +211,91 @@
     }
   },
   "settings": {
+    "agentIsland": {
+      "title": "Agent Island",
+      "enableLabel": "Show Agent Island",
+      "enableHint": "Shows running, needs-reply, and unread completed tasks at the top of the display. Enabling suppresses the equivalent system notifications to avoid double alerts.",
+      "enableAria": "Toggle Agent Island",
+      "displayLabel": "Display location",
+      "displayHint": "Choose which display shows Agent Island. Choose all to show one on every display.",
+      "displaySelectAria": "Choose Agent Island display",
+      "displayAll": "All displays",
+      "displayOption": "{{name}} · {{resolution}}",
+      "displayNameFallback": "Display {{index}}",
+      "displayPrimary": "Primary",
+      "displayInternal": "Built-in",
+      "displayMissing": "Disconnected display {{id}}",
+      "skinLabel": "Icon skin",
+      "skinHint": "Choose the character skin used for the running-state icon.",
+      "soundLabel": "Event sounds",
+      "soundHint": "Choose 8-bit sounds for each Agent Island event.",
+      "soundAria": "Toggle Agent Island sounds",
+      "soundSelectAria": "Sound for {{event}}",
+      "soundPreviewAria": "Preview {{event}} sound",
+      "skinAnimationAria": "Switch {{skin}} animation preview",
+      "skins": {
+        "cindy": {
+          "name": "Beatrice",
+          "description": "Beatrice herself, keeping an eye on every run."
+        },
+        "blackcat": {
+          "name": "Black Cat",
+          "description": "A composed black cat whose yellow eyes stay sharp against the dark notch."
+        },
+        "pululu": {
+          "name": "Pululu",
+          "description": "TapFamily's calm little guardian: round-headed, sincere, and ready to steady messy tasks."
+        },
+        "tarara": {
+          "name": "Tarara",
+          "description": "TapFamily's tireless explorer, curious enough to charge with your task into unknown territory."
+        },
+        "boli": {
+          "name": "Boli",
+          "description": "A pink Boli companion with a light bounce and clean silhouette for a softer island mood."
+        },
+        "whitesnow": {
+          "name": "Apple Girl",
+          "description": "The apple-headed high school fighter from Flash Party, adding punchy energy to running tasks."
+        },
+        "annie": {
+          "name": "Annie",
+          "description": "Heartopia's warm town guide, making even completed-task alerts feel a little gentler."
+        },
+        "chaku": {
+          "name": "Chaku",
+          "description": "Iser's bright-eyed companion, tuned for moments when a task needs your attention."
+        },
+        "muffin": {
+          "name": "Muffin",
+          "description": "A soft blue-gray companion that keeps running tasks feeling light and playful."
+        },
+        "erika": {
+          "name": "Erika",
+          "description": "Erika with her crescent hairpin — warm brown eyes, quietly focused on long runs."
+        }
+      },
+      "soundEvents": {
+        "start": "Task starts",
+        "attention": "Needs input",
+        "complete": "Task completes",
+        "error": "Task fails",
+        "select": "Click action"
+      },
+      "soundOptions": {
+        "none": "None",
+        "startup-chime": "Startup chime",
+        "ring-chime": "Ring chime",
+        "item-found": "Item found",
+        "gem-collect": "Gem collect",
+        "item-fanfare": "Item fanfare",
+        "victory-fanfare": "Victory fanfare",
+        "error-buzz": "Error buzz",
+        "secret-chime": "Secret chime",
+        "custom": "Local file…",
+        "customSelected": "Local file: {{name}}"
+      }
+    },
     "title": "App settings",
     "search": {
       "ariaLabel": "Search settings",
@@ -226,6 +312,7 @@
       "restoreFailed": "Failed to restore default settings"
     },
     "tabs": {
+      "agentIsland": "Agent Island",
       "general": "General",
       "appearance": "Appearance",
       "billing": "Usage and billing",
@@ -249,6 +336,7 @@
       "ghosts": "Plugins"
     },
     "sections": {
+      "agentIsland": "Agent Island",
       "user": "User",
       "billing": "Usage and billing",
       "appearance": "Appearance",
@@ -536,6 +624,18 @@
       "loggedOut": "Signed out of Beatrice Server"
     },
     "appearance": {
+      "macMaterial": {
+        "label": "Desktop material",
+        "standard": "Standard blur",
+        "soft": "Soft blur",
+        "opaque": "Opaque"
+      },
+      "dockIcon": {
+        "label": "Dock icon",
+        "rounded": "Rounded",
+        "classic": "Classic",
+        "failed": "Could not change the Dock icon."
+      },
       "conversationWidth": "Conversation width",
       "conversationWidthOptions": {
         "default": "Default",
@@ -759,6 +859,7 @@
     },
     "windowBehavior": {
       "loginItem": {
+        "requiresApproval": "Approve Beatrice in System Settings → General → Login Items & Extensions.",
         "label": "Start {{appName}} at Login",
         "hint": "Open {{appName}} automatically when you sign in to your computer. Off by default.",
         "loading": "Reading system settings…",
@@ -4687,6 +4788,7 @@
       "sessionExpired": "Session expired. Enter your password again.",
       "operatorPlaceholder": "Account",
       "passwordPlaceholder": "Password",
+      "localNetworkSettings": "Open Local Network settings",
       "invalidCredentials": "Incorrect account or password",
       "notProvisioned": "Your account has not been set up yet. Ask an administrator to open it.",
       "ldapUnavailable": "The domain sign-in service is unreachable. Try again later or contact an administrator.",

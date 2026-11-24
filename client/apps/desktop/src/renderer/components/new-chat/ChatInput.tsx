@@ -24,6 +24,7 @@ import { ImageHoverPreview } from '@/components/chat/ImageHoverPreview';
 import { formatBytes, TextLightbox } from '@/components/chat/TextLightbox';
 import { AttachmentTypeThumb } from './AttachmentTypeThumb';
 import { FullAccessConfirmContent } from './FullAccessConfirmContent';
+import { ComposerLineEdgeKeymap } from './ComposerLineEdgeKeymap';
 import { useEditor, EditorContent } from '@tiptap/react';
 import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
@@ -2066,6 +2067,7 @@ export function ChatInput({
     autofocus: !disableAutofocus && !disabled ? 'end' : false,
     editable: !composerTypingLocked,
     extensions: [
+      ComposerLineEdgeKeymap.configure({ enabled: window.electronAPI?.platform === 'darwin' }),
       Document,
       Paragraph.configure({ HTMLAttributes: { dir: 'auto' } }),
       Text,

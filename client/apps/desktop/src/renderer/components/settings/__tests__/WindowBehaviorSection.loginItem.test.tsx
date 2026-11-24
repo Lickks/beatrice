@@ -65,12 +65,20 @@ describe('WindowBehaviorSection 登录后自动启动', () => {
     expect(api.setLoginItem).toHaveBeenLastCalledWith(false);
   });
 
-  it.each(['darwin', 'linux'] as const)('%s 不显示也不读取该设置', async (platform) => {
-    const api = installWindowBehaviorApi(platform);
+  it('Linux 不显示也不读取该设置', async () => {
+    const api = installWindowBehaviorApi('linux');
     render(<WindowBehaviorSection />);
     expect(screen.queryByRole('switch', { name: label })).toBeNull();
     expect(api.getLoginItem).not.toHaveBeenCalled();
     await act(async () => {});
+  });
+
+  it('macOS 显示系统登录项等待审批的状态', async () => {
+    const api = installWindowBehaviorApi('darwin');
+    api.getLoginItem.mockResolvedValue({ available: true, enabled: false, requiresApproval: true });
+    render(<WindowBehaviorSection />);
+    await screen.findByText('settings.windowBehavior.loginItem.requiresApproval');
+    expect(screen.getByRole('switch', { name: label }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('开发构建下开关保持禁用，且不额外提示安装', async () => {

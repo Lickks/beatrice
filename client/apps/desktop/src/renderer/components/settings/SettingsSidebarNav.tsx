@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LucideProps } from 'lucide-react';
 import {
+  Bell,
   Boxes,
   ChartColumn,
   CircleDollarSign,
@@ -39,6 +40,7 @@ const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
   personalization: Sparkles,
   providers: Boxes,
   'api-keys': KeyRound,
+  'agent-island': Bell,
   'voice-input': Mic,
   shortcuts: Keyboard,
   import: FileUp,

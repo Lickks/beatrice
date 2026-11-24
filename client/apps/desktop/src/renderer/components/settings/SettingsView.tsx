@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
 import { TAB_IDS, TAB_LABEL_KEY, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
+import { AgentIslandSection } from './AgentIslandSection';
 import { SettingsSidebarNav } from './SettingsSidebarNav';
 import { isLegacyAppearanceDeepLink, resolveSettingsSearchEntry } from './settingsSearchCatalog';
 import { SettingsSearchNavigationContext } from './SettingsSearchNavigation';
@@ -117,6 +118,7 @@ export function SettingsView() {
       return productHiddenTabs.has('im-bot') ? 'remote-control' : 'im-bot';
     }
     if (raw === 'im-bot' && productHiddenTabs.has('im-bot')) return 'remote-control';
+    if (raw === 'agent-island' && window.electronAPI?.platform !== 'darwin') return 'general';
     if (raw === 'import' && productHiddenTabs.has('import')) return 'general';
     // AWB 产品模式没有云计费面，用量看「用量历史」；旧的 ?tab=billing 深链落到这里。
     if (raw === 'billing' && isAwbProductModeEnabled()) return 'usage';
@@ -258,6 +260,7 @@ export function SettingsView() {
         (tabId) =>
           (canAccessBilling || tabId !== 'billing') &&
           (isAwbProductModeEnabled() || tabId !== 'usage') &&
+          (tabId !== 'agent-island' || window.electronAPI?.platform === 'darwin') &&
           !productHiddenTabs.has(tabId),
       ),
     [canAccessBilling, productHiddenTabs],
@@ -554,6 +557,12 @@ export function SettingsView() {
                 <section id="settings-search-target-personalization-tips" className="pb-[18px]" aria-label={t('settings.sections.compatMode')}>
                   <TipsSection />
                 </section>
+              </div>
+            )}
+
+            {!teamTab && activeTab === 'agent-island' && (
+              <div role="tabpanel" id="settings-panel-agent-island" aria-labelledby="settings-tab-agent-island">
+                <AgentIslandSection />
               </div>
             )}
 

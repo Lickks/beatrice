@@ -12,8 +12,7 @@ export function useLoginItemSetting() {
   const generation = useRef(0);
   const saving = useRef(false);
   const platform = window.electronAPI?.platform;
-  // 只发 Windows 客户端：系统登录启动项只在 win32 上读写。
-  const supported = platform === 'win32';
+  const supported = platform === 'win32' || platform === 'darwin';
 
   const refresh = useCallback(async () => {
     if (saving.current) return;

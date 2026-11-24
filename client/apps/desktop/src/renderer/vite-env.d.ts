@@ -2905,7 +2905,7 @@ interface ElectronAPI {
   onDeepLinkNavigate: (
     callback: (
       payload:
-        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
+        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandArchive?: true }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
         | { type: 'team-project'; spaceId: string; projectId: string }
@@ -2924,7 +2924,7 @@ interface ElectronAPI {
    * Feishu OAuth 后能继续消费当时的"点击意图"。
    */
   takePendingDeepLink: () => Promise<
-    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
+    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandArchive?: true }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
     | { type: 'team-project'; spaceId: string; projectId: string }
@@ -3659,7 +3659,7 @@ interface ElectronAPI {
   setUpdateRelaunchTheme: (theme: 'light' | 'dark') => void;
   // E4D 毛玻璃:family 切换/启动通知 main 开关 vibrancy(仅 CINDY 透壁纸)
   theme: {
-    applyVibrancy: (familyId: string, isDark: boolean, wallpaperCovered?: boolean) => void;
+    applyVibrancy: (familyId: string, isDark: boolean, wallpaperCovered?: boolean, macMaterial?: string) => void;
   };
   /**
    * Manually trigger an update check. Returns the resolved state so the
@@ -3703,6 +3703,9 @@ interface ElectronAPI {
 
   /** 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门用它兜底 ——
    *  backgroundThrottling 关闭时 document.visibilityState 会一直停在 visible。 */
+  setMacDockIcon: (style: 'rounded' | 'classic') => Promise<boolean>;
+  onFullscreenChange: (callback: (isFullscreen: boolean) => void) => () => void;
+  getFullscreenState: () => Promise<boolean>;
   onWindowHiddenChange: (callback: (hidden: boolean) => void) => () => void;
 
   // ── Release notes (per-version, fetched from CDN by main) ──

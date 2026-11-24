@@ -1,7 +1,11 @@
-name: Beatrice 2.1.0 macOS candidate
+name: Beatrice macOS candidate
 on:
-  push:
-    branches: ['task/release-2.1.0-mac']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version in x.y.z format
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -9,11 +13,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
+      BEATRICE_RELEASE_VERSION: ${{ inputs.version }}
       BEATRICE_BUILD_FLAVOR: awb
       AWB_CONTROL_PLANE_URL: http://beatrice.bgintech.local
       XDT_MIGRATION_BASE_REF: HEAD
-      XDT_DESKTOP_LOW_MEMORY_BUILD: '1'
-      NODE_OPTIONS: --max-old-space-size=5120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,10 +52,12 @@ jobs:
         run: node scripts/ensure-agent-binaries.mjs --kinds=ripgrep --platform=darwin-arm64
       - name: Package and smoke test the macOS app
         working-directory: client
-        run: bun run release:package -- --region cn --version 2.1.0 --no-sign
+        run: |
+          [[ "$BEATRICE_RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bun run release:package -- --region cn --version "$BEATRICE_RELEASE_VERSION" --no-sign
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: beatrice-2.1.0-macos-arm64
-          path: client/release/2.1.0/client/darwin-arm64/
+          name: beatrice-${{ inputs.version }}-macos-arm64
+          path: client/release/${{ inputs.version }}/client/darwin-arm64/
           if-no-files-found: error
           compression-level: 0

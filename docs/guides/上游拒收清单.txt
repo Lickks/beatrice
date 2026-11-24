@@ -68,30 +68,13 @@ apps/desktop/src/main/*android*
 apps/desktop/src/renderer/components/settings/*android*
 packages/lizi-mcps/src/android/*
 
-# ── 退役平台:macOS / Linux 桌面打包 ─────────────────────────────────
-# 桌面客户端只发 win32-x64;Swift helper、DMG、CLI 安装命令、非 Windows
-# 的 sqlite-vec 二进制与只服务 macOS 的原生宿主类都已删。
-# 注意 agent-island 只退役 macOS 原生那份,sounds/ 仍在用,不要整目录拒收。
-apps/desktop/native/*macos-*
-apps/desktop/native/agent-island/mascots/*
-apps/desktop/native/agent-island/running-agent.gif
-apps/desktop/native/agent-island/AGENTS.md
-apps/desktop/native/sqlite-vec/darwin*
-apps/desktop/native/sqlite-vec/linux*
+# ── 未分发的桌面能力 ──────────────────────────────────────────────
+# macOS arm64 使用内网 ZIP，Intel 安装包和 DMG 不分发。
+apps/desktop/native/sqlite-vec/darwin-x64/*
+apps/desktop/native/sqlite-vec/linux-arm64/*
+apps/desktop/native/voice-input/macos-*
 apps/desktop/resources/dmg/*
-apps/desktop/resources/cli/*
-apps/desktop/resources/icon.icns
-apps/desktop/resources/macicon.jpg
-apps/desktop/scripts/generate-mac-icns.mjs
-apps/desktop/scripts/preview-island-mascots.mjs
-apps/desktop/src/main/*Mac*
-apps/desktop/src/main/*inux*
-apps/desktop/src/main/updateScriptMacOS.ts
-apps/desktop/src/main/installCliCommand.ts
-apps/desktop/src/main/*installCliCommand*
-apps/desktop/src/main/*sessionDragRelease*
-apps/desktop/src/main/*sessionDragNative*
-apps/desktop/src/renderer/hooks/useMacFullscreen.ts
+apps/desktop/src/main/voice-input/MacModifierShortcutListener.ts
 apps/desktop/src/renderer/hooks/useVoiceInputShortcutRecoveryToast.ts
 
 # ── Ghost / .cindy 插件市场(/plugins 换成 AwbClaudePluginPage)─────────

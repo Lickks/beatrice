@@ -337,7 +337,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const covered = root.dataset.wallpaperActive === 'true';
       if (covered === lastCovered) return;
       lastCovered = covered;
-      window.electronAPI?.theme?.applyVibrancy?.(familyId, resolveIsDark(theme), covered);
+      const apply = window.electronAPI?.theme?.applyVibrancy;
+      if (window.electronAPI?.platform === 'darwin') {
+        apply?.(familyId, resolveIsDark(theme), covered, localStorage.getItem('appearance.macDesktopMaterial') ?? 'hud');
+      } else {
+        apply?.(familyId, resolveIsDark(theme), covered);
+      }
     };
     sync();
     const observer = new MutationObserver(sync);

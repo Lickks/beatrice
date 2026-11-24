@@ -65,7 +65,7 @@ export const OPEN_FOLDER_FLAG = '--open-folder';
 export const OPEN_SHARE_FILE_FLAG = '--open-share-file';
 
 export type DeepLinkPayload =
-  | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
+  | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandArchive?: true }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'team-issue'; spaceId: string; issueId: string; deliverable?: string }
   | { type: 'team-project'; spaceId: string; projectId: string }
@@ -312,7 +312,7 @@ export function handleIncomingOpenFolder(workingDir: string, source: string): vo
   }
   // 防御性:argv 中残留的引号 / 尾随空白裁掉。Windows Explorer 在 %1 替换时已经
   // 帮我们处理引号,这里只为命令行手工触发 / 老 NSIS 模板的兜底。
-  const cleaned = workingDir.trim().replace(/^"|"$/g, '');
+  const cleaned = source === 'open-file' ? workingDir : workingDir.trim().replace(/^"|"$/g, '');
   if (!cleaned) {
     log.warn('ignoring blank --open-folder after trim', { source });
     return;
@@ -380,8 +380,8 @@ export function openMainWindowVoiceSettings(tab: 'voice-input' | 'providers'): v
  * 主进程内部发起的会话聚焦(workspace 槽 focus:true)。复用 deep link 的
  * 前台 + renderer dispatch 通道,行为与用户点 beatrice://session/<id> 一致。
  */
-export function openMainWindowSession(sessionId: string): void {
-  dispatchDeepLink({ type: 'session', id: sessionId }, captureDataOwnerBroadcastScope());
+export function openMainWindowSession(sessionId: string, islandArchive?: true): void {
+  dispatchDeepLink({ type: 'session', id: sessionId, islandArchive }, captureDataOwnerBroadcastScope());
 }
 
 function dispatchDeepLink(payload: DeepLinkPayload, owner?: DataOwnerBroadcastScope): void {
