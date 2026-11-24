@@ -39,6 +39,9 @@ jobs:
       - name: Check the macOS update executor
         working-directory: client
         run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts
+      - name: Exercise the native macOS bundle replacement and restart
+        working-directory: client
+        run: bun apps/desktop/scripts/ci/smoke-macos-update.ts
       - name: Download pinned ripgrep
         working-directory: client
         env:
