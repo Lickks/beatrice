@@ -8,8 +8,17 @@ export const DESKTOP_NOTICE_NAME = 'desktop-win.txt';
 export const DESKTOP_RESTRICTED_NOTICE_NAME = 'desktop-win-restricted.txt';
 
 /** 返回 electron-packager 产物内实际的 resources 目录。 */
-export function packagedResourcesPath(buildPath: string): string {
-  return path.join(buildPath, 'resources');
+export function packagedResourcesPath(buildPath: string, macAppName?: string): string {
+  if (!macAppName) return path.join(buildPath, 'resources');
+
+  // Packager uses the temporary Electron.app during copy and the branded app after packaging.
+  const appPath = buildPath.endsWith('.app')
+    ? buildPath
+    : [macAppName, 'Electron']
+        .map((name) => path.join(buildPath, name + '.app'))
+        .find((candidate) => fs.existsSync(candidate));
+  if (!appPath) throw new Error(`[forge] macOS application bundle missing under ${buildPath}`);
+  return path.join(appPath, 'Contents', 'Resources');
 }
 
 /** 把 Windows 声明覆盖进 packaged resources，makers 会原样打包。 */

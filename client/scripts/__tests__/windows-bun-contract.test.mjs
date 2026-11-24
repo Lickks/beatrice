@@ -260,10 +260,10 @@ test("the lockfile resolves the security floors that overrides cannot express", 
 	}
 });
 
-test("the package target follows the host: win32-x64 or linux-x64", () => {
+test("the package target follows the host", () => {
 	const packageLib = read("apps/desktop/scripts/ci/package-lib.mjs");
-	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*process\.platform === ['"]linux['"] \? ['"]linux['"] : ['"]win32['"]/);
-	assert.match(packageLib, /TARGET_ARCH\s*=\s*['"]x64['"]/);
+	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*process\.platform;/);
+	assert.match(packageLib, /TARGET_ARCH\s*=\s*TARGET_PLATFORM === 'darwin' \? 'arm64' : 'x64'/);
 	assert.doesNotMatch(
 		packageLib,
 		/PLATFORM_ARCHS|SUPPORTED_PLATFORMS|debianArch/,
@@ -272,11 +272,11 @@ test("the package target follows the host: win32-x64 or linux-x64", () => {
 
 	const packageDesktop = read("apps/desktop/scripts/package-desktop.mjs");
 	assert.doesNotMatch(packageDesktop, /\bnpx\b/, "打包入口不得调用 npx");
-	assert.doesNotMatch(packageDesktop, /darwin|\.dmg/, "打包入口不得再出现 macOS 分支");
+	assert.doesNotMatch(packageDesktop, /\.dmg/, "macOS 验收包走 ZIP");
 	// forge 只能由 bun 解析到的本地 bin 拉起，不经 npm runner。
 	assert.match(packageDesktop, /resolveBunInvocation\(\s*\/\/[^\n]*\n\s*\['run', '--cwd'/);
 	assert.match(packageDesktop, /'run', '--cwd'/);
-	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'linux' \? 'package' : 'make'/);
+	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'win32' \? 'make' : 'package'/);
 	assert.match(packageDesktop, /TARGET_PLATFORM/);
 	assert.match(packageDesktop, /TARGET_ARCH/);
 	// packaged 目录名是 <appName>-<platform>-<arch>（appName 由 region 派生），

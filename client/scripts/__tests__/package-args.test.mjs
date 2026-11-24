@@ -1,7 +1,7 @@
 // 桌面打包参数解析与产物架构命名的单测（apps/desktop/scripts/ci/package-lib.mjs）。
 //
 // 这层是「能打出哪个包、包叫什么名字」的唯一判定点，错了会直接顶着错误的架构后缀
-// 发出安装包。打包目标跟随宿主（Windows 上 win32-x64，Linux 上 linux-x64），不交叉打包。
+// 发出安装包。打包目标跟随宿主（Windows/Linux x64，macOS arm64），不交叉打包。
 // 用 node 内置 test runner，不依赖 vitest。被测逻辑以纯函数为主，版本占位契约
 // 包含少量仓库内文件 IO。
 import { test } from 'node:test';
@@ -25,32 +25,31 @@ test('Desktop 默认版本与 versionless 打包哨兵一致', () => {
   assert.equal(desktopPackageJson.version, VERSIONLESS_VERSION);
 });
 
-const HOST = process.platform === 'linux' ? 'linux' : 'win32';
+const HOST = process.platform;
+const ARCH = HOST === 'darwin' ? 'arm64' : 'x64';
 
-test('打包目标跟随宿主,架构恒为 x64', () => {
+test('打包目标跟随宿主', () => {
   assert.equal(TARGET_PLATFORM, HOST);
-  assert.equal(TARGET_ARCH, 'x64');
-  assert.equal(TARGET_PLATFORM_KEY, `${HOST}-x64`);
+  assert.equal(TARGET_ARCH, ARCH);
+  assert.equal(TARGET_PLATFORM_KEY, `${HOST}-${ARCH}`);
 });
 
-test('parsePackageArgs: 缺省即宿主平台 x64', () => {
+test('parsePackageArgs: 缺省即宿主平台和目标架构', () => {
   const out = parsePackageArgs([]);
   assert.equal(out.platform, HOST);
-  assert.deepEqual(out.archs, ['x64']);
+  assert.deepEqual(out.archs, [ARCH]);
   assert.equal(out.region, 'global');
   assert.equal(out.versionSpec, null);
 });
 
-test('parsePackageArgs: 显式传宿主平台/x64 放行', () => {
-  const out = parsePackageArgs(['--platform', HOST, '--arch', 'x64']);
+test('parsePackageArgs: 显式传宿主平台及目标架构放行', () => {
+  const out = parsePackageArgs(['--platform', HOST, '--arch', ARCH]);
   assert.equal(out.platform, HOST);
-  assert.deepEqual(out.archs, ['x64']);
+  assert.deepEqual(out.archs, [ARCH]);
 });
 
-// 关键约束:不交叉打包,macOS 链路已移除。放行只会在 forge 阶段或 smoke 启动时
-// 才炸,烧掉整个 package 流程。必须在参数解析就 fail closed。
 test('parsePackageArgs: 拒绝非宿主平台', () => {
-  for (const platform of ['darwin', 'freebsd', HOST === 'linux' ? 'win32' : 'linux']) {
+  for (const platform of ['darwin', 'freebsd', 'win32', 'linux'].filter((platform) => platform !== HOST)) {
     assert.throws(
       () => parsePackageArgs(['--platform', platform]),
       new RegExp(`桌面端只支持 ${HOST}`),
@@ -58,11 +57,11 @@ test('parsePackageArgs: 拒绝非宿主平台', () => {
   }
 });
 
-test('parsePackageArgs: 拒绝非 x64 架构', () => {
-  for (const arch of ['arm64', 'ia32', 'armv7l']) {
+test('parsePackageArgs: 拒绝非目标架构', () => {
+  for (const arch of [ARCH === 'x64' ? 'arm64' : 'x64', 'ia32', 'armv7l']) {
     assert.throws(
       () => parsePackageArgs(['--arch', arch]),
-      /桌面端只支持 x64/,
+      new RegExp(`桌面端只支持 ${ARCH}`),
     );
   }
 });

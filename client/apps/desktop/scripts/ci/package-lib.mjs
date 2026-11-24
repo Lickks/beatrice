@@ -13,9 +13,9 @@
  *  manifest 拉去自更。 */
 export const VERSIONLESS_VERSION = '0.0.0';
 
-/** 打包目标跟随宿主:Windows 上 win32-x64,Linux 上 linux-x64。 */
-export const TARGET_PLATFORM = process.platform === 'linux' ? 'linux' : 'win32';
-export const TARGET_ARCH = 'x64';
+/** 打包目标跟随宿主:Windows/Linux x64 或 Apple Silicon macOS。 */
+export const TARGET_PLATFORM = process.platform;
+export const TARGET_ARCH = TARGET_PLATFORM === 'darwin' ? 'arm64' : 'x64';
 export const TARGET_PLATFORM_KEY = `${TARGET_PLATFORM}-${TARGET_ARCH}`;
 
 export const SUPPORTED_REGIONS = Object.freeze(['cn', 'global', 'dev']);
@@ -28,9 +28,9 @@ export function isExplicitVersion(value) {
 
 /**
  * 解析 package-desktop.mjs 的命令行参数。非法输入直接 throw(编排层统一打印)。
- * 目标平台/架构不可选:桌面端只打 win32-x64,传别的直接在参数层拒绝——这里放行
+ * 目标平台/架构跟随宿主,传别的直接在参数层拒绝——这里放行
  * 只会把失败推迟到 forge 的原生模块 rebuild 或 smoke 启动,烧掉整个 package 阶段。
- * 返回的 archs 恒为 ['x64'](编排层按数组遍历,沿用同一形状)。
+ * 返回的 archs 只含当前打包目标。
  * @param {string[]} argv  process.argv.slice(2)
  */
 export function parsePackageArgs(argv) {

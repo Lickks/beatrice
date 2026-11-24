@@ -7,14 +7,13 @@
 // 全程不写 OSS/CDN;发布(上传、update manifest、canary/stable)由后续的
 // publish 侧脚本读 build-info.json 接手。
 //
-// 目标平台跟随宿主:Windows 上打 win32-x64(正式发版);Linux 上打 linux-x64
-// (产出 tar.gz + deb,无热更新)。不支持交叉打包。
+// 宿主目标:Windows x64 正式分发、Linux x64 tar.gz/deb、macOS arm64 验收 ZIP。
 //
 // 用法:
 //   node scripts/package-desktop.mjs [options]
 //
-//   --platform win32|linux         只能等于宿主平台(缺省即宿主)
-//   --arch     x64                  唯一合法值(缺省即 x64)
+//   --platform win32|linux|darwin  只能等于宿主平台(缺省即宿主)
+//   --arch     x64|arm64            随打包目标确定
 //   --region   cn|global|dev        版本无关包默认 global；传 --version 时必填，
 //                                   决定应用身份、端点清单与发布目标
 //   --version  x.y.z|major|minor|patch
@@ -65,6 +64,7 @@ import {
   artifactBaseName,
   buildBuildInfo,
 } from './ci/package-lib.mjs';
+import { finishMacPackage } from './ci/package-macos.mjs';
 import { applyReleaseCdnBaseUrlToEnv } from './ci/release-regions.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -99,8 +99,8 @@ function collectBuildMeta() {
   return { schemaVersionMax, migrationFiles, commitSha, electronVersion };
 }
 
-function verifyPackagedSourceMetadata({ packagedDir, expectedCommit }) {
-  const metadataPath = path.join(packagedDir, 'resources', 'cindy-source.json');
+function verifyPackagedSourceMetadata({ resourcesDir, expectedCommit }) {
+  const metadataPath = path.join(resourcesDir, 'cindy-source.json');
   if (!fs.existsSync(metadataPath)) {
     throw new Error(`packaged source metadata missing at ${metadataPath}`);
   }
@@ -246,7 +246,7 @@ function runForgeMake({ region, version, noSign }) {
   // Node 不认 PATHEXT);helper 用环境变量传参,路径里的元字符同样不会被展开。
   const bunMake = resolveBunInvocation(
     // Linux 只要应用目录,tar.gz / deb 由 finishLinux 自己出,不走 forge makers。
-    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', TARGET_PLATFORM === 'linux' ? 'package' : 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
+    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', TARGET_PLATFORM === 'win32' ? 'make' : 'package', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
     { bunExecPath: usableBunExecPath(process.env.npm_execpath, (target) => fs.existsSync(target)) },
   );
   execFileSync(bunMake.command, bunMake.args, {
@@ -495,11 +495,12 @@ async function main() {
   // ensureBinary 的 CDN fallback 按此 region 选择清单基址；必须早于二进制准备。
   process.env.CINDY_AUTH_REGION = region;
 
-  if (process.platform !== TARGET_PLATFORM) {
-    console.error(
-      `ERROR: 桌面端只在 Windows / Linux 上打包(当前 ${process.platform})。`,
-    );
-    process.exit(1);
+  const isMac = TARGET_PLATFORM === 'darwin';
+  if (!['win32', 'linux', 'darwin'].includes(TARGET_PLATFORM) || (isMac && process.arch !== TARGET_ARCH)) {
+    throw new Error(`不支持在 ${process.platform}-${process.arch} 上打包。`);
+  }
+  if (isMac && (!noSign || !versionSpec || !/^\d+\.\d+\.\d+$/.test(versionSpec) || skipSmoke)) {
+    throw new Error('macOS 验收包要求显式版本、--no-sign 和成品启动校验。');
   }
 
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
@@ -544,15 +545,19 @@ async function main() {
     'out',
     `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`,
   );
-  verifyPackagedSourceMetadata({ packagedDir, expectedCommit: meta.commitSha });
+  const appName = packagedAppName(region);
+  const resourcesDir = isMac
+    ? path.join(packagedDir, `${appName}.app`, 'Contents', 'Resources')
+    : path.join(packagedDir, 'resources');
+  verifyPackagedSourceMetadata({ resourcesDir, expectedCommit: meta.commitSha });
+  verifyPackagedDrizzle(path.join(resourcesDir, 'drizzle'));
 
-  // drizzle 资源校验(packaged 内路径)。
-  verifyPackagedDrizzle(path.join(packagedDir, 'resources', 'drizzle'));
-
-  if (skipSmoke) {
-    console.log('==> Skipping packaged smoke test (--skip-smoke)');
-  } else {
-    runSmokeTest(TARGET_PLATFORM, TARGET_ARCH, region);
+  if (!isMac) {
+    if (skipSmoke) {
+      console.log('==> Skipping packaged smoke test (--skip-smoke)');
+    } else {
+      runSmokeTest(TARGET_PLATFORM, TARGET_ARCH, region);
+    }
   }
 
   // 产物目录(本轮开始前已清空)
@@ -562,9 +567,14 @@ async function main() {
   // 而 build-info.json 未写的半成品目录看起来像可发布结果,不能留。
   let files, signing, buildInfoPath;
   try {
-    ({ files, signing } = TARGET_PLATFORM === 'linux'
-      ? finishLinux({ artifactDir, baseName, version, region })
-      : await finishWindows({
+    if (isMac) {
+      const archivePath = finishMacPackage({ packagedDir, artifactDir, baseName, appName, arch: TARGET_ARCH });
+      files = [fileEntry('installer', archivePath)];
+      signing = { mode: 'adhoc' };
+    } else if (TARGET_PLATFORM === 'linux') {
+      ({ files, signing } = finishLinux({ artifactDir, baseName, version, region }));
+    } else {
+      ({ files, signing } = await finishWindows({
         artifactDir,
         baseName,
         versionless,
@@ -572,6 +582,7 @@ async function main() {
         noSign,
         region,
       }));
+    }
 
     const buildInfo = buildBuildInfo({
       version,

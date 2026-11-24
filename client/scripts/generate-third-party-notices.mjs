@@ -1214,6 +1214,31 @@ if (!fs.existsSync(path.join(path.dirname(CARGO_MANIFEST), "Cargo.lock"))) {
   );
 }
 
+// macOS 验收包按实际安装的 arm64 依赖生成声明，不需要 Windows updater 的 Rust 闭包。
+if (process.argv[2] === "--macos-arm64") {
+  const resourceDir = process.argv[3];
+  if (!resourceDir || !fs.statSync(resourceDir).isDirectory()) {
+    throw new Error("--macos-arm64 requires a packaged Resources directory");
+  }
+  const closure = collectClosure([DESKTOP_DIR], { os: "darwin", cpu: "arm64" });
+  const apacheText = closure.packages.find(
+    (component) => component.license === "Apache-2.0" &&
+      component.licenseText?.includes("Version 2.0, January 2004"),
+  )?.licenseText || "Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0";
+  const manualEntries = buildDesktopCommonEntries(apacheText, "@img/sharp-libvips-darwin-arm64");
+  const productName = "Beatrice desktop application (macOS arm64)";
+  auditArtifact("desktop-macos-arm64", closure, manualEntries);
+  fs.writeFileSync(path.join(resourceDir, "THIRD-PARTY-NOTICES.txt"), buildOutput({
+    packages: closure.packages,
+    manualEntries,
+    productName,
+    description: ["macOS arm64 桌面验收包的第三方开源组件声明。"],
+  }));
+  fs.writeFileSync(path.join(resourceDir, "THIRD-PARTY-RESTRICTED.txt"),
+    buildRestrictedOutput(closure.excluded, productName));
+  process.exit(0);
+}
+
 const projectNpm = collectInstallTargetClosure([
   REPO_ROOT,
   ...discoverWorkspaceDirs(),
