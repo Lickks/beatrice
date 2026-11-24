@@ -239,9 +239,6 @@
     "add": "添加變量",
     "empty": "還沒有環境變數。"
   },
-  "ssh": {
-    "hint": "帳號用那台機器給它開的，別用你自己的。"
-  },
   "settings": {
     "manageEmployees": "允許管理員工",
     "manageEmployeesHint": "允許它新建、複製數位員工。",

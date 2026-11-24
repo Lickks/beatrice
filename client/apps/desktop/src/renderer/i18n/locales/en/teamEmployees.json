@@ -241,9 +241,6 @@
     "add": "Add variable",
     "empty": "No environment variables yet."
   },
-  "ssh": {
-    "hint": "Use the account that machine created for it, not your own."
-  },
   "settings": {
     "manageEmployees": "Allow managing employees",
     "manageEmployeesHint": "Lets it create and copy digital employees.",

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { teamQueryClient } from '../../query/client';
 import { mockViewport } from '../../__tests__/virtualViewport';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const refreshHosts = vi.hoisted(() => vi.fn(async () => {}));
 const dialog = vi.hoisted(() => ({
   confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
   confirmThree: null as null | ((o: { confirmText?: string; tertiaryText?: string }) => Promise<'confirm' | 'tertiary' | 'cancel'>),
@@ -18,7 +19,16 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({ AwbRemoteHostsSection: () => <div>ssh-hosts</div> }));
+vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({
+  AwbRemoteHostsSection: ({ renderHeader }: import('react').ComponentProps<
+    typeof import('@/components/settings/AwbRemoteHostsSection').AwbRemoteHostsSection
+  >) => <div>ssh-hosts{renderHeader?.({
+    toggleManualAdd: vi.fn(),
+    hosts: [{ id: 'existing', host: 'existing.example.com', port: 22, user: 'deploy', auth: 'key', projects: [] }],
+    loading: false,
+    refresh: refreshHosts,
+  })}</div>,
+}));
 // 新建员工页按用户存手填草稿（CreateEmployeePage → useAuth）
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'awb:alice', user: { id: 'awb:alice' } }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -64,6 +74,7 @@ import { splitRuns } from '../EmployeeRuns';
 import { plainSummary } from '../../issues/mentions';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
+import { SshTab } from '../EmployeeTabs';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';
 
 // 指令框是所见即所得编辑器（Tiptap），jsdom 里没有版面：量位置的接口补空实现
@@ -161,6 +172,25 @@ describe('workloadOf', () => {
     expect(workloadOf(runs, 'e2').state).toBe('queued');
     expect(workloadOf(runs, 'e3').state).toBe('idle');
   });
+});
+
+it('copies an available Solo host in one menu selection and filters existing aliases', async () => {
+  const hosts = [
+    { id: 'existing', host: 'existing.example.com', port: 22, user: 'deploy' },
+    { id: 'lab-runner', host: 'lab.example.com', port: 22, user: 'deploy' },
+  ];
+  vi.stubGlobal('electronAPI', { awb: { rpc: vi.fn(async () => ({ result: { hosts } })) } });
+  api.post.mockResolvedValue({ id: 'lab-runner' });
+  render(<SshTab employee={emp({ id: 'e1' })} />);
+  const add = screen.getByRole('button', { name: 'common:settings.remote.button.add' });
+  openMenu(add);
+  const item = await screen.findByRole('menuitem', { name: 'lab-runner' });
+  expect(screen.queryByRole('menuitem', { name: 'existing' })).toBeNull();
+  fireEvent.click(item);
+  await waitFor(() => expect(add.getAttribute('aria-expanded')).toBe('false'));
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts', { source_host_id: 'lab-runner' });
+  expect(refreshHosts).toHaveBeenCalled();
 });
 
 describe('employeeSshCall', () => {

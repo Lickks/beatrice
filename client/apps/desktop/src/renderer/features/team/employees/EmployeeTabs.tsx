@@ -5,7 +5,7 @@
  * 报错只显示中文，服务端原文放 title。
  * 指令有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
-import { Check, Copy, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Plus, Server, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
@@ -14,11 +14,13 @@ import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input, Textarea } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { SoloSshHostPicker } from '../SoloSshHostPicker';
+import { useSoloSshHosts } from '../SoloSshHostPicker';
 import { TeamApiError } from '../api';
 import { EmployeeTabHeader } from './EmployeeTabHeader';
 import {
@@ -342,73 +344,95 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
 export function SshTab({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation(['teamEmployees', 'common']);
   const call = useMemo(() => employeeSshCall(employee.id), [employee.id]);
-  const [copyOpen, setCopyOpen] = useState(false);
-  const [hostId, setHostId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [pendingId, setPendingId] = useState('');
+  const copying = useRef(false);
 
-  const closeCopy = () => {
-    setCopyOpen(false);
-    setHostId('');
-    setError('');
-  };
-  const copyHost = async () => {
-    if (!hostId || busy) return;
-    setBusy(true);
-    setError('');
+  const copyHost = async (id: string, refresh: () => Promise<void>) => {
+    if (copying.current) return;
+    copying.current = true;
+    setPendingId(id);
     try {
-      await call('ssh_host_add', { source_host_id: hostId });
-      closeCopy();
-      setRevision((value) => value + 1);
-    } catch (e) {
-      setError(t(e instanceof TeamApiError && e.code === 'team_solo_ssh_host_not_found'
+      await call('ssh_host_add', { source_host_id: id });
+      await refresh();
+      setOpen(false);
+      toast.success(t('common:settings.remoteControl.awbHosts.saved'));
+    } catch (error) {
+      toast.error(t(error instanceof TeamApiError && error.code === 'team_solo_ssh_host_not_found'
         ? 'common:teamSoloSsh.missing' : 'common:teamSoloSsh.copyFailed'));
     } finally {
-      setBusy(false);
+      copying.current = false;
+      setPendingId('');
     }
   };
 
   return (
     <div className={TAB_BODY}>
       <AwbRemoteHostsSection
-        key={`${employee.id}:${revision}`}
         call={call}
         allowBrowse={false}
-        addLabel={t('common:teamSoloSsh.manualAdd')}
-        onManualAdd={closeCopy}
-        addDisabled={busy}
-        beforeList={copyOpen && (
-          <section className={cn(SETTINGS_CARD_CLASS, 'flex max-w-xl flex-col gap-3 p-4')} aria-label={t('common:teamSoloSsh.choose')}>
-            <h3 className="text-13 font-semibold">{t('common:teamSoloSsh.choose')}</h3>
-            <SoloSshHostPicker selectedId={hostId} onSelect={(host) => {
-              if (busy) return;
-              setHostId(host.id);
-              setError('');
-            }} />
-            {error && <p role="alert" className="break-words text-12 text-[var(--error-fg)]">{error}</p>}
-            <div className="mt-1 flex flex-wrap justify-end gap-2">
-              <Button variant="secondary" size="sm" disabled={busy} onClick={closeCopy}>{t('common:teamSoloSsh.cancel')}</Button>
-              <Button variant="primary" size="sm" disabled={!hostId || busy} loading={busy} onClick={() => void copyHost()}>
-                {t('common:teamSoloSsh.copy')}
-              </Button>
-            </div>
-          </section>
-        )}
-        renderHeader={(action) => (
-          <EmployeeTabHeader title={t('tabs.ssh')} hint={t('ssh.hint')}>
-            {action}
-            <Button variant="secondary" size="sm" aria-expanded={copyOpen} disabled={busy} onClick={() => {
-              if (copyOpen) closeCopy();
-              else setCopyOpen(true);
-            }}>
-              <Copy size={14} aria-hidden /> {t('common:teamSoloSsh.fromSolo')}
-            </Button>
+        renderHeader={({ toggleManualAdd, hosts, loading, refresh }) => (
+          <EmployeeTabHeader title={t('tabs.ssh')}>
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" size="md">
+                  <Plus size={14} aria-hidden /> {t('common:settings.remote.button.add')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-72 w-64 max-w-[calc(100vw-32px)] overflow-y-auto">
+                <DropdownMenuItem disabled={!!pendingId} onSelect={toggleManualAdd}>
+                  <Plus size={14} aria-hidden /> {t('common:teamSoloSsh.manualAdd')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>{t('common:teamSoloSsh.fromSolo')}</DropdownMenuLabel>
+                <SoloSshMenuItems
+                  existingIds={hosts.map((host) => host.id)}
+                  loading={loading}
+                  pendingId={pendingId}
+                  onCopy={(id) => void copyHost(id, refresh)}
+                />
+              </DropdownMenuContent>
+            </DropdownMenu>
           </EmployeeTabHeader>
         )}
       />
     </div>
   );
+}
+
+function SoloSshMenuItems({ existingIds, loading, pendingId, onCopy }: {
+  existingIds: string[];
+  loading: boolean;
+  pendingId: string;
+  onCopy: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { hosts, failed } = useSoloSshHosts();
+  const available = hosts?.filter((host) => !existingIds.includes(host.id));
+  if (loading || !available?.length) {
+    const status = failed ? 'teamSoloSsh.loadFailed' : loading || !hosts
+      ? 'settings.remoteControl.awbHosts.loading'
+      : hosts.length ? 'teamSoloSsh.allAdded' : 'teamSoloSsh.empty';
+    return <DropdownMenuItem disabled className="whitespace-normal">{t(status)}</DropdownMenuItem>;
+  }
+  return available.map((host) => (
+    <DropdownMenuItem
+      key={host.id}
+      textValue={host.id}
+      disabled={!!pendingId}
+      onSelect={(event) => {
+        event.preventDefault();
+        onCopy(host.id);
+      }}
+      title={`${host.id} · ${host.user}@${host.host}:${host.port}`}
+    >
+      <Server size={14} className="shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 truncate">{host.id}</span>
+      {pendingId === host.id
+        ? <span className="shrink-0 text-xs">{t('settings.remoteControl.awbHosts.testing')}</span>
+        : <Copy size={14} className="shrink-0" aria-hidden />}
+    </DropdownMenuItem>
+  ));
 }
 
 /** 自动存的三页：设置 → 常规、设置 → 谁能用、能力 → 工具 */

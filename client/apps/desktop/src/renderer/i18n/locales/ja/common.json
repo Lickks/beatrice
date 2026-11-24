@@ -1,13 +1,12 @@
 {
   "teamSoloSsh": {
+    "source": "ホストの追加方法",
+    "allAdded": "Solo のホストはすべて追加済みです",
     "chooseFromSolo": "Solo から選択",
-    "host": "Solo のホスト",
     "fromSolo": "Solo からコピー",
     "manualAdd": "手動で追加",
     "manualFill": "手動で入力",
     "choose": "Solo のホストを選択",
-    "copy": "ホストをコピー",
-    "cancel": "キャンセル",
     "empty": "Solo に SSH ホストがありません。「設定 → リモート接続」から追加できます。",
     "loadFailed": "Solo のホストを読み込めませんでした。閉じてもう一度お試しください。",
     "missing": "Solo のホストまたはログイン情報が見つかりません。ホストを選び直してください。",

@@ -21,7 +21,7 @@
  */
 import { Folder } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AwbSshBrowseDialog } from '@/components/settings/AwbSshBrowseDialog';
@@ -136,7 +136,6 @@ export function ResourceForm({
   const [dir, setDir] = useState(str(ref, 'dir'));
   const [pickingDir, setPickingDir] = useState(false);
   const [soloMode, setSoloMode] = useState(false);
-  const sshAddressId = useId();
   const [soloHost, setSoloHost] = useState<SoloSshHost>();
   const [svnUrl, setSvnUrl] = useState(str(ref, 'url'));
   const [sshHost, setSshHost] = useState(str(ref, 'host'));
@@ -210,10 +209,10 @@ export function ResourceForm({
 
   const sshInput = input?.kind === 'ssh' ? input : null;
   const pickerHost = sshInput ? {
-    id: soloHost?.id ?? sshHost.trim(),
-    host: soloHost?.host ?? sshHost.trim(),
-    port: soloHost?.port ?? Number(port.trim() || '22'),
-    user: soloHost?.user ?? sshUser.trim(),
+    id: soloMode && soloHost ? soloHost.id : sshHost.trim(),
+    host: soloMode && soloHost ? soloHost.host : sshHost.trim(),
+    port: soloMode && soloHost ? soloHost.port : Number(port.trim() || '22'),
+    user: soloMode && soloHost ? soloHost.user : sshUser.trim(),
     projects: [],
   } : null;
 
@@ -365,16 +364,28 @@ export function ResourceForm({
 
       {choice === 'ssh' && (
         <>
+          {!initial && (
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="text-xs text-muted-foreground">{t('common:teamSoloSsh.source')}</span>
+              <SegmentedControl<'solo' | 'manual'>
+                value={soloMode ? 'solo' : 'manual'}
+                options={[
+                  { value: 'solo', label: t('common:teamSoloSsh.chooseFromSolo') },
+                  { value: 'manual', label: t('common:teamSoloSsh.manualFill') },
+                ]}
+                onValueChange={(value) => {
+                  setSoloMode(value === 'solo');
+                  setError('');
+                }}
+                disabled={busy}
+                aria-label={t('common:teamSoloSsh.source')}
+                className="min-w-0 flex-1"
+                fullWidth
+              />
+            </div>
+          )}
           {soloMode ? (
             <div className="mb-3">
-              <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-muted-foreground">
-                <span>{t('common:teamSoloSsh.host')}</span>
-                <button type="button" className="text-[var(--text-secondary)] underline-offset-2 hover:underline" disabled={busy} onClick={() => {
-                  setSoloMode(false);
-                  setSoloHost(undefined);
-                  setError('');
-                }}>{t('common:teamSoloSsh.manualFill')}</button>
-              </div>
               <SoloSshHostSelect host={soloHost} disabled={busy} onSelect={(host) => {
                 setSoloHost(host);
                 setError('');
@@ -383,17 +394,10 @@ export function ResourceForm({
           ) : (
             <>
               <div className="flex gap-2">
-                <div className="mb-3 min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                    <label htmlFor={sshAddressId}>{t('resource.sshHost')}</label>
-                    {!initial && (
-                      <button type="button" className="text-[var(--text-secondary)] underline-offset-2 hover:underline" disabled={busy} onClick={() => {
-                        setSoloMode(true);
-                        setError('');
-                      }}>{t('common:teamSoloSsh.chooseFromSolo')}</button>
-                    )}
-                  </div>
-                  <Input id={sshAddressId} value={sshHost} onChange={setSshHost} {...enterSubmits} size="md" mono placeholder="10.0.9.50" />
+                <div className="min-w-0 flex-1">
+                  <Field label={t('resource.sshHost')}>
+                    <Input value={sshHost} onChange={setSshHost} {...enterSubmits} size="md" mono placeholder="10.0.9.50" ariaLabel={t('resource.sshHost')} />
+                  </Field>
                 </div>
                 <div className="w-24 shrink-0">
                   <Field label={t('resource.port')}>
@@ -464,7 +468,7 @@ export function ResourceForm({
                 return await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/project-ssh-directories`, {
                   project_id: projectId ?? initial?.project_id,
                   resource_id: initial?.kind === 'ssh' ? initial.id : undefined,
-                  ...(soloHost
+                  ...(soloMode && soloHost
                     ? { source_host_id: soloHost.id }
                     : { ref: { host: pickerHost.host, port: pickerHost.port, user: pickerHost.user, auth }, secret: sshInput.secret }),
                   path,

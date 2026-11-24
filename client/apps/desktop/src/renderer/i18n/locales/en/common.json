@@ -1,13 +1,12 @@
 {
   "teamSoloSsh": {
+    "source": "Host source",
+    "allAdded": "All Solo hosts are already added",
     "chooseFromSolo": "Choose from Solo",
-    "host": "Solo host",
     "fromSolo": "Copy from Solo",
     "manualAdd": "Add manually",
     "manualFill": "Enter manually",
     "choose": "Choose a Solo host",
-    "copy": "Copy host",
-    "cancel": "Cancel",
     "empty": "No SSH hosts in Solo. Add one in Settings → Remote connections.",
     "loadFailed": "Could not load Solo hosts. Close this picker and try again.",
     "missing": "The Solo host or its login details are no longer available. Choose a host again.",

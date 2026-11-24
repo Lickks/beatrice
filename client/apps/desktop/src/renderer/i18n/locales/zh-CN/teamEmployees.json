@@ -239,9 +239,6 @@
     "add": "添加变量",
     "empty": "还没有环境变量。"
   },
-  "ssh": {
-    "hint": "账号用那台机器给它开的，别用你自己的。"
-  },
   "settings": {
     "manageEmployees": "允许管理员工",
     "manageEmployeesHint": "允许它新建、复制数字员工。",

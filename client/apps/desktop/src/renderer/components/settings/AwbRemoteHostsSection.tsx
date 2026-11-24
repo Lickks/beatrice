@@ -180,18 +180,15 @@ export function AwbRemoteHostsSection({
   call = rpc,
   allowBrowse = true,
   renderHeader,
-  addLabel,
-  addDisabled,
-  onManualAdd,
-  beforeList,
 }: {
   call?: AwbSshHostCall;
   allowBrowse?: boolean;
-  renderHeader?: (action: ReactNode) => ReactNode;
-  addLabel?: string;
-  addDisabled?: boolean;
-  onManualAdd?: () => void;
-  beforeList?: ReactNode;
+  renderHeader?: (actions: {
+    toggleManualAdd: () => void;
+    hosts: readonly AwbHost[];
+    loading: boolean;
+    refresh: () => Promise<void>;
+  }) => ReactNode;
 } = {}) {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<AwbHost[]>([]);
@@ -379,20 +376,15 @@ export function AwbRemoteHostsSection({
     }
   };
 
+  const toggleManualAdd = () => {
+    resetForm();
+    setShowForm(!showForm || isEditing);
+  };
+
   const addButton = (
     <button
       type="button"
-      disabled={addDisabled}
-      onClick={() => {
-        if (showForm && !isEditing && !beforeList) {
-          setShowForm(false);
-          resetForm();
-          return;
-        }
-        onManualAdd?.();
-        resetForm();
-        setShowForm(true);
-      }}
+      onClick={toggleManualAdd}
       className="flex h-8 items-center gap-1.5 rounded-full px-[14px] text-13 leading-none font-medium border"
       style={{
         backgroundColor: 'var(--settings-btn-secondary-bg)',
@@ -401,14 +393,13 @@ export function AwbRemoteHostsSection({
       }}
     >
       <Plus size={14} />
-      <span className="relative top-px">{addLabel ?? t('settings.remote.button.add')}</span>
+      <span className="relative top-px">{t('settings.remote.button.add')}</span>
     </button>
   );
 
   return (
     <div className="flex flex-col gap-3">
-      {renderHeader ? renderHeader(addButton) : <div className="flex justify-end">{addButton}</div>}
-      {beforeList}
+      {renderHeader ? renderHeader({ toggleManualAdd, hosts, loading, refresh: () => refresh({ silent: true }) }) : <div className="flex justify-end">{addButton}</div>}
 
       <div
         className="flex flex-col rounded-xl bg-[var(--settings-theme-card-bg)]"
@@ -573,7 +564,7 @@ export function AwbRemoteHostsSection({
         onAdded={refreshAfterProjectChange}
       />}
 
-      {showForm && !beforeList ? (
+      {showForm ? (
         <form
           onSubmit={(ev) => void onSubmit(ev)}
           className="flex flex-col gap-3 px-5 py-4"
