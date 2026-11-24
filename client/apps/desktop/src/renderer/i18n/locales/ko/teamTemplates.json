@@ -1,4 +1,8 @@
 {
+  "selectAll": "전체 선택",
+  "selectGroup": "{{group}} 전체 선택",
+  "selectionCount": "{{total}}개 중 {{picked}}개 선택",
+  "clearSelection": "선택 해제",
   "loading": "로딩 중…",
   "cancel": "취소",
   "kinds": {

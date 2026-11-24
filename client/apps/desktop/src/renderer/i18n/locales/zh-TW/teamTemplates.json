@@ -1,4 +1,8 @@
 {
+  "selectAll": "全選",
+  "selectGroup": "全選{{group}}",
+  "selectionCount": "已選 {{picked}} / {{total}} 項",
+  "clearSelection": "清除選取",
   "loading": "載入中…",
   "cancel": "取消",
   "kinds": {

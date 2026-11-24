@@ -355,6 +355,28 @@ describe('TemplatesSettings', () => {
     expect(within(rec).queryByRole('button', { name: 'installs.undo' })).toBeNull();
   });
 
+  it('selects all publishable items or a single category and reflects individual changes', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees')) return [{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bob' }];
+      if (path.endsWith('/skills')) return [{ id: 's', name: 'Lint' }];
+      return [];
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'publish.open' }));
+    const all = await screen.findByRole('checkbox', { name: 'selectAll' });
+    const employees = screen.getByRole('checkbox', { name: 'selectGroup(kinds.employee)' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Ada' }));
+    expect(employees).toHaveProperty('indeterminate', true);
+    fireEvent.click(employees);
+    expect(screen.getByText('selectionCount(2,3)')).toBeTruthy();
+    expect(all).toHaveProperty('indeterminate', true);
+    fireEvent.click(all);
+    expect(screen.getByRole('checkbox', { name: 'Lint' })).toHaveProperty('checked', true);
+    fireEvent.click(all);
+    expect(screen.getByText('selectionCount(0,3)')).toBeTruthy();
+    expect(employees).toHaveProperty('checked', false);
+  });
+
   it('hides the installs section until something has been installed', async () => {
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? templates : []));
     renderPage();

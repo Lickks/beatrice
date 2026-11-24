@@ -257,6 +257,18 @@ describe('TeamOnboarding', () => {
     );
   });
 
+  it('clears the template selection and restores dependencies when an item is picked again', async () => {
+    renderFlow();
+    await pickTemplateLoaded();
+    const clear = screen.getByRole('button', { name: 'clearSelection' });
+    fireEvent.click(clear);
+    expect(clear).toHaveProperty('disabled', true);
+    expect(screen.getByText('selectionCount(0|9)')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('detail.include(Core)'));
+    expect(screen.getByLabelText('detail.include(Ada)')).toHaveProperty('checked', true);
+    expect(clear).toHaveProperty('disabled', false);
+  });
+
   it('unticking an employee also unticks what cannot work without it; only the ticked items get created', async () => {
     renderFlow();
     fillName();

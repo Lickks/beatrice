@@ -472,6 +472,7 @@ export function TemplateDetail({
   narrow,
   contentsTitle,
   contentsHint,
+  contentsAction,
   selection,
   children,
 }: {
@@ -479,7 +480,8 @@ export function TemplateDetail({
   narrow?: boolean;
   /** 给了就每项前面画勾，挑着装（新建团队空间页） */
   selection?: TemplateSelection;
-  contentsTitle?: string;
+  contentsTitle?: ReactNode;
+  contentsAction?: ReactNode;
   contentsHint?: string;
   children?: ReactNode;
 }) {
@@ -498,7 +500,7 @@ export function TemplateDetail({
       <TemplateHero template={detail ?? template} content={content} />
       {children}
       {contentsTitle ? (
-        <SettingsSection title={contentsTitle} description={contentsHint}>
+        <SettingsSection title={contentsTitle} description={contentsHint} action={contentsAction}>
           {body}
         </SettingsSection>
       ) : (

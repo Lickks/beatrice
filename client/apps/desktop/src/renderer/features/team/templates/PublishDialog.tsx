@@ -14,6 +14,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { SelectBox } from '../components/ListToolbar';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed } from '../components/LoadStates';
 import { squadMembersOptions } from '../query/pageQueries';
@@ -226,6 +227,14 @@ export function PublishDialog({
 
   const missing = missingDeps(deps, selection);
   const picked = TEMPLATE_KINDS.reduce((n, k) => n + selection[k].length, 0);
+  const total = TEMPLATE_KINDS.reduce((n, kind) => n + options[kind].length, 0);
+  const selectGroups = (kinds: readonly PublishKind[], select: boolean) => {
+    setSelection((current) => {
+      const next = { ...current };
+      for (const kind of kinds) next[kind] = select ? options[kind].map((item) => item.id) : [];
+      return next;
+    });
+  };
   const blockedReason = !name.trim() ? t('publish.needName') : picked === 0 ? t('publish.needItems') : '';
 
   const toggle = (kind: PublishKind, id: string) =>
@@ -288,10 +297,24 @@ export function PublishDialog({
         <p className="text-13 text-[var(--text-secondary)]">{t('publish.nothing')}</p>
       ) : (
         <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border-default)] pb-2 text-13">
+            <label className="flex cursor-pointer items-center gap-2.5 font-medium">
+              <SelectBox className="opacity-100" label={t('selectAll')} checked={picked === total}
+                indeterminate={picked > 0 && picked < total} onChange={() => selectGroups(TEMPLATE_KINDS, picked !== total)} />
+              {t('selectAll')}
+            </label>
+            <span className="text-12 text-[var(--text-secondary)]">{t('selectionCount', { picked, total })}</span>
+          </div>
           {TEMPLATE_KINDS.filter((k) => options[k].length > 0).map((kind) => (
             <fieldset key={kind} className="flex flex-col gap-1">
               <legend className="mb-1 text-13 font-medium text-[var(--text-primary)]">
-                {t(`kinds.${kind}`)}
+                <label className="inline-flex cursor-pointer items-center gap-2.5">
+                  <SelectBox className="opacity-100" label={t('selectGroup', { group: t(`kinds.${kind}`) })}
+                    checked={selection[kind].length === options[kind].length}
+                    indeterminate={selection[kind].length > 0 && selection[kind].length < options[kind].length}
+                    onChange={() => selectGroups([kind], selection[kind].length !== options[kind].length)} />
+                  {t(`kinds.${kind}`)}
+                </label>
                 <span className="ml-1.5 text-12 font-normal text-[var(--text-tertiary)]">
                   {selection[kind].length}/{options[kind].length}
                 </span>

@@ -325,7 +325,15 @@ export function TeamOnboarding() {
             <TemplateDetail
               key={template.id}
               template={template}
-              contentsTitle={t('onboarding.templateContents')}
+              contentsTitle={<>{t('onboarding.templateContents')}{content && (
+                <span className="ml-2 text-12 font-normal text-[var(--text-tertiary)]">
+                  {tt('selectionCount', { picked: selected.size, total: contentItems(content).length })}
+                </span>
+              )}</>}
+              contentsAction={content && (
+                <Button type="button" size="sm" variant="secondary" disabled={locked || !selected.size}
+                  onClick={() => setSelected(new Set())}>{tt('clearSelection')}</Button>
+              )}
               selection={{ selected, onToggle: toggle, disabled: locked }}
             >
               {form}

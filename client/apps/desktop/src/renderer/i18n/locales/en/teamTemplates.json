@@ -1,4 +1,8 @@
 {
+  "selectAll": "Select all",
+  "selectGroup": "Select all {{group}}",
+  "selectionCount": "{{picked}} / {{total}} selected",
+  "clearSelection": "Clear selection",
   "loading": "Loading…",
   "cancel": "Cancel",
   "kinds": {
