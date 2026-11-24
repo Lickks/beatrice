@@ -3,7 +3,9 @@ import { attach } from '../desktop/desktop.mjs';
 
 const { page, browser } = await attach();
 try {
-  await page.goto(new URL('/', page.url()).href, { waitUntil: 'domcontentloaded' });
+  // 只去掉 hash 可能是同文档导航；显式刷新 renderer 才能读到新的页面标记。
+  await page.evaluate(() => history.replaceState(null, '', '/'));
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(sha =>
     document.querySelector('meta[name="beatrice-selftest-sha"]')?.content === sha &&
     document.querySelector('#root')?.childElementCount > 0, process.argv[2], { timeout: 15000 });
