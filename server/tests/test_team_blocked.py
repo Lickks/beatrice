@@ -157,7 +157,8 @@ def test_waiting_issue_done_wakes_blocked_assignee() -> None:
     e.patch(dep["id"], status="done")
     [run] = e.runs(e.emp, "unblock_resolved")
     assert run.issue_id == issue["id"] and run.originator_user_id == e.alice["id"]
-    assert dep["identifier"] in run.handoff_note
+    assert "The last dependency" in run.handoff_note and "(done)" in run.handoff_note
+    assert dep["identifier"] not in run.handoff_note
     # 已结束的任务不能再被等
     r = e.h.client.patch(f"/team/v1/issues/{issue['id']}", headers=e.alice["headers"],
                          json={"unblock": {"issue_ids": [dep["id"]]}})

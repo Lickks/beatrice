@@ -558,3 +558,7 @@ def test_removed_private_project_stops_guest_realtime_updates() -> None:
     e.h.delivered.clear()
     e.ok(owner, "issue_create", {"title": "Private follow-up", "project": project["id"]})
     assert all(event["type"] != "guest:scope_changed" or event["user_id"] != e.bob["id"] for event in e.h.delivered)
+    changed = e.h.client.patch(f"/team/v1/projects/{project['id']}", json={"visibility": "workspace"},
+                                headers=e.alice["headers"])
+    assert changed.status_code == 200
+    assert e.ok(guest, "guest_project_list") == []

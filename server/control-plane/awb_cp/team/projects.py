@@ -637,6 +637,9 @@ def remove_member(session: Session, project_id: str, member_id: str, actor_id: s
     if project.lead_type == ACTOR_MEMBER and project.lead_id == member_id:
         raise TeamConflict("change the project lead before removing them", "team_project_lead_member")
     session.delete(member)
+    guest = session.get(tm.TeamMember, (project.space_id, member_id), with_for_update=True, populate_existing=True)
+    if guest and guest.role == ROLE_GUEST:
+        guest.guest_project_ids = [project_id for project_id in (guest.guest_project_ids or []) if project_id != project.id]
     session.flush()
     _members_changed(session, project, actor_id, [member_id])
     return {"deleted": True}

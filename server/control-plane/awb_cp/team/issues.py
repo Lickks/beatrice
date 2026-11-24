@@ -1402,7 +1402,6 @@ def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, 
     ).order_by(tm.TeamIssue.id).with_for_update().execution_options(populate_existing=True))
     waiting = [issue for issue in candidates if done.id in unblock_issue_ids(issue.unblock_json)]
     originator = actor_id if actor_type == ACTOR_MEMBER else _run_originator(session, run_id)
-    done_ident = identifier(session, done)
     status = "deleted" if deleted else effective_status(session, done.space_id, done.status)
     now = iso()
     for issue in waiting:
@@ -1424,15 +1423,10 @@ def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, 
             continue
         squad = leader_squad_for_issue(session, issue, emp.user_id)
         ident = identifier(session, issue)
-        dependency_project = session.get(tm.TeamProject, done.project_id) if done.project_id else None
-        # The run may be claimed after private-project access has changed.
-        can_name_dependency = done.project_id is None or (
-            dependency_project is not None and dependency_project.visibility == access.WORKSPACE
-        )
-        label = (f"{done_ident} ({done.title}), which {ident} was blocked on, is now {status}."
-                 if can_name_dependency else f"The last dependency blocking {ident} is resolved.")
-        note = (f"{label} Check whether {ident} can continue: if it can, pick the work back up and move {ident} "
-                "off `blocked`; if it is still blocked, set `blocked` again with who or what it now waits on.")
+        # Names and identifiers can become private between queueing and claiming a run.
+        note = (f"The last dependency blocking {ident} is resolved ({status}). Check whether {ident} can continue: "
+                "if it can, pick the work back up and move it off `blocked`; if it is still blocked, set `blocked` "
+                "again with who or what it now waits on.")
         runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="unblock_resolved",
                      issue_id=issue.id, handoff_note=note, originator_user_id=originator,
                      is_leader=squad is not None, squad_id=squad.id if squad else None,

@@ -568,3 +568,28 @@ def test_direct_member_failure_returns_only_to_the_leader() -> None:
     assert [(row.employee_id, row.trigger_source) for row in e.runs_of(issue_id, status="queued")] == [
         (lead, "squad_handoff_return"),
     ]
+
+
+def test_adding_employee_mention_by_edit_obeys_the_daily_handoff_limit() -> None:
+    e = Env()
+    lead, first, second = e.employee(name="Lead"), e.employee(name="First"), e.employee(name="Second")
+    squad = e.squad(lead, collaboration_mode="direct")
+    for emp in (first, second):
+        e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": emp})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    with e.h.ctx.session() as session:
+        from awb_cp.team.core import record_activity
+
+        for _ in range(20):
+            record_activity(session, space_id=e.space, issue_id=issue_id, actor_type="employee", actor_id=first,
+                            action="squad_member_handoff",
+                            details={"squad_id": squad["id"], "to": second, "reason": "direct"})
+    run_id = e.run(first, issue_id)
+    comment, _ = e.emp_comment(issue_id, first, m("member", e.bob["id"]), run_id=run_id)
+    out = e.tool(e.token(run_id, first), "issue_comment_update",
+                 {"comment_id": comment, "content": f"{m('member', e.bob['id'])} {m('employee', second)}"})
+    assert out.status_code == 200, out.text
+    assert [(row.employee_id, row.trigger_source) for row in e.runs_of(issue_id, status="queued")] == [
+        (lead, "squad_handoff_return"),
+    ]

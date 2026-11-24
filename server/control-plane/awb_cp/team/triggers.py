@@ -416,7 +416,7 @@ class TriggerService:
             if not mentions:
                 return [], []
         originator = self.originator(session, actor_type, actor_id, run_id)
-        if actor_type == ACTOR_EMPLOYEE and run_id and prev_content is None:
+        if actor_type == ACTOR_EMPLOYEE and run_id:
             from awb_cp.team.squads import handoff_route, squad_for_member_run
 
             current_run = session.get(tm.TeamRun, run_id)
@@ -726,11 +726,19 @@ class TriggerService:
                     delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None,
                 )
             if target.handoff_reason and result["status"] in ("queued", "coalesced", "deferred", "steered"):
-                record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
-                                actor_id=actor_id, action="squad_member_handoff",
-                                details={"squad_id": target.handoff_squad_id, "to": emp_id,
-                                         "reason": target.handoff_reason, "comment_id": comment.id,
-                                         "round": target.handoff_round, "run_id": run_id})
+                activity = tm.TeamActivity
+                recorded = session.scalar(select(activity.id).where(
+                    activity.issue_id == issue.id, activity.action == "squad_member_handoff",
+                    activity.details_json["comment_id"].as_string() == comment.id,
+                    activity.details_json["to"].as_string() == emp_id,
+                    activity.details_json["reason"].as_string() == target.handoff_reason,
+                ).limit(1))
+                if not recorded:
+                    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                                    actor_id=actor_id, action="squad_member_handoff",
+                                    details={"squad_id": target.handoff_squad_id, "to": emp_id,
+                                             "reason": target.handoff_reason, "comment_id": comment.id,
+                                             "round": target.handoff_round, "run_id": run_id})
             from awb_cp.team.inbox import archive_on_agent_trigger
             archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:
