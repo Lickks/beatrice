@@ -1798,6 +1798,10 @@ export function CCAgentSessionView({
     () => resolveManualCompactChannel(realAgentKind, realSessionCaps),
     [realAgentKind, realSessionCaps],
   );
+  const compactBlocked =
+    awbWorkspaceForeign || remoteSessionUnavailable || session?.status === 'archived';
+  const compactBlockedRef = useRef(compactBlocked);
+  compactBlockedRef.current = compactBlocked;
   // 最新 channel 的可变镜像:useCallback 闭包在创建后固定捕获 compactChannel,确认框
   // await 期间同会话切换 agent(跨窗口/远程,sessionId 不变)会产生新 render 但旧 async
   // 闭包还在跑——从闭包读到的还是旧 channel(greptile review)。ref 每次 render 同步,
@@ -2923,8 +2927,7 @@ export function CCAgentSessionView({
       if (
         sourceCompactChannel !== 'compact-session' ||
         sourceSession.agentKind !== 'codex' ||
-        sourceSession.status === 'archived' ||
-        remoteSessionUnavailable
+        compactBlocked
       ) {
         toast.warning(t('ccAgent.sidebar.sessionMenu.compactUnavailable'));
         return;
@@ -2943,6 +2946,7 @@ export function CCAgentSessionView({
         return;
       }
     }
+    if (compactBlocked) return;
     if (sourceCompactChannel === null) return;
     if (sourceCompactChannel === 'claude-input' && !sourceSession.workingDir) return;
     const begun = compactRequestGuard.tryBegin(sourceSessionId);
@@ -2974,6 +2978,7 @@ export function CCAgentSessionView({
         if (!ok) return;
       }
       if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+      if (compactBlockedRef.current) return;
       // 确认框打开期间，同一会话可能已在其它窗口 / 远程控制器被切换 agent(sessionId
       // 不变):捕获的 sourceCompactChannel 已过期。必须读**最新** channel —— 从
       // compactChannelRef.current 取(useCallback 闭包固定捕获旧值,重新 render 也不影响
@@ -2994,8 +2999,9 @@ export function CCAgentSessionView({
         const maker = makerApiForSticky(sourceSessionId);
         try {
           const result = await maker.compactSession(sourceSessionId);
-          // 在途期间切换会话 / 登出 / 切回(换代):旧响应不得在当前视图弹 toast。
-          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
+          const accepted = result != null;
+          // 视图换代只抑制提示。发送方仍需要真实受理结果来收尾原会话的草稿。
+          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return accepted;
           if (result?.noop) {
             // 良性 noop(上下文太小 / AWB 尚无 resume)或失败信息。
             const awbCode =
@@ -3016,7 +3022,7 @@ export function CCAgentSessionView({
           } else {
             toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
           }
-          return result != null;
+          return accepted;
         } catch (err) {
           if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
           // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
@@ -3045,6 +3051,7 @@ export function CCAgentSessionView({
     agentStatus.contextTokens,
     agentStatus.contextWindow,
     awbCatalog.capabilities?.availableModels,
+    compactBlocked,
     compactChannel,
     compactRequestGuard,
     compactSession,
@@ -3052,7 +3059,6 @@ export function CCAgentSessionView({
     messages.length,
     providers,
     remoteDeviceId,
-    remoteSessionUnavailable,
     session,
     t,
     usesAwbNodeCatalog,
@@ -3528,6 +3534,7 @@ export function CCAgentSessionView({
       //   - agent-builtin / agent-skill / 没命中任何已知命令 → 走默认 send,
       //     原文(含前导 `/`)直接送 agent, 由 SDK 自己识别 (/compact 等)。
       const originalMessage = message;
+      const commandFollowGeneration = readSendFollowCancelGeneration(sessionId);
       const slashDispatch = opts?.literalText
         ? { handled: false, accepted: false, message }
         : deliveryMode === 'steer'
@@ -3545,7 +3552,7 @@ export function CCAgentSessionView({
           // acceptance; the callback preserves anything typed in the meantime.
           opts?.onDeferredAccepted?.();
           if (sessionId) {
-            requestFollowLatest(sessionId, readSendFollowCancelGeneration(sessionId));
+            requestFollowLatest(sessionId, commandFollowGeneration);
           }
         }
         return slashDispatch.accepted;
@@ -4447,6 +4454,7 @@ export function CCAgentSessionView({
       {ownsRoute && session && (
         <SessionContentHeaderRegistration
           session={session}
+          compactBlocked={compactBlocked}
           remoteSessionUnavailable={remoteSessionUnavailable}
         />
       )}
@@ -5351,6 +5359,7 @@ export function CCAgentSessionView({
                       // (与 SessionContentHeader 的 runningSessionIds 一致,codex P1);
                       // claude-input 保留旧行为(turn 中可走 inputCoordinator)。
                       compactChannel !== null
+                        && !compactBlocked
                         && !(realAgentKind === 'pi' && !!session?.remoteHostId)
                         && session != null && agentStatus.contextTokens > 0
                         && !(compactChannel === 'compact-session' && agentStatus.isRunning)
