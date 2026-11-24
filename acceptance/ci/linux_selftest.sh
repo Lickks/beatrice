@@ -5,6 +5,11 @@ cd "$(dirname "$0")/../.."
 sha=${1:?请提供已推送的完整提交号}
 shift
 [[ "$sha" =~ ^[0-9a-f]{40}$ && $# -gt 0 ]] || exit 2
+check_window=false
+if [[ $# == 1 && "$1" == --check-window ]]; then
+  check_window=true
+  shift
+fi
 for file in "$@"; do [[ "$file" =~ ^acceptance/desktop/[[:alnum:]_.-]+\.test\.mjs$ ]] || exit 2; done
 lab=$HOME/beatrice-lab/repo
 state=$HOME/beatrice-desktop-linux/selftest
@@ -103,8 +108,10 @@ if [[ $warm == false ]] || ! probe; then
 fi
 printf 'sha=%s warm=%s ready_seconds=%s\n' "$sha" "$warm" "$((SECONDS-began))" | tee "$out/version.txt"
 inside=/selftest/runs/$(basename "$out")
-docker exec -e ACC_CASE -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
-  "$name" bash acceptance/ci/desktop_test.sh "$@"
+if [[ $check_window == false ]]; then
+  docker exec -e ACC_CASE -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
+    "$name" bash acceptance/ci/desktop_test.sh "$@"
+fi
 probe "$inside/ready.png"
 docker stats --no-stream --format '{{.MemUsage}}' "$name" | tee "$out/idle-memory.txt"
 # 计时器只回收本轮的实例；锁内检查防止误杀已接手的任务。
