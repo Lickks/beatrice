@@ -214,12 +214,12 @@ export async function createActiveTeam(input: {
   const id = input.id ?? createId();
   const [created] = await db.insert(orcaTeams).select(
     db.select({
-      id: sql<string>`${id}`,
+      id: sql<string>`${id}`.as('id'),
       leadSessionId: sessions.id,
-      status: sql<OrcaTeamStatus>`'active'`,
-      completedAt: sql<null>`NULL`,
-      createdAt: sql<number>`${now}`,
-      updatedAt: sql<number>`${now}`,
+      status: sql<OrcaTeamStatus>`'active'`.as('status'),
+      completedAt: sql<null>`NULL`.as('completed_at'),
+      createdAt: sql<number>`${now}`.as('created_at'),
+      updatedAt: sql<number>`${now}`.as('updated_at'),
     }).from(sessions).where(and(eq(sessions.id, input.leadSessionId), eq(sessions.status, 'active'))),
   ).returning();
   if (!created) throwIpcError('PRECONDITION_FAILED', 'The lead conversation is no longer active');

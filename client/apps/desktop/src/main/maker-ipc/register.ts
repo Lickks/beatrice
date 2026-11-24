@@ -11339,9 +11339,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const { parentSessionId, sessionId, tabId } = input as {
       parentSessionId: string; sessionId: string; tabId: string;
     };
+    const epoch = getCurrentDbClientSnapshot();
+    if (!epoch) throwIpcError('PRECONDITION_FAILED', 'Task storage is unavailable');
     return withSendToSessionLock(sessionId, async () => {
-      const epoch = getCurrentDbClientSnapshot();
-      if (!epoch) throwIpcError('PRECONDITION_FAILED', 'Task storage is unavailable');
+      if (epoch !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', 'The account changed');
       const db = epoch.client.drizzle;
       const matchesTab = and(
         eq(rightSidebarTabs.id, tabId), eq(rightSidebarTabs.sessionId, parentSessionId),
@@ -11363,6 +11364,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (isSessionInTurn(sessionId)) throwIpcError('PRECONDITION_FAILED', 'Stop the conversation before closing it');
       await disableOrcaInternal(sessionId, team?.id ?? null);
       await assertCurrent();
+      const recycleScope = captureSessionRecycleScope();
+      const runtime = maker.getSession(sessionId);
       const updated = await db.update(sessions).set({ status: 'archived', pinnedAt: null })
         .where(and(
           eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId),
@@ -11371,9 +11374,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             ${orcaTeams.leadSessionId} = ${sessionId} AND ${orcaTeams.status} = 'active')`,
         )).returning({ id: sessions.id });
       if (!updated.length) throwIpcError('PRECONDITION_FAILED', 'The associated collaboration changed');
-      const recycleScope = captureSessionRecycleScope();
+      if (epoch !== getCurrentDbClientSnapshot()) return { archived: true };
       broadcastSessionPatched(sessionId, { status: 'archived', pinnedAt: null });
-      if (maker.getSession(sessionId)) await maker.closeSession(sessionId);
+      if (runtime && maker.getSession(sessionId) === runtime) await maker.closeSession(sessionId);
       await recycleSessionWorktreeForStatusChange(sessionId, 'archived', recycleScope);
       return { archived: true };
     });
@@ -11930,7 +11933,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .set({ source: 'orca-side-chat' })
         .where(and(
           eq(sessions.id, id), eq(sessions.source, 'side-chat'), eq(sessions.status, 'active'),
-          sql`(${sessions.sdkSessionId} IS NOT NULL OR ${sessions.forkedAtMessageId} IS NOT NULL)`,
+          sql`${sessions.parentSessionId} IS NOT NULL`,
         )).returning({ id: sessions.id });
       if (changed.length) {
         broadcastSessionCreated(id);

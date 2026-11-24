@@ -1,3 +1,4 @@
+import { isDialogueSession } from '@/lib/sessionKind';
 import { SoloTaskInbox } from './sidebar/SoloTaskInbox';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
@@ -3608,8 +3609,9 @@ function ExpandedView({
               ).filter((session) =>
                 !isOrcaWorkerSession(session) && session.source !== 'side-chat' &&
                 (!vendorPredicate || vendorPredicate(session)) &&
-                (!filter.projectsAsSet || filter.projectsAsSet.has(
-                  projectIdentityKeyForSession(session) ?? DIALOGUE_FILTER_KEY)))}
+                (!filter.projectsAsSet || projectFilterIncludes(filter.projectsAsSet,
+                  isDialogueSession(session) ? DIALOGUE_FILTER_KEY : projectIdentityKeyForSession(session) ?? '',
+                  localPlatform)))}
               followingIds={new Set([...scheduleSessionIndex].filter(([, info]) =>
                 info.scheduleStatus === 'active' && info.nextFireAt !== undefined).map(([id]) => id))}
               awaitingIds={new Set([...attentionKinds].filter(([, kind]) => kind === 'awaiting' || kind === 'error').map(([id]) => id))}
