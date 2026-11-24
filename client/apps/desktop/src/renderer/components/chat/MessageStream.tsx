@@ -768,7 +768,8 @@ export function collectGhostCallsByUserTurn(
       if (message.delivery !== 'steer' && !message.isSyntheticTrigger) user = owners.get(message.clientId) ?? null;
       continue;
     }
-    const owner = message.replyToClientId ? owners.get(message.replyToClientId) : user;
+    const owner = message.replyToClientId === undefined ? user
+      : message.replyToClientId === null ? undefined : owners.get(message.replyToClientId);
     if (!owner || !isGhostCallToolName(message.toolName) ||
         typeof (message.toolInput as { ghost_id?: unknown } | undefined)?.ghost_id !== 'string') continue;
     const calls = result.get(owner) ?? new Set<string>();
@@ -3732,7 +3733,8 @@ function CompleteMessageStream({
     const onNavigationKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (!isScrollNavigationKey(event.key)) return;
-      if (isEditableKeyboardTarget(event.target)) return;
+      if (isEditableKeyboardTarget(event.target) ||
+          (event.key === ' ' && event.target instanceof Element && event.target.matches('input[type=checkbox]'))) return;
       onUserInput();
     };
     let disposed = false;

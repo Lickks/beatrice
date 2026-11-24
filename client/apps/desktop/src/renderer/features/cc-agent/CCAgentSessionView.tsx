@@ -5697,7 +5697,9 @@ function RunningStatusBar({
   });
   const pausedWithinTurn = tokenSpeed?.streaming === false && startedAt !== null &&
     rateHistory.startedAt === startedAt && !reconnecting && !sideTaskRunning && !backgroundTasksRunning && !workflowWaiting;
-  const latestRate = rateHistory.latestRate ?? (pausedWithinTurn ? rateHistory.samples.at(-1)?.rate ?? null : null);
+  const lastSample = rateHistory.samples.at(-1);
+  const latestRate = rateHistory.latestRate ??
+    (pausedWithinTurn && lastSample?.turnStartedAt === startedAt ? lastSample.rate : null);
   const usageMeta = resolveRunningUsageMeta({
     outputTokens: rateOutputTokens,
     generationDurationMs: rateDurationMs,

@@ -19,6 +19,7 @@ function fixture() {
   const host = api as unknown as McpAppsHost;
   const local = {
     supply: vi.fn(),
+    saveComposerFile: vi.fn(),
     mount: vi.fn(() => 'mounted'),
     unmount: vi.fn(),
     assertCaller: vi.fn(),

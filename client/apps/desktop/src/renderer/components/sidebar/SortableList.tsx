@@ -255,10 +255,18 @@ export function SortableList<T>({
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') abortIfActive();
     };
+    const cancelPinnedDrag = () => {
+      const dragged = Sortable.dragged;
+      if (!dragged?.closest('[data-pinned-sortable]') || Sortable.active !== instance) return;
+      abortIfActive();
+      if (Sortable.dragged === dragged) dragged.dispatchEvent(new Event('dragend'));
+    };
+    document.addEventListener('beatrice:cancel-pinned-drag', cancelPinnedDrag);
     window.addEventListener('blur', abortIfActive);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      document.removeEventListener('beatrice:cancel-pinned-drag', cancelPinnedDrag);
       window.removeEventListener('blur', abortIfActive);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('drop', markDropDisposition, true);

@@ -403,6 +403,7 @@ export interface ChatMessage {
   toolUseId?: string;
   toolName?: string;
   toolInput?: unknown;
+  replyToClientId?: string | null;
   /** Durable Agent/Task terminal state restored from the tool_use row. */
   agentTaskStatus?: AgentTaskTerminalStatus;
   /**
@@ -5849,10 +5850,11 @@ export function handleStreamEvent(
     }
 
     case 'tool_use': {
-      const { toolUseId, toolName, input } = event.data as {
+      const { toolUseId, toolName, input, replyToClientId } = event.data as {
         toolUseId: string;
         toolName: string;
         input: unknown;
+        replyToClientId?: string | null;
       };
 
       // F1-a: 在飞 assistant 文本 + tool_use 的落库都已收口 main(messagePersistBroadcaster
@@ -5898,6 +5900,7 @@ export function handleStreamEvent(
             toolUseId,
             toolName,
             toolInput: input,
+            ...(replyToClientId !== undefined ? { replyToClientId } : {}),
             ...(toolName === 'update_plan' ? { planUpdatedAtMs: Date.now() } : {}),
             isStreaming: false,
             createdAt: new Date().toISOString(),
@@ -17228,6 +17231,8 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
         toolUseId,
         toolName,
         toolInput,
+        ...(typeof c.replyToClientId === 'string' || c.replyToClientId === null
+          ? { replyToClientId: c.replyToClientId } : {}),
         ...(agentTaskStatus ? { agentTaskStatus } : {}),
         ...(toolName === 'update_plan' && c.terminalPlanSnapshot === true
           ? {

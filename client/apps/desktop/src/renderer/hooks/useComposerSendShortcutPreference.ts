@@ -51,6 +51,7 @@ export function resolveComposerEnterIntent(
     turnRunning: boolean;
     platform: string | undefined;
     followUpBehavior?: 'queue' | 'steer';
+    alternateOnModifier?: boolean;
   },
 ): ComposerEnterIntent {
   if (event.key !== 'Enter' || event.shiftKey || event.altKey) return null;
@@ -65,7 +66,8 @@ export function resolveComposerEnterIntent(
   const normalSend = options.turnRunning ? (options.followUpBehavior ?? 'queue') : 'queue';
   if (preference === 'modifier-enter') return hasModifier ? normalSend : 'native';
   if (!hasModifier) return normalSend;
-  return options.turnRunning ? 'steer' : 'queue';
+  if (!options.turnRunning || options.alternateOnModifier === false) return normalSend;
+  return normalSend === 'steer' ? 'queue' : 'steer';
 }
 
 /** Module-level memory is the synchronous source of truth for event handlers. */

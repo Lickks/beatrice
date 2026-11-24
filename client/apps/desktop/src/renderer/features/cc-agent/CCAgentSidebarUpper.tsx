@@ -810,7 +810,12 @@ function ExpandedView({
     initialSnapshot: sidebarSettingsSnapshot,
   } = hiddenProjects;
   const projectPickerOptions = useProjectPickerOptions();
+  const soloInboxViewKey = sidebarSettingsSnapshot.dataOwnerId
+    ? `beatrice.solo-inbox.view:${sidebarSettingsSnapshot.dataOwnerId}` : null;
   const [showSoloInbox, setShowSoloInbox] = useState(false);
+  useEffect(() => {
+    setShowSoloInbox(soloInboxViewKey != null && localStorage.getItem(soloInboxViewKey) === 'inbox');
+  }, [soloInboxViewKey]);
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
   // session 是普通会话,按 project/dialogue 与普通排序/红点逻辑进入 sidebar。
@@ -3573,7 +3578,11 @@ function ExpandedView({
           {!searchActive && sidebarSettingsSnapshot.dataOwnerId && (
             <button type="button" aria-pressed={showSoloInbox}
               className="mx-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-[var(--cmd-palette-item-hover)]"
-              onClick={() => setShowSoloInbox((current) => !current)}>
+              onClick={() => {
+                const next = !showSoloInbox;
+                if (soloInboxViewKey) localStorage.setItem(soloInboxViewKey, next ? 'inbox' : 'tasks');
+                setShowSoloInbox(next);
+              }}>
               {t(showSoloInbox ? 'ccAgent.sidebar.soloInbox.tasks' : 'ccAgent.sidebar.soloInbox.title')}
             </button>
           )}
@@ -3596,8 +3605,11 @@ function ExpandedView({
               owner={sidebarSettingsSnapshot.dataOwnerId}
               sessions={allSessionsForAttention.filter((session) =>
                 !isOrcaWorkerSession(session) && session.source !== 'side-chat' &&
-                (!filter.projectsAsSet || (projectIdentityKeyForSession(session) != null &&
-                  filter.projectsAsSet.has(projectIdentityKeyForSession(session)!))))}
+                (!vendorPredicate || vendorPredicate(session)) &&
+                (!filter.projectsAsSet || filter.projectsAsSet.has(
+                  projectIdentityKeyForSession(session) ?? DIALOGUE_FILTER_KEY)))}
+              followingIds={new Set([...scheduleSessionIndex].filter(([, info]) =>
+                info.scheduleStatus === 'active' && info.nextFireAt !== undefined).map(([id]) => id))}
               awaitingIds={new Set([...attentionKinds].filter(([, kind]) => kind === 'awaiting' || kind === 'error').map(([id]) => id))}
               activeSessionId={activeSessionId}
               runningSessionIds={displayRunningSessionIds}

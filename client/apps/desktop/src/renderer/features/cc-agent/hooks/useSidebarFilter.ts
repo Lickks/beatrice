@@ -247,7 +247,10 @@ export function useSidebarFilter(
   const [pinnedSortBy, setPinnedSortByState] = useState(loadPinnedSortBy);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === PINNED_SORT_BY_KEY) setPinnedSortByState(loadPinnedSortBy());
+      if (event.key === PINNED_SORT_BY_KEY) {
+        document.dispatchEvent(new Event('beatrice:cancel-pinned-drag'));
+        setPinnedSortByState(loadPinnedSortBy());
+      }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -520,6 +523,7 @@ export function useSidebarFilter(
   }, []);
 
   const setPinnedSortBy = useCallback((next: PinnedSortBy) => {
+    document.dispatchEvent(new Event('beatrice:cancel-pinned-drag'));
     setPinnedSortByState(next);
     persistPinnedSortBy(next);
   }, []);

@@ -7,6 +7,7 @@ export interface RateSample extends RateCounters {
   /** Cumulative measured generation time across turns, excluding unmeasured gaps. */
   durationMs: number;
   rate: number;
+  turnStartedAt?: number | null;
 }
 
 // Millisecond-scale usage batches are not meaningful throughput measurements.
@@ -119,6 +120,7 @@ export function recordRunningTokenRate(
       durationMs: (current.samples.at(-1)?.durationMs ?? 0) + durationDelta,
       outputTokens,
       rate,
+      turnStartedAt: startedAt,
     },
   ];
   return {
@@ -142,9 +144,12 @@ const recentTurnTraces = new Map<string, RateHistory[]>();
 
 export function findTurnRateHistory(sessionId: string, messageTime: number): RateHistory | undefined {
   if (!Number.isFinite(messageTime)) return;
-  return recentTurnTraces.get(sessionId)?.findLast((history) =>
-    history.startedAt !== null && history.startedAt <= messageTime &&
-    history.latestSampleAt !== undefined && messageTime <= history.latestSampleAt + 2_000);
+  const traces = recentTurnTraces.get(sessionId);
+  for (let index = (traces?.length ?? 0) - 1; index >= 0; index--) {
+    const history = traces![index];
+    if (history.startedAt !== null && history.startedAt <= messageTime &&
+        history.latestSampleAt !== undefined && messageTime <= history.latestSampleAt + 2_000) return history;
+  }
 }
 
 export function loadCachedRateHistory(sessionKey: string): RateHistory | null {
@@ -165,10 +170,14 @@ export function saveCachedRateHistory(
   if (history.startedAt !== null && history.latestSampleAt !== undefined) {
     const traces = recentTurnTraces.get(sessionKey) ?? [];
     const existing = traces.findIndex((trace) => trace.startedAt === history.startedAt);
-    if (existing < 0) traces.push(history);
-    else traces[existing] = history;
-    if (traces.length > 10) traces.shift();
-    recentTurnTraces.set(sessionKey, traces);
+    const samples = history.samples.filter((sample) => sample.turnStartedAt === history.startedAt);
+    if (samples.length) {
+      const trace = { ...history, samples, peak: Math.max(...samples.map((sample) => sample.rate)) };
+      if (existing < 0) traces.push(trace);
+      else traces[existing] = trace;
+      if (traces.length > 10) traces.shift();
+      recentTurnTraces.set(sessionKey, traces);
+    }
   }
   rateHistoryBySession.delete(sessionKey);
   rateHistoryBySession.set(sessionKey, history);
@@ -258,7 +267,7 @@ export function recordTokenSpeed(
   if (!speed.streaming || speed.rate <= 0 || at - lastAt < MIN_SAMPLE_DURATION_MS) return next;
   const samples = [
     ...history.samples.slice(-(MAX_RATE_SAMPLES - 1)),
-    { durationMs: at, outputTokens: speed.tokens, rate: speed.rate },
+    { durationMs: at, outputTokens: speed.tokens, rate: speed.rate, turnStartedAt: startedAt },
   ];
   return { ...next, samples };
 }

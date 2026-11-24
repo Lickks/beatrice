@@ -295,6 +295,8 @@ export const RUN_LEGACY_STALE_MS = 2 * 60 * 60 * 1000;
 const DB_SYNC_INTERVAL_MS = 30_000;
 const STORAGE_DEADLINE_MS = 5_000;
 const MAX_OUTSTANDING_READS = 3;
+const MAX_STORAGE_RECOVERY_PROBES = 3;
+const STORAGE_RECOVERY_PROBE_INTERVAL_MS = 120_000;
 
 class SchedulerStorageTimeout extends Error {
   constructor(operation: string) {
@@ -409,7 +411,10 @@ export class Scheduler extends EventEmitter {
   private readonly passive: boolean;
   private lastDbSyncAt = 0;
   private readonly outstandingStorage = new Map<string, Set<Promise<unknown>>>();
+  private readonly storageRecoveryProbedAt = new Map<string, number>();
+  private readonly storageRecoveredAt = new Map<string, number>();
   private readonly replannedRunStart = new Map<string, number>();
+  private readonly pendingSweepReplans = new Map<string, symbol>();
 
   // ── 并发闸门状态 ──────────────────────────────────────────────────────────
   // fireOne / runNow 包装层在第一次 await 前同步写入 attempts，tick 直接读取 Map.size。
@@ -610,6 +615,7 @@ export class Scheduler extends EventEmitter {
     this.started = false;
     this.tickGeneration++;
     this.replannedRunStart.clear();
+    this.pendingSweepReplans.clear();
     this.dispatchingDue = false;
     this.nextTickAt = Infinity;
     if (this.tickHandle) {
@@ -664,17 +670,32 @@ export class Scheduler extends EventEmitter {
       pending = new Set();
       this.outstandingStorage.set(operation, pending);
     }
-    if (pending.size >= (read ? MAX_OUTSTANDING_READS : 1)) {
-      throw new SchedulerStorageTimeout(operation);
+    const regularLimit = read ? MAX_OUTSTANDING_READS : 1;
+    if (pending.size >= regularLimit) {
+      const now = this.clock.now();
+      const lastProbe = this.storageRecoveryProbedAt.get(operation);
+      const recovered = this.storageRecoveredAt.get(operation);
+      const canProbe = pending.size < regularLimit + MAX_STORAGE_RECOVERY_PROBES &&
+        (lastProbe === undefined || now - lastProbe >= STORAGE_RECOVERY_PROBE_INTERVAL_MS ||
+          (recovered !== undefined && recovered >= lastProbe));
+      if (!canProbe) throw new SchedulerStorageTimeout(operation);
+      this.storageRecoveryProbedAt.set(operation, now);
     }
     const calls = pending;
     const request = Promise.resolve().then(run);
     calls.add(request);
     const settled = () => {
       calls.delete(request);
-      if (calls.size === 0) this.outstandingStorage.delete(operation);
+      if (calls.size === 0) {
+        this.outstandingStorage.delete(operation);
+        this.storageRecoveryProbedAt.delete(operation);
+        this.storageRecoveredAt.delete(operation);
+      }
     };
-    void request.then(settled, settled);
+    void request.then(() => {
+      if (this.storageRecoveryProbedAt.has(operation)) this.storageRecoveredAt.set(operation, this.clock.now());
+      settled();
+    }, settled);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
@@ -756,6 +777,15 @@ export class Scheduler extends EventEmitter {
     // 把它捞进 due,不必再等一整个 tick 间隔。
     if (this.tickGeneration !== generation) return;
     await this.retryPendingReplans(now);
+    for (const [scheduleId, marker] of this.pendingSweepReplans) {
+      if (this.tickGeneration !== generation) return;
+      const settled = await this.rescheduleAfterSweep(scheduleId, now);
+      if (this.tickGeneration !== generation) return;
+      if (settled && this.pendingSweepReplans.get(scheduleId) === marker) {
+        this.pendingSweepReplans.delete(scheduleId);
+        this.emitEvent({ type: 'changed', scheduleId });
+      }
+    }
     if (this.tickGeneration !== generation) return;
     const due: Schedule[] = [];
     for (const sch of this.activeSchedules.values()) {
@@ -2101,21 +2131,17 @@ export class Scheduler extends EventEmitter {
       // 续心跳)单独用宽得多的 RUN_LEGACY_STALE_MS 按 firedAt 判 —— 既不把跨版本
       // 双开时对方正在跑的 run 秒杀,也不让老版本崩溃残留永久卡死 busy probe
       // (codex review P2:一刀切跳过 NULL 行会让启动时未过期的残留永远无人收)。
-      const affected = await this.boundedStorage('sweep-runs', false, () =>
-        this.storage.markRunningAsInterrupted(
+      await this.boundedStorage('sweep-runs', false, async () => {
+        const affected = await this.storage.markRunningAsInterrupted(
           now - RUN_HEARTBEAT_STALE_MS,
           [...this.inflightControllers.keys()],
           { legacyStaleBefore: now - RUN_LEGACY_STALE_MS },
-        ));
-      if (this.tickGeneration !== generation || affected.length === 0) return;
-      this.logger?.info?.(
-        `scheduler: swept ${affected.length} stale running run(s) as interrupted`,
-      );
-      for (const scheduleId of new Set(affected)) {
-        // 先恢复排期再广播,让 UI 一次刷新就读到最终状态。
-        await this.rescheduleAfterSweep(scheduleId, now);
-        this.emitEvent({ type: 'changed', scheduleId });
-      }
+        );
+        if (this.tickGeneration !== generation) return;
+        // The write may settle after its observer times out. Retain its affected IDs
+        // so the next tick can restore the cadence without repeating the write.
+        for (const scheduleId of affected) this.pendingSweepReplans.set(scheduleId, Symbol());
+      });
     } catch (err) {
       this.logger?.warn?.('scheduler: stale running-run sweep failed', err);
     }
@@ -2128,39 +2154,42 @@ export class Scheduler extends EventEmitter {
    * 跳过它,任务无声停摆直到某个实例重启(start() 归一)。这里按 start() 同款
    * 语义就地补排(codex review P1)。
    */
-  private async rescheduleAfterSweep(scheduleId: string, now: number): Promise<void> {
+  private async rescheduleAfterSweep(scheduleId: string, now: number): Promise<boolean> {
     const generation = this.tickGeneration;
     try {
       const schedule = await this.boundedStorage(`get:${scheduleId}`, true, () => this.storage.get(scheduleId));
-      if (this.tickGeneration !== generation) return;
-      if (!schedule || schedule.status !== 'active') return;
-      if (await this.expireSchedule(schedule, now)) return;
+      if (this.tickGeneration !== generation) return false;
+      if (!schedule || schedule.status !== 'active') return true;
+      if (await this.expireSchedule(schedule, now)) return true;
       // nextFireAt 仍在 = 悬置的不是认领(如 runNow 僵尸),排期没坏,不动。
-      if (schedule.nextFireAt !== undefined) return;
+      if (schedule.nextFireAt !== undefined) return true;
       // 该 schedule 仍有 running 行(如清的是 runNow 僵尸、cron 认领正被另一活
       // 实例执行)→ 不抢排,等执行方 fireOne 收口时按 recurring 语义重排。
       // 必须用无上限的状态查询:listRuns 带展示上限,活跃 claim run 被更新的
       // runNow/终态行挤出窗口会漏判并误补排(codex review P2)。
       if (await this.boundedStorage(`has-runs:${scheduleId}`, true, () =>
-        this.storage.hasRunningRuns(scheduleId)) || this.tickGeneration !== generation) return;
+        this.storage.hasRunningRuns(scheduleId)) || this.tickGeneration !== generation) return false;
       // manual / 已消耗的一次性任务 computeNextFireAt 返回 undefined → 与 start()
       // 归一同款:保持无排期,不强行续命。
       const next = computeNextFireAt(schedule, now);
-      if (next === undefined) return;
+      if (next === undefined) return true;
       const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () =>
         this.storage.update(scheduleId, { nextFireAt: next }, schedule));
-      if (this.tickGeneration !== generation) return;
+      if (this.tickGeneration !== generation) return false;
       // 内存副本同步跟上,不等下一轮 30s DB 同步。
-      if (updated && updated.status === 'active') {
+      if (!updated) return false;
+      if (updated.status === 'active') {
         this.activeSchedules.set(scheduleId, updated);
       }
       this.logger?.info?.('scheduler: rescheduled orphaned claim after sweep', {
         scheduleId,
         nextFireAt: next,
       });
+      return true;
     } catch (err) {
       // 补排失败不阻塞其余 schedule 的清扫善后;下一轮清扫/任一实例重启仍会兜底。
       this.logger?.warn?.('scheduler: reschedule after sweep failed', { scheduleId, error: String(err) });
+      return false;
     }
   }
 

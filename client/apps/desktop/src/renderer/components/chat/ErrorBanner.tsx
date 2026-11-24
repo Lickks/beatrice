@@ -464,7 +464,7 @@ export function ErrorBanner({
     displayError = quotaRejectionHint ?? error;
   } else if (quotaRejectionHint) {
     displayError = quotaRejectionHint;
-  } else if (isCodexUsageLimitError || isAccountUsageLimitReachedText(error)) {
+  } else if (!isCodexUsageLimitError && isAccountUsageLimitReachedText(error)) {
     displayError = usageLimitResetAt
       ? t('chat.errorBanner.accountUsageReachedWithReset', { resetAt: usageLimitResetAt })
       : t('chat.errorBanner.accountUsageReached');

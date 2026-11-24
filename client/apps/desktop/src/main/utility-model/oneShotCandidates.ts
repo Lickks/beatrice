@@ -288,7 +288,7 @@ async function requestAwbServerText(
       error: error instanceof Error ? error.message : String(error),
     });
     if (error instanceof AwbHttpError &&
-        (error.status === 402 || ['quota_exceeded', 'insufficient_quota', 'budget_exceeded'].includes(error.code.toLowerCase()))) {
+        (error.status === 402 || ['upstream_quota_exhausted', 'quota_exceeded', 'insufficient_quota', 'budget_exceeded'].includes(error.code.toLowerCase()))) {
       return { ok: false, reason: 'all_candidates_failed', attempts: [{
         ...attemptBase, status: 'failed', reason: 'http_error', httpStatus: error.status, quotaExhausted: true,
       }] };

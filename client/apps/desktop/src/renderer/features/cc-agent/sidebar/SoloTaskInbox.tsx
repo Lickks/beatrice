@@ -44,10 +44,11 @@ interface SoloTaskInboxProps extends Omit<SessionEntryRowsProps, 'entries'> {
   owner: string;
   sessions: readonly Session[];
   awaitingIds: ReadonlySet<string>;
+  followingIds: ReadonlySet<string>;
   onMarkRead: (sessionId: string) => void;
 }
 
-export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...rows }: SoloTaskInboxProps) {
+export function SoloTaskInbox({ owner, sessions, awaitingIds, followingIds, onMarkRead, ...rows }: SoloTaskInboxProps) {
   const { t } = useTranslation();
   const key = `cc-agent.solo-inbox.snoozes:${owner}`;
   const [snoozes, setSnoozes] = useState(() => readSnoozes(key));
@@ -76,7 +77,10 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...row
     for (const session of sessions) {
       if (session.status === 'deleted') continue;
       result[soloInboxSection(
-        session, snoozes[session.id], rows.runningSessionIds.has(session.id), awaitingIds.has(session.id), now,
+        session, snoozes[session.id],
+        rows.runningSessionIds.has(session.id) ||
+          (followingIds.has(session.id) && !rows.notifications.has(session.id)),
+        awaitingIds.has(session.id), now,
       )].push(session);
     }
     for (const group of Object.values(result)) {
@@ -86,7 +90,7 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...row
     }
     result.snoozed.sort((a, b) => snoozes[a.id].until - snoozes[b.id].until);
     return result;
-  }, [awaitingIds, now, rows.notifications, rows.runningSessionIds, sessions, snoozes]);
+  }, [awaitingIds, followingIds, now, rows.notifications, rows.runningSessionIds, sessions, snoozes]);
 
   function updateSnooze(id: string, delay?: number) {
     const since = Date.now();
@@ -111,7 +115,7 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...row
         const limit = pageSizes[section] ?? 30;
         return (
           <section key={section} className="flex flex-col">
-            <Button type="button" variant="ghost" aria-expanded={opened}
+            <Button type="button" variant="secondary" tone="quiet" aria-expanded={opened}
               className="justify-between text-left"
               onClick={() => setExpanded((current) => {
                 const next = new Set(current);
@@ -131,17 +135,17 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...row
                   <SessionEntryRows {...rows} entries={[{ kind: 'session', session }]} />
                 </div>
                 {section === 'archived' ? (
-                  <Button type="button" size="icon" variant="ghost"
+                  <Button type="button" size="xs" compact variant="secondary" tone="quiet"
                     aria-label={t('ccAgent.sidebar.soloInbox.restore')}
                     onClick={() => rows.onAction(session.id, 'unarchive')}><ArchiveRestore size={14} /></Button>
                 ) : (
-                  <Button type="button" size="icon" variant="ghost"
+                  <Button type="button" size="xs" compact variant="secondary" tone="quiet"
                     aria-label={t(`ccAgent.sidebar.soloInbox.${section === 'snoozed' ? 'wake' : 'snooze'}`)}
                     onClick={() => section === 'snoozed' ? updateSnooze(session.id) :
                       setSnoozeMenuId(snoozeMenuId === session.id ? null : session.id)}><Clock3 size={14} /></Button>
                 )}
                 {rows.notifications.has(session.id) && !awaitingIds.has(session.id) && section !== 'archived' && (
-                  <Button type="button" size="icon" variant="ghost"
+                  <Button type="button" size="xs" compact variant="secondary" tone="quiet"
                     aria-label={t('ccAgent.sidebar.soloInbox.markRead')}
                     onClick={() => onMarkRead(session.id)}><Inbox size={14} /></Button>
                 )}
@@ -158,7 +162,7 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, onMarkRead, ...row
               </div>
             ))}
             {opened && group.length > limit && (
-              <Button type="button" variant="ghost" onClick={() =>
+              <Button type="button" variant="secondary" tone="quiet" onClick={() =>
                 setPageSizes({ ...pageSizes, [section]: limit + 30 })}>
                 {t('ccAgent.sidebar.soloInbox.more')}
               </Button>

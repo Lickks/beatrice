@@ -940,17 +940,14 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }
 
   if (!htmlSource && /\.html?$/i.test(relPath)) {
-    const preview = new DOMParser().parseFromString(content.content, 'text/html');
-    preview.querySelectorAll('script, base, meta[http-equiv]').forEach((node) => node.remove());
-    const restrictedDocument = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">` +
-      preview.documentElement.outerHTML;
+
     return (
       <div className="flex h-full min-h-0 flex-col">
         <button type="button" className="shrink-0 self-end px-3 py-1 text-12"
           onClick={() => setHtmlSource(true)}>
           {t('ccAgent.workdirBrowse.fileBody.showSource')}
         </button>
-        <iframe sandbox="" srcDoc={restrictedDocument} title={basename(relPath)} className="min-h-0 flex-1 border-0" />
+        <WorkspaceHtmlPreview source={content.content} name={basename(relPath)} />
       </div>
     );
   }
@@ -1412,6 +1409,24 @@ function VideoPreview({
   );
 }
 
+function WorkspaceHtmlPreview({ source, name }: { source: string; name: string }) {
+  const html = useMemo(() => {
+    // Template content is inert even while parsing; loading remote URLs first
+    // and removing them afterwards would still let a preview trigger requests.
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    template.content.querySelectorAll('script, base, meta[http-equiv], iframe, object, embed')
+      .forEach((node) => node.remove());
+    template.content.querySelectorAll('a[href], area[href]').forEach((node) => {
+      const href = node.getAttribute('href');
+      if (!href?.startsWith('#')) node.removeAttribute('href');
+    });
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">` +
+      template.innerHTML;
+  }, [source]);
+  return <iframe sandbox="" srcDoc={html} title={name} className="min-h-0 w-full flex-1 border-0" />;
+}
+
 /** CachedFileView 的正文体:按类型分派预览(文本/图片/PDF/视频/占位卡)。 */
 function CachedFileBody({
   workdir,
@@ -1475,6 +1490,9 @@ function CachedFileBody({
         actions={<OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />}
       />
     );
+  }
+  if (text !== null && !textTruncated && /\.html?$/i.test(stat.relPath)) {
+    return <div className="flex h-full min-h-0"><WorkspaceHtmlPreview source={text} name={basename(stat.relPath)} /></div>;
   }
   if (requestedSvg && text !== null && !textTruncated) {
     return <FileBodyView

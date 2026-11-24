@@ -6147,6 +6147,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
      * 后端会 abort+close 所有 Worker session、把 workflow 标 completed、
      * sessions.status='archived' 让 sidebar 自动隐藏 Worker。
      */
+    closeLinkedOrcaSideChat: (input: { sessionId: string; parentSessionId: string; tabId: string }) =>
+      ipcRenderer.invoke('maker:session:close-linked-orca-side-chat', input),
     disableOrca: (leadSessionId: string): Promise<{ ok: true }> =>
       ipcRenderer.invoke('maker:session:disable-orca', leadSessionId),
 

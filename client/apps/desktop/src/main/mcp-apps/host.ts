@@ -403,16 +403,16 @@ export class McpAppsHost {
       const viewState: ViewStateAccess | undefined = stateStorage
         ? { storage: stateStorage, writer: new ViewStateWriter(stateStorage.save), allowed: false }
         : undefined;
+      const canDragAttachment = caller.startsWith('renderer:') && config.transport === 'stdio';
       const document: McpAppDocument = {
         viewId,
         html: resource.html,
         csp: policy.header,
         policy: policy.csp,
         prefersBorder: resource.meta.prefersBorder !== false,
-        ...(viewState ? { viewStateSdk: true } : {}),
+        ...(viewState || canDragAttachment ? { viewStateSdk: true } : {}),
       };
       const remote = caller.startsWith('device:');
-      const canDragAttachment = caller.startsWith('renderer:') && config.transport === 'stdio';
       if (remote && Buffer.byteLength(JSON.stringify(document)) > MCP_APPS_MAX_REMOTE_BYTES)
         throw new Error('MCP_APP_RESOURCE_TOO_LARGE');
       const transport = new ViewTransport(remote ? MCP_APPS_MAX_REMOTE_BYTES : MCP_APPS_MAX_BYTES, (message) => {

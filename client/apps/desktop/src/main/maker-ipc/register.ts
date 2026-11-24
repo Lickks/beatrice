@@ -345,7 +345,7 @@ import {
   updateWorkerStatus,
   updateWorkerIdentity,
 } from '../localDb/orcaTeamStore.js';
-import { messages, orcaTeams, orcaWorkers, sessions } from '../localDb/schema.js';
+import { messages, orcaTeams, orcaWorkers, rightSidebarTabs, sessions } from '../localDb/schema.js';
 import {
   isOrcaWorkerPermissionMode,
   type OrcaWorkerPermissionMode,
@@ -4271,6 +4271,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           }
         }
       }
+      if (event.type === 'tool_use' && event.data && typeof event.data === 'object') {
+        const data = event.data as Record<string, unknown>;
+        const background = event.turnScope === 'background' || event.hostAutoCompactTurn ||
+          event.turnOrigin?.kind === 'scheduler' || event.turnOrigin?.kind === 'goal' ||
+          (event.sessionTurnGeneration !== undefined && event.sessionTurnGeneration !== session.getTurnGeneration());
+        const replyToClientId = background ? null : agentInputCoordinatorHolder?.getCurrentUserTurnClientId(session.id);
+        attributedEvent = {
+          ...attributedEvent,
+          data: { ...data, replyToClientId },
+        };
+      }
       const broadcastEvent = redactEventForRenderer(attributedEvent);
       if (event.type === 'interaction_dismissed') {
         const data = event.data as { requestId?: unknown; reason?: unknown; withdrawalReason?: unknown };
@@ -4655,7 +4666,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         }
         persistId = onToolUseEvent(
           session.id,
-          event.data as { toolUseId?: unknown; toolName?: unknown; input?: unknown },
+          attributedEvent.data as { toolUseId?: unknown; toolName?: unknown; input?: unknown; replyToClientId?: string | null },
           eventAgentMeta,
           event.turnScope === 'background' ? 'background' : 'turn',
           event.backgroundTurnStartedAt,
@@ -11204,11 +11215,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
    *   - SESSION_DISABLE_ORCA IPC handler (renderer 手动 toggle)
    *   - beatrice_helper end_team MCP tool (Lead agent 自动调)
    */
-  async function disableOrcaInternal(leadSessionId: string): Promise<{ ok: true }> {
+  async function disableOrcaInternal(leadSessionId: string, expected?: string | null): Promise<{ ok: true }> {
     const assertTaskCurrent = await captureOrcaTaskAuthority(leadSessionId, false);
     const team = await getActiveTeamByLead(leadSessionId);
     await assertTaskCurrent();
     let expectedTeamId = team?.id ?? null;
+    if (expected !== undefined && expected !== expectedTeamId)
+      throwIpcError('PRECONDITION_FAILED', 'The collaboration changed before the tab could close');
     const assertCurrent = async () => {
       const currentTeam = await getActiveTeamByLead(leadSessionId);
       await assertTaskCurrent();
@@ -11314,6 +11327,55 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (typeof leadSessionId !== 'string')
       throwIpcError('INVALID_PARAMS', 'leadSessionId required');
     return disableOrcaInternal(leadSessionId);
+  });
+
+  ipcMain.handle(MAKER_INVOKE.CLOSE_LINKED_ORCA_SIDE_CHAT, async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const input = raw as { parentSessionId?: unknown; sessionId?: unknown; tabId?: unknown } | undefined;
+    if (!input || typeof input.parentSessionId !== 'string' || typeof input.sessionId !== 'string' ||
+        typeof input.tabId !== 'string' || !input.parentSessionId || !input.sessionId || !input.tabId ||
+        [input.parentSessionId, input.sessionId, input.tabId].some((id) => id.length > 256))
+      throwIpcError('INVALID_PARAMS', 'Side chat identity required');
+    const { parentSessionId, sessionId, tabId } = input as {
+      parentSessionId: string; sessionId: string; tabId: string;
+    };
+    return withSendToSessionLock(sessionId, async () => {
+      const epoch = getCurrentDbClientSnapshot();
+      if (!epoch) throwIpcError('PRECONDITION_FAILED', 'Task storage is unavailable');
+      const db = epoch.client.drizzle;
+      const matchesTab = and(
+        eq(rightSidebarTabs.id, tabId), eq(rightSidebarTabs.sessionId, parentSessionId),
+        eq(rightSidebarTabs.kind, 'side-chat'),
+        sql`json_valid(${rightSidebarTabs.state}) AND json_extract(${rightSidebarTabs.state}, '$.sessionId') = ${sessionId}`,
+      );
+      const [tab] = await db.select({ id: rightSidebarTabs.id }).from(rightSidebarTabs).where(matchesTab).limit(1);
+      if (!tab) return { archived: false };
+      const [linked] = await db.select({ id: sessions.id }).from(sessions).where(and(
+        eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId),
+        eq(sessions.source, 'desktop'), eq(sessions.status, 'active'),
+        sql`EXISTS (SELECT 1 FROM ${orcaTeams} WHERE ${orcaTeams.leadSessionId} = ${sessionId})`,
+      )).limit(1);
+      if (!linked) return { archived: false };
+      if (epoch !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', 'The account changed');
+      const assertCurrent = await captureOrcaTaskAuthority(sessionId, false);
+      const team = await getActiveTeamByLead(sessionId);
+      await assertCurrent();
+      if (isSessionInTurn(sessionId)) throwIpcError('PRECONDITION_FAILED', 'Stop the conversation before closing it');
+      await disableOrcaInternal(sessionId, team?.id ?? null);
+      await assertCurrent();
+      const updated = await db.update(sessions).set({ status: 'archived', pinnedAt: null })
+        .where(and(
+          eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId), eq(sessions.status, 'active'),
+          sql`NOT EXISTS (SELECT 1 FROM ${orcaTeams} WHERE
+            ${orcaTeams.leadSessionId} = ${sessionId} AND ${orcaTeams.status} = 'active')`,
+        )).returning({ id: sessions.id });
+      if (!updated.length) throwIpcError('PRECONDITION_FAILED', 'The associated collaboration changed');
+      const recycleScope = captureSessionRecycleScope();
+      broadcastSessionPatched(sessionId, { status: 'archived', pinnedAt: null });
+      if (maker.getSession(sessionId)) await maker.closeSession(sessionId);
+      await recycleSessionWorktreeForStatusChange(sessionId, 'archived', recycleScope);
+      return { archived: true };
+    });
   });
 
   // ─── Orca worker IPC handlers ────────────────────────────────────────────

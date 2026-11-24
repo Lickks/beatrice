@@ -381,6 +381,15 @@ def _dispatch(
             detail = str(exc.reason or "")
         # 上游原文只进节点日志,不回给客户端:不记它,线上只剩一个 upstream_failed 猜不出原因。
         log.warning("oneshot model %s upstream status=%d detail=%s", request_model, status, detail)
+        quota_detail = detail.lower()
+        if status == 402 or (
+            status in (400, 422, 429)
+            and any(
+                signal in quota_detail
+                for signal in ("insufficient_quota", "budget_exceeded", "quota_exceeded", "usage_limit_reached")
+            )
+        ):
+            raise OneShotError("上游模型账号的使用额度已用完", "upstream_quota_exhausted", 402) from exc
         if status == 429:
             raise OneShotError("上游模型请求受限，请稍后重试", "upstream_rate_limited", 429) from exc
         raise OneShotError(
