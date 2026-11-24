@@ -1316,6 +1316,21 @@ describe('CCAgentSessionView 上下文环压缩入口按 agent 能力分流(#192
     expect(viewSource).toContain("toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'))");
   });
 
+  it('压缩完成后仍向发送方报告受理结果，切换会话只抑制过期提示', () => {
+    expect(viewSource).toMatch(
+      /const result = await maker\.compactSession\(sourceSessionId\);[\s\S]*?if \(!compactRequestGuard\.isCurrent\(sourceSessionId, begun\.epoch\)\) return (?:accepted|result != null);/,
+    );
+  });
+
+  it('只读、归档或设备断线时，圆环只显示容量，并在确认返回时再核对权限', () => {
+    expect(viewSource).toMatch(
+      /const compactBlocked =\s*awbWorkspaceForeign \|\| remoteSessionUnavailable \|\| session\?\.status === 'archived';/,
+    );
+    expect(viewSource).toContain('compactBlockedRef.current = compactBlocked;');
+    expect(viewSource).toContain('if (compactBlockedRef.current) return;');
+    expect(viewSource).toMatch(/compactChannel !== null\s*&& !compactBlocked/);
+  });
+
   it('claude-code 分支保持 inputCoordinator compactSession(model,...),不误入 compact-session', () => {
     // compact-session 分支以 return 结束;return 之前只有 makerApiForSticky 通道,
     // 不调用 inputCoordinator 的 compactSession(model, effort, ...)(即 maker:input:compact)。
