@@ -66,6 +66,9 @@ const DIMS = { leader: (s: Squad) => s.leader_id, creator: (s: Squad) => s.creat
 /** 表格宽度不到这个数时收起「创建者」「创建时间」（900 宽窗口、侧栏展开时） */
 const SHOW_META_WIDTH = 720;
 
+// 让资料卡触发器跟头像一样高，避免行内文字基线把头像垫高。
+const PROFILE_CELL = 'flex max-w-44 items-center gap-1.5 [&>:first-child]:inline-flex';
+
 export function SquadsPage() {
   const spaceId = useTeamSpaceId();
   return (
@@ -280,7 +283,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                             </div>
                           </td>
                           <td className="whitespace-nowrap px-3">
-                            <span className="flex max-w-44 items-center gap-1.5">
+                            <span className={PROFILE_CELL}>
                               <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} hoverCard size="sm" />
                               <span className="truncate">{s.leader_name}</span>
                             </span>
@@ -292,7 +295,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                           )}
                           {show('creator') && (
                             <td className="whitespace-nowrap px-3">
-                              <span className="flex max-w-44 items-center gap-1.5">
+                              <span className={PROFILE_CELL}>
                                 <ActorAvatar name={s.creator_name} type="member" id={s.creator_id} hoverCard size="sm" />
                                 <span className="truncate">{s.creator_name}</span>
                               </span>
