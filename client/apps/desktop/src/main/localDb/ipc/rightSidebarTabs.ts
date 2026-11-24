@@ -22,11 +22,11 @@
 
 import { ipcMain } from 'electron';
 import { createId } from '@paralleldrive/cuid2';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, or } from 'drizzle-orm';
 
 import { getDbClient } from '../client/current.js';
 import { rightSidebarTabs, sessions } from '../schema.js';
-import { MAX_STATE_JSON_BYTES } from '../../../shared/rightSidebarTabState.js';
+import { browserTabAutomationSessionId, MAX_STATE_JSON_BYTES } from '../../../shared/rightSidebarTabState.js';
 import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer.js';
 import { requireObject, requireString, throwIpcError } from '../../utils/ipcValidate.js';
 import { createLogger } from '../../logger.js';
@@ -131,6 +131,47 @@ function serializeState(value: unknown): string {
     );
   }
   return json;
+}
+
+/** Browser automation uses the calling session's tabs, including any shown in its host sidebar. */
+export async function getBrowserTabScope(sessionId: string, visibleSessionId: string | null) {
+  const db = getDbClient().drizzle;
+  const [session] = await db
+    .select({ source: sessions.source, parentSessionId: sessions.parentSessionId })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .limit(1);
+  if (!session) return undefined; // Remote and draft buckets can be renderer-only.
+  const parentSessionId = session.parentSessionId;
+  const isVisibleParent = parentSessionId !== null && visibleSessionId === parentSessionId;
+  const rows = await db
+    .select()
+    .from(rightSidebarTabs)
+    .where(and(
+      or(
+        eq(rightSidebarTabs.kind, 'web-browser'),
+        isVisibleParent ? eq(rightSidebarTabs.kind, 'side-chat') : undefined,
+      ),
+      inArray(rightSidebarTabs.sessionId, parentSessionId ? [sessionId, parentSessionId] : [sessionId]),
+    ))
+    .orderBy(asc(rightSidebarTabs.position));
+  // A saved auxiliary chat still has a working composer in its original sidebar tab.
+  const visibleAuxiliaryTab = isVisibleParent && rows.some((row) => {
+    if (row.kind !== 'side-chat' || row.sessionId !== parentSessionId) return false;
+    const state = parseState(row.state) as { sessionId?: unknown } | null;
+    return state?.sessionId === sessionId;
+  });
+  const openSessionId = parentSessionId && (session.source === 'side-chat' || visibleAuxiliaryTab)
+    ? parentSessionId
+    : sessionId;
+  const owned = rows.filter((row) => row.kind === 'web-browser' &&
+    (browserTabAutomationSessionId(parseState(row.state)) ?? row.sessionId) === sessionId,
+  );
+  return {
+    openSessionId,
+    sessionByTabId: new Map(owned.map((row) => [row.id, row.sessionId])),
+    activeTabId: owned.find((row) => row.sessionId === openSessionId && row.isActive)?.id ?? null,
+  };
 }
 
 export function registerRightSidebarTabsIpc(): void {

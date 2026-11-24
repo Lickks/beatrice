@@ -29,6 +29,7 @@ import {
   snapshotRsbBrowserTabs,
   subscribeTabResourceEvent,
 } from '../rsbBrowserBridge';
+import { onRequestRightSidebarVisibility } from '../sidebarCommands';
 import { _resetPopupTabsForTests, markPopupSpawnedTab } from '../popupTabs';
 import {
   _resetStore,
@@ -464,11 +465,27 @@ describe('rsbBrowserBridge — initialization & teardown', () => {
       },
     );
 
-    api.tabOpCb?.({ reqId: 'r-open-1', op: 'open', sessionId: 's-A', url: 'https://example.test' });
+    const onVisibility = vi.fn();
+    const unsubscribe = onRequestRightSidebarVisibility(onVisibility);
+    try {
+      api.tabOpCb?.({
+        reqId: 'r-open-1',
+        op: 'open',
+        sessionId: 's-A',
+        automationSessionId: 'aux',
+        url: 'https://example.test',
+      });
 
-    // Wait for the entire eager-spawn promise chain to settle:
-    // queueMicrotask → addEventListener → resolve → outer await → ack.
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      // queueMicrotask → addEventListener → resolve → outer await → ack.
+      await vi.waitFor(() => expect(api.tabOpResult).toHaveBeenCalled());
+      expect(getBucket('s-A').tabs).toMatchObject([
+        { kind: 'web-browser', state: { automationSessionId: 'aux' } },
+      ]);
+      expect(getBucket('aux').tabs).toEqual([]);
+      expect(onVisibility).toHaveBeenCalledWith('open', { sessionId: 's-A', userInitiated: false });
+    } finally {
+      unsubscribe();
+    }
 
     // The acquire MUST have happened (eager-spawn fired).
     expect(acquireSpy).toHaveBeenCalled();

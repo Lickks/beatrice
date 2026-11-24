@@ -118,6 +118,44 @@ afterEach(() => {
   dispatchTabOpSpy.mockReset();
 });
 
+describe('RsbWebviewBackend — auxiliary chat tabs', () => {
+  it('opens in the host sidebar and scopes automation to the requesting chat', async () => {
+    const wc = fakeWc();
+    const rows: TabRecord[] = [{ sessionId: 'host', tabId: 'host-tab', webContentsId: 1 }];
+    const backend = new RsbWebviewBackend({
+      registry: fakeRegistry(rows, new Map([['aux-tab', wc], ['host-tab', fakeWc()]])),
+      getActiveSessionId: () => 'unrelated',
+      getTabScope: async (sessionId) => ({
+        openSessionId: sessionId === 'aux' ? 'host' : sessionId,
+        sessionByTabId: new Map(sessionId === 'aux' ? [['aux-tab', 'host']] : [['host-tab', 'host']]),
+        activeTabId: null,
+      }),
+      bridge: { getHostWebContents: () => null, logger: logger() },
+      logger: logger(),
+    });
+    dispatchTabOpSpy.mockResolvedValue({ reqId: 'r', ok: true, tabId: 'aux-tab' });
+    const aux = { __mcpSessionId: 'aux' };
+    const host = { __mcpSessionId: 'host' };
+
+    expect((await backend.call({ ...aux, action: 'open', url: 'https://example.com/' })).ok).toBe(true);
+    expect(dispatchTabOpSpy.mock.calls[0][0]).toEqual({
+      op: 'open', sessionId: 'host', automationSessionId: 'aux', url: 'https://example.com/',
+    });
+    rows.push({ sessionId: 'host', tabId: 'aux-tab', webContentsId: 2 });
+
+    expect(await backend.call({ ...aux, action: 'tabs' })).toMatchObject({
+      ok: true, data: { tabs: [{ tabId: 'aux-tab' }] },
+    });
+    expect((await backend.call({ ...aux, action: 'navigate', targetId: 'aux-tab', url: 'https://example.com/next' })).ok).toBe(true);
+    expect(wc.loadURLMock).toHaveBeenCalledWith('https://example.com/next');
+    expect((await backend.call({ ...host, action: 'focus', targetId: 'aux-tab' })).ok).toBe(false);
+    expect((await backend.call({ ...aux, action: 'close', targetId: 'host-tab' })).ok).toBe(false);
+    expect((await backend.call({ ...aux, action: 'focus', targetId: 'aux-tab' })).ok).toBe(true);
+    expect(dispatchTabOpSpy.mock.calls[1][0]).toEqual({ op: 'focus', sessionId: 'host', tabId: 'aux-tab' });
+    await backend.dispose();
+  });
+});
+
 describe('RsbWebviewBackend — bundled recipe sessions', () => {
   it('routes commands to the owning guest, rejects another session and releases listeners', async () => {
     const wc = fakeWc();

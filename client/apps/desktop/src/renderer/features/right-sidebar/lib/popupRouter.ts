@@ -22,6 +22,7 @@
 import { createLogger } from '@/lib/logger';
 
 import { addTab, closeTab, ensureHydrated, getBucket } from '../store';
+import { browserTabAutomationSessionId } from '../../../../shared/rightSidebarTabState';
 import { eagerSpawnAndReport } from './rsbBrowserBridge';
 import { markPopupSpawnedTab } from './popupTabs';
 import { findNativePopupTabBySurface, registerNativePopupTab } from './nativePopupTabs';
@@ -60,7 +61,7 @@ export function initPopupRouter(): () => void {
   }
   initialized = true;
 
-  const offPopup = api.onRsbBrowserPopup(({ url, openerSessionId, nativePopupSurfaceId }) => {
+  const offPopup = api.onRsbBrowserPopup(({ url, openerSessionId, openerTabId, nativePopupSurfaceId }) => {
     const targetSessionId = openerSessionId ?? fallbackSessionId;
     if (!targetSessionId) {
       // 既无 opener 归属也无任何已知 session(冷启动即触发)——丢弃优于瞎猜。
@@ -87,10 +88,15 @@ export function initPopupRouter(): () => void {
       // renderer 外(丢 tab)。Shell 刚 mount、list IPC 还在途时 popup 就可能到达,
       // 所以当前 session 也不能省。ensureHydrated 幂等且并发去重,命中缓存即返回。
       await ensureHydrated(targetSessionId);
+      const opener = getBucket(targetSessionId).tabs.find((tab) => tab.id === openerTabId);
+      const automationSessionId = browserTabAutomationSessionId(opener?.state);
       // popup 来源标记必须在乐观插入的同一 tick 登记(onOptimisticAdd),不能等
       // addTab resolve:持久化 IPC 在途期间 React 已可能 mount webview 并加载完
       // callback 页,快速 window.close 会赶在登记前到达且 close 事件不重发。
-      const newTab = await addTab(targetSessionId, 'web-browser', initialState, {
+      const newTab = await addTab(targetSessionId, 'web-browser', {
+        ...initialState,
+        ...(automationSessionId ? { automationSessionId } : {}),
+      }, {
         onOptimisticAdd: (tabId) => {
           markPopupSpawnedTab(tabId);
           if (nativePopupSurfaceId) {

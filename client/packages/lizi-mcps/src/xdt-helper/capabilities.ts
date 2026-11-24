@@ -267,7 +267,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【连续操作】页面和定位条件已知时，beatrice_browser 的 browser action=batch 可串联最多八步，在同一标签页打开、筛选和读取。失败时查看已完成步骤，再从当前页面继续。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
-      '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。外置浏览器可在用户授权后复用日常浏览器登录态。',
+      '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。外置浏览器可在用户授权后复用日常浏览器登录态。',
     ].join(' '),
   },
   {

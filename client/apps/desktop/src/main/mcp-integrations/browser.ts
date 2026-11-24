@@ -36,6 +36,7 @@ import {
   type BrowserBackend,
 } from './browser-backend/index.js';
 import { getRsbBrowserBridge } from '../rsb-browser-bridge/index.js';
+import { getBrowserTabScope } from '../localDb/ipc/rightSidebarTabs.js';
 import type { RsbBrowserBridgeTabOp } from '../../shared/rsbBrowserBridge.js';
 import {
   readBrowserBackendSettings,
@@ -285,6 +286,7 @@ function createRsbBackend(): RsbWebviewBackend {
   return new RsbWebviewBackend({
     registry: getRsbBrowserBridge(),
     getActiveSessionId: () => getActiveRsbSessionId(),
+    getTabScope: (sessionId) => getBrowserTabScope(sessionId, getActiveRsbSessionId()),
     artifactRoot: () => nodePath.join(app.getPath('temp'), 'cindy-browser-artifacts'),
     resolveUploadRoots: (sessionId) => resolveSessionUploadRoots(sessionId),
     bridge: {

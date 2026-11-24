@@ -27,7 +27,7 @@ import type {
 import { isPublicHttpResourceUrl, RecipeBrowserSessions } from '@cindy/browser-control-runtime';
 import type { WebContents } from 'electron';
 
-import type { TabRegistry } from '../../rsb-browser-bridge/registry.js';
+import type { TabRecord, TabRegistry } from '../../rsb-browser-bridge/registry.js';
 import { dispatchTabOp } from '../../rsb-browser-bridge/renderer-bridge.js';
 import type { RendererBridgeOptions } from '../../rsb-browser-bridge/renderer-bridge.js';
 import type {
@@ -53,6 +53,15 @@ interface BrowserActivity {
   targetId?: string;
 }
 
+interface BrowserTabScope {
+  openSessionId: string;
+  sessionByTabId: ReadonlyMap<string, string>;
+  activeTabId: string | null;
+}
+
+const tabScope = Symbol('browserTabScope');
+type ScopedRequest = BackendRequest & { [tabScope]?: BrowserTabScope };
+
 export interface RsbWebviewBackendOptions {
   registry: TabRegistry;
   /**
@@ -70,6 +79,7 @@ export interface RsbWebviewBackendOptions {
    * actions will fail with a clear "no active session" message in that case.
    */
   getActiveSessionId: () => string | null;
+  getTabScope?: (sessionId: string) => Promise<BrowserTabScope | undefined>;
   /** Bridge config — same shape `registerTabOpResultHandler` uses. */
   bridge: RendererBridgeOptions;
   logger: BackendLogger;
@@ -243,6 +253,19 @@ export class RsbWebviewBackend implements BrowserBackend {
     return this.opts.getActiveSessionId();
   }
 
+  private listSessionTabs(req: ScopedRequest, sessionId: string): TabRecord[] {
+    const scope = req[tabScope];
+    if (!scope) return this.opts.registry.listBySession(sessionId);
+    return this.opts.registry.listAll().filter(
+      (record) => scope.sessionByTabId.get(record.tabId) === record.sessionId,
+    );
+  }
+
+  private tabHostSessionId(req: ScopedRequest, sessionId: string, tabId: string): string | undefined {
+    const scope = req[tabScope];
+    return scope ? scope.sessionByTabId.get(tabId) : sessionId;
+  }
+
   async call(request: BackendRequest): Promise<BackendResult> {
     if (this.disposing) {
       return actionFailed(
@@ -253,7 +276,13 @@ export class RsbWebviewBackend implements BrowserBackend {
     }
     const operation = (async (): Promise<BackendResult> => {
       try {
-        const result = await this.dispatch(request);
+        const sessionId = (request as { __mcpSessionId?: unknown }).__mcpSessionId;
+        const scopedRequest: ScopedRequest =
+          typeof sessionId === 'string' && sessionId !== '' && this.opts.getTabScope
+            ? { ...request, [tabScope]: await this.opts.getTabScope(sessionId) }
+            : request;
+        this.assertActive();
+        const result = await this.dispatch(scopedRequest);
         this.assertActive();
         this.recordActivity(request, result.ok);
         return result;
@@ -454,7 +483,7 @@ export class RsbWebviewBackend implements BrowserBackend {
       ready: true,
       backend: 'rsb-webview',
       sessionId,
-      tabCount: sessionId ? this.opts.registry.listBySession(sessionId).length : 0,
+      tabCount: sessionId ? this.listSessionTabs(req, sessionId).length : 0,
     });
   }
 
@@ -495,7 +524,7 @@ export class RsbWebviewBackend implements BrowserBackend {
     if (!sessionId) {
       return actionFailed(req.action, 'no active RSB session');
     }
-    const records = this.opts.registry.listBySession(sessionId);
+    const records = this.listSessionTabs(req, sessionId);
     const tabs = records.map((record) => {
       const wc = this.opts.registry.getWebContentsByTabId(record.tabId);
       const meta = wc ? safeTabMeta(wc) : { url: '', title: '' };
@@ -511,14 +540,20 @@ export class RsbWebviewBackend implements BrowserBackend {
     return actionOk(req.action, { tabs });
   }
 
-  private async handleOpen(req: BackendRequest): Promise<BackendResult> {
+  private async handleOpen(req: ScopedRequest): Promise<BackendResult> {
     const sessionId = this.resolveSessionId(req);
     if (!sessionId) {
       return actionFailed(req.action, 'no active RSB session');
     }
     const url = (req as { url?: string }).url;
+    const hostSessionId = req[tabScope]?.openSessionId ?? sessionId;
     const result = await dispatchTabOp(
-      { op: 'open', sessionId, url },
+      {
+        op: 'open',
+        sessionId: hostSessionId,
+        ...(hostSessionId !== sessionId ? { automationSessionId: sessionId } : {}),
+        url,
+      },
       this.opts.bridge,
       () => this.assertActive(),
     );
@@ -539,8 +574,10 @@ export class RsbWebviewBackend implements BrowserBackend {
     }
     const tabId = this.extractTargetId(req);
     if (!tabId) return actionFailed(req.action, 'targetId required');
+    const hostSessionId = this.tabHostSessionId(req, sessionId, tabId);
+    if (!hostSessionId) return actionFailed(req.action, `tab ${tabId} not in active session ${sessionId}`);
     const result = await dispatchTabOp(
-      { op: 'focus', sessionId, tabId },
+      { op: 'focus', sessionId: hostSessionId, tabId },
       this.opts.bridge,
       () => this.assertActive(),
     );
@@ -555,8 +592,10 @@ export class RsbWebviewBackend implements BrowserBackend {
     }
     const tabId = this.extractTargetId(req);
     if (!tabId) return actionFailed(req.action, 'targetId required');
+    const hostSessionId = this.tabHostSessionId(req, sessionId, tabId);
+    if (!hostSessionId) return actionFailed(req.action, `tab ${tabId} not in active session ${sessionId}`);
     const result = await dispatchTabOp(
-      { op: 'close', sessionId, tabId },
+      { op: 'close', sessionId: hostSessionId, tabId },
       this.opts.bridge,
       () => this.assertActive(),
     );
@@ -1210,7 +1249,7 @@ export class RsbWebviewBackend implements BrowserBackend {
     if (typeof v === 'string' && v !== '') return v;
     const sessionId = this.resolveSessionId(req);
     if (!sessionId) return null;
-    const records = this.opts.registry.listBySession(sessionId);
+    const records = this.listSessionTabs(req, sessionId);
     // Last reported wins — RsbBrowserBridge replaces a tab's record on every
     // report, so iteration order reflects most-recently-reported approximately.
     // No formal "active tab" signal flows to main today; this heuristic matches
@@ -1232,15 +1271,21 @@ export class RsbWebviewBackend implements BrowserBackend {
    * web-browser tab from the persisted bucket, materializes it and acks with
    * the tabId — which we adopt as the target.
    */
-  private async resolveDirectActionTarget(req: BackendRequest): Promise<string | null> {
+  private async resolveDirectActionTarget(req: ScopedRequest): Promise<string | null> {
     const explicit = this.extractTargetId(req);
     if (explicit) return explicit;
     if (!this.opts.bridge.ensureHost || !this.opts.bridge.isDetached?.()) return null;
     const sessionId = this.resolveSessionId(req);
     if (!sessionId) return null;
+    const scope = req[tabScope];
+    const tabId = scope
+      ? scope.activeTabId ?? Array.from(scope.sessionByTabId.keys()).at(-1)
+      : undefined;
+    const hostSessionId = tabId ? this.tabHostSessionId(req, sessionId, tabId) : sessionId;
+    if ((scope && !tabId) || !hostSessionId) return null;
     try {
       const ensured = await dispatchTabOp(
-        { op: 'ensure', sessionId },
+        { op: 'ensure', sessionId: hostSessionId, ...(tabId ? { tabId } : {}) },
         this.opts.bridge,
         () => this.assertActive(),
       );
@@ -1307,10 +1352,11 @@ export class RsbWebviewBackend implements BrowserBackend {
     // `ok:false` means the tab is truly gone from the bucket — fail fast with
     // the original clear error instead of burning the poll timeout.
     const sessionId = this.resolveSessionId(req);
-    if (sessionId) {
+    const hostSessionId = sessionId ? this.tabHostSessionId(req, sessionId, tabId) : undefined;
+    if (hostSessionId) {
       try {
         const ensured = await dispatchTabOp(
-          { op: 'ensure', sessionId, tabId },
+          { op: 'ensure', sessionId: hostSessionId, tabId },
           this.opts.bridge,
           () => this.assertActive(),
         );
@@ -1361,8 +1407,9 @@ export class RsbWebviewBackend implements BrowserBackend {
     if (!active) {
       return { ok: false, result: actionFailed(action, 'no active RSB session') };
     }
-    const recordSession = this.opts.registry.listBySession(active).find(
-      (r) => r.tabId === tabId,
+    const hostSessionId = this.tabHostSessionId(req, active, tabId);
+    const recordSession = hostSessionId && this.opts.registry.listBySession(hostSessionId).some(
+      (record) => record.tabId === tabId,
     );
     if (!recordSession) {
       return {

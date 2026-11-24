@@ -464,6 +464,7 @@ async function handleTabOpRequest(
         title: '',
         favicon: null,
         isAudible: false,
+        ...(req.automationSessionId ? { automationSessionId: req.automationSessionId } : {}),
       };
       const newTab = await addTab(req.sessionId, 'web-browser', initialState);
 

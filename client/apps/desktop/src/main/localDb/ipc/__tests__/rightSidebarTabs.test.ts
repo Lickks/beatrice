@@ -7,6 +7,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,6 +37,7 @@ vi.mock('../../client/current.js', () => ({
 }));
 
 import {
+  getBrowserTabScope,
   registerRightSidebarTabsIpc,
   setRightSidebarTabsChangeBroadcaster,
 } from '../rightSidebarTabs.js';
@@ -45,7 +47,7 @@ function createDb(): Database.Database {
   const sqlite = new Database(':memory:');
   // 与 schema.ts 对齐(测试只需 sessions PK + right_sidebar_tabs 全列)
   sqlite.exec(`
-    CREATE TABLE sessions (id TEXT PRIMARY KEY);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT);
     CREATE TABLE right_sidebar_tabs (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
@@ -111,6 +113,36 @@ describe('rightSidebarTabs IPC', () => {
       await expect(invoke(channel, undefined)).rejects.toThrow('UNTRUSTED_RENDERER');
     }
     expect(assertTrustedAppRendererEvent).toHaveBeenCalledTimes(channels.length);
+  });
+
+  it('looks up hosted browser tabs by their automation owner, including after saving the auxiliary chat', async () => {
+    const db = h.db!;
+    await db.update(sessions).set({ source: 'side-chat', parentSessionId: 's1' }).where(eq(sessions.id, 's2'));
+    for (const [id, owner] of [['main-tab', undefined], ['aux-tab', 's2']] as const) {
+      await invoke('local-db:right-sidebar-tabs:upsert', {
+        id, sessionId: 's1', kind: 'web-browser', position: 0,
+        state: { url: 'https://example.com', automationSessionId: owner },
+      });
+    }
+    await invoke('local-db:right-sidebar-tabs:upsert', {
+      id: 'side-chat', sessionId: 's1', kind: 'side-chat', position: 1, state: { sessionId: 's2' },
+    });
+    await invoke('local-db:right-sidebar-tabs:setActive', { sessionId: 's1', id: 'aux-tab' });
+
+    expect(await getBrowserTabScope('s2', 'unrelated')).toEqual({
+      openSessionId: 's1', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: 'aux-tab',
+    });
+    expect(await getBrowserTabScope('s1', 's1')).toEqual({
+      openSessionId: 's1', sessionByTabId: new Map([['main-tab', 's1']]), activeTabId: null,
+    });
+    await db.update(sessions).set({ source: 'desktop' }).where(eq(sessions.id, 's2'));
+    expect(await getBrowserTabScope('s2', 's2')).toEqual({
+      openSessionId: 's2', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: null,
+    });
+    expect(await getBrowserTabScope('s2', 's1')).toEqual({
+      openSessionId: 's1', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: 'aux-tab',
+    });
+    expect(await getBrowserTabScope('remote-s1', null)).toBeUndefined();
   });
 
   describe(':list', () => {

@@ -882,7 +882,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
     description:
       '浏览器自动化统一入口。通过 action 选择 status/start/tabs/navigate/snapshot/screenshot/act 等操作; ' +
       'status 返回实际浏览器模式; setBackend 切换并保存全局浏览器模式(内置 rsb-webview / 外置 external)。' +
-      '两种浏览器直连时均可访问用户电脑可达的内网 HTTP(S) 地址。' +
+      '两种浏览器直连时均可访问用户电脑可达的内网 HTTP(S) 地址。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。' +
       'batch 在同一标签页顺序执行最多 8 个已知步骤，任一步失败即停止。' +
       '优先使用 snapshot 返回的 ref 执行 click/type/press,不要猜测 CSS selector。' +
       'act/open/navigate/upload 可带 afterSnapshot:{}，一次返回动作结果和精简快照；可用 selector 限定区域。' +

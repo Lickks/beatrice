@@ -113,6 +113,8 @@ export type RsbBrowserBridgeTabOp =
   | {
       op: 'open';
       sessionId: string;
+      /** Requesting chat when the tab is shown in a different session's sidebar. */
+      automationSessionId?: string;
       /** Initial URL for the new web-browser tab. */
       url?: string;
     }
