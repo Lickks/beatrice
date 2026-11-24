@@ -81,6 +81,11 @@ start() {
       npm_config_nodedir=/usr/local bun run install:deps
       node scripts/ensure-deps.mjs
       node scripts/ensure-dev-runtime-assets.mjs --sqlite-vec-only
+      # Forge 从 app 的 node_modules 搜索 Electron，无法通过 bun.lock 定位 hoist 根。
+      if [[ ! -e apps/desktop/node_modules/electron ]]; then
+        mkdir -p apps/desktop/node_modules
+        ln -s ../../../node_modules/electron apps/desktop/node_modules/electron
+      fi
       exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
     '
 }
