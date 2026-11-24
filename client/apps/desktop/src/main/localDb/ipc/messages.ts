@@ -730,14 +730,10 @@ export function broadcastMessageRow(
   broadcastOwnedPayload('local-db:messages:created', { sessionId, message }, ownerScope);
 }
 
-export interface MessageDeletedPayload {
-  reason?: 'rewind';
-  sessionId: string;
-  /** 兼容旧控制端：至少移除用户实际点击的目标行。 */
-  clientId: string;
-  /** 新控制端一次性移除本动作覆盖的整轮记录。 */
-  clientIds?: string[];
-}
+export type MessageDeletedPayload =
+  | { sessionId: string; clientId: string; clientIds?: string[] }
+  // Older device-link controllers must leave their edit/rewind reducer in charge.
+  | { sessionId: string; rewoundClientIds: string[] };
 
 /**
  * assistant 删除覆盖的 Agent 产出角色。agent_switch 是用户主动切换形成的会话

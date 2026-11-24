@@ -8325,9 +8325,16 @@ function initGlobalListeners(): void {
       sessionId?: string;
       clientId?: string;
       clientIds?: unknown;
-      reason?: unknown;
+      rewoundClientIds?: unknown;
     } | null;
     if (!payload?.sessionId) return;
+    if (Array.isArray(payload.rewoundClientIds)) {
+      const rewoundIds = payload.rewoundClientIds.filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      notifyMessageRemovals(payload.sessionId, rewoundIds);
+      return;
+    }
     const clientIds = Array.isArray(payload.clientIds)
       ? payload.clientIds.filter(
           (value): value is string => typeof value === 'string' && value.length > 0,
@@ -8335,10 +8342,6 @@ function initGlobalListeners(): void {
       : typeof payload.clientId === 'string' && payload.clientId.length > 0
         ? [payload.clientId]
         : [];
-    if (payload.reason === 'rewind') {
-      notifyMessageRemovals(payload.sessionId, clientIds);
-      return;
-    }
     removeMessagesByClientIds(payload.sessionId, clientIds);
   }
 
@@ -9149,6 +9152,15 @@ function subscribeToMessageRemovals(sessionId: string, listener: MessageRemovalL
 
 function notifyMessageRemovals(sessionId: string, clientIds: Iterable<string>): void {
   for (const listener of messageRemovalListeners.get(sessionId) ?? []) listener(clientIds);
+}
+
+function notifyDeviceRewindTail(sessionId: string, clientId: string): void {
+  if (!remoteProjectsStore.getSessionDeviceId(sessionId)) return;
+  const messages = sessions.get(sessionId)?.messages ?? [];
+  const index = messages.findIndex((message) => message.clientId === clientId);
+  if (index >= 0) {
+    notifyMessageRemovals(sessionId, messages.slice(index).map((message) => message.clientId));
+  }
 }
 
 function subscribe(sessionId: string, cb: () => void): () => void {
@@ -11391,7 +11403,11 @@ async function continuePlanResolutionAfterIdleDiscovery(sessionId: string): Prom
  * view automatically. Resets pagination cursors and isStreaming flags so the
  * slice looks like a clean session (re-)open.
  */
-function reloadMessages(sessionId: string, opts?: { allowCacheHydrate?: boolean }): void {
+function reloadMessages(
+  sessionId: string,
+  opts?: { allowCacheHydrate?: boolean; rewindFromClientId?: string },
+): void {
+  if (opts?.rewindFromClientId) notifyDeviceRewindTail(sessionId, opts.rewindFromClientId);
   discardPendingTextDelta(sessionId);
   // 代际递增:作废 in-flight 的 loadOlderMessages 追页窗口(见 _messagesEpoch 注释)。
   invalidateMessageHistoryWindow(sessionId);
@@ -11541,6 +11557,7 @@ function removeMessageByClientId(sessionId: string, clientId: string): void {
  * selectRewindMessageIds(createdAt >= target)对齐。clientId 不在列表时 no-op。
  */
 function dropMessagesFromClientId(sessionId: string, clientId: string): void {
+  notifyDeviceRewindTail(sessionId, clientId);
   // edit-last 已经在权威侧提交了 rewind,而"重发"可能失败(受支持的失败路径)—— 那时不会有
   // 任何最新页拉取来刷新缓存,盘上仍是 rewind 之前的尾巴(review: codex P1)。
   invalidateRemoteMessageCache(sessionId);

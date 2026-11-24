@@ -148,7 +148,7 @@ export function registerMakerRewindIpc(): void {
         requireLatestUser,
         assertAccess: assertCurrent,
         onRewound: (clientIds: string[]) => {
-          if (clientIds.length) broadcastMessageDeleted({ sessionId: sid, clientId: cid, clientIds, reason: 'rewind' }, ownerScope);
+          if (clientIds.length) broadcastMessageDeleted({ sessionId: sid, rewoundClientIds: clientIds }, ownerScope);
         },
         ...(allowFileRestore === false ? { allowFileRestore: false as const } : {}),
       };
