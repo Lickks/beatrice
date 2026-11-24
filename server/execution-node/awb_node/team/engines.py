@@ -24,6 +24,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
+from awb_common import json_codec
+
+
 log = logging.getLogger("awb.team.engines")
 
 CCMGR_PROTOCOL_VERSION = 6
@@ -369,7 +372,7 @@ class ClaudeTurn(NativeConversation):
     # -- wire --
 
     def _send(self, payload: dict[str, Any]) -> None:
-        data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+        data = json_codec.dump_bytes(payload) + b"\n"
         with self._send_lock:
             assert self._conn is not None
             self._conn.sendall(data)
@@ -406,7 +409,7 @@ class ClaudeTurn(NativeConversation):
                     line, buf = buf.split(b"\n", 1)
                     if line.strip():
                         try:
-                            self._on_message(json.loads(line))
+                            self._on_message(json_codec.loads(line))
                         except Exception:  # noqa: BLE001 - 一帧坏了不拖垮整轮
                             log.exception("cc-mgr frame handling failed")
         except OSError:
@@ -850,7 +853,7 @@ class CodexTurn(NativeConversation):
         with self._send_lock:
             if payload.get("method") == "turn/start" and self._stopping.is_set():
                 raise EngineError("stopped", "cancelled")
-            self._ws.send(json.dumps(payload, ensure_ascii=False))
+            self._ws.send(json_codec.dump_text(payload))
         if "method" not in payload and payload.get("id") in self._native_server_requests:
             self._native_server_requests.discard(payload["id"])
             self._raw(payload, "outbound")
@@ -880,7 +883,7 @@ class CodexTurn(NativeConversation):
             while True:
                 raw = self._ws.recv()
                 try:
-                    msg = json.loads(raw)
+                    msg = json_codec.loads(raw)
                 except (TypeError, ValueError):
                     continue
                 if isinstance(msg, dict):
@@ -1260,7 +1263,7 @@ class CodexTurn(NativeConversation):
                 values = value.get("answers")
             elif isinstance(value, str):
                 try:
-                    parsed = json.loads(value)
+                    parsed = json_codec.loads(value)
                 except ValueError:
                     parsed = None
                 values = [v for v in parsed if isinstance(v, str)] if isinstance(parsed, list) else (

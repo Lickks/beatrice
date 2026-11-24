@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth, subscription_pool
 from awb_common.admin import platform_settings as platset
 
@@ -259,7 +260,7 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             raw_body = str(exc.reason or exc)
         try:
-            payload = json.loads(raw_body)
+            payload = json_codec.loads(raw_body)
         except json.JSONDecodeError:
             payload = None
         raw_detail = _error_detail(payload, raw_body)
@@ -324,7 +325,7 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
         )
 
     try:
-        payload = json.loads(raw_body)
+        payload = json_codec.loads(raw_body)
     except json.JSONDecodeError:
         return _result(
             ok=False,
@@ -447,7 +448,7 @@ def test_codex_model_responses(model_id: str, *, timeout_sec: float | None = Non
         except Exception:  # noqa: BLE001
             raw_body = str(exc.reason or exc)
         try:
-            payload = json.loads(raw_body)
+            payload = json_codec.loads(raw_body)
         except json.JSONDecodeError:
             payload = None
         raw_detail = _error_detail(payload, raw_body)
@@ -480,7 +481,7 @@ def test_codex_model_responses(model_id: str, *, timeout_sec: float | None = Non
             detail=_sanitize_detail(exc, secrets),
         )
     try:
-        payload = json.loads(raw_body)
+        payload = json_codec.loads(raw_body)
     except json.JSONDecodeError:
         return _result(
             ok=False, mode=mode, model_id=model_id, request_model=request_model,

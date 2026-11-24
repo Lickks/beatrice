@@ -44,11 +44,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import JSONResponse
 from sqlalchemy import case, delete, event, func, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
+from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.issue_attachment_refs import validate_description_attachments
@@ -1981,7 +1982,7 @@ def _metadata_filters(params: Any) -> dict[str, Any]:
         if not sep or not key.strip():
             raise _bad("metadata filters must look like key=value")
         try:
-            out[key.strip()] = json.loads(raw)
+            out[key.strip()] = json_codec.loads(raw)
         except ValueError:
             out[key.strip()] = raw
     return out

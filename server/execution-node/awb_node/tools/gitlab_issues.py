@@ -8,7 +8,6 @@ migration is a config change, not a code change.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import urllib.error
@@ -17,6 +16,7 @@ import urllib.request
 from typing import Any
 from urllib.parse import quote
 
+from awb_common import json_codec
 from awb_common.admin import platform_settings as platset
 from awb_common.store.types import Operator
 
@@ -78,7 +78,7 @@ def _request(
         "User-Agent": "beatrice-awb",
     }
     if body is not None:
-        data = json.dumps(body).encode("utf-8")
+        data = json_codec.dump_bytes(body)
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
@@ -86,7 +86,7 @@ def _request(
             raw = resp.read()
             if not raw:
                 return None
-            return json.loads(raw.decode("utf-8"))
+            return json_codec.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:400]
         log.warning("gitlab %s %s failed: %s %s", method, url, e.code, detail)

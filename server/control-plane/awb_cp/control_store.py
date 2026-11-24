@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import secrets
 import uuid
@@ -14,6 +13,7 @@ from sqlalchemy import Engine, bindparam, delete, func, inspect, select, text, u
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
+from awb_common import json_codec
 from awb_common.credentials import hash_password, verify_password_hash
 from awb_common.db import (
     MysqlConfig,
@@ -92,7 +92,7 @@ def _done_line(kind: str, name: str, command: str, project: str | None, metric: 
         return name
     where = f"在项目「{project}」里" if project else ""
     line = f"{name}：{where}运行 `{command}`，退出码为 0"
-    metric = json.loads(metric) if isinstance(metric, (str, bytes)) else metric
+    metric = json_codec.loads(metric) if isinstance(metric, (str, bytes)) else metric
     if isinstance(metric, dict) and metric.get("pattern"):
         line += (f"，且输出里 /{metric['pattern']}/ 取到的数 {_COMPARATOR_SIGN.get(metric.get('comparator'), '≥')} "
                  f"{_number(metric.get('target') or 0)}{metric.get('unit') or ''}")
@@ -105,7 +105,7 @@ def _protected_line(paths: list[str]) -> str:
 
 def _json_list(value: Any) -> list[str]:
     """原始 SQL 读出来的 JSON 数组列（SQLite / MySQL 都是字符串）。"""
-    parsed = json.loads(value) if isinstance(value, (str, bytes)) else value
+    parsed = json_codec.loads(value) if isinstance(value, (str, bytes)) else value
     return [str(x) for x in parsed] if isinstance(parsed, list) else []
 
 
@@ -509,11 +509,11 @@ class ControlStore:
             for row_id, event, content in goal_rows:
                 details = parse("team_goal_updates", row_id, legacy_goal_details, event, content or "")
                 session.execute(text("UPDATE team_goal_updates SET details_json = :d WHERE id = :id"),
-                                {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
+                                {"d": json_codec.dump_text(details), "id": row_id})
             for row_id, content in comment_rows:
                 details = parse("team_comments", row_id, legacy_comment_details, content or "")
                 session.execute(text("UPDATE team_comments SET details_json = :d WHERE id = :id"),
-                                {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
+                                {"d": json_codec.dump_text(details), "id": row_id})
             if goal_rows or comment_rows:
                 log.info("platform text backfill: %d goal updates, %d comments", len(goal_rows), len(comment_rows))
 
@@ -745,7 +745,7 @@ class ControlStore:
         for tid, raw in session.execute(text(
                 "SELECT id, content_json FROM team_templates WHERE content_json LIKE '%\"contract\"%' "
                 "OR content_json LIKE '%\"checks\"%'")).all():
-            content = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+            content = json_codec.loads(raw) if isinstance(raw, (str, bytes)) else raw
             goals = content.get("goals") if isinstance(content, dict) else None
             if not isinstance(goals, list) or not any(isinstance(g, dict) and ("contract" in g or "checks" in g)
                                                       for g in goals):
@@ -773,7 +773,7 @@ class ControlStore:
                 g["done_when"] = "\n".join(x for x in done if x)
                 g.setdefault("stop_if", "")
             session.execute(text("UPDATE team_templates SET content_json = :c WHERE id = :id"),
-                            {"c": json.dumps(content, ensure_ascii=False), "id": tid})
+                            {"c": json_codec.dump_text(content), "id": tid})
 
     def _add_missing_team_indexes(self) -> None:
         """给已建的 team_* 表补 ORM 上新加的索引（``create_all`` 不会给已有表加索引）。
@@ -1410,7 +1410,7 @@ class ControlStore:
             with self._session() as session:
                 deployment = session.scalar(select(m.PlatformSetting.value_json).where(
                     m.PlatformSetting.setting_key == "node.deployment").with_for_update())
-                jobs = (json.loads(deployment).get("jobs", []) if deployment else [])
+                jobs = (json_codec.loads(deployment).get("jobs", []) if deployment else [])
                 if any(job["node_id"] == node_id and job["mode"] != "adopt" and job["status"] not in ("succeeded", "cleaned") for job in jobs):
                     raise ConflictError("节点部署或引擎配置尚未完成，不能分配用户")
                 current = session.scalars(
@@ -1428,7 +1428,7 @@ class ControlStore:
                 elif current.node_id != node_id:
                     # 组长调离后撤销任命；将来迁回也不自动恢复旧权限。
                     leader = session.get(m.PlatformSetting, f"node.usage_leader.{current.node_id}")
-                    if leader is not None and json.loads(leader.value_json) == user_id:
+                    if leader is not None and json_codec.loads(leader.value_json) == user_id:
                         session.delete(leader)
                     current.node_id = node_id
                     current.revision += 1
@@ -1544,7 +1544,7 @@ class ControlStore:
     @staticmethod
     def _public_space_order(row: m.SpaceCleanupOrder) -> dict[str, Any]:
         def loaded(value: Any) -> Any:
-            return json.loads(value) if isinstance(value, (str, bytes)) else value
+            return json_codec.loads(value) if isinstance(value, (str, bytes)) else value
 
         return {
             "id": row.id, "source": row.source, "rule_id": row.rule_id, "status": row.status,
@@ -1558,7 +1558,7 @@ class ControlStore:
             raw = session.scalar(
                 select(m.PlatformSetting.value_json).where(m.PlatformSetting.setting_key == key)
             )
-        return json.loads(raw) if raw is not None else None
+        return json_codec.loads(raw) if raw is not None else None
 
     def set_platform_setting(
         self,
@@ -1567,7 +1567,7 @@ class ControlStore:
         *,
         updated_by: str | None = None,
     ) -> None:
-        payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        payload = json_codec.dump_text(value)
         with self._session() as session:
             upsert(
                 session,

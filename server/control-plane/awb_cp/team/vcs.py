@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import json
 import logging
 import re
 import threading
@@ -49,10 +48,11 @@ from typing import Any, Callable
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
+from awb_common.json_response import JSONResponse
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     after_commit,
@@ -108,7 +108,7 @@ def gitlab_user(instance_url: str, token: str) -> str:
                                  headers={"PRIVATE-TOKEN": token, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:  # noqa: S310 - 只允许 http(s)
-            data = json.load(resp)
+            data = json_codec.loads(resp.read())
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             raise TeamError("GitLab rejected the access token (it needs the read_api scope)",
@@ -140,7 +140,7 @@ def gitlab_request(instance_url: str, token: str, method: str, path: str, body: 
 
 def _gitlab_json_request(instance_url: str, token: str, method: str, path: str,
                          body: dict[str, Any] | None, *, prefix: str, timeout: float = PROBE_TIMEOUT) -> Any:
-    data = json.dumps(body).encode("utf-8") if body is not None else None
+    data = json_codec.dump_bytes(body) if body is not None else None
     headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
@@ -161,7 +161,7 @@ def _gitlab_json_request(instance_url: str, token: str, method: str, path: str,
         raise TeamError(f"cannot reach GitLab at {instance_url}: {reason}", "team_vcs_unreachable",
                         status=502) from error
     try:
-        return json.loads(raw) if raw else None
+        return json_codec.loads(raw) if raw else None
     except ValueError as error:
         raise TeamError(f"GitLab returned invalid JSON for {method} {path}", "team_vcs_unreachable",
                         status=502) from error
@@ -733,7 +733,7 @@ def handle_webhook(ctx: TeamContext, connection_id: str, token: str, event: str,
                 sha256_hex(token), conn.webhook_secret_hash):
             raise TeamAuthError("invalid X-Gitlab-Token", "team_vcs_invalid_token")
         try:
-            payload = json.loads(body or b"{}")
+            payload = json_codec.loads(body or b"{}")
         except ValueError:
             log.warning("vcs: bad %s payload (connection %s)", event, conn.id)
             return

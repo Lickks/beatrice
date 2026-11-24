@@ -35,7 +35,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -44,6 +43,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only
 
+from awb_common import json_codec
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
 from awb_cp import avatar_store, ldap_auth, models as cm
 from awb_cp.control_store import iso_utc
@@ -252,7 +252,7 @@ def _display_name_managed(session: Session, user: cm.User) -> bool:
     raw = session.scalar(
         select(cm.PlatformSetting.value_json).where(cm.PlatformSetting.setting_key == ldap_auth.SETTINGS_KEY)
     )
-    return ldap_auth.directory_manages_display_name(user.ldap_username, json.loads(raw) if raw else None)
+    return ldap_auth.directory_manages_display_name(user.ldap_username, json_codec.loads(raw) if raw else None)
 
 
 def profile_view(session: Session, user: cm.User) -> dict[str, Any]:

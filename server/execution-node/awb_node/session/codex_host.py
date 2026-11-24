@@ -43,6 +43,7 @@ guesses — see the handoff report for the full trail):
 
 from __future__ import annotations
 
+from awb_common import json_codec
 from awb_common.fs_identity import root_only
 
 import asyncio
@@ -436,14 +437,14 @@ def scan_codex_refusal(text: str) -> dict[str, str] | None:
     ``ccmgr.scan_refusals`` 那样返回 list。
     """
     try:
-        frame = json.loads(text)
+        frame = json_codec.loads(text)
     except (ValueError, TypeError):
         return None
     return scan_codex_refusal_frame(frame)
 
 
 def scan_codex_refusal_frame(frame: Any) -> dict[str, str] | None:
-    """已解析帧版本：桥每帧只 ``json.loads`` 一次，这里不再重复解析。"""
+    """已解析帧版本：桥每帧只解析一次，这里不再重复解析。"""
     if not isinstance(frame, dict):
         return None
     params = frame.get("params")
@@ -1202,7 +1203,7 @@ class CodexHost:
         import websockets.sync.client  # noqa: F401 — 触发 sync 子模块可用性
         from websockets.exceptions import ConnectionClosed
 
-        ws.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}))
+        ws.send(json_codec.dump_text({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}))
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1212,7 +1213,7 @@ class CodexHost:
             except ConnectionClosed as e:  # noqa: PERF203
                 raise CodexError(f"codex control socket closed: {e}", "codex_socket_unavailable") from e
             try:
-                frame = json.loads(raw)
+                frame = json_codec.loads(raw)
             except (ValueError, TypeError):
                 continue
             if not isinstance(frame, dict) or frame.get("id") != req_id:
@@ -1418,7 +1419,7 @@ class CodexHost:
         return stopped
 
     def _push_to_taps(self, operator_id: str, thread_id: str, frame: dict[str, Any]) -> None:
-        text = json.dumps(frame, ensure_ascii=False)
+        text = json_codec.dump_text(frame)
         with self._taps_lock:
             taps = [t for t in self._taps.get(operator_id, []) if thread_id in t.threads]
         for tap in taps:
@@ -1718,7 +1719,7 @@ class CodexHost:
                 log.error("codex token refresh failed operator=%s: %s", operator.id, e)
                 reply = {"id": request_id, "error": {"code": -32000, "message": str(e)}}
             try:
-                await inner.send(json.dumps(reply))
+                await inner.send(json_codec.dump_text(reply))
             except Exception:  # noqa: BLE001 —— 连接已断，这一轮随会话收场
                 pass
 
@@ -1731,7 +1732,7 @@ class CodexHost:
                 _CODEX_APPROVAL_TIMEOUT_SEC, operator.id, method,
             )
             try:
-                await inner.send(json.dumps({"id": request_id, "result": _CODEX_APPROVAL_DENY[method]}))
+                await inner.send(json_codec.dump_text({"id": request_id, "result": _CODEX_APPROVAL_DENY[method]}))
             except Exception:  # noqa: BLE001 —— 连接已断，codex 那边随会话一起收场
                 pass
 
@@ -1749,7 +1750,7 @@ class CodexHost:
             话桌面只看到 socket 掉线，排查时看不出是路径还是额度的问题。
             """
             try:
-                frame = json.loads(text)
+                frame = json_codec.loads(text)
             except (ValueError, TypeError):
                 frame = None
             if not isinstance(frame, dict):
@@ -1764,17 +1765,14 @@ class CodexHost:
                 )
                 if frame.get("id") is not None:
                     await websocket.send_text(
-                        json.dumps(
-                            {
-                                "id": frame["id"],
-                                "error": {
-                                    "code": -32601,
-                                    "message": f"{frame.get('method')} is not available in Beatrice",
-                                    "data": {"code": "codex_method_blocked"},
-                                },
+                        json_codec.dump_text({
+                            "id": frame["id"],
+                            "error": {
+                                "code": -32601,
+                                "message": f"{frame.get('method')} is not available in Beatrice",
+                                "data": {"code": "codex_method_blocked"},
                             },
-                            ensure_ascii=False,
-                        )
+                        })
                     )
                 return
             if "method" not in frame and "id" in frame:
@@ -1797,13 +1795,10 @@ class CodexHost:
                     operator.id, error.code,
                 )
                 await websocket.send_text(
-                    json.dumps(
-                        {
-                            "id": request_id,
-                            "error": {"code": -32602, "message": str(error), "data": {"code": error.code}},
-                        },
-                        ensure_ascii=False,
-                    )
+                    json_codec.dump_text({
+                        "id": request_id,
+                        "error": {"code": -32602, "message": str(error), "data": {"code": error.code}},
+                    })
                 )
                 return
             if send_gate is not None and frame.get("method") in _CODEX_TOKEN_GATED_METHODS:
@@ -1818,17 +1813,14 @@ class CodexHost:
                     if reason:
                         log.info("codex send blocked by token quota operator=%s", operator.id)
                         await websocket.send_text(
-                            json.dumps(
-                                {
-                                    "id": request_id,
-                                    "error": {
-                                        "code": -32000,
-                                        "message": _CODEX_QUOTA_MESSAGE_PREFIX + reason,
-                                        "data": {"code": _CODEX_QUOTA_ERROR_CODE},
-                                    },
+                            json_codec.dump_text({
+                                "id": request_id,
+                                "error": {
+                                    "code": -32000,
+                                    "message": _CODEX_QUOTA_MESSAGE_PREFIX + reason,
+                                    "data": {"code": _CODEX_QUOTA_ERROR_CODE},
                                 },
-                                ensure_ascii=False,
-                            )
+                            })
                         )
                         return
             if usage_context is not None:
@@ -1838,15 +1830,15 @@ class CodexHost:
                     )
                     await asyncio.to_thread(usage_context.prepare, frame, resume_already_bound=resume_already_bound)
                 except CodexError as error:
-                    await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
+                    await websocket.send_text(json_codec.dump_text({"id": frame.get("id"), "error": {
                         "code": -32600, "message": error.message, "data": {"code": error.code}
-                    }}, ensure_ascii=False))
+                    }}))
                     return
                 except ValueError as error:
-                    await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
+                    await websocket.send_text(json_codec.dump_text({"id": frame.get("id"), "error": {
                         "code": -32602, "message": str(error), "data": {"code": "usage_session_required"}}}))
                     return
-                text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
+                text = json_codec.dump_text(frame)
             params = frame.get("params")
             thread_id = params.get("threadId") if isinstance(params, dict) else None
             if frame.get("method") in _CODEX_TAP_METHODS and isinstance(thread_id, str) and thread_id:
@@ -1859,7 +1851,7 @@ class CodexHost:
                     engine="codex",
                 )
                 inject_operator_path_policy(frame, resolved_path)
-                text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
+                text = json_codec.dump_text(frame)
             await inner.send(text)
 
         async def ws_to_socket() -> None:
@@ -1903,7 +1895,7 @@ class CodexHost:
                 await asyncio.sleep(2)
                 notice = await asyncio.to_thread(reader.read)
                 if notice:
-                    await websocket.send_text(json.dumps(notice))
+                    await websocket.send_text(json_codec.dump_text(notice))
 
         def track_retry(frame: Any) -> None:
             if not isinstance(frame, dict) or frame.get("method") not in ("turn/started", "turn/completed"):
@@ -1931,7 +1923,7 @@ class CodexHost:
                     # 一帧只解析一次：usage 观测、脱敏、审批与拒答识别共用这个对象。
                     frame: Any = None
                     try:
-                        frame = json.loads(raw)
+                        frame = json_codec.loads(raw)
                     except (ValueError, TypeError):
                         pass
                     track_retry(frame)

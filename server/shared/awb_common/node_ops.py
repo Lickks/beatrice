@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Lock, RLock, local
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.admin.admin_service import AdminService
 from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
 from awb_common.admin.operator_transfer import wipe_personal_files
@@ -97,7 +98,7 @@ class UserProjectionStore:
 
     def _parse(self, raw: str) -> dict[str, dict[str, int]]:
         try:
-            value = json.loads(raw)
+            value = json_codec.loads(raw)
         except ValueError as error:
             log.warning("projection file is not valid JSON, failing closed: %s", error)
             self.corrupt = True

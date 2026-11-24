@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, VALID_ENGINES
 
 log = logging.getLogger("awb.subscription_pool")
@@ -201,7 +202,7 @@ def _state() -> dict[str, dict[str, str]]:
     if _assignments is None:
         loaded: dict[str, dict[str, str]] = {}
         try:
-            raw = json.loads(_state_path().read_text(encoding="utf-8"))
+            raw = json_codec.loads(_state_path().read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 for engine in VALID_ENGINES:
                     rows = raw.get(engine)

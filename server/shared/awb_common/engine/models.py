@@ -16,6 +16,7 @@ import urllib.request
 from typing import Any
 from urllib.parse import urljoin
 
+from awb_common import json_codec
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES
 
 log = logging.getLogger("awb.engine.models")
@@ -969,7 +970,7 @@ def _fetch_gateway_models(
     except Exception as e:  # noqa: BLE001 — probe must never crash RPC
         return failed(f"gateway probe failed: {e}")
     try:
-        payload = json.loads(body)
+        payload = json_codec.loads(body)
     except json.JSONDecodeError:
         return failed("gateway returned non-JSON")
     items: list[Any]

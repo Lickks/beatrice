@@ -44,6 +44,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, load_only
 
+from awb_common import json_codec
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
 from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
@@ -1197,7 +1198,7 @@ def _parse_draft(text: str, valid_skills: set[str], models: dict[str, str], vali
     ``models`` 是模型 id → 推荐档：只认目录里的模型，改了模型就把思考强度一起换成它的推荐档。"""
     start, end = text.find("{"), text.rfind("}")
     try:
-        data = json.loads(text[start:end + 1]) if 0 <= start < end else None
+        data = json_codec.loads(text[start:end + 1]) if 0 <= start < end else None
     except ValueError:
         data = None
     if not isinstance(data, dict):

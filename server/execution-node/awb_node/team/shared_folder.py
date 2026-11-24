@@ -28,6 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import quote
 
+from awb_common import json_codec
+
+
 log = logging.getLogger(__name__)
 
 WORKER = Path(__file__).with_name("shared_folder_worker.py")
@@ -68,7 +71,7 @@ def _worker(op: Any, command: str, ws: Path, stdin: bytes) -> bytes:
 
 
 def scan(op: Any, ws: Path, known: dict[str, Any]) -> dict[str, Any]:
-    return json.loads(_worker(op, "scan", ws, json.dumps({"known": known}).encode()))
+    return json_codec.loads(_worker(op, "scan", ws, json.dumps({"known": known}).encode()))
 
 
 class _Reader:
@@ -231,7 +234,7 @@ def state_path(settings: Any, op: Any, workspace: str) -> Path:
 
 def load_state(settings: Any, op: Any, workspace: str, resource_id: str) -> dict[str, Any] | None:
     try:
-        state = json.loads(state_path(settings, op, workspace).read_text())
+        state = json_codec.loads(state_path(settings, op, workspace).read_text())
     except (OSError, ValueError):
         return None
     return state if state.get("resource_id") == resource_id else None
@@ -241,7 +244,7 @@ def save_state(settings: Any, op: Any, workspace: str, resource_id: str, base: d
                stat: dict[str, Any]) -> None:
     path = state_path(settings, op, workspace)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"resource_id": resource_id, "base": base, "stat": stat}))
+    tmp.write_text(json_codec.dump_text({"resource_id": resource_id, "base": base, "stat": stat}))
     os.replace(tmp, path)
 
 

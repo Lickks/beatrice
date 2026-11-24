@@ -23,6 +23,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - py<3.11
     import tomli as tomllib  # type: ignore
 
+from awb_common import json_codec
 from awb_common.isolation import merge_legacy_claude_enabled_plugins
 from awb_common.ownership import (
     _DIR_FLAGS,
@@ -1256,7 +1257,7 @@ def fs_grep(
         try:
             for raw in proc.stdout:
                 try:
-                    evt = json.loads(raw)
+                    evt = json_codec.loads(raw)
                 except ValueError:
                     continue
                 kind = evt.get("type")
@@ -1847,10 +1848,8 @@ _PLUGIN_SKIP_DIRS = frozenset(
 
 def parse_plugin_manifest(text: str) -> dict[str, str]:
     """Validate Claude plugin.json: object + non-empty name/description."""
-    import json
-
     try:
-        data = json.loads(text)
+        data = json_codec.loads(text)
     except ValueError as e:
         raise FsError(f"plugin.json 不是合法 JSON：{e}", "plugin_manifest_invalid") from e
     if not isinstance(data, dict):
@@ -2251,7 +2250,7 @@ def _load_json_object(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        data = json_codec.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -2742,7 +2741,7 @@ def _mark_plugin_enabled(
     try:
         raw = read_operator_file(dir_fd, "settings.json")
         try:
-            parsed = json.loads(raw) if raw else {}
+            parsed = json_codec.loads(raw) if raw else {}
         except ValueError:
             parsed = {}
         data = parsed if isinstance(parsed, dict) else {}
@@ -4710,7 +4709,7 @@ def _load_ssh_hosts(fd: int | None) -> list[dict[str, Any]]:
     if raw is None:
         return []
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace"))
+        data = json_codec.loads(raw.decode("utf-8", errors="replace"))
     except ValueError:
         return []
     if not isinstance(data, list):
