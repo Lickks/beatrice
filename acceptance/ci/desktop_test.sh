@@ -9,14 +9,30 @@ cd "$(dirname "$0")/../.."
 [ $# -gt 0 ] || set -- acceptance/desktop/*.test.mjs
 
 # 退出码：0 全过、1 有红、3 环境不可用没跑。
-node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不可用？），本轮不跑" >&2; exit 3; }
+timed() {
+  _stage=$1
+  shift
+  if [ -z "${ACC_SELFTEST_STAGE_LOG:-}" ]; then "$@"; return; fi
+  _start=$(date +%s)
+  _result=0
+  "$@" || _result=$?
+  _row=$(printf '%s\t%s\t%s' "$_stage" "$(($(date +%s) - _start))" "$_result")
+  printf '%s\n' "$_row" | tee -a "$ACC_SELFTEST_STAGE_LOG"
+  return "$_result"
+}
+timed cleanup_before node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不可用？），本轮不跑" >&2; exit 3; }
 
-node --test --test-concurrency=1 --test-timeout="${ACC_FILE_TIMEOUT:-900000}" \
+if [ -n "${ACC_SELFTEST_READY_HASH:-}${ACC_SELFTEST_READY_SELECTOR:-}" ]; then
+  timed route_ready node "$ACC_SELFTEST_WINDOW" "$ACC_SELFTEST_SHA" --route ||
+    { echo "业务页未就绪，本轮不跑" >&2; exit 3; }
+fi
+
+timed cases node --test --test-concurrency=1 --test-timeout="${ACC_FILE_TIMEOUT:-900000}" \
   --test-reporter=spec --test-reporter-destination=stdout \
   --test-reporter=junit --test-reporter-destination="${ACC_REPORT_PATH:-report.xml}" \
   ${ACC_CASE:+--test-name-pattern="^$ACC_CASE "} \
   "$@"
 rc=$?
 
-node acceptance/desktop/purge.mjs --after || rc=1
+timed cleanup_after node acceptance/desktop/purge.mjs --after || rc=1
 exit $rc

@@ -11,35 +11,81 @@ if [[ $# == 1 && "$1" == --check-window ]]; then
   shift
 fi
 for file in "$@"; do [[ "$file" =~ ^acceptance/desktop/[[:alnum:]_.-]+\.test\.mjs$ ]] || exit 2; done
+if [[ $check_window == true && -n "${ACC_SELFTEST_READY_HASH:-}${ACC_SELFTEST_READY_SELECTOR:-}" ]]; then
+  echo '--check-window 只核对窗口，请在运行用例时设置业务页预热参数。' >&2
+  exit 2
+fi
+if [[ -n "${ACC_SELFTEST_READY_HASH:-}${ACC_SELFTEST_READY_SELECTOR:-}" ]] &&
+   [[ ${ACC_SELFTEST_READY_HASH:-} != '#/'* || -z ${ACC_SELFTEST_READY_SELECTOR:-} ]]; then
+  echo '请同时提供 ACC_SELFTEST_READY_HASH（以 #/ 开头）和 ACC_SELFTEST_READY_SELECTOR。' >&2
+  exit 2
+fi
 lab=$HOME/beatrice-lab/repo
 state=$HOME/beatrice-desktop-linux/selftest
 repo=$state/repo
 locks=$HOME/.beatrice-locks
 name=beatrice-selftest-$(id -u)
 mkdir -p "$locks" "$state/runs"
-exec 8>>"$locks/linux-desktop.lock"
-flock -w "${ACC_LOCK_WAIT:-1800}" 8 || exit 75
-exec 9>>"$locks/lab.lock"
-flock -w "${ACC_LOCK_WAIT:-1800}" 9 || exit 75
-echo "${ACC_LOCK_OWNER:-桌面开发自测} $sha" > "$locks/lab.owner"
+out=$(mktemp -d "$state/runs/${sha:0:10}.XXXXXX")
+echo "证据目录 $out"
+inside=/selftest/runs/$(basename "$out")
+stage_log=$out/stages.tsv
+printf 'stage\tseconds\texit_code\n' > "$stage_log"
+stage=
 restore=0
+desktop_locked=0
+lab_locked=0
+owner=${ACC_LOCK_OWNER:-桌面开发自测}
+
+start_stage() { stage=$1; stage_start=$SECONDS; }
+end_stage() {
+  local row
+  printf -v row '%s\t%s\t%s' "$stage" "$((SECONDS-stage_start))" "${1:-0}"
+  printf '%s\n' "$row" | tee -a "$stage_log"
+  stage=
+}
+wait_lock() {
+  local fd=$1 lock=$2 owner_file=$3 holder
+  if flock -n "$fd"; then return; fi
+  holder=$(cat "$owner_file" 2>/dev/null || true)
+  printf '等待 %s，占用者：%s\n' "$lock" "${holder:-未登记}"
+  flock -w "${ACC_LOCK_WAIT:-1800}" "$fd" || return 75
+}
 stop() {
   if docker container inspect "$name" >/dev/null 2>&1; then docker rm -f "$name" >/dev/null; fi
 }
 finish() {
-  rc=$?
+  local rc=$? restore_rc=0
   trap - EXIT
-  if (( rc )); then
-    if [[ -n "${out:-}" ]]; then docker logs "$name" > "$out/client.log" 2>&1 || true; fi
+  if [[ -n "$stage" ]]; then end_stage "$rc"; fi
+  if (( rc && lab_locked )); then
+    docker logs "$name" > "$out/client.log" 2>&1 || true
     stop
   fi
   if (( restore )); then
-    ACC_SELFTEST_KEEP_WINDOW=1 ACC_LOCK_HELD=1 ACC_DEPLOY_REF=Beatrice sh "$lab/acceptance/ci/lab_deploy.sh" || rc=1
+    start_stage restore_lab
+    ACC_SELFTEST_KEEP_WINDOW=1 ACC_LOCK_HELD=1 ACC_DEPLOY_REF=Beatrice sh "$lab/acceptance/ci/lab_deploy.sh" || restore_rc=$?
+    end_stage "$restore_rc"
+    if (( restore_rc )); then rc=1; fi
   fi
-  rm -f "$locks/lab.owner"
+  if (( lab_locked )); then rm -f "$locks/lab.owner"; fi
+  if (( desktop_locked )); then rm -f "$locks/linux-desktop.owner"; fi
   exit "$rc"
 }
 trap finish EXIT
+exec 8>>"$locks/linux-desktop.lock"
+start_stage desktop_lock
+wait_lock 8 linux-desktop "$locks/linux-desktop.owner"
+desktop_locked=1
+printf '%s\n' "$owner" > "$locks/linux-desktop.owner"
+end_stage
+exec 9>>"$locks/lab.lock"
+start_stage lab_lock
+wait_lock 9 lab "$locks/lab.owner"
+lab_locked=1
+echo "$owner $sha" > "$locks/lab.owner"
+end_stage
+start_stage checkout
 if [[ ! -d "$repo/.git" ]]; then
   GIT_LFS_SKIP_SMUDGE=1 git clone --no-checkout --reference-if-able "$lab" "$(git -C "$lab" remote get-url origin)" "$repo"
 fi
@@ -60,15 +106,20 @@ GIT_LFS_SKIP_SMUDGE=1 git -C "$repo" checkout -q --detach "$sha"
 git -C "$repo" diff --quiet HEAD
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$sha" ]]
 for file in "$@"; do [[ -f "$repo/$file" ]] || exit 2; done
+if [[ -n "${ACC_SELFTEST_READY_HASH:-}" ]] && ! grep -q 'ACC_SELFTEST_READY_HASH' "$repo/acceptance/ci/desktop_test.sh"; then
+  echo '目标提交的桌面用例入口尚不支持业务页预热。' >&2
+  exit 2
+fi
 printf '%s\n' "$sha" > "$state/sha.new"
 mv "$state/sha.new" "$state/sha"
+end_stage
+start_stage deploy_lab
 if [[ "$(git -C "$lab" rev-parse HEAD)" != "$sha" ]]; then
   restore=1
   ACC_SELFTEST_KEEP_WINDOW=1 ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$sha" sh "$lab/acceptance/ci/lab_deploy.sh"
 fi
 [[ "$(git -C "$lab" rev-parse HEAD)" == "$sha" ]]
-out=$(mktemp -d "$state/runs/${sha:0:10}.XXXXXX")
-echo "证据目录 $out"
+end_stage
 image=beatrice-desktop-linux:acceptance
 start() {
   local cache=$HOME/beatrice-desktop-linux/cache
@@ -96,8 +147,9 @@ start() {
     '
 }
 probe() { docker exec "$name" node /opt/selftest-window.mjs "$sha" "$@"; }
+start_stage window_ready
 began=$SECONDS
-if [[ $warm == false ]] || ! probe; then
+if [[ $warm == false ]] || ! probe --refresh > "$out/window-reuse.log" 2>&1; then
   stop
   start
   until probe > "$out/window.log" 2>&1; do
@@ -107,10 +159,13 @@ if [[ $warm == false ]] || ! probe; then
   warm=false
 fi
 printf 'sha=%s warm=%s ready_seconds=%s\n' "$sha" "$warm" "$((SECONDS-began))" | tee "$out/version.txt"
-inside=/selftest/runs/$(basename "$out")
+end_stage
 if [[ $check_window == false ]]; then
-  docker exec -e ACC_CASE -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
+  start_stage desktop_test
+  docker exec -e ACC_SELFTEST_READY_HASH -e ACC_SELFTEST_READY_SELECTOR -e ACC_SELFTEST_STAGE_LOG="$inside/stages.tsv" \
+    -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
     "$name" bash acceptance/ci/desktop_test.sh "$@"
+  end_stage
 fi
 probe "$inside/ready.png"
 docker stats --no-stream --format '{{.MemUsage}}' "$name" | tee "$out/idle-memory.txt"

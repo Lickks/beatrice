@@ -117,7 +117,12 @@ fi
 locks="$HOME/.beatrice-locks"
 mkdir -p "$locks"
 exec 8>>"$locks/linux-desktop.lock"
-flock -w "${ACC_LOCK_WAIT:-1800}" 8 || { echo 'Linux 桌面验收正在运行，本次没跑。' >&2; exit 75; }
+if ! flock -n 8; then
+  printf '等待 linux-desktop，占用者：%s\n' "$(cat "$locks/linux-desktop.owner" 2>/dev/null || echo 未登记)"
+  flock -w "${ACC_LOCK_WAIT:-1800}" 8 || { echo 'Linux 桌面验收正在运行，本次没跑。' >&2; exit 75; }
+fi
+printf '%s\n' "${ACC_LOCK_OWNER:-Linux 桌面冒烟}" > "$locks/linux-desktop.owner"
+trap 'rm -f "$locks/linux-desktop.owner"' EXIT
 
 # 同一把桌面锁在手，先释放开发自测留用的窗口，再为本轮构建或验包腾出内存。
 warm_name=beatrice-selftest-$(id -u)
@@ -144,7 +149,7 @@ if [[ "$mode" == run || "$mode" == --cases ]]; then
     exit 3
   fi
   echo "${ACC_LOCK_OWNER:-Linux 桌面冒烟}（$(date '+%m-%d %H:%M') 起）" > "$locks/lab.owner"
-  trap 'rm -f "$locks/lab.owner"' EXIT
+  trap 'rm -f "$locks/lab.owner" "$locks/linux-desktop.owner"' EXIT
 elif [[ "$mode" == --startup ]]; then
   cp_url=http://127.0.0.1:1
 fi
