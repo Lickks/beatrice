@@ -499,8 +499,12 @@ async function main() {
   if (!['win32', 'linux', 'darwin'].includes(TARGET_PLATFORM) || (isMac && process.arch !== TARGET_ARCH)) {
     throw new Error(`不支持在 ${process.platform}-${process.arch} 上打包。`);
   }
-  if (isMac && (!noSign || !versionSpec || !/^\d+\.\d+\.\d+$/.test(versionSpec) || skipSmoke)) {
-    throw new Error('macOS 验收包要求显式版本、--no-sign 和成品启动校验。');
+  if (isMac && (!versionSpec || !/^\d+\.\d+\.\d+$/.test(versionSpec) || skipSmoke)) {
+    throw new Error('macOS 打包要求显式版本和成品启动校验。');
+  }
+  if (isMac && !noSign &&
+    (!process.env.BEATRICE_MAC_SIGN_IDENTITY?.trim() || !process.env.BEATRICE_MAC_NOTARY_PROFILE?.trim())) {
+    throw new Error('正式 Mac 更新包需要 Developer ID Application 签名身份和 notarytool 钥匙串配置。');
   }
 
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
@@ -568,9 +572,12 @@ async function main() {
   let files, signing, buildInfoPath;
   try {
     if (isMac) {
-      const archivePath = finishMacPackage({ packagedDir, artifactDir, baseName, appName, arch: TARGET_ARCH });
+      const { archivePath, hotfixPath } = finishMacPackage({
+        packagedDir, artifactDir, baseName, appName, arch: TARGET_ARCH, noSign,
+      });
       files = [fileEntry('installer', archivePath)];
-      signing = { mode: 'adhoc' };
+      if (hotfixPath) files.push(fileEntry('hotfix', hotfixPath));
+      signing = { mode: noSign ? 'adhoc' : 'developer-id+notarized' };
     } else if (TARGET_PLATFORM === 'linux') {
       ({ files, signing } = finishLinux({ artifactDir, baseName, version, region }));
     } else {

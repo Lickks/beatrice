@@ -36,6 +36,9 @@ jobs:
             fs.writeFileSync('bun.lock', lock.replaceAll('http://10.0.9.226:4873/', 'https://registry.npmjs.org/'));
           "
           bun run install:deps
+      - name: Check the macOS update executor
+        working-directory: client
+        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts
       - name: Download pinned ripgrep
         working-directory: client
         env:

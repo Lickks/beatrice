@@ -297,6 +297,25 @@ describe('checkForUpdate manual installation guard', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
+  it('allows a signed Mac installation to fetch and stage its platform hotfix', async () => {
+    const resources = path.join(TEST_ROOT, 'Contents', 'Resources');
+    fs.mkdirSync(resources, { recursive: true });
+    fs.writeFileSync(path.join(resources, 'macos-update-enabled'), '1');
+    const original = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+    Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true });
+    try {
+      download.mockResolvedValue({ path: path.join(TEST_USER_DATA, 'updates', 'mac.zip'), size: 123 });
+      const { checkForUpdate } = await freshUpdateService('darwin');
+      const manifest = updateManifest();
+      manifest.app.hotfix.file = 'app/darwin-arm64/beatrice-2.1.1-arm64-hotfix.zip';
+      expect(await checkForUpdate(manifest)).toBe('ready');
+      expect(download).toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(process, 'resourcesPath', original);
+      else Reflect.deleteProperty(process, 'resourcesPath');
+    }
+  });
+
   it('keeps returning manual_download on repeated Linux checks while remaining idle', async () => {
     const { checkForUpdate, getUpdateStatus } = await freshUpdateService('linux');
 

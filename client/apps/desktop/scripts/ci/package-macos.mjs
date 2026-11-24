@@ -32,7 +32,7 @@ function signNativeTree(directory, sign, entitlements) {
   }
 }
 
-export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, arch }) {
+export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, arch, noSign }) {
   const appPath = path.join(packagedDir, `${appName}.app`);
   const contents = path.join(appPath, 'Contents');
   const resourcesDir = path.join(contents, 'Resources');
@@ -40,6 +40,15 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
     fileURLToPath(new URL('../../../../scripts/generate-third-party-notices.mjs', import.meta.url)),
     '--macos-arm64', resourcesDir,
   ]);
+  const identity = noSign ? '-' : process.env.BEATRICE_MAC_SIGN_IDENTITY?.trim();
+  const notaryProfile = process.env.BEATRICE_MAC_NOTARY_PROFILE?.trim();
+  if (!noSign && (!identity || !notaryProfile)) {
+    throw new Error('正式 Mac 更新包需要 Developer ID Application 签名身份和 notarytool 钥匙串配置。');
+  }
+  if (!noSign) {
+    fs.writeFileSync(path.join(resourcesDir, 'macos-update-enabled'), '1\n');
+  }
+
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'beatrice-mac-package-'));
   const archivePath = path.join(artifactDir, `${baseName}-macos-${arch}.app.zip`);
   try {
@@ -55,7 +64,8 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
 </plist>
 `);
     const sign = (target, entitlementFile) => run('/usr/bin/codesign', [
-      '--force', '--options', 'runtime', '--sign', '-',
+      '--force', '--options', 'runtime', '--sign', identity,
+      ...(!noSign ? ['--timestamp'] : []),
       ...(entitlementFile ? ['--entitlements', entitlementFile] : []),
       target,
     ]);
@@ -66,6 +76,14 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
       signNativeTree(directory, sign, entitlements);
     }
     sign(appPath, entitlements);
+    if (!noSign) {
+      const notarizationZip = path.join(temp, 'notarization.zip');
+      run('/usr/bin/ditto', ['-c', '-k', '--keepParent', appPath, notarizationZip]);
+      run('/usr/bin/xcrun', ['notarytool', 'submit', notarizationZip, '--keychain-profile', notaryProfile, '--wait']);
+      run('/usr/bin/xcrun', ['stapler', 'staple', appPath]);
+      run('/usr/bin/xcrun', ['stapler', 'validate', appPath]);
+      run('/usr/sbin/spctl', ['--assess', '--type', 'execute', appPath]);
+    }
     run('/usr/bin/ditto', ['-c', '-k', '--keepParent', appPath, archivePath]);
 
     const extracted = path.join(temp, 'extracted');
@@ -77,7 +95,12 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
       fileURLToPath(new URL('../smoke-packaged.mjs', import.meta.url)),
       '--platform=darwin', `--arch=${arch}`, `--app-name=${appName}`, `--out-dir=${extracted}`,
     ]);
-    return archivePath;
+    let hotfixPath;
+    if (!noSign) {
+      hotfixPath = path.join(artifactDir, `${baseName}-${arch}-hotfix.zip`);
+      fs.copyFileSync(archivePath, hotfixPath);
+    }
+    return { archivePath, hotfixPath };
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

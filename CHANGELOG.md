@@ -47,6 +47,12 @@
 - [GitHub Actions 产物](https://github.com/Lickks/beatrice/actions/runs/45310989347/artifacts/14883222414)内含 `beatrice-2.1.0-macos-arm64.app.zip`（248,474,617 字节）。下载后复核 SHA256 为 `d4c3a2137e6e47ff8aeb48e7f58ff640535c289aeb35c2dc1a328514384bb2d0`。
 - macOS 15 arm64 通过成品解包、签名、架构、数据库初始化和迁移线程冒烟，`schema_version=119`。正式发布门禁见本节共同测试记录。
 
+#### macOS 热更新
+
+- Developer ID Application 签名并经 Apple 公证的包启用应用内更新；安装在「应用程序」目录后，客户端按 macOS 架构取控制面的更新清单。更新器验证目标版本和签名身份，升级失败时还原上一个应用。
+- 签名构建用 `BEATRICE_MAC_SIGN_IDENTITY` 和 `BEATRICE_MAC_NOTARY_PROFILE` 指定已配置在 macOS 构建机钥匙串里的签名身份及公证配置，运行 `bun run release:package -- --region cn --version <版本>`。向控制面的 `darwin-arm64` 槽位上传 `*-arm64-hotfix.zip`。临时签名的验收包走手动升级。
+- 已通过更新逻辑与更新脚本单测。Developer ID 签名、公证和旧版到新版的真实升级待在配好签名身份的环境验证。
+
 ## 2.0.7
 
 ### 客户端
