@@ -2,15 +2,15 @@
 
 > 桌面代码 `client/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork（不含 Android / iOS）。本文说明：**每次要把 Cindy 新版本的功能挑进 Beatrice 时，怎么做**。
 
-## 当前基线（2026-11-19 记录）
+## 当前基线（2026-11-24 记录）
 
 | 项 | 值 |
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
-| 对齐的官方 tag | **[v0.1.140](https://github.com/makecindy/cindy/releases/tag/v0.1.140)**（2026-11-18） |
+| 对齐的官方 tag | **[v0.1.144](https://github.com/makecindy/cindy/releases/tag/v0.1.144)**（2026-11-23） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 本轮上游终点 | `d42f6f8ce3`（2026-11-18，`v0.1.140` 之后） |
-| 已接入进度 | 按 `4f9027921d..d42f6f8ce3` 的 A、B 档及已批准的 21 项 C 档对照 Beatrice 产品路径。逐条见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md) |
+| 本轮上游终点 | `e506614b25`（2026-11-24，`v0.1.144` 之后） |
+| 已接入进度 | 按 `d42f6f8ce3..e506614b25` 接入 11 月 24 日批准的 A、B 档共 24 项。逐条见 [11 月 24 日清单](../plans/Cindy上游接入清单-2026-11-24.md) |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -21,6 +21,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-11-24 | A 档 13 项、B 档 11 项。聊天、浏览器、MCP App、跨引擎交接、Orca、自动化和 Claude 额度。执行代码经独立复核，Server 相关模块 65 项通过。桌面全量单测与类型检查的已知失败及 D-2295 基线对照见 [11 月 24 日清单](../plans/Cindy上游接入清单-2026-11-24.md)。 | `e506614b25`（`v0.1.144` 之后） | `Beatrice` |
 | 2026-11-19 | C 档追加 8 项，涉及 10 个 PR。Solo 默认项目、队列气泡、合并后归档、闲置归档、项目资料、聊天设置链接、前台输入让行和升级低速续传。功能提交 `d0a24314fe`。0118 迁移先经 `ac5037b0fe` 同步到主线。本批核验和下一批候选见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md)。 | `d42f6f8ce3`（`v0.1.140` 之后） | `Beatrice` |
 | 2026-11-19 | C 档获批 13 项。功能提交 `b0cae6aa1d` 通过独立复核，Windows D-115、D-118、D-2281 以及 lab R-02（双引擎）、S-03、W-1157 通过。接入口径、迁移与验证范围见 [11 月 18 日清单](../plans/Cindy上游接入清单-2026-11-18.md)。 | `d42f6f8ce3`（`v0.1.140` 之后） | `Beatrice` |
 | 2026-11-18 | 单条接入 `c7c64e99e0`（#4062）的内网导航行为：内置和外置浏览器都支持直连内网网站，显式代理沿用 HTTPS 公网域名名单。 | `9e244c9ad3` | `Beatrice` |
