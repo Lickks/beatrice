@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
 import { teamPath, useTeamSpaceId } from '../nav';
+import type { IssueOpeningSummary } from '../issues/detail/IssueDetailSkeleton';
 import { GoalDetailPage } from '../pages/GoalDetailPage';
 import { IssueDetailPage } from '../pages/IssueDetailPage';
 
@@ -20,6 +21,7 @@ interface EmbedProps {
 }
 
 interface IssueEmbedActions {
+  summary?: IssueOpeningSummary;
   commentId?: string;
   runId?: string;
   landingAttempt?: number;
@@ -29,7 +31,7 @@ interface IssueEmbedActions {
   extraActions?: ReactNode;
 }
 
-function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId, runId, landingAttempt, extraActions }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
+function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId, runId, landingAttempt, extraActions, summary }: EmbedProps & IssueEmbedActions & { kind: 'issue' | 'goal'; id: string }) {
   const { t } = useTranslation('teamInbox');
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -40,7 +42,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId,
       type="button"
       onClick={() => {
         navigate(returnTo, { replace: true });
-        navigate(teamPath(spaceId, `${kind}s/${encodeURIComponent(id)}`), { state: { from: returnTo } });
+        navigate(teamPath(spaceId, `${kind}s/${encodeURIComponent(id)}`), { state: { from: returnTo, issueSummary: summary } });
       }}
       className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-12 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground"
     >
@@ -53,7 +55,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, onDeleted, commentId,
     <div className="flex min-h-0 min-w-0 flex-1">
       <Routes location={`${base}/${encodeURIComponent(id)}`}>
         {kind === 'issue' ? (
-          <Route path=":issueId" element={<IssueDetailPage extraActions={<>{extraActions}{open}</>} onDone={onDone}
+          <Route path=":issueId" element={<IssueDetailPage summary={summary} extraActions={<>{extraActions}{open}</>} onDone={onDone}
             onDeleted={onDeleted} back={back} highlightCommentId={commentId} highlightRunId={runId}
             landingAttempt={landingAttempt} readsInbox={false} />} />
         ) : (

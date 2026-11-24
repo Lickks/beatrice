@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -16,7 +16,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
 vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
 vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
-vi.mock('../detail/IssueProperties', () => ({ IssueProperties: () => null, PropertyStrip: () => null, ParentSection: () => null }));
+vi.mock('../detail/IssueProperties', () => ({ AssigneeField: () => null, IssueProperties: () => null, PropertyStrip: () => null, ParentSection: () => null }));
 vi.mock('../detail/SubIssues', () => ({ SubIssues: () => null }));
 vi.mock('../detail/ExecutionLog', async (orig) => ({ ...((await orig()) as object), ExecutionLog: () => null, FailedRunBanner: () => null }));
 vi.mock('../../vcs/PullRequestsSection', () => ({ PullRequestsSection: () => null }));
@@ -43,10 +43,10 @@ import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'todo', revision: 1 };
 
-function mount(peek?: Parameters<typeof IssueDetailBody>[0]['peek']) {
+function mount(peek?: Parameters<typeof IssueDetailBody>[0]['peek'], summary?: Parameters<typeof IssueDetailBody>[0]['summary']) {
   return render(
-    <MemoryRouter>
-      <IssueDetailBody issueId="i1" peek={peek} />
+    <MemoryRouter initialEntries={["/team/s1/issues/i1"]}>
+      <Routes><Route path="/team/:spaceId/issues/:issueId" element={<IssueDetailBody issueId="i1" peek={peek} summary={summary} />} /></Routes>
     </MemoryRouter>,
   );
 }
@@ -80,6 +80,16 @@ describe('任务详情加载骨架', () => {
     resolveTimeline({ entries: [] });
     await waitFor(() => expect(screen.getByTestId('timeline')).toBeTruthy());
     expect(screen.queryByTestId('timeline-skeleton')).toBeNull();
+  });
+
+  it('renders the authorized title and status before the issue and timeline finish', () => {
+    get.mockImplementation(() => new Promise(() => {}));
+    mount(undefined, { id: 'i1', space_id: 's1', title: 'Known task', status: 'todo',
+      status_name: 'To do', status_category: 'unstarted' });
+    expect(screen.getByRole('heading', { name: 'Known task' })).toBeTruthy();
+    expect(screen.getByText('To do')).toBeTruthy();
+    expect(screen.getByTestId('timeline-skeleton')).toBeTruthy();
+    expect(screen.queryByTestId('timeline')).toBeNull();
   });
 
   it('预览形态也画骨架；任务取失败时出「加载失败」和重试，重试成功后进入正文', async () => {

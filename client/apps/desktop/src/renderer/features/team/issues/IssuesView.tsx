@@ -74,6 +74,7 @@ import { type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOpt
 import { useScrollParent } from '../components/motion';
 import { IssueScrollParentContext } from './virtual';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
+import { issueOpeningSummary } from './detail/IssueDetailSkeleton';
 import type { TeamIssue, TeamRun } from './types';
 import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssueFacets, useIssues, useWorkingRuns } from './useIssues';
 import { useUpdateIssue } from './useUpdateIssue';
@@ -456,7 +457,9 @@ export function IssuesView({
   }));
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
   const open = useStable((issue: TeamIssue, e?: MouseEvent) =>
-    peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } }));
+    peekClick(issue.id, e, issueOpeningSummary(issue)) || navigate(teamPath(spaceId, `issues/${issue.id}`), {
+      state: { from: location.pathname + location.search, issueSummary: issueOpeningSummary(issue) },
+    }));
   // 「运行失败」标签：打开那次运行的执行记录；弹窗加载不了（离线取不到分包）就进任务详情看执行日志
   const openRun = useStable((run: TeamRun) =>
     void import('./detail/ExecutionLog').then(
@@ -894,7 +897,10 @@ export function IssuesView({
         onClearAll={clearFilters}
       />
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
-      <IssuePeekHost peek={peek}>
+      <IssuePeekHost peek={peek} summaryFor={(id) => {
+        const row = issues.find((issue) => issue.id === id);
+        return row ? issueOpeningSummary(row) : undefined;
+      }}>
       <IssueScrollParentContext.Provider value={body}>
       <div key={scrollKey} ref={attachBody} onContextMenuCapture={batchContext.onContextMenuCapture}
         className={cn('wallpaper-scroll-state min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">

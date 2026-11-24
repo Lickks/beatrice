@@ -24,7 +24,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
@@ -68,7 +68,8 @@ import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail
 import { ArchivedLine } from '../issues/detail/ArchivedLine';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { ParentLine } from '../issues/detail/ParentLine';
-import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
+import { StatusIcon } from '../issues/icons';
+import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton, type IssueOpeningSummary } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { JumpToLatest } from '../issues/detail/JumpToLatest';
@@ -300,6 +301,7 @@ export interface IssuePeekChrome {
 
 export function IssueDetailBody({
   issueId,
+  summary,
   extraActions,
   onDone,
   onDeleted,
@@ -311,6 +313,7 @@ export function IssueDetailBody({
   readsInbox = true,
 }: {
   issueId: string;
+  summary?: IssueOpeningSummary;
   extraActions?: ReactNode;
   /** 收件箱嵌入时给：头部「标记为已完成」（没完成时先改成已完成）/「归档」（已完成时），点完调它把这条通知归档 */
   onDone?: () => void;
@@ -448,7 +451,15 @@ export function IssueDetailBody({
         aside={peek ? undefined : <IssueAsideSkeleton />}
         asideCollapseKey={ISSUE_ASIDE_COLLAPSE_KEY}
       >
-        {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton />}
+        {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton heading={
+          summary?.id === issueId && summary.space_id === spaceId ? <>
+            <h1 className="min-w-0 break-words text-xl font-semibold">{summary.title}</h1>
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
+              <StatusIcon status={catalog.status(summary.status)} category={summary.status_category} />
+              {catalog.status(summary.status)?.name || summary.status_name || summary.status}
+            </p>
+          </> : undefined
+        } />}
       </TeamPage>
     );
   }
@@ -813,6 +824,7 @@ export function IssueDetailBody({
  */
 export function IssueDetailPage({
   extraActions,
+  summary,
   onDone,
   onDeleted,
   back,
@@ -822,6 +834,7 @@ export function IssueDetailPage({
   readsInbox,
 }: {
   extraActions?: ReactNode;
+  summary?: IssueOpeningSummary;
   onDone?: () => void;
   onDeleted?: () => void;
   back?: BackLink;
@@ -831,8 +844,9 @@ export function IssueDetailPage({
   readsInbox?: boolean;
 } = {}) {
   const { issueId = '' } = useParams<{ issueId: string }>();
+  const route = useLocation().state as { issueSummary?: IssueOpeningSummary } | null;
   return (
-    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} onDeleted={onDeleted}
+    <IssueDetailBody key={issueId} issueId={issueId} summary={summary ?? route?.issueSummary} extraActions={extraActions} onDone={onDone} onDeleted={onDeleted}
       back={back} highlightCommentId={highlightCommentId} highlightRunId={highlightRunId} landingAttempt={landingAttempt}
       readsInbox={readsInbox} />
   );

@@ -16,6 +16,7 @@ Typing / Session 钩子。
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import os
 import random
@@ -429,9 +430,28 @@ class Result:
     issue_usage_had_media: bool = False
     binding_url: str = ""
     detail: str = ""
+    _route_run_id: str = ""
+    _route_id: str = ""
+    _context_since: str = ""
 
     def view(self) -> dict[str, Any]:
-        return {k: v for k, v in self.__dict__.items() if v not in ("", False)}
+        return {k: v for k, v in self.__dict__.items() if not k.startswith("_") and v not in ("", False)}
+
+
+def _log_inbound_route(msg: InboundMessage, channel_type: str, result: Result) -> Result:
+    log.info("channel.inbound_route %s", json.dumps({
+        "channel": channel_type,
+        "installation_id": msg.installation_id,
+        "message_id": msg.message_id,
+        "chat_id": result.chat_id or None,
+        "run_id": result.run_id or result._route_run_id or None,
+        "route_id": result._route_id or None,
+        "context_since": result._context_since or None,
+        "issue_identifier": result.issue_identifier or None,
+        "outcome": result.outcome,
+        "reason": result.drop_reason or None,
+    }, ensure_ascii=False, separators=(",", ":")))
+    return result
 
 
 #: 引擎里抛出的原因码 → 结论。没列出来的码一律是内部错误，不冒充「不在线」。
@@ -571,8 +591,7 @@ class Router:
         with self.ctx.session() as session:
             inst = session.get(tm.TeamChannelInstallation, msg.installation_id)
             if inst is None:
-                log.warning("channel message for unknown installation %s dropped", msg.installation_id)
-                return Result(DROPPED, "invalid_event")
+                return _log_inbound_route(msg, "unknown", Result(DROPPED, "invalid_event"))
             space_id, channel_type = inst.space_id, inst.channel_type
             # 管理端关掉了这个平台：消息不处理，连接留着，重新打开后照常
             reason = ("revoked_installation" if inst.status != "active"
@@ -580,13 +599,13 @@ class Router:
             if reason:
                 _audit(session, inst, msg, reason)
         if reason:
-            return Result(DROPPED, reason)
+            return _log_inbound_route(msg, channel_type, Result(DROPPED, reason))
 
         token = self._claim(space_id, msg) if msg.message_id else ""
         if token is None:
             with self.ctx.session() as session:
                 _audit(session, session.get(tm.TeamChannelInstallation, msg.installation_id), msg, "duplicate")
-            return Result(DROPPED, "duplicate")
+            return _log_inbound_route(msg, channel_type, Result(DROPPED, "duplicate"))
         try:
             with self.ctx.session() as session:
                 res, after = self._process(session, msg, bare_fresh=bare_fresh, start_chat=start_chat)
@@ -600,6 +619,8 @@ class Router:
             if token:
                 self._release(msg, token)
             raise
+        # The route and run have been committed. A later reply failure does not erase this receipt.
+        _log_inbound_route(msg, channel_type, res)
         if after is not None:
             after()
         text = reply_text(res, channel_type, typed)
@@ -709,11 +730,12 @@ class Router:
             route.context_since, route.context_start_message_id = None, ""
         if context_since is not None:
             route.context_since, route.context_start_message_id = context_since, context_start
+        route_log = {"_route_id": route.id, "_context_since": route.context_since or ""}
         if start_chat and not msg.text.strip() and not has_input:
-            return Result(CHAT_STARTED, chat_id=chat.id), None
+            return Result(CHAT_STARTED, chat_id=chat.id, **route_log), None
         if bare_fresh and not has_input:
             route.pending_fresh, route.updated_at = True, iso()
-            return Result(FRESH_PENDING, chat_id=chat.id), None
+            return Result(FRESH_PENDING, chat_id=chat.id, **route_log), None
 
         # 8. 写消息、入队运行（群里的消息标上是谁说的：同一段对话里有好几个人）
         speaker = display_name(session, user_id) if msg.chat_type == GROUP else ""
@@ -751,7 +773,7 @@ class Router:
                 chats.generate_title_async(chat_id, emp_id, engine, title, text, "zh-CN")
             self._notify(inst.id, "on_ingested", anchor)
 
-        return Result(INGESTED, chat_id=chat.id, run_id=sent["run_id"]), after
+        return Result(INGESTED, chat_id=chat.id, run_id=sent["run_id"], **route_log), after
 
     def _new_chat(self, session: Session, inst: tm.TeamChannelInstallation, owner: str) -> tm.TeamChat:
         now = iso()
@@ -789,7 +811,9 @@ class Router:
                 thread_id=msg.thread_id, chat_type=msg.chat_type, sender_id=msg.sender_id,
                 sender_name=msg.sender_name[:128], created_at=iso()))
         ident = identifier(session, issue)
-        return Result(INGESTED, issue_identifier=ident, issue_title=issue.title,
+        run_id = session.scalar(select(tm.TeamRun.id).where(tm.TeamRun.issue_id == issue.id)
+                                .order_by(tm.TeamRun.created_at, tm.TeamRun.id).limit(1))
+        return Result(INGESTED, _route_run_id=run_id or "", issue_identifier=ident, issue_title=issue.title,
                       issue_link=issue_label(issue.space_id, issue.id, ident))
 
     def _save_media(self, session: Session, inst: tm.TeamChannelInstallation, user_id: str, media: Media) -> str:

@@ -9,6 +9,7 @@
  * 评论类通知打开任务时滚到那条评论并高亮；从评论创建子任务交给数字员工失败时，右侧给「保留上下文重试」。
  */
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   ArrowUpRight,
@@ -109,6 +110,7 @@ import {
   LIST_ROW_TIME,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
+  LIST_ROW_ONE_LINE,
   listRowSecondaryColor,
   listRowState,
   listRowTitleWeight,
@@ -125,6 +127,10 @@ function useStatusName(): StatusName {
 }
 
 /** 列表一行的估高（py-2.5 + 两行文字）：Virtuoso 量到真实高度前用它估滚动条长度 */
+import type { IssueOpeningSummary } from '../issues/detail/IssueDetailSkeleton';
+
+const INBOX_DENSITY_KEY = 'team.inbox.compact';
+const COMPACT_ROW_HEIGHT = 40;
 const INBOX_ROW_HEIGHT = 56;
 
 /** 页面比这窄就放不下「列表 360 + 正文 + 属性栏 320」：选中后只显示详情 */
@@ -343,6 +349,7 @@ const InboxRow = memo(function InboxRow({
   item,
   view,
   selected,
+  compact,
   onSelect,
   onContextMenu,
   actions,
@@ -353,6 +360,7 @@ const InboxRow = memo(function InboxRow({
   item: InboxItem;
   view: InboxView;
   selected: boolean;
+  compact: boolean;
   /** 这条任务上数字员工的状态；时间旁出「正在工作 / 排队中」（只给徽标，不弹悬停卡，照 Multica） */
   activity?: IssueActivity;
   onSelect: (item: InboxItem) => void;
@@ -372,6 +380,12 @@ const InboxRow = memo(function InboxRow({
   const updatedStatus = item.type === 'status_changed' && typeof updatedValue === 'string' ? updatedValue : null;
   const updatedPriority = item.type === 'priority_changed' && typeof updatedValue === 'string' ? updatedValue : null;
   const updateName = updatedStatus ? statusName(updatedStatus) : updatedPriority ? priorityLabel(t, updatedPriority) : null;
+  const time = item.snoozed_until ? new Date(item.snoozed_until).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }) : timeAgo(item.created_at);
+  const statusMark = item.issue_status ? <TeamTip text={statusName(item.issue_status)}>
+    <span className="flex shrink-0"><StatusIcon status={catalog.status(item.issue_status)}
+      category={item.issue_status_category as StatusCategory | null}
+      className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')} /></span>
+  </TeamTip> : item.goal_status ? <GoalStatusIcon status={item.goal_status} /> : null;
   return (
     <div
       role="button"
@@ -388,16 +402,19 @@ const InboxRow = memo(function InboxRow({
         }
       }}
       onContextMenu={(event) => onContextMenu(item, event)}
-      className={cn('group relative cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
-      style={{ height: INBOX_ROW_HEIGHT }}
+      data-compact={compact || undefined}
+      className={cn('group relative cursor-default select-none text-left', LIST_ROW_BASE, compact ? LIST_ROW_ONE_LINE : LIST_ROW_TWO_LINE, listRowState(selected))}
+      style={{ height: compact ? COMPACT_ROW_HEIGHT : INBOX_ROW_HEIGHT }}
     >
       <span className={LIST_ROW_AVATAR_SLOT}>
-        <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
+        <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={compact ? 'md' : LIST_ROW_AVATAR_SIZE} hoverCard />
       </span>
       <div className="min-w-0 flex-1">
         {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
         <div className={cn('flex items-center gap-1.5', canSnooze && 'group-hover:pr-7 group-focus-within:pr-7 group-has-[[aria-expanded=true]]:pr-7')}>
-          <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
+          {compact && statusMark}
+          <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}
+            title={compact ? (item.failed ? failureLabel(t, item.failure_text, lang) : title) : undefined}>{title}</span>
           <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
             {unread && (
               <TeamTip text={t('list.unread')}>
@@ -411,31 +428,27 @@ const InboxRow = memo(function InboxRow({
                 </span>
               </TeamTip>
             )}
+            {compact && item.failed && (
+              <TeamTip text={failureLabel(t, item.failure_text, lang)}>
+                <span data-testid="inbox-failed-badge" role="img" aria-label={t('list.failed_badge')} className="shrink-0 text-[var(--error-fg)]">
+                  <AlertCircle size={13} />
+                </span>
+              </TeamTip>
+            )}
+            {compact && activity && <TeamTip text={t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}>
+              <span data-testid="inbox-activity-badge" data-activity={activity} className="shrink-0"><CircleDot size={12} /></span>
+            </TeamTip>}
+            {compact && <span className={LIST_ROW_TIME}>{time}</span>}
           </span>
         </div>
         {/* 第二行：说明 + 时间（「正在工作 / 排队中」徽标在时间旁） */}
-        <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>
+        {!compact && <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>
           <p
             className={cn('flex min-w-0 flex-1 items-center', listRowSecondaryColor(unread))}
             title={item.failed ? item.failure_text || undefined : undefined}
           >
             {/* 任务状态图标和编号放一起：描述的是任务；标题行右侧只留「要我处理」的点 */}
-            {item.issue_status && (
-              <TeamTip text={statusName(item.issue_status)}>
-                <span className="mr-1.5 flex shrink-0">
-                  <StatusIcon
-                    status={catalog.status(item.issue_status)}
-                    category={item.issue_status_category as StatusCategory | null}
-                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
-                  />
-                </span>
-              </TeamTip>
-            )}
-            {item.goal_status && (
-              <span className="mr-1.5 flex shrink-0">
-                <GoalStatusIcon status={item.goal_status} />
-              </span>
-            )}
+            {statusMark && <span className="mr-1.5 flex shrink-0">{statusMark}</span>}
             {item.failed && (
               <span
                 data-testid="inbox-failed-badge"
@@ -466,9 +479,9 @@ const InboxRow = memo(function InboxRow({
                 )}
               </span>
             )}
-            <span>{item.snoozed_until ? new Date(item.snoozed_until).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }) : timeAgo(item.created_at)}</span>
+            <span>{time}</span>
           </span>
-        </div>
+        </div>}
       </div>
       {canSnooze && (
         <DropdownMenu>
@@ -785,6 +798,12 @@ function detailGoalId(item: InboxItem | null): string {
   return GOAL_CONTRACT_TYPES.has(item.type) ? (goalIdOf(item) ?? '') : (!item.issue_id ? (item.goal_id ?? '') : '');
 }
 
+function notificationSummary(item: InboxItem | null, spaceId: string): IssueOpeningSummary | undefined {
+  if (!item?.issue_id || !item.issue_title || !item.issue_status) return undefined;
+  return { id: item.issue_id, space_id: spaceId, title: item.issue_title, status: item.issue_status,
+    status_name: '', status_category: item.issue_status_category as StatusCategory | null };
+}
+
 type InboxSelection = { key: string; landing: InboxLanding | null; attempt?: number };
 
 function InboxBody() {
@@ -807,6 +826,14 @@ function InboxBody() {
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [archiveAll, setArchiveAll] = useState(false);
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem(INBOX_DENSITY_KEY) === '1'; } catch { return false; }
+  });
+  const rowHeight = compact ? COMPACT_ROW_HEIGHT : INBOX_ROW_HEIGHT;
+  const changeDensity = (enabled: boolean) => {
+    setCompact(enabled);
+    try { localStorage.setItem(INBOX_DENSITY_KEY, enabled ? '1' : '0'); } catch { /* 仍应用当前窗口设置 */ }
+  };
   const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView; reason?: 'agent_triggered' | 'issue_status_terminal'; index?: number } | null>(null);
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
@@ -869,6 +896,7 @@ function InboxBody() {
     groupKey,
     filtersOpen,
     keptKey,
+    inboxFilterQuery(EMPTY_FILTERS, '', true),
   );
   // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -1199,6 +1227,7 @@ function InboxBody() {
       item={item}
       view={view}
       selected={groupKey(item) === shownKey}
+      compact={compact}
       onSelect={select}
       onContextMenu={openRowMenu}
       actions={actions}
@@ -1284,7 +1313,6 @@ function InboxBody() {
               setFilters={setFilters}
               t={t}
             />
-            {view === 'inbox' && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -1296,7 +1324,10 @@ function InboxBody() {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {BULK.map(({ action, label, icon: Icon }) => (
+                  <DropdownMenuCheckboxItem checked={compact} onCheckedChange={changeDensity}>
+                    {t('menu.compact')}
+                  </DropdownMenuCheckboxItem>
+                  {view === 'inbox' && BULK.map(({ action, label, icon: Icon }) => (
                     <DropdownMenuItem
                       key={action}
                       onSelect={() => action === 'archive-all' ? setArchiveAll(true)
@@ -1308,18 +1339,17 @@ function InboxBody() {
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
           </div>
         </header>
 
         {!loaded ? (
           <div role="status" aria-label={loadingLabel} className={cn(LIST_PANE_SCROLL, 'py-1')}>
             {Array.from({ length: 5 }, (_, i) => (
-              <div key={i} className={cn(LIST_ROW_BASE, LIST_ROW_TWO_LINE)}>
+              <div key={i} className={cn(LIST_ROW_BASE, compact ? LIST_ROW_ONE_LINE : LIST_ROW_TWO_LINE)}>
                 <Skeleton className="size-8 shrink-0 rounded-full" />
                 <div className="flex-1 space-y-2">
                   <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-3 w-1/2" />
+                  {!compact && <Skeleton className="h-3 w-1/2" />}
                 </div>
               </div>
             ))}
@@ -1344,13 +1374,13 @@ function InboxBody() {
                 data={visible}
                 computeItemKey={inboxKey}
                 initialItemCount={Math.min(visible.length, VIRTUOSO_SEED_COUNT)}
-                fixedItemHeight={INBOX_ROW_HEIGHT}
+                fixedItemHeight={rowHeight}
                 increaseViewportBy={{ top: 400, bottom: 400 }}
                 components={EMPTY_VIRTUOSO_COMPONENTS}
                 itemContent={renderRow}
               />
             ) : (
-              <VirtuosoSeed data={visible} itemContent={renderRow} computeItemKey={inboxKey} estimatedItemHeight={INBOX_ROW_HEIGHT} />
+              <VirtuosoSeed data={visible} itemContent={renderRow} computeItemKey={inboxKey} estimatedItemHeight={rowHeight} />
             )}
             {loaded && visible.length === 0 && (
               <div className="flex flex-col items-center justify-center gap-3 py-16 text-muted-foreground">
@@ -1417,6 +1447,7 @@ function InboxBody() {
           <IssueDetailEmbed
             key={shown.issue_id}
             issueId={shown.issue_id}
+            summary={notificationSummary(shown, spaceId)}
             commentId={landing?.kind === 'comment' ? landing.id : undefined}
             runId={landing?.kind === 'run' ? landing.id : undefined}
             landingAttempt={landingAttempt}

@@ -3,6 +3,7 @@
     "title": "受信トレイ"
   },
   "menu": {
+    "compact": "コンパクト表示",
     "archive_all_confirmation": "このチームスペースの受信箱にある通知をすべてアーカイブします。",
     "more": "受信トレイの操作",
     "view_snoozed": "スヌーズ中を表示",

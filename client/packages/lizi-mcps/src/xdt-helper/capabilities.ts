@@ -437,6 +437,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 项目详情可以切换概览、任务和活动，记住该用户在此项目上次打开的页签。project_activity 读取自己可见的近期任务动态。任务被多条前置任务阻塞时，issue_status 或 issue_update 用 waiting_issue_ids 指定任务列表，最后一条解除后唤醒数字员工负责人。小队可选择由队长派活或成员直接交接，squad_update 的 collaboration_mode 可设 leader 或 direct。',
       '空间所有者和管理员可在 Team 成员设置给已有 Beatrice 账号指定访客项目。访客在这些项目可以查看任务、评论、关注通知。Solo 会话使用 guest_project_list、guest_issue_list、guest_issue_get、guest_issue_comment，授权范围和桌面一致。',
       'Solo 可以通过 beatrice_team 的 quick_action_list 查团队空间的快捷操作，用 quick_action_run（preview=true）先看任务评论会写什么，再按用户意图执行。quick_action_create / quick_action_update / quick_action_delete 管理本人有权修改的操作。私人操作只对创建者可见，公开操作由空间所有者或管理员管理。',
+      'Team 从任务列表或看板打开任务时，已有的标题和状态先显示，正文和讨论随后加载。收件箱更多菜单的「紧凑显示」把通知改为单行，偏好保存在本机。已归档首屏会在打开收件箱后预加载。',
       'Team 工具：可使用 GitLab MR 链接或已同步 ID 为指定任务关联 MR，解除时也支持任务中唯一的 MR 编号。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。',
       '任务视图的「显示」可打开合并请求徽标或表格列，查看已关联 MR 的状态与剩余数量。',
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',

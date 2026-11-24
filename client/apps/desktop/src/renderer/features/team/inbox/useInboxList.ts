@@ -1,5 +1,5 @@
 /** 收件箱及归档按通知组翻页，筛选与计数覆盖该视图的全部通知。 */
-import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import { infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { teamApi } from '../api';
@@ -67,9 +67,19 @@ export function getInboxPage(base: string, query: string, cursor?: string | null
   return teamApi.get<ArchivedPage>(params.size ? `${base}?${params}` : base, signal);
 }
 
+function pageOptions(spaceId: string, archived: boolean, query: string) {
+  const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
+  return infiniteQueryOptions({
+    queryKey: archived ? inboxListKeys.archived(spaceId, query) : inboxListKeys.main(spaceId, query),
+    queryFn: ({ pageParam, signal }) => getInboxPage(archived ? `${base}/archived/page` : base, query, pageParam, undefined, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+}
+
 export function useInboxList(
   spaceId: string, view: InboxView, query: string, selectedKey: string,
-  groupKeyOf: (i: InboxItem) => string, filtersOpen: boolean, displayedKey = '',
+  groupKeyOf: (i: InboxItem) => string, filtersOpen: boolean, displayedKey = '', archiveWarmQuery?: string,
 ) {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
   const archived = view === 'archived';
@@ -82,13 +92,16 @@ export function useInboxList(
   }, teamQueryClient);
 
   const paged = useInfiniteQuery({
-    queryKey: archived ? inboxListKeys.archived(spaceId, query) : inboxListKeys.main(spaceId, query),
-    queryFn: ({ pageParam, signal }) => getInboxPage(pageUrl, query, pageParam, undefined, signal),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    ...pageOptions(spaceId, archived, query),
     placeholderData: (data, previous) => previous?.queryKey[2] === (archived ? 'archived' : 'main') ? data : undefined,
     enabled: !!spaceId && !snoozed,
   }, teamQueryClient);
+
+  const hasMainPage = view === 'inbox' && paged.isSuccess && !paged.isPlaceholderData;
+  useEffect(() => {
+    if (!spaceId || !hasMainPage || archiveWarmQuery === undefined) return;
+    void teamQueryClient.prefetchInfiniteQuery(pageOptions(spaceId, true, archiveWarmQuery));
+  }, [spaceId, hasMainPage, archiveWarmQuery]);
 
   const facets = useQuery({
     queryKey: archived ? inboxListKeys.facets(spaceId, query) : inboxListKeys.activeFacets(spaceId, query),

@@ -30,7 +30,7 @@ vi.mock('../useTeamMe', () => ({
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: ReactNode }) => children,
-  useIssueCatalog: () => ({ spaceId: 's1', employees: [], properties: [], actorName: () => '', actorAvatar: () => undefined, status: () => undefined }),
+  useIssueCatalog: () => ({ spaceId: 's1', employees: [], members: [], squads: [], properties: [], actorName: () => '', actorAvatar: () => undefined, status: () => undefined }),
 }));
 vi.mock('../events', async () => {
   const { useEffect } = await import('react');

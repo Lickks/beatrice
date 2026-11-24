@@ -129,6 +129,7 @@ const item = (over: Partial<InboxItem>): InboxItem => ({
 });
 
 beforeEach(() => {
+  localStorage.removeItem('team.inbox.compact');
   teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
@@ -261,6 +262,37 @@ describe('InboxPage', () => {
         </MemoryRouter>
       </TeamQueryProvider>,
     );
+
+  it('preloads the default archive page after opening inbox without loading snoozed', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/inbox/archived/page')) return [item({ id: 'archived', issue_title: 'Archived row', archived: true })];
+      return [item({ issue_title: 'Current row' })];
+    });
+    renderPage();
+    await screen.findByText('Current row');
+    const archiveRequests = () => api.get.mock.calls.filter(([path]) => String(path).includes('/inbox/archived/page'));
+    await waitFor(() => expect(archiveRequests()).toHaveLength(1));
+    expect(api.get.mock.calls.some(([path]) => String(path).endsWith('/snoozed'))).toBe(false);
+    await openArchivedInbox();
+    expect(await screen.findByText('Archived row')).toBeTruthy();
+    expect(archiveRequests()).toHaveLength(1);
+  });
+
+  it('offers compact single-line rows and restores the density on a later visit', async () => {
+    localStorage.removeItem('team.inbox.compact');
+    api.get.mockResolvedValue([item({ issue_title: 'Dense row', body: 'Second-line preview' })]);
+    renderPage();
+    const row = (await screen.findByText('Dense row')).closest('[data-testid="inbox-row"]') as HTMLElement;
+    expect(row.style.height).toBe('56px');
+    openMenu(screen.getByRole('button', { name: 'menu.more' }));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'menu.compact' }));
+    await waitFor(() => expect((screen.getByText('Dense row').closest('[data-testid="inbox-row"]') as HTMLElement).style.height).toBe('40px'));
+    expect(screen.queryByText('Second-line preview')).toBeNull();
+    cleanup();
+    renderPage();
+    expect((await screen.findByText('Dense row')).closest('[data-testid="inbox-row"]')?.getAttribute('data-compact')).toBe('true');
+    localStorage.removeItem('team.inbox.compact');
+  });
 
   it('延后通知后无需实时事件即可刷新列表和侧栏未读数', async () => {
     const unread = inboxKeys.unreadSummary();

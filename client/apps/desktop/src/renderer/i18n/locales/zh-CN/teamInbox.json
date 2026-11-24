@@ -3,6 +3,7 @@
     "title": "收件箱"
   },
   "menu": {
+    "compact": "紧凑显示",
     "archive_all_confirmation": "将此团队空间收件箱中的全部活跃通知移到「已归档」。",
     "more": "收件箱操作",
     "view_snoozed": "查看已延后",
