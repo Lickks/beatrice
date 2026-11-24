@@ -202,6 +202,7 @@ export interface ScheduleFormState {
   remoteHostId?: string;
   useWorktree: boolean;
   /** 非空 → heartbeat 模式;'__pending__' = bound 态已选中但还没挑会话的占位 */
+  subscriptionResume?: { sessionId: string; clientId: string };
   targetSessionId: string;
   /**
    * 持续会话:true → runner 首次 fire 完把新建 sessionId 回写 targetSessionId,
@@ -639,6 +640,8 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     persistentSession: !isScript && form.persistentSession,
     silentWhenIdle: !isScript && form.silentWhenIdle,
     targetSessionId: hasRealBinding(form) ? form.targetSessionId.trim() : undefined,
+    subscriptionResumeClientId: !isScript && !form.recurring && !form.manual && !form.webhookSource &&
+      form.subscriptionResume?.sessionId === form.targetSessionId ? form.subscriptionResume?.clientId : undefined,
     preRunHook: buildPreRunHook(form),
     notify: {
       desktop: form.notifyDesktop,

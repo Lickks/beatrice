@@ -230,7 +230,7 @@ export interface SchedulerQueueDeps {
   /** Host-local human activity, including retries that preserve send-time sorting. */
   getLastUserActionAt?(sessionId: string): number | null;
   /** 目标会话当前是否忙(turn 运行中 / 队列有积压 / 凭证切换等待中)。 */
-  isSessionBusy(sessionId: string): boolean;
+  isSessionBusy(sessionId: string, subscriptionResumeClientId?: string): boolean;
   hasPendingInput?(sessionId: string): boolean;
   /**
    * 重启后内存还没有读回排队快照时，shouldQueueNewTurn 会把它当成忙。
@@ -241,6 +241,7 @@ export interface SchedulerQueueDeps {
   /** 该 schedule 是否已有排队中(或正在派发)的心跳消息 —— 防重复入队。 */
   hasQueuedPrompt(sessionId: string, scheduleId: string): boolean;
   enqueuePrompt(req: {
+    subscriptionResumeClientId?: string;
     sessionId: string;
     text: string;
     persistedContent: string;
@@ -248,7 +249,7 @@ export interface SchedulerQueueDeps {
     onAccepted: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
     onDiscarded?: () => void;
-  }): Promise<{ clientId: string } | { duplicate: true } | { retry: true }>;
+  }): Promise<{ superseded: true } | { clientId: string } | { duplicate: true } | { retry: true }>;
   removeQueuedPrompt(sessionId: string, clientId: string): void;
   /**
    * 排队项(含派发中 / 可重试 recovery)是否仍被 coordinator 跟踪。派发等待的
@@ -861,7 +862,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
             providerId: schedule.providerId?.trim() || null,
             effort: (schedule.effort as Effort | undefined) ?? null, fastMode: schedule.fastMode === true }
         : undefined;
-      if (selection && this.deps.schedulerQueue?.isSessionBusy(sessionId)) {
+      if (selection && this.deps.schedulerQueue?.isSessionBusy(sessionId, schedule.subscriptionResumeClientId)) {
         return this.failOrDeferSessionRunning(schedule, ctx, sessionId, true);
       }
       if (selection && !this.deps.acquirePendingAgentSwitch) {
@@ -967,7 +968,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // 被直接注入运行中的 turn;maker-core 已修误报,这里把"撞忙"从静默顺延
         // 升级为可见排队)。B1 活跃礼让仍优先:用户正在对话时连队都不排,顺延到
         // 用户空闲再说。桥未注入(测试/启动早期)时走原直发路径,行为不变。
-        if (this.deps.schedulerQueue?.isSessionBusy(sessionId)) {
+        if (this.deps.schedulerQueue?.isSessionBusy(sessionId, schedule.subscriptionResumeClientId)) {
           if (selection) {
             holder.releaseAgentSwitchLock?.();
             holder.releaseAgentSwitchLock = undefined;
@@ -2150,6 +2151,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       void dispatchGate.then(stopWatchingPreDispatchResume, stopWatchingPreDispatchResume);
     }
     const enqueueResult = await sq.enqueuePrompt({
+      subscriptionResumeClientId: !schedule.recurring && !schedule.manual && schedule.targetSessionId === sessionId
+        ? schedule.subscriptionResumeClientId : undefined,
       sessionId,
       text: promptToSend,
       persistedContent: schedule.prompt,
@@ -2296,6 +2299,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
       stopWatchingPreDispatchResume?.();
       throw error;
     });
+    if ('superseded' in enqueueResult) {
+      stopWatchingPreDispatchResume?.();
+      return { sessionId, skipped: true, resultText: '原会话已接手或已推进，跳过本次用量恢复任务。' };
+    }
     if ('retry' in enqueueResult) {
       stopWatchingPreDispatchResume?.();
       // 崩溃恢复快照尚未成功读回 → 持久化去重做不了,顺延本次 fire(90s 后重试,

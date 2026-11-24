@@ -1360,12 +1360,31 @@ export class AgentInputCoordinator {
     if (!state.queuePaused) this.scheduleDrain(sessionId, 'queue-snapshot-restored');
   }
 
-  shouldQueueNewTurn(sessionId: string): boolean {
-    return this.newTurnBlockReasons(sessionId).length > 0;
+  /** The caller has checked persisted history for a matching, unadvanced user turn. */
+  admitSubscriptionResume(sessionId: string, limitedClientId: string): boolean {
+    const state = this.getState(sessionId);
+    if (state.activeTurn || state.queuePaused || state.queueAbortPending ||
+        this.deps.isTurnRunning(sessionId)) return false;
+    if (state.recovery) {
+      if (state.recovery.kind !== 'active-turn' || state.recovery.item.clientId !== limitedClientId) return false;
+      this.abandonActiveTurnRecoveryForUserAction(state);
+      if (state.pendingQueue.some(item => !isAutomaticOriginItem(item))) {
+        this.emit(sessionId);
+        this.scheduleDrain(sessionId, 'subscription-restored-with-user-input');
+        return false;
+      }
+    } else if (state.pendingQueue.length > 0) {
+      return false;
+    }
+    return true;
+  }
+
+  shouldQueueNewTurn(sessionId: string, subscriptionResumeClientId?: string): boolean {
+    return this.newTurnBlockReasons(sessionId, subscriptionResumeClientId).length > 0;
   }
 
   /** 新一轮现在不能直发的原因；空数组 = 可以直发。目标被拦住时写进日志用。 */
-  newTurnBlockReasons(sessionId: string): string[] {
+  newTurnBlockReasons(sessionId: string, subscriptionResumeClientId?: string): string[] {
     // 未恢复的会话可能有崩溃前的排队快照:强制入队直到恢复完成,防止新消息跳过旧排队。
     if (this.deps.loadQueueSnapshot && !this.restoredQueueSessions.has(sessionId)) {
       return ['queue-not-restored'];
@@ -1377,7 +1396,10 @@ export class AgentInputCoordinator {
     if (state.queuePaused) reasons.push(state.queuePausedByRestore ? 'queue-paused-by-restore' : 'queue-paused');
     if (state.queueInteractionLocks.length > 0) reasons.push('queue-interaction-lock');
     if (state.queueEditLocks.length > 0) reasons.push('queue-edit-lock');
-    if (state.recovery !== null) reasons.push(`recovery:${state.recovery.kind}`);
+    if (state.recovery && !(state.recovery.kind === 'active-turn' &&
+        state.recovery.item.clientId === subscriptionResumeClientId)) {
+      reasons.push(`recovery:${state.recovery.kind}`);
+    }
     if (this.deps.hasPendingCredentialSwitch?.(sessionId) === true) reasons.push('credential-switch');
     return [...reasons, ...this.dispatchBoundaryBusyReasons(sessionId, state)];
   }
@@ -1535,6 +1557,7 @@ export class AgentInputCoordinator {
       wasFirst?: boolean;
       sendAtMs?: number;
       resumeRestorePausedQueue?: boolean;
+      resumeSubscription?: boolean;
       onDuplicate?: () => void;
     },
   ): AgentInputProjection {
@@ -1665,7 +1688,7 @@ export class AgentInputCoordinator {
     // 已排队的新任务执行；普通 composer / Orca / scheduler 输入仍保持 FIFO。
     // 复用 prepend helper 同时把本项加入 pending compact 的等待集合，避免
     // 已排队的 /compact 抢在续跑前执行，破坏原任务现场。
-    if (isUiContinuationItem(item)) {
+    if (isUiContinuationItem(item) || opts?.resumeSubscription) {
       this.prependQueueHeadIfMissing(state, item);
       // 与 move() 对称：插队后原 credential-switch 等待目标不再是队首时，
       // 必须清掉 wait，否则横幅/取消仍绑定旧 clientId，会误删错误排队项。

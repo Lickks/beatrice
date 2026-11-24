@@ -1662,6 +1662,11 @@ export class Scheduler extends EventEmitter {
     if (nextWebhook && nextWebhook === previousWebhook && expiryChanged && updates.expireAt !== existing.expireAt) {
       updates.webhookTrigger = { ...nextWebhook, revision: nextWebhook.revision + 1 };
     }
+    if (existing.subscriptionResumeClientId && (
+      (Object.prototype.hasOwnProperty.call(updates, 'targetSessionId') && updates.targetSessionId !== existing.targetSessionId) ||
+      updates.recurring || updates.manual || updates.webhookTrigger || updates.persistentSession ||
+      updates.executionMode === 'script'
+    )) updates.subscriptionResumeClientId = undefined;
     const candidate: Schedule = { ...existing, ...updates };
     assertWebhookSchedule(candidate);
     validateScheduleExecutionShape(

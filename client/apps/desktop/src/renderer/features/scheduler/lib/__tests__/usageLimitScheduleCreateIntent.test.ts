@@ -11,6 +11,7 @@ import {
 const intent: UsageLimitScheduleCreateIntent = {
   kind: 'usage-limit-recovery',
   requestId: 'request-1',
+  subscriptionResumeClientId: 'failed-turn',
   sessionId: 'session-1',
   agentKind: 'codex',
   resetAtMs: Date.parse('2026-01-24T10:30:00.000Z'),
@@ -60,6 +61,7 @@ describe('usage-limit Automation create intent', () => {
       { name: 'Continue later', prompt: 'Continue the task.' },
     );
     expect(form).toMatchObject({
+      subscriptionResume: { sessionId: 'session-1', clientId: 'failed-turn' },
       name: 'Continue later',
       prompt: 'Continue the task.',
       cronExpr: '',

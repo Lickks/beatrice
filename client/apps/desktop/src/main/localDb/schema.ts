@@ -928,6 +928,7 @@ export const schedules = sqliteTable(
     intervalMs: integer('interval_ms'),
     agentKind: text('agent_kind', { enum: ['claude-code', 'codex', 'pi'] }).notNull(),
     /** NULL preserves legacy bound-task Harness inheritance. */
+    subscriptionResumeClientId: text('subscription_resume_client_id'),
     modelAgentKind: text('model_agent_kind', { enum: ['claude-code', 'codex', 'pi'] }),
     model: text('model'),
     /**

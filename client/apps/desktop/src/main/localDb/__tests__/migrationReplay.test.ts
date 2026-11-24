@@ -114,6 +114,7 @@ describeMigrationReplay('migration replay', () => {
       const result = runMigrationReplay(db, { drizzleDir: drizzleDir(), currentVersion: 124 });
       expect(result.applied.map((migration) => migration.seq)).toEqual([125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135]);
       expect(columnNames(db, 'chat_cache_rooms')).toEqual(['namespace', 'room_id', 'state', 'version']);
+      expect(columnNames(db, 'schedules')).toContain('subscription_resume_client_id');
       expect(columnNames(db, 'sessions')).toContain('scheduled_model_baseline');
       expect(columnNames(db, 'sessions')).toContain('notifications_muted');
       expect(columnNames(db, 'sessions')).toContain('last_activity_at');

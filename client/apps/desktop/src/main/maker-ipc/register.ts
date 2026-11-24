@@ -3325,6 +3325,7 @@ export function getPendingCredentialSwitchTarget(
 // isBusy 返回 false → runner 走原直发路径,行为与本特性引入前一致。
 
 export interface SchedulerQueuedPromptRequest {
+  subscriptionResumeClientId?: string;
   sessionId: string;
   /** 发给 agent 的正文(可含静默运行隐藏协议后缀)。 */
   text: string;
@@ -3345,12 +3346,12 @@ export interface SchedulerQueuedPromptRequest {
  * 或崩溃恢复快照尚未成功读回(retry —— 恢复完成前不能做持久化去重,调用方
  * 顺延本次 fire 稍后再试,防止恢复后与快照里的同任务项双份派发)。
  */
-export type SchedulerEnqueueResult = { clientId: string } | { duplicate: true } | { retry: true };
+export type SchedulerEnqueueResult = { superseded: true } | { clientId: string } | { duplicate: true } | { retry: true };
 
 interface SchedulerQueueBridge {
   ensureQueueRestored(sessionId: string): Promise<boolean>;
   hasPendingInput(sessionId: string): boolean;
-  isSessionBusy(sessionId: string): boolean;
+  isSessionBusy(sessionId: string, subscriptionResumeClientId?: string): boolean;
   hasQueuedPrompt(sessionId: string, scheduleId: string): boolean;
   enqueuePrompt(req: SchedulerQueuedPromptRequest): Promise<SchedulerEnqueueResult>;
   removeQueuedPrompt(sessionId: string, clientId: string): void;
@@ -3367,8 +3368,8 @@ export async function ensureSchedulerQueueRestored(sessionId: string): Promise<b
   return schedulerQueueBridgeHolder?.ensureQueueRestored(sessionId) ?? false;
 }
 
-export function isSchedulerTargetSessionBusy(sessionId: string): boolean {
-  return schedulerQueueBridgeHolder?.isSessionBusy(sessionId) ?? false;
+export function isSchedulerTargetSessionBusy(sessionId: string, subscriptionResumeClientId?: string): boolean {
+  return schedulerQueueBridgeHolder?.isSessionBusy(sessionId, subscriptionResumeClientId) ?? false;
 }
 
 export function hasPendingSchedulerTargetInput(sessionId: string): boolean {
@@ -10885,6 +10886,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   }
 
   async function enqueueSendToSessionMessage(params: {
+    subscriptionResumeClientId?: string;
     targetSessionId: string;
     message: string;
     persistedContent: string;
@@ -10897,10 +10899,22 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     origin?: AgentInputQueuedMessage['origin'];
     /** 定时跟进沿用目标任务当前的计划模式(派发前 send 事务再核验一次)。 */
     inheritTargetPlanMode?: true;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const queued = await buildSessionControlInputItem(params);
     if (params.inheritTargetPlanMode) {
       queued.createOpts = { ...queued.createOpts, planMode: params.dbRow.planModeEnabled };
+    }
+    // 崩溃恢复排序:确保先读回持久化队列再追加本条(见 ensureQueueRestored)。
+    // 失败时 enqueue 照常入队(shouldQueueNewTurn 已守住不会直发)。
+    await inputCoordinator.ensureQueueRestored(params.targetSessionId).catch(() => undefined);
+    if (params.subscriptionResumeClientId) {
+      const [latest] = await getDbClient().drizzle.select({ clientId: messages.clientId }).from(messages)
+        .innerJoin(sessions, eq(sessions.id, messages.sessionId))
+        .where(and(eq(messages.sessionId, params.targetSessionId), eq(messages.role, 'user'),
+          isNull(messages.rewindAt), or(isNull(sessions.clearedAt), sql`${messages.createdAt} > ${sessions.clearedAt}`)))
+        .orderBy(desc(messages.createdAt), desc(sql`${messages}.rowid`)).limit(1);
+      if (latest?.clientId !== params.subscriptionResumeClientId ||
+          !inputCoordinator.admitSubscriptionResume(params.targetSessionId, params.subscriptionResumeClientId)) return false;
     }
     if (params.onAccepted) {
       orcaInterAgentDispatcher.registerQueuedOrcaInterAgentAcceptedCallback(
@@ -10910,14 +10924,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         params.onAcceptedCommit,
       );
     }
-    // 崩溃恢复排序:确保先读回持久化队列再追加本条(见 ensureQueueRestored)。
-    // 失败时 enqueue 照常入队(shouldQueueNewTurn 已守住不会直发)。
-    await inputCoordinator.ensureQueueRestored(params.targetSessionId).catch(() => undefined);
-    inputCoordinator.enqueue(params.targetSessionId, queued);
+    inputCoordinator.enqueue(params.targetSessionId, queued, { resumeSubscription: !!params.subscriptionResumeClientId });
     log.info('send_to_session queued while target busy', {
       targetSessionId: params.targetSessionId,
       clientId: params.clientId,
     });
+    return true;
   }
 
   async function buildSessionControlInputItem(params: {
@@ -14061,13 +14073,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     hasPendingInput: (sessionId) =>
       inputCoordinator.hasPendingQueuedWork(sessionId) ||
       inputCoordinator.hasQueuedItemWhere(sessionId, () => true, { includeRecovery: true }),
-    isSessionBusy: (sessionId) => {
+    isSessionBusy: (sessionId, subscriptionResumeClientId) => {
       // 两个视角取并集:coordinator 队列/锁/凭证切换视角(shouldQueueNewTurn,
       // 含 dispatch-boundary busy)∪ turn 活动视角(tracker + live session 自报,
       // maker-core 修复后含自动续跑 turn)。任一认为忙即入队,不再让 runner 盲发。
       const sess = maker.getSession(sessionId);
       return (
-        inputCoordinator.shouldQueueNewTurn(sessionId) ||
+        inputCoordinator.shouldQueueNewTurn(sessionId, subscriptionResumeClientId) ||
         isSessionTurnDispatchBoundaryBusy(sessionTurnActivityTracker, sessionId, sess)
       );
     },
@@ -14123,7 +14135,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         schedulerQueuedPromptDiscardWatchers.set(clientId, req.onDiscarded);
       }
       try {
-        await enqueueSendToSessionMessage({
+        const admitted = await enqueueSendToSessionMessage({
+          subscriptionResumeClientId: req.subscriptionResumeClientId,
           targetSessionId: req.sessionId,
           message: req.text,
           persistedContent: req.persistedContent,
@@ -14135,6 +14148,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           origin: req.origin,
           inheritTargetPlanMode: true,
         });
+        if (!admitted) {
+          schedulerQueuedPromptDiscardWatchers.delete(clientId);
+          return { superseded: true as const };
+        }
       } catch (err) {
         schedulerQueuedPromptDiscardWatchers.delete(clientId);
         throw err;

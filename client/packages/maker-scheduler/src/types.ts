@@ -256,6 +256,7 @@ export interface Schedule {
   remoteHostId?: string;
   useWorktree: boolean;
   /** Script mode: lifecycle owner and sole dispatch target; no agent turn is started by the runner. */
+  subscriptionResumeClientId?: string;
   targetSessionId?: string;
   /**
    * 持续会话模式：true → runner 在第一次 fire 成功创建 session 后自动把 sessionId
@@ -385,6 +386,7 @@ export interface CreateScheduleInput {
    */
   remoteHostId?: string;
   useWorktree: boolean;
+  subscriptionResumeClientId?: string;
   targetSessionId?: string;
   /** 默认 false。详见 Schedule.persistentSession。 */
   persistentSession?: boolean;

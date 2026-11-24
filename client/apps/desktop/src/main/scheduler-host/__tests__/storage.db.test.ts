@@ -137,7 +137,7 @@ const SCHEDULER_DDL = [
       webhook_trigger TEXT,
       interval_ms INTEGER,
       agent_kind TEXT NOT NULL,
-      model_agent_kind TEXT,
+      subscription_resume_client_id TEXT, model_agent_kind TEXT,
       model TEXT,
       provider_id TEXT,
       effort TEXT,
@@ -287,6 +287,7 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({
       id: 'sch-storage',
       name: 'storage smoke',
+      subscriptionResumeClientId: 'limited-user-input',
       nextFireAt: 1_700_000_120_000,
       // providerId 钉到非原生来源,断言往返保真(insert → get 都带回 'anthropic')。
       providerId: 'anthropic',

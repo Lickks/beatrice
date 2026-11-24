@@ -1862,6 +1862,20 @@ describe('MakerScheduleRunner queued dispatch: slot accounting and wait cap', ()
     }
   });
 
+  it('skips a one-shot subscription resume after the user has taken over', async () => {
+    const harness = createSessionHarness(async () => ({ accepted: true }));
+    const queue = createQueueHarness({ busy: false });
+    const enqueuePrompt = vi.fn<SchedulerQueueDeps['enqueuePrompt']>(async () => ({ superseded: true }));
+    const { runner } = createRunnerHarness(harness.session, { ...queue.deps, enqueuePrompt });
+    const result = await runner.fire(heartbeatSchedule({
+      recurring: false, subscriptionResumeClientId: 'limited-input',
+    }), createFireContext());
+    expect(enqueuePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: SESSION_ID, subscriptionResumeClientId: 'limited-input',
+    }));
+    expect(result).toMatchObject({ sessionId: SESSION_ID, skipped: true });
+  });
+
   it('不能顺延的任务(一次性)排队超时 → 可见失败,不静默消失', async () => {
     vi.useFakeTimers();
     try {

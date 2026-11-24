@@ -191,6 +191,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '按 cron 规则自动跑任务(定期分析、工单分拣等),含执行历史,agent 也能通过 MCP 工具自助管理。',
     detail: [
       '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
+      'Solo 会话的订阅用量恢复提示可创建一次性自动化，恢复后继续原轮次。用户已接手时，本次运行显示为跳过。',
       'Solo 自动化可选择 Webhook 触发，支持 GitHub 手动配置和通用签名 Webhook。用 schedule_create 或 schedule_update 保存 manual:true 和 webhookTrigger 后，请用户在桌面任务详情的连接设置中复制地址与签名密钥。用户在详情查看投递和运行历史。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
       'Solo 侧栏的「整理侧边栏 → 分组 → 自动化归为一组」把自动化生成的运行任务集中到可折叠的「自动化」组。',

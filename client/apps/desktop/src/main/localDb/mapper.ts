@@ -634,6 +634,7 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     webhookTrigger: row.webhookTrigger ?? undefined,
     intervalMs: row.intervalMs ?? undefined,
     agentKind: row.agentKind as SchedulerAgentKind,
+    subscriptionResumeClientId: row.subscriptionResumeClientId ?? undefined,
     modelAgentKind: row.modelAgentKind ?? undefined,
     model: row.model ?? undefined,
     providerId: row.providerId ?? undefined,
@@ -687,6 +688,7 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     webhookTrigger: s.webhookTrigger ?? null,
     intervalMs: s.intervalMs ?? null,
     agentKind: s.agentKind,
+    subscriptionResumeClientId: s.subscriptionResumeClientId ?? null,
     modelAgentKind: s.modelAgentKind ?? null,
     model: s.model ?? null,
     providerId: s.providerId ?? null,
@@ -743,6 +745,7 @@ export function schedulePatchToRow(patch: Partial<Schedule>): Partial<ScheduleIn
   // intervalMs：undefined → null（清空，回退到 cron 槽位语义）；数字原样写
   if (hasKey(patch, 'intervalMs')) out.intervalMs = patch.intervalMs ?? null;
   if (hasKey(patch, 'agentKind')) out.agentKind = patch.agentKind as ScheduleInsert['agentKind'];
+  if (hasKey(patch, 'subscriptionResumeClientId')) out.subscriptionResumeClientId = patch.subscriptionResumeClientId ?? null;
   if (hasKey(patch, 'modelAgentKind')) out.modelAgentKind = patch.modelAgentKind ?? null;
   if (hasKey(patch, 'model')) out.model = patch.model ?? null;
   if (hasKey(patch, 'providerId')) out.providerId = patch.providerId ?? null;

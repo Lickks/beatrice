@@ -238,6 +238,8 @@ export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
     workingDir: s.workingDir ?? '',
     remoteHostId: s.remoteHostId ?? undefined,
     useWorktree: !isDialogueWorkdir(s.workingDir) && s.useWorktree,
+    subscriptionResume: s.targetSessionId && s.subscriptionResumeClientId
+      ? { sessionId: s.targetSessionId, clientId: s.subscriptionResumeClientId } : undefined,
     targetSessionId: s.targetSessionId ?? '',
     persistentSession: !!s.persistentSession,
     silentWhenIdle: !!s.silentWhenIdle,

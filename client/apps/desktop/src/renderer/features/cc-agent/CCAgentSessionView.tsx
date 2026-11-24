@@ -3819,12 +3819,17 @@ export function CCAgentSessionView({
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `${sessionId}:${Date.now()}`;
+    const snapshot = makerChatStore.getSnapshot(sessionId);
+    const limitedClientId = snapshot.inputRecovery?.kind === 'active-turn'
+      ? snapshot.inputRecovery.item.clientId
+      : [...snapshot.messages].reverse().find(message => message.role === 'user')?.clientId;
     navigate('/cc-agent/scheduled', {
       state: usageLimitScheduleNavigationState({
         kind: 'usage-limit-recovery',
         requestId,
         sessionId,
         agentKind: session?.agentKind === 'codex' ? 'codex' : 'claude-code',
+        subscriptionResumeClientId: limitedClientId,
         resetAtMs: usageLimitRecovery.resetAtMs,
       }),
     });

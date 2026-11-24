@@ -2,6 +2,7 @@ import type { ScheduleFormState } from './scheduleFormLogic';
 
 export interface UsageLimitScheduleCreateIntent {
   kind: 'usage-limit-recovery';
+  subscriptionResumeClientId?: string;
   requestId: string;
   sessionId: string;
   agentKind: 'claude-code' | 'codex';
@@ -127,6 +128,7 @@ export function buildUsageLimitScheduleFormOverrides(
     fastMode: false,
     workingDir: '',
     useWorktree: false,
+    subscriptionResume: intent.subscriptionResumeClientId ? { sessionId: intent.sessionId, clientId: intent.subscriptionResumeClientId } : undefined,
     targetSessionId: intent.sessionId,
     persistentSession: false,
   };

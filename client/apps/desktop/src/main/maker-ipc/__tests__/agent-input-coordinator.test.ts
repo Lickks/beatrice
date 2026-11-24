@@ -3254,6 +3254,44 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['claude-code', 'codex'] as const)('resumes the matching subscription-limited %s turn once', async (agentKind) => {
+    const h = createHarness();
+    const sid = 'limited-session';
+    const original = makeItem('limited', 'work');
+    original.createOpts.agentKind = agentKind;
+    h.coordinator.enqueue(sid, original);
+    await flush();
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(sid, 'error', 'Subscription usage limit reached');
+    h.coordinator.onTurnEvent(sid, 'done');
+    const item = makeItem('scheduled', 'continue', {
+      origin: { kind: 'scheduler', scheduleId: 'resume', scheduleName: 'resume' },
+    });
+    expect(h.coordinator.admitSubscriptionResume(sid, 'other')).toBe(false);
+    expect(h.coordinator.admitSubscriptionResume(sid, 'limited')).toBe(true);
+    h.coordinator.enqueue(sid, item);
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+    expect(h.coordinator.admitSubscriptionResume(sid, 'limited')).toBe(false);
+  });
+
+  it('releases a user follow-up queued before the limited turn failed', async () => {
+    const h = createHarness();
+    const sid = 'limited-with-follow-up';
+    h.coordinator.enqueue(sid, makeItem('limited', 'work'));
+    await flush();
+    h.coordinator.enqueue(sid, makeItem('next', 'user follow-up'));
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(sid, 'error', 'Subscription usage limit reached');
+    h.coordinator.onTurnEvent(sid, 'done');
+    expect(h.coordinator.admitSubscriptionResume(sid, 'limited')).toBe(false);
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+    expect(latestProjection(h.projections).recovery).toBeNull();
+  });
+
   it('does not clear a queue-head recovery when compact is requested', async () => {
     const h = createHarness();
     const sid = 'compact-preserves-recovery';
