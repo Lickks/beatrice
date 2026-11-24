@@ -627,7 +627,7 @@ class RawEventSink(MessageSink):
         self.cancel_requested = False
         self.on_delivery_error: Callable[[], None] | None = None
         self._raw_finished = False
-        self._delta_suffixes: dict[tuple[Any, ...], str] = {}
+        self._delta_suffixes: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
         self.capture_files: Callable[[str, str], Any] | None = None
         self.register_files: Callable[[dict, str], dict] | None = None
         self.register_patch: Callable[[str, str, list[str]], dict] | None = None
@@ -715,12 +715,13 @@ class RawEventSink(MessageSink):
         token = self._run_token
         if not token:
             return event
-        key: tuple[Any, ...]
+        key: tuple[str, ...]
         params = event.get("params")
         method = str(event.get("method") or "")
         codex_delta = method.endswith(("/delta", "Delta")) and isinstance(params, dict) and isinstance(params.get("delta"), str)
         if codex_delta:
-            key = (method, str(params.get("itemId")), str(params.get("summaryIndex")))
+            key = ("codex", str(params.get("threadId")), str(params.get("turnId")), str(params.get("itemId")),
+                   method, str(params.get("contentIndex")), str(params.get("summaryIndex")))
             delta = params["delta"]
             target = "delta"
         else:
@@ -738,22 +739,62 @@ class RawEventSink(MessageSink):
                 return event
             key = ("claude", str(event.get("parent_tool_use_id")), str(stream.get("index")), target)
 
-        delta = _redact_run_token(self._delta_suffixes.pop(key, "") + delta, token)
+        def with_delta(value: str) -> dict[str, Any]:
+            if codex_delta:
+                return {**event, "params": {**params, target: value}}
+            return {**event, "event": {**stream, "delta": {**payload, target: value}}}
+
+        pending = self._delta_suffixes.pop(key, None)
+        delta = _redact_run_token((pending[0] if pending else "") + delta, token)
         for size in range(min(len(delta), len(token) - 1), 0, -1):
             if delta.endswith(token[:size]):
-                # Hold a potential token prefix in memory until the next delta resolves it.
-                self._delta_suffixes[key] = delta[-size:]
+                suffix = delta[-size:]
+                closing = suffix if size < 4 else "[REDACTED TEAM TOKEN]"
+                self._delta_suffixes[key] = (suffix, with_delta(closing))
                 delta = delta[:-size]
                 break
         if len(self._delta_suffixes) > 128:
             self._delta_suffixes.pop(next(iter(self._delta_suffixes)))
-        if codex_delta:
-            return {**event, "params": {**params, target: delta}}
-        return {**event, "event": {**stream, "delta": {**payload, target: delta}}}
+        return with_delta(delta)
 
-    def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
+    def _queue_raw_event(self, event: dict[str, Any], direction: str) -> None:
         from datetime import datetime, timezone
 
+        self._seq += 1
+        self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
+            "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
+            "direction": direction, "event": _redact_run_token(event, self._run_token),
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+
+    def _finish_delta_streams(self, event: dict[str, Any] | None = None) -> None:
+        method = (event or {}).get("method")
+        kind = (event or {}).get("type")
+        native = (event or {}).get("event")
+        keys = []
+        if event is None or kind in ("team_run_finished", "result"):
+            keys = list(self._delta_suffixes)
+        elif method in ("item/completed", "turn/completed"):
+            params = (event or {}).get("params") or {}
+            thread_id = str(params.get("threadId"))
+            if method == "item/completed":
+                item_id = (params.get("item") or {}).get("id")
+                if item_id:
+                    keys = [key for key in self._delta_suffixes
+                            if key[0] == "codex" and key[1] == thread_id and key[3] == str(item_id)]
+            else:
+                turn_id = (params.get("turn") or {}).get("id") or params.get("turnId")
+                if turn_id:
+                    keys = [key for key in self._delta_suffixes if key[:3] == ("codex", thread_id, str(turn_id))]
+        elif isinstance(native, dict) and native.get("type") in ("content_block_start", "content_block_stop", "message_stop"):
+            parent_id = str((event or {}).get("parent_tool_use_id"))
+            keys = [key for key in self._delta_suffixes
+                    if key[:2] == ("claude", parent_id)
+                    and (native.get("type") == "message_stop" or key[2] == str(native.get("index")))]
+        for key in keys:
+            _, tail = self._delta_suffixes.pop(key)
+            self._queue_raw_event(tail, "inbound")
+
+    def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
         if self.turn_changes is not None and not str(event.get("type", "")).startswith("team_"):
             self.turn_changes.observe(event)
         if self.payload["engine"] == "codex":
@@ -767,15 +808,12 @@ class RawEventSink(MessageSink):
         with self._lock:
             if self._raw_finished:
                 return
+            self._finish_delta_streams(event)
             if event.get("type") == "team_run_finished":
                 self._raw_finished = True
             if event.get("type") in ("team_run_finished", "result", "control_request", "control_response", "error") or event.get("method") in ("turn/completed", "error"):
                 self._urgent_seq = self._seq + 1
-            self._seq += 1
-            self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
-                "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
-                "direction": direction, "event": _redact_run_token(self._redact_delta(event), self._run_token),
-                "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+            self._queue_raw_event(self._redact_delta(event), direction)
         self._wake.set()
 
     def interaction(self, request_id: Any, kind: str, request: dict[str, Any], *, status: str) -> None:
@@ -849,6 +887,8 @@ class RawEventSink(MessageSink):
                     return
 
     def close(self) -> None:
+        with self._lock:
+            self._finish_delta_streams()
         self._stop.set()
         self._wake.set()
         self._thread.join(35)
