@@ -7,7 +7,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, LayoutGrid, X, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
 
@@ -129,21 +129,25 @@ function FileRow({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }
 }
 
 function DeliverablesOverview({
-  identifier, files, onOpenFile, onLocate,
+  identifier, files, onLocate,
 }: {
   identifier: string;
   files: DeliverableFile[];
-  onOpenFile: (file: TeamAttachment) => void;
   onLocate?: (commentId: string) => void;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const [filter, setFilter] = useState<FileFilter>('all');
-  const scroller = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<{ fileId: string; scrollTop: number } | null>(null);
-  const openFile = (file: TeamAttachment) => {
-    returnTo.current = { fileId: file.id, scrollTop: scroller.current?.scrollTop ?? 0 };
-    onOpenFile(file);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  const [preview, setPreview] = useState<TeamAttachment | null>(null);
+  const closePreview = () => {
+    const fileId = preview?.id;
+    setPreview(null);
+    requestAnimationFrame(() => {
+      const card = Array.from(content?.querySelectorAll<HTMLElement>('[data-deliverable-id]') ?? [])
+        .find((element) => element.dataset.deliverableId === fileId);
+      card?.querySelector('button')?.focus({ preventScroll: true });
+    });
   };
   const counts: Record<FileFilter, number> = { all: files.length, image: 0, document: 0, video: 0, other: 0 };
   const groups = new Map<string | null, DeliverableFile[]>();
@@ -161,21 +165,9 @@ function DeliverablesOverview({
     <Dialog.Portal>
       <Dialog.Content className="fixed inset-0 z-[10000] flex flex-col bg-background text-[var(--text-primary)]"
         style={WINDOW_NO_DRAG_STYLE} aria-describedby={undefined}
-        onCloseAutoFocus={(event) => { if (returnTo.current) event.preventDefault(); }}
-        onOpenAutoFocus={(event) => {
-          const previous = returnTo.current;
-          const list = scroller.current;
-          if (!previous || !list) return;
-          returnTo.current = null;
-          list.scrollTop = previous.scrollTop;
-          const card = Array.from(list.querySelectorAll<HTMLElement>('[data-deliverable-id]'))
-            .find((element) => element.dataset.deliverableId === previous.fileId);
-          const button = card?.querySelector('button');
-          if (!button) return;
-          event.preventDefault();
-          button.focus({ preventScroll: true });
-        }}>
-        <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--border-default)] px-4 py-3 sm:px-6">
+        ref={setContent} data-deliverables-overview
+        onEscapeKeyDown={(event) => { if (preview) event.preventDefault(); }}>
+        <header inert={Boolean(preview)} className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--border-default)] px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <Dialog.Title className="truncate text-base font-semibold">{t('deliverables.overviewTitle', { identifier })}</Dialog.Title>
             <p className="text-xs text-[var(--text-secondary)]">{t('deliverables.summary', { count: files.length, size: size(files.reduce((bytes, file) => bytes + file.latest.size_bytes, 0)) })}</p>
@@ -192,7 +184,7 @@ function DeliverablesOverview({
             <Button type="button" size="xs" variant="secondary" tone="quiet" compact aria-label={t('action.close')}><X className="size-4" /></Button>
           </Dialog.Close>
         </header>
-        <div ref={scroller} data-deliverables-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div inert={Boolean(preview)} data-deliverables-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           {groups.size === 0 && <p className="pt-12 text-center text-sm text-[var(--text-secondary)]">{t('deliverables.empty')}</p>}
           <div className="mx-auto max-w-6xl space-y-6">
             {[...groups].reverse().map(([commentId, group]) => {
@@ -216,10 +208,10 @@ function DeliverablesOverview({
                       <div key={file.key} data-deliverable-id={file.latest.id} className="min-w-0 rounded-md border border-[var(--border-default)] p-2">
                         {fileCategory(file.latest) === 'image' ? (
                           <>
-                            <ImageCell file={file} onOpen={() => openFile(file.latest)} />
+                            <ImageCell file={file} onOpen={() => setPreview(file.latest)} />
                             <p className="mt-1 truncate text-xs" title={file.latest.filename}>{file.latest.filename}</p>
                           </>
-                        ) : <FileRow file={file} onOpen={() => openFile(file.latest)} />}
+                        ) : <FileRow file={file} onOpen={() => setPreview(file.latest)} />}
                       </div>
                     ))}
                   </div>
@@ -228,6 +220,9 @@ function DeliverablesOverview({
             })}
           </div>
         </div>
+        {preview && content && (
+          <AttachmentPreviewLayer file={preview} onClose={closePreview} portalContainer={content} />
+        )}
       </Dialog.Content>
     </Dialog.Portal>
   );
@@ -264,7 +259,7 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
   const others = files.filter((file) => fileCategory(file.latest) !== 'image').slice(0, 4);
   const viewAll = t('deliverables.viewAll', { count: files.length });
   return (
-    <Dialog.Root open={overview && !preview} onOpenChange={setOverview}>
+    <Dialog.Root open={overview} onOpenChange={setOverview}>
       <section aria-label={t('deliverables.title')}>
         <SidebarSectionHeader title={t('deliverables.title')} count={files.length} open={open} onToggle={() => setOpen((v) => !v)}
           actions={(
@@ -293,7 +288,6 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
         {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
       </section>
       {overview && <DeliverablesOverview identifier={identifier ?? ''} files={files}
-        onOpenFile={setPreview}
         onLocate={onLocate && ((commentId) => { setOverview(false); onLocate(commentId); })} />}
     </Dialog.Root>
   );

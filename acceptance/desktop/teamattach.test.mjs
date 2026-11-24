@@ -212,6 +212,10 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
   await file.click();
   const preview = page.getByRole('dialog', { name: 'acc-out-39.txt', exact: true });
   await preview.waitFor();
+  const overviewLayer = page.locator('[data-deliverables-overview]');
+  assert.equal(await overviewLayer.isVisible(), true, '打开文件后总览不可见');
+  assert.equal(await overviewLayer.locator('[data-team-preview]').count(), 1, '文件预览没有叠在总览上');
+  await page.waitForFunction(() => document.querySelector('[data-team-preview]')?.contains(document.activeElement));
   await page.keyboard.press('Escape');
   await preview.waitFor({ state: 'hidden' });
   await overview.waitFor();

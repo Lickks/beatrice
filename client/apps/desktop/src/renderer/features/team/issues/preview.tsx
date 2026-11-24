@@ -25,18 +25,20 @@ export function PreviewDialog({
   title,
   actions,
   onClose,
+  portalContainer,
   children,
 }: {
   title: string;
   /** × 左边的按钮（切源码、用系统程序打开…） */
   actions?: ReactNode;
   onClose: () => void;
+  portalContainer?: HTMLElement;
   children: ReactNode;
 }) {
   const { t } = useTranslation('teamIssues');
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
           aria-describedby={undefined}

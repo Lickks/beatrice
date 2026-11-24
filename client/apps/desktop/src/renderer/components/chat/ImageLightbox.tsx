@@ -110,6 +110,8 @@ const DRAG_CLICK_SUPPRESS_PX = 4;
 const FIT_VIEWPORT: LightboxViewport = { scale: 1, tx: 0, ty: 0 };
 
 interface ImageLightboxProps {
+  /** 嵌在对话框里时，挂在该对话框的层级和焦点范围内。 */
+  portalContainer?: HTMLElement;
   src: string;
   onClose: () => void;
   /** 直接由浏览器显示外链，不通过主进程请求图片字节。 */
@@ -333,6 +335,7 @@ function resolveStartIndexInFull(full: readonly GalleryImage[], src: string): nu
 }
 
 export function ImageLightbox({
+  portalContainer,
   src,
   onClose,
   browserImage = false,
@@ -784,8 +787,9 @@ export function ImageLightbox({
         setIndex((i) => (i - 1 + galleryItems.length) % galleryItems.length);
       }
     };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    const keyboardTarget = portalContainer ? overlayRef.current : document;
+    keyboardTarget?.addEventListener('keydown', handler as EventListener);
+    return () => keyboardTarget?.removeEventListener('keydown', handler as EventListener);
     // handleClose / gallery 都在组件生命周期内稳定(onClose 是调用方传的稳定
     // setState dispatch;gallery 由 useState 初始化后不再变)。只在挂载/卸载
     // 订阅一次是有意为之——每次渲染重订阅会带来无谓的 DOM listener 抖动。
@@ -1443,7 +1447,7 @@ export function ImageLightbox({
     </FocusScope>
   );
 
-  return createPortal(overlay, document.body);
+  return createPortal(overlay, portalContainer ?? document.body);
 }
 
 /**

@@ -122,14 +122,19 @@ const readFile = (file: PreviewFile, signal?: AbortSignal) =>
 
 type Loaded = { state: 'loading' } | { state: 'ready'; bytes: Uint8Array } | { state: 'error'; reason: string };
 
-type PreviewProps = { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence };
+type PreviewProps = {
+  file: PreviewFile;
+  onClose: () => void;
+  sequence?: PreviewSequence;
+  portalContainer?: HTMLElement;
+};
 
 export function AttachmentPreview(props: PreviewProps) {
   const { file } = props;
   return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
 }
 
-function PreviewContent({ file, onClose, sequence }: PreviewProps) {
+function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewProps) {
   const { t } = useTranslation('teamIssues');
   const projects = useTranslation('teamProjects').t;
   const declaredKind = previewKind(file.filename, file.content_type);
@@ -228,7 +233,7 @@ function PreviewContent({ file, onClose, sequence }: PreviewProps) {
   if (kind === 'image' && image)
     return (
       <>
-        <ImageLightbox src={image} onClose={onClose} browserImage={Boolean(remoteImage)} />
+        <ImageLightbox src={image} onClose={onClose} browserImage={Boolean(remoteImage)} portalContainer={portalContainer} />
         {sequence && <SequenceNav sequence={sequence} floating />}
       </>
     );
@@ -311,6 +316,7 @@ function PreviewContent({ file, onClose, sequence }: PreviewProps) {
     <PreviewDialog
       title={file.filename}
       onClose={onClose}
+      portalContainer={portalContainer}
       actions={
         <>
           {sequence && <SequenceNav sequence={sequence} />}

@@ -162,6 +162,19 @@ test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完�
     return [image.naturalWidth, image.naturalHeight];
   }), [2560, 1800]);
   await page.keyboard.press('Escape');
+  await viewer.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: /查看全部/ }).click();
+  const overview = page.locator('[data-deliverables-overview]');
+  await overview.getByRole('button', { name, exact: true }).click();
+  const lightbox = overview.locator('[data-lightbox-layer]');
+  await lightbox.waitFor();
+  assert.equal(await overview.isVisible(), true, '打开图片后总览不可见');
+  await page.waitForFunction(() => document.querySelector('[data-lightbox-layer]')?.contains(document.activeElement));
+  await page.keyboard.press('Escape');
+  await lightbox.waitFor({ state: 'hidden' });
+  assert.equal(await overview.isVisible(), true, 'Esc 同时关闭了图片预览和总览');
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'hidden' });
 });
 
 test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不用点开），点缩略图看大图，Esc 关；非图片仍是文件卡片'), async () => {

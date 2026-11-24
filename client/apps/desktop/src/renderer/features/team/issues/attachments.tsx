@@ -287,12 +287,17 @@ export function AttachmentTray({
 }
 
 /** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单等），在这里截住 */
-export function AttachmentPreviewLayer({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
+export function AttachmentPreviewLayer(props: {
+  file: PreviewFile;
+  onClose: () => void;
+  sequence?: PreviewSequence;
+  portalContainer?: HTMLElement;
+}) {
   const stop = (e: SyntheticEvent) => e.stopPropagation();
   return (
     <div className="contents" onClick={stop} onContextMenu={stop} onKeyDown={stop} onPointerUp={stop} onMouseDown={stop}>
       <Suspense fallback={null}>
-        <AttachmentPreview file={file} onClose={onClose} sequence={sequence} />
+        <AttachmentPreview {...props} />
       </Suspense>
     </div>
   );
