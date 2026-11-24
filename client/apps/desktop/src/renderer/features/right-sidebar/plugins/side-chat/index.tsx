@@ -132,7 +132,7 @@ function SideChatTabBody({
     const off = onPatch((id, patch) => {
       if (id !== sessionId) return;
       if (patch.userSendAt) setSent(true);
-      if (patch.source === 'desktop') setSaved(true);
+      if (patch.source === 'desktop' || patch.source === 'orca-side-chat') setSaved(true);
     });
     void sessionService
       .get(sessionId)

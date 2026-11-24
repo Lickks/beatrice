@@ -4,6 +4,8 @@ import { acc, accName, app, closeMenus, deleteSession, detach, ensureFixtureProj
 test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), async () => {
   const { page } = await app();
   let id;
+  let startedInInbox;
+  const taskList = page.getByRole('button', { name: '任务列表', exact: true });
   try {
     await closeMenus(page);
     const workspace = await ensureFixtureProject(page);
@@ -11,9 +13,9 @@ test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), a
     await waitSessionIdle(page, id);
     const inbox = page.getByTestId('solo-task-inbox');
     const row = () => inbox.locator(`[data-session-id="${id}"]`);
-    const taskList = page.getByRole('button', { name: '任务列表', exact: true });
     const openInbox = () => press(page.getByRole('button', { name: '收件箱', exact: true }).first());
-    await openInbox();
+    startedInInbox = await taskList.isVisible();
+    if (!startedInInbox) await openInbox();
     await row().locator('xpath=../..').getByRole('button', { name: '稍后处理', exact: true }).click();
     await inbox.getByRole('button', { name: '一小时后', exact: true }).click();
     await press(taskList);
@@ -24,7 +26,7 @@ test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), a
     await row().click({ button: 'right' });
     await press(page.getByRole('menuitem', { name: '归档', exact: true }).first());
     const dialog = page.getByRole('alertdialog');
-    if (await dialog.isVisible()) await press(dialog.getByRole('button', { name: /归档/ }).last());
+    if (await dialog.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false)) await press(dialog.getByRole('button', { name: /归档/ }).last());
     await press(inbox.getByRole('button', { name: /^已归档/ }));
     const restore = row().locator('xpath=../..').getByRole('button', { name: '恢复任务' });
     await restore.click();
@@ -33,6 +35,7 @@ test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), a
   } finally {
     try {
       if (id) await deleteSession(page, id);
+      if (startedInInbox === false && await taskList.isVisible()) await press(taskList);
     } finally {
       await detach();
     }

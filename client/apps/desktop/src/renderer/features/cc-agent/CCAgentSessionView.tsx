@@ -202,6 +202,8 @@ import {
   type MessageDeliveryMode,
   type QueuedMessage,
 } from '@/lib/makerChatStore';
+import { ensureHydrated, getBucket, setActiveTab } from '@/features/right-sidebar/store';
+import { requestRightSidebarVisibility } from '@/features/right-sidebar/lib/sidebarCommands';
 import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { openBackgroundTasksTab } from '@/features/right-sidebar/lib/openBackgroundTasksTab';
 import { openSubagentsTab } from '@/features/right-sidebar/lib/openSubagentsTab';
@@ -4547,12 +4549,23 @@ export function CCAgentSessionView({
           }
         }}
       >
-        {canNavigateSession && session?.source === 'desktop' && session.parentSessionId && !session.forkedAtMessageId && (
+        {canNavigateSession && session?.source === 'orca-side-chat' && session.parentSessionId && !session.forkedAtMessageId && (
           <div className="flex min-w-0 shrink-0 items-center border-b border-border/40 px-3 py-1">
             <button type="button" className="truncate text-xs text-muted-foreground underline-offset-2 hover:underline"
               onClick={() => {
                 const parentId = session.parentSessionId;
-                if (parentId) void resolveSessionRoute(parentId).then((route) => navigate(route));
+                if (!parentId || !sessionId) return;
+                const requestVersion = ++sessionNavigationVersionRef.current;
+                void Promise.all([resolveSessionRoute(parentId), ensureHydrated(parentId)]).then(async ([route]) => {
+                  if (sessionNavigationVersionRef.current !== requestVersion) return;
+                  const tab = getBucket(parentId).tabs.find((entry) =>
+                    entry.kind === 'side-chat' && entry.state && typeof entry.state === 'object' &&
+                    'sessionId' in entry.state && entry.state.sessionId === sessionId);
+                  if (tab) await setActiveTab(parentId, tab.id);
+                  if (sessionNavigationVersionRef.current !== requestVersion) return;
+                  navigate(route);
+                  if (tab) requestRightSidebarVisibility('open', { sessionId: parentId });
+                }).catch((error) => log.warn('failed to open linked side chat origin', error));
               }}>
               {t('rightSidebar.tabs.sideChat.openOrigin', { defaultValue: 'Open the source conversation' })}
             </button>

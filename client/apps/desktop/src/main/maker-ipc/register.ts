@@ -11349,13 +11349,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         sql`json_valid(${rightSidebarTabs.state}) AND json_extract(${rightSidebarTabs.state}, '$.sessionId') = ${sessionId}`,
       );
       const [tab] = await db.select({ id: rightSidebarTabs.id }).from(rightSidebarTabs).where(matchesTab).limit(1);
-      if (!tab) return { archived: false };
       const [linked] = await db.select({ id: sessions.id }).from(sessions).where(and(
         eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId),
-        eq(sessions.source, 'desktop'), eq(sessions.status, 'active'),
+        eq(sessions.source, 'orca-side-chat'), eq(sessions.status, 'active'),
         sql`EXISTS (SELECT 1 FROM ${orcaTeams} WHERE ${orcaTeams.leadSessionId} = ${sessionId})`,
       )).limit(1);
       if (!linked) return { archived: false };
+      if (!tab) throwIpcError('PRECONDITION_FAILED', 'The side chat relationship changed');
       if (epoch !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', 'The account changed');
       const assertCurrent = await captureOrcaTaskAuthority(sessionId, false);
       const team = await getActiveTeamByLead(sessionId);
@@ -11365,7 +11365,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       await assertCurrent();
       const updated = await db.update(sessions).set({ status: 'archived', pinnedAt: null })
         .where(and(
-          eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId), eq(sessions.status, 'active'),
+          eq(sessions.id, sessionId), eq(sessions.parentSessionId, parentSessionId),
+          eq(sessions.source, 'orca-side-chat'), eq(sessions.status, 'active'),
           sql`NOT EXISTS (SELECT 1 FROM ${orcaTeams} WHERE
             ${orcaTeams.leadSessionId} = ${sessionId} AND ${orcaTeams.status} = 'active')`,
         )).returning({ id: sessions.id });
@@ -11926,14 +11927,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const orcaLifecycleService = createOrcaLifecycleService({
     promoteLeadSideChat: async (id) => {
       const changed = await getDbClient().drizzle.update(sessions)
-        .set({ source: 'desktop' })
+        .set({ source: 'orca-side-chat' })
         .where(and(
           eq(sessions.id, id), eq(sessions.source, 'side-chat'), eq(sessions.status, 'active'),
           sql`(${sessions.sdkSessionId} IS NOT NULL OR ${sessions.forkedAtMessageId} IS NOT NULL)`,
         )).returning({ id: sessions.id });
       if (changed.length) {
         broadcastSessionCreated(id);
-        broadcastSessionPatched(id, { source: 'desktop' });
+        broadcastSessionPatched(id, { source: 'orca-side-chat' });
       }
     },
     getActiveTeamByLead,

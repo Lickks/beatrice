@@ -367,6 +367,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
         await (assertCurrent ? deps.sendWorkerReadyPlaceholder(ready, assertCurrent) : deps.sendWorkerReadyPlaceholder(ready));
       }
       await assertCurrent?.();
+      await deps.promoteLeadSideChat?.(params.leadSessionId);
       deps.broadcastSessionCreated(created.workerSessionId);
       deps.broadcastOrcaWorkerChanged(params.leadSessionId);
       return {

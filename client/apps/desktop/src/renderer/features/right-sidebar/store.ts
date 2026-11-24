@@ -1120,6 +1120,10 @@ export async function closeTab(
     }
     if (plugin?.onBeforeClose) {
       try {
+        if (tab.kind === 'side-chat') {
+          await pendingTabCreates.get(tabId);
+          await settleTabStateWrites(sessionId, tabId);
+        }
         const shouldContinue = await plugin.onBeforeClose(tab.state, { tabId, sessionId });
         if (shouldContinue === false) return;
       } catch (err) {

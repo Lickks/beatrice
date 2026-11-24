@@ -3603,7 +3603,9 @@ function ExpandedView({
             <SoloTaskInbox
               key={sidebarSettingsSnapshot.dataOwnerId}
               owner={sidebarSettingsSnapshot.dataOwnerId}
-              sessions={allSessionsForAttention.filter((session) =>
+              sessions={sidebarSessionsWithHiddenProjectsAsDialogues(
+                allSessionsForAttention, hiddenProjectKeys, localPlatform,
+              ).filter((session) =>
                 !isOrcaWorkerSession(session) && session.source !== 'side-chat' &&
                 (!vendorPredicate || vendorPredicate(session)) &&
                 (!filter.projectsAsSet || filter.projectsAsSet.has(

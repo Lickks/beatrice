@@ -15,6 +15,7 @@ export const SESSION_SOURCES = [
   'plugin',
   'warmup',
   'side-chat',
+  'orca-side-chat',
 ] as const;
 
 export type SessionSource = (typeof SESSION_SOURCES)[number];
@@ -61,6 +62,7 @@ export const DESKTOP_VISIBLE_SESSION_SOURCES: SessionSource[] = [
   'review',
   'shared',
   'plugin',
+  'orca-side-chat',
 ];
 
 /**

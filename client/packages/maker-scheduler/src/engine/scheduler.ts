@@ -410,7 +410,7 @@ export class Scheduler extends EventEmitter {
   private readonly validateTargetSession?: SchedulerOptions['validateTargetSession'];
   private readonly passive: boolean;
   private lastDbSyncAt = 0;
-  private readonly outstandingStorage = new Map<string, Set<Promise<unknown>>>();
+  private readonly outstandingStorage = new Map<string, Map<Promise<unknown>, number>>();
   private readonly storageRecoveryProbedAt = new Map<string, number>();
   private readonly storageRecoveredAt = new Map<string, number>();
   private readonly replannedRunStart = new Map<string, number>();
@@ -667,7 +667,7 @@ export class Scheduler extends EventEmitter {
   private async boundedStorage<T>(operation: string, read: boolean, run: () => Promise<T>): Promise<T> {
     let pending = this.outstandingStorage.get(operation);
     if (!pending) {
-      pending = new Set();
+      pending = new Map();
       this.outstandingStorage.set(operation, pending);
     }
     const regularLimit = read ? MAX_OUTSTANDING_READS : 1;
@@ -675,18 +675,26 @@ export class Scheduler extends EventEmitter {
       const now = this.clock.now();
       const lastProbe = this.storageRecoveryProbedAt.get(operation);
       const recovered = this.storageRecoveredAt.get(operation);
-      const canProbe = pending.size < regularLimit + MAX_STORAGE_RECOVERY_PROBES &&
-        (lastProbe === undefined || now - lastProbe >= STORAGE_RECOVERY_PROBE_INTERVAL_MS ||
-          (recovered !== undefined && recovered >= lastProbe));
+      const canProbe = lastProbe === undefined || now - lastProbe >= STORAGE_RECOVERY_PROBE_INTERVAL_MS ||
+        (recovered !== undefined && recovered >= lastProbe);
       if (!canProbe) throw new SchedulerStorageTimeout(operation);
+      if (pending.size >= regularLimit + MAX_STORAGE_RECOVERY_PROBES) {
+        const oldest = pending.entries().next().value;
+        if (!oldest || now - oldest[1] < STORAGE_RECOVERY_PROBE_INTERVAL_MS * 2) {
+          throw new SchedulerStorageTimeout(operation);
+        }
+        // The host transport has already had two probe intervals to finish it.
+        // Retire its slot and make one bounded probe instead of blocking all future ticks.
+        pending.delete(oldest[0]);
+      }
       this.storageRecoveryProbedAt.set(operation, now);
     }
     const calls = pending;
     const request = Promise.resolve().then(run);
-    calls.add(request);
+    calls.set(request, this.clock.now());
     const settled = () => {
       calls.delete(request);
-      if (calls.size === 0) {
+      if (calls.size === 0 && this.outstandingStorage.get(operation) === calls) {
         this.outstandingStorage.delete(operation);
         this.storageRecoveryProbedAt.delete(operation);
         this.storageRecoveredAt.delete(operation);
@@ -783,7 +791,6 @@ export class Scheduler extends EventEmitter {
       if (this.tickGeneration !== generation) return;
       if (settled && this.pendingSweepReplans.get(scheduleId) === marker) {
         this.pendingSweepReplans.delete(scheduleId);
-        this.emitEvent({ type: 'changed', scheduleId });
       }
     }
     if (this.tickGeneration !== generation) return;
@@ -2140,7 +2147,10 @@ export class Scheduler extends EventEmitter {
         if (this.tickGeneration !== generation) return;
         // The write may settle after its observer times out. Retain its affected IDs
         // so the next tick can restore the cadence without repeating the write.
-        for (const scheduleId of affected) this.pendingSweepReplans.set(scheduleId, Symbol());
+        for (const scheduleId of new Set(affected)) {
+          this.pendingSweepReplans.set(scheduleId, Symbol());
+          this.emitEvent({ type: 'changed', scheduleId });
+        }
       });
     } catch (err) {
       this.logger?.warn?.('scheduler: stale running-run sweep failed', err);
@@ -2181,6 +2191,7 @@ export class Scheduler extends EventEmitter {
       if (updated.status === 'active') {
         this.activeSchedules.set(scheduleId, updated);
       }
+      this.emitEvent({ type: 'changed', scheduleId });
       this.logger?.info?.('scheduler: rescheduled orphaned claim after sweep', {
         scheduleId,
         nextFireAt: next,
