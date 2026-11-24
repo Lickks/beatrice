@@ -570,6 +570,7 @@ def brief(
     flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
     handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
     bound_step: str = "", moved_by: str = "", terminal: bool = False,
+    status_info: Callable[[str], tuple[str, str]] | None = None,
 ) -> str:
     """工作流说明（Multica issueworkflow.Brief）。
 
@@ -622,13 +623,27 @@ def brief(
     out.append("\nStatuses in this workflow:\n")
     for s in flow.steps:
         line = f"- `{s['status_key']}`"
-        if (n := name(s["status_key"])) != s["status_key"]:
+        key = s["status_key"]
+        if (n := name(key)) != key:
             line += f" {n}"
+        category, description = status_info(key) if status_info else (key, "")
+        if category in ("done", "closed") or key == "cancelled":
+            line += " (completed)" if category == "done" else " (cancelled)"
+        if description := _brief_line(description):
+            line += f" — {description}"
         if handler_name is not None and (who := _brief_line(handler_name(s))):
             line += f" — hands off to {who}"
         if s["status_key"] == status_key:
             line += "   ← current"
         out.append(line + "\n")
+        destination = s.get("next_status_key") or (
+            flow.next_status(key) if hands_off(s) and category not in ("done", "closed") and key != "cancelled" else ""
+        )
+        routes = [f"{label} `{target}`" for label, target in (
+            ("next", destination), ("send back", s.get("back_status_key"))
+        ) if target]
+        if routes:
+            out.append(f"  Routes: {', '.join(routes)}.\n")
     if step_moved:
         return "".join(out)
     if observer:
@@ -664,7 +679,7 @@ def brief(
         out.append(f"Needs changes  → {_status_cmd(ident, back)}{hands_off_to(back)}\n")
     if flow.has("blocked"):
         out.append(f"Can't proceed  → {_status_cmd(ident, 'blocked')} plus who unblocks it and what they must do "
-                   "(unblock_owner_type / unblock_owner_id / unblock_ask) or waiting_issue_id, then comment why\n")
+                   "(unblock_owner_type / unblock_owner_id / unblock_ask) or waiting_issue_ids, then comment why\n")
     elif back:
         out.append("Can't proceed  → comment why, then run Needs changes\n")
     else:
@@ -693,8 +708,13 @@ def _step_handler_name(session: Session, project: tm.TeamProject | None) -> Call
 def issue_brief(session: Session, flow: Flow, project: tm.TeamProject | None, issue: Any, *, status_key: str,
                 observer: bool = False, bound_step: str = "") -> str:
     catalog = status_map(session, issue.space_id)
+
+    def status_info(key: str) -> tuple[str, str]:
+        row = catalog.get(key)
+        return (row.category, row.description or "") if row else ("", "")
+
     return brief(
-        flow, project_name=project.title if project else "", status_key=status_key,
+        flow, project_name=project.title if project else "", status_key=status_key, status_info=status_info,
         ident=identifier(session, issue) if getattr(issue, "number", None) else
         f"{_prefix(session, issue.space_id)}-123",
         status_name=lambda k: catalog[k].name if k in catalog else k,

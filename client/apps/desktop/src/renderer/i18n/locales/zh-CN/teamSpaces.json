@@ -1,8 +1,25 @@
 {
+  "guest": {
+    "projects": "获邀项目",
+    "manageProjects": "管理可访问的项目",
+    "demote": "将 {{name}} 设为访客将收回其原有的团队权限。",
+    "save": "保存访问范围",
+    "notifications": "通知",
+    "noNotices": "暂无通知",
+    "noIssues": "暂无任务",
+    "loadFailed": "加载失败，点击重试",
+    "search": "搜索获邀项目内的任务",
+    "comment": "写评论",
+    "send": "发送",
+    "subscribe": "关注任务",
+    "unsubscribe": "取消关注",
+    "employee": "数字员工"
+  },
   "common": {
     "cancel": "取消"
   },
   "roles": {
+    "guest": "访客",
     "owner": "所有者",
     "admin": "管理员",
     "member": "成员"
@@ -106,6 +123,7 @@
     "noMatches": "没有匹配的成员。",
     "changeRole": "更改角色",
     "roleDesc": {
+      "guest": "查看和讨论指定项目。",
       "owner": "完全访问权限，可管理所有设置",
       "admin": "管理成员与设置",
       "member": "创建并处理任务"

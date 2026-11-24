@@ -36,6 +36,7 @@ from awb_cp.team.core import (
     can_invoke_employee,
     display_name,
     iso,
+    iso_after,
     member_role,
     new_id,
     ok,
@@ -56,6 +57,17 @@ WORKING = ("dispatched", "running")
 # ---------------------------------------------------------------------------
 # 视图
 # ---------------------------------------------------------------------------
+
+
+COLLABORATION_MODES = ("leader", "direct")
+DIRECT_DAILY_MAX = 20
+DIRECT_PAIR_MAX = 6
+
+
+def _collaboration_mode(value: Any) -> str:
+    if value not in COLLABORATION_MODES:
+        raise TeamError("collaboration_mode must be leader or direct", "team_squad_invalid")
+    return value
 
 
 def _member_rows(session: Session, squad: tm.TeamSquad) -> list[tm.TeamSquadMember]:
@@ -85,6 +97,7 @@ def squad_view(session: Session, squad: tm.TeamSquad) -> dict[str, Any]:
         "name": squad.name,
         "description": squad.description,
         "instructions": squad.instructions,
+        "collaboration_mode": squad.collaboration_mode,
         "avatar": squad.avatar,
         "leader_id": squad.leader_id,
         "leader_name": _who(session, ACTOR_EMPLOYEE, squad.leader_id),
@@ -198,6 +211,7 @@ def create_squad(session: Session, space_id: str, user_id: str, body: dict[str, 
     squad = tm.TeamSquad(id=new_id("tsq"), space_id=space_id, name=name,
                          description=_text(body.get("description"), "description", LONG_TEXT_MAX),
                          instructions=_text(body.get("instructions"), "instructions", LONG_TEXT_MAX),
+                         collaboration_mode=_collaboration_mode(body.get("collaboration_mode", "leader")),
                          avatar=_avatar(body.get("avatar")), leader_id=leader.user_id, creator_id=user_id,
                          created_at=now, updated_at=now)
     session.add(squad)
@@ -227,7 +241,7 @@ def copy_squad(ctx: TeamContext, session: Session, squad: tm.TeamSquad, user_id:
     leader = copy_of(squad.leader_id)
     view = create_squad(session, space_id, user_id, {
         "name": squad.name, "description": squad.description, "instructions": squad.instructions,
-        "avatar": squad.avatar, "leader_id": leader.user_id})
+        "avatar": squad.avatar, "leader_id": leader.user_id, "collaboration_mode": squad.collaboration_mode})
     new = session.get(tm.TeamSquad, view["id"])
     for m in session.scalars(select(tm.TeamSquadMember).where(tm.TeamSquadMember.squad_id == squad.id)
                              .order_by(tm.TeamSquadMember.created_at)):
@@ -253,6 +267,8 @@ def update_squad(session: Session, squad: tm.TeamSquad, user_id: str, body: dict
             setattr(squad, field, _text(body[field], field, LONG_TEXT_MAX))
     if "avatar" in body:
         squad.avatar = _avatar(body["avatar"])
+    if "collaboration_mode" in body:
+        squad.collaboration_mode = _collaboration_mode(body["collaboration_mode"])
     if body.get("leader_id") and body["leader_id"] != squad.leader_id:
         leader = _wireable_employee(session, squad.space_id, body["leader_id"], user_id, "leader")
         if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, leader.user_id)) is None:
@@ -618,6 +634,9 @@ def build_briefing(session: Session, squad: tm.TeamSquad, owns_issue_status: boo
         status = STATUS_OWNED if owns_issue_status else STATUS_NOT_OWNED
     out = PROTOCOL_HEADER + "\n" + status + "\n\n" + HARD_RULES
     out += "\n\n" + build_roster(session, squad)
+    if squad.collaboration_mode == "direct":
+        out += ("\n\n[Direct handoff] Assign the first member. They can explicitly @ the next member. "
+                "Take back stalled handoffs and keep responsibility for the issue status.")
     instructions = (squad.instructions or "").strip()
     if instructions:
         out += f"\n\n## Squad Instructions ({squad.name})\n\n{instructions}"
@@ -645,11 +664,110 @@ def leader_squad_for_issue(session: Session, issue: tm.TeamIssue, employee_id: s
     return squad
 
 
+def squad_for_member_run(session: Session, issue: tm.TeamIssue, run: tm.TeamRun | None) -> tm.TeamSquad | None:
+    if run is None or run.is_leader or run.issue_id != issue.id or run.space_id != issue.space_id:
+        return None
+    candidate = (run.context_json or {}).get("handoff_squad_id")
+    source = run
+    seen: set[str] = set()
+    while not candidate and source and source.issue_id == issue.id and source.space_id == issue.space_id:
+        if source.id in seen or len(seen) >= 64:
+            break
+        seen.add(source.id)
+        if source.is_leader:
+            candidate = source.squad_id
+            break
+        source = session.get(tm.TeamRun, source.delegated_from_run_id) if source.delegated_from_run_id else None
+    if not candidate and issue.assignee_type == ACTOR_SQUAD:
+        candidate = issue.assignee_id
+    squad = session.get(tm.TeamSquad, candidate) if candidate else None
+    if not squad or squad.space_id != issue.space_id or squad.archived_at or squad.leader_id == run.employee_id:
+        return None
+    if not session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, run.employee_id)):
+        return None
+    return squad
+
+
+def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad: tm.TeamSquad,
+                  mentions: list[Any], targets: list[Any], blocked: list[dict[str, str]],
+                  originator: str | None, trigger: Any) -> tuple[list[Any], list[dict[str, str]]]:
+    from awb_cp.team.triggers import Target
+
+    if any(m.type in (ACTOR_SQUAD, "all") for m in mentions):
+        return targets, blocked
+    employee_mentions = [m for m in mentions if m.type == ACTOR_EMPLOYEE]
+    if not employee_mentions and any(m.type == ACTOR_MEMBER for m in mentions):
+        return targets, blocked
+    if any(m.id == squad.leader_id for m in employee_mentions):
+        return targets, blocked
+    inside = [t for t in targets if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, t.employee.user_id))]
+    if targets and len(inside) != len(targets):
+        return targets, blocked
+    reason = "missing_recipient"
+    if inside:
+        A = tm.TeamActivity
+        history = [row for row in session.scalars(select(A).where(
+            A.issue_id == issue.id, A.action == "squad_member_handoff", A.created_at >= iso_after(-86400)
+        )) if row.details_json.get("squad_id") == squad.id and row.details_json.get("reason") == "direct"]
+        reason = "daily_limit" if len(history) + len(inside) > DIRECT_DAILY_MAX else ""
+        if not reason and any(sum(
+            {row.actor_id, row.details_json.get("to")} == {run.employee_id, t.employee.user_id}
+            for row in history
+        ) >= DIRECT_PAIR_MAX for t in inside):
+            reason = "pair_limit"
+        if not reason:
+            for target in inside:
+                target.source = "squad_handoff_direct"
+                target.handoff_squad_id = squad.id
+                target.handoff_reason = "direct"
+            return targets, blocked
+    elif employee_mentions:
+        reason = "recipient_unavailable"
+    leader = trigger._space_employee(session, issue.space_id, squad.leader_id)
+    if leader is None or leader.archived_at or trigger._gate(session, leader, ACTOR_EMPLOYEE, run.employee_id, originator):
+        return [], blocked
+    return [Target(leader, "squad_handoff_return", squad.id, [(ACTOR_SQUAD, squad.id)],
+                   handoff_squad_id=squad.id, handoff_reason=reason)], blocked
+
+
+def _failed_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None:
+    if run.status != "failed" or not run.issue_id:
+        return
+    issue = session.get(tm.TeamIssue, run.issue_id)
+    squad = squad_for_member_run(session, issue, run) if issue else None
+    if not squad or squad.collaboration_mode != "direct":
+        return
+    from awb_cp.team.issues import is_terminal
+
+    if is_terminal(session, issue.space_id, issue.status):
+        return
+    leader = ctx.services["triggers"]._space_employee(session, issue.space_id, squad.leader_id)
+    if not leader or leader.archived_at or not can_invoke_employee(
+            session, leader, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
+            originator_user_id=run.originator_user_id):
+        return
+    result = ctx.services["runs"].enqueue(
+        session, employee_id=leader.user_id, kind="issue", trigger_source="squad_handoff_return",
+        issue_id=issue.id, is_leader=True, squad_id=squad.id, delegated_from_run_id=run.id,
+        originator_user_id=run.originator_user_id, handoff_note="A squad member's run failed. Review the work and resolve the handoff.",
+    )
+    if result.get("run_id"):
+        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_EMPLOYEE,
+                        actor_id=run.employee_id, action="squad_member_handoff",
+                        details={"squad_id": squad.id, "to": leader.user_id, "reason": "run_failed"})
+
+
 def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
     squad = leader_squad(session, run)
-    if squad is None:
-        return None
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+    if squad is None:
+        squad = squad_for_member_run(session, issue, run) if issue else None
+        if squad is None or squad.collaboration_mode != "direct":
+            return None
+        return ("[Squad member brief] You work as a member of this squad. "
+                "When your part finishes, explicitly @ the next member or the person whose reply you require. "
+                "Use the roster mentions. The leader owns task status.\n" +
+                build_roster(session, squad) + "\n" + (squad.instructions or ""))
     owns = issue is not None and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id
     from awb_cp.team.workflows import has_project_workflow
 
@@ -834,12 +952,14 @@ def register_tools(ctx: TeamContext) -> None:
     @tool("squad_update", "Update a squad (multica squad update). Allowed when your owner created the squad or is a "
           "team-space owner / admin.", {
               "squad_id": squad_ref, "name": _p("string", "Name"), "description": _p("string", "Description"),
-              "instructions": _p("string", "Squad instructions given only to the leader"),
+              "instructions": _p("string", "Squad instructions for the leader and direct-handoff members."),
+              "collaboration_mode": _p("string", "leader: leader coordinates; direct: members can hand off directly.",
+                                       enum=list(COLLABORATION_MODES)),
               "leader": _p("string", "New leader employee id or name"), "avatar_url": _p("string", "Avatar")},
           ("squad_id",))
     def squad_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         squad = _squad_ref(session, ident, args["squad_id"])
-        body = {k: args[k] for k in ("name", "description", "instructions") if k in args}
+        body = {k: args[k] for k in ("name", "description", "instructions", "collaboration_mode") if k in args}
         if "avatar_url" in args:
             body["avatar"] = args["avatar_url"]
         if "leader" in args:
@@ -921,6 +1041,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["prompts"].register_brief_extension(brief_extension)
     ctx.services["prompts"].register_turn_extension(turn_extension)
     ctx.services["triggers"].employee_comment_routes.append(make_leader_route(ctx))
+    ctx.bus.on("run.ended", lambda session, run: _failed_handoff(ctx, session, run))
     register_tools(ctx)
 
     @router.get("/v1/spaces/{space_id}/squads")

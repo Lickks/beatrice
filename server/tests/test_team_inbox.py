@@ -845,3 +845,29 @@ def test_muting_squad_handoffs_keeps_human_mentions_and_replies() -> None:
     human = e.comment(issue_id, "Request", e.alice)["id"]
     response = leader_post(m("employee", member), parent=human)
     assert response in {row["details"].get("comment_id") for row in e.inbox(e.bob)}
+
+
+def test_muting_a_called_in_squad_drops_dispatch_but_keeps_human_reply() -> None:
+    e = Env()
+    lead, worker = e.employee(), e.employee()
+    squad = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "Review", "leader_id": lead})
+    e.req("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": worker})
+    issue = e.issue(assignee_type="member", assignee_id=e.alice["id"])
+    for user in (e.bob, e.carol):
+        e.req("POST", f"/issues/{issue['id']}/subscribe", user)
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"squad_handoffs": "muted"}})
+    invoked = e.comment(issue["id"], m("squad", squad["id"]))
+    with e.h.ctx.session() as session:
+        run = session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue["id"],
+                                                       tm.TeamRun.employee_id == lead)).one()
+        assert run.trigger_comment_id == invoked["id"]
+        create = e.h.ctx.services["comments"].create_comment
+        dispatch = create(session, e.h.ctx, issue_id=issue["id"], actor_type="employee", actor_id=lead,
+                          content=f"{m('employee', worker)} review", run_id=run.id).id
+        reply = create(session, e.h.ctx, issue_id=issue["id"], actor_type="employee", actor_id=lead,
+                       content="I am reviewing this", run_id=run.id, parent_id=invoked["id"]).id
+    bob = {row["details"].get("comment_id") for row in e.inbox(e.bob)}
+    carol = {row["details"].get("comment_id") for row in e.inbox(e.carol)}
+    assert reply in bob and dispatch not in bob
+    assert {reply, dispatch} <= carol

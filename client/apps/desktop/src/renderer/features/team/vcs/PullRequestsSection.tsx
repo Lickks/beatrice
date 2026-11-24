@@ -119,6 +119,12 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
 
   const prs = data?.pull_requests ?? [];
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;
+  if (!prs.length) {
+    return <div className="flex min-w-0 items-center gap-1">
+      <LinkPopover base={base} onLinked={setData} compact />
+      <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
+    </div>;
+  }
 
   return (
     <section aria-label={t('pr.title')}>
@@ -136,15 +142,11 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
       />
       {open && (
         <div className="pl-2">
-          {prs.length === 0 ? (
-            <p className="text-xs text-[var(--text-secondary)]">{t('pr.empty')}</p>
-          ) : (
-            <ul className="flex flex-col gap-0.5">
-              {prs.map((pr) => (
-                <PullRequestRow key={pr.id} pr={pr} issueId={issueId} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
-              ))}
-            </ul>
-          )}
+          <ul className="flex flex-col gap-0.5">
+            {prs.map((pr) => (
+              <PullRequestRow key={pr.id} pr={pr} issueId={issueId} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
+            ))}
+          </ul>
           {data && <AutoCompleteLine autoComplete={data.auto_complete} onEnable={() => void setDisabled(false)} />}
         </div>
       )}
@@ -231,8 +233,10 @@ function PullRequestRow({
 function LinkPopover({
   base,
   onLinked,
+  compact,
 }: {
   base: string;
+  compact?: boolean;
   onLinked: (data: IssuePullRequests) => void;
 }) {
   const { t } = useTranslation('teamVcs');
@@ -269,8 +273,10 @@ function LinkPopover({
       }}
     >
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('pr.link')} className={iconButton}>
-          <Plus className="h-3.5 w-3.5" />
+        <button type="button" aria-label={t('pr.link')}
+          className={compact ? 'flex min-w-0 items-center gap-1 rounded px-1 text-xs text-muted-foreground hover:text-foreground' : iconButton}>
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          {compact && <span className="truncate">{t('pr.link')}</span>}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">

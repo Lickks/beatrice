@@ -151,7 +151,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       statuses,
       labels: labelsQ.data ?? NONE,
       properties: propertiesQ.data ?? NONE,
-      members,
+      members: members.filter((member) => member.role !== 'guest'),
       employees,
       squads,
       projects: projectsQ.data ?? NONE,

@@ -177,7 +177,7 @@ def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None, *
 
     entries.extend({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
                     "actor_id": a.actor_id, "action": a.action,
-                    "details": access.redact_duplicate_activity(a.action, a.details_json or {}, visible_duplicate_ref),
+                    "details": access.redact_activity_references(a.action, a.details_json or {}, visible_duplicate_ref),
                     "created_at": a.created_at} for a in page if isinstance(a, A))
     entries = [entry for entry in entries if entry["type"] != "activity" or
                access.activity_visible(session, issue.space_id, entry["action"], entry["details"], principals)]

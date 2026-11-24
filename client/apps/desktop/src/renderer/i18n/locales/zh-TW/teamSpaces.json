@@ -1,8 +1,25 @@
 {
+  "guest": {
+    "projects": "受邀專案",
+    "manageProjects": "管理可存取的專案",
+    "demote": "將 {{name}} 設為訪客將撤回其現有團隊權限。",
+    "save": "儲存存取範圍",
+    "notifications": "通知",
+    "noNotices": "尚無通知",
+    "noIssues": "尚無任務",
+    "loadFailed": "載入失敗，點擊重試",
+    "search": "搜尋受邀專案中的任務",
+    "comment": "寫評論",
+    "send": "傳送",
+    "subscribe": "追蹤任務",
+    "unsubscribe": "取消追蹤",
+    "employee": "數位員工"
+  },
   "common": {
     "cancel": "取消"
   },
   "roles": {
+    "guest": "訪客",
     "owner": "所有者",
     "admin": "管理員",
     "member": "成員"
@@ -106,6 +123,7 @@
     "noMatches": "沒有符合的成員。",
     "changeRole": "更改角色",
     "roleDesc": {
+      "guest": "檢視和討論指定專案。",
       "owner": "完整存取權限，可管理所有設置",
       "admin": "管理成員與設置",
       "member": "建立並處理任務"

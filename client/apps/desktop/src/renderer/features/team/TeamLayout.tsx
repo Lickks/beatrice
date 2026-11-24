@@ -69,6 +69,7 @@ import { patchPins, refreshPins, usePinList } from './query/pins';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
+import { GuestSpace } from './guests/GuestSpace';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from './nav';
@@ -291,12 +292,19 @@ export function TeamLayout() {
       {/* Team 模式下 MainLayout 不挂载：深链（含冷启动缓存的那条）由这里接 */}
       <TeamDeepLinkHost />
       {/* 团队字典挂在外壳上：所有页面、侧栏、浮动对话按 id 取名字、头像都从这一份来，页面不再自己包 */}
-      <SpaceCatalogProvider>
-        <TeamShell />
-      </SpaceCatalogProvider>
+      <TeamSpaceShell />
     </TeamQueryProvider>
   );
 }
+
+function TeamSpaceShell() {
+  const spaceId = useTeamSpaceId();
+  const spaces = useTeamSpaces();
+  const entry = spaces.spaces.find((space) => space.id === spaceId);
+  if (entry?.role === 'guest') return <GuestSpace key={spaceId} space={entry} spaces={spaces} />;
+  return <SpaceCatalogProvider><TeamShell /></SpaceCatalogProvider>;
+}
+
 
 /**
  * 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里。

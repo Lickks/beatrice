@@ -39,6 +39,7 @@ ACTOR_SYSTEM = "system"
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
 ROLE_MEMBER = "member"
+ROLE_GUEST = "guest"
 ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER)
 
 USER_KIND_HUMAN = "human"
@@ -48,6 +49,15 @@ USER_KIND_AI = "ai"
 # ---------------------------------------------------------------------------
 # 时间、id
 # ---------------------------------------------------------------------------
+
+
+def unblock_issue_ids(value: dict[str, Any] | None) -> list[str]:
+    if not value:
+        return []
+    # 单任务依赖已存在于旧数据库的 JSON 记录和历史快照。
+    if value.get("issue_id"):
+        return [value["issue_id"]]
+    return value.get("issue_ids") or [issue["issue_id"] for issue in value.get("issues", [])]
 
 
 def now_dt() -> datetime:
@@ -228,7 +238,8 @@ SUBSCRIBER_QUEUE = 256
 #: 发给本人、会改变「我属于哪些团队空间」的事件：加入 / 离开对应的空间房间
 _JOIN_EVENTS = frozenset({"space:created", "member:added"})
 _LEAVE_EVENTS = frozenset({"space:deleted", "member:removed"})
-_MEMBERSHIP_EVENTS = _JOIN_EVENTS | _LEAVE_EVENTS
+_GUEST_EVENTS = frozenset({"guest:granted", "guest:updated", "guest:scope_changed", "guest:promoted", "guest:notice"})
+_MEMBERSHIP_EVENTS = _JOIN_EVENTS | _LEAVE_EVENTS | _GUEST_EVENTS
 
 
 class Subscriber:
@@ -323,9 +334,9 @@ class EventHub:
                     targets.setdefault(sub, []).append(event)
                 if user_id and space_id:
                     for sub in subs:
-                        if event["type"] in _JOIN_EVENTS:
+                        if event["type"] in _JOIN_EVENTS or event["type"] == "guest:promoted":
                             self._join(sub, ("space", space_id))
-                        elif event["type"] in _LEAVE_EVENTS:
+                        elif event["type"] in _LEAVE_EVENTS or event["type"] == "guest:granted":
                             self._leave(sub, ("space", space_id))
         for sub, batch in targets.items():
             try:
@@ -493,8 +504,10 @@ def deadline_delay(when: str | datetime | None) -> float | None:
 #: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。范围对齐 Multica CLI；
 #: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只有运行中的员工才用得上的
 #: （唤醒的 checkin、聊天、squad_activity、目标负责人那一侧的账本 / 提问 / 上报 / 提交 / 停下、评估交结论）
-USER_TOOLS = frozenset({
-    "project_member_list", "project_member_add", "project_member_remove",
+GUEST_TOOLS = frozenset({"guest_project_list", "guest_issue_list", "guest_issue_get", "guest_issue_comment"})
+USER_TOOLS = GUEST_TOOLS | frozenset({
+    "quick_action_list", "quick_action_create", "quick_action_update", "quick_action_delete", "quick_action_run",
+    "project_activity", "project_member_list", "project_member_add", "project_member_remove",
     "issue_batch_update", "issue_delete", "view_create", "view_update", "view_duplicate", "view_delete",
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",
@@ -612,8 +625,12 @@ class ToolRegistry:
         return sorted(self._tools.values(), key=lambda t: (t.category, t.name))
 
     def is_visible(self, spec: ToolSpec, session: Session, ident: RunIdentity) -> bool:
-        if ident.actor_type == ACTOR_MEMBER and spec.name not in USER_TOOLS:
-            return False
+        if ident.actor_type == ACTOR_MEMBER:
+            if spec.name not in USER_TOOLS:
+                return False
+            membership = session.get(tm.TeamMember, (ident.space_id, ident.employee_id)) if ident.space_id else None
+            if membership and membership.role == ROLE_GUEST and spec.name not in GUEST_TOOLS:
+                return False
         return spec.visible is None or spec.visible(session, ident)
 
     def visible_to(self, session: Session, ident: RunIdentity) -> list[ToolSpec]:
@@ -924,7 +941,7 @@ def preload_kept(session: Session, model: Any, keys: Any) -> None:
 
 def member_role(session: Session, space_id: str, user_id: str) -> str | None:
     row = get_kept(session, tm.TeamMember, (space_id, user_id))
-    return row.role if row else None
+    return row.role if row and row.role != ROLE_GUEST else None
 
 
 def require_member(session: Session, space_id: str, user_id: str) -> str:
@@ -947,7 +964,7 @@ def space_member_ids(session: Session, space_id: str) -> list[str]:
 
 
 def user_space_ids(session: Session, user_id: str) -> list[str]:
-    return list(session.scalars(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)))
+    return list(session.scalars(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id, tm.TeamMember.role != ROLE_GUEST)))
 
 
 def display_name(session: Session, user_id: str | None) -> str:

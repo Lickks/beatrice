@@ -8,7 +8,7 @@ import { teamQueryClient } from '../query/client';
 import { memberListOptions, spaceDetailOptions, workspaceKeys } from '../query/queries';
 import { useTeamMe } from '../useTeamMe';
 
-export type SpaceRole = 'owner' | 'admin' | 'member';
+export type SpaceRole = 'owner' | 'admin' | 'member' | 'guest';
 
 export interface SpaceDetail {
   id: string;

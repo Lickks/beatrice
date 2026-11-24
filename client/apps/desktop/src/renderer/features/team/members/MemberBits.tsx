@@ -5,7 +5,7 @@
  *   <MemberLink userId={id}><img …/></MemberLink>           // 点头像进成员详情；在按钮、菜单项、选项里时让给外层
  *   <MemberHoverCard userId={id} avatarTrigger>{avatar}</MemberHoverCard>  // 停 0.5 秒弹资料卡：头像、名字、角色、名下数字员工（提及成员也用这张卡）
  */
-import { Crown, Shield, User, type LucideIcon } from 'lucide-react';
+import { Crown, Shield, User, UserRound, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
@@ -126,7 +126,7 @@ export function EmployeeHoverCard({
   );
 }
 
-export const ROLE_ICON: Record<Role, LucideIcon> = { owner: Crown, admin: Shield, member: User };
+export const ROLE_ICON: Record<Role, LucideIcon> = { owner: Crown, admin: Shield, member: User, guest: UserRound };
 
 /** 角色徽标：图标 + 名称（照 Multica members-tab 的 role badge） */
 export function RoleBadge({ role, className }: { role: Role; className?: string }) {

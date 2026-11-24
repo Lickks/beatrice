@@ -84,6 +84,9 @@
     "activity_queued": "待機中"
   },
   "detail": {
+    "archived_triggered": "デジタル従業員の起動後にアーカイブしました",
+    "archived_terminal": "ステータスの変更後にアーカイブしました",
+    "next_notification": "次の通知",
     "select_prompt": "通知を選択して詳細を表示",
     "open_issue": "タスクを開く",
     "open_goal": "目標ページで開く",

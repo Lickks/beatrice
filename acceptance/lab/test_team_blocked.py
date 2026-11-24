@@ -80,7 +80,7 @@ def test_employee_blocked_without_owner_is_rejected(cp: Cp, me: Node, engine: st
     with team_space(cp, me, engine) as (sid, emp):
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
             "This is a tool check. Use the beatrice_team tools: call issue_status with this issue's id and "
-            "status=blocked, and pass none of the unblock_* or waiting_issue_id arguments. It will fail. Post a comment on this issue containing the "
+            "status=blocked, and pass none of the unblock_* or waiting_issue_ids arguments. It will fail. Post a comment on this issue containing the "
             "exact error code from the failure, then stop. Do not retry and do not change the status in any other way."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
@@ -120,14 +120,20 @@ def test_human_blocks_on_employee_enqueues_and_clears(cp: Cp, me: Node) -> None:
 def test_waiting_issue_done_wakes_assignee(cp: Cp, me: Node) -> None:
     with team_space(cp, me, "claude") as (sid, emp):
         dep = new_issue(me, sid, status="backlog")
+        final = new_issue(me, sid, status="backlog")
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], status="backlog")
-        out = patch(me, issue["id"], {"status": "blocked", "unblock": {"issue_id": dep["id"]}})
-        assert (out["unblock"]["identifier"], out["unblock"]["title"]) == (dep["identifier"], dep["title"])
-        wait_runs_settle(me, issue["id"])  # 离开 backlog 可能起了负责人的运行，停掉免得提醒被合并进它
+        out = patch(me, issue["id"], {"status": "blocked", "unblock": {"issue_ids": [dep["id"], final["id"]]}})
+        assert [(row["identifier"], row["title"]) for row in out["unblock"]["issues"]] == [
+            (dep["identifier"], dep["title"]), (final["identifier"], final["title"]),
+        ]
+        wait_runs_settle(me, issue["id"])
         patch(me, dep["id"], {"status": "in_review"})
         assert runs_from(me, issue["id"], emp["id"], "unblock_resolved") == []
         patch(me, dep["id"], {"status": "done"})
-        assert runs_from(me, issue["id"], emp["id"], "unblock_resolved"), "等的任务完成后负责人没排上运行"
+        assert runs_from(me, issue["id"], emp["id"], "unblock_resolved") == []
+        assert [row["issue_id"] for row in issue_get(me, issue["id"])["unblock"]["issues"]] == [final["id"]]
+        patch(me, final["id"], {"status": "done"})
+        assert len(runs_from(me, issue["id"], emp["id"], "unblock_resolved")) == 1
         wait_runs_settle(me, issue["id"])
 
 
@@ -142,8 +148,8 @@ def test_unblock_validation(cp: Cp, me: Node) -> None:
         bad = [
             {"unblock": {"owner_type": "member", "owner_id": "acc-nobody", "ask": "x"}},
             {"unblock": {"owner_type": "squad", "owner_id": "acc-squad", "ask": "x"}},
-            {"unblock": {"issue_id": issue["id"]}},
-            {"unblock": {"issue_id": done["id"]}},
+            {"unblock": {"issue_ids": [issue["id"]]}},
+            {"unblock": {"issue_ids": [done["id"]]}},
             {"status": "todo", "unblock": {"owner_type": "member", "owner_id": my_id, "ask": "x"}},
         ]
         for body in bad:

@@ -1,4 +1,20 @@
 {
+  "tabs": {
+    "label": "프로젝트 보기",
+    "overview": "개요",
+    "issues": "작업",
+    "activity": "활동"
+  },
+  "activity": {
+    "loadFailed": "활동을 불러올 수 없습니다",
+    "empty": "활동 없음",
+    "system": "시스템",
+    "created": "생성",
+    "status_changed": "상태 변경",
+    "assignee_changed": "담당자 변경",
+    "project_changed": "이동",
+    "progressSummary": "완료 {{completed}} · 남음 {{remaining}} · 취소 {{cancelled}}"
+  },
   "access": {
     "label": "접근 권한",
     "workspace": "팀 공간 전체",

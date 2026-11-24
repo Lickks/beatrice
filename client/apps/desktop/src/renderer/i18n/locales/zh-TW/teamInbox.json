@@ -84,6 +84,9 @@
     "activity_queued": "排隊中"
   },
   "detail": {
+    "archived_triggered": "啟動數位員工後已歸檔",
+    "archived_terminal": "變更狀態後已歸檔",
+    "next_notification": "下一則通知",
     "select_prompt": "選擇一條通知查看詳情",
     "open_issue": "在任務頁打開",
     "open_goal": "在目標頁開啟",

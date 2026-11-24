@@ -264,7 +264,7 @@ export type TimelineEntry = ActivityEntry | (TeamComment & { comment_type: TeamC
 export interface TeamMember {
   user_id: string;
   kind?: 'human' | 'ai';
-  role: 'owner' | 'admin' | 'member';
+  role: 'owner' | 'admin' | 'member' | 'guest';
   username: string;
   display_name: string;
   /** 本人在「个人资料」里设的头像 data URL；空 = 显示首字母 */

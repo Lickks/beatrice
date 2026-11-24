@@ -1,4 +1,20 @@
 {
+  "tabs": {
+    "label": "專案檢視",
+    "overview": "概覽",
+    "issues": "任務",
+    "activity": "活動"
+  },
+  "activity": {
+    "loadFailed": "無法載入活動",
+    "empty": "尚無活動",
+    "system": "系統",
+    "created": "建立了",
+    "status_changed": "變更狀態",
+    "assignee_changed": "變更負責人",
+    "project_changed": "移動了",
+    "progressSummary": "已完成 {{completed}} · 剩餘 {{remaining}} · 已取消 {{cancelled}}"
+  },
   "access": {
     "label": "存取權限",
     "workspace": "整個團隊空間",

@@ -312,6 +312,15 @@
     "jumpLatestUnread": "跳到最新 · {{count}} 則新留言"
   },
   "activity": {
+    "squadHandedOff": "{{who}} 交接給 {{target}}",
+    "squadHandedBack": "{{who}} 交回 {{target}} · {{reason}}",
+    "handoffReason": {
+      "missing_recipient": "未指定下一位",
+      "recipient_unavailable": "接手人無法使用",
+      "daily_limit": "達到每日交接上限",
+      "pair_limit": "兩人反覆交接",
+      "run_failed": "執行失敗"
+    },
     "createdFor": "{{who}} 應 {{requester}} 的請求建立了任務",
     "system": "系統",
     "someone": "某人",
@@ -587,6 +596,8 @@
     "selectionFailed": "無法取得選取的文字。請在同一則評論或任務描述內重新選取後再試。"
   },
   "blocked": {
+    "addDependency": "新增阻塞任務",
+    "removeDependency": "移除 {{id}}",
     "onOwner": "等 {{name}}：{{ask}}",
     "onIssue": "等任務 {{identifier}}",
     "notSet": "未寫明",

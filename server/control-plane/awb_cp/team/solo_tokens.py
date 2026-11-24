@@ -20,6 +20,8 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_MEMBER,
+    GUEST_TOOLS,
+    ROLE_GUEST,
     RunIdentity,
     TeamContext,
     TeamError,
@@ -153,7 +155,11 @@ def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]
     """可见工具；除不针对某个空间的工具（:data:`SPACELESS_TOOLS`）外，每个工具的 schema 都多一个 ``space`` 参数。"""
     ident = identity(session, resolve(session, token), {}, needs_space=False)
     out = []
+    memberships = user_spaces(session, ident.employee_id)
+    guest_only = bool(memberships) and all(role == ROLE_GUEST for _, role in memberships)
     for spec in ctx.tools.visible_to(session, ident):
+        if guest_only and spec.name not in (GUEST_TOOLS | SPACELESS_TOOLS):
+            continue
         schema = spec.input_schema
         if spec.name not in SPACELESS_TOOLS:
             schema = {**schema, "properties": {**schema.get("properties", {}), "space": {

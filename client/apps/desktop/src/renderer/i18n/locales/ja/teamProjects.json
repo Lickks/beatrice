@@ -1,4 +1,20 @@
 {
+  "tabs": {
+    "label": "プロジェクトの表示",
+    "overview": "概要",
+    "issues": "課題",
+    "activity": "アクティビティ"
+  },
+  "activity": {
+    "loadFailed": "アクティビティを読み込めませんでした",
+    "empty": "アクティビティなし",
+    "system": "システム",
+    "created": "作成",
+    "status_changed": "ステータス変更",
+    "assignee_changed": "担当者変更",
+    "project_changed": "移動",
+    "progressSummary": "完了 {{completed}} · 残り {{remaining}} · キャンセル {{cancelled}}"
+  },
   "access": {
     "label": "アクセス",
     "workspace": "チームスペース全体",

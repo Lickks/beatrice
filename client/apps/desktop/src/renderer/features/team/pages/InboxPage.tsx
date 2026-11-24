@@ -807,7 +807,7 @@ function InboxBody() {
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [archiveAll, setArchiveAll] = useState(false);
-  const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView } | null>(null);
+  const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView; reason?: 'agent_triggered' | 'issue_status_terminal'; index?: number } | null>(null);
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
@@ -927,9 +927,12 @@ function InboxBody() {
   const canActOnShown = !!shown && (!isRetained || groupKey(shown) !== requestedKey);
   useTeamEvents((event) => {
     const payload = event.payload as { issue_id?: string; reason?: string } | undefined;
-    if (event.type === 'inbox:batch' && event.space_id === spaceId && payload?.reason === 'agent_triggered'
-        && shown?.issue_id && shown.issue_id === payload.issue_id) {
-      setRetained({ spaceId, item: { ...shown, archived: true }, view: 'archived' });
+    const reason = payload?.reason;
+    if (view === 'inbox' && event.type === 'inbox:batch' && event.space_id === spaceId
+        && (reason === 'agent_triggered' || reason === 'issue_status_terminal')
+        && shown?.issue_id && shown.issue_id === payload?.issue_id && requestedKey === shownKey) {
+      setRetained({ spaceId, item: { ...shown, archived: true }, view: 'archived', reason,
+        index: visible.findIndex((row) => groupKey(row) === shownKey) });
     }
   });
   useReportNavigating(switching);
@@ -1009,6 +1012,23 @@ function InboxBody() {
     const key = groupKey(item);
     setRequestedKey(key);
     setChosenLanding((previous) => ({ key, landing: item.landing ?? null, attempt: (previous?.attempt ?? 0) + 1 }));
+  };
+
+  const settled = isRetained && retainedRow?.reason && view === 'inbox' ? retainedRow : null;
+  const leaveSettled = () => {
+    if (!settled) return;
+    const index = Math.max(settled.index ?? 0, 0);
+    const next = visible[index] ?? visible[index - 1];
+    if (next) select(next);
+    else {
+      dropDisplayed(groupKey(settled.item));
+      setRequestedKey('');
+    }
+  };
+  const restoreSettled = async () => {
+    if (!settled) return;
+    const restored = await run(`/team/v1/inbox/${encodeURIComponent(settled.item.id)}/unarchive`, 'errors.unarchive_failed');
+    if (restored) setRetained((current) => current === settled ? { ...settled, reason: undefined, view: 'inbox' } : current);
   };
 
   const selectAdjacent = (item: InboxItem) => {
@@ -1122,7 +1142,7 @@ function InboxBody() {
 
   // E、H 和标题栏都操作此刻所见的通知。
   useTeamShortcut('team-undo-inbox', canUndo ? () => undoLatest.current?.() : null);
-  useTeamShortcut('team-archive-inbox', shown && canActOnShown ? () => actions.onToggleArchive(shown) : null);
+  useTeamShortcut('team-archive-inbox', settled ? leaveSettled : shown && canActOnShown ? () => actions.onToggleArchive(shown) : null);
   useTeamShortcut('team-snooze-inbox', shown?.issue_id && canActOnShown && !shownGoal && view !== 'archived' && !customSnooze
     ? () => setSnoozeMenuKey(shownKey) : null);
 
@@ -1197,10 +1217,16 @@ function InboxBody() {
         icon={Inbox}
         title={t('list.empty')}
         action={
-          <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
-            <Settings className="h-3.5 w-3.5" />
-            {t('list.notification_settings')}
-          </Button>
+          canUndo ? (
+            <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
+              {t('toast.undo')}
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
+              <Settings className="h-3.5 w-3.5" />
+              {t('list.notification_settings')}
+            </Button>
+          )
         }
       />
     );
@@ -1397,7 +1423,15 @@ function InboxBody() {
             onBack={detailOnly ? backToList : undefined}
             onDone={view === 'inbox' && canActOnShown ? () => actions.onToggleArchive(shown) : undefined}
             onDeleted={() => onIssueDeleted(shown)}
-            extraActions={isRetained && retainedRow?.view === 'archived' ? <span className="shrink-0 text-xs text-muted-foreground">{t('list.archived_title')}</span> : canActOnShown && view !== 'archived' && (<>
+            extraActions={settled ? <>
+              <span role="status" className="truncate text-xs text-muted-foreground">
+                {t(settled.reason === 'agent_triggered' ? 'detail.archived_triggered' : 'detail.archived_terminal')}
+              </span>
+              <Button variant="secondary" size="sm" compact onClick={() => void restoreSettled()}>{t('toast.undo')}</Button>
+              <Button variant="secondary" size="sm" compact onClick={leaveSettled}>
+                {t(visible.length ? 'detail.next_notification' : 'list.back_to_inbox')}
+              </Button>
+            </> : isRetained && retainedRow?.view === 'archived' ? <span className="shrink-0 text-xs text-muted-foreground">{t('list.archived_title')}</span> : canActOnShown && view !== 'archived' && (<>
               {shown.can_unsubscribe_archive && <UnsubscribeArchiveHeader item={shown} actions={actions} t={t} />}
               <DropdownMenu open={snoozeMenuKey === shownKey}
                 onOpenChange={(open) => setSnoozeMenuKey((key) => open ? shownKey : key === shownKey ? '' : key)}>

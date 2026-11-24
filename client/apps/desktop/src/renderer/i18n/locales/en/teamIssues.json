@@ -318,6 +318,15 @@
     "jumpLatestUnread": "Jump to latest · {{count}} new"
   },
   "activity": {
+    "squadHandedOff": "{{who}} handed off to {{target}}",
+    "squadHandedBack": "{{who}} handed back to {{target}} · {{reason}}",
+    "handoffReason": {
+      "missing_recipient": "No next member named",
+      "recipient_unavailable": "Recipient unavailable",
+      "daily_limit": "Daily limit reached",
+      "pair_limit": "Repeated handoffs",
+      "run_failed": "Run failed"
+    },
     "createdFor": "{{who}} created the issue at {{requester}}’s request",
     "system": "System",
     "someone": "Someone",
@@ -596,6 +605,8 @@
     "selectionFailed": "Could not capture the selection. Select text within one comment or description and try again."
   },
   "blocked": {
+    "addDependency": "Add blocking issues",
+    "removeDependency": "Remove {{id}}",
     "onOwner": "Waiting on {{name}}: {{ask}}",
     "onIssue": "Waiting on {{identifier}}",
     "notSet": "Not specified",

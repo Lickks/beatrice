@@ -1617,6 +1617,7 @@ class RunService:
     def _after_end(self, session: Session, run: tm.TeamRun) -> None:
         """运行收尾（兜底评论、跟进运行、退回状态）都做完之后再看「下一步谁推」（第 24 项）和完成回传（第 33 项），
         不挂在 run.status_changed 上：那时跟进运行还没入队，会误判成没人推。"""
+        self.ctx.bus.emit(session, "run.ended", run=run)
         handoff = self.ctx.services.get("handoff")
         if handoff is not None:
             handoff.after_run_end(session, run)

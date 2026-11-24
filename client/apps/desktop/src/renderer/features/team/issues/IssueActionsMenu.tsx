@@ -45,6 +45,7 @@ import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { CreateIssueDialog } from './CreateIssueDialog';
+import { UnblockDialog } from './detail/BlockedOn';
 import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
 import { canDeleteIssue } from './deletePermission';
 import { PriorityIcon, StatusIcon } from './icons';
@@ -89,7 +90,7 @@ const dayFromNow = (days: number) => {
 };
 
 type Pending =
-  | { kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' }
+  | { kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' | 'blocker' }
   | { kind: 'handoff'; status: string };
 
 /**
@@ -128,7 +129,7 @@ export function IssueActionsMenu({
   /** 菜单关掉、焦点放下之后再打开下一步（不然弹窗刚出来就被菜单的收尾抢走焦点） */
   const later = (next: Pending) => setTimeout(() => setPending(next));
 
-  const open = (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create') => later({ kind });
+  const open = (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' | 'blocker') => later({ kind });
   const onStatus = (status: string) => later({ kind: 'handoff', status });
   const items =
     variant === 'sidebar' ? (
@@ -163,6 +164,19 @@ export function IssueActionsMenu({
           onConfirm={(choice) => {
             close();
             void change({ status: pending.status }, choice);
+          }}
+        />
+      )}
+      {pending?.kind === 'blocker' && (
+        <UnblockDialog
+          issue={issue}
+          open
+          initialMode="issues"
+          onOpenChange={(open) => !open && close()}
+          onConfirm={(unblock) => {
+            if (unblock || issue.status === 'blocked') {
+              void change({ status: 'blocked', unblock, expected_revision: issue.revision });
+            }
           }}
         />
       )}
@@ -217,7 +231,7 @@ function IssueMenuItems({
 }: {
   issue: TeamIssue;
   change: (patch: Record<string, unknown>) => Promise<TeamIssue | null>;
-  open: (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create') => void;
+  open: (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' | 'blocker') => void;
   /** 进入的状态会交接：先确认 */
   onStatus: (status: string) => void;
   onDeleted?: () => void;
@@ -390,6 +404,12 @@ function IssueMenuItems({
           {t('menu.relations')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-40">
+          {flow.isAllowed('blocked') && (
+            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('blocker')}>
+              <Network size={14} />
+              {t('blocked.addDependency')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('parent')}>
             <ArrowUp size={14} />
             {t('menu.setParent')}

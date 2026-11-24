@@ -86,6 +86,7 @@ class TeamMember(ControlBase):
     #: owner / admin / member
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    guest_project_ids: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     pinned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
@@ -957,6 +958,7 @@ class TeamSquad(ControlBase):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: leader 必须是数字员工
     leader_id: Mapped[str] = _id()
+    collaboration_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'leader'"))
     instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
     avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     creator_id: Mapped[str] = _id()

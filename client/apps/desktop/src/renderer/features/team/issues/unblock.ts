@@ -2,15 +2,19 @@
  * 受阻任务「等谁、等什么」（控制面 issues.unblock_view；Paperclip unblockDescriptor）。
  * 等人：`{owner_type, owner_id, owner_name, ask}`；等另一个任务：`{issue_id, identifier, title, status}`。
  */
+export interface IssueBlocker {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  status: string;
+}
+
 export interface IssueUnblock {
   owner_type?: 'member' | 'employee';
   owner_id?: string;
   owner_name?: string;
   ask?: string;
-  issue_id?: string;
-  identifier?: string | null;
-  title?: string;
-  status?: string | null;
+  issues?: IssueBlocker[];
 }
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
@@ -24,7 +28,7 @@ export const promptsUnblock = (current: string, next: unknown): boolean => isBlo
 /** 「等 张三：提供密码」/「等任务 S-12」；没写明时空串 */
 export function unblockText(t: T, u: IssueUnblock | null | undefined): string {
   if (!u) return '';
-  if (u.issue_id) return t('blocked.onIssue', { identifier: u.identifier || '…' });
+  if (u.issues?.length) return t('blocked.onIssue', { identifier: u.issues.map((issue) => issue.identifier).join(', ') });
   return t('blocked.onOwner', { name: u.owner_name || t('activity.someone'), ask: u.ask ?? '' });
 }
 

@@ -1,4 +1,10 @@
 {
+  "handoff": {
+    "mode": "Collaboration",
+    "leader": "Leader coordinates",
+    "direct": "Members hand off directly",
+    "saved": "Collaboration mode saved"
+  },
   "page": {
     "title": "Squads",
     "new": "New Squad",

@@ -314,6 +314,57 @@ def create_quick_action(session: Session, space_id: str, user_id: str, body: dic
     return qa
 
 
+def update_quick_action(session: Session, qa: tm.TeamQuickAction, user_id: str,
+                        body: dict[str, Any]) -> tm.TeamQuickAction:
+    role = require_member(session, qa.space_id, user_id)
+    prev_visibility = qa.visibility
+    visibility = _visibility(body["visibility"]) if "visibility" in body else qa.visibility
+    # 改一条团队操作也要 owner/admin，否则成员能改掉全员侧栏上按钮背后的提示词
+    if visibility == "public" or prev_visibility == "public":
+        _require_public_role(role)
+    if "target_type" in body or "target_id" in body:
+        target_type, target_id = _target(body.get("target_type", qa.target_type),
+                                         body.get("target_id", qa.target_id))
+    else:
+        target_type, target_id = qa.target_type, qa.target_id
+    # 只改名字 / 提示词 / 状态时不重验绑定：目标员工后来被归档或收窄权限，也不该让这些修改被卡住
+    if any(k in body for k in ("target_type", "target_id", "visibility")):
+        _validate_binding(session, qa.space_id, target_type, target_id, visibility)
+    if "name" in body:
+        qa.name = _name(body["name"])
+    if "description" in body:
+        qa.description = _description(body["description"])
+    if "prompt" in body:
+        qa.prompt = validate_prompt(body["prompt"])
+    if "status" in body:
+        status = str(body["status"] or "")
+        if status not in ("active", "archived"):
+            raise _bad('status must be "active" or "archived"')
+        if status == "active" and qa.status != "active" and _count_active(session, qa.space_id) >= MAX_ACTIVE:
+            raise TeamError(f"a team space can have at most {MAX_ACTIVE} active quick actions",
+                            "team_quick_action_limit")
+        qa.status = status
+    qa.visibility, qa.target_type, qa.target_id = visibility, target_type, target_id
+    qa.updated_at = iso()
+    _emit(session, "quick_action:updated", qa, user_id, prev_visibility)
+    return qa
+
+
+def delete_quick_action(session: Session, qa: tm.TeamQuickAction, user_id: str) -> None:
+    role = require_member(session, qa.space_id, user_id)
+    if qa.visibility == "public":
+        _require_public_role(role)
+    elif qa.created_by != user_id:
+        raise TeamForbidden("only the creator can delete a private quick action", "team_quick_action_forbidden")
+    _emit(session, "quick_action:deleted", qa, user_id)
+    session.delete(qa)
+
+
+def preview_quick_action(session: Session, issue: tm.TeamIssue, qa: tm.TeamQuickAction, user_id: str) -> dict[str, str]:
+    target = _resolve_runnable(session, issue, qa, user_id)
+    return {"content": build_body(qa, target)}
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
@@ -335,50 +386,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                      user: dict = Depends(current_user)):
         with ctx.session() as session:
             qa = load_reachable(session, qa_id, user["id"])
-            role = require_member(session, qa.space_id, user["id"])
-            prev_visibility = qa.visibility
-            visibility = _visibility(body["visibility"]) if "visibility" in body else qa.visibility
-            # 改一条团队操作也要 owner/admin，否则成员能改掉全员侧栏上按钮背后的提示词
-            if visibility == "public" or prev_visibility == "public":
-                _require_public_role(role)
-            if "target_type" in body or "target_id" in body:
-                target_type, target_id = _target(body.get("target_type", qa.target_type),
-                                                 body.get("target_id", qa.target_id))
-            else:
-                target_type, target_id = qa.target_type, qa.target_id
-            # 只改名字 / 提示词 / 状态时不重验绑定：目标员工后来被归档或收窄权限，也不该让这些修改被卡住
-            if any(k in body for k in ("target_type", "target_id", "visibility")):
-                _validate_binding(session, qa.space_id, target_type, target_id, visibility)
-            if "name" in body:
-                qa.name = _name(body["name"])
-            if "description" in body:
-                qa.description = _description(body["description"])
-            if "prompt" in body:
-                qa.prompt = validate_prompt(body["prompt"])
-            if "status" in body:
-                status = str(body["status"] or "")
-                if status not in ("active", "archived"):
-                    raise _bad('status must be "active" or "archived"')
-                if status == "active" and qa.status != "active" and _count_active(session, qa.space_id) >= MAX_ACTIVE:
-                    raise TeamError(f"a team space can have at most {MAX_ACTIVE} active quick actions",
-                                    "team_quick_action_limit")
-                qa.status = status
-            qa.visibility, qa.target_type, qa.target_id = visibility, target_type, target_id
-            qa.updated_at = iso()
-            _emit(session, "quick_action:updated", qa, user["id"], prev_visibility)
-            return ok(quick_action_view(session, qa))
+            return ok(quick_action_view(session, update_quick_action(session, qa, user["id"], body)))
 
     @router.delete("/v1/quick-actions/{qa_id}")
     def delete_route(qa_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             qa = load_reachable(session, qa_id, user["id"])
-            role = require_member(session, qa.space_id, user["id"])
-            if qa.visibility == "public":
-                _require_public_role(role)
-            elif qa.created_by != user["id"]:
-                raise TeamForbidden("only the creator can delete a private quick action", "team_quick_action_forbidden")
-            _emit(session, "quick_action:deleted", qa, user["id"])
-            session.delete(qa)
+            delete_quick_action(session, qa, user["id"])
             return ok({"deleted": True})
 
     def _issue_and_action(session: Session, issue_id: str, qa_id: str, user_id: str):
@@ -396,5 +410,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue, qa = _issue_and_action(session, issue_id, qa_id, user["id"])
             # 与运行同一道闸：不然预览会把触发别人私有数字员工所需的原文交给无权的人
-            target = _resolve_runnable(session, issue, qa, user["id"])
-            return ok({"content": build_body(qa, target)})
+            return ok(preview_quick_action(session, issue, qa, user["id"]))

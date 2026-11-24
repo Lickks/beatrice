@@ -987,6 +987,7 @@ CREATE TABLE IF NOT EXISTS team_members (
 	user_id VARCHAR(64) NOT NULL,
 	`role` VARCHAR(16) NOT NULL,
 	created_at VARCHAR(40) NOT NULL,
+	guest_project_ids JSON,
 	pinned_at VARCHAR(40),
 	PRIMARY KEY (space_id, user_id),
 	KEY idx_team_members_user (user_id)
@@ -1448,6 +1449,7 @@ CREATE TABLE IF NOT EXISTS team_squads (
 	name VARCHAR(128) NOT NULL, 
 	description TEXT NOT NULL, 
 	leader_id VARCHAR(64) NOT NULL, 
+	collaboration_mode VARCHAR(16) NOT NULL DEFAULT 'leader',
 	instructions TEXT NOT NULL, 
 	avatar TEXT NOT NULL, 
 	creator_id VARCHAR(64) NOT NULL, 

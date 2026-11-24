@@ -1,8 +1,25 @@
 {
+  "guest": {
+    "projects": "공유 프로젝트",
+    "manageProjects": "프로젝트 접근 관리",
+    "demote": "{{name}} 님을 게스트로 바꾸면 기존 팀 권한이 해제됩니다.",
+    "save": "접근 권한 저장",
+    "notifications": "알림",
+    "noNotices": "알림 없음",
+    "noIssues": "작업 없음",
+    "loadFailed": "불러오지 못했습니다. 다시 시도",
+    "search": "공유 작업 검색",
+    "comment": "댓글 작성",
+    "send": "보내기",
+    "subscribe": "작업 팔로우",
+    "unsubscribe": "팔로우 취소",
+    "employee": "디지털 직원"
+  },
   "common": {
     "cancel": "취소"
   },
   "roles": {
+    "guest": "게스트",
     "owner": "소유자",
     "admin": "관리자",
     "member": "멤버"
@@ -106,6 +123,7 @@
     "noMatches": "일치하는 멤버가 없습니다.",
     "changeRole": "역할 변경",
     "roleDesc": {
+      "guest": "선택한 프로젝트를 보고 의견을 남길 수 있습니다.",
       "owner": "전체 액세스, 모든 설정 관리",
       "admin": "멤버 및 설정 관리",
       "member": "Issue 생성 및 처리"

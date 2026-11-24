@@ -312,6 +312,15 @@
     "jumpLatestUnread": "최신으로 이동 · 새 댓글 {{count}}개"
   },
   "activity": {
+    "squadHandedOff": "{{who}} 님이 {{target}} 님에게 인계했습니다",
+    "squadHandedBack": "{{who}} 님이 {{target}} 님에게 반환했습니다 · {{reason}}",
+    "handoffReason": {
+      "missing_recipient": "다음 담당자 없음",
+      "recipient_unavailable": "받는 사람을 사용할 수 없음",
+      "daily_limit": "일일 한도에 도달",
+      "pair_limit": "반복 인계",
+      "run_failed": "실행 실패"
+    },
     "createdFor": "{{who}}님이 {{requester}}님의 요청으로 작업을 만들었습니다",
     "system": "시스템",
     "someone": "누군가",
@@ -587,6 +596,8 @@
     "selectionFailed": "선택한 텍스트를 가져오지 못했습니다. 댓글 또는 설명 하나 안에서 다시 선택한 후 시도하세요."
   },
   "blocked": {
+    "addDependency": "차단 작업 추가",
+    "removeDependency": "{{id}} 제거",
     "onOwner": "{{name}} 대기 중: {{ask}}",
     "onIssue": "{{identifier}} 대기 중",
     "notSet": "지정되지 않음",

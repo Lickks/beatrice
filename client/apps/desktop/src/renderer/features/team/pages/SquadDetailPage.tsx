@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -275,6 +276,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               <Prop label={t('detail.leader')}>
                 <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} hoverCard size="sm" />
                 <span className="truncate">{squad.leader_name}</span>
+              </Prop>
+              <Prop label={t('handoff.mode')}>
+                {canManage ? <SelectField ariaLabel={t('handoff.mode')} value={squad.collaboration_mode ?? 'leader'}
+                  onValueChange={(mode) => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
+                  options={[{ value: 'leader', label: t('handoff.leader') }, { value: 'direct', label: t('handoff.direct') }]} />
+                  : t(squad.collaboration_mode === 'direct' ? 'handoff.direct' : 'handoff.leader')}
               </Prop>
               <Prop label={t('detail.members')}>{squad.member_count}</Prop>
               <Prop label={t('detail.creator')}>

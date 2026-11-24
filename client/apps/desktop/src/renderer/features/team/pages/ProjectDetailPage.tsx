@@ -33,6 +33,8 @@ import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
+import { useIssueCatalog } from '../issues/catalog';
+import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { refreshTeamQueries, teamQueryClient } from '../query/client';
@@ -219,6 +221,59 @@ function FailedIssues({
   );
 }
 
+type ProjectTab = 'overview' | 'issues' | 'activity';
+
+interface ProjectActivity {
+  id: string;
+  action: 'created' | 'status_changed' | 'assignee_changed' | 'project_changed';
+  created_at: string;
+  actor_id: string;
+  actor_type: 'member' | 'employee' | 'squad' | 'system';
+  issue: { id: string; identifier: string; title: string };
+}
+
+function ProjectActivityList({ projectId, spaceId, onOpen }: {
+  projectId: string;
+  spaceId: string;
+  onOpen: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation('teamProjects');
+  const catalog = useIssueCatalog();
+  const queryKey = [...projectDetailKeys.detail(spaceId, projectId), 'activity'] as const;
+  const { data, isError, refetch } = useQuery({
+    queryKey,
+    queryFn: () => teamApi.get<ProjectActivity[]>(`/team/v1/projects/${encodeURIComponent(projectId)}/activity`),
+  }, teamQueryClient);
+  useTeamEvents((event) => {
+    if (event.space_id !== spaceId || !event.type.startsWith('issue:')) return;
+    const payload = event.payload as { issue?: { project_id?: string }; prev?: { project_id?: string }; issue_id?: string };
+    if (payload?.issue?.project_id === projectId || payload?.prev?.project_id === projectId
+        || data?.some((entry) => entry.issue.id === payload?.issue_id)) {
+      void refreshTeamQueries({ queryKey });
+    }
+  });
+  if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
+  if (!data) return <SkeletonDetail />;
+  if (!data.length) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
+  return (
+    <ul className="divide-y divide-[var(--border-default)] px-5">
+      {data.map((entry) => (
+        <li key={entry.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-sm">
+          <span className="max-w-full truncate">{catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}</span>
+          <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
+          <button type="button" className="max-w-full truncate text-left hover:underline" title={entry.issue.title}
+            onClick={() => onOpen(entry.issue.id)}>
+            {entry.issue.identifier} {entry.issue.title}
+          </button>
+          <time dateTime={entry.created_at} className="text-xs text-muted-foreground">
+            {new Date(entry.created_at).toLocaleString(i18n.language)}
+          </time>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ProjectDetailPage() {
   const { t } = useTranslation('teamProjects');
   const ti = useTranslation('teamIssues').t;
@@ -227,6 +282,23 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const { actors, role } = useSpaceActors(spaceId);
   const { space, myId } = useSpace(spaceId);
+  const tabKey = myId ? `team.project.tab:${myId}:${spaceId}:${projectId}` : '';
+  const [tabChoice, setTabChoice] = useState<{ key: string; tab: ProjectTab } | null>(null);
+  let savedTab: string | null = null;
+  try {
+    savedTab = tabKey ? localStorage.getItem(tabKey) : null;
+  } catch {
+    // 未开放本地存储时，本次打开仍可切换。
+  }
+  const tab = tabChoice?.key === tabKey ? tabChoice.tab : savedTab === 'overview' || savedTab === 'activity' ? savedTab : 'issues';
+  const showTab = (next: ProjectTab) => {
+    setTabChoice({ key: tabKey, tab: next });
+    try {
+      if (tabKey) localStorage.setItem(tabKey, next);
+    } catch {
+      // 未开放本地存储时，本次打开仍可切换。
+    }
+  };
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
@@ -386,9 +458,9 @@ export function ProjectDetailPage() {
         </Section>
       )}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
-      <Section title={t('field.description')}>
+      {tab !== 'overview' && <Section title={t('field.description')}>
         <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
-      </Section>
+      </Section>}
       <Card>
         <ResourcesSection
           spaceId={spaceId}
@@ -474,7 +546,35 @@ export function ProjectDetailPage() {
               />
             </div>
           </WhenAsideHidden>
-          <div className="min-h-0 flex-1">
+          <nav aria-label={t('tabs.label')} className="flex shrink-0 gap-2 border-b border-[var(--border-default)] px-5 pb-2">
+            {(['overview', 'issues', 'activity'] as const).map((name) => (
+              <Button key={name} type="button" variant="secondary" tone={tab === name ? undefined : 'quiet'} size="sm" compact
+                aria-current={tab === name ? 'page' : undefined} onClick={() => showTab(name)}>
+                {t(`tabs.${name}`)}
+              </Button>
+            ))}
+          </nav>
+          {tab === 'overview' && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <div className="mb-4 max-w-96">
+                <h2 className="mb-2 text-sm font-medium">{t('field.progress')}</h2>
+                <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t('activity.progressSummary', { completed: project.done_count,
+                    remaining: Math.max(0, project.issue_count - project.cancelled_count - project.done_count),
+                    cancelled: project.cancelled_count })}
+                </p>
+              </div>
+              <h2 className="mb-2 text-sm font-medium">{t('field.description')}</h2>
+              <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+            </div>
+          )}
+          {tab === 'activity' && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ProjectActivityList spaceId={spaceId} projectId={projectId} onOpen={openIssue} />
+            </div>
+          )}
+          {tab === 'issues' && <div className="min-h-0 flex-1">
             <IssuesView
               key={projectId}
               spaceId={spaceId}
@@ -507,7 +607,7 @@ export function ProjectDetailPage() {
                 />
               }
             />
-          </div>
+          </div>}
         </div>
       </TeamPage>
       {archiveDialog}

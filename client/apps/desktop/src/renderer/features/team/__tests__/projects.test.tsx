@@ -29,7 +29,8 @@ const teamEvents = vi.hoisted(() => new Set<(e: { type: string; payload?: unknow
 vi.mock('../events', () => ({ useTeamEvents: (h: (e: TeamEvent) => void) => { teamEvents.add(h); } }));
 const { toastError, toastSuccess } = vi.hoisted(() => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: toastSuccess, warning: vi.fn(), info: vi.fn() } }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+const account = vi.hoisted(() => ({ id: '' }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: account.id ? { id: account.id } : null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 // 任务区就是任务页的 IssuesView（它自己的用例在 issue-views/__tests__），这里只看项目详情怎么接它
 const issuesViewProps = vi.hoisted(() => ({
@@ -133,6 +134,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   teamQueryClient.clear();
+  account.id = '';
   localStorage.clear();
   teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();
@@ -592,6 +594,24 @@ describe('ProjectsPage', () => {
   });
 
 describe('ProjectDetailPage', () => {
+  it('opens activity and restores the last project tab on return', async () => {
+    account.id = 'u1';
+    respond('member', { '/team/v1/me': { id: 'u1', username: 'alice', display_name: 'Alice' } });
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => path === '/team/v1/projects/p1/activity'
+      ? Promise.resolve([{ id: 'a1', action: 'created', created_at: '2026-11-24T10:00:00Z',
+        actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan' } }])
+      : get(path));
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));
+    expect(await screen.findByRole('button', { name: 'ACM-1 Plan' })).toBeTruthy();
+    cleanup();
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByRole('button', { name: 'ACM-1 Plan' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
+    expect(screen.getByText('activity.progressSummary')).toBeTruthy();
+  });
+
   it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {
     respond('member');
     const base = api.get.getMockImplementation()!;

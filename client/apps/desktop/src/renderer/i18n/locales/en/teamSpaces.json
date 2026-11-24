@@ -1,8 +1,25 @@
 {
+  "guest": {
+    "projects": "Shared projects",
+    "manageProjects": "Manage project access",
+    "demote": "Change {{name}} to a guest. Their current team privileges will be withdrawn.",
+    "save": "Save access",
+    "notifications": "Notifications",
+    "noNotices": "No notifications",
+    "noIssues": "No issues",
+    "loadFailed": "Could not load. Retry",
+    "search": "Search shared issues",
+    "comment": "Write a comment",
+    "send": "Send",
+    "subscribe": "Follow issue",
+    "unsubscribe": "Unfollow issue",
+    "employee": "Digital employee"
+  },
   "common": {
     "cancel": "Cancel"
   },
   "roles": {
+    "guest": "Guest",
     "owner": "Owner",
     "admin": "Admin",
     "member": "Member"
@@ -106,6 +123,7 @@
     "noMatches": "No members match this search.",
     "changeRole": "Change role",
     "roleDesc": {
+      "guest": "Can view and discuss selected projects.",
       "owner": "Full access, manage all settings",
       "admin": "Manage members and settings",
       "member": "Create and work on issues"

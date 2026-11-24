@@ -1538,7 +1538,7 @@ def _issue_status_builtin(f: _Facts, has_custom_statuses: bool) -> str:
         "- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the "
         "blocker unless your Agent Identity forbids issue comments. A blocked status must name who unblocks it and "
         "what they must do (`unblock_owner_type` + `unblock_owner_id` + `unblock_ask`), or the issue it waits on "
-        "(`waiting_issue_id`); a reason alone is rejected.\n"
+        "(`waiting_issue_ids`); a reason alone is rejected.\n"
     )
     if f.leader:
         out += (
@@ -1569,7 +1569,9 @@ def _issue_status_for_workflow(f: _Facts) -> str:
         "**Issue status — this issue follows its project workflow** (skip any status call your Agent Identity "
         "forbids)\n\n"
         "`[Project workflow]` in the per-turn message is this issue's status contract: its statuses, the step it is "
-        "at, and the commands that finish that step. Move this issue only with its commands.\n\n"
+        "at, and the commands that finish that step. Move this issue only with its commands. Use its exact status keys. Completed and cancelled "
+        "are categories. To cancel, use a listed status in the cancelled category through an allowed route; "
+        "if there is no allowed route, leave the status and explain why.\n\n"
         "- You finished the work of your step → run its Step done command. Entering a step that hands off reassigns "
         "the issue and starts that handler's run.\n"
         "- What you received needs rework at an earlier step → run its Needs changes command, when it has one.\n"

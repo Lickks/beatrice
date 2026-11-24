@@ -53,6 +53,7 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     LONG_TEXT_MAX,
     ROLE_ADMIN,
+    ROLE_GUEST,
     ROLE_MEMBER,
     ROLE_OWNER,
     ROLES,
@@ -89,7 +90,7 @@ CANDIDATE_LIMIT = 20
 MAX_DISPLAY_NAME = 100
 PIN_TYPES = ("issue", "project", "view")
 #: 角色等级：新角色等级低于旧角色才算降级
-ROLE_LEVEL = {ROLE_MEMBER: 0, ROLE_ADMIN: 1, ROLE_OWNER: 2}
+ROLE_LEVEL = {ROLE_GUEST: -1, ROLE_MEMBER: 0, ROLE_ADMIN: 1, ROLE_OWNER: 2}
 #: 团队空间 settings 认得的键（写入方：桌面「代码 / 唤醒 / 通用」设置页；读取方：vcs、wakeups、triggers、runs、issues）。
 #: 不在这里的键一律 400，免得拼错的开关静默保存、什么也不生效。
 SPACE_SETTING_KEYS = frozenset({
@@ -218,7 +219,9 @@ def list_member_spaces(session: Session, user_id: str) -> list[dict[str, Any]]:
         .where(tm.TeamMember.user_id == user_id)
         .order_by(tm.TeamMember.pinned_at.desc(), tm.TeamSpace.created_at, tm.TeamSpace.id)
     )
-    return [{**space_view(space, role), "pinned_at": pinned_at} for space, role, pinned_at in rows]
+    return [{**space_view(space, role), "pinned_at": pinned_at} if role != ROLE_GUEST else
+            {"id": space.id, "name": space.name, "slug": space.slug, "icon": space.icon, "role": ROLE_GUEST,
+             "issue_prefix": space.issue_prefix, "pinned_at": pinned_at} for space, role, pinned_at in rows]
 
 
 def set_space_pinned(session: Session, space_id: str, user_id: str, pinned: bool) -> dict[str, Any]:
@@ -568,6 +571,10 @@ def set_member_role(session: Session, space_id: str, target: tm.TeamMember, role
         _keep_an_owner(session, target)
     previous = target.role
     target.role = role
+    if previous == ROLE_GUEST and role != ROLE_GUEST:
+        target.guest_project_ids = None
+        publish(session, "guest:promoted", {"space_id": space_id}, space_id=space_id, user_id=target.user_id,
+                actor_type=actor_type, actor_id=actor_id)
     view = member_view(target, session.get(cm.User, target.user_id))
     publish(session, "member:updated", {"member": view}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
@@ -636,8 +643,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/spaces/{space_id}")
     def get_space(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
+            membership = session.get(tm.TeamMember, (space_id, user["id"]))
+            space = session.get(tm.TeamSpace, space_id)
+            if membership and membership.role == ROLE_GUEST and space:
+                return ok({"id": space.id, "name": space.name, "slug": space.slug, "icon": space.icon,
+                           "role": ROLE_GUEST, "settings": {}})
             role = require_member(session, space_id, user["id"])
-            return ok(space_view(session.get(tm.TeamSpace, space_id), role))
+            return ok(space_view(space, role))
 
     @router.patch("/v1/spaces/{space_id}")
     def update_space(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

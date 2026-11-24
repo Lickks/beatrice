@@ -84,6 +84,9 @@
     "activity_queued": "Queued"
   },
   "detail": {
+    "archived_triggered": "Archived after starting a digital employee",
+    "archived_terminal": "Archived after the status change",
+    "next_notification": "Next notification",
     "select_prompt": "Select a notification to view details",
     "open_issue": "Open issue",
     "open_goal": "Open goal",

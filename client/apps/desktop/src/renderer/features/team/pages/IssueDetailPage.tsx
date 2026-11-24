@@ -783,7 +783,7 @@ export function IssueDetailBody({
         onConfirm={(unblock) => {
           const { patch, handoff } = blocking ?? { patch: {} };
           // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
-          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
+          const next = unblock || !('status' in patch) ? { ...patch, unblock, expected_revision: issue.revision } : patch;
           void change(next, handoff);
         }}
       />

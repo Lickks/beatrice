@@ -84,6 +84,9 @@
     "activity_queued": "대기 중"
   },
   "detail": {
+    "archived_triggered": "디지털 직원 실행 후 보관됨",
+    "archived_terminal": "상태 변경 후 보관됨",
+    "next_notification": "다음 알림",
     "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",
     "open_issue": "작업 열기",
     "open_goal": "목표 페이지에서 열기",

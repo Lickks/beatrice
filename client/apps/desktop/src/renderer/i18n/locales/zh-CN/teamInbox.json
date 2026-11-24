@@ -84,6 +84,9 @@
     "activity_queued": "排队中"
   },
   "detail": {
+    "archived_triggered": "启动数字员工后已归档",
+    "archived_terminal": "更改状态后已归档",
+    "next_notification": "下一条通知",
     "select_prompt": "选择一条通知查看详情",
     "open_issue": "在任务页打开",
     "open_goal": "在目标页打开",

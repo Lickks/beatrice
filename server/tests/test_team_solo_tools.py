@@ -491,3 +491,52 @@ def test_issue_leaves_expired_tokens_to_background_cleanup() -> None:
     with e.h.ctx.session() as session:
         assert session.query(tm.TeamSoloToken).count() == 1
     assert e.call(current, "space_list").status_code == 200
+
+
+def test_quick_actions_reuse_private_visibility_and_preview_without_posting() -> None:
+    e = SoloEnv()
+    alice = e.solo_token()
+    e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": e.bob["id"], "role": "member"},
+                    headers=e.alice["headers"])
+    bob = e.solo_token(e.bob)
+    issue = e.ok(alice, "issue_create", {"title": "Tool target"})
+    action = e.ok(alice, "quick_action_create", {
+        "name": "Review", "target_type": "", "prompt": "Check the change.", "visibility": "private",
+    })
+    args = {"issue_id": issue["id"], "action_id": action["id"]}
+    assert e.ok(bob, "quick_action_list") == []
+    assert e.call(bob, "quick_action_run", {**args, "preview": True}).status_code == 404
+    assert e.ok(alice, "quick_action_run", {**args, "preview": True}) == {"content": "Check the change."}
+    with e.h.ctx.session() as session:
+        assert session.query(tm.TeamComment).filter_by(issue_id=issue["id"]).count() == 0
+    assert e.ok(alice, "quick_action_run", args)["author_id"] == e.alice["id"]
+
+
+def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
+    e = SoloEnv()
+    owner, guest = e.solo_token(), e.solo_token(e.bob)
+    one = e.ok(owner, "project_create", {"title": "Shared"})
+    two = e.ok(owner, "project_create", {"title": "Other"})
+    first = e.ok(owner, "issue_create", {"title": "Visible issue", "project": one["id"]})
+    second = e.ok(owner, "issue_create", {"title": "Hidden issue", "project": two["id"]})
+    workspace = f"/team/v1/spaces/{e.space}"
+    grants = f"{workspace}/guests/{e.bob['id']}"
+    assert e.h.client.put(grants, json={"project_ids": [one["id"]]}, headers=e.alice["headers"]).status_code == 200
+    assert e.call(guest, "issue_list").status_code == 404
+    assert [row["id"] for row in e.ok(guest, "guest_project_list")] == [one["id"]]
+    assert [row["id"] for row in e.ok(guest, "guest_issue_list")] == [first["id"]]
+    assert e.call(guest, "guest_issue_get", {"issue_id": second["id"]}).status_code == 404
+    assert e.h.client.get(f"/team/v1/issues/{first['id']}", headers=e.bob["headers"]).status_code == 404
+    assert e.h.client.get(f"{workspace}/members", headers=e.bob["headers"]).status_code == 404
+    base = f"{workspace}/guest/issues/{first['id']}"
+    assert e.h.client.put(f"{base}/subscription", json={"subscribed": True}, headers=e.bob["headers"]).status_code == 200
+    assert e.ok(guest, "guest_issue_comment", {"issue_id": first["id"], "content": "Looks good"})["author"] == "Bob"
+    assert e.call(guest, "guest_issue_comment", {
+        "issue_id": first["id"], "content": f"[@Eve](mention://employee/{e.emp})",
+    }).status_code == 403
+    e.ok(owner, "issue_comment_add", {"issue_id": first["id"], "content": "Follow-up"})
+    notices = e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"]
+    assert [notice["issue_id"] for notice in notices] == [first["id"]]
+    assert e.h.client.put(grants, json={"project_ids": []}, headers=e.alice["headers"]).status_code == 200
+    assert e.h.client.get(base, headers=e.bob["headers"]).status_code == 404
+    assert e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"] == []

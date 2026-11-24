@@ -1,4 +1,20 @@
 {
+  "tabs": {
+    "label": "Project views",
+    "overview": "Overview",
+    "issues": "Issues",
+    "activity": "Activity"
+  },
+  "activity": {
+    "loadFailed": "Could not load activity",
+    "empty": "No activity yet",
+    "system": "System",
+    "created": "created",
+    "status_changed": "changed the status of",
+    "assignee_changed": "changed the assignee of",
+    "project_changed": "moved",
+    "progressSummary": "{{completed}} completed · {{remaining}} remaining · {{cancelled}} cancelled"
+  },
   "access": {
     "label": "Access",
     "workspace": "Team space",

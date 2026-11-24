@@ -615,7 +615,9 @@ export function useRecordAssigneePick() {
 }
 
 /** 负责人能选的成员、数字员工、小队。 */
-export function useAssigneeOptions({ allowNone = true, squads = true }: { allowNone?: boolean; squads?: boolean } = {}): PickerOption[] {
+export function useAssigneeOptions({ allowNone = true, squads = true, members = true }: {
+  allowNone?: boolean; squads?: boolean; members?: boolean;
+} = {}): PickerOption[] {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const counts = new Map<string, number>();
@@ -631,7 +633,7 @@ export function useAssigneeOptions({ allowNone = true, squads = true }: { allowN
       icon: <CircleUser className="h-4 w-4" />,
       empty: true,
     });
-  for (const m of catalog.members) {
+  for (const m of members ? catalog.members : []) {
     const name = m.display_name || m.username;
     options.push({
       value: `member:${m.user_id}`,

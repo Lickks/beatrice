@@ -1,4 +1,20 @@
 {
+  "tabs": {
+    "label": "项目视图",
+    "overview": "概览",
+    "issues": "任务",
+    "activity": "活动"
+  },
+  "activity": {
+    "loadFailed": "无法加载活动",
+    "empty": "暂无活动",
+    "system": "系统",
+    "created": "创建了",
+    "status_changed": "更改了状态",
+    "assignee_changed": "更改了负责人",
+    "project_changed": "移动了",
+    "progressSummary": "已完成 {{completed}} · 剩余 {{remaining}} · 已取消 {{cancelled}}"
+  },
   "access": {
     "label": "访问权限",
     "workspace": "整个团队空间",

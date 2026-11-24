@@ -312,6 +312,15 @@
     "jumpLatestUnread": "跳到最新 · {{count}} 条新评论"
   },
   "activity": {
+    "squadHandedOff": "{{who}} 交接给 {{target}}",
+    "squadHandedBack": "{{who}} 交回 {{target}} · {{reason}}",
+    "handoffReason": {
+      "missing_recipient": "未点名下一位",
+      "recipient_unavailable": "接手人不可用",
+      "daily_limit": "达到每日交接上限",
+      "pair_limit": "两人反复交接",
+      "run_failed": "运行失败"
+    },
     "createdFor": "{{who}} 应 {{requester}} 的请求创建了任务",
     "system": "系统",
     "someone": "某人",
@@ -587,6 +596,8 @@
     "selectionFailed": "未能获取选中文字。请在同一条评论或任务描述内重新选择后再试。"
   },
   "blocked": {
+    "addDependency": "添加阻塞任务",
+    "removeDependency": "移除 {{id}}",
     "onOwner": "等 {{name}}：{{ask}}",
     "onIssue": "等任务 {{identifier}}",
     "notSet": "未写明",

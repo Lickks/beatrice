@@ -387,3 +387,16 @@ def test_delete_project_publishes_each_issue_and_resource_position_validated() -
     updated = [e for e in x.h.events_for(x.alice) if e["type"] == "issue:updated"]
     assert updated and updated[-1]["payload"]["changes"] == ["project_id"]
     assert updated[-1]["payload"]["issue"]["project_id"] is None
+
+
+def test_project_activity_only_lists_visible_project_changes() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "One"})
+    q = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "Two"})
+    issue = call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "Visible", "project_id": p["id"]})
+    call(x, "POST", "/spaces/tsp/issues", x.alice, {"title": "Different project", "project_id": q["id"]})
+    call(x, "PATCH", f"/issues/{issue['id']}", x.bob, {"status": "done"})
+    entries = call(x, "GET", f"/projects/{p['id']}/activity", x.bob)
+    assert [entry["action"] for entry in entries] == ["status_changed", "created"]
+    assert {entry["issue"]["id"] for entry in entries} == {issue["id"]}
+    call(x, "GET", f"/projects/{p['id']}/activity", x.carol, status=404)

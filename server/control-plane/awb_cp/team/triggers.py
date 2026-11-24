@@ -30,6 +30,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
+    ROLE_GUEST,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
@@ -98,6 +99,8 @@ class Target:
     source: str
     squad_id: str | None = None
     names: list[tuple[str, str]] = field(default_factory=list)
+    handoff_squad_id: str | None = None
+    handoff_reason: str | None = None
 
 
 @dataclass
@@ -401,7 +404,8 @@ class TriggerService:
         run_id: str | None = None,
     ) -> tuple[list[Target], list[dict[str, str]]]:
         """返回 (要触发的员工, 显式提及里被挡下的 outcome)。``prev_content`` 给了表示编辑：只认新增的显式提及。"""
-        if is_note(content):
+        member = session.get(tm.TeamMember, (issue.space_id, actor_id)) if actor_type == ACTOR_MEMBER else None
+        if is_note(content) or (member and member.role == ROLE_GUEST):
             return [], []
         mentions = parse_mentions(content)
         if prev_content is not None:
@@ -410,6 +414,14 @@ class TriggerService:
             if not mentions:
                 return [], []
         originator = self.originator(session, actor_type, actor_id, run_id)
+        if actor_type == ACTOR_EMPLOYEE and run_id and prev_content is None:
+            from awb_cp.team.squads import handoff_route, squad_for_member_run
+
+            current_run = session.get(tm.TeamRun, run_id)
+            squad = squad_for_member_run(session, issue, current_run)
+            if squad and current_run.employee_id == actor_id and squad.collaboration_mode == "direct":
+                targets, blocked = self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator, run_id)
+                return handoff_route(session, issue, current_run, squad, mentions, targets, blocked, originator, self)
         if any(m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for m in mentions):
             return self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator, run_id)
         if actor_type == ACTOR_MEMBER and any(m.type in ("all", ACTOR_MEMBER) for m in mentions):
@@ -661,13 +673,13 @@ class TriggerService:
             return
         originator = self.originator(session, actor_type, actor_id, run_id)
         hop_limited = actor_type == ACTOR_EMPLOYEE and bool(targets) and self.hop_limited(session, run_id)
-        if hop_limited:
+        if hop_limited and any(t.source != "squad_handoff_return" for t in targets):
             self._notice_hop_limit(session, issue, comment, run_id)
         for target in targets:
             emp_id = target.employee.user_id
             if emp_id in suppressed:
                 continue
-            if hop_limited:
+            if hop_limited and target.source != "squad_handoff_return":
                 for target_type, target_id in target.names:
                     outcomes.append(_outcome(target_type, target_id, "blocked", HOP_LIMIT_REASON))
                 continue
@@ -689,8 +701,16 @@ class TriggerService:
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
                     trigger_comment_id=comment.id, is_leader=target.squad_id is not None, squad_id=target.squad_id,
                     originator_user_id=originator,
+                    context={"handoff_squad_id": target.handoff_squad_id} if target.handoff_reason == "direct" else None,
+                    handoff_note=("Review this squad handoff: " + target.handoff_reason
+                                  if target.source == "squad_handoff_return" and target.handoff_reason else ""),
                     delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None,
                 )
+            if target.handoff_reason and result["status"] in ("queued", "coalesced", "deferred", "steered"):
+                record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                                actor_id=actor_id, action="squad_member_handoff",
+                                details={"squad_id": target.handoff_squad_id, "to": emp_id,
+                                         "reason": target.handoff_reason, "comment_id": comment.id})
             from awb_cp.team.inbox import archive_on_agent_trigger
             archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:

@@ -41,13 +41,15 @@ import { SelectField } from '@/components/ui/select';
 import { Modal } from '../../workflows/parts';
 import { SettingsTab } from './SettingsLayout';
 
-const ROLES: SpaceRole[] = ['owner', 'admin', 'member'];
+const ROLES: SpaceRole[] = ['owner', 'admin', 'member', 'guest'];
 
-function useRoleOptions() {
+function useRoleOptions(includeGuest = false) {
   const { t } = useTranslation('teamSpaces');
   return [
     { value: 'member' as const, label: t('roles.member'), icon: <ROLE_ICON.member size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.member') },
     { value: 'admin' as const, label: t('roles.admin'), icon: <ROLE_ICON.admin size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.admin') },
+    ...(includeGuest ? [{ value: 'guest' as const, label: t('roles.guest'),
+      icon: <ROLE_ICON.guest size={14} aria-hidden />, description: t('members.roleDesc.guest') }] : []),
   ];
 }
 
@@ -60,10 +62,11 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
 }) {
   const { t } = useTranslation('teamSpaces');
   const [q, setQ] = useState('');
-  const [role, setRole] = useState<'admin' | 'member'>('member');
+  const [role, setRole] = useState<'admin' | 'member' | 'guest'>('member');
+  const [guestProjects, setGuestProjects] = useState<string[]>([]);
   const [typed, setTyped] = useState('');
   const [adding, setAdding] = useState<string | null>(null);
-  const roleOptions = useRoleOptions();
+  const roleOptions = useRoleOptions(true);
 
   // 打字停 200ms 才去查
   useEffect(() => {
@@ -87,7 +90,11 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
   const add = async (c: Candidate) => {
     setAdding(c.user_id);
     try {
-      await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/members`, { user_id: c.user_id, role });
+      if (role === 'guest') {
+        await teamApi.put(`/team/v1/spaces/${encodeURIComponent(spaceId)}/guests/${encodeURIComponent(c.user_id)}`, { project_ids: guestProjects });
+      } else {
+        await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/members`, { user_id: c.user_id, role });
+      }
       toast.success(t('members.added', { name: c.display_name }));
       teamQueryClient.setQueryData(candidates.queryKey, (data) => data && ({
         ...data,
@@ -111,6 +118,7 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
         </div>
         <SelectField ariaLabel={t('members.roleLabel')} className="w-[120px]" value={role} onValueChange={setRole} options={roleOptions} />
       </div>
+      {role === 'guest' && <GuestProjectChoices spaceId={spaceId} value={guestProjects} onChange={setGuestProjects} />}
       <ul ref={listRef} key={typed} className="-mx-2 max-h-64 overflow-auto" onScroll={({ currentTarget: list }) => {
         if (query.hasNextPage && !query.isFetching && list.scrollHeight - list.scrollTop - list.clientHeight < 32) {
           void query.fetchNextPage();
@@ -121,7 +129,7 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
           <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
             <ActorFace size="md" type="member" id={c.user_id} name={c.display_name} avatar={c.avatar} />
             <span className="min-w-0 flex-1 truncate text-13">{c.display_name}</span>
-            <Button size="xs" variant="secondary" loading={adding === c.user_id} disabled={adding !== null}
+            <Button size="xs" variant="secondary" loading={adding === c.user_id} disabled={adding !== null || (role === 'guest' && guestProjects.length === 0)}
               onClick={() => void add(c)}>
               {t('members.add')}
             </Button>
@@ -133,6 +141,68 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
       </div>
     </Modal>
   );
+}
+
+function GuestProjectChoices({ spaceId, value, onChange }: {
+  spaceId: string;
+  value: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const { t } = useTranslation('teamSpaces');
+  const query = useQuery({
+    queryKey: ['team', 'guest-project-choices', spaceId],
+    queryFn: () => teamApi.get<{ id: string; title: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/guest-projects`),
+  }, teamQueryClient);
+  return <fieldset className="max-h-40 overflow-y-auto rounded border border-[var(--border-default)] p-2">
+    <legend className="px-1 text-12">{t('guest.projects')}</legend>
+    {query.isError ? <Button size="xs" variant="secondary" onClick={() => void query.refetch()}>{t('guest.loadFailed')}</Button>
+      : query.data?.map((project) => <label key={project.id} className="flex items-center gap-2 p-1 text-13">
+        <input type="checkbox" checked={value.includes(project.id)}
+          disabled={value.length >= 100 && !value.includes(project.id)}
+          onChange={(event) => onChange(event.target.checked ? [...value, project.id] : value.filter((id) => id !== project.id))} />
+        <span className="min-w-0 break-words">{project.title}</span>
+      </label>)}
+  </fieldset>;
+}
+
+function GuestProjectsDialog({ spaceId, member, onClose, onSaved }: {
+  spaceId: string;
+  member: SpaceMember;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation('teamSpaces');
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const url = `/team/v1/spaces/${encodeURIComponent(spaceId)}/guests/${encodeURIComponent(member.user_id)}`;
+  const grants = useQuery({
+    queryKey: ['team', 'guest-grants', spaceId, member.user_id],
+    enabled: member.role === 'guest',
+    queryFn: () => teamApi.get<{ project_ids: string[] }>(url),
+  }, teamQueryClient);
+  const value = selected ?? grants.data?.project_ids ?? [];
+  const save = async () => {
+    setBusy(true);
+    try {
+      await teamApi.put(url, { project_ids: value });
+      await grants.refetch();
+      onSaved();
+      onClose();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Modal open onOpenChange={(open) => !open && !busy && onClose()} title={t('guest.manageProjects')}
+    description={member.role === 'guest' ? member.display_name : t('guest.demote', { name: member.display_name })}>
+    <GuestProjectChoices spaceId={spaceId} value={value} onChange={setSelected} />
+    <div className="flex justify-end gap-2">
+      <Button variant="secondary" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
+      <Button variant="cta" loading={busy}
+        disabled={member.role === 'guest' ? !grants.data : !value.length} onClick={() => void save()}>{t('guest.save')}</Button>
+    </div>
+  </Modal>;
 }
 
 /** 有效期选项（小时，照 Multica expiryOptions）；空串 = 永不过期 */
@@ -174,7 +244,7 @@ function ShareLinkDialog({ spaceId, regenerate, open, onOpenChange, onDone }: {
       description={regenerate ? t('shareLinks.regenerateDesc') : undefined}>
       <div className="flex flex-col gap-1.5">
         <span className="text-12 text-[var(--text-secondary)]">{t('members.roleLabel')}</span>
-        <SelectField ariaLabel={t('members.roleLabel')} className="w-full" value={role} onValueChange={setRole} options={roleOptions} />
+        <SelectField ariaLabel={t('members.roleLabel')} className="w-full" value={role} onValueChange={(next) => { if (next !== 'guest') setRole(next); }} options={roleOptions} />
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-12 text-[var(--text-secondary)]">{t('shareLinks.expiryLabel')}</span>
@@ -303,10 +373,10 @@ function MemberRow({
                 return (
                   // 名字沿用「设为X」，当前角色只写角色名且点了不动作
                   <DropdownMenuItem key={r} className="items-start gap-2" aria-label={current ? t(`roles.${r}`) : t('members.setRole', { role: t(`roles.${r}`) })}
-                    onSelect={() => !current && onChange(member, r)}>
+                    onSelect={() => (!current || r === 'guest') && onChange(member, r)}>
                     <Icon size={14} strokeWidth={1.8} aria-hidden className="mt-0.5 shrink-0" />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span>{t(`roles.${r}`)}</span>
+                      <span>{current && r === 'guest' ? t('guest.manageProjects') : t(`roles.${r}`)}</span>
                       <span className="text-12 font-normal text-[var(--text-tertiary)]">{t(`members.roleDesc.${r}`)}</span>
                     </span>
                     {current && <Check size={14} aria-hidden className="mt-0.5 shrink-0" />}
@@ -336,6 +406,7 @@ export function MembersSettings() {
   const [view, setView] = useState<View>('members');
   const [adding, setAdding] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [guestMember, setGuestMember] = useState<SpaceMember | null>(null);
   const canManage = space?.role === 'owner' || space?.role === 'admin';
   const links = shareLinkListOptions(spaceId);
   const link = useQuery({ ...links, enabled: canManage }, teamQueryClient).data?.[0];
@@ -357,6 +428,10 @@ export function MembersSettings() {
 
   /** role 为 null 表示移除。 */
   const change = async (member: SpaceMember, role: SpaceRole | null) => {
+    if (role === 'guest') {
+      setGuestMember(member);
+      return;
+    }
     if (role === null) {
       const ok = await confirm({
         title: t('members.removeConfirmTitle', { name: member.display_name }),
@@ -425,6 +500,8 @@ export function MembersSettings() {
           </div>
         )}
       </section>
+      {canManage && guestMember && <GuestProjectsDialog spaceId={spaceId} member={guestMember}
+        onClose={() => setGuestMember(null)} onSaved={refresh} />}
       {canManage && (
         <>
           <AddMemberDialog spaceId={spaceId} open={adding} onOpenChange={setAdding} onAdded={refresh} />

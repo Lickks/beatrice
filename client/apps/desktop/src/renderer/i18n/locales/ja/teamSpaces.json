@@ -1,8 +1,25 @@
 {
+  "guest": {
+    "projects": "共有プロジェクト",
+    "manageProjects": "プロジェクトへのアクセスを管理",
+    "demote": "{{name}} をゲストにすると現在のチーム権限が取り消されます。",
+    "save": "アクセスを保存",
+    "notifications": "通知",
+    "noNotices": "通知なし",
+    "noIssues": "課題なし",
+    "loadFailed": "読み込めませんでした。再試行",
+    "search": "共有課題を検索",
+    "comment": "コメントを入力",
+    "send": "送信",
+    "subscribe": "課題をフォロー",
+    "unsubscribe": "フォローを解除",
+    "employee": "デジタル従業員"
+  },
   "common": {
     "cancel": "キャンセル"
   },
   "roles": {
+    "guest": "ゲスト",
     "owner": "オーナー",
     "admin": "管理者",
     "member": "メンバー"
@@ -106,6 +123,7 @@
     "noMatches": "一致するメンバーはいません。",
     "changeRole": "ロールを変更",
     "roleDesc": {
+      "guest": "指定のプロジェクトを閲覧し、コメントできます。",
       "owner": "フルアクセス、すべての設定を管理",
       "admin": "メンバーと設定を管理",
       "member": "Issue を作成して対応"

@@ -312,6 +312,15 @@
     "jumpLatestUnread": "最新に移動 · 新着 {{count}} 件"
   },
   "activity": {
+    "squadHandedOff": "{{who}} が {{target}} に引き継ぎました",
+    "squadHandedBack": "{{who}} が {{target}} に戻しました · {{reason}}",
+    "handoffReason": {
+      "missing_recipient": "次の担当者なし",
+      "recipient_unavailable": "引き継ぎ先を利用できません",
+      "daily_limit": "当日の上限に達しました",
+      "pair_limit": "繰り返しの引き継ぎ",
+      "run_failed": "実行失敗"
+    },
     "createdFor": "{{who}} が {{requester}} の依頼でタスクを作成しました",
     "system": "システム",
     "someone": "誰か",
@@ -587,6 +596,8 @@
     "selectionFailed": "選択範囲を取得できませんでした。同じコメントまたはイシューの説明内でテキストを選択し直してお試しください。"
   },
   "blocked": {
+    "addDependency": "ブロック元の課題を追加",
+    "removeDependency": "{{id}} を削除",
     "onOwner": "{{name}}の対応待ち：{{ask}}",
     "onIssue": "{{identifier}}の対応待ち",
     "notSet": "未設定",

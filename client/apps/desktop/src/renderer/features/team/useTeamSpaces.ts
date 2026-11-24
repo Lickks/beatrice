@@ -14,7 +14,7 @@ export interface TeamSpace {
   name: string;
   slug: string;
   icon?: string | null;
-  role: 'owner' | 'admin' | 'member';
+  role: 'owner' | 'admin' | 'member' | 'guest';
   issue_prefix: string;
   pinned_at?: string | null;
 }

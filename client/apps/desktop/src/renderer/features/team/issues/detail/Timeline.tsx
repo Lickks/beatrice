@@ -224,6 +224,12 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
         });
       case 'wakeup_checkin':
         return d.note ? t('activity.wakeupCheckinNote', { who, note: d.note }) : t('activity.wakeupCheckin', { who });
+      case 'squad_member_handoff': {
+        const target = catalog.actorName('employee', d.to) || t('activity.someone');
+        if (d.reason === 'direct') return t('activity.squadHandedOff', { who, target });
+        const reason = t(`activity.handoffReason.${d.reason || 'missing_recipient'}`);
+        return t('activity.squadHandedBack', { who, target, reason });
+      }
       case 'squad_leader_evaluated': {
         const outcome = t(`activity.evalOutcome.${d.outcome === 'no_action' || d.outcome === 'failed' ? d.outcome : 'action'}`);
         const squad = catalog.actorName('squad', d.squad_id) || t('activity.someone');
@@ -233,14 +239,18 @@ export function useActivitySentence(requesterId?: string | null): (entry: Activi
       }
       case 'run_blocked':
         return t('activity.runBlockedSshDisabled', { employee: catalog.actorName('employee', d.employee_id) || t('activity.someone') });
-      case 'blocked_on':
-        return d.issue_id
-          ? t('activity.blockedOnIssue', { who, identifier: val(d.identifier) })
+      case 'blocked_on': {
+        const blockers = e.details?.issues;
+        const identifiers = Array.isArray(blockers) ? blockers.map((item) => item.identifier).join(', ') : d.identifier;
+        if (!identifiers && !d.owner_id) return t('blocked.notSet');
+        return identifiers
+          ? t('activity.blockedOnIssue', { who, identifier: identifiers })
           : t('activity.blockedOn', {
               who,
               name: catalog.actorName(d.owner_type, d.owner_id) || val(d.owner_name),
               ask: val(d.ask),
             });
+      }
       case 'duplicate_marked':
         return d.original_identifier ? t('activity.duplicateMarked', { who, identifier: val(d.original_identifier) })
           : t('activity.duplicateReferenceHidden', { who });
@@ -316,6 +326,7 @@ const NEVER_COALESCE = new Set([
   'wakeup_timed_out',
   'wakeup_paused',
   'blocked_on',
+  'squad_member_handoff',
   'duplicate_marked',
   'duplicate_unmarked',
   'duplicate_added',

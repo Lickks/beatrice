@@ -28,6 +28,7 @@ export interface Squad {
   name: string;
   description: string;
   instructions: string;
+  collaboration_mode: 'leader' | 'direct';
   avatar: string;
   leader_id: string;
   leader_name: string;

@@ -150,6 +150,21 @@ def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
     }
 
 
+def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals) -> list[dict[str, Any]]:
+    from awb_cp.team.issues import identifier
+
+    A, I = tm.TeamActivity, tm.TeamIssue
+    rows = session.execute(select(A, I).join(I, I.id == A.issue_id)
+                           .where(I.project_id == project.id, A.space_id == project.space_id,
+                                  A.action.in_(("created", "status_changed", "assignee_changed", "project_changed")))
+                           .order_by(A.created_at.desc(), A.id.desc()).limit(50))
+    return [{"id": entry.id, "action": entry.action, "created_at": entry.created_at,
+             "actor_id": entry.actor_id, "actor_type": entry.actor_type,
+             "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title}}
+            for entry, issue in rows if access.activity_visible(
+                session, project.space_id, entry.action, entry.details_json or {}, principals)]
+
+
 def project_resources(session: Session, project_id: str) -> list[tm.TeamProjectResource]:
     return list(
         session.scalars(
@@ -1104,6 +1119,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_project_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(project_view(session, _load_project(session, project_id, user["id"])))
+
+    @router.get("/v1/projects/{project_id}/activity")
+    def project_activity_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            row = _load_project(session, project_id, user["id"])
+            return ok(project_activity(session, row, access.member(user["id"])))
 
     @router.api_route("/v1/projects/{project_id}", methods=["PUT", "PATCH"])
     def update_project_route(

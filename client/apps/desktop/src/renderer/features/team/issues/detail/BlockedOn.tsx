@@ -3,7 +3,7 @@
  * 手动改成受阻（或点属性区那行）时弹出可选填的「等谁 / 做什么」（{@link UnblockDialog}）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Hourglass } from 'lucide-react';
+import { Hourglass, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -17,7 +17,8 @@ import { useIssueCatalog } from '../catalog';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { AssigneePicker, PropertyButton } from '../pickers';
 import type { ActorType, TeamIssue } from '../types';
-import { isBlocked, unblockPayload, unblockText } from '../unblock';
+import { isBlocked, unblockPayload, unblockText, type IssueBlocker } from '../unblock';
+import { IssueSearchList } from './IssueSearchList';
 
 /** 标题下：「⌛ 等 张三：提供密码」/「⌛ 等任务 S-12」（编号可点）；没写明或不是受阻时不显示 */
 export function BlockedOnLine({ issue }: { issue: TeamIssue }) {
@@ -31,16 +32,17 @@ export function BlockedOnLine({ issue }: { issue: TeamIssue }) {
       data-blocked-on
     >
       <Hourglass className="h-3.5 w-3.5 shrink-0" />
-      {u.issue_id ? (
-        <button
-          type="button"
-          className="min-w-0 truncate text-left hover:underline"
-          title={u.title}
-          onClick={() => navigate(teamPath(issue.space_id, `issues/${u.issue_id}`))}
-        >
-          {unblockText(t, u)}
-          {u.title && <span className="ml-1 text-[var(--text-secondary)]">{u.title}</span>}
-        </button>
+      {u.issues?.length ? (
+        <div className="flex min-w-0 flex-wrap gap-x-3">
+          {u.issues.map((blocker) => (
+            <button key={blocker.issue_id} type="button" title={blocker.title}
+              className="max-w-full truncate text-left hover:underline"
+              onClick={() => navigate(teamPath(issue.space_id, `issues/${blocker.issue_id}`))}>
+              {t('blocked.onIssue', { identifier: blocker.identifier })}
+              {blocker.title && <span className="ml-1 text-[var(--text-secondary)]">{blocker.title}</span>}
+            </button>
+          ))}
+        </div>
       ) : (
         <span className="min-w-0 whitespace-pre-wrap break-words">{unblockText(t, u)}</span>
       )}
@@ -51,16 +53,7 @@ export function BlockedOnLine({ issue }: { issue: TeamIssue }) {
 /** 属性区「在等」一行的值：点开改等谁 / 做什么；等任务时点编号跳过去 */
 export function BlockedOnField({ issue, onEdit }: { issue: TeamIssue; onEdit: () => void }) {
   const { t } = useTranslation('teamIssues');
-  const navigate = useNavigate();
   const u = issue.unblock;
-  if (u?.issue_id) {
-    return (
-      <PropertyButton
-        label={`${u.identifier ?? ''} ${u.title ?? ''}`.trim()}
-        onClick={() => navigate(teamPath(issue.space_id, `issues/${u.issue_id}`))}
-      />
-    );
-  }
   return (
     <PropertyButton
       icon={u?.owner_id ? <ActorAvatar name={u.owner_name ?? ''} type={u.owner_type} id={u.owner_id} hoverCard /> : undefined}
@@ -81,26 +74,32 @@ export function UnblockDialog({
   open,
   onOpenChange,
   onConfirm,
+  initialMode,
 }: {
   issue: TeamIssue;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialMode?: 'owner' | 'issues';
   /** null = 不写明（或清掉已写的） */
-  onConfirm: (unblock: ReturnType<typeof unblockPayload>) => void;
+  onConfirm: (unblock: ReturnType<typeof unblockPayload> | { issue_ids: string[] }) => void;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const current = issue.unblock?.owner_id ? issue.unblock : null;
   const [owner, setOwner] = useState<{ type: ActorType | null; id: string | null }>({ type: null, id: null });
   const [ask, setAsk] = useState('');
+  const [blockers, setBlockers] = useState<IssueBlocker[]>([]);
+  const [mode, setMode] = useState<'owner' | 'issues'>('owner');
   useEffect(() => {
     if (!open) return;
     setOwner({ type: (current?.owner_type as ActorType) ?? null, id: current?.owner_id ?? null });
     setAsk(current?.ask ?? '');
+    setBlockers(issue.unblock?.issues ?? []);
+    setMode(initialMode ?? (issue.unblock?.issues?.length ? 'issues' : 'owner'));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const payload = unblockPayload(owner, ask);
-  const partial = !payload && Boolean(owner.id || ask.trim());
-  const done = (value: ReturnType<typeof unblockPayload>) => {
+  const payload = mode === 'owner' ? unblockPayload(owner, ask) : blockers.length ? { issue_ids: blockers.map((item) => item.issue_id) } : null;
+  const partial = mode === 'owner' && !payload && Boolean(owner.id || ask.trim());
+  const done = (value: typeof payload) => {
     onOpenChange(false);
     onConfirm(value);
   };
@@ -114,6 +113,28 @@ export function UnblockDialog({
           aria-describedby={undefined}
         >
           <Dialog.Title className="text-sm font-medium">{t('blocked.dialogTitle', { id: issue.identifier })}</Dialog.Title>
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" compact aria-pressed={mode === 'owner'} onClick={() => setMode('owner')}>{t('blocked.who')}</Button>
+            <Button variant="secondary" size="sm" compact aria-pressed={mode === 'issues'} onClick={() => setMode('issues')}>{t('blocked.addDependency')}</Button>
+          </div>
+          {mode === 'issues' ? <>
+            <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+              {blockers.map((item) => (
+                <Button key={item.issue_id} variant="secondary" size="sm" compact
+                  aria-label={t('blocked.removeDependency', { id: item.identifier })}
+                  onClick={() => setBlockers((list) => list.filter((row) => row.issue_id !== item.issue_id))}>
+                  {item.identifier}<X size={12} />
+                </Button>
+              ))}
+            </div>
+            {open && blockers.length < 50 && <IssueSearchList
+              spaceId={issue.space_id}
+              excludeIds={[issue.id, ...blockers.map((item) => item.issue_id)]}
+              hide={(item) => item.status_category === 'done' || item.status_category === 'closed'}
+              onPick={(item) => setBlockers((rows) => [...rows, { issue_id: item.id, identifier: item.identifier,
+                title: item.title, status: item.status }])}
+            />}
+          </> : <>
           <div className="flex items-center gap-2">
             <span className="w-20 shrink-0 text-xs text-[var(--text-secondary)]">{t('blocked.who')}</span>
             <AssigneePicker
@@ -144,9 +165,10 @@ export function UnblockDialog({
             />
           </div>
           {partial && <p className="text-xs text-[var(--text-tertiary)]">{t('blocked.partial')}</p>}
+          </>}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="sm" compact onClick={() => done(null)}>
-              {current ? t('blocked.clear') : t('blocked.skip')}
+              {issue.unblock ? t('blocked.clear') : t('blocked.skip')}
             </Button>
             <Button variant="cta" size="sm" compact disabled={!payload} onClick={() => done(payload)}>
               {t('blocked.confirm')}

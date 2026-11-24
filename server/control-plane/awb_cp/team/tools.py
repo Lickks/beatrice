@@ -55,6 +55,7 @@ from awb_cp.team.issue_views import (create_saved_view, delete_saved_view, issue
                                      update_saved_view, view_query_params)
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
+from awb_cp.team import quick_actions as qa_tools
 from awb_cp.team.statuses import CATEGORIES
 from awb_cp.team.workflows import ICONS
 
@@ -186,6 +187,70 @@ def _issue(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> 
     return row
 
 
+def _quick_actions_visible(_session: Session, ident: RunIdentity) -> bool:
+    return ident.actor_type == ACTOR_MEMBER and ident.run_id is None
+
+
+def _quick_action(session: Session, ident: RunIdentity, action_id: str) -> tm.TeamQuickAction:
+    return qa_tools.load_reachable(session, action_id, ident.employee_id, ident.space_id)
+
+
+_ACTION_ID = {"action_id": _p("string", "Quick action ID from quick_action_list.")}
+_ACTION_FIELDS = {
+    "name": _p("string", "Quick action name, up to 32 characters."),
+    "description": _p("string", "Optional description, up to 200 characters."),
+    "prompt": _p("string", "Comment content to post when run, up to 4,000 characters."),
+    "target_type": _p("string", "Target kind. Use an empty string for a comment without an employee.",
+                      enum=["", "employee", "squad"]),
+    "target_id": _p(["string", "null"], "ID of the chosen digital employee or squad."),
+    "visibility": _p("string", "private is for you. Only a space owner or admin may manage public actions.",
+                     enum=["private", "public"]),
+}
+
+
+@_tool("quick_action_list", "quick_action", "List your private actions and public actions in the team space.",
+       {"include_archived": _p("boolean", "Include archived actions as well.")}, visible=_quick_actions_visible)
+def quick_action_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    rows = qa_tools.list_quick_actions(session, ident.space_id, ident.employee_id,
+                                      include_archived=args.get("include_archived", False))
+    return [qa_tools.quick_action_view(session, row) for row in rows]
+
+
+@_tool("quick_action_create", "quick_action", "Create a saved quick action as the signed-in person.",
+       _ACTION_FIELDS, ("name", "prompt", "visibility", "target_type"), visible=_quick_actions_visible)
+def quick_action_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = qa_tools.create_quick_action(session, ident.space_id, ident.employee_id, args)
+    return qa_tools.quick_action_view(session, row)
+
+
+@_tool("quick_action_update", "quick_action", "Edit, archive or restore a quick action you can manage.",
+       {**_ACTION_ID, **_ACTION_FIELDS, "status": _p("string", "Lifecycle status.", enum=["active", "archived"])},
+       ("action_id",), visible=_quick_actions_visible)
+def quick_action_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    action = _quick_action(session, ident, args["action_id"])
+    return qa_tools.quick_action_view(session, qa_tools.update_quick_action(session, action, ident.employee_id, args))
+
+
+@_tool("quick_action_delete", "quick_action", "Delete a quick action you can manage. Its previous comments are kept.",
+       _ACTION_ID, ("action_id",), visible=_quick_actions_visible)
+def quick_action_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    qa_tools.delete_quick_action(session, _quick_action(session, ident, args["action_id"]), ident.employee_id)
+    return {"deleted": True}
+
+
+@_tool("quick_action_run", "quick_action", "Run a saved action on a visible issue. Use preview to see the rendered "
+       "comment without posting. Running posts as the signed-in person and may start a digital employee.",
+       {**_ACTION_ID, "issue_id": _p("string", "Issue ID or identifier."),
+        "preview": _p("boolean", "Only render the comment without posting it.")},
+       ("action_id", "issue_id"), visible=_quick_actions_visible)
+def quick_action_run(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    action = _quick_action(session, ident, args["action_id"])
+    if args.get("preview"):
+        return qa_tools.preview_quick_action(session, issue, action, ident.employee_id)
+    return qa_tools.run_quick_action(session, ctx, issue, action, ident.employee_id)
+
+
 def _comment(session: Session, ctx: TeamContext, ident: RunIdentity, comment_id: str) -> tm.TeamComment:
     row = _svc(ctx, "comments", "get_comment")(session, comment_id)
     issue = session.get(tm.TeamIssue, row.issue_id)
@@ -315,8 +380,9 @@ _UNBLOCK_PROPS = {
                                      "team space. A member gets an inbox request; a digital employee gets a run"),
     "unblock_ask": _p("string", "With status blocked: exactly what they must do or provide so the issue can "
                                 "continue (one concrete request, not just the reason)"),
-    "waiting_issue_id": _p("string", "With status blocked, instead of a person: the issue (S-12 or id) this one waits "
-                                     "on. When it is done or cancelled the assignee is woken up"),
+    "waiting_issue_ids": _p("array", "With status blocked, instead of a person: the issues (S-12 or ID) this "
+                            "issue waits on. The assignee is woken when all of them finish.",
+                            items=_p("string", "Issue ID or identifier.")),
 }
 _ISSUE_WRITE_PROPS = {
     "title": _p("string", "Issue title"),
@@ -325,7 +391,7 @@ _ISSUE_WRITE_PROPS = {
     "status": _p("string", "Status key: backlog / todo / in_progress / in_review / blocked / done / cancelled, "
                            "or a custom status key (see space_get). It must be a status the issue's project workflow lists "
                            "(for an issue without a project, the Default workflow). blocked requires unblock_owner_type + "
-                           "unblock_owner_id + unblock_ask, or waiting_issue_id"),
+                           "unblock_owner_id + unblock_ask, or waiting_issue_ids"),
     "priority": _p("string", "Priority", enum=["urgent", "high", "medium", "low", "none"]),
     "assignee": _p("string", "Assignee name or id: a member, a digital employee or a squad. "
                              "Assigning a digital employee can start its run. Issues under a goal "
@@ -372,12 +438,12 @@ def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 
 def _unblock_fields(session: Session, ctx: TeamContext, ident: RunIdentity,
                     args: dict[str, Any]) -> dict[str, Any] | None:
-    """``unblock_*`` / ``waiting_issue_id`` → 服务层的 ``unblock``；名字解析成 id，其余校验在 issues.update_issue。"""
+    """``unblock_*`` / ``waiting_issue_ids`` → 服务层的 ``unblock``；名字解析成 id，其余校验在 issues.update_issue。"""
     owner_keys = [k for k in ("unblock_owner_type", "unblock_owner_id", "unblock_ask") if args.get(k)]
-    if args.get("waiting_issue_id"):
+    if "waiting_issue_ids" in args:
         if owner_keys:
-            raise _bad("give either unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_id, not both")
-        return {"issue_id": _issue(session, ctx, ident, args["waiting_issue_id"]).id}
+            raise _bad("give either unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_ids, not both")
+        return {"issue_ids": [_issue(session, ctx, ident, ref).id for ref in args["waiting_issue_ids"]]}
     if not owner_keys:
         return None
     owner_type, owner_id = args.get("unblock_owner_type"), ""
@@ -824,11 +890,11 @@ def issue_assign(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 @_tool("issue_status", "issue", "Change an issue's status (multica issue status). Setting blocked must say who "
        "unblocks it and what they must do (unblock_owner_type + unblock_owner_id + unblock_ask) or which issue it "
-       "waits on (waiting_issue_id); a blocked status with only a reason is rejected (unblock_required).", {
+       "waits on (waiting_issue_ids); a blocked status with only a reason is rejected (unblock_required).", {
     "issue_id": _ISSUE_REF,
     "status": {**_ISSUE_WRITE_PROPS["status"], "description": "Status key (see space_get). Cannot be a done-category "
                "status (done, or a custom one in the done category): delivered work stops in in_review for a person "
-               "to confirm. blocked requires unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_id"},
+               "to confirm. blocked requires unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_ids"},
     "no_start": _NO_START,
     "duplicate_of": _DUPLICATE_OF,
     **_UNBLOCK_PROPS,
@@ -1468,6 +1534,15 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return {"projects": _svc(ctx, "projects", "list_projects")(session, ident.space_id,
                                                              access.for_identity(session, ident), args)}
+
+
+@_tool("project_activity", "project", "Read recent task activity in a visible project.",
+       {"project_id": _p("string", "Project ID.")}, ("project_id",))
+def project_activity(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.projects import project_activity as activity
+
+    row = _project(session, ident, args["project_id"])
+    return activity(session, row, access.for_identity(session, ident))
 
 
 @_tool("project_get", "project", "One project with its resources (multica project get).", {"project_id": _PROJECT_REF},

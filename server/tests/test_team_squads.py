@@ -520,3 +520,30 @@ def test_squad_avatar_emoji_and_preset_pass_but_images_and_links_are_checked() -
                       (too_big, "team_avatar_too_large")):
         r = e.raw("POST", f"/spaces/{e.space}/squads", e.bob, json={"name": "Bad", "leader_id": open_, "avatar": bad})
         assert (r.status_code, r.json().get("code")) == (400, code), bad[:40]
+
+
+def test_direct_handoff_routes_to_member_then_returns_to_leader() -> None:
+    e = Env()
+    lead, first, second = e.employee(name="Lead"), e.employee(name="First"), e.employee(name="Second")
+    squad = e.squad(lead, collaboration_mode="direct")
+    assert squad["collaboration_mode"] == "direct"
+    for emp in (first, second):
+        e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": emp})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    start = e.run(first, issue_id)
+    _, outcomes = e.emp_comment(issue_id, first, m("employee", second), run_id=start)
+    assert [row["target_id"] for row in outcomes] == [second]
+    [second_run] = [row for row in e.runs_of(issue_id, status="queued") if row.employee_id == second]
+    assert second_run.trigger_source == "squad_handoff_direct"
+    with e.h.ctx.session() as session:
+        from awb_cp.team.squads import brief_extension
+
+        brief = brief_extension(session, session.get(tm.TeamRun, second_run.id))
+        assert "[Squad member brief]" in brief and "First" in brief
+    e.set_runs(issue_id, "completed")
+    start = e.run(second, issue_id)
+    _, outcomes = e.emp_comment(issue_id, second, "finished", run_id=start)
+    assert [row["target_id"] for row in outcomes] == [squad["id"]]
+    [back] = e.runs_of(issue_id, status="queued")
+    assert back.employee_id == lead and back.trigger_source == "squad_handoff_return"

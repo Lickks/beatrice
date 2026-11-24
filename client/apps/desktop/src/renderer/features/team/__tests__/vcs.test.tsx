@@ -175,8 +175,9 @@ describe('PullRequestsSection', () => {
     api.get.mockResolvedValue({ ...PRS, pull_requests: [] });
     api.post.mockRejectedValueOnce(new TeamApiError('nf', 'team_vcs_pr_not_found', 404));
     renderSection();
-    await screen.findByText('pr.empty');
-    fireEvent.click(screen.getByRole('button', { name: 'pr.link' }));
+    const addLink = await screen.findByRole('button', { name: 'pr.link' });
+    expect(screen.queryByText('pr.empty')).toBeNull();
+    fireEvent.click(addLink);
     const input = await screen.findByPlaceholderText('pr.linkPlaceholder');
     fireEvent.change(input, { target: { value: 'http://g/grp/app/-/merge_requests/12' } });
     fireEvent.click(screen.getByRole('button', { name: 'pr.linkSubmit' }));

@@ -10,3 +10,15 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_members' AND COLUMN_NAME = 'guest_project_ids'
+), 'DO 0', 'ALTER TABLE team_members ADD COLUMN guest_project_ids JSON NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_squads' AND COLUMN_NAME = 'collaboration_mode'
+), 'DO 0', 'ALTER TABLE team_squads ADD COLUMN collaboration_mode VARCHAR(16) NOT NULL DEFAULT ''leader''');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

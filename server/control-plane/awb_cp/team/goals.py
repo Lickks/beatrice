@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team import tools as tl
 from awb_cp.team.core import (
+    unblock_issue_ids,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
@@ -274,23 +275,27 @@ def goal_blockers(session: Session, goal: tm.TeamGoal, principals: access.Princi
     for issue in issues:
         if not is_blocked(session, issue.space_id, issue.status):
             continue
-        cur, seen = issue, {issue.id}
-        while cur is not None and (cur.unblock_json or {}).get("issue_id"):
-            nxt = session.get(tm.TeamIssue, cur.unblock_json["issue_id"])
-            cur = nxt if (nxt is not None and nxt.id not in seen and is_blocked(session, nxt.space_id, nxt.status)
-                          and access.allows(session, goal.space_id, nxt.project_id, principals)) \
-                else None
-            if cur is not None:
-                seen.add(cur.id)
-        if cur is None:
-            continue
-        u = cur.unblock_json or {}
-        root = roots.setdefault(cur.id, {
-            "issue_id": cur.id, "identifier": identifier(session, cur), "title": cur.title,
-            "owner_type": u.get("owner_type"), "owner_id": u.get("owner_id"), "ask": u.get("ask") or "",
-            "waiting": []})
-        if issue.id != cur.id:
-            root["waiting"].append(issue.id)
+        frontier = [issue]
+        seen = set()
+        while frontier:
+            current = frontier.pop()
+            if current.id in seen or not is_blocked(session, current.space_id, current.status):
+                continue
+            seen.add(current.id)
+            unblock = current.unblock_json or {}
+            if dependencies := unblock_issue_ids(unblock):
+                for dependency in reversed(dependencies):
+                    other = session.get(tm.TeamIssue, dependency)
+                    if other and other.space_id == goal.space_id and access.allows(
+                            session, goal.space_id, other.project_id, principals):
+                        frontier.append(other)
+                continue
+            root = roots.setdefault(current.id, {
+                "issue_id": current.id, "identifier": identifier(session, current), "title": current.title,
+                "owner_type": unblock.get("owner_type"), "owner_id": unblock.get("owner_id"),
+                "ask": unblock.get("ask") or "", "waiting": []})
+            if issue.id != current.id:
+                root["waiting"].append(issue.id)
     return list(roots.values())
 
 

@@ -58,7 +58,7 @@ def test_tool_rejects_blocked_without_owner_or_waiting_issue() -> None:
                  {"unblock_owner_type": "member", "unblock_ask": "x"}):
         r = e.call(token, "issue_status", {"issue_id": issue["identifier"], "status": "blocked", **args})
         assert r.status_code == 400 and r.json()["code"] == "unblock_required", (args, r.text)
-        assert "unblock_owner_id" in r.json()["error"] and "waiting_issue_id" in r.json()["error"]
+        assert "unblock_owner_id" in r.json()["error"] and "waiting_issue_ids" in r.json()["error"]
     r = e.call(token, "issue_update", {"issue_id": issue["identifier"], "status": "blocked"})
     assert r.json()["code"] == "unblock_required"
     r = e.call(token, "issue_create", {"title": "child", "status": "blocked"})
@@ -75,7 +75,7 @@ def test_tool_rejects_blocked_without_owner_or_waiting_issue() -> None:
     # 工具 schema 写清了
     for name in ("issue_status", "issue_update", "issue_create"):
         spec = e.h.ctx.tools.get(name)
-        assert {"unblock_owner_type", "unblock_owner_id", "unblock_ask", "waiting_issue_id"} <= \
+        assert {"unblock_owner_type", "unblock_owner_id", "unblock_ask", "waiting_issue_ids"} <= \
             set(spec.input_schema["properties"])
     assert "unblock_ask" in e.h.ctx.tools.get("issue_status").description
 
@@ -145,12 +145,12 @@ def test_waiting_issue_done_wakes_blocked_assignee() -> None:
     e.settle()
     token, run_id = e.token(issue_id=issue["id"])
     r = e.call(token, "issue_status", {"issue_id": issue["identifier"], "status": "blocked",
-                                       "waiting_issue_id": issue["identifier"]})
+                                       "waiting_issue_ids": [issue["identifier"]]})
     assert r.status_code == 400  # 不能等自己
     out = e.ok(token, "issue_status", {"issue_id": issue["identifier"], "status": "blocked",
-                                       "waiting_issue_id": dep["identifier"]})
-    assert out["unblock"] == {"issue_id": dep["id"], "identifier": dep["identifier"], "title": "上游接口",
-                              "status": "todo"}
+                                       "waiting_issue_ids": [dep["identifier"]]})
+    assert out["unblock"] == {"issues": [{"issue_id": dep["id"], "identifier": dep["identifier"],
+                                          "title": "上游接口", "status": "todo"}]}
     assert e.runs(e.emp, "unblock_resolved") == []
     e.patch(dep["id"], status="in_review")  # 没结束不提醒
     assert e.runs(e.emp, "unblock_resolved") == []
@@ -160,7 +160,7 @@ def test_waiting_issue_done_wakes_blocked_assignee() -> None:
     assert dep["identifier"] in run.handoff_note
     # 已结束的任务不能再被等
     r = e.h.client.patch(f"/team/v1/issues/{issue['id']}", headers=e.alice["headers"],
-                         json={"unblock": {"issue_id": dep["id"]}})
+                         json={"unblock": {"issue_ids": [dep["id"]]}})
     assert r.status_code == 400
 
 
@@ -169,7 +169,7 @@ def test_waiting_issue_cancelled_also_wakes_and_unrelated_issue_does_not() -> No
     dep, other = e.issue(title="dep"), e.issue(title="other")
     issue = e.issue(assignee_type="employee", assignee_id=e.emp)
     e.settle()
-    e.patch(issue["id"], status="blocked", unblock={"issue_id": dep["id"]})
+    e.patch(issue["id"], status="blocked", unblock={"issue_ids": [dep["id"]]})
     e.patch(other["id"], status="done")
     assert e.runs(e.emp, "unblock_resolved") == []
     e.patch(dep["id"], status="cancelled")
@@ -181,7 +181,7 @@ def test_deleting_awaited_issue_clears_unblock_and_wakes_assignee() -> None:
     dep = e.issue(title="dep")
     issue = e.issue(assignee_type="employee", assignee_id=e.emp)
     e.settle()
-    e.patch(issue["id"], status="blocked", unblock={"issue_id": dep["id"]})
+    e.patch(issue["id"], status="blocked", unblock={"issue_ids": [dep["id"]]})
     r = e.h.client.delete(f"/team/v1/issues/{dep['id']}", headers=e.alice["headers"])
     assert r.status_code == 200, r.text
     assert e.get(issue["id"])["unblock"] is None
@@ -201,3 +201,24 @@ def test_subscriber_asked_to_unblock_in_the_same_call_sees_the_request() -> None
                                  "unblock_owner_type": "member", "unblock_owner_id": "Bob", "unblock_ask": "批预算"})
     group = [i for i in e.inbox(e.bob) if i["issue_id"] == issue["id"]]
     assert [i["type"] for i in group] == ["unblock_request"], group
+
+
+def test_multiple_blockers_wake_once_after_the_last_dependency() -> None:
+    e = Env()
+    first, second = e.issue(title="First"), e.issue(title="Second")
+    issue = e.issue(assignee_type="employee", assignee_id=e.emp)
+    e.settle()
+    got = e.patch(issue["id"], status="blocked", unblock={"issue_ids": [first["id"], second["id"]]})
+    assert [row["issue_id"] for row in got["unblock"]["issues"]] == [first["id"], second["id"]]
+    cyclic = e.h.client.patch(f"/team/v1/issues/{first['id']}", headers=e.alice["headers"],
+                                 json={"status": "blocked", "unblock": {"issue_ids": [issue["id"]]}})
+    assert cyclic.status_code == 400
+    e.patch(first["id"], status="done")
+    assert not e.runs(e.emp, "unblock_resolved")
+    assert [row["issue_id"] for row in e.get(issue["id"])["unblock"]["issues"]] == [second["id"]]
+    e.patch(second["id"], status="cancelled")
+    assert len(e.runs(e.emp, "unblock_resolved")) == 1
+    assert e.get(issue["id"])["unblock"] is None
+    e.patch(first["id"], status="in_progress")
+    e.patch(first["id"], status="done")
+    assert len(e.runs(e.emp, "unblock_resolved")) == 1

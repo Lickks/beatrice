@@ -63,7 +63,7 @@ import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useRecordAssigneePick, useStatusLabel } from './pickers';
+import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useAssigneeOptions, useRecordAssigneePick, useStatusLabel } from './pickers';
 import { useIssueDispatchNotice } from './runConfirm';
 import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -469,6 +469,17 @@ export function CreateIssueDialog({
   const [opening, setOpening] = useState<ManualCreateField | null>(null);
   const [prompt, setPrompt] = useState('');
   const [actor, setActor] = useState<QuickActor | null>(null);
+  const recentActors = useAssigneeOptions({ allowNone: false, members: false }).filter((option) => option.recent);
+  const quickActorPicked = useRef(false);
+  const pickQuickActor = (picked: QuickActor) => {
+    quickActorPicked.current = true;
+    setActor(picked);
+    setError(null);
+  };
+  const pickRecentActor = (key: string) => {
+    const [type, id] = key.split(':');
+    if (type === 'employee' || type === 'squad') pickQuickActor({ type, id });
+  };
   const [source, setSource] = useState<{ preview: SourceContextPreview | null; loading: boolean; error: unknown }>({
     preview: null,
     loading: false,
@@ -526,6 +537,7 @@ export function CreateIssueDialog({
 
   useEffect(() => {
     if (open) {
+      quickActorPicked.current = false;
       keepDraft.current = !defaults || Object.keys(defaults).length === 0;
       const kept = keepDraft.current ? issueDrafts.get(spaceId) : undefined;
       // 没写字的草稿不恢复（也不留着）：只改过状态之类的不该带到下一次
@@ -669,6 +681,10 @@ export function CreateIssueDialog({
         if (!(await postSubIssue({ mode: 'agent', quick_create: quick }))) return;
       } else {
         await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, { ...quick, parent_issue_id: draft.parent_id ?? undefined });
+      }
+      if (quickActorPicked.current) {
+        recordAssignee(`${actor.type}:${actor.id}`);
+        quickActorPicked.current = false;
       }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: TOAST_READ_MS });
@@ -852,6 +868,14 @@ export function CreateIssueDialog({
           aria-describedby={undefined}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+            if (agent && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.nativeEvent.isComposing && !busy) {
+              const index = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
+              const option = recentActors[index];
+              if (option) {
+                e.preventDefault();
+                pickRecentActor(option.value);
+              }
+            }
           }}
           {...drop.dropZoneProps}
         >
@@ -988,13 +1012,15 @@ export function CreateIssueDialog({
             ))}
           {agent ? (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
-              <QuickActorPicker
-                value={actor}
-                onChange={(a) => {
-                  setActor(a);
-                  setError(null);
-                }}
-              />
+              <QuickActorPicker value={actor} onChange={pickQuickActor} />
+              {recentActors.map((option, index) => (
+                <Button key={option.value} size="sm" variant="secondary" compact disabled={busy}
+                  aria-pressed={option.value === `${actor?.type}:${actor?.id}`} aria-keyshortcuts={`Alt+${index + 1}`}
+                  onClick={() => pickRecentActor(option.value)}>
+                  {option.icon}<span className="max-w-28 truncate">{option.label}</span>
+                  <kbd className="text-10 text-muted-foreground">{window.electronAPI?.platform === 'darwin' ? '⌥' : 'Alt+'}{index + 1}</kbd>
+                </Button>
+              ))}
               {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
               {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
               {shown('due_date') && (

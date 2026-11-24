@@ -35,6 +35,8 @@ from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    member_role,
     ACTOR_EMPLOYEE,
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
@@ -740,7 +742,7 @@ class GoalEngine:
     def on_comment_created(self, session: Session, comment: Any, issue: tm.TeamIssue, actor_type: str = "",
                            actor_id: str = "", **_: Any) -> None:
         """在等时：在等的任务上（卡住时目标下任何任务上）有人（不是负责人自己）回话，叫醒负责人。"""
-        if not issue.goal_id:
+        if not issue.goal_id or (actor_type == ACTOR_MEMBER and not member_role(session, issue.space_id, actor_id)):
             return
         goal = session.get(tm.TeamGoal, issue.goal_id)
         wait = (goal.wait_json if goal is not None else None) or {}

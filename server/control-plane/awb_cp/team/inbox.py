@@ -42,6 +42,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
+    ROLE_GUEST,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
@@ -299,11 +300,21 @@ def notify(
     """给一个人写一条通知并推 ``inbox:new``（个人事件）。自己 / 数字员工 / 非成员 / 已静音时返回 None。"""
     if actor_id and recipient_id == actor_id:
         return None
-    if not _eligible(session, space_id, recipient_id) or _muted(session, space_id, recipient_id, type):
+    membership = session.get(tm.TeamMember, (space_id, recipient_id))
+    guest = membership is not None and membership.role == ROLE_GUEST
+    if (not guest and not _eligible(session, space_id, recipient_id)) or _muted(session, space_id, recipient_id, type):
         return None
     issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
     project_id = issue.project_id if issue else (details or {}).get("project_id")
-    if not access.allows(session, space_id, project_id, access.member(recipient_id)):
+    if guest:
+        from awb_cp.team.guests import can_access_project
+
+        project = session.get(tm.TeamProject, project_id) if project_id else None
+        if (not issue or not project or type not in ("new_comment", "status_changed", "mentioned")
+                or (details or {}).get("mention_via") == "all"
+                or not can_access_project(session, membership, project)):
+            return None
+    elif not access.allows(session, space_id, project_id, access.member(recipient_id)):
         return None
     if project_id:
         details = {**(details or {}), "project_id": project_id}
@@ -314,6 +325,9 @@ def notify(
     )
     session.add(row)
     session.flush()
+    if guest:
+        publish(session, "guest:notice", {}, space_id=space_id, user_id=recipient_id, actor_type=ACTOR_SYSTEM)
+        return row
     event = "inbox:new"
     if issue_id:
         snooze = session.get(tm.TeamInboxSnooze, (issue_id, recipient_id))
@@ -787,10 +801,12 @@ def _squad_handoff(session: Session, issue: tm.TeamIssue, comment: tm.TeamCommen
     if run is not None and (run.space_id != issue.space_id or run.issue_id != issue.id
                             or run.employee_id != comment.author_id):
         return False
-    for ref in (comment.parent_id, run.trigger_comment_id if run else None):
-        replied_to = session.get(tm.TeamComment, ref) if ref else None
-        if replied_to is not None and replied_to.issue_id == issue.id and replied_to.author_type == ACTOR_MEMBER:
-            return False
+    def is_human_comment(comment_id: str | None) -> bool:
+        replied_to = session.get(tm.TeamComment, comment_id) if comment_id else None
+        return bool(replied_to and replied_to.issue_id == issue.id and replied_to.author_type == ACTOR_MEMBER)
+
+    if is_human_comment(comment.parent_id):
+        return False
     source = run
     seen: set[str] = set()
     squad_id = None
@@ -810,6 +826,8 @@ def _squad_handoff(session: Session, issue: tm.TeamIssue, comment: tm.TeamCommen
         return any(mention.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for mention in mentions)
     if run is not None and source is not None and run.delegated_from_run_id == source.id and source.squad_id == squad.id:
         return True
+    if run is not None and is_human_comment(run.trigger_comment_id):
+        return False
     return session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, comment.author_id)) is not None
 
 
@@ -1045,7 +1063,8 @@ def unread_summary(session: Session, user_id: str) -> dict[str, int]:
     rows = session.execute(
         select(T.space_id, func.count()).where(
             T.recipient_id == user_id, T.archived.is_(False), T.read.is_(False),
-            T.space_id.in_(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)),
+            T.space_id.in_(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id,
+                                                                     tm.TeamMember.role != ROLE_GUEST)),
             ~has_newer, ~_has_active_snooze(), _visible_notice(user_id)).group_by(T.space_id)).all()
     return {space_id: int(n) for space_id, n in rows}
 

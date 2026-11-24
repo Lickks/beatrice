@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session, load_only
 
 from awb_common.store.types import is_team_chat_workspace
 from awb_cp.team import models as tm
-from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, RunIdentity, TeamNotFound, can_view_employee
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE, ACTOR_MEMBER, ROLE_GUEST, RunIdentity, TeamNotFound, can_view_employee, unblock_issue_ids,
+)
 
 WORKSPACE = "workspace"
 PRIVATE = "private"
@@ -53,7 +55,11 @@ def predicate(principals: Principals, project: Any = tm.TeamProject) -> Any:
         )).correlate(project)
         for user_id in principals
     ]
-    return or_(project.visibility == WORKSPACE, and_(*membership) if membership else false())
+    guests = [exists(select(S.user_id).where(S.space_id == project.space_id, S.user_id == user_id,
+                                               S.role == ROLE_GUEST)).correlate(project)
+              for user_id in principals]
+    return and_(or_(project.visibility == WORKSPACE, and_(*membership) if membership else false()),
+                *(~guest for guest in guests))
 
 
 def project_reference(space_id: str, project_id: Any, principals: Principals) -> Any:
@@ -62,7 +68,10 @@ def project_reference(space_id: str, project_id: Any, principals: Principals) ->
         return true()
     P = tm.TeamProject
     allowed = select(P.id).where(P.space_id == space_id, predicate(principals)).correlate(None)
-    return or_(project_id.is_(None), project_id.in_(allowed))
+    member_rows = select(tm.TeamMember.user_id).where(
+        tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_GUEST, tm.TeamMember.user_id.in_(principals)
+    ).correlate(None)
+    return or_(and_(project_id.is_(None), ~exists(member_rows)), project_id.in_(allowed))
 
 
 def issue_reference(space_id: str, issue_id: Any, principals: Principals) -> Any:
@@ -74,7 +83,12 @@ def issue_reference(space_id: str, issue_id: Any, principals: Principals) -> Any
 
 
 def project_visible(session: Session, project: tm.TeamProject, principals: Principals) -> bool:
-    if principals is None or project.visibility == WORKSPACE:
+    if principals is None:
+        return True
+    if any((member := session.get(tm.TeamMember, (project.space_id, user_id))) and member.role == ROLE_GUEST
+           for user_id in principals):
+        return False
+    if project.visibility == WORKSPACE:
         return True
     return bool(principals) and all(
         session.get(tm.TeamMember, (project.space_id, user_id)) is not None
@@ -84,8 +98,11 @@ def project_visible(session: Session, project: tm.TeamProject, principals: Princ
 
 
 def allows(session: Session, space_id: str, project_id: str | None, principals: Principals) -> bool:
-    if project_id is None or principals is None:
+    if principals is None:
         return True
+    if project_id is None:
+        return not any((member := session.get(tm.TeamMember, (space_id, user_id))) and member.role == ROLE_GUEST
+                       for user_id in principals)
     project = session.get(tm.TeamProject, project_id)
     return project is not None and project.space_id == space_id and project_visible(session, project, principals)
 
@@ -259,9 +276,11 @@ _DUPLICATE_ACTIVITY_REFS = {
 }
 
 
-def redact_duplicate_activity(
+def redact_activity_references(
     action: str, details: dict[str, Any], visible: Callable[[str], bool],
 ) -> dict[str, Any]:
+    if action == "blocked_on":
+        return redact_unblock_links(details, visible) or {}
     if (prefix := _DUPLICATE_ACTIVITY_REFS.get(action)) is None:
         return details
     ref = details.get(f"{prefix}_id")
@@ -290,7 +309,7 @@ def _event_projects(session: Session, event_type: str, payload: dict[str, Any]) 
     if event_type == "activity:created" and isinstance(payload.get("entry"), dict):
         activity = payload["entry"]
         action = activity.get("action") or ""
-        details = redact_duplicate_activity(action, activity.get("details") or {}, lambda _ref: False)
+        details = redact_activity_references(action, activity.get("details") or {}, lambda _ref: False)
         projects.update(activity_projects(session, action, details))
     for view in (payload, payload.get("details"), payload.get("issue"), payload.get("resource"),
                  payload.get("merge_request"), payload.get("item"), payload.get("autopilot")):
@@ -341,6 +360,16 @@ def restricted_run(view: dict[str, Any]) -> dict[str, Any]:
     return {**{field: view[field] for field in fields if field in view}, "restricted": True}
 
 
+def redact_unblock_links(unblock: dict[str, Any], visible_issue: Callable[[str], bool]) -> dict[str, Any] | None:
+    if "issues" in unblock:
+        visible = [row for row in unblock["issues"] if visible_issue(row["issue_id"])]
+        return {"issues": visible} if visible else None
+    if ids := unblock_issue_ids(unblock):
+        if not all(visible_issue(issue_id) for issue_id in ids):
+            return None
+    return unblock
+
+
 def redact_issue_links(view: dict[str, Any], visible_issue: Any) -> dict[str, Any]:
     hidden = {}
     for field in ("parent_id", "duplicate_of_issue_id"):
@@ -350,8 +379,8 @@ def redact_issue_links(view: dict[str, Any], visible_issue: Any) -> dict[str, An
                 hidden["duplicate_of"] = None
     for field in ("unblock", "unblock_json"):
         unblock = view.get(field)
-        if isinstance(unblock, dict) and (issue_id := unblock.get("issue_id")) and not visible_issue(issue_id):
-            hidden[field] = None
+        if isinstance(unblock, dict):
+            hidden[field] = redact_unblock_links(unblock, visible_issue)
     return {**view, **hidden} if hidden else view
 
 
@@ -366,9 +395,9 @@ def _redact_event_activity(event: dict[str, Any], visible: Callable[[str], bool]
     entry = payload.get("entry")
     if not isinstance(entry, dict):
         return event
-    if entry.get("action") not in _DUPLICATE_ACTIVITY_REFS:
+    if entry.get("action") not in (*_DUPLICATE_ACTIVITY_REFS, "blocked_on"):
         return event
-    details = redact_duplicate_activity(entry["action"], entry.get("details") or {}, visible)
+    details = redact_activity_references(entry["action"], entry.get("details") or {}, visible)
     return {**event, "payload": {**payload, "entry": {**entry, "details": details}}}
 
 
@@ -390,6 +419,24 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
         return session.get(tm.TeamIssue, issue_id) is not None
 
     events = [_redact_event_activity(event, existing_issue) for event in events]
+    guest_rows = list(session.scalars(select(S).where(S.space_id.in_(spaces), S.role == ROLE_GUEST)))
+    guest_changes = set()
+    if guest_rows:
+        for raw in events:
+            kind = raw["type"]
+            if not kind.startswith(("issue:", "comment:", "project:", "project_member:")):
+                continue
+            space_id, payload = raw["space_id"], raw["payload"]
+            project_ids = _event_projects(session, kind, payload)
+            project_ids.update(raw.get("_project_ids") or ())
+            project_ids.update((raw.get("_deleted_projects") or {}).keys())
+            if isinstance(previous := payload.get("prev"), dict):
+                project_ids.add(previous.get("project_id"))
+            for guest in guest_rows:
+                if guest.space_id == space_id and project_ids.intersection(guest.guest_project_ids or []):
+                    guest_changes.add((space_id, guest.user_id))
+    events.extend({"type": "guest:scope_changed", "space_id": space_id, "user_id": uid, "payload": {}}
+                  for space_id, uid in sorted(guest_changes))
     for event in events:
         for project_id, members in event.get("_deleted_projects", {}).items():
             private[project_id] = set(members)
@@ -421,14 +468,17 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
         needs_projection = any(
             ((pid := view.get("project_id")) and pid in private)
             or any(_issue_project(session, view.get(field)) in private for field in ("parent_id", "duplicate_of_issue_id"))
-            or any(isinstance(view.get(field), dict) and _issue_project(session, view[field].get("issue_id")) in private
-                   for field in ("unblock", "unblock_json"))
+            or any(_issue_project(session, ref) in private
+                   for field in ("unblock", "unblock_json") for ref in unblock_issue_ids(view.get(field)))
             for view in views.values()
         )
         if event_type == "activity:created" and isinstance(entry := payload.get("entry"), dict):
             if prefix := _DUPLICATE_ACTIVITY_REFS.get(entry.get("action")):
                 ref = (entry.get("details") or {}).get(f"{prefix}_id")
                 needs_projection |= _issue_project(session, ref) in private
+            if entry.get("action") == "blocked_on":
+                needs_projection |= any(_issue_project(session, ref) in private or not existing_issue(ref)
+                                        for ref in unblock_issue_ids(entry.get("details")))
         if not scopes and not needs_projection:
             output.append(event)
             continue

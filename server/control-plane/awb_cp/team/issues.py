@@ -53,6 +53,7 @@ from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.issue_attachment_refs import validate_description_attachments
 from awb_cp.team.core import (
+    unblock_issue_ids,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
@@ -131,7 +132,7 @@ UNBLOCK_ASK_MAX = 2000
 UNBLOCK_REQUIRED = (
     "setting the status to blocked must say who unblocks it and what they must do: pass unblock_owner_type "
     "(member or employee) + unblock_owner_id (their id or name, a member or digital employee of this team space) + "
-    "unblock_ask (exactly what they must do or provide), or waiting_issue_id (the issue this one is waiting on). "
+    "unblock_ask (exactly what they must do or provide), or waiting_issue_ids (the issues this one is waiting on). "
     "A reason in a comment alone is not enough"
 )
 
@@ -279,8 +280,9 @@ def issue_views(session: Session, issues: list[tm.TeamIssue], principals: access
             "updated_at": issue.updated_at,
         })
     if principals is not None:
-        refs = {value for view in out for value in (view["parent_id"], view["duplicate_of_issue_id"],
-                (view["unblock"] or {}).get("issue_id")) if value}
+        refs = {value for view in out for value in (
+            view["parent_id"], view["duplicate_of_issue_id"], *unblock_issue_ids(view["unblock"])
+        ) if value}
         if refs:
             I = tm.TeamIssue
             P = tm.TeamProject
@@ -304,10 +306,13 @@ def unblock_view(session: Session, value: Any) -> dict[str, Any] | None:
     ``{issue_id, identifier, title, status}``。"""
     if not value:
         return None
-    if value.get("issue_id"):
-        other = session.get(tm.TeamIssue, value["issue_id"])
-        return {"issue_id": value["issue_id"], "identifier": identifier(session, other) if other else None,
-                "title": other.title if other else "", "status": other.status if other else None}
+    if ids := unblock_issue_ids(value):
+        issues = []
+        for issue_id in ids:
+            if other := session.get(tm.TeamIssue, issue_id):
+                issues.append({"issue_id": other.id, "identifier": identifier(session, other),
+                               "title": other.title, "status": other.status})
+        return {"issues": issues} if issues else None
     owner_type, owner_id = value.get("owner_type"), value.get("owner_id")
     if owner_type == ACTOR_EMPLOYEE:
         emp = session.get(tm.TeamEmployee, owner_id)
@@ -778,22 +783,42 @@ def _unblock_value(session: Session, issue: tm.TeamIssue, value: Any, *, actor_t
         return None
     if not isinstance(value, dict):
         raise _bad("unblock must be an object")
-    waiting = str(value.get("issue_id") or "").strip()
+    if set(value) - {"issue_ids", "owner_type", "owner_id", "ask"}:
+        raise _bad("unblock accepts issue_ids or owner_type + owner_id + ask")
+    waiting = value.get("issue_ids")
     owner_type = value.get("owner_type") or None
     owner_id = str(value.get("owner_id") or "").strip()
     ask = str(value.get("ask") or "").strip()
-    if waiting:
+    if waiting is not None:
         if owner_type or owner_id or ask:
-            raise _bad("unblock takes either owner_type + owner_id + ask, or issue_id, not both")
-        other = session.get(tm.TeamIssue, waiting)
-        if other is None or other.space_id != issue.space_id or not access.allows(
-                session, issue.space_id, other.project_id, access.for_actor(session, actor_type, actor_id, run_id)):
-            raise _bad("the issue this one waits on was not found in this team space")
-        if other.id == issue.id:
-            raise _bad("an issue cannot wait on itself")
-        if is_terminal(session, other.space_id, other.status):
-            raise _bad(f"{identifier(session, other)} is already {other.status}; it no longer blocks anything")
-        return {"issue_id": other.id}
+            raise _bad("unblock takes either owner_type + owner_id + ask, or issue_ids, not both")
+        if not isinstance(waiting, list) or not 1 <= len(waiting) <= 50 or any(
+                not isinstance(issue_id, str) or not issue_id for issue_id in waiting):
+            raise _bad("unblock issue_ids must contain between 1 and 50 issue IDs")
+        ids = list(dict.fromkeys(waiting))
+        principals = access.for_actor(session, actor_type, actor_id, run_id)
+        seen = set()
+        frontier = list(ids)
+        direct = set(ids)
+        while frontier:
+            other_id = frontier.pop()
+            if other_id == issue.id:
+                raise _bad("an issue cannot wait on itself directly or indirectly")
+            if other_id in seen:
+                continue
+            seen.add(other_id)
+            other = session.get(tm.TeamIssue, other_id, populate_existing=True)
+            if other_id in direct and (other is None or other.space_id != issue.space_id
+                                       or not access.allows(session, issue.space_id, other.project_id, principals)):
+                raise _bad("an issue this one waits on was not found in this team space")
+            if other is None or other.space_id != issue.space_id:
+                continue
+            if is_terminal(session, other.space_id, other.status):
+                if other_id in direct:
+                    raise _bad(f"{identifier(session, other)} is already {other.status}; it no longer blocks anything")
+                continue
+            frontier.extend(unblock_issue_ids(other.unblock_json))
+        return {"issue_ids": ids}
     if owner_type not in (ACTOR_MEMBER, ACTOR_EMPLOYEE) or not owner_id or not ask:
         raise TeamError(UNBLOCK_REQUIRED, "unblock_required")
     if owner_type == ACTOR_MEMBER:
@@ -1212,7 +1237,7 @@ def update_issue(
     issue = get_issue(session, issue_id)
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     access.require_issue(session, issue, principals)
-    stage_write = bool(fields.keys() & _STAGE_RELATION_FIELDS)
+    stage_write = bool(fields.keys() & (_STAGE_RELATION_FIELDS | {"unblock"}))
     if "status" in fields and not stage_write:
         stages = {"backlog", "done", "cancelled"}
         stage_write = actor_type != ACTOR_SYSTEM or any(
@@ -1351,28 +1376,27 @@ def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue
 def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, *, actor_type: str, actor_id: str,
                         run_id: str | None = None, deleted: bool = False) -> None:
     """``done`` 刚结束（done / cancelled 类）或刚被删：在等它的 blocked 任务，负责人是数字员工（或小队 leader）的入队一次
-    ``unblock_resolved`` 运行。按整条链最上游的人过 Access，过不了的跳过。``deleted`` 时等的对象已不存在，
-    先清掉它们的 ``unblock_json``，免得一直挂着一个查不到的「在等谁」。"""
+    ``unblock_resolved`` 运行。每次结束从依赖表移除这一项，最后一个依赖清除后才唤醒。
+    按整条链最上游的人过 Access，过不了的跳过。"""
     runs = ctx.services.get("runs")
-    if runs is None and not deleted:
-        return
-    # ponytail: JSON 列跨库不好查，按团队空间里带 unblock 的任务在内存里筛；blocked 任务多了再加列
-    waiting = [i for i in session.scalars(select(tm.TeamIssue).where(
-        tm.TeamIssue.space_id == done.space_id, tm.TeamIssue.unblock_json.is_not(None)))
-        if (i.unblock_json or {}).get("issue_id") == done.id and is_blocked(session, i.space_id, i.status)]
+    candidates = session.scalars(select(tm.TeamIssue).where(
+        tm.TeamIssue.space_id == done.space_id, tm.TeamIssue.status == "blocked",
+        tm.TeamIssue.unblock_json.is_not(None)
+    ).order_by(tm.TeamIssue.id).with_for_update().execution_options(populate_existing=True))
+    waiting = [issue for issue in candidates if done.id in unblock_issue_ids(issue.unblock_json)]
     originator = actor_id if actor_type == ACTOR_MEMBER else _run_originator(session, run_id)
     done_ident = identifier(session, done)
     status = "deleted" if deleted else effective_status(session, done.space_id, done.status)
     now = iso()
     for issue in waiting:
-        if deleted:
-            issue.unblock_json = None
-            issue.revision = int(issue.revision) + 1
-            issue.updated_at = now
-            publish(session, "issue:updated", {"issue": issue_view(session, issue),
-                                               "issue_revision": int(issue.revision), "changes": ["unblock_json"]},
-                    space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-        if runs is None:
+        remaining = [issue_id for issue_id in unblock_issue_ids(issue.unblock_json) if issue_id != done.id]
+        issue.unblock_json = {"issue_ids": remaining} if remaining else None
+        issue.revision = int(issue.revision) + 1
+        issue.updated_at = now
+        publish(session, "issue:updated", {"issue": issue_view(session, issue),
+                                           "issue_revision": int(issue.revision), "changes": ["unblock_json"]},
+                space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+        if remaining or runs is None:
             continue
         squad = session.get(tm.TeamSquad, issue.assignee_id) if issue.assignee_type == ACTOR_SQUAD else None
         emp_id = squad.leader_id if squad is not None else (

@@ -1012,6 +1012,8 @@ class WakeupService:
 
     def on_comment_created(self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str,
                            actor_id: str, run_id: str | None = None, **_: Any) -> None:
+        if actor_type == ACTOR_MEMBER and not member_role(session, issue.space_id, actor_id):
+            return
         run_id = run_id or comment.source_run_id
         refs = {"comment_id": comment.id, "thread_id": comment.thread_root_id or comment.id,
                 "parent_id": comment.parent_id, "author_type": comment.author_type, "author_id": comment.author_id}

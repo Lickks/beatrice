@@ -1105,10 +1105,10 @@ def test_blockers_list_the_root_causes_once_with_what_waits_on_them() -> None:
     e.tool(token, "issue_status", {"issue_id": env["id"], "status": "blocked", "unblock_owner_type": "member",
                                    "unblock_owner_id": e.bob["id"], "unblock_ask": "fix stdout_cap"})
     for waiting in (api, refund):
-        e.tool(token, "issue_status", {"issue_id": waiting["id"], "status": "blocked", "waiting_issue_id": env["id"]})
+        e.tool(token, "issue_status", {"issue_id": waiting["id"], "status": "blocked", "waiting_issue_ids": [env["id"]]})
     e.tool(token, "issue_status", {"issue_id": doing["id"], "status": "in_progress"})
     # 等的是一个还在做的任务：不算卡住
-    e.tool(token, "issue_status", {"issue_id": report["id"], "status": "blocked", "waiting_issue_id": doing["id"]})
+    e.tool(token, "issue_status", {"issue_id": report["id"], "status": "blocked", "waiting_issue_ids": [doing["id"]]})
     d = e.detail(gid)
     assert d["blockers"] == [{"issue_id": env["id"], "identifier": env["identifier"], "title": "fix the environment",
                               "owner_type": "member", "owner_id": e.bob["id"], "ask": "fix stdout_cap",
