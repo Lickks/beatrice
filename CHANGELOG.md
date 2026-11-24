@@ -43,8 +43,9 @@
 
 ### macOS arm64 验收包
 
-- 在 Windows 和 Linux 的 2.1.0 候选提交 `95208f7e9b` 上补齐 Apple Silicon 打包。首个产物计划为 `client/release/2.1.0/client/darwin-arm64/beatrice-2.1.0-macos-arm64.app.zip`。
-- 临时签名供验收。macOS runner 校验解包、签名、原生架构及数据库启动。正式发布门禁见本节共同测试记录。
+- Apple Silicon 验收包基于 `95208f7e9b` 补齐打包支持，从 `41d320e0c7` 构建，Electron `42.11.12`，临时签名。
+- [GitHub Actions 产物](https://github.com/Lickks/beatrice/actions/runs/45310989347/artifacts/14883222414)内含 `beatrice-2.1.0-macos-arm64.app.zip`（248,474,617 字节）。下载后复核 SHA256 为 `d4c3a2137e6e47ff8aeb48e7f58ff640535c289aeb35c2dc1a328514384bb2d0`。
+- macOS 15 arm64 通过成品解包、签名、架构、数据库初始化和迁移线程冒烟，`schema_version=119`。正式发布门禁见本节共同测试记录。
 
 ## 2.0.7
 
