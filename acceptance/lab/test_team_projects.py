@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import secrets
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from typing import Any, Iterator
 from urllib.parse import urlencode
 
 import pytest
 
-from lab import CP_URL, Node, Resp, acc_name, http, target_sh
+from lab import CP_URL, SSHD_CONTAINER, Node, Resp, acc_name, http, target_sh
 
 
 def team(node: Node, method: str, path: str, body: Any = None, **kw: Any) -> Resp:
@@ -140,31 +145,76 @@ def test_ssh_machine_lifecycle(me: Node, space: str, project: str, tmp_account) 
 
 @pytest.mark.case("W-1186")
 def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_account) -> None:
-    from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+    from test_team_employees import TARGET_HOST
 
     folder = acc_name("ssh-browse")
-    remote_home = f"/home/{TARGET_USER}"
+    remote_user = acc_name("ssh-user")
+    password = secrets.token_hex(16)
+    remote_home = f"/home/{remote_user}"
     root = f"{remote_home}/{folder}"
     filename = "报告.bin"
+
+    def target(script: str, user: str = remote_user) -> None:
+        status, output = target_sh(script, user=user)
+        assert status == 0, output
+
+    def logins_since(since: str) -> int:
+        logs = subprocess.run(["docker", "logs", "--since", since, SSHD_CONTAINER], check=True,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+        return logs.count(f"Accepted password for {remote_user} ")
+
+    def cut_connections() -> None:
+        target(
+            f"""ps -eo pid=,args= | awk '$2=="sshd:" && ($3=="{remote_user}" || $3=="{remote_user}@notty") {{print $1}}' | xargs -r kill""",
+            user="root",
+        )
+
+    target(f"useradd -m -s /bin/sh '{remote_user}'", user="root")
     try:
-        assert target_sh(f"mkdir -p '{root}/验收' && printf '\\000test' > '{root}/验收/{filename}'")[0] == 0
-        ref = {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password", "dir": root}
+        target(f"printf '%s\\n' '{remote_user}:{password}' | chpasswd", user="root")
+        target(f"mkdir -p '{root}/验收' && printf '\\000test' > '{root}/验收/{filename}'")
+        ref = {"host": TARGET_HOST, "port": 22, "user": remote_user, "auth": "password", "dir": root}
         machine = must(me, "POST", f"/projects/{project}/resources",
-                       {"kind": "ssh", "ref": ref, "secret": TARGET_PASSWORD})
+                       {"kind": "ssh", "ref": ref, "secret": password})
         resource = f"/project-resources/{machine['id']}"
         tree = f"{resource}/ssh/tree?path="
         nested = f"{resource}/ssh/tree?" + urlencode({"path": "验收"})
         content = f"{resource}/ssh/content?" + urlencode({"path": f"验收/{filename}"})
 
+        since = datetime.now(timezone.utc).isoformat()
+        started = time.perf_counter()
         assert [(e["name"], e["kind"]) for e in must(me, "GET", tree)["entries"]] == [("验收", "dir")]
+        listed_root = time.perf_counter()
         assert must(me, "GET", nested)["entries"][0]["path"] == f"验收/{filename}"
+        listed_nested = time.perf_counter()
         downloaded = team(me, "GET", content, timeout=90)
+        downloaded_at = time.perf_counter()
         assert (downloaded.status, downloaded.body) == (200, b"\x00test")
+        logins = logins_since(since)
+        print(f"SSH 登录 {logins} 次，列根目录 {(listed_root - started) * 1000:.1f} ms，"
+              f"列子目录 {(listed_nested - listed_root) * 1000:.1f} ms，"
+              f"下载 {(downloaded_at - listed_nested) * 1000:.1f} ms")
+        assert logins == 1
+
+        since = datetime.now(timezone.utc).isoformat()
+        cut_connections()
+        assert must(me, "GET", nested)["entries"][0]["name"] == filename
+        assert logins_since(since) == 1
+
+        new_password = secrets.token_hex(16)
+        target(f"printf '%s\\n' '{remote_user}:{new_password}' | chpasswd", user="root")
+        must(me, "PATCH", resource, {"ref": ref, "secret": new_password})
+        since = datetime.now(timezone.utc).isoformat()
+        with ThreadPoolExecutor(max_workers=2) as requests:
+            listings = list(requests.map(lambda path: must(me, "GET", path), (tree, nested)))
+        assert [listing["entries"][0]["name"] for listing in listings] == ["验收", filename]
+        assert logins_since(since) == 1
+
         unreadable = f"{root}/验收/{filename}"
-        assert target_sh(f"chmod 000 '{unreadable}'")[0] == 0
+        target(f"chmod 000 '{unreadable}'")
         denied = team(me, "GET", content)
         assert (denied.status, denied.code) == (403, "team_project_ssh_permission_denied"), denied.body
-        assert target_sh(f"rm '{unreadable}'")[0] == 0
+        target(f"rm '{unreadable}'")
         missing = team(me, "GET", content)
         assert (missing.status, missing.code) == (404, "team_project_files_not_found"), missing.body
 
@@ -176,11 +226,17 @@ def test_browse_project_ssh_machine(me: Node, space: str, project: str, tmp_acco
             assert (denied.status, denied.code) == (403, "team_ssh_machine_forbidden"), denied.body
         must(me, "PATCH", f"/projects/{project}", {"lead_type": "member", "lead_id": acct.user_id})
         assert must(member, "GET", tree)["entries"][0]["name"] == "验收"
+        must(me, "PATCH", f"/projects/{project}", {"lead_type": None, "lead_id": None})
+        denied = team(member, "GET", tree)
+        assert (denied.status, denied.code) == (403, "team_ssh_machine_forbidden"), denied.body
 
         must(me, "PATCH", resource, {"ref": {**ref, "dir": ""}})
         assert folder in [e["name"] for e in must(me, "GET", tree)["entries"]]
     finally:
-        assert target_sh(f"rm -rf '{root}'")[0] == 0
+        try:
+            cut_connections()
+        finally:
+            target(f"userdel -fr '{remote_user}'", user="root")
 
 
 @pytest.mark.case("W-1187")

@@ -174,6 +174,31 @@ describe('SshPool', () => {
     pool.closeAll();
   });
 
+  it('keeps the replacement when another operation reports the old connection lost', async () => {
+    const { pool, clients } = makePool();
+    const old = await pool.withClient(HOST, async (client) => client);
+    let entered!: () => void;
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => { entered = resolve; });
+    const finish = new Promise<void>((resolve) => { release = resolve; });
+    const delayed = pool.withClient(HOST, async (client) => {
+      if (client === old) {
+        entered();
+        await finish;
+        throw new SshDiagError('SSH_CONNECT_FAILED', 'old connection lost');
+      }
+      return client;
+    });
+
+    await inFlight;
+    clients[0].emit('close');
+    const replacement = await pool.withClient(HOST, async (client) => client);
+    release();
+    expect(await delayed).toBe(replacement);
+    expect(clients).toHaveLength(2);
+    pool.closeAll();
+  });
+
   it('does not retry terminal auth failures', async () => {
     let attempts = 0;
     const { pool } = makePool();

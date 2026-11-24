@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -102,6 +105,48 @@ def test_socket_lives_under_the_operator_state_tree(tmp_path: Path) -> None:
     op = _operator(tmp_path)
     sock = SshHelperHost(Settings()).socket_path(op)
     assert sock == Path(op.home_dir).parent / "state" / "ssh" / "helper.sock"
+
+
+def test_project_worker_is_private_and_scoped_to_operator_and_resource(tmp_path: Path, monkeypatch) -> None:
+    op = _operator(tmp_path)
+    other = SimpleNamespace(id="other")
+    helper = SshHelperHost(Settings())
+    children = []
+
+    def spawn(_op, *, stdin, stdout):
+        assert isinstance(stdin, socket.socket) and stdin is stdout
+        child = subprocess.Popen(
+            [sys.executable, "-u", "-c",
+             "import json, os, sys\n"
+             "for line in sys.stdin:\n"
+             "    request = json.loads(line)\n"
+             "    result = dict(pid=os.getpid(), path=request['path'])\n"
+             "    print(json.dumps(dict(id=request['id'], result=result)))\n"],
+            stdin=stdin, stdout=stdout,
+        )
+        children.append(child)
+        return child
+
+    def browse(operator, resource, path):
+        return helper.project_files.__wrapped__(helper, operator, {"path": path}, resource_id=resource)
+
+    monkeypatch.setattr(helper, "_spawn_project_files", spawn)
+    try:
+        with ThreadPoolExecutor(2) as requests:
+            root, nested = requests.map(lambda path: browse(op, "resource", path), ("", "nested"))
+        assert root["path"] == "" and nested["path"] == "nested"
+        assert root["pid"] == nested["pid"]
+        assert browse(op, "another-resource", "")["pid"] != root["pid"]
+        assert browse(other, "resource", "")["pid"] != root["pid"]
+
+        children[0].terminate()
+        children[0].wait(timeout=5)
+        assert browse(op, "resource", "")["pid"] != root["pid"]
+    finally:
+        helper.stop(op)
+        helper.stop(other)
+        for child in children:
+            child.wait(timeout=5)
 
 
 def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:

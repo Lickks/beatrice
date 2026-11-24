@@ -18,6 +18,8 @@
 
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { createInterface } from 'node:readline';
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
@@ -88,10 +90,8 @@ async function runProbe(): Promise<void> {
   }
 }
 
-/** Internal node worker. Project credentials arrive over a private stdin pipe. */
-async function runProjectFiles(): Promise<void> {
-  const home = os.homedir();
-  let fingerprint = '';
+function projectConnection(home: string, loginKey: string, pinned: string) {
+  let fingerprint = pinned;
   const pool = new SshPool({
     home,
     connect: (host, secret) => openClient({
@@ -106,23 +106,77 @@ async function runProjectFiles(): Promise<void> {
       },
     }),
   });
-  try {
-    const { host, secret, root, path, action, max_bytes, fingerprint: pinned } = JSON.parse(await readStdin());
-    fingerprint = pinned;
-    const result = await projectFiles(pool, host, secret, root, path, action, max_bytes);
-    console.log(JSON.stringify({ ...result, fingerprint }));
-  } catch (error) {
-    let code = 'unavailable';
-    if (error instanceof SshDiagError) {
-      const status = (error.cause as { code?: unknown } | undefined)?.code;
-      if (error.code === 'HOST_KEY_UNVERIFIED') code = 'host_key_changed';
-      else if (status === 2) code = 'not_found'; // SSH_FX_NO_SUCH_FILE
-      else if (status === 3) code = 'permission_denied'; // SSH_FX_PERMISSION_DENIED
-      else if (error.code === 'SSH_CONNECT_FAILED' || error.code === 'SSH_HANDSHAKE_TIMEOUT') code = 'connect_failed';
+  return { pool, loginKey, get fingerprint() { return fingerprint; } };
+}
+
+type ProjectFileRequest = {
+  id: number;
+  host: HostEntry;
+  secret: string;
+  root: string;
+  path: string;
+  action: 'list' | 'read';
+  max_bytes: number;
+  fingerprint: string;
+};
+
+function projectFileError(error: unknown): { error: string } {
+  if (error instanceof SshDiagError) {
+    const status = (error.cause as { code?: unknown } | undefined)?.code;
+    if (error.code === 'HOST_KEY_UNVERIFIED') return { error: 'host_key_changed' };
+    if (status === 2) return { error: 'not_found' };
+    if (status === 3) return { error: 'permission_denied' };
+    if (error.code === 'SSH_CONNECT_FAILED' || error.code === 'SSH_HANDSHAKE_TIMEOUT') {
+      return { error: 'connect_failed' };
     }
-    console.log(JSON.stringify({ error: code }));
+  }
+  return { error: 'unavailable' };
+}
+
+/** One project's private stream. Closing stdin or going idle ends the worker and its connection. */
+async function runProjectFiles(): Promise<void> {
+  const home = os.homedir();
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let connection: ReturnType<typeof projectConnection> | undefined;
+  const requests = new Set<Promise<void>>();
+  const startIdleTimer = () => setTimeout(() => input.close(), 120_000);
+  let idleTimer = startIdleTimer();
+
+  async function handle(request: ProjectFileRequest): Promise<void> {
+    const { id, host, secret, root, path, action, max_bytes, fingerprint: pinned } = request;
+    let response;
+    try {
+      const loginKey = createHash('sha256').update(JSON.stringify([host, secret])).digest('hex');
+      if (!connection || connection.loginKey !== loginKey || (pinned && pinned !== connection.fingerprint)) {
+        connection?.pool.closeAll();
+        connection = projectConnection(home, loginKey, pinned);
+      }
+      const active = connection;
+      const result = await projectFiles(active.pool, host, secret, root, path, action, max_bytes);
+      response = { ...result, fingerprint: active.fingerprint };
+    } catch (error) {
+      response = projectFileError(error);
+    }
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(JSON.stringify({ id, result: response }) + '\n', (error) => error ? reject(error) : resolve());
+    });
+  }
+
+  try {
+    for await (const line of input) {
+      clearTimeout(idleTimer);
+      const request = JSON.parse(line) as ProjectFileRequest;
+      const work = handle(request).catch(() => input.close()).finally(() => {
+        requests.delete(work);
+        if (requests.size === 0) idleTimer = startIdleTimer();
+      });
+      requests.add(work);
+    }
+    await Promise.all(requests);
   } finally {
-    pool.closeAll();
+    clearTimeout(idleTimer);
+    input.close();
+    connection?.pool.closeAll();
   }
 }
 
@@ -165,7 +219,7 @@ function main(): void {
     return;
   }
   if (process.argv.includes('--project-files')) {
-    void runProjectFiles();
+    void runProjectFiles().catch(() => { process.exitCode = 1; });
     return;
   }
   if (process.argv.includes('--serve')) {

@@ -326,6 +326,7 @@ def test_ssh_browse_pins_host_identity_on_the_resource(monkeypatch) -> None:
 
     def node(ctx, user_id, method, args, **kwargs):
         assert method == "team_project_ssh_files"
+        assert args["resource_id"] == resource["id"]
         pins.append(args["fingerprint"])
         return {"entries": [], "fingerprint": fingerprint}
 

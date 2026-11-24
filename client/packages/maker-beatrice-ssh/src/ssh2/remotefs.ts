@@ -765,7 +765,7 @@ async function readSftpRange(sftp: SFTPWrapper, target: string, start: number, t
 }
 
 /**
- * Browse a project machine over a private, one-shot SFTP connection. Resolve
+ * Browse a project machine over a private SFTP connection. Resolve
  * both paths on the remote host so directory symlinks cannot leave the root.
  */
 export function projectFiles(

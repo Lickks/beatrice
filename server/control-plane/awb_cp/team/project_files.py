@@ -651,6 +651,7 @@ def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, a
             raise TeamError("save the SSH login on this project before browsing", "team_project_ssh_no_login")
         ref = row.ref_json
         args = {
+            "resource_id": resource_id,
             "host": {"id": ref["host_id"], **{key: ref[key] for key in ("host", "port", "user", "auth")}},
             "secret": row.secret,
             "root": ref.get("dir", ""),

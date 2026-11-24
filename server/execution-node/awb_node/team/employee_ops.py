@@ -169,7 +169,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
         op = operator(params)
         args = {key: params[key] for key in ("host", "secret", "root", "path", "action", "max_bytes", "fingerprint")}
         try:
-            return node_router(node_ops).ssh_helper.project_files(op, args)
+            return node_router(node_ops).ssh_helper.project_files(op, args, resource_id=params.get("resource_id"))
         except SshHelperError as error:
             raise NodeOpsError(error.message, error.code) from error
 

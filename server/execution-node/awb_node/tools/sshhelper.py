@@ -1,10 +1,9 @@
 """Per-operator SSH helper daemon: lifecycle + RPC.
 
-The helper is the beatrice_ssh bundle run with ``--serve``. One runs per
-operator, as that operator, and owns the SSH connection pool. Everything that
-touches a remote host goes through it, so a file tree that opens ten
-directories pays one SSH handshake instead of ten, and ``known_hosts.json``
-has exactly one writer.
+The beatrice_ssh bundle run with ``--serve`` holds the personal SSH connection
+pool. It runs as the operator and is the only writer of ``known_hosts.json``.
+Project browsing uses the same bundle over private stdio, with a separate
+worker for each operator and project resource.
 
 Lifecycle mirrors :mod:`awb_node.session.ccmgr`: the socket lives under the
 operator's own ``state/`` tree (so the non-root daemon can create it), liveness
@@ -26,7 +25,10 @@ import socket
 import subprocess
 import threading
 import time
+from concurrent.futures import Future
+from math import ceil
 from pathlib import Path
+from select import POLLOUT, poll
 from typing import Any
 
 from awb_common.config import Settings
@@ -75,6 +77,7 @@ DEFAULT_OP_TIMEOUT_SEC = 60.0
 CALL_GRACE_SEC = 5.0
 #: Daemon exits after this long with no requests, so idle operators cost nothing.
 IDLE_EXIT_MS = 30 * 60_000
+PROJECT_FILES_TIMEOUT_SEC = 35.0
 
 #: Env keys the helper may inherit. Everything else — DB, admin token, model
 #: credentials — is dropped.
@@ -95,6 +98,98 @@ class SshHelperError(Exception):
         self.code = code
 
 
+class _ProjectFilesWorker:
+    """One operator and one saved project resource, connected by private stdio."""
+
+    def __init__(self, proc: subprocess.Popen, channel: socket.socket) -> None:
+        self.proc = proc
+        self.channel = channel
+        self._state_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._pending: dict[int, Future[dict[str, Any]]] = {}
+        self._next_id = 0
+        self._closed = False
+        self.stopping = False
+
+    def request(self, args: dict[str, Any], deadline: float) -> dict[str, Any]:
+        with self._state_lock:
+            if self._closed:
+                raise EOFError("project SSH helper exited")
+            self._next_id += 1
+            request_id = self._next_id
+            future: Future[dict[str, Any]] = Future()
+            self._pending[request_id] = future
+        try:
+            if not self._write_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+                return {"error": "unavailable"}
+            try:
+                self._send({"id": request_id, **args}, deadline)
+            except TimeoutError:
+                # Partial writes make the stream unusable for subsequent frames.
+                self.disconnect()
+                raise
+            except (OSError, ValueError) as error:
+                self.disconnect()
+                raise EOFError("project SSH helper stopped reading") from error
+            finally:
+                self._write_lock.release()
+            return future.result(timeout=max(0, deadline - time.monotonic()))
+        except TimeoutError:
+            return {"error": "unavailable"}
+        finally:
+            with self._state_lock:
+                self._pending.pop(request_id, None)
+
+    def _send(self, frame: dict[str, Any], deadline: float) -> None:
+        data = memoryview(json.dumps(frame).encode() + b"\n")
+        writable = poll()
+        writable.register(self.channel, POLLOUT)
+        while data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not writable.poll(ceil(remaining * 1000)):
+                raise TimeoutError("project SSH helper write timed out")
+            try:
+                sent = self.channel.send(data, socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                continue
+            if sent == 0:
+                raise BrokenPipeError("project SSH helper stopped reading")
+            data = data[sent:]
+
+    def read_replies(self) -> None:
+        try:
+            with self.channel.makefile("rb") as reader:
+                for line in reader:
+                    frame = json.loads(line)
+                    if (not isinstance(frame, dict) or not isinstance(frame.get("id"), int)
+                            or not isinstance(frame.get("result"), dict)):
+                        break
+                    with self._state_lock:
+                        future = self._pending.pop(frame.get("id"), None)
+                        if future is not None:
+                            future.set_result(frame["result"])
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.disconnect()
+
+    def disconnect(self) -> None:
+        # Wake a running request, then the worker sees EOF and closes SFTP.
+        with self._state_lock:
+            if self._closed:
+                return
+            self._closed = True
+            for future in self._pending.values():
+                future.set_exception(EOFError("project SSH helper exited"))
+            self._pending.clear()
+        try:
+            self.channel.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        finally:
+            self.channel.close()
+
+
 class SshHelperHost:
     """Owns the per-operator helper daemons for this Server process."""
 
@@ -106,6 +201,7 @@ class SshHelperHost:
         # two concurrent RPCs cannot race to bind the same socket path.
         self._spawn_locks = OperatorSpawnLocks()
         self._procs: dict[str, subprocess.Popen] = {}
+        self._project_workers: dict[str, dict[str, _ProjectFilesWorker]] = {}
         self._next_id = 0
         self._id_lock = threading.Lock()
 
@@ -171,33 +267,85 @@ class SshHelperHost:
         env["TMPDIR"] = str(home / "tmp")
         return env
 
-    @root_only
-    def project_files(self, op: Operator, args: dict[str, Any]) -> dict[str, Any]:
-        """Use a private pipe for stored project credentials and close the SSH connection after each request."""
+    def _spawn_project_files(self, op: Operator, *, stdin: Any, stdout: Any) -> subprocess.Popen:
         bundle = self.bundle
         ensure_os_tree(op, self._settings)
-        proc = spawn_as_operator(
+        return spawn_as_operator(
             self._settings,
             op,
             [self.node_bin, str(bundle), "--project-files"],
             cwd=Path(op.personal_root),
             env=self._build_env(op),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
+            stdin=stdin,
+            stdout=stdout,
             stderr=subprocess.DEVNULL,
             include_agent_tools=False,
             extra_ro_binds=[str(bundle)],
             new_session=False,
         )
+
+    def _forget_project_worker(self, operator_id: str, resource_id: str, worker: _ProjectFilesWorker) -> None:
+        with self._spawn_locks.lock(operator_id):
+            workers = self._project_workers.get(operator_id)
+            if workers is not None and workers.get(resource_id) is worker:
+                del workers[resource_id]
+                if not workers:
+                    del self._project_workers[operator_id]
+
+    def _reap_project_worker(self, operator_id: str, resource_id: str, worker: _ProjectFilesWorker) -> None:
+        worker.read_replies()
+        self._forget_project_worker(operator_id, resource_id, worker)
+        worker.proc.wait()
+
+    def _project_worker(self, op: Operator, resource_id: str) -> _ProjectFilesWorker:
+        with self._spawn_locks.lock(op.id):
+            workers = self._project_workers.get(op.id, {})
+            existing = workers.get(resource_id)
+            if existing is not None and existing.proc.poll() is None:
+                return existing
+            # No listening socket or operator-visible path accepts this protocol.
+            channel, child = socket.socketpair()
+            try:
+                with child:
+                    proc = self._spawn_project_files(op, stdin=child, stdout=child)
+            except BaseException:
+                channel.close()
+                raise
+            worker = _ProjectFilesWorker(proc, channel)
+            workers[resource_id] = worker
+            self._project_workers[op.id] = workers
+            threading.Thread(
+                target=self._reap_project_worker, args=(op.id, resource_id, worker), daemon=True,
+            ).start()
+            return worker
+
+    @root_only
+    def project_files(self, op: Operator, args: dict[str, Any], *, resource_id: str | None) -> dict[str, Any]:
+        if resource_id is not None:
+            deadline = time.monotonic() + PROJECT_FILES_TIMEOUT_SEC
+            # An idle worker can exit between lookup and send. Requests are read-only.
+            for _ in range(2):
+                worker = self._project_worker(op, resource_id)
+                try:
+                    return worker.request(args, deadline)
+                except EOFError:
+                    self._forget_project_worker(op.id, resource_id, worker)
+                    if worker.stopping or time.monotonic() >= deadline:
+                        break
+            return {"error": "unavailable"}
+
+        # Form browsing can try unsaved logins. Its connection lives for one request.
+        proc = self._spawn_project_files(op, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            result, _ = proc.communicate(json.dumps(args).encode(), timeout=35)
+            result, _ = proc.communicate(json.dumps({"id": 0, **args}).encode() + b"\n",
+                                         timeout=PROJECT_FILES_TIMEOUT_SEC)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
             return {"error": "unavailable"}
         try:
-            payload = json.loads(result)
-        except ValueError:
+            payload = json.loads(result)["result"]
+        except (ValueError, KeyError, TypeError):
             return {"error": "unavailable"}
         return payload if proc.returncode == 0 and isinstance(payload, dict) else {"error": "unavailable"}
 
@@ -318,6 +466,11 @@ class SshHelperHost:
         return "\n".join(content.splitlines()[-lines:])
 
     def stop(self, op: Operator) -> None:
+        with self._spawn_locks.lock(op.id):
+            project_workers = self._project_workers.pop(op.id, {})
+        for worker in project_workers.values():
+            worker.stopping = True
+            worker.disconnect()
         proc = self._procs.pop(op.id, None)
         if proc is None or proc.poll() is not None:
             return

@@ -185,7 +185,7 @@ export class SshPool {
 
   private evict(key: string, entry: PoolEntry): void {
     entry.dead = true;
-    this.entries.delete(key);
+    if (this.entries.get(key) === entry) this.entries.delete(key);
     entry.shell?.close();
     entry.shell = null;
     entry.internalShell?.close();
