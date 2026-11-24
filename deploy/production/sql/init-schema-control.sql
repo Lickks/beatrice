@@ -228,6 +228,7 @@ CREATE TABLE IF NOT EXISTS team_attachments (
 CREATE TABLE IF NOT EXISTS team_autopilot_runs (
 	id VARCHAR(64) NOT NULL, 
 	autopilot_id VARCHAR(64) NOT NULL, 
+	project_scope_json JSON, 
 	trigger_id VARCHAR(64), 
 	source VARCHAR(16) NOT NULL, 
 	status VARCHAR(16) NOT NULL, 
@@ -1449,7 +1450,7 @@ CREATE TABLE IF NOT EXISTS team_squads (
 	name VARCHAR(128) NOT NULL, 
 	description TEXT NOT NULL, 
 	leader_id VARCHAR(64) NOT NULL, 
-	collaboration_mode VARCHAR(16) NOT NULL DEFAULT 'leader',
+	collaboration_mode VARCHAR(16) NOT NULL DEFAULT 'leader', 
 	instructions TEXT NOT NULL, 
 	avatar TEXT NOT NULL, 
 	creator_id VARCHAR(64) NOT NULL, 

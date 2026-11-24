@@ -748,6 +748,43 @@ def test_failure_monitor_pauses_and_notifies_creator() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_history_keeps_the_project_scope_at_dispatch() -> None:
+    e = Env()
+    private = e.call("POST", f"/spaces/{e.space}/projects",
+                     json={"title": "Private", "visibility": "private"})
+    shared = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Shared"})
+    ap = e.autopilot(project_id=private["id"])
+    root = f"/autopilots/{ap['id']}"
+    trigger = e.webhook(ap["id"])
+    assert e.hook(trigger["webhook_path"], {"secret": "Private payload"}).status_code == 200
+    old, = e.runs(ap["id"])
+    e.call("PATCH", root, json={"project_id": shared["id"]})
+    assert e.call("GET", f"{root}/runs", e.bob) == []
+    assert e.raw("GET", f"{root}/runs/{old['id']}", e.bob).status_code == 404
+    assert e.call("GET", f"{root}/runs/{old['id']}")["raw_body"] == '{"secret": "Private payload"}'
+    assert e.raw("POST", f"{root}/runs/{old['id']}/replay").status_code == 403
+
+
+def test_amadeus_automation_and_squad_tools_use_the_initiating_member() -> None:
+    from awb_cp.team.core import RunIdentity, TeamForbidden
+
+    e = Env()
+    ap = e.autopilot()
+    squad = e.call("POST", f"/spaces/{e.space}/squads", json={"name": "Restricted", "leader_id": e.emp})
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).system_key = "beatrice"
+        identity = RunIdentity(run_id=None, employee_id=e.emp, space_id=e.space, issue_id=None,
+                               chat_id=None, originator_user_id=e.bob["id"])
+        for tool, args in (
+            ("autopilot_update", {"autopilot_id": ap["id"], "title": "Restricted update"}),
+            ("autopilot_delete", {"autopilot_id": ap["id"]}),
+            ("squad_update", {"squad_id": squad["id"], "name": "Restricted update"}),
+            ("squad_delete", {"squad_id": squad["id"]}),
+        ):
+            with pytest.raises(TeamForbidden):
+                e.h.ctx.tools.get(tool).handler(session, e.h.ctx, identity, args)
+
+
 def test_autopilot_tools() -> None:
     e = Env()
     token = e.token()

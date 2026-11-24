@@ -1313,6 +1313,8 @@ class TeamAutopilotRun(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     autopilot_id: Mapped[str] = _id()
+    #: 运行创建时的项目范围。旧行没有可靠来源，保留 NULL。
+    project_scope_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     trigger_id: Mapped[str | None] = _id(nullable=True)
     #: schedule / manual / webhook
     source: Mapped[str] = mapped_column(String(16), nullable=False)

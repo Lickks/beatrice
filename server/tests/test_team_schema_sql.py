@@ -22,6 +22,26 @@ def test_generated_team_tables_match_orm() -> None:
     assert issue_unread_upgrade() in upgrade
 
 
+def test_startup_retains_existing_automation_runs_with_unknown_project_scope() -> None:
+    from sqlalchemy import create_engine, text
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamAutopilotRun
+
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_autopilot_runs DROP COLUMN project_scope_json"))
+        conn.execute(text(
+            "INSERT INTO team_autopilot_runs (id, autopilot_id, source, status, event, triggered_at, created_at) "
+            "VALUES ('run', 'automation', 'webhook', 'completed', '', 'time', 'time')"
+        ))
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        row = session.get(TeamAutopilotRun, "run")
+        assert row is not None and row.project_scope_json is None
+
+
 def test_startup_keeps_unread_without_a_saved_run() -> None:
     from sqlalchemy import create_engine, text
 

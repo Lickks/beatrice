@@ -892,11 +892,12 @@ def make_leader_route(ctx: TeamContext) -> Any:
 
 
 def _owner(session: Session, ident: RunIdentity) -> str:
-    """令牌背后的人 = 数字员工的所有者；Solo 会话里是用户本人（同 tools._owner_role）。"""
-    if ident.actor_type == ACTOR_MEMBER:
-        return ident.employee_id
-    me = session.get(tm.TeamEmployee, ident.employee_id)
-    return me.owner_id if me else ""
+    from awb_cp.team.tools import _owner_role
+
+    user_id, role = _owner_role(session, ident)
+    if not user_id or role is None:
+        raise TeamForbidden("the acting person is no longer a member", "team_forbidden")
+    return user_id
 
 
 def _squad_ref(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSquad:

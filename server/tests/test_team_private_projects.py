@@ -126,7 +126,7 @@ def test_private_projects_filter_lists_relations_and_events_before_projection(ob
 
 @pytest.mark.parametrize("engine", ["claude-code", "codex"])
 def test_private_project_run_principals_are_checked_on_claim_and_tool_after_removal(engine):
-    e = setup(engine)
+    e = setup(engine, employee_access="space")
     pid = project(e)["id"]
     issue = api(e, e.member, "POST", "/spaces/space/issues", {"title": "Private work", "project_id": pid})
     runs = e.h.ctx.services["runs"]
