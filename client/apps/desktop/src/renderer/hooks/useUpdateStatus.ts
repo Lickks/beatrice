@@ -6,11 +6,11 @@ import { useEffect, useState } from 'react';
  *
  * On mount, queries the current status from main process to catch any status
  * set before this hook subscribed (e.g. update downloaded during splash).
- * Only the `ready` status (with a version string) triggers the UpdateBanner.
  */
 export function useUpdateStatus() {
   const [status, setStatus] = useState<UpdateStatusPayload['status']>('idle');
   const [version, setVersion] = useState<string | undefined>();
+  const [sharedInstallPath, setSharedInstallPath] = useState<string | undefined>();
   const [errorCode, setErrorCode] = useState<string | undefined>();
   // 下载进度（0-100）。只有 downloading/superseding 的推送带它；invoke 的初始
   // 快照不含 progress，错过的进度由下一条推送补上即可。
@@ -22,6 +22,7 @@ export function useUpdateStatus() {
       if (initial && typeof initial.status === 'string') {
         setStatus(initial.status as UpdateStatusPayload['status']);
         if (initial.version) setVersion(initial.version);
+        setSharedInstallPath(initial.sharedInstallPath);
         setErrorCode(initial.errorCode);
       }
     }).catch(() => {});
@@ -33,6 +34,7 @@ export function useUpdateStatus() {
         if (payload.version) {
           setVersion(payload.version);
         }
+        setSharedInstallPath(payload.sharedInstallPath);
         setErrorCode(payload.errorCode);
         setProgress(typeof payload.progress === 'number' ? payload.progress : undefined);
       }
@@ -41,5 +43,5 @@ export function useUpdateStatus() {
     return unsubscribe;
   }, []);
 
-  return { status, version, errorCode, progress };
+  return { status, version, sharedInstallPath, errorCode, progress };
 }

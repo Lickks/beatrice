@@ -270,6 +270,55 @@ async function runStartupUpdate(
   }
 }
 
+describe('shared-drive installation policy', () => {
+  const sharedInstallPath = '公共软件\\AI\\beatrice\\';
+
+  it.each(['win32', 'darwin'] as const)('shows the shared installer on %s without downloading or relaunching', async (platform) => {
+    const service = await freshUpdateService(platform);
+    service.initUpdateService();
+    try {
+      fetchManifest.mockResolvedValue({ app: { version: '0.0.65', sharedInstallPath } });
+      expect(await ipcHandlers.get('update-check-startup')!()).toEqual({ hasUpdate: false, action: 'none' });
+      expect(ipcHandlers.get('update-get-status')!()).toEqual({
+        status: 'shared_install',
+        version: '0.0.65',
+        sharedInstallPath,
+      });
+      expect(await ipcHandlers.get('update-check-now')!()).toEqual({ result: 'shared_install' });
+      ipcListeners.get('update-relaunch')!(undefined, 'light');
+      expect(download).not.toHaveBeenCalled();
+      expect(spawnProcess).not.toHaveBeenCalled();
+
+      fetchManifest.mockResolvedValue({ app: { version: '0.0.64', sharedInstallPath } });
+      expect(await service.checkForUpdate()).toBe('idle');
+      expect(ipcHandlers.get('update-get-status')!()).toMatchObject({ status: 'idle' });
+    } finally {
+      service.stopUpdateService();
+    }
+  });
+
+  it('clears a previously staged hotfix after switching to a shared-drive network', async () => {
+    const service = await freshUpdateService('darwin');
+    service.initUpdateService();
+    try {
+      readAutoUpdateSettings.mockReturnValue({ autoRelaunchOnIdle: false });
+      download.mockImplementation(async ({ targetPath }: { targetPath: string }) => {
+        fs.writeFileSync(targetPath, 'update');
+        return { path: targetPath, size: 123 };
+      });
+      expect(await service.checkForUpdate(updateManifest())).toBe('ready');
+      const patchInfo = path.join(TEST_USER_DATA, 'updates', 'patch-info.json');
+      expect(fs.existsSync(patchInfo)).toBe(true);
+
+      expect(await service.checkForUpdate({ app: { version: '0.0.65', sharedInstallPath } })).toBe('shared_install');
+      expect(fs.existsSync(patchInfo)).toBe(false);
+      expect(download).toHaveBeenCalledTimes(1);
+    } finally {
+      service.stopUpdateService();
+    }
+  });
+});
+
 describe('checkForUpdate Linux first-release guard', () => {
   it('returns manual_download on Linux without fetching or downloading, even with a hotfix manifest override', async () => {
     const { checkForUpdate, getUpdateStatus } = await freshUpdateService('linux');

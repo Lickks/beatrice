@@ -1890,6 +1890,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError("user_id is required (null to remove)")
         return leader_config(service, str(params.get("node_id") or ""), user_id=params.get("user_id"), save=save)
 
+    def _set_shared_install_networks(params: dict[str, Any]) -> list[str]:
+        networks = client_releases.set_shared_install_networks(params.get("networks"))
+        team_ctx.hub.notify_client_release()
+        return networks
+
     def _change_client_release(params: dict[str, Any], *, publish: bool) -> dict[str, Any]:
         action = client_releases.publish if publish else client_releases.withdraw
         result = action(params.get("version"))
@@ -2035,6 +2040,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_node_data_cleanup": lambda p: _operator_node_call(p, "user_data_cleanup"),
         "admin_operator_node_session_list": lambda p: _operator_node_call(p, "session_list"),
         "admin_client_release_list": lambda p: client_releases.list(),
+        "admin_client_release_get_shared_install_networks": lambda p: client_releases.shared_install_networks(),
+        "admin_client_release_set_shared_install_networks": _set_shared_install_networks,
         "admin_client_release_get": lambda p: client_releases.get(p.get("version")),
         "admin_client_release_save": lambda p: client_releases.save(p),
         "admin_client_release_publish": lambda p: _change_client_release(p, publish=True),
@@ -2246,7 +2253,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             lambda: node_upgrades.finish(job_id, payload.get("status"), payload.get("results"), payload.get("error"))
         )
 
-    def _release_json(request: Request, loader: Any) -> Any:
+    def _release_json(request: Request, loader: Any, *, cacheable: bool = True) -> Any:
         try:
             payload = loader()
         except ClientReleaseError as exc:
@@ -2255,14 +2262,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 content={"error": exc.message, "code": exc.code},
             )
         etag = json_etag(payload)
-        headers = {"ETag": etag, "Cache-Control": "public, max-age=60, must-revalidate"}
+        cache_control = "public, max-age=60, must-revalidate" if cacheable else "private, no-store"
+        headers = {"ETag": etag, "Cache-Control": cache_control}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
         return JSONResponse(content=payload, headers=headers)
 
     @app.get("/client-updates/manifest-{platform}.json")
     def release_manifest(platform: str, request: Request) -> Any:
-        return _release_json(request, lambda: client_releases.manifest(platform))
+        source_ip = request.client.host if request.client else None
+        return _release_json(
+            request, lambda: client_releases.manifest(platform, source_ip), cacheable=False
+        )
 
     @app.get("/client-updates/notice/{platform}/index.json")
     def release_notice_index(platform: str, request: Request) -> Any:
@@ -2278,13 +2289,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             # C2：ETag 只从发布元数据取（上传时已算好的 sha256），下载路径
             # 零读盘算哈希；未登记/已撤回/大小与元数据不符的资源在这里直接
             # 404，绝不现场 hash 兜底。
-            asset, key = client_releases.asset_for_download(path)
+            source_ip = request.client.host if request.client else None
+            asset, key = client_releases.asset_for_download(path, source_ip)
             size = int(asset["size"])
             etag = f'"{asset["sha256"]}"'
             headers = {
                 "ETag": etag,
                 "Accept-Ranges": "bytes",
-                "Cache-Control": "public, max-age=31536000, immutable",
+                "Cache-Control": "private, no-cache",
                 "Content-Disposition": f'attachment; filename="{quote(PurePosixPath(key).name)}"',
             }
             if_none_match = request.headers.get("if-none-match")
@@ -2320,6 +2332,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 status_code=exc.status,
                 content={"error": exc.message, "code": exc.code},
             )
+            if exc.code == "shared_install_required":
+                response.headers["Cache-Control"] = "private, no-store"
             if exc.status == 416:
                 response.headers["Content-Range"] = f"bytes */{locals().get('size', 0)}"
             return response

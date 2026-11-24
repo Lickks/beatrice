@@ -39,7 +39,7 @@ import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/win
 import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 import { UpdateNoticeDialog } from '@/components/UpdateNoticeDialog';
 import { InterruptedTasksResumeDialog } from '@/features/cc-agent/InterruptedTasksResumeDialog';
-import { UpdateBanner } from '@/components/sidebar/UpdateBanner';
+import { FloatingUpdateBanner, UpdateBanner } from '@/components/sidebar/UpdateBanner';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -548,6 +548,7 @@ function TeamShell() {
       )}
 
       {creatingIssue && <NewIssueDialog spaceId={spaceId} onClose={() => setCreatingIssue(false)} />}
+      {collapsed && <FloatingUpdateBanner enabled sharedInstallOnly onOpenVersionNotice={openVersionNotice} />}
       <InterruptedTasksResumeDialog suspended={Boolean(releaseNotes && noticeOpen)} />
       {releaseNotes && (
         <UpdateNoticeDialog

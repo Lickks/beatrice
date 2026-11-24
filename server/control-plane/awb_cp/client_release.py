@@ -10,12 +10,15 @@ import mimetypes
 import re
 import threading
 from datetime import date as calendar_date
+from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from awb_common.objectstore import ObjectNotFound
 
 SETTINGS_KEY = "client.releases"
+SHARED_INSTALL_PATH = "公共软件\\AI\\beatrice\\"
+SHARED_INSTALL_NETWORKS_MAX = 4096
 SUPPORTED_PLATFORMS = frozenset(
     {"win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"}
 )
@@ -178,12 +181,13 @@ class ClientReleaseService:
         if isinstance(raw, dict) and isinstance(raw.get("value"), dict):
             raw = raw["value"]
         if not isinstance(raw, dict):
-            return {"releases": [], "current": None}
+            return {"releases": [], "current": None, "shared_install_networks": []}
         return {
             "releases": copy.deepcopy(raw.get("releases"))
             if isinstance(raw.get("releases"), list)
             else [],
             "current": str(raw.get("current") or "").strip() or None,
+            "shared_install_networks": raw.get("shared_install_networks", []),
         }
 
     def _persist(self, state: dict[str, Any]) -> None:
@@ -200,6 +204,50 @@ class ClientReleaseService:
             "items": sorted(state["releases"], key=lambda item: semver_key(item["version"]), reverse=True),
             "current_version": state["current"],
         }
+
+    def shared_install_networks(self) -> list[str]:
+        with self._lock:
+            return self._load()["shared_install_networks"]
+
+    def set_shared_install_networks(self, value: Any) -> list[str]:
+        if not isinstance(value, str) or len(value) > SHARED_INSTALL_NETWORKS_MAX:
+            raise ClientReleaseError("网段配置必须是最多 4096 个字符的文本", "invalid_shared_install_networks")
+        networks: dict[str, None] = {}
+        for line_number, line in enumerate(value.split("\n"), start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                _, prefix = line.split("/")
+                if not prefix.isascii() or not prefix.isdecimal() or "%" in line:
+                    raise ValueError("expected a numeric CIDR prefix")
+                network = str(ip_network(line))
+            except ValueError as exc:
+                raise ClientReleaseError(
+                    f"第 {line_number} 行不是有效的 CIDR 网段", "invalid_shared_install_networks"
+                ) from exc
+            networks[network] = None
+        result = list(networks)
+        with self._lock:
+            state = self._load()
+            state["shared_install_networks"] = result
+            self._persist(state)
+        return result
+
+    @staticmethod
+    def _uses_shared_install(source_ip: str | None, networks: list[str]) -> bool:
+        if not source_ip or not networks:
+            return False
+        try:
+            address = ip_address(source_ip)
+        except ValueError:
+            return False
+        addresses = (address, address.ipv4_mapped) if isinstance(address, IPv6Address) else (address,)
+        for cidr in networks:
+            network = ip_network(cidr)
+            if any(candidate is not None and candidate in network for candidate in addresses):
+                return True
+        return False
 
     def get(self, version: Any) -> dict[str, Any]:
         version = str(version or "").strip()
@@ -365,7 +413,7 @@ class ClientReleaseService:
         )
         return read_future.result()
 
-    def manifest(self, platform: Any) -> dict[str, Any]:
+    def manifest(self, platform: Any, source_ip: str | None = None) -> dict[str, Any]:
         platform = validate_platform(platform)
         with self._lock:
             state = self._load()
@@ -373,14 +421,15 @@ class ClientReleaseService:
         asset = (release or {}).get("assets", {}).get(platform)
         if not release or release.get("status") != "published" or not asset:
             raise ClientReleaseError("release manifest not found", "not_found", 404)
-        return {
-            "app": {
-                "version": release["version"],
-                "hotfix": copy.deepcopy(asset),
-                "installer": copy.deepcopy(asset),
-                "releaseNotes": f"notice/{platform}/{release['version']}.json",
-            }
+        app: dict[str, Any] = {
+            "version": release["version"],
+            "releaseNotes": f"notice/{platform}/{release['version']}.json",
         }
+        if self._uses_shared_install(source_ip, state["shared_install_networks"]):
+            app["sharedInstallPath"] = SHARED_INSTALL_PATH
+        else:
+            app.update(hotfix=copy.deepcopy(asset), installer=copy.deepcopy(asset))
+        return {"app": app}
 
     def notice(self, platform: Any, version: Any) -> dict[str, Any]:
         platform = validate_platform(platform)
@@ -419,7 +468,7 @@ class ClientReleaseService:
     def digest_key(self, relative_file: str) -> str:
         return self.asset_key(relative_file) + ".sha256"
 
-    def asset_for_download(self, relative: str) -> tuple[dict[str, Any], str]:
+    def asset_for_download(self, relative: str, source_ip: str | None = None) -> tuple[dict[str, Any], str]:
         """下载端点专用：返回「注册资产元数据 + 对象键」（C2）。
 
         发布元数据是唯一 ETag 权威：sha256 与 size 在上传/登记时已算好入库，
@@ -435,6 +484,8 @@ class ClientReleaseService:
         with self._lock:
             state = self._load()
             release = self._find(state, version)
+        if self._uses_shared_install(source_ip, state["shared_install_networks"]):
+            raise ClientReleaseError("请通过云桌面共享盘安装客户端", "shared_install_required", 403)
         if release is None or release.get("status") != "published":
             raise ClientReleaseError("file not found", "not_found", 404)
         asset = (release.get("assets") or {}).get(platform)

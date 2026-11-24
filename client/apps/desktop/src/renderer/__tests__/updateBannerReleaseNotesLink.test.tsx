@@ -29,6 +29,7 @@ const updateStatus = vi.hoisted(() => ({
     status: string;
     version?: string;
     errorCode?: string;
+    sharedInstallPath?: string;
   },
 }));
 
@@ -82,6 +83,29 @@ describe('UpdateBanner release-notes link', () => {
 
     fireEvent.click(link);
     expect(onOpenVersionNotice).toHaveBeenCalledWith('1.4.2');
+  });
+
+  it('keeps the announcement and copies the shared-drive path without invoking the updater', async () => {
+    const sharedInstallPath = '公共软件\\AI\\beatrice\\';
+    updateStatus.current = { status: 'shared_install', version: '1.4.2', sharedInstallPath };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const onOpenVersionNotice = vi.fn();
+      render(<UpdateBanner isCollapsed={false} onOpenVersionNotice={onOpenVersionNotice} />);
+
+      fireEvent.click(await screen.findByText(LINK));
+      expect(onOpenVersionNotice).toHaveBeenCalledWith('1.4.2');
+      expect(screen.getByText(sharedInstallPath)).toBeTruthy();
+      expect(screen.queryByText('update.banner.button')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'update.banner.sharedInstall.copy' }));
+      expect(writeText).toHaveBeenCalledWith(sharedInstallPath);
+      expect(relaunchToUpdate).not.toHaveBeenCalled();
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 
   it('hides the link when the CDN has no renderable notes for that version', async () => {

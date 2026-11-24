@@ -36,6 +36,8 @@ export interface PlatformAsset {
 export interface AppManifest {
   version: string;
   releaseNotes?: string;
+  /** Shared drive directory for releases delivered by full installer. */
+  sharedInstallPath?: string;
   /** Hotfix ZIP for auto-update */
   hotfix?: PlatformAsset;
   /** Full installer for fresh install / manual download */

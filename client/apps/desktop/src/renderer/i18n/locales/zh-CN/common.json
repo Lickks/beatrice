@@ -5690,6 +5690,14 @@
   },
   "update": {
     "banner": {
+      "sharedInstall": {
+        "title": "发现新版本 {{version}}",
+        "description": "请到云桌面共享盘，运行新版安装包覆盖安装。",
+        "copy": "复制目录路径",
+        "copied": "已复制目录路径",
+        "copyFailed": "复制失败，请选中目录路径手动复制。",
+        "reopen": "发现新版本，点击查看安装方法"
+      },
       "title": "已更新到 {{version}}",
       "subtitle": "重启以应用更新",
       "viewNotes": "查看更新公告",

@@ -64,6 +64,8 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 - 容器端口 `8788` **只绑宿主 `127.0.0.1:8788`**。
 - 重启策略由运维按现场规范配置。
 
+客户端发版的网段规则以控制面收到的来源 IP 为准。宿主 Nginx 经过 Docker 端口映射接入时，若容器看到的直接对端是 Docker 网关，在 CP 容器中将 Uvicorn 的 `FORWARDED_ALLOW_IPS` 设为该可信对端 IP。Nginx 直连回环时可沿用 Uvicorn 的回环默认值。只填写实际转发的可信对端，避免使用 `*`。启用网段规则前，从命中和未命中的实际客户端网络访问 `/client-updates/manifest-win32-x64.json`，分别确认响应包含 `sharedInstallPath` 和 `hotfix`。
+
 首次启动后，CP 在数据目录生成 `signing/node-token.key`（私钥）和 `signing/node-token.pub`（公钥）。**私钥只留在 CP，永远不要拷出去**；公钥每台 Node 都要用，容器里它是 `/data/signing/node-token.pub`。安装执行器会自动下发公钥，见 [Node 篇](部署手册-生产-Node.md)。
 
 ### 1.4 验收

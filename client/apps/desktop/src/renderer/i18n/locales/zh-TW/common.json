@@ -8357,6 +8357,14 @@
       "versionsSpan": "{{count}} 個版本"
     },
     "banner": {
+      "sharedInstall": {
+        "title": "發現新版本 {{version}}",
+        "description": "請到雲端桌面共用磁碟，執行新版安裝程式覆蓋安裝。",
+        "copy": "複製目錄路徑",
+        "copied": "已複製目錄路徑",
+        "copyFailed": "複製失敗，請選取目錄路徑手動複製。",
+        "reopen": "發現新版本，點擊查看安裝方式"
+      },
       "ariaExpanded": "重啟以應用更新 {{version}}",
       "activity": {
         "backgroundCommand": "背景命令",

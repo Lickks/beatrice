@@ -17,6 +17,9 @@ export async function checkForUpdateWithToast(t: Translate): Promise<void> {
       requestUpdateBannerReveal();
       toast.success(t('titleBar.updateCheckToast.ready'));
       break;
+    case 'shared_install':
+      requestUpdateBannerReveal();
+      break;
     case 'manifest_failed':
       toast.error(t('titleBar.updateCheckToast.manifestFailed'));
       break;

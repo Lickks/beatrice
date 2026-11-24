@@ -36,7 +36,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   //   (更新历史入口暂时让位,banner 再次出现后关掉才会回到"历史入口"模式)。
   const { status } = useUpdateStatus();
   const { dismissed, restore } = useUpdateBannerDismiss();
-  const hasPendingUpdate = status === 'ready' || status === 'superseding';
+  const hasPendingUpdate = status === 'ready' || status === 'superseding' || status === 'shared_install';
   const isFlameReopen = hasPendingUpdate && dismissed;
 
   const isLocal = mode === 'local';
@@ -253,7 +253,9 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
             }}
             aria-label={
               isFlameReopen
-                ? t('sidebar.user.reopenUpdateBanner')
+                ? status === 'shared_install'
+                  ? t('update.banner.sharedInstall.reopen')
+                  : t('sidebar.user.reopenUpdateBanner')
                 : t('sidebar.user.viewReleaseNotes')
             }
             className={cn(

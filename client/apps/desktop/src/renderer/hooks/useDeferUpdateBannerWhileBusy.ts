@@ -29,7 +29,7 @@ import {
 export const UPDATE_BANNER_BUSY_POLL_MS = 15_000;
 
 function isActiveUpdateStatus(status: string): boolean {
-  return status === 'ready' || status === 'superseding';
+  return status === 'ready' || status === 'superseding' || status === 'shared_install';
 }
 
 async function probeBusy(): Promise<boolean> {
@@ -51,7 +51,8 @@ export function useDeferUpdateBannerWhileBusy(
 
   const versionOrNull = version ?? null;
   const hideUntilDecided =
-    isActiveUpdateStatus(status)
+    status !== 'shared_install'
+    && isActiveUpdateStatus(status)
     && !dismissApi.dismissed
     && !dismissApi.isDecidedFor(versionOrNull);
 
@@ -60,7 +61,15 @@ export function useDeferUpdateBannerWhileBusy(
 
     if (getUpdateBannerDismissState().revealRequested) {
       // superseding 不消费请求；去重记录在 store 里，同一请求只展开一次。
-      revealRequestedUpdateBanner(status, versionOrNull, status === 'ready');
+      revealRequestedUpdateBanner(status, versionOrNull, status !== 'superseding');
+      return;
+    }
+
+    if (status === 'shared_install') {
+      const api = apiRef.current;
+      if (api.reason === 'busy' || api.isNewUpdateAfterDismiss(status, versionOrNull)) {
+        api.restore({ pin: false });
+      }
       return;
     }
 

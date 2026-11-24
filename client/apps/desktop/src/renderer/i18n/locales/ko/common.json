@@ -5689,6 +5689,14 @@
   },
   "update": {
     "banner": {
+      "sharedInstall": {
+        "title": "새 버전 {{version}} 사용 가능",
+        "description": "클라우드 데스크톱 공유 드라이브에서 새 설치 프로그램을 실행해 덮어쓰세요.",
+        "copy": "폴더 경로 복사",
+        "copied": "폴더 경로를 복사했습니다",
+        "copyFailed": "복사하지 못했습니다. 폴더 경로를 선택해 직접 복사하세요.",
+        "reopen": "새 버전이 있습니다. 클릭해 설치 방법 보기"
+      },
       "title": "{{version}}로 업데이트됨",
       "subtitle": "재시작해 적용",
       "viewNotes": "업데이트 소식 보기",

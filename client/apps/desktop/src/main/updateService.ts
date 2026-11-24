@@ -79,11 +79,12 @@ const log = createLogger('updateService');
  * 并禁用,防止用户点了之后装上的是 a。下载成功 → `ready` (b);下载失败 → 静默回退
  * 到 `ready` (a),下一次轮询再试。
  */
-type UpdateStatus = 'idle' | 'checking' | 'downloading' | 'ready' | 'superseding' | 'error';
+type UpdateStatus = 'idle' | 'checking' | 'downloading' | 'ready' | 'shared_install' | 'superseding' | 'error';
 
 interface UpdateStatusPayload {
   status: UpdateStatus;
   version?: string;
+  sharedInstallPath?: string;
   progress?: number;
   errorCode?: string;
 }
@@ -147,6 +148,9 @@ const STARTUP_MANIFEST_TIMEOUT_MS = 8_000;
 
 let currentStatus: UpdateStatus = 'idle';
 let readyVersion: string | undefined;
+let sharedInstall: { version: string; sharedInstallPath: string } | undefined;
+let activeHotfixDownload: AbortController | undefined;
+let sharedInstallRevision = 0;
 let readyFilePath: string | undefined;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let firstCheckTimer: ReturnType<typeof setTimeout> | undefined;
@@ -716,6 +720,7 @@ export type CheckForUpdateResult =
   | 'manifest_failed'
   | 'download_failed'
   | 'manual_download'
+  | 'shared_install'
   | 'idle';
 
 // Module-level in-flight guard so the startup IPC handler and the background
@@ -750,6 +755,39 @@ export function isVersionlessAppVersion(version: string): boolean {
   return version === '0.0.0' || version.startsWith('0.0.0-');
 }
 
+function applySharedInstallManifest(manifest: Manifest): 'shared_install' | 'idle' | undefined {
+  const { sharedInstallPath, version } = manifest.app;
+  if (!sharedInstallPath) {
+    if (sharedInstall) {
+      sharedInstall = undefined;
+      setStatus('idle');
+    }
+    return undefined;
+  }
+
+  sharedInstallRevision += 1;
+  activeHotfixDownload?.abort();
+  // Discard the staged patch when the network switches to installer-only delivery.
+  if (readyFilePath || currentStatus !== 'shared_install') removePatchInfo();
+  readyVersion = undefined;
+  readyFilePath = undefined;
+  if (!isVersionStrictlyGreater(version, app.getVersion())) {
+    sharedInstall = undefined;
+    setStatus('idle');
+    return 'idle';
+  }
+  if (currentStatus !== 'shared_install' || sharedInstall?.version !== version ||
+      sharedInstall?.sharedInstallPath !== sharedInstallPath) {
+    sharedInstall = { version, sharedInstallPath };
+    setStatus('shared_install', sharedInstall);
+  }
+  return 'shared_install';
+}
+
+function currentSharedInstallResult(): 'shared_install' | 'idle' {
+  return sharedInstall ? 'shared_install' : 'idle';
+}
+
 async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<CheckForUpdateResult> {
   log.info('checkForUpdate() called, currentStatus=%s', currentStatus);
 
@@ -774,18 +812,23 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
 
   // 只有非 ready 路径才广播 'checking' — wasReady 路径下广播 checking 会让 banner
   // 的可见条件(status === 'ready' || 'superseding')瞬间不满足,banner 抖一下。
-  if (!wasReady) {
+  const wasSharedInstall = currentStatus === 'shared_install';
+  if (!wasReady && !wasSharedInstall) {
     setStatus('checking');
   }
 
   const resolvedReleaseBaseUrl = resolveDesktopReleaseBaseUrl();
+  const policyRevision = sharedInstallRevision;
   const manifest = manifestOverride
     ?? await fetchManifest(undefined, undefined, resolvedReleaseBaseUrl);
+  if (policyRevision !== sharedInstallRevision) return currentSharedInstallResult();
   if (!manifest) {
     log.info('Manifest fetch failed');
-    if (!wasReady) currentStatus = 'idle';
+    if (!wasReady && !wasSharedInstall) currentStatus = 'idle';
     return 'manifest_failed';
   }
+  const sharedInstallResult = applySharedInstallManifest(manifest);
+  if (sharedInstallResult) return sharedInstallResult;
   const releaseBaseUrl = manifest.releaseBaseUrl ?? resolvedReleaseBaseUrl;
 
   const asset = manifest.app.hotfix;
@@ -878,14 +921,18 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     },
   });
 
+  const controller = new AbortController();
+  activeHotfixDownload = controller;
   try {
     const result = await download({
       url: downloadUrl,
+      signal: controller.signal,
       targetPath: destPath,
       sha256: asset.sha256.toLowerCase(),
       expectedSize: typeof asset.size === 'number' ? asset.size : undefined,
       reconnectOnSlow: true,
       onProgress: (e) => {
+        if (controller.signal.aborted) return;
         lastReceived = e.loaded;
         if (e.total !== null) lastTotal = e.total;
         lastSpeed = e.speedBps > 0 ? `${formatBytes(e.speedBps)}/s` : undefined;
@@ -910,6 +957,8 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
         error: (m, meta) => log.error(m, meta ?? ''),
       },
     });
+
+    if (controller.signal.aborted) return currentSharedInstallResult();
 
     // Success path. Force the bar to 100 (in case the last raw event was
     // throttled away just before the rename).
@@ -945,6 +994,7 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     setStatus('ready', { version: latestVersion });
     return 'ready';
   } catch (err) {
+    if (controller.signal.aborted) return currentSharedInstallResult();
     if (err instanceof DownloadError) {
       log.warn(
         'download failed: code=%s message=%s',
@@ -978,6 +1028,8 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     });
     currentStatus = 'error';
     return 'download_failed';
+  } finally {
+    activeHotfixDownload = undefined;
   }
 }
 
@@ -1134,6 +1186,7 @@ function forceQuit(): void {
 }
 
 function executeRelaunch(theme: 'light' | 'dark'): void {
+  if (currentStatus === 'shared_install') return;
   if (isRelaunching) {
     log.info('executeRelaunch() skipped — already in progress');
     return;
@@ -1215,6 +1268,7 @@ export function initUpdateService(): void {
   );
 
   ipcMain.handle('update-get-status', () => {
+    if (currentStatus === 'shared_install') return { status: currentStatus, ...sharedInstall };
     return { status: currentStatus, version: readyVersion, errorCode: lastErrorCode };
   });
 
@@ -1311,6 +1365,10 @@ export function initUpdateService(): void {
         return { hasUpdate: false, action: 'none' as const, error: 'manifest_failed' as const };
       }
 
+      if (manifest.app.sharedInstallPath) {
+        applySharedInstallManifest(manifest);
+        return { hasUpdate: false, action: 'none' as const };
+      }
       const latestVersion = manifest.app.version;
       const currentVersion = app.getVersion();
       log.info('Startup: current=%s, latest=%s', currentVersion, latestVersion);
@@ -1405,8 +1463,19 @@ export function initUpdateService(): void {
       if (event.type === 'client_release:changed' || (event.type === 'connection' && event.state === 'open')) {
         clearDesktopReleaseCache();
         const inProgress = inFlightCheck;
-        if (inProgress) void inProgress.then(checkInBackground, checkInBackground);
-        else checkInBackground();
+        if (inProgress) {
+          if (activeHotfixDownload) {
+            const downloadAtEvent = activeHotfixDownload;
+            const baseUrl = resolveDesktopReleaseBaseUrl();
+            void fetchManifest(STARTUP_MANIFEST_TIMEOUT_MS, undefined, baseUrl).then((manifest) => {
+              if (manifest?.app.sharedInstallPath && downloadAtEvent === activeHotfixDownload &&
+                  baseUrl === resolveDesktopReleaseBaseUrl()) {
+                applySharedInstallManifest(manifest);
+              }
+            }).catch((err) => log.error('Update policy check failed:', err));
+          }
+          void inProgress.then(checkInBackground, checkInBackground);
+        } else checkInBackground();
       }
     });
   }

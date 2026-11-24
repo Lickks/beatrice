@@ -3,7 +3,8 @@
  * ---------------------------------------------------------------------------
  * Shown when the auto-update system has downloaded and verified a new version
  * (status === 'ready'), or while it's busy preparing an even newer one on top
- * of the already-ready patch (status === 'superseding'). Sits between the upper
+ * of the already-ready patch (status === 'superseding'). Shared-drive releases
+ * show installation instructions in the same banner. Sits between the upper
  * content slot and UserInfoSection in the Sidebar shell.
  *
  * 自动弹出前先问「有没有任务在跑」(与「立即重启」二次确认同一条探针)。有任务时展开态
@@ -25,7 +26,7 @@
  * 预览**待安装版本**的公告,让用户在「现在重启 vs 稍后」之间有据可依(装完后的自动弹窗
  * 只解决装完之后的事)。跨版本时会把「已装版本 → 待装版本」之间跳过的每一版聚合进同一个
  * 弹窗(useUpdateNotice 的 onOpenVersion),普通单版本升级就只有一块。三条刻意的边界:
- *   - 只在 ready 态出现。superseding 态顶部刻意不显示版本号(新版还在下),没有可信的
+ *   - 在有明确待安装版本的 ready / shared_install 态出现。superseding 态顶部刻意不显示版本号(新版还在下),没有可信的
  *     版本可查,confirming 态则要保持中断警告的干净,两者都不给入口。
  *   - CDN 上没有该版本公告(或内容不可渲染)时不显示入口 —— 用挂载时的 fetch 探测,
  *     宁可没有入口,也不给一个点了报错的链接。重新展开提示时重试失败的探测；成功结果
@@ -48,9 +49,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Flame, Check, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
-import { useUpdateBannerDismiss } from '@/hooks/useUpdateBannerDismiss';
+import { requestUpdateBannerReveal, useUpdateBannerDismiss } from '@/hooks/useUpdateBannerDismiss';
 import { useDeferUpdateBannerWhileBusy } from '@/hooks/useDeferUpdateBannerWhileBusy';
 import { useLocale } from '@/hooks/useLocale';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -85,7 +87,8 @@ export function UpdateBanner({
   onOpenVersionNotice,
   autoOpenPrerequisiteDialogs = true,
 }: UpdateBannerProps) {
-  const { status, version, errorCode } = useUpdateStatus();
+  const { status, version, errorCode, sharedInstallPath } = useUpdateStatus();
+  const isSharedInstall = status === 'shared_install';
   const { effectiveLocale } = useLocale();
   // 用户主动关闭态(仅本次进程内存,由 UserInfoSection 的火焰按钮唤回)。
   // 新一版更新到达时 useDeferUpdateBannerWhileBusy 会清掉上一版的决定并重新探针。
@@ -175,7 +178,7 @@ export function UpdateBanner({
     }
   }, [confirming]);
 
-  // 公告可用性探测。只对 ready 态的具体版本做 —— superseding 时的 version 指向的是
+  // 公告可用性探测。只对可安装的具体版本做 —— superseding 时的 version 指向的是
   // 上一个已就绪补丁,不是正在下载的新版,拿它探测会给出错版本的入口。
   // fetchReleaseNotes 在 renderer + main 两层都有缓存,所以这次探测同时也是预热:
   // 用户真点开时命中缓存,不会再打一次 CDN。
@@ -188,7 +191,7 @@ export function UpdateBanner({
   //     让探测跟着弹窗开关反复重跑。
   const canOpenNotice = Boolean(onOpenVersionNotice);
   useEffect(() => {
-    if (status !== 'ready' || !version || !canOpenNotice || isCollapsed) {
+    if ((status !== 'ready' && !isSharedInstall) || !version || !canOpenNotice || isCollapsed) {
       setHasNotes(false);
       return;
     }
@@ -200,7 +203,7 @@ export function UpdateBanner({
       .then((notes) => { if (!cancelled) setHasNotes(notes !== null); })
       .catch(() => { if (!cancelled) setHasNotes(false); });
     return () => { cancelled = true; };
-  }, [status, version, canOpenNotice, isCollapsed, effectiveLocale, dismissed]);
+  }, [status, isSharedInstall, version, canOpenNotice, isCollapsed, effectiveLocale, dismissed]);
 
   // 取消:先打标记再复位,让上面的 effect 在入口按钮重新挂载后把焦点还回去。
   const handleCancelConfirm = () => {
@@ -231,7 +234,7 @@ export function UpdateBanner({
   // 时 return null,只留头像行那颗。busy 时若把折叠火焰也藏掉,rail 会完全没入口。
   const hideExpandedBanner =
     hideUntilBusyDecision
-    || (dismissed && (status === 'ready' || isPreparing));
+    || (dismissed && (status === 'ready' || isPreparing || isSharedInstall));
 
   const handleRelaunch = () => {
     const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
@@ -326,10 +329,10 @@ export function UpdateBanner({
   };
 
   // 文字链要显示的版本 —— undefined 即不显示。ready 态之外(superseding / error)没有
-  // 可信版本号,confirming 态则刻意让位给两步确认。hasNotes 已经蕴含「ready + 该版本
+  // 可信版本号,confirming 态则刻意让位给两步确认。hasNotes 已经蕴含「待安装 + 该版本
   // 公告可渲染」,这里再显式列出条件,读代码时不必回溯 effect。
   const notesVersion =
-    status === 'ready' && !confirming && hasNotes && version ? version : undefined;
+    (status === 'ready' || isSharedInstall) && !confirming && hasNotes && version ? version : undefined;
 
   const versionSuffix = version ? ` (v${version})` : '';
   const versionForAria = version ?? 'latest';
@@ -364,7 +367,7 @@ export function UpdateBanner({
   // Banner is visible for ready (relaunch available), superseding (preparing
   // a newer version on top of an already-ready patch), or error fallback
   // dialogs. Everything else hides the banner.
-  if (status !== 'ready' && !isPreparing && !isTranslocated && !isSpawnFailed) return null;
+  if (status !== 'ready' && !isSharedInstall && !isPreparing && !isTranslocated && !isSpawnFailed) return null;
 
   if (isErrorOnly) {
     // onOpenChange is a no-op so the user can't accidentally dismiss the
@@ -403,7 +406,7 @@ export function UpdateBanner({
   // rules. After the user chooses "later", the usual banner visibility rules
   // resume and clicking the update entry opens this dialog again.
   if (!isCollapsed && hideExpandedBanner) return withWindowsRuntimeDialog(null);
-  if (isCollapsed && dismissed && reason === 'user' && (status === 'ready' || isPreparing)) {
+  if (isCollapsed && dismissed && reason === 'user' && (status === 'ready' || isPreparing || isSharedInstall)) {
     return withWindowsRuntimeDialog(null);
   }
 
@@ -450,16 +453,23 @@ export function UpdateBanner({
         <Tip
           text={isPreparing
             ? t('update.banner.preparingTooltip')
-            : t('update.banner.tooltipReady', { versionSuffix })}
+            : isSharedInstall
+              ? t('update.banner.sharedInstall.title', { version })
+              : t('update.banner.tooltipReady', { versionSuffix })}
           side="right"
         >
           <button
             ref={relaunchTriggerRef}
-            onClick={() => { if (!isPreparing) void handleRelaunchClick(); }}
+            onClick={() => {
+              if (isSharedInstall) requestUpdateBannerReveal();
+              else if (!isPreparing) void handleRelaunchClick();
+            }}
             disabled={isPreparing}
             aria-label={isPreparing
               ? t('update.banner.preparingAria')
-              : t('update.banner.ariaCollapsed', { version: versionForAria })}
+              : isSharedInstall
+                ? t('update.banner.sharedInstall.title', { version })
+                : t('update.banner.ariaCollapsed', { version: versionForAria })}
             className={cn(
               'flex w-full items-center justify-center py-2',
               'transition-colors',
@@ -506,18 +516,20 @@ export function UpdateBanner({
         }
 
         {/* Title */}
-        <p className="text-sm font-semibold text-foreground">
+        <p className="max-w-full break-words text-center text-sm font-semibold text-foreground">
           {isPreparing
             ? t('update.banner.preparingTitle')
             : confirming
               ? t('update.banner.confirmTitle')
-              : t('update.banner.title', { version: version ?? '…' })}
+              : isSharedInstall
+                ? t('update.banner.sharedInstall.title', { version })
+                : t('update.banner.title', { version: version ?? '…' })}
         </p>
 
         {/* Subtitle + 「查看更新公告」文字链 —— 同一视觉组(gap-1),所以链接读作副标题的
             延伸而不是第三段独立文案;没有链接时这个 wrapper 只有一个子元素,布局与
             加链接前完全一致。 */}
-        <div className="flex flex-col items-center gap-1">
+        <div className="flex max-w-full flex-col items-center gap-1">
           {/* confirming 态一律是「有任务在跑」才进来的,所以警告色与 busy 文案不再分支。 */}
           <p
             className={cn(
@@ -531,8 +543,15 @@ export function UpdateBanner({
               ? t('update.banner.preparingSubtitle')
               : confirming
                 ? (formatRelaunchActivityHint((key, vars) => t(key, vars), activitySummary) ?? t('update.banner.confirmBusyHint'))
-                : t('update.banner.subtitle')}
+                : isSharedInstall
+                  ? t('update.banner.sharedInstall.description')
+                  : t('update.banner.subtitle')}
           </p>
+          {isSharedInstall && sharedInstallPath && (
+            <span className="max-w-full select-text break-all rounded-md border border-sidebar-border px-2 py-1 text-center text-xs text-sidebar-muted">
+              {sharedInstallPath}
+            </span>
+          )}
           {notesVersion && (
             <button
               onClick={() => onOpenVersionNotice?.(notesVersion)}
@@ -597,8 +616,19 @@ export function UpdateBanner({
         ) : (
           <button
             ref={relaunchTriggerRef}
-            onClick={() => { void handleRelaunchClick(); }}
-            aria-label={t('update.banner.ariaExpanded', { version: version ?? '' })}
+            onClick={() => {
+              if (!isSharedInstall) {
+                void handleRelaunchClick();
+              } else if (sharedInstallPath) {
+                void navigator.clipboard.writeText(sharedInstallPath).then(
+                  () => toast.success(t('update.banner.sharedInstall.copied')),
+                  () => toast.error(t('update.banner.sharedInstall.copyFailed')),
+                );
+              }
+            }}
+            aria-label={isSharedInstall
+              ? t('update.banner.sharedInstall.copy')
+              : t('update.banner.ariaExpanded', { version: version ?? '' })}
             className={cn(
               'flex w-full items-center justify-center gap-2 rounded-full border py-2',
               'text-13 font-medium transition-colors',
@@ -606,7 +636,7 @@ export function UpdateBanner({
               'hover:bg-[var(--update-btn-hover)]',
             )}
           >
-            {t('update.banner.button')}
+            {t(isSharedInstall ? 'update.banner.sharedInstall.copy' : 'update.banner.button')}
           </button>
         )}
       </div>
@@ -618,14 +648,18 @@ export function UpdateBanner({
 export function FloatingUpdateBanner({
   enabled,
   ownsPrerequisiteDialogs = false,
+  sharedInstallOnly = false,
   onOpenVersionNotice,
 }: {
   enabled: boolean;
+  sharedInstallOnly?: boolean;
   /** 没有侧栏实例（设置页）时由浮窗负责自动弹出安装提示；否则交给侧栏，避免叠开两次。 */
   ownsPrerequisiteDialogs?: boolean;
 } & Pick<UpdateBannerProps, 'onOpenVersionNotice'>) {
   const { revealRequested, pinnedByUser, dismissed } = useUpdateBannerDismiss();
-  if (!enabled || (!revealRequested && (!pinnedByUser || dismissed))) return null;
+  const { status } = useUpdateStatus();
+  const matchSharedInstall = status === 'shared_install' && !dismissed;
+  if (!enabled || (sharedInstallOnly && status !== 'shared_install') || (!matchSharedInstall && !revealRequested && (!pinnedByUser || dismissed))) return null;
   return (
     <div className="fixed bottom-4 left-4 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-sidebar-border bg-sidebar empty:hidden">
       <UpdateBanner

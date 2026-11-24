@@ -347,3 +347,50 @@ def test_manifest_etag_changes_on_publish_and_withdraw_drops_release(
     withdrawn = client.get("/client-updates/manifest-win32-x64.json")
     assert withdrawn.status_code == 404, withdrawn.text
     assert withdrawn.json()["code"] == "not_found"
+
+def test_shared_install_subnets_preserve_notices_and_block_package_transfers(release_app, tmp_path):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    app, store = release_app
+    _publish_release(app, store, tmp_path, b"installer")
+    # Use the same trusted-proxy middleware as the deployment.
+    wrapped = ProxyHeadersMiddleware(app, trusted_hosts=["172.19.0.1"])
+    client = TestClient(wrapped, client=("172.19.0.1", 12345))
+    headers = {"Authorization": "Bearer admin-test"}
+    set_subnets = "admin_client_release_set_shared_install_networks"
+    get_subnets = "admin_client_release_get_shared_install_networks"
+    manifest_path = "/client-updates/manifest-win32-x64.json"
+    package = "win32-x64/1.0.0/Beatrice.zip"
+
+    def save(networks):
+        return client.post("/rpc", headers=headers, json={"method": set_subnets, "params": {"networks": networks}})
+
+    assert client.post("/rpc", headers=headers, json={"method": get_subnets}).json()["result"] == []
+    assert client.post("/rpc", json={"method": set_subnets, "params": {"networks": ""}}).status_code == 401
+    assert save("10.20.30.0/24\n2001:db8:7::/64").json()["result"] == ["10.20.30.0/24", "2001:db8:7::/64"]
+    for value in (None, "10.20.30.1/24", "10.20.30.0", "a" * 4097):
+        assert save(value).status_code == 400
+
+    regular = client.get(manifest_path, headers={"X-Forwarded-For": "10.20.31.8"})
+    assert regular.json()["app"]["hotfix"]["file"] == f"files/{package}"
+
+    for ip in ("10.20.30.8", "::ffff:10.20.30.8", "2001:db8:7::8"):
+        matched = {"X-Forwarded-For": ip}
+        response = client.get(manifest_path, headers={**matched, "If-None-Match": regular.headers["etag"]})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json()["app"] == {
+            "version": "1.0.0",
+            "releaseNotes": "notice/win32-x64/1.0.0.json",
+            "sharedInstallPath": "公共软件\\AI\\beatrice\\",
+        }
+        assert client.get(f"/client-updates/{response.json()['app']['releaseNotes']}", headers=matched).status_code == 200
+        for extra in ({}, {"Range": "bytes=0-1"}):
+            blocked = _download(client, package, {**matched, **extra})
+            assert blocked.status_code == 403
+            assert blocked.json()["code"] == "shared_install_required"
+
+    direct = TestClient(wrapped, client=("10.20.30.8", 12345))
+    assert "hotfix" not in direct.get(manifest_path, headers={"X-Forwarded-For": "10.20.31.8"}).json()["app"]
+    assert save("").json()["result"] == []
+    assert _download(client, package, {"X-Forwarded-For": "10.20.30.8"}).status_code == 200

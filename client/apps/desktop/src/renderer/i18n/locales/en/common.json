@@ -5693,6 +5693,14 @@
   },
   "update": {
     "banner": {
+      "sharedInstall": {
+        "title": "New version {{version}} available",
+        "description": "Run the new installer from the cloud desktop shared drive to update Beatrice.",
+        "copy": "Copy folder path",
+        "copied": "Folder path copied",
+        "copyFailed": "Copy failed. Select and copy the folder path manually.",
+        "reopen": "New version available. Click for installation instructions"
+      },
       "title": "Updated to {{version}}",
       "subtitle": "Relaunch to apply",
       "viewNotes": "See What's New",

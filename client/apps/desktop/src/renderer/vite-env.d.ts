@@ -895,8 +895,9 @@ interface UpdateStatusPayload {
    * 防止用户重启后装的是旧的。下载成功 → status 切回 'ready' + 新 version;
    * 失败 → 静默回到 'ready' + 旧 version,下次轮询再试。
    */
-  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'superseding' | 'error';
+  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'shared_install' | 'superseding' | 'error';
   version?: string;
+  sharedInstallPath?: string;
   progress?: number;
   /** Machine-readable error subtype. `windows_vc_runtime_missing` keeps a
    *  staged patch ready while the renderer prompts for the updater's x64
@@ -3647,7 +3648,7 @@ interface ElectronAPI {
   /** Register an update-status subscriber. Returns an unsubscribe function. */
   onUpdateStatus: (callback: (payload: UpdateStatusPayload) => void) => () => void;
   /** Query current update status (no network, returns in-memory state). */
-  getUpdateStatus: () => Promise<{ status: string; version?: string; errorCode?: string }>;
+  getUpdateStatus: () => Promise<{ status: string; version?: string; sharedInstallPath?: string; errorCode?: string }>;
   /** Query and update auto-apply settings for downloaded app updates. */
   getAutoUpdateSettings: () => Promise<AutoUpdateSettingsPayload>;
   setAutoUpdateSettings: (settings: {
@@ -3671,7 +3672,7 @@ interface ElectronAPI {
    */
   checkForUpdate: () => Promise<{
     result:
-      'ready' | 'idle' | 'downloading' | 'manifest_failed' | 'download_failed' | 'manual_download';
+      'ready' | 'idle' | 'downloading' | 'manifest_failed' | 'download_failed' | 'manual_download' | 'shared_install';
   }>;
   /**
    * 现在重启会不会打断正在跑的活(逻辑 turn / Claude 后台活动 / Ghost card-action 后台活动

@@ -63,6 +63,69 @@ function CurrentRelease({ release, onOpen, uploads }: { release: Release | null;
   );
 }
 
+const SHARED_INSTALL_NETWORKS_MAX = 4096;
+
+function SharedInstallNetworks({ token }: { token: string }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const networks = (await rpc<string[]>(token, "admin_client_release_get_shared_install_networks")).join("\n");
+      setSaved(networks);
+      setValue(networks);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, [token]);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const networks = (await rpc<string[]>(token, "admin_client_release_set_shared_install_networks", { networks: value })).join("\n");
+      setSaved(networks);
+      setValue(networks);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <label className="field" htmlFor="shared-install-networks">
+          <strong>共享盘安装网段</strong>
+        </label>
+        <p id="shared-install-networks-help" className="muted">
+          每行一个 IPv4 或 IPv6 CIDR。命中的客户端收到新版提醒后，通过云桌面共享盘覆盖安装。留空时沿用热更新。
+        </p>
+        <textarea
+          id="shared-install-networks"
+          aria-describedby="shared-install-networks-help"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="10.0.9.0/24"
+          maxLength={SHARED_INSTALL_NETWORKS_MAX}
+          rows={3}
+          style={{ display: "block", width: "100%", resize: "vertical", marginBottom: 10 }}
+          disabled={saved === null || saving}
+        />
+        {error && <ErrorBar onRetry={saved === null ? () => void load() : undefined}>{error}</ErrorBar>}
+        <button type="submit" disabled={saved === null || value === saved || saving}>
+          {saving ? "保存中…" : "保存网段"}
+        </button>
+      </form>
+    </Card>
+  );
+}
+
 export default function ClientReleasesPage() {
   const { token } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -178,6 +241,7 @@ export default function ClientReleasesPage() {
               <Stat icon={<IconX />} label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>
+            {token && <SharedInstallNetworks key={token} token={token} />}
             {rows.length ? (
               <div className="rel-split">
               <div className="rel-split-main">

@@ -2538,7 +2538,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     version?: string;
     error?: 'manifest_failed' | 'download_failed';
   }> => ipcRenderer.invoke('update-check-startup'),
-  getUpdateStatus: (): Promise<{ status: string; version?: string; errorCode?: string }> =>
+  getUpdateStatus: (): Promise<{ status: string; version?: string; sharedInstallPath?: string; errorCode?: string }> =>
     ipcRenderer.invoke('update-get-status'),
   getAutoUpdateSettings: (): Promise<{
     autoRelaunchOnIdle: boolean;
@@ -4190,7 +4190,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   checkForUpdate: (): Promise<{
     result:
-      'ready' | 'idle' | 'downloading' | 'manifest_failed' | 'download_failed' | 'manual_download';
+      'ready' | 'idle' | 'downloading' | 'manifest_failed' | 'download_failed' | 'manual_download' | 'shared_install';
   }> => ipcRenderer.invoke('update-check-now'),
 
   /**
