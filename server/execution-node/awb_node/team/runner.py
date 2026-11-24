@@ -738,16 +738,15 @@ class RawEventSink(MessageSink):
                 return event
             key = ("claude", str(event.get("parent_tool_use_id")), str(stream.get("index")), target)
 
-        suffix = self._delta_suffixes.pop(key, "")
-        combined = suffix + delta
-        self._delta_suffixes[key] = combined[-(len(token) - 1):] if len(token) > 1 else ""
+        delta = _redact_run_token(self._delta_suffixes.pop(key, "") + delta, token)
+        for size in range(min(len(delta), len(token) - 1), 0, -1):
+            if delta.endswith(token[:size]):
+                # Hold a potential token prefix in memory until the next delta resolves it.
+                self._delta_suffixes[key] = delta[-size:]
+                delta = delta[:-size]
+                break
         if len(self._delta_suffixes) > 128:
             self._delta_suffixes.pop(next(iter(self._delta_suffixes)))
-        pos = combined.find(token)
-        if not suffix or pos < 0 or pos >= len(suffix):
-            return event
-        end = pos + len(token) - len(suffix)
-        delta = "[REDACTED TEAM TOKEN]" + delta[end:]
         if codex_delta:
             return {**event, "params": {**params, target: delta}}
         return {**event, "event": {**stream, "delta": {**payload, target: delta}}}

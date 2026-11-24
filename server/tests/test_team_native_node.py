@@ -1420,4 +1420,5 @@ def test_native_chat_output_redacts_a_run_token_split_across_deltas(engine, meth
     assert len(events) == 3
     joined = "".join(event["event"]["delta"]["text"] if engine == "claude"
                      else event["params"]["delta"] for event in events)
-    assert token not in joined and "[REDACTED TEAM TOKEN] visible" in joined
+    assert joined == "[REDACTED TEAM TOKEN] visible"
+    assert token[:8] not in repr(events)

@@ -367,6 +367,8 @@ export function CreateIssueDialog({
     : {};
   const initialDraft = { ...EMPTY, ...seededAssignee, ...defaults };
   const [draft, setDraft] = useState<IssueDraft>(initialDraft);
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const parentQuery = useQuery({
     ...issueDetailOptions(draft.parent_id ?? ''),
     enabled: open && !!draft.parent_id,
@@ -718,13 +720,15 @@ export function CreateIssueDialog({
       if (pickedAtSubmit && pickedAtSubmit === `${issue.assignee_type}:${issue.assignee_id}`) {
         recordAssignee(pickedAtSubmit);
       }
-      if (manualAssignee.current === pickedAtSubmit) manualAssignee.current = undefined;
+      const changedAssignee = latestDraft.current.assignee_type !== draft.assignee_type ||
+        latestDraft.current.assignee_id !== draft.assignee_id;
+      if (!changedAssignee) manualAssignee.current = undefined;
       refreshCreatedIssue(spaceId, issue);
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
       setPendingAt(null);
-      if (another) {
+      if (another || changedAssignee) {
         // 继续创建（照 Multica resetForNextIssue）：状态、父任务、阶段、负责人和打开时的预填留着，项目和其余清空
         setDraft({
           ...EMPTY,
@@ -732,8 +736,8 @@ export function CreateIssueDialog({
           status: draft.status,
           parent_id: draft.parent_id,
           stage: draft.stage,
-          assignee_type: draft.assignee_type,
-          assignee_id: draft.assignee_id,
+          assignee_type: latestDraft.current.assignee_type,
+          assignee_id: latestDraft.current.assignee_id,
         });
         setFilesState([]);
         setEditorKey((k) => k + 1);
