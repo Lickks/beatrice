@@ -102,6 +102,7 @@ import {
 } from '../../../shared/awbProfile';
 import { getBranchName } from '../../../shared/managedWorktreeBranches';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
+import { useChatContentWidth } from '@/hooks/useChatWidthPreference';
 import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import * as sessionService from '@/lib/sessionService';
@@ -681,7 +682,8 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
   // 与进行中对话页(CCAgentSessionView 同传 914)一致,发送首条消息时输入框宽度不跳变。
   // minWidth=640:小屏兜一个体面下限(与对话页对称);窄于下限时 hook 自动回落成
   // "填满容器",不溢出。
-  const { containerRef, inputWidth } = useProportionalWidth(914, { minWidth: 640 });
+  const maxChatWidth = useChatContentWidth();
+  const { containerRef, inputWidth } = useProportionalWidth(maxChatWidth, { minWidth: 640 });
   // The available rail can shrink when either sidebar opens while the
   // viewport itself remains wide. Keep the draft layout responsive to that
   // actual content width rather than relying on viewport breakpoints.

@@ -401,6 +401,23 @@ def test_all_candidates_rate_limited_returns_429(monkeypatch: pytest.MonkeyPatch
     assert (error.value.http_status, error.value.code) == (429, "upstream_rate_limited")
 
 
+@pytest.mark.parametrize("status", [402, 429])
+def test_explicit_upstream_quota_exhaustion_is_distinct(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    _patch_target(monkeypatch)
+
+    def exhausted(request, **_):
+        raise model_oneshot.urllib.error.HTTPError(
+            request.full_url, status, "limited", {},
+            io.BytesIO(b'{"error":{"code":"insufficient_quota","message":"private provider detail"}}'),
+        )
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", exhausted)
+    with pytest.raises(OneShotError) as error:
+        run_oneshot(_Store(), _operator(), prompt="hi")
+    assert (error.value.http_status, error.value.code) == (402, "upstream_quota_exhausted")
+    assert "private provider detail" not in str(error.value)
+
+
 def test_the_chain_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     """全挂时最多试 MAX_MODEL_ATTEMPTS 个,不能把 best-effort 调用拖成长等待。"""
     monkeypatch.setattr(

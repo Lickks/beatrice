@@ -536,6 +536,13 @@
       "loggedOut": "Signed out of Beatrice Server"
     },
     "appearance": {
+      "conversationWidth": "Conversation width",
+      "conversationWidthOptions": {
+        "default": "Default",
+        "standard": "Standard",
+        "wide": "Wide"
+      },
+      "conversationWidthReset": "Reset",
       "title": "Appearance",
       "modeLabel": "Appearance Mode",
       "sidebarAndPanels": "Sidebar & panels",
@@ -6824,6 +6831,9 @@
       "failed": "Couldn't generate the image — try again"
     },
     "errorBanner": {
+      "accountUsageReached": "This model account has reached its usage limit.",
+      "accountUsageReachedWithReset": "This model account has reached its usage limit. Expected reset at {{resetAt}}.",
+      "queuedSendRecovery": "This message was not sent. Select Retry to send it again.",
       "chooseAvailableModel": "Choose a model",
       "replyFailed": "Could not complete the reply",
       "retryTitle": "Resend the last message",
@@ -7494,6 +7504,7 @@
       "MCP_APPROVAL_AUTO_BLOCKED_AUTHORIZATION_CHANGED": "Automatic review blocked the action because the authorization scope changed.",
       "MCP_APPROVAL_AUTO_BLOCKED_NO_AUTHORIZATION": "Automatic review blocked the action because the request did not authorize it.",
       "MCP_APPROVAL_AUTO_BLOCKED_PLAN_NOT_CURRENT": "Automatic review blocked the action because its task plan could not be matched.",
+      "AUTO_REVIEW_UNAVAILABLE_QUOTA": "The automatic review model has reached its usage limit. This action requires your confirmation.",
       "AUTO_REVIEW_UNAVAILABLE": "Auto-review could not reach a decision, so actions that need review now need your confirmation. Switch this task to Full access if you would rather not be interrupted. That mode is higher risk.",
       "AUTO_REVIEW_CONFIRM_UNDELIVERED": "Automatic review was unavailable, and the confirmation request was not completed. This is not a user rejection.",
       "REMOTE_COMPAT_MODE_UNSUPPORTED": "Remote tasks cannot use this computer’s compatibility route. Switch to Beatrice AI, or continue in a local task.",
@@ -7805,6 +7816,23 @@
       "notFound": "Session not found"
     },
     "sidebar": {
+      "soloInbox": {
+        "title": "Inbox",
+        "tasks": "Task list",
+        "pending": "Pending",
+        "working": "Working",
+        "snoozed": "Snoozed",
+        "archived": "Archived",
+        "empty": "No tasks",
+        "restore": "Restore task",
+        "wake": "Unsnooze now",
+        "snooze": "Snooze",
+        "markRead": "Mark as read",
+        "hour": "In one hour",
+        "day": "Tomorrow",
+        "indefinite": "Until I restore it",
+        "more": "Show more"
+      },
       "machineSwitcher": {
         "allMachines": "All",
         "localMachine": "This device",
@@ -8439,6 +8467,7 @@
         "revealFolder": "Show in folder"
       },
       "fileBody": {
+        "showSource": "Show source",
         "drawioLoading": "Loading draw.io preview…",
         "pdfLoading": "Loading PDF preview…",
         "selectFile": "Select a file to preview",
@@ -8798,6 +8827,7 @@
       "openWorkdirFailed": "Failed to open folder"
     },
     "runs": {
+      "queueWaitTimeoutRecovery": "The queued message timed out before it was sent. Select {{action}} to run it again.",
       "status": {
         "running": "Running",
         "success": "Success",

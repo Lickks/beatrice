@@ -255,10 +255,18 @@ export function SortableList<T>({
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') abortIfActive();
     };
+    const cancelPinnedDrag = () => {
+      const dragged = Sortable.dragged;
+      if (!dragged?.closest('[data-pinned-sortable]') || Sortable.active !== instance) return;
+      abortIfActive();
+      if (Sortable.dragged === dragged) dragged.dispatchEvent(new Event('dragend'));
+    };
+    document.addEventListener('beatrice:cancel-pinned-drag', cancelPinnedDrag);
     window.addEventListener('blur', abortIfActive);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      document.removeEventListener('beatrice:cancel-pinned-drag', cancelPinnedDrag);
       window.removeEventListener('blur', abortIfActive);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('drop', markDropDisposition, true);
@@ -276,6 +284,12 @@ export function SortableList<T>({
   useEffect(() => {
     const sortable = sortableRef.current;
     if (!sortable) return;
+    if (disabled && (Sortable.active === sortable || Sortable.dragged?.parentElement === sortable.el)) {
+      abortNextEndRef.current = true;
+      sortable.el.ownerDocument.dispatchEvent(new Event('pointercancel'));
+      const dragging = Sortable.dragged;
+      if (dragging?.parentElement === sortable.el) dragging.dispatchEvent(new Event('dragend'));
+    }
     sortable.option('disabled', disabled);
     sortable.option('animation', reducedMotion ? 0 : 150);
     // handle 是 selector 字符串，undefined 表示整行可拖

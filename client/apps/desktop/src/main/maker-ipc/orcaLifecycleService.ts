@@ -92,6 +92,7 @@ export interface OrcaLifecycleDeps {
     };
   }, assertCurrent?: () => Promise<void>): Promise<DispatchWorkerTaskResult>;
   markTeamEnded(teamId: string, status: 'completed' | 'cancelled' | 'failed'): Promise<void>;
+  promoteLeadSideChat?(sessionId: string): Promise<void>;
   setSessionOrcaRole(sessionId: string, role: 'lead' | null): Promise<void>;
   clearKnownNonOrcaSession(sessionId: string): void;
   setLeadVendorOptions(params: {
@@ -243,6 +244,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
         await (assertCurrent ? deps.sendWorkerReadyPlaceholder(ready, assertCurrent) : deps.sendWorkerReadyPlaceholder(ready));
       }
       await assertCurrent?.();
+      await deps.promoteLeadSideChat?.(params.leadSessionId);
       deps.broadcastSessionCreated(created.workerSessionId);
       deps.broadcastOrcaWorkerChanged(params.leadSessionId);
       return {
@@ -314,10 +316,12 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
       if (existing) {
         await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: existing.id }, assertCurrent);
+        await deps.promoteLeadSideChat?.(params.leadSessionId);
         return { ok: true, teamId: existing.id, workerPermissionMode, reused: true };
       }
       createdTeam = await deps.createActiveTeam(params.leadSessionId);
       await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: createdTeam.id }, assertCurrent);
+      await deps.promoteLeadSideChat?.(params.leadSessionId);
       return { ok: true, teamId: createdTeam.id, workerPermissionMode };
     } catch (err) {
       return createdTeam
@@ -363,6 +367,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
         await (assertCurrent ? deps.sendWorkerReadyPlaceholder(ready, assertCurrent) : deps.sendWorkerReadyPlaceholder(ready));
       }
       await assertCurrent?.();
+      await deps.promoteLeadSideChat?.(params.leadSessionId);
       deps.broadcastSessionCreated(created.workerSessionId);
       deps.broadcastOrcaWorkerChanged(params.leadSessionId);
       return {

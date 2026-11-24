@@ -23,9 +23,11 @@ export const mcpAppOperationSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('authorize-link'), viewId: id, linkId: id }),
   z.object({ op: z.literal('mount-remote'), document: z.unknown() }),
   z.object({ op: z.literal('unmount-remote'), viewId: id }),
+  z.object({ op: z.literal('take-composer-attachment'), ticket: z.string().uuid() }),
   z.object({ op: z.literal('open-link'), viewId: id, url: z.string().max(8192) }),
 ]);
 interface LocalViewDeps {
+  saveComposerFile(sessionId: string, ticket: string): Promise<unknown>;
   supply(document: McpAppDocument, caller: string, context: Record<string, unknown>): void;
 }
 /** Called only by the protocol's frame-verified channel, with Host-bound task and View IDs. */
@@ -70,6 +72,9 @@ export async function handleMcpAppOperation(
   if (!parsed.success) throw new Error('MCP_APP_INVALID_REQUEST');
   const input = parsed.data;
   switch (input.op) {
+    case 'take-composer-attachment':
+      if (!local) throw new Error('MCP_APP_FRAME_REQUIRED');
+      return await local.saveComposerFile(sessionId, input.ticket);
     case 'open': {
       const document = await host.open(caller, sessionId, input.clientId, input.context, input.openId);
       if (!local) return document;

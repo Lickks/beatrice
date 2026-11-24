@@ -9,7 +9,7 @@ export function isEditableKeyboardTarget(target: EventTarget | null): target is 
   if (!(target instanceof HTMLElement)) return false;
   const tagName = target.tagName;
   return (
-    tagName === 'INPUT' ||
+    (tagName === 'INPUT' && !target.matches('input[type=checkbox]')) ||
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
     target.isContentEditable

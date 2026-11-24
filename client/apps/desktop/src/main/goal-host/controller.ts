@@ -382,7 +382,7 @@ export class GoalController {
   private readonly listenerSessions = new Map<string, SessionLike>();
   private readonly turns = new Map<string, TurnAccumulator>();
   /** 正在派发的 fire 及其 owner；旧代 finally 只能清理自己，不能删掉 Resume 新代。 */
-  private readonly firing = new Map<string, object>();
+  private readonly firing = new Map<string, { dispatchStarted: boolean; ordinaryTurnSettled: boolean }>();
   /** 尚在 Session.send 派发边界内的 Goal fire；Stop 必须能取消 dispatch 前的异步 gate。 */
   private readonly goalDispatchAbortControllers = new Map<
     string,
@@ -1933,7 +1933,13 @@ export class GoalController {
     this.resetTurn(sessionId);
 
     if (shouldFire && updated?.status === 'active') {
-      this.scheduleContinuation(sessionId);
+      const dispatch = origin === 'other' ? this.firing.get(sessionId) : undefined;
+      if (dispatch && !dispatch.dispatchStarted) {
+        // The preparing dispatch still owns the firing slot, so a timer would be consumed by it.
+        dispatch.ordinaryTurnSettled = true;
+      } else {
+        this.scheduleContinuation(sessionId);
+      }
     } else {
       // 停:budgetLimited(终态)/ blocked / paused / usageLimited 都 detach。
       this.stopSession(sessionId);
@@ -2250,7 +2256,7 @@ export class GoalController {
       this.scheduleContinuation(sessionId);
       return;
     }
-    const firingOwner = {};
+    const firingOwner = { dispatchStarted: false, ordinaryTurnSettled: false };
     this.firing.set(sessionId, firingOwner);
     const dispatchAbortController = new AbortController();
     this.goalDispatchAbortControllers.set(sessionId, {
@@ -2344,6 +2350,7 @@ export class GoalController {
       const outgoing = pendingHandoff
         ? prependHandoffToUserMessage({ type: 'user', content }, pendingHandoff)
         : { type: 'user' as const, content };
+      firingOwner.dispatchStarted = true;
       const result = await session.send(
         outgoing as { type: 'user'; content: string },
         {
@@ -2424,6 +2431,9 @@ export class GoalController {
       }
       if (this.firing.get(sessionId) === firingOwner) {
         this.firing.delete(sessionId);
+        if (firingOwner.ordinaryTurnSettled && !this.timers.has(sessionId)) {
+          this.scheduleContinuation(sessionId);
+        }
       }
     }
   }

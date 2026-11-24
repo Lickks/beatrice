@@ -1,3 +1,4 @@
+export { bindComposerAttachmentDrag } from './composer-attachment.js';
 import { McpUiResourceTeardownResultSchema } from '@modelcontextprotocol/ext-apps';
 
 const key = 'cindy/view-state';

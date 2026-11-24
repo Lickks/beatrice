@@ -234,6 +234,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 完整传输端点 + workdir + relPath 的 keyed lifetime；旧写入完成不能
   // 污染切换后的编辑器，未卸载时继续使用当前文件的 refs。
   const [editMode, setEditMode] = useState(false);
+  const [htmlSource, setHtmlSource] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -938,6 +939,19 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     );
   }
 
+  if (!htmlSource && /\.html?$/i.test(relPath)) {
+
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <button type="button" className="shrink-0 self-end px-3 py-1 text-12"
+          onClick={() => setHtmlSource(true)}>
+          {t('ccAgent.workdirBrowse.fileBody.showSource')}
+        </button>
+        <WorkspaceHtmlPreview source={content.content} name={basename(relPath)} />
+      </div>
+    );
+  }
+
   // ── Text branch ─────────────────────────────────────────────────────────
   const renderable = detectRenderable(relPath);
   // Markdown live-preview 图片的相对路径基准 = 被预览文件自己的父目录(不是
@@ -1008,6 +1022,11 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
             保存通过 Ctrl+S 或右键菜单,UI 更干净。
           z-10 确保浮在内容上。 */}
       <div className="absolute right-[18px] top-[14px] z-10 flex items-center gap-2">
+        {htmlSource && !barVisible && !dirty && /\.html?$/i.test(relPath) && (
+          <Button variant="secondary" size="sm" onClick={() => setHtmlSource(false)}>
+            {t('attachmentPreview.rendered')}
+          </Button>
+        )}
         {isSvg && !barVisible && (
           <Button
             variant="secondary"
@@ -1390,6 +1409,24 @@ function VideoPreview({
   );
 }
 
+function WorkspaceHtmlPreview({ source, name }: { source: string; name: string }) {
+  const html = useMemo(() => {
+    // Template content is inert even while parsing; loading remote URLs first
+    // and removing them afterwards would still let a preview trigger requests.
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    template.content.querySelectorAll('script, base, meta[http-equiv], iframe, object, embed')
+      .forEach((node) => node.remove());
+    template.content.querySelectorAll('a[href], area[href]').forEach((node) => {
+      const href = node.getAttribute('href');
+      if (!href?.startsWith('#')) node.removeAttribute('href');
+    });
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">` +
+      template.innerHTML;
+  }, [source]);
+  return <iframe sandbox="" srcDoc={html} title={name} className="min-h-0 w-full flex-1 border-0" />;
+}
+
 /** CachedFileView 的正文体:按类型分派预览(文本/图片/PDF/视频/占位卡)。 */
 function CachedFileBody({
   workdir,
@@ -1453,6 +1490,9 @@ function CachedFileBody({
         actions={<OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />}
       />
     );
+  }
+  if (text !== null && !textTruncated && /\.html?$/i.test(stat.relPath)) {
+    return <div className="flex h-full min-h-0"><WorkspaceHtmlPreview source={text} name={basename(stat.relPath)} /></div>;
   }
   if (requestedSvg && text !== null && !textTruncated) {
     return <FileBodyView

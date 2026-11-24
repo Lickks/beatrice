@@ -1076,6 +1076,12 @@ export class AgentInputCoordinator {
     return texts;
   }
 
+  getCurrentUserTurnClientId(sessionId: string): string | undefined {
+    const active = this.states.get(sessionId)?.activeTurn;
+    if (!active?.item || active.item.origin?.kind === 'scheduler') return;
+    return active.continuationOwnerClientId ?? active.item.clientId;
+  }
+
   getProjection(sessionId: string): AgentInputProjection {
     return this.toProjection(sessionId, this.getState(sessionId));
   }

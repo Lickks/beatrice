@@ -536,6 +536,13 @@
       "loggedOut": "已登出 Beatrice Server"
     },
     "appearance": {
+      "conversationWidth": "对话宽度",
+      "conversationWidthOptions": {
+        "default": "默认",
+        "standard": "标准",
+        "wide": "宽版"
+      },
+      "conversationWidthReset": "恢复默认",
       "title": "外观",
       "modeLabel": "显示模式",
       "sidebarAndPanels": "侧边栏与面板",
@@ -6817,6 +6824,9 @@
       "failed": "图片生成失败，请重试"
     },
     "errorBanner": {
+      "accountUsageReached": "模型账号的使用额度已用完。",
+      "accountUsageReachedWithReset": "模型账号的使用额度已用完，预计于 {{resetAt}} 重置。",
+      "queuedSendRecovery": "这条消息还没发出去。点击「重试」可重新发送。",
       "chooseAvailableModel": "选择可用模型",
       "replyFailed": "回复未完成",
       "retryTitle": "重新发送最后一条消息",
@@ -7487,6 +7497,7 @@
       "MCP_APPROVAL_AUTO_BLOCKED_AUTHORIZATION_CHANGED": "自动审批已拦截。授权范围已变化，请按当前范围重试。",
       "MCP_APPROVAL_AUTO_BLOCKED_NO_AUTHORIZATION": "自动审批已拦截。当前请求没有授权这项操作。",
       "MCP_APPROVAL_AUTO_BLOCKED_PLAN_NOT_CURRENT": "自动审批已拦截。无法核对操作与当前任务计划。",
+      "AUTO_REVIEW_UNAVAILABLE_QUOTA": "自动审批模型的额度已用完。这一步需要你确认。",
       "AUTO_REVIEW_UNAVAILABLE": "自动审批暂时无法给出判断，需要审批的操作已改为由你确认。想少被打断，可以把任务切到「完全访问」，但风险更高。",
       "AUTO_REVIEW_CONFIRM_UNDELIVERED": "自动审批没完成，确认也没有送到或没有被点。这次拒绝不是你点的。",
       "REMOTE_COMPAT_MODE_UNSUPPORTED": "远端任务不能使用本机兼容通道。请改用 Beatrice AI，或在本机任务里继续。",
@@ -7789,6 +7800,23 @@
       "notFound": "未找到该任务"
     },
     "sidebar": {
+      "soloInbox": {
+        "title": "收件箱",
+        "tasks": "任务列表",
+        "pending": "待处理",
+        "working": "进行中",
+        "snoozed": "稍后处理",
+        "archived": "已归档",
+        "empty": "暂无任务",
+        "restore": "恢复任务",
+        "wake": "立即恢复",
+        "snooze": "稍后处理",
+        "markRead": "标为已读",
+        "hour": "一小时后",
+        "day": "明天",
+        "indefinite": "手动恢复",
+        "more": "显示更多"
+      },
       "machineSwitcher": {
         "allMachines": "所有",
         "localMachine": "本机",
@@ -8423,6 +8451,7 @@
         "revealFolder": "显示所在文件夹"
       },
       "fileBody": {
+        "showSource": "查看源码",
         "drawioLoading": "正在加载 draw.io 预览…",
         "pdfLoading": "正在加载 PDF 预览…",
         "selectFile": "选择一个文件进行预览",
@@ -8782,6 +8811,7 @@
       "openWorkdirFailed": "打开文件夹失败"
     },
     "runs": {
+      "queueWaitTimeoutRecovery": "消息排队超时，还未发送。可以点击「{{action}}」重新运行。",
       "status": {
         "running": "运行中",
         "success": "成功",

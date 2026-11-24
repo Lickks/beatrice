@@ -1,3 +1,5 @@
+import { awbAttachmentWorkdir } from '../../shared/awbProfile.js';
+import { awbUploadSourceWithContext, captureBoundAwbFsContext, getAwbUploadMaxBytes } from '../awb/fsBridge.js';
 import { ipcMain, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -165,6 +167,26 @@ export function registerMcpAppsIpc(
     const caller = `renderer:${event.sender.id}`;
     try {
       return await handleMcpAppOperation(host, caller, sessionId, raw, {
+        saveComposerFile: async (currentSessionId, ticket) => {
+          const { session, owner } = await assertSession(currentSessionId);
+          const workdir = awbAttachmentWorkdir(session.workingDir, session.remoteHostId);
+          const context = workdir ? captureBoundAwbFsContext() : undefined;
+          const file = await host.takeComposerAttachment(caller, currentSessionId, ticket);
+          const refreshed = await assertSession(currentSessionId);
+          if (refreshed.owner !== owner || refreshed.session.workingDir !== session.workingDir ||
+              refreshed.session.remoteHostId !== session.remoteHostId) throw new Error('MCP_APP_SESSION_UNAVAILABLE');
+          if (file.mimeType.startsWith('image/')) return file;
+          if (!workdir || !context) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+          if (file.bytes.length > await getAwbUploadMaxBytes() || currentOwner() !== owner)
+            throw new Error('MCP_APP_COMPOSER_ATTACHMENT_LIMIT');
+          const relPath = `uploads/${randomUUID().slice(0, 12)}-${file.name}`;
+          const uploaded = await awbUploadSourceWithContext(context, workdir, relPath, {
+            size: file.bytes.length,
+            async *openStream() { yield file.bytes; },
+          }, file.name);
+          if (currentOwner() !== owner) throw new Error('MCP_APP_OWNER_CHANGED');
+          return { ...uploaded, name: file.name, mimeType: file.mimeType };
+        },
         supply: (document, boundCaller, context) => supplyMcpAppDocument(document, boundCaller, (input) =>
           handleMcpAppFrameOperation(host, boundCaller, sessionId, document.viewId, input, async (url) => {
             assertMcpAppDocumentCaller(document.viewId, boundCaller);

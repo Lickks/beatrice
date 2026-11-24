@@ -735,6 +735,7 @@ interface CCAgentPermissionRequestPayload {
   description?: string;
   suggestions?: unknown[];
   autoReviewUnavailable?: boolean;
+  autoReviewQuotaExhausted?: boolean;
 }
 
 interface CCAgentPermissionResult {
@@ -5445,6 +5446,7 @@ interface ElectronAPI {
      * 销毁所有 Worker session 的 SDK 进程,DB 标 workflow completed +
      * sessions.status='archived' 让 sidebar 自动隐藏 Worker。
      */
+    closeLinkedOrcaSideChat: (input: { sessionId: string; parentSessionId: string; tabId: string }) => Promise<{ archived: boolean }>;
     disableOrca: (leadSessionId: string) => Promise<{ ok: true }>;
 
     /**

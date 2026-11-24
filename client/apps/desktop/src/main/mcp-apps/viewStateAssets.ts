@@ -1,17 +1,20 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5';
 import appSdk from '@modelcontextprotocol/ext-apps/app-with-deps?raw';
 import viewStateSdk from './viewStateSdk.js?raw';
+import composerAttachmentSdk from './composerAttachmentSdk.js?raw';
 import viewStateReactSdk from './viewStateSdkReact.js?raw';
 
 const modules = {
   '@modelcontextprotocol/ext-apps': '/__cindy/sdk/ext-apps/app.js',
   '@cindy/ext-apps': '/__cindy/sdk/cindy/view-state.js',
+  'cindy/composer-attachment': '/__cindy/sdk/cindy/composer-attachment.js',
   '@cindy/ext-apps/react': '/__cindy/sdk/cindy/view-state-react.js',
 };
 
 const assets = new Map([
   [modules['@modelcontextprotocol/ext-apps'], appSdk],
   [modules['@cindy/ext-apps'], viewStateSdk],
+  [modules['cindy/composer-attachment'], composerAttachmentSdk],
   [modules['@cindy/ext-apps/react'], viewStateReactSdk],
 ]);
 

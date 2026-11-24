@@ -77,14 +77,6 @@ export const REMOTE_MCP_BRIDGE_TOKEN_STORAGE_KEY = 'remote_mcp_bridge_token';
 /** Host-only key for persisted MCP App configuration revisions, never synced. */
 export const MCP_APP_REVISION_KEY_STORAGE_KEY = 'mcp_app_revision_key';
 
-const MAIN_ONLY_PROVIDER_SECRET_STORAGE_KEYS = new Set<string>([
-  STORAGE_KEYS['voice-asr'].toLowerCase(),
-  STORAGE_KEYS['gemini'].toLowerCase(),
-  STORAGE_KEYS['openai-images'].toLowerCase(),
-  REMOTE_MCP_BRIDGE_TOKEN_STORAGE_KEY.toLowerCase(),
-  MCP_APP_REVISION_KEY_STORAGE_KEY.toLowerCase(),
-]);
-
 /** Custom-provider runtime header blobs are main-only credential material. */
 export const CUSTOM_PROVIDER_HEADER_SECRET_PREFIX = 'provider_headers_';
 
@@ -92,12 +84,20 @@ export const CUSTOM_PROVIDER_HEADER_SECRET_PREFIX = 'provider_headers_';
  * Whether the generic Renderer safeStorage bridge may access this logical
  * key. Main-only credentials use dedicated IPC that never returns plaintext.
  */
+export type RendererSafeStorageOperation = 'read' | 'store' | 'remove';
+
+export function isRendererSafeStorageOperationAllowed(
+  storageKey: unknown, operation: RendererSafeStorageOperation,
+): boolean {
+  if (typeof storageKey !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(storageKey)) return false;
+  if (storageKey === STORAGE_KEYS.xd) return operation === 'read' || operation === 'remove';
+  if (storageKey.startsWith(CUSTOM_MCP_SECRET_PREFIX) && storageKey.length > CUSTOM_MCP_SECRET_PREFIX.length) return true;
+  return operation === 'read' && isCustomProviderRuntimeKeyStorageKey(storageKey);
+}
+
 export function isRendererAccessibleSafeStorageKey(storageKey: string): boolean {
-  const normalized = storageKey.toLowerCase();
-  return (
-    !MAIN_ONLY_PROVIDER_SECRET_STORAGE_KEYS.has(normalized)
-    && !normalized.startsWith(CUSTOM_PROVIDER_HEADER_SECRET_PREFIX)
-  );
+  return (['read', 'store', 'remove'] as const).some((operation) =>
+    isRendererSafeStorageOperationAllowed(storageKey, operation));
 }
 
 /**

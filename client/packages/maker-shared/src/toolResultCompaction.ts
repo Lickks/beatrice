@@ -1,8 +1,19 @@
+export const PRESERVED_TOOL_DIAGNOSTIC_CODES = [
+  'minimized_or_hidden_window',
+  'target_focus_unconfirmed',
+  'off_space_or_ax_unresolved',
+  'tool_invocation_failed',
+  'BROWSER_RUNTIME_NOT_CONFIGURED',
+  'BROWSER_RUNTIME_UNAVAILABLE',
+  'BROWSER_SCREENSHOT_INVALID',
+] as const;
+
 export interface ToolResultCompactionMarker {
   type: 'tool_result_compacted';
   version: 1;
   originalBytes: number;
   compactedAt: number;
+  diagnosticCodes?: string[];
 }
 
 export function parseToolResultCompactionMarker(
@@ -31,7 +42,11 @@ export function parseToolResultCompactionMarker(
   ) {
     return null;
   }
+  const diagnosticCodes = Array.isArray(record.diagnosticCodes)
+    ? PRESERVED_TOOL_DIAGNOSTIC_CODES.filter((code) => (record.diagnosticCodes as unknown[]).includes(code))
+    : [];
   return {
+    ...(diagnosticCodes.length ? { diagnosticCodes } : {}),
     type: 'tool_result_compacted',
     version: 1,
     originalBytes: record.originalBytes,

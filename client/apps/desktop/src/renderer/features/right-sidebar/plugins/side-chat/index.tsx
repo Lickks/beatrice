@@ -130,7 +130,9 @@ function SideChatTabBody({
     setSaved(null);
     setSent(false);
     const off = onPatch((id, patch) => {
-      if (id === sessionId && patch.userSendAt) setSent(true);
+      if (id !== sessionId) return;
+      if (patch.userSendAt) setSent(true);
+      if (patch.source === 'desktop' || patch.source === 'orca-side-chat') setSaved(true);
     });
     void sessionService
       .get(sessionId)
@@ -244,6 +246,17 @@ const plugin: TabKindPlugin<SideChatState> = {
   TabBody: SideChatTabBody,
   defaultState: () => ({ sessionId: null }),
   hydrateState: hydrateSideChatState,
+  onBeforeClose: async (state, { tabId, sessionId: parentSessionId }) => {
+    if (!state.sessionId) return true;
+    try {
+      await window.electronAPI.maker.closeLinkedOrcaSideChat({ tabId, parentSessionId, sessionId: state.sessionId });
+      return true;
+    } catch (error) {
+      log.warn('unable to archive linked side chat', error);
+      toast.error(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  },
 };
 
 registerTabKind(plugin as unknown as TabKindPlugin, import.meta.hot);

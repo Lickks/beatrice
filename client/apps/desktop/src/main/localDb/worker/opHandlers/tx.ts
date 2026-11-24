@@ -1,3 +1,4 @@
+import { compactToolDiagnosticsSql } from '../../compactToolDiagnosticsSql.js';
 // inproc 回滚口：仅在 XDT_DB_INPROC=true 时使用。
 // 默认热路径走 file worker（dbWorker.ts + dispatcher），这里要和同名 tx handler 保持一致。
 
@@ -914,7 +915,8 @@ function compactSessionToolResults(
          'type', 'tool_result_compacted',
          'version', 1,
          'originalBytes', octet_length(content),
-         'compactedAt', ?
+         'compactedAt', ?,
+         'diagnosticCodes', json(${compactToolDiagnosticsSql})
        )
      WHERE session_id = ?
        AND role = 'tool_result'

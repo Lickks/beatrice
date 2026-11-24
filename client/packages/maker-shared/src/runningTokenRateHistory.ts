@@ -7,6 +7,7 @@ export interface RateSample extends RateCounters {
   /** Cumulative measured generation time across turns, excluding unmeasured gaps. */
   durationMs: number;
   rate: number;
+  turnStartedAt?: number | null;
 }
 
 // Millisecond-scale usage batches are not meaningful throughput measurements.
@@ -119,6 +120,7 @@ export function recordRunningTokenRate(
       durationMs: (current.samples.at(-1)?.durationMs ?? 0) + durationDelta,
       outputTokens,
       rate,
+      turnStartedAt: startedAt,
     },
   ];
   return {
@@ -138,6 +140,17 @@ const MAX_CACHED_SESSIONS = 20;
  * 刻意不落盘（磁盘持久化超出本功能边界），应用重启后自然清零。
  */
 const rateHistoryBySession = new Map<string, RateHistory>();
+const recentTurnTraces = new Map<string, RateHistory[]>();
+
+export function findTurnRateHistory(sessionId: string, messageTime: number): RateHistory | undefined {
+  if (!Number.isFinite(messageTime)) return;
+  const traces = recentTurnTraces.get(sessionId);
+  for (let index = (traces?.length ?? 0) - 1; index >= 0; index--) {
+    const history = traces![index];
+    if (history.startedAt !== null && history.startedAt <= messageTime &&
+        history.latestSampleAt !== undefined && messageTime <= history.latestSampleAt + 2_000) return history;
+  }
+}
 
 export function loadCachedRateHistory(sessionKey: string): RateHistory | null {
   const cached = rateHistoryBySession.get(sessionKey);
@@ -154,18 +167,32 @@ export function saveCachedRateHistory(
 ): void {
   // 没有采样点就没有可恢复的图表，不必占缓存名额。
   if (history.samples.length === 0) return;
+  if (history.startedAt !== null && history.latestSampleAt !== undefined) {
+    const traces = recentTurnTraces.get(sessionKey) ?? [];
+    const existing = traces.findIndex((trace) => trace.startedAt === history.startedAt);
+    const samples = history.samples.filter((sample) => sample.turnStartedAt === history.startedAt);
+    if (samples.length) {
+      const trace = { ...history, samples, peak: Math.max(...samples.map((sample) => sample.rate)) };
+      if (existing < 0) traces.push(trace);
+      else traces[existing] = trace;
+      if (traces.length > 10) traces.shift();
+      recentTurnTraces.set(sessionKey, traces);
+    }
+  }
   rateHistoryBySession.delete(sessionKey);
   rateHistoryBySession.set(sessionKey, history);
   while (rateHistoryBySession.size > MAX_CACHED_SESSIONS) {
     const oldestKey = rateHistoryBySession.keys().next().value;
     if (oldestKey === undefined) break;
     rateHistoryBySession.delete(oldestKey);
+    recentTurnTraces.delete(oldestKey);
   }
 }
 
 /** 整体清空；供测试与将来的登出/数据清理流程使用。 */
 export function clearRateHistoryCache(): void {
   rateHistoryBySession.clear();
+  recentTurnTraces.clear();
 }
 
 /** The calibrated generation measurement used by the footer and its history. */
@@ -240,7 +267,7 @@ export function recordTokenSpeed(
   if (!speed.streaming || speed.rate <= 0 || at - lastAt < MIN_SAMPLE_DURATION_MS) return next;
   const samples = [
     ...history.samples.slice(-(MAX_RATE_SAMPLES - 1)),
-    { durationMs: at, outputTokens: speed.tokens, rate: speed.rate },
+    { durationMs: at, outputTokens: speed.tokens, rate: speed.rate, turnStartedAt: startedAt },
   ];
   return { ...next, samples };
 }

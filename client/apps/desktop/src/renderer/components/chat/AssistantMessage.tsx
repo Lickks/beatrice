@@ -456,6 +456,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   userTurnMoney={userTurnMoney}
                   userTurnCostUsd={userTurnCostUsd}
                   userTurnCostIsEstimate={userTurnCostIsEstimate}
+                  traceSessionId={currentSessionId}
                   turnUsageDetails={userTurnUsageDetails ?? turnUsageDetails}
                 />
               )}

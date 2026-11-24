@@ -30,7 +30,7 @@ export type AutoReviewDecision = {
    * 是这次请求没法审，属于正常判定。
    */
   unavailable?: boolean;
-  unavailableReason?: 'no_available_model';
+  unavailableReason?: 'no_available_model' | 'quota_exhausted';
 };
 
 /**
@@ -40,6 +40,9 @@ export type AutoReviewDecision = {
  */
 export const AUTO_REVIEW_UNAVAILABLE_CODE = 'AUTO_REVIEW_UNAVAILABLE';
 export const AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE = 'AUTO_REVIEW_NO_AVAILABLE_MODEL';
+export const AUTO_REVIEW_QUOTA_EXHAUSTED_CODE = 'AUTO_REVIEW_UNAVAILABLE_QUOTA';
+const AUTO_REVIEW_QUOTA_EXHAUSTED_TEXT =
+  'The automatic review model has reached its usage limit. This action requires your confirmation.';
 
 /**
  * 未落地 i18n 的宿主看到的兜底英文，两个引擎共用这一句。少打断只能指向
@@ -65,7 +68,8 @@ const AUTO_REVIEW_UNAVAILABLE_FALLBACK_TEXT =
 export function isAutoReviewUnavailableNotice(message: unknown): boolean {
   return typeof message === 'string'
     && (message.startsWith(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`) ||
-      message.startsWith(`[${AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE}]`));
+      message.startsWith(`[${AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE}]`) ||
+      message.startsWith(`[${AUTO_REVIEW_QUOTA_EXHAUSTED_CODE}]`));
 }
 
 /**
@@ -83,6 +87,10 @@ export function createAutoReviewUnavailableNotice(
     notify(reason): void {
       if (sent) return;
       sent = true;
+      if (reason === 'quota_exhausted') {
+        emit(`[${AUTO_REVIEW_QUOTA_EXHAUSTED_CODE}] ${AUTO_REVIEW_QUOTA_EXHAUSTED_TEXT}`);
+        return;
+      }
       emit(reason === 'no_available_model'
         ? `[${AUTO_REVIEW_NO_AVAILABLE_MODEL_CODE}] No model is available for automatic review. Actions still need your confirmation.`
         : `[${AUTO_REVIEW_UNAVAILABLE_CODE}] ${AUTO_REVIEW_UNAVAILABLE_FALLBACK_TEXT}`);
@@ -196,6 +204,11 @@ export function formatPermissionDenial(source: 'auto' | 'user' | 'system', reaso
     : source === 'user' ? 'User denied this tool call via Beatrice'
       : 'Beatrice could not approve this tool call';
   const detail = reason?.trim().slice(0, 240);
+  if (source === 'system' && detail && isSystemPermissionDenialReason(detail)
+      && (detail === 'timeout' || detail.endsWith('_timeout'))) {
+    return 'The tool call was blocked because the confirmation timed out. The user has not made an approval decision. '
+      + 'Do not retry automatically. Tell the user that this step requires their confirmation.';
+  }
   return detail ? `${label}: ${detail}` : `${label}.`;
 }
 
@@ -212,13 +225,15 @@ export function annotatePermissionRequestForUnavailableReview<
     description?: string;
     metadata?: Record<string, unknown>;
   },
->(req: T): T {
+>(req: T, reason?: AutoReviewDecision['unavailableReason']): T {
+  const quotaExhausted = reason === 'quota_exhausted';
   return {
     ...req,
-    description: AUTO_REVIEW_UNAVAILABLE_PROMPT_TEXT,
+    description: quotaExhausted ? AUTO_REVIEW_QUOTA_EXHAUSTED_TEXT : AUTO_REVIEW_UNAVAILABLE_PROMPT_TEXT,
     metadata: {
       ...req.metadata,
       [AUTO_REVIEW_UNAVAILABLE_METADATA_KEY]: true,
+      ...(quotaExhausted ? { autoReviewQuotaExhausted: true } : {}),
     },
   };
 }
@@ -480,7 +495,7 @@ export async function resolveAutoReviewDecision(
         ...(reason ? { reason } : {}),
         ...(decision.verdict === 'ask' && decision.unavailable === true ? {
           unavailable: true,
-          ...(decision.unavailableReason === 'no_available_model' ? { unavailableReason: decision.unavailableReason } : {}),
+          ...((decision.unavailableReason === 'no_available_model' || decision.unavailableReason === 'quota_exhausted') ? { unavailableReason: decision.unavailableReason } : {}),
         } : {}),
       };
     }

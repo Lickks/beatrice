@@ -107,7 +107,7 @@ export function shouldForkFromHostSession(
   ownResumeId: string | undefined,
 ): boolean {
   return (
-    (row.source === 'side-chat' || !!row.forkedAtMessageId) &&
+    (row.source === 'side-chat' || row.source === 'orca-side-chat' || !!row.forkedAtMessageId) &&
     typeof row.parentSessionId === 'string' &&
     row.parentSessionId.length > 0 &&
     !ownResumeId

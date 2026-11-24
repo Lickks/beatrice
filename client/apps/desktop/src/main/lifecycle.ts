@@ -47,7 +47,7 @@ import {
   isDestroyedSocketReadError,
   isTransientNetworkError,
 } from './logger';
-import { noteExpectedExit, noteQuitDisposersCompleted, noteShutdownBegin, WINDOWS_SESSION_END_REASON } from './startup-diagnostics';
+import { noteExpectedExit, noteFatalDuringQuit, noteQuitDisposersCompleted, noteShutdownBegin, WINDOWS_SESSION_END_REASON } from './startup-diagnostics';
 import { isGhostSandboxWebContentsId } from './beatrice-brain/runtime/electronSandboxAdapter';
 import { isRsbNativePopupWebContentsId } from './rsb-browser-bridge/native-popup-surfaces';
 import { isResourceUsageWebContentsId } from './resource-usage-window/registry.js';
@@ -549,15 +549,20 @@ export function installQuitHandler(timeoutMs = 2000): void {
 
   // ── Layer 1: graceful quit (before-quit) ────────────────────────────────
   // preventDefault 阻断默认 quit, 等 disposer chain 跑完再 app.exit(0)。
+  let gracefulQuitExitCode: number | undefined;
   app.on('before-quit', (e) => {
     // arm-first(review P1):本 handler 必然走向退出,而下面第一行 log 就是
     // 同步盘 IO——日志落在坏盘/网络盘上时会在布防前就挂死,watchdog 形同虚设。
     // 幂等,与 beginShutdown 里的布防互为兜底。
     armShutdownHardKillWatchdog();
     log.info('before-quit received');
-    if (_isDisposing) return;
+    if (_isDisposing) {
+      if (gracefulQuitExitCode !== undefined) e.preventDefault();
+      return;
+    }
     e.preventDefault();
-    void beginShutdown(timeoutMs, 'before-quit').finally(() => app.exit(0));
+    gracefulQuitExitCode = 0;
+    void beginShutdown(timeoutMs, 'before-quit').finally(() => app.exit(gracefulQuitExitCode));
   });
 
   // ── Layer 2: Unix process signals ───────────────────────────────────────
@@ -622,7 +627,14 @@ export function installQuitHandler(timeoutMs = 2000): void {
     // 瞬时网络两个不退出的分支绝不能布防,否则 20s 后 watchdog 会误杀健康进程。
     armShutdownHardKillWatchdog();
     log.error('uncaughtException — shutting down', err);
-    if (_isDisposing) return;
+    if (_isDisposing) {
+      if (gracefulQuitExitCode === 0) {
+        gracefulQuitExitCode = 1;
+        noteFatalDuringQuit();
+        notifyFatalShutdown('uncaughtException');
+      }
+      return;
+    }
     void beginShutdown(timeoutMs, 'uncaughtException').finally(() => app.exit(1));
   });
 

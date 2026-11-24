@@ -754,26 +754,29 @@ function collectAssistantsWithFollowingUserBoundary(messages: readonly ChatMessa
 export function collectGhostCallsByUserTurn(
   messages: readonly ChatMessage[],
 ): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  let currentUserClientId: string | null = null;
-  for (const m of messages) {
-    if (m.role === 'user' && m.delivery !== 'steer' && !m.isSyntheticTrigger) {
-      currentUserClientId = m.clientId;
+  const result = new Map<string, Set<string>>();
+  const owners = new Map<string, string>();
+  let user: string | null = null;
+  for (const message of messages) {
+    if (message.role !== 'user') continue;
+    if (message.delivery !== 'steer' && !message.isSyntheticTrigger) user = message.clientId;
+    if (user) owners.set(message.clientId, user);
+  }
+  user = null;
+  for (const message of messages) {
+    if (message.role === 'user') {
+      if (message.delivery !== 'steer' && !message.isSyntheticTrigger) user = owners.get(message.clientId) ?? null;
       continue;
     }
-    if (
-      currentUserClientId &&
-      isGhostCallToolName(m.toolName) &&
-      m.toolInput &&
-      typeof (m.toolInput as Record<string, unknown>).ghost_id === 'string'
-    ) {
-      const gid = (m.toolInput as Record<string, unknown>).ghost_id as string;
-      const set = out.get(currentUserClientId) ?? new Set<string>();
-      set.add(gid);
-      out.set(currentUserClientId, set);
-    }
+    const owner = message.replyToClientId === undefined ? user
+      : message.replyToClientId === null ? undefined : owners.get(message.replyToClientId);
+    if (!owner || !isGhostCallToolName(message.toolName) ||
+        typeof (message.toolInput as { ghost_id?: unknown } | undefined)?.ghost_id !== 'string') continue;
+    const calls = result.get(owner) ?? new Set<string>();
+    calls.add((message.toolInput as { ghost_id: string }).ghost_id);
+    result.set(owner, calls);
   }
-  return out;
+  return result;
 }
 
 /**
@@ -3730,7 +3733,8 @@ function CompleteMessageStream({
     const onNavigationKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (!isScrollNavigationKey(event.key)) return;
-      if (isEditableKeyboardTarget(event.target)) return;
+      if (isEditableKeyboardTarget(event.target) ||
+          (event.key === ' ' && event.target instanceof Element && event.target.matches('input[type=checkbox]'))) return;
       onUserInput();
     };
     let disposed = false;

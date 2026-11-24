@@ -5125,3 +5125,38 @@ describe('Scheduler: attempt 生命周期状态机(#1016)', () => {
     await h.scheduler.stop();
   });
 });
+
+describe('Scheduler runtime storage deadlines', () => {
+  it('rearms periodic dispatch and reads again after a stuck active-schedule snapshot', async () => {
+    vi.useFakeTimers();
+    let scheduler: Scheduler | undefined;
+    try {
+      vi.setSystemTime(new Date('2026-11-24T00:00:00Z'));
+      const storage = new InMemoryStorage();
+      const firstRead = Promise.withResolvers<Schedule[]>();
+      let shouldHang = true;
+      const original = storage.listActive.bind(storage);
+      const read = vi.spyOn(storage, 'listActive')
+        .mockImplementation(async () => {
+          if (read.mock.calls.length > 1 && shouldHang) {
+            shouldHang = false;
+            return firstRead.promise;
+          }
+          return original();
+        });
+      const fire = vi.fn(async () => ({ sessionId: 'session' }));
+      scheduler = new Scheduler({ storage, runner: { fire }, tickIntervalMs: 1_000 });
+      await scheduler.start();
+      await vi.advanceTimersByTimeAsync(36_000);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(read).toHaveBeenCalledTimes(3);
+      firstRead.resolve([]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fire).not.toHaveBeenCalled();
+    } finally {
+      await scheduler?.stop();
+      vi.useRealTimers();
+    }
+  });
+});

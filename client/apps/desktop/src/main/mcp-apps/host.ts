@@ -1,3 +1,4 @@
+import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
@@ -39,6 +40,18 @@ import {
 // A fixed total budget: server progress may renew the View's idle timer, but
 // must not keep a Main-owned tool request alive indefinitely.
 const MCP_APP_TOOL_TIMEOUT_MS = 30 * 60_000;
+
+const COMPOSER_ATTACHMENT_METHOD = 'cindy/composer-attachment/drag-ticket';
+const MAX_COMPOSER_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_COMPOSER_VIEW_BYTES = 16 * 1024 * 1024;
+const MAX_COMPOSER_VIEW_COUNT = 8;
+
+type ComposerAttachmentTicket = {
+  id: string;
+  name: string;
+  uri: string;
+  expiresAt: number;
+};
 
 export interface McpAppsHostDeps {
   owner(): object | undefined;
@@ -163,6 +176,12 @@ interface View {
   deferredRequests?: Array<{ message: JSONRPCMessage; bytes: number }>;
   deferredBytes?: number;
   visibilityRevision?: number;
+  composerAttachment?: {
+    tickets: Map<string, ComposerAttachmentTicket>;
+    count: number;
+    bytes: number;
+    busy: boolean;
+  };
   inputSent: boolean;
   resultSent: boolean;
   context: McpUiHostContext;
@@ -384,13 +403,14 @@ export class McpAppsHost {
       const viewState: ViewStateAccess | undefined = stateStorage
         ? { storage: stateStorage, writer: new ViewStateWriter(stateStorage.save), allowed: false }
         : undefined;
+      const canDragAttachment = caller.startsWith('renderer:') && config.transport === 'stdio';
       const document: McpAppDocument = {
         viewId,
         html: resource.html,
         csp: policy.header,
         policy: policy.csp,
         prefersBorder: resource.meta.prefersBorder !== false,
-        ...(viewState ? { viewStateSdk: true } : {}),
+        ...(viewState || canDragAttachment ? { viewStateSdk: true } : {}),
       };
       const remote = caller.startsWith('device:');
       if (remote && Buffer.byteLength(JSON.stringify(document)) > MCP_APPS_MAX_REMOTE_BYTES)
@@ -443,6 +463,9 @@ export class McpAppsHost {
           message: { text: {}, resourceLink: {} },
           updateModelContext: { text: {}, structuredContent: {} },
           sandbox: { permissions: {}, csp: policy.csp },
+          ...(canDragAttachment
+            ? { experimental: { 'cindy/composer-attachment': { drag: { version: 1 } } } }
+            : {}),
         },
         { hostContext: context },
       );
@@ -459,6 +482,9 @@ export class McpAppsHost {
         viewState,
         context,
         initialized: false,
+        ...(canDragAttachment
+          ? { composerAttachment: { tickets: new Map(), count: 0, bytes: 0, busy: false } }
+          : {}),
         inputSent: false,
         resultSent: false,
         lastUsed: Date.now(),
@@ -473,6 +499,30 @@ export class McpAppsHost {
         this.sweepTimer.unref();
       }
       const assertCurrent = () => this.assertCurrentView(viewId, view);
+      if (view.composerAttachment) {
+        bridge.setRequestHandler(
+          z.object({
+            method: z.literal(COMPOSER_ATTACHMENT_METHOD),
+            params: z.object({ uri: z.string().url().max(2048), name: z.string().min(1).max(180) }),
+          }),
+          async ({ params: { uri, name } }) => {
+            await assertCurrent();
+            const attachment = view.composerAttachment!;
+            const now = Date.now();
+            if (view.suspended || view.tearingDown || attachment.count >= MAX_COMPOSER_VIEW_COUNT ||
+                !name.trim() || name === '.' || name === '..' || /[\x00-\x1f\\/:*?"<>|]/.test(name) ||
+                /^(?:file|https?|data|javascript|ui):/i.test(uri) ||
+                !this.composerResultGrants(view, uri)) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+            for (const [id, item] of attachment.tickets) {
+              if (item.expiresAt <= now || item.uri === uri) attachment.tickets.delete(id);
+            }
+            if (attachment.tickets.size >= MAX_COMPOSER_VIEW_COUNT) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_LIMIT');
+            const id = randomUUID();
+            attachment.tickets.set(id, { id, name, uri, expiresAt: now + 30_000 });
+            return { ticket: id };
+          },
+        );
+      }
       if (viewState) {
         const pending = { owner, sessionId, clientId, writer: viewState.writer };
         bridge.setRequestHandler(
@@ -842,6 +892,56 @@ export class McpAppsHost {
       throw new Error('MCP_APP_SERVER_CHANGED');
     view.lastUsed = Date.now();
     return view;
+  }
+
+  private composerResultGrants(view: View, uri: string): boolean {
+    return view.record.result?.content.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const content = item as Record<string, unknown>;
+      return content.type === 'resource_link' && content.uri === uri;
+    }) === true;
+  }
+
+  async takeComposerAttachment(caller: string, sessionId: string, ticketId: string) {
+    for (const [viewId, candidate] of this.views) {
+      const ticket = candidate.composerAttachment?.tickets.get(ticketId);
+      if (!ticket || candidate.caller !== caller || candidate.sessionId !== sessionId) continue;
+      const view = this.view(caller, sessionId, viewId);
+      const attachment = view.composerAttachment!;
+      attachment.tickets.delete(ticketId);
+      if (attachment.busy || attachment.count >= MAX_COMPOSER_VIEW_COUNT || view.tearingDown ||
+          view.suspended || ticket.expiresAt <= Date.now()) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+      attachment.busy = true;
+      try {
+        await this.assertCurrentView(viewId, view);
+        if (!this.composerResultGrants(view, ticket.uri)) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+        const signal = AbortSignal.timeout(20_000);
+        const client = await view.connection.getClient(signal);
+        const payload = await client.readResource({ uri: ticket.uri }, { signal });
+        await this.assertCurrentView(viewId, view);
+        if (view.tearingDown || view.suspended) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+        const item = payload.contents.find((entry) => entry.uri === ticket.uri);
+        if (!item) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+        const bytes = 'blob' in item
+          ? (item.blob.length <= Math.ceil(MAX_COMPOSER_FILE_BYTES / 3) * 4 ? Buffer.from(item.blob, 'base64') : null)
+          : (Buffer.byteLength(item.text) <= MAX_COMPOSER_FILE_BYTES ? Buffer.from(item.text) : null);
+        if (!bytes || bytes.length === 0 || bytes.length > MAX_COMPOSER_FILE_BYTES ||
+            attachment.bytes + bytes.length > MAX_COMPOSER_VIEW_BYTES)
+          throw new Error('MCP_APP_COMPOSER_ATTACHMENT_LIMIT');
+        const detected = sniffMediaMime(bytes);
+        const mimeType = detected && /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/.test(detected)
+          ? detected : bytes.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf'
+          : ('text' in item && /^(text\/plain|text\/markdown)(?:;.*)?$/i.test(item.mimeType ?? 'text/plain')
+            ? 'text/plain' : null);
+        if (!mimeType) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+        attachment.bytes += bytes.length;
+        attachment.count++;
+        return { name: ticket.name, mimeType, bytes: new Uint8Array(bytes) };
+      } finally {
+        attachment.busy = false;
+      }
+    }
+    throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
   }
 
   async dispatch(caller: string, sessionId: string, id: string, input: unknown): Promise<void> {

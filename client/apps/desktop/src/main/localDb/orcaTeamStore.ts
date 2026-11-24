@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 
 import { getDbClient } from './client/current.js';
@@ -212,17 +212,18 @@ export async function createActiveTeam(input: {
   const db = getDbClient().drizzle;
   const now = Date.now();
   const id = input.id ?? createId();
-  await db.insert(orcaTeams).values({
-    id,
-    leadSessionId: input.leadSessionId,
-    status: 'active',
-    completedAt: null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  const created = await getTeamById(id);
-  if (!created) throwIpcError('INTERNAL', `Orca team ${id} not found after create`);
-  return created;
+  const [created] = await db.insert(orcaTeams).select(
+    db.select({
+      id: sql<string>`${id}`.as('id'),
+      leadSessionId: sessions.id,
+      status: sql<OrcaTeamStatus>`'active'`.as('status'),
+      completedAt: sql<null>`NULL`.as('completed_at'),
+      createdAt: sql<number>`${now}`.as('created_at'),
+      updatedAt: sql<number>`${now}`.as('updated_at'),
+    }).from(sessions).where(and(eq(sessions.id, input.leadSessionId), eq(sessions.status, 'active'))),
+  ).returning();
+  if (!created) throwIpcError('PRECONDITION_FAILED', 'The lead conversation is no longer active');
+  return teamToRecord(created);
 }
 
 /**

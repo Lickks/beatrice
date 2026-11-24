@@ -610,7 +610,7 @@ import {
 } from './secrets/builtinApiKeyBridge.js';
 import {
   isCustomProviderRuntimeKeyStorageKey,
-  isRendererAccessibleSafeStorageKey,
+  isRendererSafeStorageOperationAllowed,
   type ProviderSecretId,
 } from '../shared/providerSecrets.js';
 import {
@@ -4282,9 +4282,6 @@ const registerIpcHandlers = () => {
   });
 
   // safeStorage IPC handlers
-  const isValidKey = (key: string): boolean => /^[a-zA-Z0-9_-]+$/.test(key);
-  const isValidRendererKey = (key: string): boolean =>
-    isValidKey(key) && isRendererAccessibleSafeStorageKey(key);
   const resolveSafeStorageFilepath = (key: string): string | null => {
     const scopedKey = resolveOwnerScopedSecretStorageKey(key);
     return scopedKey
@@ -4359,7 +4356,7 @@ const registerIpcHandlers = () => {
     async (event: Electron.IpcMainInvokeEvent, key: string, value: string): Promise<boolean> => {
       try {
         assertTrustedAppRendererEvent(event);
-        if (!isValidRendererKey(key)) return false;
+        if (!isRendererSafeStorageOperationAllowed(key, 'store')) return false;
         const filepath = resolveSafeStorageFilepath(key);
         if (!filepath) return false;
         if (!safeStorage.isEncryptionAvailable()) return false;
@@ -4409,7 +4406,7 @@ const registerIpcHandlers = () => {
       const strictCustomProviderRead = isCustomProviderRuntimeKeyStorageKey(key);
       try {
         assertTrustedAppRendererEvent(event);
-        if (!isValidRendererKey(key)) return null;
+        if (!isRendererSafeStorageOperationAllowed(key, 'read')) return null;
         const filepath = resolveSafeStorageFilepath(key);
         if (!filepath) return null;
         if (!safeStorage.isEncryptionAvailable()) {
@@ -4449,7 +4446,7 @@ const registerIpcHandlers = () => {
     ): Promise<{ success: boolean; error?: string }> => {
       try {
         assertTrustedAppRendererEvent(event);
-        if (!isValidRendererKey(key)) {
+        if (!isRendererSafeStorageOperationAllowed(key, 'remove')) {
           return { success: false, error: 'invalid key' };
         }
         const filepath = resolveSafeStorageFilepath(key);

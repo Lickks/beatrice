@@ -21,7 +21,7 @@ function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-function buildAttachedFromRemote(
+export function buildAttachedFromRemote(
   relPath: string,
   size: number,
   localNameHint?: string,

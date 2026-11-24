@@ -1,3 +1,4 @@
+import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
 /**
  * SessionItem — 单条 CCS 会话行
  * ---------------------------------------------------------------------------
@@ -384,7 +385,9 @@ export const SessionItem = memo(function SessionItem({
   // 被控端灵动岛 relay 的活动镜像驱动(remoteSessionActivityStore,按行精准订阅;本地
   // 会话恒 undefined 零开销)。镜像只保留活跃态与未读终态,映射与本地五档同一张色表。
   const remoteActivity = useRemoteSessionActivity(session.id);
+  const pendingIssueConfirm = useSidebarIssueConfirm(session.deviceLinkDeviceId ? undefined : session.id);
   const sessionActivity = projectSidebarSessionActivity({
+    pendingIssueConfirm,
     sessionId: session.id,
     title: session.title,
     recordStatus: session.status,

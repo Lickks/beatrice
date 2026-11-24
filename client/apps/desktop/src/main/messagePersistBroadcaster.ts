@@ -1311,7 +1311,7 @@ function rememberUpdatableToolUsePersistId(sessionId: string, toolUseId: string,
  */
 export function onToolUseEvent(
   sessionId: string,
-  data: { toolUseId?: unknown; toolName?: unknown; input?: unknown },
+  data: { toolUseId?: unknown; toolName?: unknown; input?: unknown; replyToClientId?: string | null },
   agentMeta: AgentMeta | null,
   scope: 'turn' | 'background' = 'turn',
   backgroundTurnStartedAt?: number,
@@ -1321,6 +1321,10 @@ export function onToolUseEvent(
   const toolUseId = typeof data.toolUseId === 'string' ? data.toolUseId : '';
   const toolName = typeof data.toolName === 'string' ? data.toolName : '';
   const persistedInput = redactToolInputForUntrustedBoundary(toolName, data.input);
+  const toolContent = {
+    toolUseId, toolName, input: persistedInput,
+    ...(data.replyToClientId !== undefined ? { replyToClientId: data.replyToClientId } : {}),
+  };
 
   if (scope === 'turn' && getSessionDbAgentKind(sessionId) === 'codex') {
     const planUpdate = parseCodexPlanUpdate(data);
@@ -1370,7 +1374,7 @@ export function onToolUseEvent(
     enqueueVisibleDbMessage(`tool_use:${sessionId}:${persistId}`, sessionId, {
       clientId: persistId,
       role: 'tool_use',
-      content: { toolUseId, toolName, input: persistedInput },
+      content: toolContent,
       toolUseId: toolUseId || undefined,
       agentMeta: persistedMeta,
       createdAt,
@@ -1389,7 +1393,7 @@ export function onToolUseEvent(
     ? updatableToolUsePersistIdBySession.get(sessionId)?.get(toolUseId)
     : undefined;
   if (existingPersistId) {
-    const content = { toolUseId, toolName, input: persistedInput };
+    const content = toolContent;
     enqueueWrite(sessionId,`tool_use_update:${sessionId}:${existingPersistId}`, () =>
       updateDbMessageContent(sessionId, existingPersistId, content),
     );
@@ -1411,7 +1415,7 @@ export function onToolUseEvent(
   enqueueVisibleDbMessage(`tool_use:${sessionId}:${persistId}`, sessionId, {
     clientId: persistId,
     role: 'tool_use',
-    content: { toolUseId, toolName, input: persistedInput },
+    content: toolContent,
     toolUseId: toolUseId || undefined,
     agentMeta: meta,
     createdAt,

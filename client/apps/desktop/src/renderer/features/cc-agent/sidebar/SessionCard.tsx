@@ -1,3 +1,4 @@
+import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
 /**
  * SessionCard — sidebar-card-mode 下的单条会话卡片（SessionItem 的瀑布流形态）
  * ---------------------------------------------------------------------------
@@ -149,7 +150,9 @@ export const SessionCard = memo(function SessionCard({
   const attentionKind = mergeOrcaLeadAttentionKind(ownAttentionKind, orcaWorkerAttentionKind);
   const isUrgentFromContext = useSessionAttentionUrgency(session.id);
   const remoteActivity = useRemoteSessionActivity(session.id);
+  const pendingIssueConfirm = useSidebarIssueConfirm(session.deviceLinkDeviceId ? undefined : session.id);
   const sessionActivity = projectSidebarSessionActivity({
+    pendingIssueConfirm,
     sessionId: session.id,
     title: session.title,
     recordStatus: session.status,

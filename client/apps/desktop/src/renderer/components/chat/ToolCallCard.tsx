@@ -103,7 +103,8 @@ export function ToolCallCard({ toolName, toolInput, summary, toolResult }: ToolC
   const displayedToolResult = compactedToolResult
     ? t('chat.toolResultCompacted', {
         size: formatToolResultCompactionBytes(compactedToolResult.originalBytes),
-      })
+      }) + (compactedToolResult.diagnosticCodes?.length
+        ? ' · ' + compactedToolResult.diagnosticCodes.join(', ') : '')
     : toolResult;
   // 会话文件来源:remote 时文件 chip 点击走远程分流(取回缓存副本),不直打本机 fs。
   const fileCtx = useChatSessionFile();

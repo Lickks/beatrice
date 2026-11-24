@@ -2454,6 +2454,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
         if (this.canDefer(schedule)) {
           return this.deferFire(schedule, sessionId, 'queue-wait-timeout');
         }
+        if (err instanceof QueuedDispatchTimeoutError) {
+          return { sessionId, skipped: true, resultText: `[QUEUE_WAIT_TIMEOUT] ${err.message}` };
+        }
         const errMsg = formatSchedulerSendError(
           buildSchedulerSendContext(schedule, ctx, sessionId),
           'SESSION_RUNNING',

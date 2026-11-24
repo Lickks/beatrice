@@ -31,6 +31,7 @@ export interface SidebarRightStatusInput {
   /** 定时任务未读且失败/中断(failed/interrupted)—— 语义等同 error。 */
   isUrgentFromContext: boolean;
   isRunning: boolean;
+  pendingIssueConfirm?: boolean;
   hasAttentionNotification: boolean;
 }
 
@@ -44,6 +45,7 @@ export function projectSidebarSessionActivity({
   isUrgentFromContext,
   isRunning,
   hasAttentionNotification,
+  pendingIssueConfirm,
 }: SidebarRightStatusInput): SessionActivitySnapshot {
   const errorAttention =
     isUrgentFromContext || (hasAttentionNotification && attentionKind === 'error');
@@ -56,7 +58,7 @@ export function projectSidebarSessionActivity({
     source: liveActivity?.source ?? 'fallback',
     livePhase: liveActivity?.phase ?? null,
     running: isRunning || liveActivity?.currentTurnActive === true,
-    waitingForUser: awaitingAttention,
+    waitingForUser: awaitingAttention || pendingIssueConfirm === true,
     terminal: errorAttention ? 'error' : doneAttention ? 'completed' : null,
     startedAtMs: liveActivity?.startedAtMs,
     lastActivityAtMs: liveActivity?.lastActivityAtMs,

@@ -17,7 +17,7 @@
 
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useTranslation } from 'react-i18next';
-import { parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { isAccountUsageLimitReachedText, parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { isStreamInterruptedErrorMessage } from '@/utils/streamInterruptError';
 import {
   MODEL_UNAVAILABLE_REASON,
@@ -65,7 +65,7 @@ export function ErrorMessageCard({
             )
           : i18nKey
             ? t(i18nKey)
-            : (remoteGuidance ?? t('chat.errorBanner.replyFailed'));
+            : (remoteGuidance ?? t(isAccountUsageLimitReachedText(decoded) ? 'chat.errorBanner.accountUsageReached' : 'chat.errorBanner.replyFailed'));
   const showRawToggle = kind === 'reply-error' && Boolean(decoded) && !quotaHint;
 
   if (!text) return null;

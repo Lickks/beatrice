@@ -43,6 +43,7 @@ import {
   type AgentInputReference,
 } from '@cindy/maker-shared/agent-input-projection';
 import { connectedProvidersForAgent, providerOffersModel } from '@cindy/model-providers';
+import { useChatContentWidth } from '@/hooks/useChatWidthPreference';
 import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useSubagentRunStatusIndex } from '@/hooks/useSubagentRunStatusIndex';
 import {
@@ -201,6 +202,8 @@ import {
   type MessageDeliveryMode,
   type QueuedMessage,
 } from '@/lib/makerChatStore';
+import { ensureHydrated, getBucket, setActiveTab } from '@/features/right-sidebar/store';
+import { requestRightSidebarVisibility } from '@/features/right-sidebar/lib/sidebarCommands';
 import { useSidebarActionNavigation } from '@/features/right-sidebar/lib/sidebarActionNavigation';
 import { openBackgroundTasksTab } from '@/features/right-sidebar/lib/openBackgroundTasksTab';
 import { openSubagentsTab } from '@/features/right-sidebar/lib/openSubagentsTab';
@@ -806,8 +809,9 @@ export function CCAgentSessionView({
   // 现在的方案由 hook 内 ResizeObserver 回调驱动 compact 切换,只在父宽**已经收敛**
   // 的那一帧切, 该跳变彻底没有触发面。所以这里继续只传 isCompactRail,不要再叠
   // rightSidebarCollapsed 进来。
+  const maxChatWidth = useChatContentWidth();
   const { containerRef, messageWidth, inputWidth, inputPad, isCompact } = useProportionalWidth(
-    914,
+    maxChatWidth,
     { compact: isCompactRail },
   );
   const controlledBannerMaxWidth = getControlledBannerMaxWidth(inputWidth);
@@ -1557,6 +1561,7 @@ export function CCAgentSessionView({
     usageLimitRecovery,
     errorIsRecoverable,
     errorRetryText,
+    queuedSendRecovery,
     errorPersistId,
     errorCanContinue,
     disposedErrorPersistId,
@@ -4544,6 +4549,28 @@ export function CCAgentSessionView({
           }
         }}
       >
+        {canNavigateSession && session?.source === 'orca-side-chat' && session.parentSessionId && !session.forkedAtMessageId && (
+          <div className="flex min-w-0 shrink-0 items-center border-b border-border/40 px-3 py-1">
+            <button type="button" className="truncate text-xs text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => {
+                const parentId = session.parentSessionId;
+                if (!parentId || !sessionId) return;
+                const requestVersion = ++sessionNavigationVersionRef.current;
+                void Promise.all([resolveSessionRoute(parentId), ensureHydrated(parentId)]).then(async ([route]) => {
+                  if (sessionNavigationVersionRef.current !== requestVersion) return;
+                  const tab = getBucket(parentId).tabs.find((entry) =>
+                    entry.kind === 'side-chat' && entry.state && typeof entry.state === 'object' &&
+                    'sessionId' in entry.state && entry.state.sessionId === sessionId);
+                  if (tab) await setActiveTab(parentId, tab.id);
+                  if (sessionNavigationVersionRef.current !== requestVersion) return;
+                  navigate(route);
+                  if (tab) requestRightSidebarVisibility('open', { sessionId: parentId });
+                }).catch((error) => log.warn('failed to open linked side chat origin', error));
+              }}>
+              {t('rightSidebar.tabs.sideChat.openOrigin', { defaultValue: 'Open the source conversation' })}
+            </button>
+          </div>
+        )}
         {showOrcaLeadIdentityBar && (
           <div className="flex h-8 shrink-0 select-none items-center border-b border-border/40 px-3 text-11 font-medium leading-none text-muted-foreground">
             <span className="min-w-0 flex flex-1 items-center gap-1.5 truncate">
@@ -4861,6 +4888,7 @@ export function CCAgentSessionView({
                 errorReason={errorReason}
                 isRecoverable={errorIsRecoverable}
                 retryText={errorRetryText}
+                queuedSendRecovery={queuedSendRecovery}
                 onRetry={handleRetry}
                 onReconnectTurn={sessionId ? () => makerChatStore.reconnectTurn(sessionId) : undefined}
                 onContinueAfterError={canContinueError ? handleContinueAfterError : undefined}
@@ -5680,7 +5708,11 @@ function RunningStatusBar({
       !backgroundTasksRunning &&
       !workflowWaiting,
   });
-  const latestRate = tokenSpeed && !tokenSpeed.streaming ? null : rateHistory.latestRate;
+  const pausedWithinTurn = tokenSpeed?.streaming === false && startedAt !== null &&
+    rateHistory.startedAt === startedAt && !reconnecting && !sideTaskRunning && !backgroundTasksRunning && !workflowWaiting;
+  const lastSample = rateHistory.samples.at(-1);
+  const latestRate = rateHistory.latestRate ??
+    (pausedWithinTurn && lastSample?.turnStartedAt === startedAt ? lastSample.rate : null);
   const usageMeta = resolveRunningUsageMeta({
     outputTokens: rateOutputTokens,
     generationDurationMs: rateDurationMs,
@@ -5791,9 +5823,7 @@ function RunningStatusBar({
                 rateText={
                   workflowWaiting || sideTaskRunning || backgroundTasksRunning
                     ? null
-                    : tokenSpeed && !tokenSpeed.streaming
-                      ? null
-                      : rateText ?? (displayTokens > 0 ? tokenCountText : null)
+                    : rateText ?? (displayTokens > 0 ? tokenCountText : null)
                 }
                 isTokenCount={rateText === null && displayTokens > 0}
                 tokenUsage={displayTokens}
