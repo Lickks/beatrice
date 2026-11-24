@@ -52,7 +52,6 @@ from awb_cp.team import models as tm, project_access as project_access
 from awb_cp.team import revisions
 from awb_cp.team.core import (
     ordered_runs,
-    LONG_TEXT_MAX,
     after_commit,
     iso_after,
     parse_iso,
@@ -90,6 +89,7 @@ ENGINES = ("claude", "codex")
 ACCESS_LEVELS = ("private", "members", "space")
 MAX_NAME = 128
 MAX_DESCRIPTION = 255
+MAX_INSTRUCTIONS = 32_000
 MAX_STARTERS = 3
 MAX_STARTER_LABEL = 80
 MAX_STARTER_PROMPT = 4000
@@ -718,7 +718,7 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "name": _text(body.get("name"), "name", MAX_NAME, required=True),
         "avatar": _avatar(body.get("avatar")),
         "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
-        "instructions": _text(body.get("instructions"), "instructions", LONG_TEXT_MAX),
+        "instructions": _text(body.get("instructions"), "instructions", MAX_INSTRUCTIONS),
         "starters_json": _starters(body.get("starters")),
         "engine": _engine(body.get("engine")),
         "model": _text(body.get("model"), "model", 256, required=True),
@@ -1035,7 +1035,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     parsers = {
         "avatar": _avatar,
         "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
-        "instructions": lambda v: _text(v, "instructions", LONG_TEXT_MAX),
+        "instructions": lambda v: _text(v, "instructions", MAX_INSTRUCTIONS),
         "starters": _starters,
         "model": lambda v: _text(v, "model", 256, required=True),
         "effort": lambda v: _text(v, "effort", 32),

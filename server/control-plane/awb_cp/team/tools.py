@@ -49,6 +49,7 @@ from awb_cp.team.core import (
     member_role,
     preload_kept,
 )
+from awb_cp.team.employees import MAX_INSTRUCTIONS
 from awb_cp.team.issue_views import (create_saved_view, delete_saved_view, issue_views_for,
                                      update_saved_view, view_query_params)
 from awb_cp.team.issues import PROPERTY_TYPES
@@ -2129,7 +2130,8 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "employee_id": _EMPLOYEE_REF,
            "name": _p("string", "Name"),
            "description": _p("string", "Description (display only)"),
-           "instructions": _p("string", "Instructions included in every run"),
+           "instructions": _p("string", f"Instructions included in every run (up to {MAX_INSTRUCTIONS:,} characters)",
+                              maxLength=MAX_INSTRUCTIONS),
            "conversation_starters": _p("array", "Up to 3 chat starters", items={"type": "object"}),
            "model": _p("string", "Model id"),
            "thinking_level": _p("string", "Reasoning effort"),
@@ -2330,7 +2332,8 @@ _CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exis
        + _CREATE_NOTE, {
            "name": _p("string", "Name (unique in the space)"),
            "description": _p("string", "Description (display only)"),
-           "instructions": _p("string", "Instructions included in every run"),
+           "instructions": _p("string", f"Instructions included in every run (up to {MAX_INSTRUCTIONS:,} characters)",
+                              maxLength=MAX_INSTRUCTIONS),
            "conversation_starters": _p("array", "Up to 3 chat starters", items={"type": "object"}),
            "engine": _p("string", "claude or codex", enum=["claude", "codex"]),
            "model": _p("string", "Model id in your owner's catalog for the selected engine"),

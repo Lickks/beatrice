@@ -123,6 +123,28 @@ def test_create_validation() -> None:
     assert sum(1 for u in h.store.list_users() if u["kind"] == "ai") == 1
 
 
+def test_global_instructions_allow_32000_characters_on_create_and_update() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    headers = alice["headers"]
+    instructions = "📝" * 32_000
+    too_long = instructions + "字"
+
+    rejected = _create(h, alice, sid, instructions=too_long)
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_invalid")
+    emp = _emp(h, alice, sid, instructions=f"\n{instructions}\n")
+    assert emp["instructions"] == instructions
+
+    url = f"/team/v1/employees/{emp['id']}"
+    updated = "规" * 32_000
+    saved = h.client.patch(url, json={"instructions": updated}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    rejected = h.client.patch(url, json={"instructions": too_long}, headers=headers)
+    assert (rejected.status_code, rejected.json()["code"]) == (400, "team_employee_invalid")
+    assert h.client.get(url, headers=headers).json()["result"]["instructions"] == updated
+
+
 def test_create_model_must_be_listed_for_the_owners_engine() -> None:
     h = TeamHarness(node_handler=_catalogs)
     node_b = h.add_node("node-b")

@@ -1,5 +1,5 @@
-"""1.7.x → 2.0.0 的 CP 升级脚本在真 MySQL 上：从 1.7.0 发版时的完整表结构起步，跑完 ``alter-control-1.7.1-to-2.0.0.sql``
-（跑两遍验可重入）后，每张表的列和索引与现在的 ``init-schema-control.sql`` 建出来的一致，存量待定决策转成已知事实。
+"""CP 升级脚本在真 MySQL 上：从 1.7.0 发版时的完整表结构起步，依次跑 2.0.0 和后续升级脚本。
+每份脚本跑两遍验证可重入，升级后的列和索引与当前初始化脚本一致，存量待定决策转成已知事实。
 
 ``fixtures/mysql-1.7.0/init-schema-control.sql`` 是 ``release/1.7.0``（f5ca12fb7e）发出去的那份原样，测试不读 Git 历史。
 以后谁改了表结构却没往升级脚本里写，这里对不上就会失败。
@@ -18,6 +18,7 @@ _SQL_DIR = _REPO / "deploy" / "production" / "sql"
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mysql-1.7.0" / "init-schema-control.sql"
 _FIXTURE_SHA256 = "bbd56d5c6afa79fd33f410f88d8adae62b21318583ac81b8e07c3cba004fa988"
 _ALTER = _SQL_DIR / "alter-control-1.7.1-to-2.0.0.sql"
+_ALTER_EMPLOYEE_INSTRUCTIONS = _SQL_DIR / "alter-control-employee-instructions.sql"
 
 
 def test_frozen_1_7_0_schema_matches_release() -> None:
@@ -52,7 +53,7 @@ def _exec(config, *sql: str) -> None:
 
 
 def test_1_7_0_database_upgrades_to_current_schema() -> None:
-    with _temporary_database("beatrice_cp_1_7") as old, _temporary_database("beatrice_cp_now") as now:
+    with _temporary_database("awb_test_cp_1_7") as old, _temporary_database("awb_test_cp_now") as now:
         _run_sql_file(old, _FIXTURE)
         _exec(old,
               # 一条回答过的、一条没回答的待定决策，外加「有待定决策」的通知
@@ -64,9 +65,15 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
               "INSERT INTO team_inbox (id, space_id, recipient_id, type, severity, title, body, details_json, created_at) "
               "VALUES ('n1', 's', 'u', 'goal_decision', 'info', 'x', '', '{}', 't'), "
               "('n2', 's', 'u', 'goal_achieved', 'info', 'y', '', '{}', 't')",
-              "INSERT INTO team_issue_unread (user_id, issue_id, created_at) VALUES ('u', 'i', 't')")
+              "INSERT INTO team_issue_unread (user_id, issue_id, created_at) VALUES ('u', 'i', 't')",
+              "INSERT INTO team_employees (user_id, space_id, owner_id, name, avatar, description, instructions, "
+              "starters_json, engine, model, effort, access, access_members_json, custom_env_json, mcp_config_json, "
+              "disabled_runtime_skills_json, created_at, updated_at) VALUES "
+              "('e', 's', 'u', 'Reviewer', '', '', '原有指令', '[]', 'codex', '', '', 'private', '[]', '{}', '{}', '[]', 't', 't')")
         _run_sql_file(old, _ALTER)
         _run_sql_file(old, _ALTER)  # 可重入
+        _run_sql_file(old, _ALTER_EMPLOYEE_INSTRUCTIONS)
+        _run_sql_file(old, _ALTER_EMPLOYEE_INSTRUCTIONS)
         _run_sql_file(now, _SQL_DIR / "init-schema-control.sql")
 
         got, want = _shape(old), _shape(now)
@@ -83,4 +90,11 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
         assert [r["id"] for r in _fetch_all(old, "SELECT id FROM team_inbox")] == ["n2"]
         assert _fetch_all(old, "SELECT user_id, issue_id, created_at, run_id FROM team_issue_unread") == [
             {"user_id": "u", "issue_id": "i", "created_at": "t", "run_id": None},
+        ]
+        assert _fetch_all(old, "SELECT instructions FROM team_employees WHERE user_id = 'e'") == [
+            {"instructions": "原有指令"},
+        ]
+        _exec(old, "UPDATE team_employees SET instructions = REPEAT('📝', 32000) WHERE user_id = 'e'")
+        assert _fetch_all(old, "SELECT instructions FROM team_employees WHERE user_id = 'e'") == [
+            {"instructions": "📝" * 32_000},
         ]
