@@ -268,20 +268,26 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
                                    access_token="t", account_login="bot", webhook_secret_hash="s", connected_by=x.alice["id"],
                                    created_at=iso(), updated_at=iso()))
     tree = call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.bob)
-    assert [(e["name"], e["kind"], e.get("size_bytes")) for e in tree["entries"]] == [
-        ("src", "dir", None),
-        ("changed.txt", "file", None),
-        ("empty.txt", "file", 0),
-        ("README.md", "file", 5),
+    assert [(e["name"], e["kind"], e.get("blob_oid")) for e in tree["entries"]] == [
+        ("src", "dir", None), ("changed.txt", "file", "old-oid"),
+        ("empty.txt", "file", "empty-oid"), ("README.md", "file", "readme-oid"),
     ]
-    assert size_queries == [{"project": "grp/app", "ref": "main",
-                             "paths": ["README.md", "empty.txt", "changed.txt"]}]
+    assert not size_queries
+    assert calls == ["/projects/grp%2Fapp/repository/tree?per_page=100&page=1"]
+    sizes_path = f"/project-resources/{r['id']}/git/sizes"
+    paths = ["README.md", "empty.txt", "changed.txt"]
+    call(x, "POST", sizes_path, x.carol, {"paths": paths}, status=404)
+    call(x, "POST", sizes_path, x.bob, {"paths": ["a"] * 1001}, status=400)
+    call(x, "POST", sizes_path, x.bob, {"paths": [""]}, status=400)
+    sizes = call(x, "POST", sizes_path, x.bob, {"paths": [*paths, "README.md"]})
+    assert sizes == {"sizes": {"readme-oid": 5, "empty-oid": 0, "new-oid": 42}}
+    assert size_queries == [{"project": "grp/app", "ref": "HEAD", "paths": paths}]
     raw = x.h.client.get(f"/team/v1/project-resources/{r['id']}/git/content?path=README.md", headers=x.bob["headers"])
     assert raw.content == b"# app" and any("ref=main" in c for c in calls)
     call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.carol, status=404)
 
 
-def test_git_tree_keeps_entries_when_a_blob_size_batch_fails(monkeypatch) -> None:
+def test_git_sizes_preserves_completed_batches_when_a_later_batch_fails(monkeypatch) -> None:
     blobs = [{"id": str(i), "path": f"src/{i:03}.txt", "name": f"{i:03}.txt", "type": "blob"}
              for i in range(102)]
     batches: list[list[str]] = []
@@ -300,9 +306,12 @@ def test_git_tree_keeps_entries_when_a_blob_size_batch_fails(monkeypatch) -> Non
     monkeypatch.setattr(vcs, "gitlab_request", list_tree)
     monkeypatch.setattr(vcs, "gitlab_blob_sizes", fetch_sizes)
     entries = project_files.git_tree("http://gitlab.x", "t", "grp/app", "release/next", "src")
-    assert batches == [[entry["path"] for entry in blobs[:50]], [entry["path"] for entry in blobs[50:100]]]
+    assert batches == []
     assert [entry["path"] for entry in entries] == [entry["path"] for entry in blobs]
-    assert [entry.get("size_bytes") for entry in entries] == [1] * 50 + [None] * 52
+    assert [entry["blob_oid"] for entry in entries] == [entry["id"] for entry in blobs]
+    sizes = project_files.git_sizes("http://gitlab.x", "t", "grp/app", "release/next", [e["path"] for e in entries])
+    assert batches == [[entry["path"] for entry in blobs[:50]], [entry["path"] for entry in blobs[50:100]]]
+    assert sizes == {entry["id"]: 1 for entry in blobs[:50]}
 
 def test_ssh_browse_pins_host_identity_on_the_resource(monkeypatch) -> None:
     from awb_cp.team import employees

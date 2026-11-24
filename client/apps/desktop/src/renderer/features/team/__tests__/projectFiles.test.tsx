@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -184,24 +184,62 @@ describe('ProjectFilesPage', () => {
     expect(confirmFn).toHaveBeenCalled();
   });
 
-  it('git is read-only through GitLab', async () => {
+  it('git sizes arrive after the list and are reused by blob ID in another directory', async () => {
+    const base = '/team/v1/project-resources/rg/git';
+    let finishSizes!: (value: { sizes: Record<string, number> }) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { finishSizes = resolve; }));
     respond({
-      '/team/v1/project-resources/rg/git/tree?path=': {
+      [`${base}/tree?path=`]: {
         entries: [
-          { path: 'README.md', name: 'README.md', kind: 'file', size_bytes: 2048 },
-          { path: 'empty.txt', name: 'empty.txt', kind: 'file', size_bytes: 0 },
-          { path: 'unknown.txt', name: 'unknown.txt', kind: 'file' },
+          { path: 'docs', name: 'docs', kind: 'dir' },
+          { path: 'README.md', name: 'README.md', kind: 'file', blob_oid: 'readme' },
+          { path: 'empty.txt', name: 'empty.txt', kind: 'file', blob_oid: 'empty' },
+          { path: 'unknown.txt', name: 'unknown.txt', kind: 'file', blob_oid: 'unknown' },
         ],
+      },
+      [`${base}/tree?path=docs`]: {
+        entries: [{ path: 'docs/copy.md', name: 'copy.md', kind: 'file', blob_oid: 'readme' }],
       },
     });
     renderAt('/team/s1/projects/p1/files?resource=rg');
     const rows = await screen.findAllByTestId('project-file');
-    expect(within(rows[0]).getByText('2.0 KB')).toBeTruthy();
-    expect(within(rows[1]).getByText('0 B')).toBeTruthy();
-    expect(within(rows[2]).getByText('—')).toBeTruthy();
+    expect(within(rows[1]).getByText('—')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledWith(`${base}/sizes`, { paths: ['README.md', 'empty.txt', 'unknown.txt'] });
     expect(screen.queryByRole('button', { name: /files.upload$/ })).toBeNull();
     fireEvent.click(screen.getByText('README.md'));
-    expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rg/git/content?path=README.md' });
+    expect(previewed.current?.file).toMatchObject({ url: `${base}/content?path=README.md` });
+    await act(async () => { finishSizes({ sizes: { readme: 2048, empty: 0 } }); });
+    expect(within(rows[1]).getByText('2.0 KB')).toBeTruthy();
+    expect(within(rows[2]).getByText('0 B')).toBeTruthy();
+    expect(within(rows[3]).getByText('—')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'docs' }));
+    expect(await screen.findByText('copy.md')).toBeTruthy();
+    expect(screen.getByText('2.0 KB')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens another Git directory while sizes are pending and ignores the stale response', async () => {
+    const base = '/team/v1/project-resources/rg/git';
+    let finishRoot!: (value: { sizes: Record<string, number> }) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { finishRoot = resolve; }));
+    api.post.mockResolvedValueOnce({ sizes: { child: 8 } });
+    respond({
+      [`${base}/tree?path=`]: {
+        entries: [
+          { path: 'docs', name: 'docs', kind: 'dir' },
+          { path: 'a.md', name: 'a.md', kind: 'file', blob_oid: 'root' },
+        ],
+      },
+      [`${base}/tree?path=docs`]: {
+        entries: [{ path: 'docs/a.md', name: 'a.md', kind: 'file', blob_oid: 'child' }],
+      },
+    });
+    renderAt('/team/s1/projects/p1/files?resource=rg');
+    fireEvent.click(await screen.findByRole('button', { name: 'docs' }));
+    expect(await screen.findByText('8 B')).toBeTruthy();
+    await act(async () => { finishRoot({ sizes: { root: 100 } }); });
+    expect(screen.getByText('8 B')).toBeTruthy();
+    expect(screen.queryByText('100 B')).toBeNull();
   });
 
   it('browses a project SSH folder and previews its file through the read-only route', async () => {

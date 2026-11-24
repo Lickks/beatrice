@@ -23,6 +23,7 @@
     GET    /team/v1/project-resources/{rid}/files/deleted
     POST   /team/v1/project-resources/{rid}/files/restore        {version_id}
     GET    /team/v1/project-resources/{rid}/git/tree?path=       Git 资源只读
+    POST   /team/v1/project-resources/{rid}/git/sizes          {paths}
     GET    /team/v1/project-resources/{rid}/git/content?path=
     GET    /team/v1/project-resources/{rid}/ssh/tree?path=       SSH 机器只读
     GET    /team/v1/project-resources/{rid}/ssh/content?path=
@@ -89,6 +90,8 @@ KEEP_DAYS = 90
 #: 数字员工工具一次能读写的大小（base64 进出 MCP）
 MAX_TOOL_BYTES = 20 * 1024 * 1024
 GIT_TREE_PAGE_SIZE = 100
+GIT_TREE_MAX_PAGES = 10
+MAX_GIT_BLOB_PATH = 4096
 # GraphQL 查询复杂度随路径数增加，上限与 REST 目录分页分开计算。
 GIT_BLOB_SIZE_BATCH = 50
 GIT_BLOB_SIZE_BUDGET = 10.0
@@ -545,42 +548,41 @@ def git_tree(instance: str, token: str, project: str, ref: str, path: str) -> li
     from awb_cp.team import vcs
 
     pid = quote(project, safe="")
-    if not ref:
-        ref = str((vcs.gitlab_request(instance, token, "GET", f"/projects/{pid}") or {}).get("default_branch") or "")
     out: list[dict[str, Any]] = []
-    files: list[tuple[dict[str, Any], str]] = []
-    for page in range(1, 11):
-        query = f"?per_page={GIT_TREE_PAGE_SIZE}&page={page}&ref={quote(ref, safe='')}"
+    for page in range(1, GIT_TREE_MAX_PAGES + 1):
+        query = f"?per_page={GIT_TREE_PAGE_SIZE}&page={page}"
+        if ref:
+            query += f"&ref={quote(ref, safe='')}"
         if path:
             query += f"&path={quote(path, safe='')}"
         items = vcs.gitlab_request(instance, token, "GET", f"/projects/{pid}/repository/tree{query}") or []
         for item in items:
             kind = item.get("type")
-            if kind not in ("tree", "blob"):
-                continue
-            entry = {"path": item["path"], "name": item["name"], "kind": "dir" if kind == "tree" else "file"}
-            out.append(entry)
-            if kind == "blob":
-                files.append((entry, item["id"]))
+            if kind == "tree":
+                out.append({"path": item["path"], "name": item["name"], "kind": "dir"})
+            elif kind == "blob":
+                out.append({"path": item["path"], "name": item["name"], "kind": "file", "blob_oid": item["id"]})
         if len(items) < GIT_TREE_PAGE_SIZE:
             break
+    return sorted(out, key=lambda e: (e["kind"] != "dir", e["name"].lower()))
+
+
+def git_sizes(instance: str, token: str, project: str, ref: str, paths: list[str]) -> dict[str, int]:
+    from awb_cp.team import vcs
+
     deadline = monotonic() + GIT_BLOB_SIZE_BUDGET
-    for start in range(0, len(files), GIT_BLOB_SIZE_BATCH):
+    sizes: dict[str, int] = {}
+    for start in range(0, len(paths), GIT_BLOB_SIZE_BATCH):
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
-        batch = files[start:start + GIT_BLOB_SIZE_BATCH]
         try:
-            sizes = vcs.gitlab_blob_sizes(instance, token, project, ref, [entry["path"] for entry, _ in batch],
-                                          timeout=remaining)
+            sizes.update(vcs.gitlab_blob_sizes(instance, token, project, ref or "HEAD",
+                                               paths[start:start + GIT_BLOB_SIZE_BATCH], timeout=remaining))
         except TeamError as exc:
             log.warning("GitLab project file sizes unavailable (%s)", exc.code)
             break
-        # 分支可能在两次查询之间更新，只采用目录返回的同一 blob 的大小。
-        for entry, oid in batch:
-            if oid in sizes:
-                entry["size_bytes"] = sizes[oid]
-    return sorted(out, key=lambda e: (e["kind"] != "dir", e["name"].lower()))
+    return sizes
 
 
 def git_file(instance: str, token: str, project: str, ref: str, path: str) -> bytes:
@@ -840,27 +842,34 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             notify(session, row, [path], actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(file_view(_row(session, row.id, path)))
 
-    @router.get("/v1/project-resources/{resource_id}/git/tree")
-    def git_tree_route(resource_id: str, path: str = "", user: dict[str, Any] = Depends(current_user)) -> Any:
+    def git_target_for_member(resource_id: str, user_id: str) -> tuple[str, str, str, str]:
         with ctx.session() as session:
             row = session.get(tm.TeamProjectResource, resource_id)
             if row is None:
                 raise TeamNotFound("resource not found", "team_project_files_not_found")
-            require_member(session, row.space_id, user["id"])
-            access.require_resource(session, row, access.member(user["id"]), "team_project_files_not_found")
-            target = _git_target(session, row)
+            require_member(session, row.space_id, user_id)
+            access.require_resource(session, row, access.member(user_id), "team_project_files_not_found")
+            return _git_target(session, row)
+
+    @router.get("/v1/project-resources/{resource_id}/git/tree")
+    def git_tree_route(resource_id: str, path: str = "", user: dict[str, Any] = Depends(current_user)) -> Any:
+        target = git_target_for_member(resource_id, user["id"])
         where = norm_path(path, allow_root=True)
         return ok({"path": where, "entries": git_tree(*target, where)})
 
+    @router.post("/v1/project-resources/{resource_id}/git/sizes")
+    def git_sizes_route(resource_id: str, body: dict[str, Any], user: dict[str, Any] = Depends(current_user)) -> Any:
+        target = git_target_for_member(resource_id, user["id"])
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not 1 <= len(paths) <= GIT_TREE_MAX_PAGES * GIT_TREE_PAGE_SIZE:
+            raise TeamError("paths must be a list of 1 to 1000 Git file paths", "team_invalid")
+        if any(not isinstance(path, str) or not 1 <= len(path) <= MAX_GIT_BLOB_PATH or "\x00" in path for path in paths):
+            raise TeamError("invalid Git file path", "team_invalid")
+        return ok({"sizes": git_sizes(*target, list(dict.fromkeys(paths)))})
+
     @router.get("/v1/project-resources/{resource_id}/git/content")
     def git_content_route(resource_id: str, path: str = "", user: dict[str, Any] = Depends(current_user)) -> Any:
-        with ctx.session() as session:
-            row = session.get(tm.TeamProjectResource, resource_id)
-            if row is None:
-                raise TeamNotFound("resource not found", "team_project_files_not_found")
-            require_member(session, row.space_id, user["id"])
-            access.require_resource(session, row, access.member(user["id"]), "team_project_files_not_found")
-            target = _git_target(session, row)
+        target = git_target_for_member(resource_id, user["id"])
         where = norm_path(path)
         data = git_file(*target, where)
         return FileDownload(iter((data,)), media_type="application/octet-stream",

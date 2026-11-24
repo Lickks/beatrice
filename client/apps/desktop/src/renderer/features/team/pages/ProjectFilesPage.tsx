@@ -8,7 +8,7 @@
  * - Git 仓库：经空间连的 GitLab 只读浏览默认分支；SSH 机器经执行节点只读浏览常用目录
  * - 别人（含数字员工运行结束同步）改了共享文件夹：实时事件 project_files:changed 到了就刷新
  */
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, MoreHorizontal, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
 import { useMemo, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +48,7 @@ export interface FileEntry {
   name: string;
   kind: 'file' | 'dir';
   size_bytes?: number;
+  blob_oid?: string;
   item_count?: number;
   conflict_of?: string;
   updated_by_type?: string;
@@ -71,6 +72,33 @@ interface FileVersion {
 const NO_RESOURCES: TeamProjectResource[] = [];
 const NO_ENTRIES: FileEntry[] = [];
 const ROW = 'grid grid-cols-[minmax(0,1fr)_88px_minmax(0,140px)_120px_32px] items-center gap-3 px-3';
+
+type GitFileSizes = Record<string, number>;
+
+function useGitFileSizes(resourceId: string | null, path: string, listingUpdatedAt: number, entries: FileEntry[]) {
+  const cacheKey = projectFileKeys.blobSizes(resourceId ?? '');
+  const { data: sizes } = useQuery<GitFileSizes>({ queryKey: cacheKey, queryFn: skipToken }, teamQueryClient);
+  useQuery({
+    queryKey: projectFileKeys.fetchBlobSizes(resourceId ?? '', path, listingUpdatedAt),
+    enabled: resourceId !== null && entries.some((file) => file.blob_oid && sizes?.[file.blob_oid] === undefined),
+    staleTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const cached = teamQueryClient.getQueryData<GitFileSizes>(cacheKey);
+      const paths = entries.filter((file) => file.blob_oid && cached?.[file.blob_oid] === undefined).map((file) => file.path);
+      if (paths.length) {
+        const result = await teamApi.post<{ sizes: GitFileSizes }>(
+          `/team/v1/project-resources/${resourceId}/git/sizes`, { paths },
+        );
+        if (!signal.aborted) {
+          teamQueryClient.setQueryData<GitFileSizes>(cacheKey, (previous) => ({ ...previous, ...result.sizes }));
+        }
+      }
+      return null;
+    },
+  }, teamQueryClient);
+  return sizes;
+}
 
 export function ProjectFilesPage() {
   const { t } = useTranslation('teamProjects');
@@ -100,7 +128,14 @@ export function ProjectFilesPage() {
     },
     teamQueryClient,
   );
-  const entries = listing.data?.entries ?? NO_ENTRIES;
+  const listedEntries = listing.data?.entries ?? NO_ENTRIES;
+  const gitResourceId = browsable && kind === 'git' ? resource!.id : null;
+  const gitSizes = useGitFileSizes(gitResourceId, path, listing.dataUpdatedAt, listedEntries);
+  const entries = useMemo(() => gitSizes ? listedEntries.map((entry) => (
+    entry.blob_oid && gitSizes[entry.blob_oid] !== undefined
+      ? { ...entry, size_bytes: gitSizes[entry.blob_oid] }
+      : entry
+  )) : listedEntries, [listedEntries, gitSizes]);
   const files = useMemo(() => entries.filter((e) => e.kind === 'file'), [entries]);
   const [preview, setPreview] = useState<number | null>(null);
   const [dialog, setDialog] = useState<{ kind: 'folder' | 'rename' | 'history' | 'deleted'; entry?: FileEntry } | null>(null);

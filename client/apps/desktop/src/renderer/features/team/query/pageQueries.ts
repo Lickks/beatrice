@@ -36,6 +36,9 @@ const array = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ?
 export const projectFileKeys = {
   all: (resourceId: string) => ['project-files', resourceId] as const,
   list: (resourceId: string, path: string) => [...projectFileKeys.all(resourceId), path] as const,
+  blobSizes: (resourceId: string) => [...projectFileKeys.all(resourceId), 'git', 'sizes'] as const,
+  fetchBlobSizes: (resourceId: string, path: string, listingUpdatedAt: number) =>
+    [...projectFileKeys.blobSizes(resourceId), path, listingUpdatedAt] as const,
 };
 
 // ---------------------------------------------------------------------------
