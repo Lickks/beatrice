@@ -3632,8 +3632,9 @@ function ExpandedView({
               }}
             />
           )}
-          {/* 搜索时原列表只隐藏、不卸载:置顶段折叠等本地 state 才能保住。 */}
-          <div hidden={searchActive || showSoloInbox} className="flex flex-col gap-2">
+          {/* 搜索保留列表状态。切到收件箱时移除任务行，避免同一个会话同时注册在两种视图。 */}
+          {!showSoloInbox && (
+          <div hidden={searchActive} className="flex flex-col gap-2">
           {remoteDeviceDirectoryStatus === 'error' && !hasVisibleSidebarContent ? (
             <RemoteSidebarLoadNotice
               kind="devices"
@@ -3810,6 +3811,7 @@ function ExpandedView({
             </>
           )}
           </div>
+          )}
         </div>
       </div>
 
