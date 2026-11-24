@@ -135,13 +135,18 @@ class GitLabHTTPError(TeamError):
 
 def gitlab_request(instance_url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
     """调 GitLab REST（``/api/v4`` + path）。测试里替换这个函数。"""
+    return _gitlab_json_request(instance_url, token, method, path, body, prefix="/api/v4")
+
+
+def _gitlab_json_request(instance_url: str, token: str, method: str, path: str,
+                         body: dict[str, Any] | None, *, prefix: str, timeout: float = PROBE_TIMEOUT) -> Any:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(instance_url + "/api/v4" + path, data=data, method=method, headers=headers)
+    req = urllib.request.Request(instance_url + prefix + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:  # noqa: S310 - 只允许 http(s)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - 只允许 http(s)
             raw = resp.read()
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")[:500] if error.fp else ""
@@ -160,6 +165,34 @@ def gitlab_request(instance_url: str, token: str, method: str, path: str, body: 
     except ValueError as error:
         raise TeamError(f"GitLab returned invalid JSON for {method} {path}", "team_vcs_unreachable",
                         status=502) from error
+
+
+def gitlab_blob_sizes(instance_url: str, token: str, project: str, ref: str, paths: list[str],
+                      *, timeout: float) -> dict[str, int]:
+    """查一批 Git blob 的字节数，以对象 ID 为键。"""
+    nodes = _gitlab_json_request(instance_url, token, "POST", "/graphql", {
+        "query": """
+            query ProjectBlobSizes($project: ID!, $ref: String, $paths: [String!]!) {
+                project(fullPath: $project) {
+                    repository { blobs(ref: $ref, paths: $paths) { nodes { oid size } } }
+                }
+            }
+        """,
+        "variables": {"project": project, "ref": ref, "paths": paths},
+    }, prefix="/api", timeout=timeout)
+    for key in ("data", "project", "repository", "blobs", "nodes"):
+        nodes = nodes.get(key) if isinstance(nodes, dict) else None
+    if not isinstance(nodes, list):
+        raise TeamError("GitLab did not return blob metadata", "team_vcs_gitlab_error", status=502)
+    sizes: dict[str, int] = {}
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("oid"), str):
+            continue
+        size = str(node.get("size"))
+        # GraphQL BigInt 可能用字符串返回，0 是有效的文件大小。
+        if len(size) <= 19 and size.isdecimal():
+            sizes[node["oid"]] = int(size)
+    return sizes
 
 
 def git_url_project(git_url: str) -> tuple[str, str] | None:

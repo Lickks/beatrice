@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import zipfile
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -222,18 +223,39 @@ def test_employee_download_reports_lost_content(object_store) -> None:
 
 def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkeypatch) -> None:
     calls: list[str] = []
+    size_queries: list[dict] = []
 
     def fake(instance, token, method, path, body=None):  # noqa: ANN001, ANN202
         calls.append(path)
         if path == "/projects/grp%2Fapp":
             return {"default_branch": "main"}
         if "/repository/tree" in path:
-            return [{"path": "src", "name": "src", "type": "tree"}, {"path": "README.md", "name": "README.md", "type": "blob"}]
+            return [
+                {"path": "src", "name": "src", "type": "tree"},
+                {"id": "readme-oid", "path": "README.md", "name": "README.md", "type": "blob"},
+                {"id": "empty-oid", "path": "empty.txt", "name": "empty.txt", "type": "blob"},
+                {"id": "old-oid", "path": "changed.txt", "name": "changed.txt", "type": "blob"},
+            ]
         if "/repository/files/" in path:
             return {"content": base64.b64encode(b"# app").decode()}
         raise AssertionError(path)
 
+    def fake_graphql(request, *, timeout):
+        assert 0 < timeout <= 10
+        assert request.full_url == "http://gitlab.x/api/graphql"
+        assert request.get_method() == "POST"
+        assert request.get_header("Private-token") == "t"
+        payload = json.loads(request.data)
+        size_queries.append(payload["variables"])
+        assert "nodes { oid size }" in payload["query"]
+        return io.BytesIO(json.dumps({"data": {"project": {"repository": {"blobs": {"nodes": [
+            {"oid": "empty-oid", "size": 0},
+            {"oid": "readme-oid", "size": "5"},
+            {"oid": "new-oid", "size": 42},
+        ]}}}}}).encode())
+
     monkeypatch.setattr(vcs, "gitlab_request", fake)
+    monkeypatch.setattr(vcs.urllib.request, "urlopen", fake_graphql)
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "Git"})
     r = call(x, "POST", f"/projects/{p['id']}/resources", x.alice,
@@ -246,10 +268,41 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
                                    access_token="t", account_login="bot", webhook_secret_hash="s", connected_by=x.alice["id"],
                                    created_at=iso(), updated_at=iso()))
     tree = call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.bob)
-    assert [(e["name"], e["kind"]) for e in tree["entries"]] == [("src", "dir"), ("README.md", "file")]
+    assert [(e["name"], e["kind"], e.get("size_bytes")) for e in tree["entries"]] == [
+        ("src", "dir", None),
+        ("changed.txt", "file", None),
+        ("empty.txt", "file", 0),
+        ("README.md", "file", 5),
+    ]
+    assert size_queries == [{"project": "grp/app", "ref": "main",
+                             "paths": ["README.md", "empty.txt", "changed.txt"]}]
     raw = x.h.client.get(f"/team/v1/project-resources/{r['id']}/git/content?path=README.md", headers=x.bob["headers"])
     assert raw.content == b"# app" and any("ref=main" in c for c in calls)
     call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.carol, status=404)
+
+
+def test_git_tree_keeps_entries_when_a_blob_size_batch_fails(monkeypatch) -> None:
+    blobs = [{"id": str(i), "path": f"src/{i:03}.txt", "name": f"{i:03}.txt", "type": "blob"}
+             for i in range(102)]
+    batches: list[list[str]] = []
+
+    def list_tree(instance, token, method, path):
+        assert "&ref=release%2Fnext&path=src" in path
+        return blobs[:100] if "&page=1&" in path else blobs[100:]
+
+    def fetch_sizes(instance, token, project, ref, paths, *, timeout):
+        assert ref == "release/next"
+        batches.append(paths)
+        if len(batches) == 1:
+            return {entry["id"]: 1 for entry in blobs[:50]}
+        raise vcs.GitLabHTTPError("metadata unavailable", 503)
+
+    monkeypatch.setattr(vcs, "gitlab_request", list_tree)
+    monkeypatch.setattr(vcs, "gitlab_blob_sizes", fetch_sizes)
+    entries = project_files.git_tree("http://gitlab.x", "t", "grp/app", "release/next", "src")
+    assert batches == [[entry["path"] for entry in blobs[:50]], [entry["path"] for entry in blobs[50:100]]]
+    assert [entry["path"] for entry in entries] == [entry["path"] for entry in blobs]
+    assert [entry.get("size_bytes") for entry in entries] == [1] * 50 + [None] * 52
 
 
 @pytest.mark.parametrize("raw", ["a", "a/b.txt", "中文/文件 名.md"])

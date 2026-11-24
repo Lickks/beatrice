@@ -38,10 +38,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import posixpath
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Iterator
 from urllib.parse import quote, urlparse
 
@@ -82,6 +84,12 @@ KEEP_VERSIONS = 20
 KEEP_DAYS = 90
 #: 数字员工工具一次能读写的大小（base64 进出 MCP）
 MAX_TOOL_BYTES = 20 * 1024 * 1024
+GIT_TREE_PAGE_SIZE = 100
+# GraphQL 查询复杂度随路径数增加，上限与 REST 目录分页分开计算。
+GIT_BLOB_SIZE_BATCH = 50
+GIT_BLOB_SIZE_BUDGET = 10.0
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -533,13 +541,38 @@ def git_tree(instance: str, token: str, project: str, ref: str, path: str) -> li
     if not ref:
         ref = str((vcs.gitlab_request(instance, token, "GET", f"/projects/{pid}") or {}).get("default_branch") or "")
     out: list[dict[str, Any]] = []
+    files: list[tuple[dict[str, Any], str]] = []
     for page in range(1, 11):
-        query = f"?per_page=100&page={page}&ref={quote(ref, safe='')}" + (f"&path={quote(path, safe='')}" if path else "")
+        query = f"?per_page={GIT_TREE_PAGE_SIZE}&page={page}&ref={quote(ref, safe='')}"
+        if path:
+            query += f"&path={quote(path, safe='')}"
         items = vcs.gitlab_request(instance, token, "GET", f"/projects/{pid}/repository/tree{query}") or []
-        out += [{"path": i["path"], "name": i["name"], "kind": "dir" if i["type"] == "tree" else "file"}
-                for i in items if i.get("type") in ("tree", "blob")]
-        if len(items) < 100:
+        for item in items:
+            kind = item.get("type")
+            if kind not in ("tree", "blob"):
+                continue
+            entry = {"path": item["path"], "name": item["name"], "kind": "dir" if kind == "tree" else "file"}
+            out.append(entry)
+            if kind == "blob":
+                files.append((entry, item["id"]))
+        if len(items) < GIT_TREE_PAGE_SIZE:
             break
+    deadline = monotonic() + GIT_BLOB_SIZE_BUDGET
+    for start in range(0, len(files), GIT_BLOB_SIZE_BATCH):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        batch = files[start:start + GIT_BLOB_SIZE_BATCH]
+        try:
+            sizes = vcs.gitlab_blob_sizes(instance, token, project, ref, [entry["path"] for entry, _ in batch],
+                                          timeout=remaining)
+        except TeamError as exc:
+            log.warning("GitLab project file sizes unavailable (%s)", exc.code)
+            break
+        # 分支可能在两次查询之间更新，只采用目录返回的同一 blob 的大小。
+        for entry, oid in batch:
+            if oid in sizes:
+                entry["size_bytes"] = sizes[oid]
     return sorted(out, key=lambda e: (e["kind"] != "dir", e["name"].lower()))
 
 

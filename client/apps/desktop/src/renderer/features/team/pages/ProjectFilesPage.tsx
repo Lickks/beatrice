@@ -323,7 +323,9 @@ export function ProjectFilesPage() {
                   )}
                 </button>
                 <span className="text-xs text-[var(--text-secondary)]">
-                  {entry.kind === 'dir' ? (entry.item_count !== undefined ? t('files.items', { count: entry.item_count }) : '') : formatBytes(entry.size_bytes ?? 0)}
+                  {entry.kind === 'dir'
+                    ? (entry.item_count !== undefined ? t('files.items', { count: entry.item_count }) : '')
+                    : (entry.size_bytes === undefined ? '—' : formatBytes(entry.size_bytes))}
                 </span>
                 <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
                   {shared && entry.kind === 'file' && who(entry)}

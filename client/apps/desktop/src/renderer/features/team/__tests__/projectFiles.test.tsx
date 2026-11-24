@@ -185,9 +185,20 @@ describe('ProjectFilesPage', () => {
   });
 
   it('git is read-only through GitLab; an SSH project only shows where it is', async () => {
-    respond({ '/team/v1/project-resources/rg/git/tree?path=': { entries: [{ path: 'README.md', name: 'README.md', kind: 'file' }] } });
+    respond({
+      '/team/v1/project-resources/rg/git/tree?path=': {
+        entries: [
+          { path: 'README.md', name: 'README.md', kind: 'file', size_bytes: 2048 },
+          { path: 'empty.txt', name: 'empty.txt', kind: 'file', size_bytes: 0 },
+          { path: 'unknown.txt', name: 'unknown.txt', kind: 'file' },
+        ],
+      },
+    });
     renderAt('/team/s1/projects/p1/files?resource=rg');
-    expect(await screen.findByText('README.md')).toBeTruthy();
+    const rows = await screen.findAllByTestId('project-file');
+    expect(within(rows[0]).getByText('2.0 KB')).toBeTruthy();
+    expect(within(rows[1]).getByText('0 B')).toBeTruthy();
+    expect(within(rows[2]).getByText('—')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /files.upload$/ })).toBeNull();
     fireEvent.click(screen.getByText('README.md'));
     expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rg/git/content?path=README.md' });
