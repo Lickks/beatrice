@@ -26,9 +26,10 @@ import {
   type QuickAction,
   type QuickActionComment,
 } from './model';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TeamTip } from '../components/TeamTip';
 
-export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; issueId: string }) {
+export function QuickActionsSection({ spaceId, issueId, compact = false }: { spaceId: string; issueId: string; compact?: boolean }) {
   const { t } = useTranslation('teamQuickActions');
   const { actions, loaded } = useQuickActions(spaceId);
   const [open, setOpen] = useState(true);
@@ -38,7 +39,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
   const [blocked, setBlocked] = useState<QuickAction | null>(null);
 
   if (!loaded || actions.length === 0) return null;
-  const visible = showAll ? actions : actions.slice(0, SIDEBAR_LIMIT);
+  const visible = compact || showAll ? actions : actions.slice(0, SIDEBAR_LIMIT);
   const hidden = actions.length - visible.length;
 
   const run = async (action: QuickAction) => {
@@ -61,11 +62,8 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
     }
   };
 
-  return (
-    <section aria-label={t('section.title')}>
-      <SidebarSectionHeader title={t('section.title')} open={open} onToggle={() => setOpen(!open)} />
-      {open && (
-        <div className="space-y-0.5 pl-2">
+  const actionList = (
+        <div className="space-y-0.5 px-2">
           {visible.map((action) => (
             <TeamTip key={action.id} side="left" text={<ActionTip action={action} />}>
               <button
@@ -96,6 +94,25 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
             </button>
           )}
         </div>
+  );
+
+  return (
+    <section aria-label={t('section.title')}>
+      {compact ? (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={t('section.title')} title={t('section.title')}
+              className="flex size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]">
+              <Zap className="size-3.5" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="max-h-80 overflow-y-auto p-2">{actionList}</PopoverContent>
+        </Popover>
+      ) : (
+        <>
+          <SidebarSectionHeader title={t('section.title')} open={open} onToggle={() => setOpen(!open)} />
+          {open && actionList}
+        </>
       )}
       <ConfirmDialog
         open={blocked !== null}

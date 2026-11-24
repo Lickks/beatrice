@@ -416,3 +416,20 @@ def test_employees_cannot_attach_svn_while_it_is_hidden() -> None:
     r = e.call(token, "project_resource_add", {"project_id": "p", "kind": "svn", "ref": {"host_id": "h", "url": "svn://x/y"}})
     assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS", r.text
     assert r.json()["data"]["schema"]["properties"]["kind"]["enum"] == ["awb", "ssh"]
+
+
+def test_issue_update_description_requires_current_revision() -> None:
+    e = Env()
+    issue = e.issue(description="initial")
+    token, _ = e.token(issue_id=issue["id"])
+    reference = {"issue_id": issue["id"]}
+    initial = e.ok(token, "issue_get", reference)
+    changed = e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"description": "human update"},
+                               headers=e.alice["headers"])
+    assert changed.status_code == 200
+    payload = {**reference, "description": "employee update"}
+    assert e.call(token, "issue_update", payload).status_code == 400
+    assert e.call(token, "issue_update", {**payload, "expected_revision": initial["revision"]}).status_code == 409
+    latest = e.ok(token, "issue_get", reference)
+    assert latest["description"] == "human update"
+    assert e.ok(token, "issue_update", {**payload, "expected_revision": latest["revision"]})["description"] == "employee update"

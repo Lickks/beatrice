@@ -169,6 +169,13 @@ def classify_error(text: str) -> str:
     # 会话号里的数字串（如 …-4030-…）会撞上下面的状态码关键字，先认
     if "no conversation found" in low:
         return "resume_invalid"
+    # An oversized request needs a smaller prompt even if the provider wraps it with HTTP 429.
+    if any(mark in low for mark in ("prompt is too long", "request too large", "context window", "context_length",
+                                    "context length")):
+        return "agent_error.context_overflow"
+    # Providers can describe a per-minute rate limit as a quota without a status code.
+    if re.search(r"\b(?:tpm|rpm|(?:tokens?|requests?) per min(?:ute)?)\b", low) or "token rate limit" in low:
+        return "agent_error.provider_capacity_or_rate_limit"
     # 余额 / 额度不足常带着 403 回来（「403 Insufficient account balance」），先认额度，免得让人去查凭证
     if any(k in low for k in ("quota", "account balance", "insufficient balance", "credit balance", "余额", "额度")) \
             or _has_code(low, "402"):
@@ -179,8 +186,6 @@ def classify_error(text: str) -> str:
         return "agent_error.provider_quota_limit"
     if _has_code(low, "429", "529") or any(k in low for k in ("overloaded", "rate limit", "rate_limit", "capacity")):
         return "agent_error.provider_capacity_or_rate_limit"
-    if any(k in low for k in ("context window", "context_length", "prompt is too long", "context length")):
-        return "agent_error.context_overflow"
     if any(k in low for k in ("model not found", "model_not_found", "does not exist", "unknown model")):
         return "agent_error.model_not_found_or_unavailable"
     # 会话被毒化（#6066：被打断的那轮留下一条空的 assistant 消息，之后每次续接都被网关拒）：归成不能续接，

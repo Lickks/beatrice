@@ -3610,6 +3610,10 @@
           "label": "Snooze notification",
           "description": "Open the notification snooze menu from issue details"
         },
+        "team-undo-inbox": {
+          "label": "Undo inbox archive",
+          "description": "Undo the latest inbox archive while the undo is available."
+        },
         "team-archive-inbox": {
           "label": "Archive notification",
           "description": "Archive the selected inbox notification (restore it in Archived)"

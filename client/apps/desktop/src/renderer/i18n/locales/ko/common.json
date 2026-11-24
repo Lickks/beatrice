@@ -3608,6 +3608,10 @@
           "label": "알림 미루기",
           "description": "작업 상세에서 알림 미루기 메뉴를 엽니다"
         },
+        "team-undo-inbox": {
+          "label": "받은 편지함 보관 취소",
+          "description": "취소할 수 있는 동안 최근에 보관한 알림을 복원합니다."
+        },
         "team-archive-inbox": {
           "label": "알림 보관",
           "description": "받은편지함에서 선택한 알림을 보관합니다(보관됨에서는 복원)"

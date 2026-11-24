@@ -3,6 +3,7 @@
     "title": "受信トレイ"
   },
   "menu": {
+    "archive_all_confirmation": "このチームスペースの受信箱にある通知をすべてアーカイブします。",
     "more": "受信トレイの操作",
     "view_snoozed": "スヌーズ中を表示",
     "view_archived": "アーカイブ済みを表示",
@@ -59,6 +60,7 @@
     "unarchive": "アーカイブを解除"
   },
   "list": {
+    "back_to_inbox": "受信箱に戻る",
     "empty": "通知はありません",
     "archived_title": "アーカイブ済み",
     "archived_empty": "アーカイブ済みの通知はありません",
@@ -206,6 +208,8 @@
       "all": "すべてのアクティビティ"
     },
     "leaving": {
+      "auto_archive_agent_trigger": "エージェントの起動後にアーカイブ",
+      "agent_trigger_description": "デジタル従業員の起動に成功したら、タスクの通知をアーカイブします。",
       "title": "受信トレイから移動",
       "auto_archive": "自分が完了したタスクを自動でアーカイブ",
       "description": "タスクを完了またはキャンセルすると、そのタスクの自分宛て通知をアーカイブします。"
@@ -213,6 +217,7 @@
     "title": "受信トレイの通知",
     "failed": "通知設定を更新できませんでした",
     "groups": {
+      "squad_handoffs": {"label": "チーム内の引き継ぎコメント", "description": "デジタル従業員が作業を引き継いだときに通知します。直接メンションは別に設定できます。"},
       "assignments": {
         "label": "割り当て",
         "description": "タスクに割り当てられた、または解除されたとき"

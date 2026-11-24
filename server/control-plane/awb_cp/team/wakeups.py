@@ -1398,6 +1398,8 @@ class WakeupService:
         chain: list[str] = []
         if task is None:
             if self._acknowledged(session, w, emp.user_id, issue.id, receipts):
+                if w.kind == "event" and w.mode == "once" and not w.condition_json and not timed_out:
+                    enabled = w.enabled
                 for r in receipts:
                     r.processed_at = stamp
                 w.enabled, w.next_fire_at = enabled, next_fire
@@ -2194,7 +2196,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/issues/{issue_id}/wakeups/{wakeup_id}/trigger")
     def trigger_route(issue_id: str, wakeup_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            w = service.trigger(session, load(session, issue_id, user), wakeup_id, user["id"])
+            issue = load(session, issue_id, user)
+            existing = session.get(tm.TeamWakeup, wakeup_id)
+            previous_run_id = existing.last_run_id if existing is not None else None
+            w = service.trigger(session, issue, wakeup_id, user["id"])
+            if w.last_run_id and w.last_run_id != previous_run_id:
+                from awb_cp.team.inbox import archive_on_agent_trigger
+                archive_on_agent_trigger(session, issue, ACTOR_MEMBER, user["id"],
+                                         {"status": "queued", "run_id": w.last_run_id})
             return ok(wakeup_view(session, w))
 
     @router.post("/v1/issues/{issue_id}/wakeups/{wakeup_id}/checkin")

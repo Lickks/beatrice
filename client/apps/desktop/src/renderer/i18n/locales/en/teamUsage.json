@@ -50,6 +50,8 @@
     }
   },
   "leaderboard": {
+    "squads": "Squad usage",
+    "squad": "Squad",
     "title": "By digital employee",
     "empty": "No runs in this period.",
     "employee": "Digital employee",

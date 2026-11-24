@@ -21,7 +21,23 @@ export interface CommentDraft {
   attachments: UploadedBlob[];
   /** 网络结果不明确的对话提交，切走再回来重试同一份输入时沿用。 */
   chatSubmission?: ChatSubmission;
+  commentSubmission?: CommentSubmission;
+  pendingAnnotation?: { annotation: ReplyAnnotation; existing: boolean };
   updatedAt: number;
+}
+
+type CommentSubmissionFields = {
+  content: string;
+  parent_id: string | null;
+  attachment_ids: string[];
+  inline_attachment_ids: string[];
+  suppress_employee_ids: string[];
+  steer_run_ids: string[];
+};
+
+interface CommentSubmission extends CommentSubmissionFields {
+  requestId: string;
+  signature: string;
 }
 
 export interface ChatSubmission {
@@ -50,8 +66,8 @@ const EMPTY: CommentDraft = { content: '', annotations: [], attachments: [], upd
 
 const isBlob = (b: unknown): b is UploadedBlob =>
   typeof b === 'object' && b !== null && typeof (b as UploadedBlob).id === 'string' && typeof (b as UploadedBlob).filename === 'string';
-const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments' | 'chatSubmission'>) =>
-  !d.content.trim() && !d.annotations.length && !d.attachments.length && !d.chatSubmission;
+const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments' | 'chatSubmission' | 'pendingAnnotation' | 'commentSubmission'>) =>
+  !d.content.trim() && !d.annotations.length && !d.attachments.length && !d.chatSubmission && !d.pendingAnnotation && !d.commentSubmission;
 
 function readChatSubmission(value: Partial<ChatSubmission> | undefined): ChatSubmission | undefined {
   if (!value || typeof value.chatId !== 'string' || typeof value.employeeId !== 'string' ||
@@ -70,7 +86,13 @@ function load(): Record<string, CommentDraft> {
       const content = typeof v?.content === 'string' ? v.content : '';
       const attachments = Array.isArray(v?.attachments) ? v.attachments.filter(isBlob) : [];
       const chatSubmission = readChatSubmission(v?.chatSubmission);
-      const draft = { content, annotations, attachments, chatSubmission };
+      const pending = v?.pendingAnnotation;
+      const [annotation] = normalizeReplyAnnotations(pending ? [pending.annotation] : []);
+      const pendingAnnotation = annotation ? { annotation, existing: pending?.existing === true } : undefined;
+      const submission = v?.commentSubmission;
+      const commentSubmission = typeof submission?.requestId === 'string' && typeof submission.signature === 'string'
+        && typeof submission.content === 'string' ? submission : undefined;
+      const draft = { content, annotations, attachments, chatSubmission, pendingAnnotation, commentSubmission };
       if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || isEmpty(draft)) continue;
       out[k] = { ...draft, replyTarget: annotations.length ? v.replyTarget : undefined, updatedAt: v.updatedAt };
     }
@@ -118,6 +140,20 @@ function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
 
 export const commentDrafts = {
   get: (key: string): CommentDraft => all()[key] ?? EMPTY,
+  setCommentSubmission(key: string, signature: string, fields: CommentSubmissionFields): CommentSubmission {
+    const cur = this.get(key);
+    const submission = { ...fields, requestId: crypto.randomUUID(), signature };
+    write(key, { ...cur, commentSubmission: submission });
+    return submission;
+  },
+  clearCommentRequest(key: string, requestId: string) {
+    const cur = this.get(key);
+    if (cur.commentSubmission?.requestId === requestId) write(key, { ...cur, commentSubmission: undefined });
+  },
+  setPendingAnnotation(key: string, pendingAnnotation: CommentDraft['pendingAnnotation']) {
+    const cur = this.get(key);
+    if (cur.pendingAnnotation !== pendingAnnotation) write(key, { ...cur, pendingAnnotation });
+  },
   setContent(key: string, content: string) {
     const cur = this.get(key);
     if (cur.content !== content) write(key, { ...cur, content });

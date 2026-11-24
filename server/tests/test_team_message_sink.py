@@ -150,3 +150,15 @@ def test_temporary_failures_back_off_and_keep_messages(monkeypatch) -> None:
         assert sink.drained() and [m["content"] for m in cp.sent()] == ["hi"]
         assert sink.retry_delay(0.5) == 0.5
         sink.close()
+
+
+def test_run_token_removed_before_message_is_spooled() -> None:
+    cp = FakeCP()
+    token = "synthetic-run-token"
+    sink = MessageSink(cp, "run_redacted", run_token=token)
+    sink.message("text", content=f"The token is {token}")
+    sink.message("tool_result", input={"nested": [token]}, output=f"Output: {token}")
+    sent = _drain(cp, sink)
+    assert len(sent) == 2
+    assert token not in repr(sent)
+    assert "[REDACTED TEAM TOKEN]" in sent[0]["content"]

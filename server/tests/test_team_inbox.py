@@ -801,3 +801,19 @@ def test_inbox_filters_group_notifications_by_type_and_local_received_day() -> N
     assert [row["issue_id"] for row in other_types["items"]] == [third_issue["id"]]
     facets = e.req("GET", f"{base}/facets", e.bob, params=assignment)
     assert facets["received_dates"] == {"today": 1, "last_7_days": 1, "last_30_days": 2}
+
+
+def test_opted_in_assignment_archives_only_the_initiator_notifications() -> None:
+    e = Env()
+    employee = e.employee()
+    issue = e.issue(e.bob)
+    e.req("POST", f"/issues/{issue['id']}/subscribe", e.carol)
+    e.comment(issue["id"], "New discussion")
+    original = {row["id"] for row in e.inbox(e.bob)}
+    assert original
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"auto_archive_agent_trigger": "all"}})
+    e.patch(issue["id"], e.bob, assignee_type="employee", assignee_id=employee)
+    assert not (original & {row["id"] for row in e.inbox(e.bob)})
+    assert any(event["payload"].get("reason") == "agent_triggered" for event in e.events(e.bob["id"]))
+    assert any(row["issue_id"] == issue["id"] for row in e.inbox(e.carol))

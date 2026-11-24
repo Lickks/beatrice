@@ -31,6 +31,7 @@ import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { ActorFace } from '../avatar/ActorAvatar';
+import { useIssueCatalog } from '../issues/catalog';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -340,6 +341,7 @@ function UsageTab({ data, onShowAll }: { data: UsagePageData; onShowAll: () => v
           <Leaderboard rows={data.byEmployee} unpriced={unpriced} />
         )}
       </Card>
+      <SquadUsageCard rows={data.bySquad} />
     </>
   );
 }
@@ -377,6 +379,41 @@ function EmployeeName({ id, name, archived }: { id: string; name: string; archiv
  * 按数字员工：沿用 Multica 的排行榜结构，但使用 Beatrice 现有 Card / SegmentedControl / 主题 token。
  * 当前排序指标同时决定行顺序、独立占比条和高亮列；默认只展示前 10 名，窄窗口保留横向滚动。
  */
+function SquadUsageCard({ rows }: { rows: UsagePageData['bySquad'] }) {
+  const { t } = useTranslation('teamUsage');
+  const catalog = useIssueCatalog();
+  return (
+    <Card title={t('leaderboard.squads')}>
+      {rows.length === 0 ? <p className="text-xs text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p> : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead><tr>
+              <th scope="col" className="py-2 pr-3">{t('leaderboard.squad')}</th>
+              <th scope="col" className="px-2 text-right">{t('leaderboard.runs')}</th>
+              <th scope="col" className="px-2 text-right">{t('leaderboard.tokens')}</th>
+              <th scope="col" className="px-2 text-right">{t('leaderboard.cost')}</th>
+            </tr></thead>
+            <tbody>{rows.map((row) => {
+              const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
+              return <tr key={row.squad_id} className="border-t border-[var(--border-default)]">
+                <td className="max-w-48 py-2 pr-3">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ActorFace type="squad" id={row.squad_id} name={name} />
+                    <span className="truncate" title={name}>{name}</span>
+                  </span>
+                </td>
+                <td className="px-2 text-right tabular-nums">{row.run_count}</td>
+                <td className="px-2 text-right tabular-nums">{fmtTokens(totalTokens(row))}</td>
+                <td className="px-2 text-right tabular-nums">{row.cost_usd > 0 ? fmtCost(row.cost_usd) : '—'}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: boolean }) {
   const { t } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
@@ -716,7 +753,7 @@ function FailedRuns({ title, runs, hidden, onClose }: {
   const section = useRef<HTMLElement>(null);
   const [transcript, setTranscript] = useState<FailedRun | null>(null);
   useEffect(() => {
-    section.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    section.current?.scrollIntoView?.({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }, [title]);
   const parts = HIDDEN_CAUSES.map((cause) => {
     const count = hidden.filter((h) => h.cause === cause).reduce((sum, h) => sum + h.run_count, 0);

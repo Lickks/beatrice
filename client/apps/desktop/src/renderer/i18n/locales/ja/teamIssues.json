@@ -68,6 +68,7 @@
     "none": "優先度なし"
   },
   "assignee": {
+    "recent": "よく選ぶ担当者",
     "none": "担当者なし",
     "members": "メンバー",
     "employees": "デジタル社員",
@@ -358,7 +359,7 @@
     "duplicateMarked": "{{who}}がこのイシューを{{identifier}}の重複としてマークしました",
     "duplicateUnmarked": "{{who}}がこのイシューの{{identifier}}との重複マークを解除しました",
     "duplicateUnmarkedTo": "{{who}}がこのイシューの{{identifier}}との重複マークを解除し、「{{status}}」に移動しました",
-    "duplicateUnmarkedDeleted": "重複マークを解除しました。{{identifier}}は削除されています",
+    "duplicateUnmarkedDeleted": "元のタスクが削除されたため、重複リンクを解除しました。",
     "duplicateAdded": "{{who}}が{{identifier}}をこのイシューの重複としてマークしました",
     "duplicateRemoved": "{{who}}が{{identifier}}のこのイシューとの重複マークを解除しました",
     "count": "{{count}}件のアクティビティ",

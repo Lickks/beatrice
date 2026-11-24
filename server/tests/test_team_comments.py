@@ -392,3 +392,14 @@ def test_mentions_in_code_are_examples_not_mentions() -> None:
     assert parse_mentions(f"{tick * 2}x{tick * 2} {mention}") != []
     assert parse_mentions(f"{tick * 2}{mention}{tick * 2}") == []
     assert [m.id for m in parse_mentions(f"> {mention}")] == ["e1"]
+
+
+def test_comment_retry_returns_receipt_without_repeating_creation() -> None:
+    e = Env()
+    payload = {"content": "once", "request_id": "comment-submit-1"}
+    first, retry = e.post(**payload), e.post(**payload)
+    assert retry["id"] == first["id"] and retry["details"] is None
+    assert [name for name, _ in e.bus].count("comment.created") == 1
+    conflict = e.comment(content="different", request_id=payload["request_id"])
+    assert conflict.status_code == 409
+    assert e.post(**{**payload, "request_id": "comment-submit-2"})["id"] != first["id"]

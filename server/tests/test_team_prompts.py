@@ -255,7 +255,7 @@ def test_comment_prompt_cold_single_thread() -> None:
     prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=c))["prompt"]
     assert ("[NEW COMMENT] Another agent (Max) just left a new comment. Focus on THIS comment — do not confuse it with "
             "previous ones:\n\n> line one\n> line two\n\n") in prompt
-    assert 'Start by running `call_tool(name="issue_get", args={"issue_id": "S-1"})` to understand your task, then decide how to proceed.' in prompt
+    assert 'Read the issue with `call_tool(name="issue_get", args={"issue_id": "S-1"})` in the same turn as the independent comment reads below.' in prompt
     assert f'Triggering thread: `call_tool(name="issue_comment_list", args={{"issue_id": "S-1", "thread": "{c}", "tail": 30, "compact": true}})`' in prompt
     assert "Post your reply as a comment — always use the trigger comment ID below, do NOT reuse parent values" in prompt
     assert f'"parent": "{c}"' in prompt

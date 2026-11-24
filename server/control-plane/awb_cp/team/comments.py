@@ -32,7 +32,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Header, Query
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
@@ -42,6 +42,7 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     ROLE_ADMIN,
     ROLE_OWNER,
+    TeamConflict,
     TeamContext,
     TeamError,
     TeamForbidden,
@@ -54,6 +55,7 @@ from awb_cp.team.core import (
     ok,
     publish,
     require_member,
+    sha256_hex,
     user_dependency,
 )
 from awb_cp.team.issues import (
@@ -107,7 +109,7 @@ def comment_views(session: Session, comments: list[tm.TeamComment]) -> list[dict
         "source_run_id": c.source_run_id,
         "quick_action_id": c.quick_action_id,
         "suppressed_employee_ids": c.suppressed_employee_ids_json or [],
-        "details": c.details_json or None,
+        "details": {k: v for k, v in (c.details_json or {}).items() if k != "_submission"} or None,
         "revision": int(c.revision),
         "deleted_at": c.deleted_at,
         "created_at": c.created_at,
@@ -168,7 +170,8 @@ def timeline(session: Session, issue: tm.TeamIssue, cursor: str | None = None, *
         comments.extend(session.scalars(select(C).where(C.issue_id == issue.id, C.id.in_(roots))))
     entries = _comment_entries(session, comments)
     entries.extend({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
-                    "actor_id": a.actor_id, "action": a.action, "details": a.details_json or {},
+                    "actor_id": a.actor_id, "action": a.action,
+                    "details": access.redact_deleted_activity_issue(session, a.action, a.details_json or {}),
                     "created_at": a.created_at} for a in page if isinstance(a, A))
     entries = [entry for entry in entries if entry["type"] != "activity" or
                access.activity_visible(session, issue.space_id, entry["action"], entry["details"], principals)]
@@ -237,7 +240,7 @@ def create_comment(
     inline_attachment_ids: list[str] | None = None,
     suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
     run_id: str | None = None, outcomes: list[Any] | None = None, quick_action_id: str | None = None,
-    details: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None, request_id: str | None = None,
 ) -> tm.TeamComment:
     """发评论或回复。``quick_action_id`` 只给快捷操作（第 16 项）服务端内部用，客户端不能设。``parent_id`` 必须同任务；在已解决的讨论里回复会自动重开。
     ``attachment_ids`` 是先上传好的 blob id；带附件时不插话（运行中的一轮只收文字，照 Multica）。
@@ -246,6 +249,27 @@ def create_comment(
     text = _content(content)
     if type not in COMMENT_TYPES:
         raise TeamError(f"type must be one of {', '.join(COMMENT_TYPES)}", "team_comment_invalid")
+    comment_id = new_id("tcmt")
+    fingerprint = None
+    if request_id is not None:
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+            raise TeamError("request_id must be a nonempty string of at most 128 characters", "team_comment_invalid")
+        session.refresh(issue, with_for_update=True)
+        access.require_issue(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
+        scope = json.dumps([issue.id, actor_type, actor_id, request_id], separators=(",", ":"))
+        comment_id = f"tcmt_{sha256_hex(scope)[:32]}"
+        fingerprint = sha256_hex(json.dumps(
+            [text, type, parent_id, attachment_ids or [], inline_attachment_ids or [],
+             suppress_employee_ids or [], steer_run_ids or []], separators=(",", ":"),
+        ))
+        previous = session.get(tm.TeamComment, comment_id, with_for_update=True)
+        if previous is not None:
+            submission = (previous.details_json or {}).get("_submission") or {}
+            if previous.deleted_at or submission.get("fingerprint") != fingerprint:
+                raise TeamConflict("request_id has already been used", "team_comment_request_conflict")
+            if outcomes is not None:
+                outcomes.extend(submission.get("outcomes") or [])
+            return previous
     root: tm.TeamComment | None = None
     if parent_id:
         parent = session.get(tm.TeamComment, parent_id)
@@ -254,7 +278,7 @@ def create_comment(
         root = session.get(tm.TeamComment, parent.thread_root_id)
     now = iso()
     comment = tm.TeamComment(
-        id=new_id("tcmt"), issue_id=issue.id, space_id=issue.space_id, author_type=actor_type, author_id=actor_id,
+        id=comment_id, issue_id=issue.id, space_id=issue.space_id, author_type=actor_type, author_id=actor_id,
         content=text, type=type, parent_id=parent_id or None, source_run_id=run_id, quick_action_id=quick_action_id,
         suppressed_employee_ids_json=list(suppress_employee_ids or []), revision=1, created_at=now, updated_at=now,
         **({"details_json": details} if details else {}),
@@ -280,10 +304,14 @@ def create_comment(
                      actor_id=actor_id, run_id=run_id)
     from awb_cp.team.skill_selection import explicit_skill_ids
     can_steer = not linked and not (actor_type == ACTOR_MEMBER and explicit_skill_ids(text))
+    receipts = outcomes if outcomes is not None else []
     ctx.bus.emit(session, "comment.created", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
                  suppress_employee_ids=list(suppress_employee_ids or []),
                  steer_run_ids=list(steer_run_ids or []) if can_steer else [], steer_allowed=can_steer, run_id=run_id,
-                 outcomes=outcomes if outcomes is not None else [])
+                 outcomes=receipts)
+    if fingerprint:
+        comment.details_json = {**(comment.details_json or {}),
+                                "_submission": {"fingerprint": fingerprint, "outcomes": receipts}}
     return comment
 
 
@@ -505,7 +533,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/issues/{issue_id}/comments")
     def create_comment_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                             user: dict = Depends(current_user)):
+                             user: dict = Depends(current_user),
+                             idempotency_key: str | None = Header(default=None)):
         outcomes: list[Any] = []
         ctype = str(body.get("type") or "comment")
         if ctype not in AUTHORABLE_TYPES:
@@ -519,6 +548,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 inline_attachment_ids=_str_list(body.get("inline_attachment_ids")),
                 suppress_employee_ids=_str_list(body.get("suppress_employee_ids")),
                 steer_run_ids=_str_list(body.get("steer_run_ids")), outcomes=outcomes,
+                request_id=idempotency_key if idempotency_key is not None else body.get("request_id"),
             )
             return ok({**comment_view(session, comment), "trigger_outcomes": outcomes})
 

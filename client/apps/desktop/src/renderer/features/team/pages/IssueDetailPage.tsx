@@ -72,7 +72,7 @@ import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issu
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { JumpToLatest } from '../issues/detail/JumpToLatest';
-import { IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
+import { AssigneeField, IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
 import { IssueSidebarLayout } from '../issues/detail/IssueSidebarLayout';
 import { SidebarSubIssues } from '../issues/detail/SidebarSubIssues';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
@@ -91,6 +91,7 @@ import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
 import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
+import { StatusPicker } from '../issues/pickers';
 import { rememberRecent } from '../search/recent';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
@@ -562,6 +563,14 @@ export function IssueDetailBody({
     <TeamPage
       title={breadcrumb}
       aside={peek ? undefined : aside}
+      collapsedAsideActions={!tight && (
+        <>
+          <StatusPicker value={issue.status} projectId={issue.project_id} issue={issue}
+            onChange={(status, handoff) => void changeProps({ status }, handoff)} />
+          <AssigneeField issue={issue} onChange={changeProps} className="max-w-28" />
+          <QuickActionsSection spaceId={spaceId} issueId={issue.id} compact />
+        </>
+      )}
       embedded={Boolean(peek)}
       // 对话开着时属性栏收进「属性」按钮（点了浮出来），任务详情 + 对话两栏
       asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}

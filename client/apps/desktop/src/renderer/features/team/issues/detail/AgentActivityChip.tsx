@@ -15,7 +15,9 @@ import { cn } from '@/lib/utils';
 import { STATE } from '../../stateColors';
 import { HoverCard } from '../../components/HoverCard';
 import { ShimmerText } from '../../components/motion';
-import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../../avatar/ActorAvatar';
+import { useIssueCatalog } from '../catalog';
+import { executionActors } from '../executionActors';
 import { isActiveRun, type TeamRun } from '../types';
 import { EXECUTION_LOG_ID, runElapsedMs, useNow } from './runTime';
 import { jumpToRun } from './timelineNav';
@@ -76,6 +78,8 @@ function ActivityRows({ issueId, people, now }: { issueId: string; people: Activ
 export function AgentActivityChip({ issueId, runs }: { issueId: string; runs: readonly TeamRun[] }) {
   const { t } = useTranslation('teamIssues');
   const people = activeEmployees(runs);
+  const catalog = useIssueCatalog();
+  const actors = executionActors(runs.filter((run) => isActiveRun(run) && run.status !== 'deferred'), catalog);
   const now = useNow(people.length > 0);
   if (people.length === 0) return null;
   const working = people.some((p) => p.working);
@@ -108,8 +112,9 @@ export function AgentActivityChip({ issueId, runs }: { issueId: string; runs: re
         onClick={() => openRun(issueId, people[0]!.run)}
       >
         <AvatarStack size="xs">
-          {people.slice(0, 3).map((p) => (
-            <ActorAvatar key={p.id} name={p.name} type="employee" id={p.id} className={p.working ? undefined : 'opacity-50'} />
+          {actors.slice(0, 3).map((actor) => (
+            <ActorFace key={`${actor.type}:${actor.id}`} name={actor.name} type={actor.type}
+              id={actor.id} className={actor.working ? undefined : 'opacity-50'} />
           ))}
         </AvatarStack>
         <ShimmerText active={working} className="min-w-0 truncate">{label}</ShimmerText>

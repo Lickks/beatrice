@@ -50,6 +50,8 @@
     }
   },
   "leaderboard": {
+    "squads": "小隊用量",
+    "squad": "小隊",
     "title": "按數字員工",
     "empty": "這段時間沒有運行。",
     "employee": "數字員工",

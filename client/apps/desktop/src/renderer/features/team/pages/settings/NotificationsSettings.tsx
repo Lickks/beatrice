@@ -23,6 +23,7 @@ export const NOTIFICATION_GROUPS = [
   'assignments',
   'status_changes',
   'comments',
+  'squad_handoffs',
   'mentions',
   'updates',
   'agent_activity',
@@ -30,9 +31,9 @@ export const NOTIFICATION_GROUPS = [
   'new_issues',
 ] as const;
 
-type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies' | 'auto_archive_completed';
+type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies' | 'auto_archive_completed' | 'auto_archive_agent_trigger';
 const isEnabled = (prefs: NotificationPrefs, key: PrefKey) =>
-  (prefs[key] ?? (key === 'status_changes' ? 'muted' : 'all')) === 'all';
+  (prefs[key] ?? (key === 'status_changes' || key === 'auto_archive_agent_trigger' ? 'muted' : 'all')) === 'all';
 
 export function NotificationsSettings() {
   const { t } = useTranslation('teamInbox');
@@ -67,7 +68,7 @@ export function NotificationsSettings() {
     }
   };
   const toggle = (key: PrefKey, enabled: boolean) =>
-    save(key, enabled ? (key === 'status_changes' ? 'all' : undefined) : 'muted');
+    save(key, enabled ? (key === 'status_changes' || key === 'auto_archive_agent_trigger' ? 'all' : undefined) : 'muted');
 
   return (
     <SettingsTab>
@@ -118,6 +119,15 @@ export function NotificationsSettings() {
             <Switch checked={isEnabled(prefs ?? {}, 'auto_archive_completed')} disabled={!prefs}
               aria-label={t('settings.leaving.auto_archive')}
               onCheckedChange={(checked) => void toggle('auto_archive_completed', checked)} />
+          </div>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('settings.leaving.auto_archive_agent_trigger')}</div>
+              <div className="text-12 text-muted-foreground">{t('settings.leaving.agent_trigger_description')}</div>
+            </div>
+            <Switch checked={isEnabled(prefs ?? {}, 'auto_archive_agent_trigger')} disabled={!prefs}
+              aria-label={t('settings.leaving.auto_archive_agent_trigger')}
+              onCheckedChange={(checked) => void toggle('auto_archive_agent_trigger', checked)} />
           </div>
           <button type="button" className="w-full px-4 py-3 text-left text-13 hover:bg-[var(--surface-hover)]"
             onClick={() => navigate(teamPath(spaceId, 'inbox?view=archived'))}>

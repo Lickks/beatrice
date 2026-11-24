@@ -3,6 +3,7 @@
     "title": "收件箱"
   },
   "menu": {
+    "archive_all_confirmation": "将此团队空间收件箱中的全部活跃通知移到「已归档」。",
     "more": "收件箱操作",
     "view_snoozed": "查看已延后",
     "view_archived": "查看已归档",
@@ -59,6 +60,7 @@
     "unarchive": "取消归档"
   },
   "list": {
+    "back_to_inbox": "返回收件箱",
     "empty": "暂无通知",
     "archived_title": "已归档",
     "archived_empty": "暂无已归档通知",
@@ -206,6 +208,8 @@
       "all": "全部动态"
     },
     "leaving": {
+      "auto_archive_agent_trigger": "触发员工后归档",
+      "agent_trigger_description": "成功叫数字员工处理任务后，把该任务在你的收件箱中归档。",
       "title": "移出收件箱",
       "auto_archive": "自动归档我完成的任务",
       "description": "你完成或取消任务时，归档你在该任务上的通知。"
@@ -213,6 +217,7 @@
     "title": "收件箱通知",
     "failed": "更新通知设置失败",
     "groups": {
+      "squad_handoffs": {"label": "小队交接评论", "description": "接收小队里数字员工交接工作的通知。直接提及由单独的设置控制。"},
       "assignments": {
         "label": "分配",
         "description": "你被分配或取消分配某个任务时"

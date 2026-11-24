@@ -73,6 +73,7 @@ export function TeamPage({
   count,
   refreshing = false,
   actions,
+  collapsedAsideActions,
   aside,
   asideCollapseKey,
   asideMinPage = ASIDE_MIN_PAGE,
@@ -96,6 +97,7 @@ export function TeamPage({
   /** 有数据、正在后台重取：标题图标 300ms 后换成转圈（只对 icon 页头有效） */
   refreshing?: boolean;
   actions?: ReactNode;
+  collapsedAsideActions?: ReactNode;
   aside?: ReactNode;
   /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
   asideCollapseKey?: string;
@@ -252,6 +254,7 @@ export function TeamPage({
         )}
         {(actions || showToggle) && (
           <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+            {!asideShown && aside && collapsedAsideActions}
             {actions}
             {showToggle && (
               <button
@@ -309,6 +312,7 @@ export function TeamPage({
           <div
             ref={dockRef}
             data-testid="aside-dock"
+            inert={!docked}
             className={cn(
               'relative flex shrink-0 overflow-hidden',
               motion && !resize.isDragging && 'transition-[width] duration-[var(--motion-base)] ease-[var(--motion-ease-move)]',

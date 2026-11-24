@@ -60,6 +60,7 @@ export function useCommentAnnotations({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [selection, setSelection] = useState<CapturedSelection | null>(null);
   const [editor, setEditor] = useState<{ annotation: ReplyAnnotation; existing: boolean } | null>(null);
+  const restored = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [anchors, setAnchors] = useState<Anchor[]>([]);
   const annotations = useDraftAnnotations(draftKey);
@@ -74,15 +75,32 @@ export function useCommentAnnotations({
   const highlightName = `team-annotation-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
 
   const close = useCallback(() => {
+    commentDrafts.setPendingAnnotation(draftKey, undefined);
+    restored.current = false;
     setSelection(null);
     setEditor(null);
     setError(null);
-  }, []);
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!enabled || !cardRef.current) return;
+    const pending = commentDrafts.get(draftKey).pendingAnnotation;
+    if (!pending) return;
+    const source = findAnnotationSource(cardRef.current, pending.annotation.sourceCommentId);
+    const range = source && annotationRange(source, pending.annotation);
+    if (source && range) {
+      restored.current = true;
+      setSelection({ ...pending.annotation, range, root: source });
+      setEditor(pending);
+    }
+  }, [draftKey, enabled]);
 
   const capture = () => {
     if (!enabled || !cardRef.current) return;
     const captured = captureCommentSelection(cardRef.current, window.getSelection());
     if (captured && sourcesRef.current.some((s) => s.id === captured.sourceCommentId)) {
+      commentDrafts.setPendingAnnotation(draftKey, undefined);
+      restored.current = false;
       setSelection(captured);
       setEditor(null);
       setError(null);
@@ -171,6 +189,7 @@ export function useCommentAnnotations({
     if (!root || !range || !annotation) return false;
     (range.startContainer.parentElement ?? root).scrollIntoView?.({ block: 'center' });
     setSelection({ ...annotation, range, root });
+    restored.current = false;
     setEditor({ annotation, existing: true });
     setError(null);
     return true;
@@ -194,6 +213,7 @@ export function useCommentAnnotations({
     if (quote.length > MAX_ANNOTATION_QUOTE_LENGTH || (!duplicate && annotationsRef.current.length >= MAX_REPLY_ANNOTATIONS)) {
       return setError(limitError(quote));
     }
+    restored.current = false;
     setEditor({
       annotation: duplicate ?? {
         id: crypto.randomUUID(),
@@ -276,14 +296,16 @@ export function useCommentAnnotations({
               <div className="flex w-64 max-w-[calc(100vw-26px)] flex-col gap-1">
                 <textarea
                   ref={inputRef}
-                  autoFocus
+                  autoFocus={!restored.current}
                   value={editing.note}
                   rows={Math.min(4, Math.max(1, editing.note.split('\n').length))}
                   aria-label={t('annotation.noteLabel')}
                   placeholder={t('annotation.notePlaceholder')}
                   className="w-full resize-none rounded bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-placeholder)]"
                   onChange={(e) => {
-                    setEditor({ ...editor!, annotation: { ...editing, note: e.target.value } });
+                    const pending = { ...editor!, annotation: { ...editing, note: e.target.value } };
+                    setEditor(pending);
+                    commentDrafts.setPendingAnnotation(draftKey, pending);
                     setError(null);
                   }}
                   onKeyDown={(e) => {

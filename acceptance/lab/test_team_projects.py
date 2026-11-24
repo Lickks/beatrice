@@ -315,7 +315,7 @@ def test_progress_and_delete_keeps_issues(me: Node, space: str, project: str, tm
     must(me, "PATCH", f"/issues/{issues[0]}", {"status": "done"})
     must(me, "PATCH", f"/issues/{issues[1]}", {"status": "cancelled"})
     got = must(me, "GET", f"/projects/{project}")
-    assert (got["done_count"], got["issue_count"]) == (2, 3)
+    assert (got["done_count"], got["issue_count"], got["cancelled_count"]) == (1, 3, 1)
     must(me, "POST", f"/projects/{project}/resources", {"kind": "awb", "ref": {"source": "git",
                                                                             "git_url": "https://gitlab.example/acc/app.git"}})
 

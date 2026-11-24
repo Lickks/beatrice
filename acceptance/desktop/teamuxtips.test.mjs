@@ -127,8 +127,7 @@ test(acc.case('D-2070', '收件箱选中一条任务已完成的通知，详情�
   assert.equal(await tip.first().locator('kbd').innerText(), 'E', '提示框里没有键帽「E」');
   await page.keyboard.press('e');
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="inbox-row"]').length === 0, null, { timeout: 15_000 });
-  await press(page.getByTestId('inbox-list-pane').getByRole('button', { name: '收件箱操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '查看已归档', exact: true }));
+  await press(page.getByRole('button', { name: '已归档', exact: true }));
   await inboxRows().first().waitFor();
 });
 

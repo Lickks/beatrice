@@ -442,15 +442,28 @@ class _SpoolQueue:
             pass
 
 
+def _redact_run_token(value: Any, token: str) -> Any:
+    if not token:
+        return value
+    if isinstance(value, str):
+        return value.replace(token, "[REDACTED TEAM TOKEN]")
+    if isinstance(value, list):
+        return [_redact_run_token(item, token) for item in value]
+    if isinstance(value, dict):
+        return {_redact_run_token(key, token): _redact_run_token(item, token) for key, item in value.items()}
+    return value
+
+
 class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
     先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。
 
     发送失败时队列原样保留、按指数退避重发；控制面明确说运行不在了（404 / 410）就停发，不再重送。"""
 
-    def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None) -> None:
+    def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None, run_token: str = "") -> None:
         self.cp = cp
         self.run_id = run_id
+        self._run_token = run_token
         spool_path = (Path(spool_dir) / f"messages-{run_id[-12:]}-{uuid.uuid4().hex[:8]}.ndjson"
                       if spool_dir is not None else None)
         #: 待重发消息：内存最多 SPOOL_MEMORY_LIMIT_BYTES，超出按序落到文件。
@@ -483,7 +496,7 @@ class MessageSink:
             return
         self._seq += 1
         self._buf.append({"seq": self._seq, "type": self._pending[0], "tool": "", "call_id": "",
-                          "content": self._pending[1], "input": None, "output": "", "output_truncated": False})
+                          "content": _redact_run_token(self._pending[1], self._run_token), "input": None, "output": "", "output_truncated": False})
         self._pending = None
 
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
@@ -500,9 +513,10 @@ class MessageSink:
             else:
                 self._seal_pending()
                 self._seq += 1
-                output, truncated = tool_output_preview(output)
+                output, truncated = tool_output_preview(_redact_run_token(output, self._run_token))
                 self._buf.append({"seq": self._seq, "type": type, "tool": tool, "call_id": call_id,
-                                  "content": content, "input": input, "output": output,
+                                  "content": _redact_run_token(content, self._run_token),
+                                  "input": _redact_run_token(input, self._run_token), "output": output,
                                   "output_truncated": truncated})
             if not self._first_visible:
                 self._first_visible = True
@@ -629,7 +643,7 @@ class RawEventSink(MessageSink):
         self._acked_seq = 0
         self._interaction_count = 0
         self._acked_interactions = 0
-        super().__init__(cp, run_id, spool_dir=None)
+        super().__init__(cp, run_id, spool_dir=None, run_token=str(payload.get("run_token") or ""))
 
     def _loop(self) -> None:
         # First output after idle leads immediately; later ordinary events share
@@ -719,13 +733,14 @@ class RawEventSink(MessageSink):
             self._seq += 1
             self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
                 "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
-                "direction": direction, "event": event,
+                "direction": direction, "event": _redact_run_token(event, self._run_token),
                 "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
         self._wake.set()
 
     def interaction(self, request_id: Any, kind: str, request: dict[str, Any], *, status: str) -> None:
         with self._lock:
-            self._interaction_buf.append({"request_id": request_id, "kind": kind, "request": request,
+            self._interaction_buf.append({"request_id": request_id, "kind": kind,
+                                          "request": _redact_run_token(request, self._run_token),
                                           "status": status})
             self._interaction_count += 1
         self._wake.set()
@@ -941,7 +956,8 @@ class RunExecution(threading.Thread):
         spool_dir = spool() if callable(spool) else None
         sink = (RawEventSink(self.runner.cp, self.payload, spool_dir=spool_dir)
                 if self.payload.get("chat_id")
-                else MessageSink(self.runner.cp, self.run_id, spool_dir=spool_dir))
+                else MessageSink(self.runner.cp, self.run_id, spool_dir=spool_dir,
+                                 run_token=str(self.payload.get("run_token") or "")))
         self.sink = sink
         if isinstance(sink, RawEventSink):
             sink.on_delivery_error = self.cancel
@@ -1156,6 +1172,9 @@ class RunExecution(threading.Thread):
     def _report_final(self, kind: str, body: dict[str, Any]) -> None:
         """完成 / 失败上报：控制面连不上、限流、5xx 时退避重发，别为一次网络抖动整轮重跑。
         重发期间运行仍是 running 状态报在长轮询里，控制面不会判它丢了；控制面按运行号幂等接收。"""
+        token = str(self.payload.get("run_token") or "")
+        body = {key: value if key == "run_token" else _redact_run_token(value, token)
+                for key, value in body.items()}
         deadline = time.monotonic() + FINAL_REPORT_RETRY_SEC
         attempt = 0
         while True:

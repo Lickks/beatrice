@@ -397,6 +397,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       aria-label={t('peek.panel')}
       data-issue-peek=""
       data-state={presence.state}
+      inert={presence.state === 'closed'}
       onAnimationEnd={(e) => {
         presence.onAnimationEnd(e);
         enter.onAnimationEnd(e);
@@ -406,7 +407,11 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       {enter.entered && (
         <Suspense fallback={null}>
           <div key={shownId} className="team-swap flex min-h-0 flex-1 flex-col">
-            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: close }} />
+            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: () => {
+              const neighbor = position?.nextId ?? position?.prevId;
+              if (neighbor) open(neighbor);
+              else close();
+            } }} />
           </div>
         </Suspense>
       )}

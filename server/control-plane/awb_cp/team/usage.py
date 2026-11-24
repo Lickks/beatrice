@@ -52,7 +52,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.pricing import price, run_cost
-from awb_cp.team.runs import run_view
+from awb_cp.team.runs import run_view, usage_squad_id
 
 RESTRICTED = "__restricted__"
 TERMINAL = ("completed", "failed", "cancelled")
@@ -215,6 +215,22 @@ def by_employee(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
         rows.append({"employee_id": emp_id, "name": emp.name if emp else "",
                      "archived": bool(emp and emp.archived_at), **_done(acc)})
     return sorted(rows, key=lambda r: (-r["cost_usd"], -r["run_count"], r["name"]))
+
+
+def by_squad(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> list[dict[str, Any]]:
+    principals = access.member(user_id)
+    hidden = restricted_ids(session, space_id, user_id, (run.employee_id for run in runs))
+    buckets: dict[str, dict[str, Any]] = defaultdict(_empty)
+    for run in runs:
+        squad_id = usage_squad_id(session, run)
+        if squad_id and run.employee_id not in hidden and access.allows_run(session, run, principals):
+            _add(buckets[squad_id], run)
+    rows = []
+    for squad_id, acc in buckets.items():
+        squad = session.get(tm.TeamSquad, squad_id)
+        if squad is not None and squad.space_id == space_id:
+            rows.append({"squad_id": squad_id, **_done(acc)})
+    return sorted(rows, key=lambda row: (-row["cost_usd"], -row["run_count"], row["squad_id"]))
 
 
 def employee_activity(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str,
@@ -381,6 +397,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     # 用量页一次要的全部图表：窗口内的运行只读一遍，几张图共用
     space_route("overview", lambda s, runs, sid, uid, zone: {
         "daily": daily(runs, zone), "by_employee": by_employee(s, runs, sid, uid),
+        "by_squad": by_squad(s, runs, sid, uid),
         "failures_daily": failures_daily(runs, zone), "failures_by_employee": failures_by_employee(s, runs, sid, uid),
         "failed_runs": failed_runs(s, runs, sid, uid)})
     space_route("employee-activity", lambda s, runs, sid, uid, zone: employee_activity(s, runs, sid, uid, zone))

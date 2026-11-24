@@ -333,6 +333,7 @@ export interface TeamRunContextReceipt {
 
 export interface TeamRun {
   id: string;
+  usage_squad_id?: string | null;
   restricted?: boolean;
   space_id: string;
   employee_id: string;

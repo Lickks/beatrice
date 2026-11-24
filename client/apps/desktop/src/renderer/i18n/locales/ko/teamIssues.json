@@ -68,6 +68,7 @@
     "none": "우선순위 없음"
   },
   "assignee": {
+    "recent": "자주 선택한 담당자",
     "none": "담당자 없음",
     "members": "멤버",
     "employees": "디지털 직원",
@@ -358,7 +359,7 @@
     "duplicateMarked": "{{who}}이(가) 이 이슈를 {{identifier}}의 중복으로 표시했습니다",
     "duplicateUnmarked": "{{who}}이(가) 이 이슈의 {{identifier}} 중복 표시를 해제했습니다",
     "duplicateUnmarkedTo": "{{who}}이(가) 이 이슈의 {{identifier}} 중복 표시를 해제하고 {{status}}(으)로 이동했습니다",
-    "duplicateUnmarkedDeleted": "중복 표시를 해제했습니다. {{identifier}}은(는) 삭제되었습니다.",
+    "duplicateUnmarkedDeleted": "원래 작업이 삭제되어 중복 링크를 해제했습니다.",
     "duplicateAdded": "{{who}}이(가) {{identifier}}을(를) 이 이슈의 중복으로 표시했습니다",
     "duplicateRemoved": "{{who}}이(가) {{identifier}}의 중복 표시를 해제했습니다",
     "count": "활동 {{count}}건",

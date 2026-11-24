@@ -129,7 +129,7 @@ function normalizeView(view: ProjectView): ProjectView {
 const sortValue = (field: SortField) => (p: TeamProject): string | number | null => {
   if (field === 'priority') return PRIORITY_ORDER[p.priority] ?? 0;
   if (field === 'status') return STATUS_ORDER[p.status] ?? 0;
-  if (field === 'progress') return p.issue_count > 0 ? p.done_count / p.issue_count : -1;
+  if (field === 'progress') return p.issue_count > p.cancelled_count ? p.done_count / (p.issue_count - p.cancelled_count) : -1;
   if (field === 'created_at') return Date.parse(p.created_at);
   if (field === 'last_activity_at') return Date.parse(p.last_activity_at ?? p.created_at);
   if (field === 'start_date' || field === 'due_date') return p[field];
@@ -632,7 +632,7 @@ export function ProjectsPage() {
                         {inline(statusPicker(p))}
                         <RunSignals signal={signals.get(p.id)} />
                       </span>
-                      <ProgressBar done={p.done_count} total={p.issue_count} wide />
+                      <ProgressBar done={p.done_count} total={p.issue_count - p.cancelled_count} wide />
                       <span className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-secondary)]">
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">{inline(leadPicker(p, lead))}</span>
                         {inline(priorityPicker(p, true))}
@@ -720,7 +720,7 @@ export function ProjectsPage() {
                           </td>
                           {show('progress') && (
                             <td className={td}>
-                              <ProgressRing done={p.done_count} total={p.issue_count} />
+                              <ProgressRing done={p.done_count} total={p.issue_count - p.cancelled_count} />
                             </td>
                           )}
                           {show('lead') && (

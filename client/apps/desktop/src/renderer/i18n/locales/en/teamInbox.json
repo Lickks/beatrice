@@ -3,6 +3,7 @@
     "title": "Inbox"
   },
   "menu": {
+    "archive_all_confirmation": "This moves all active notifications in this team space to Archived.",
     "more": "Inbox actions",
     "view_snoozed": "View snoozed",
     "view_archived": "View archived",
@@ -59,6 +60,7 @@
     "unarchive": "Unarchive"
   },
   "list": {
+    "back_to_inbox": "Back to inbox",
     "empty": "No notifications",
     "archived_title": "Archived",
     "archived_empty": "No archived notifications",
@@ -206,6 +208,8 @@
       "all": "All activity"
     },
     "leaving": {
+      "auto_archive_agent_trigger": "Archive after starting an agent",
+      "agent_trigger_description": "Archive your task notifications when you successfully start a digital employee.",
       "title": "Leaving the inbox",
       "auto_archive": "Automatically archive issues I complete",
       "description": "Archive your notifications on an issue when you complete or cancel it."
@@ -213,6 +217,7 @@
     "title": "Inbox notifications",
     "failed": "Failed to update notification settings",
     "groups": {
+      "squad_handoffs": {"label": "Squad handoff comments", "description": "Notify me when digital employees hand work off in a squad. Direct mentions are controlled separately."},
       "assignments": {
         "label": "Assignments",
         "description": "When you are assigned or unassigned from an issue"

@@ -521,9 +521,10 @@ export function CommentComposer({
         onSent?.(comment);
         return;
       }
-      const body = composeAnnotatedReply(linked, annotations);
-      // 停止并重新开始：先停掉那次运行再发（照 Multica useStopRunsBeforeSend）；预览还没跟上输入时不停
-      if (action === 'restart' && activeRun && preview?.body === composeAnnotatedReply(markdown, annotations)) {
+      const signature = JSON.stringify([markdown, annotations, files, replyParent ?? null]);
+      const previous = draft.commentSubmission?.signature === signature ? draft.commentSubmission : undefined;
+      // 重试沿用首次的评论与运行目标。网络中断后，原运行可能已经结束。
+      if (!previous && action === 'restart' && activeRun && preview?.body === composeAnnotatedReply(markdown, annotations)) {
         try {
           await teamApi.post(`/team/v1/runs/${activeRun.id}/cancel`);
         } catch {
@@ -531,13 +532,18 @@ export function CommentComposer({
           return;
         }
       }
-      const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
-        content: body,
+      const submission = previous ?? commentDrafts.setCommentSubmission(draftKey, signature, {
+        content: composeAnnotatedReply(linked, annotations),
         parent_id: replyParent ?? null,
         ...files,
         suppress_employee_ids: [...suppressed],
         steer_run_ids: activeRun && action === 'steer' && !attachmentIds.length && !inlineIds.length ? [activeRun.id] : [],
       });
+      const { requestId, signature: _signature, ...fields } = submission;
+      const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
+        ...fields, request_id: requestId,
+      });
+      commentDrafts.clearCommentRequest(draftKey, requestId);
       const current = commentDrafts.get(draftKey);
       const noNewParts = current.annotations === annotations && current.attachments === draft.attachments;
       if (latestMd.current === markdown && noNewParts) {

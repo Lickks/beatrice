@@ -343,6 +343,8 @@ class TriggerService:
             delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
             context=context,
         )
+        from awb_cp.team.inbox import archive_on_agent_trigger
+        archive_on_agent_trigger(session, change.issue, change.actor_type, change.actor_id, result)
         if result.get("reason") == "ssh_disabled":
             # 派单被 SSH 开关拦下：任务时间线留一条，告诉大家这次为什么没启动
             record_activity(session, space_id=change.issue.space_id, issue_id=change.issue.id,
@@ -689,6 +691,8 @@ class TriggerService:
                     originator_user_id=originator,
                     delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None,
                 )
+            from awb_cp.team.inbox import archive_on_agent_trigger
+            archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:
                 outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
 

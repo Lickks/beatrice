@@ -34,6 +34,8 @@ import { useFailure } from './detail/RunFailureNotice';
 import { IssueMergeRequests } from './IssueMergeRequests';
 import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
+import { isBlocked, unblockText } from './unblock';
+import { executionActors } from './executionActors';
 import { DatePicker, isOverdue } from '@/components/ui/date-picker';
 import {
   DropZone,
@@ -173,13 +175,14 @@ export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
   const working = !!employees?.length;
-  const rows: Pick<RunningRun, 'employee_id' | 'employee_name' | 'status' | 'started_at' | 'created_at'>[] = runs?.length
+  const rows: Pick<RunningRun, 'employee_id' | 'employee_name' | 'status' | 'started_at' | 'created_at' | 'usage_squad_id'>[] = runs?.length
     ? runs
     : (employees ?? []).map((e) => ({ employee_id: e.id, employee_name: e.name, status: 'running' }));
   if (!working && !rows.length) return null;
   const shown: WorkingEmployee[] = working
     ? employees!
     : [...new Map(rows.map((r) => [r.employee_id, { id: r.employee_id, name: r.employee_name }])).values()];
+  const actors = executionActors(rows, catalog);
   const nameOf = (id: string, fallback: string) => catalog.actorName('employee', id) || fallback;
   const label = working ? t('working.badge') : t('activity.queued');
   const running = rows.filter((r) => activityState(r) === 'running').length;
@@ -221,8 +224,8 @@ export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[
       >
         <span className="flex" aria-hidden>
           <AvatarStack size="xs">
-            {shown.slice(0, 3).map((e) => (
-              <ActorFace key={e.id} name={e.name} type="employee" id={e.id} />
+            {actors.slice(0, 3).map((actor) => (
+              <ActorFace key={`${actor.type}:${actor.id}`} name={actor.name} type={actor.type} id={actor.id} />
             ))}
           </AvatarStack>
         </span>
@@ -763,7 +766,9 @@ export const IssueRow = memo(function IssueRow({
       >
         {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
-        <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+        <span title={isBlocked(issue.status) && issue.unblock ? unblockText(t, issue.unblock) : undefined}>
+          <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+        </span>
         <span className="min-w-0 flex-1 truncate" title={issue.title}>
           {issue.title}
         </span>
@@ -1614,6 +1619,11 @@ const IssueCard = memo(function IssueCard({
             <PriorityIcon priority={issue.priority} />
           ))}
         {issue.identifier}
+        {isBlocked(issue.status) && issue.unblock && (
+          <span title={unblockText(t, issue.unblock)}>
+            <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+          </span>
+        )}
         <span className="flex-1" />
         <WorkingBadge employees={working} runs={activity} />
       </span>

@@ -48,7 +48,7 @@ import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
 import { canDeleteIssue } from './deletePermission';
 import { PriorityIcon, StatusIcon } from './icons';
-import { issueStatusChoices, matches, PRIORITIES, useAssigneeOptions, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
+import { issueStatusChoices, matches, PRIORITIES, useAssigneeOptions, useRecordAssigneePick, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue, TeamRun } from './types';
 
@@ -444,6 +444,7 @@ function AssigneeSubMenu({
 }) {
   const { t } = useTranslation('teamIssues');
   const options = useAssigneeOptions();
+  const recordPick = useRecordAssigneePick();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
@@ -452,6 +453,7 @@ function AssigneeSubMenu({
   const pick = (o: PickerOption) => {
     if (o.disabled) return;
     if (o.value === 'none') return void change({ assignee_type: null, assignee_id: null });
+    if (o.value !== current) recordPick(o.value);
     const [kind, ...rest] = o.value.split(':');
     void change({ assignee_type: kind, assignee_id: rest.join(':') });
   };

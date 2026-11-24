@@ -117,9 +117,9 @@ def test_progress_counts_done_and_cancelled_including_custom_terminal_status() -
         add_issue(x, n, status, p["id"])
     add_issue(x, 9, "done", None)
     got = call(x, "GET", f"/projects/{p['id']}", x.alice)
-    assert (got["issue_count"], got["done_count"]) == (5, 3)
+    assert (got["issue_count"], got["done_count"], got["cancelled_count"]) == (5, 2, 1)
     listed = call(x, "GET", "/spaces/tsp/projects", x.alice)[0]
-    assert (listed["issue_count"], listed["done_count"]) == (5, 3)
+    assert (listed["issue_count"], listed["done_count"], listed["cancelled_count"]) == (5, 2, 1)
 
 
 def _blob(x, user, space: str, name: str) -> str:

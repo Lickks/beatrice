@@ -56,7 +56,16 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
     let fade = 0;
     let frames = 0;
     let last = -1;
+    let stableFrames = 0;
+    let cancelled = false;
+    const userEvents = ['wheel', 'touchstart', 'pointerdown'] as const;
+    const cancel = () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+    for (const event of userEvents) document.addEventListener(event, cancel, { capture: true, passive: true });
     const tick = () => {
+      if (cancelled) return;
       // id 可能来自地址栏，不拼进选择器
       const el = [...document.querySelectorAll<HTMLElement>('[data-comment-id]')].find((x) => x.dataset.commentId === commentId);
       if (!el) {
@@ -75,15 +84,15 @@ export function useCommentLanding(commentId: string | null | undefined, ready: b
       const e = el.getBoundingClientRect();
       const top = Math.max(0, box.scrollTop + (e.top - c.top) - (box.clientHeight - e.height) / 2);
       box.scrollTop = top;
-      if (Math.abs(top - last) > 1 && ++frames < MAX_FRAMES) {
-        last = top;
-        raf = requestAnimationFrame(tick);
-      }
+      stableFrames = Math.abs(top - last) <= 1 ? stableFrames + 1 : 0;
+      last = top;
+      if (stableFrames < 3 && ++frames < MAX_FRAMES) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(fade);
+      for (const event of userEvents) document.removeEventListener(event, cancel, true);
     };
   }, [commentId, ready, attempt]);
   return highlighted;

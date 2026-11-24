@@ -373,7 +373,7 @@ export function AutopilotDetailPage() {
   const showLatestFailure = () => {
     const latest = history.find((r) => r.status === 'failed');
     if (latest) setExpanded(latest.id);
-    document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   };
   const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
   const cols = narrow ? 5 : 6;

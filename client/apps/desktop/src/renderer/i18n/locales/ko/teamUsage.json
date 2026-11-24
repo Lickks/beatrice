@@ -50,6 +50,8 @@
     }
   },
   "leaderboard": {
+    "squads": "스쿼드 사용량",
+    "squad": "스쿼드",
     "title": "디지털 직원별",
     "empty": "이 기간에는 실행이 없습니다.",
     "employee": "디지털 직원",

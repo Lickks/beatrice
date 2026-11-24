@@ -136,6 +136,7 @@ export function Collapse({ open, animateResize = false, className, innerClassNam
       <div
         ref={bodyRef}
         aria-hidden={!expanded || undefined}
+        inert={!expanded}
         className={cn(
           'min-h-0 overflow-hidden',
           animateResize && 'flow-root',

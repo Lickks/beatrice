@@ -3608,6 +3608,10 @@
           "label": "延后通知",
           "description": "在任务详情中打开通知延后菜单"
         },
+        "team-undo-inbox": {
+          "label": "撤销收件箱归档",
+          "description": "在撤销有效期内撤销最近一次收件箱归档。"
+        },
         "team-archive-inbox": {
           "label": "归档通知",
           "description": "归档收件箱里选中的通知（在「已归档」里是恢复）"

@@ -600,12 +600,12 @@ def _apply_fields(
     new: dict[str, Any] = {}
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     if "title" in f:
-        title = str(f["title"] or "").strip()
+        title = str(f["title"] or "").replace("\x00", "").strip()
         if not title:
             raise _bad("title is required")
         new["title"] = check_len(title, "title", 512, "team_issue_invalid")
     if "description" in f:
-        new["description"] = check_len(str(f["description"] or ""), "description", LONG_TEXT_MAX,
+        new["description"] = check_len(str(f["description"] or "").replace("\x00", ""), "description", LONG_TEXT_MAX,
                                        "team_issue_invalid")
     if "status" in f:
         new["status"] = _status_key(session, issue.space_id, f["status"])
@@ -1489,7 +1489,7 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
     session.execute(delete(tm.TeamSubscriber).where(tm.TeamSubscriber.issue_id == issue.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "issue", tm.TeamPin.item_id == issue.id))
     now = iso()
-    gone = {"original_id": issue.id, "original_identifier": identifier(session, issue), "reason": "original_deleted"}
+    gone = {"reason": "original_deleted"}
     for dup in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.duplicate_of_issue_id == issue.id)):
         was_live = live_duplicate_of(dup)
         dup.duplicate_of_issue_id = None
@@ -1553,8 +1553,14 @@ def _created_by_user(user_id: str) -> Any:
 
 
 def _my_work(space_id: str, user_id: str) -> Any:
-    I = tm.TeamIssue
-    return or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id), _involved(space_id, user_id))
+    I, E, S = tm.TeamIssue, tm.TeamEmployee, tm.TeamSquad
+    employees = select(E.user_id).where(E.space_id == space_id, E.owner_id == user_id)
+    squads = select(S.id).where(S.space_id == space_id, S.leader_id.in_(employees))
+    return or_(
+        (I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
+        (I.assignee_type == ACTOR_EMPLOYEE) & I.assignee_id.in_(employees),
+        (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads),
+    )
 
 
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,

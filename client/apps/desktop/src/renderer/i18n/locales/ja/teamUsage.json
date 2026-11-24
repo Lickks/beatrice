@@ -50,6 +50,8 @@
     }
   },
   "leaderboard": {
+    "squads": "チームの使用量",
+    "squad": "チーム",
     "title": "デジタル社員別",
     "empty": "この期間に実行はありません。",
     "employee": "デジタル社員",

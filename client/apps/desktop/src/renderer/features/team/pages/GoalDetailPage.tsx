@@ -149,7 +149,7 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
   const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState({ props: true, progress: true, usage: true });
   const toggle = (k: keyof typeof open) => setOpen((o) => ({ ...o, [k]: !o[k] }));
-  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   const dim = (text: ReactNode) => <span className="text-[var(--text-secondary)]">{text}</span>;
 
   const days = goal.due_date && goal.status === 'running' ? daysUntil(goal.due_date) : null;

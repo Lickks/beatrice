@@ -274,8 +274,7 @@ test(acc.case('D-1280', '收件箱选中一条通知，详情头的「标记为�
   await press(done);
   await until(async () => (await rows().count()) === 0, '点「标记为已完成」后这一行没消失');
   await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`, { token: me.token })).status === 'done', '任务没变成已完成');
-  await press(page.getByTestId('inbox-list-pane').getByRole('button', { name: '收件箱操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '查看已归档', exact: true }));
+  await press(page.getByRole('button', { name: '已归档', exact: true }));
   await until(async () => (await rows().count()) === 1, '「已归档」里看不到它');
 });
 

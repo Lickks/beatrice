@@ -178,6 +178,19 @@ def _issue_project(session: Session, issue_id: Any) -> str | None:
     return issue.project_id if issue else None
 
 
+def redact_deleted_activity_issue(session: Session, action: str, details: dict[str, Any]) -> dict[str, Any]:
+    if action in ("duplicate_marked", "duplicate_unmarked"):
+        prefix = "original"
+    elif action in ("duplicate_added", "duplicate_removed"):
+        prefix = "duplicate"
+    else:
+        return details
+    ref = details.get(f"{prefix}_id")
+    if ref and session.get(tm.TeamIssue, ref) is not None:
+        return details
+    return {key: value for key, value in details.items() if key not in (f"{prefix}_id", f"{prefix}_identifier")}
+
+
 def activity_projects(session: Session, action: str, details: dict[str, Any]) -> set[str]:
     projects = set(details.get("scope_project_ids") or ())
     if action == "project_changed":
@@ -265,6 +278,17 @@ _RUN_STATUS_EVENTS = frozenset({"run:queued", "run:dispatched", "run:running", "
                                "run:completed", "run:failed", "run:cancelled"})
 
 
+def _redact_event_activity(session: Session, event: dict[str, Any]) -> dict[str, Any]:
+    if event["type"] != "activity:created":
+        return event
+    payload = event["payload"]
+    entry = payload.get("entry")
+    if not isinstance(entry, dict):
+        return event
+    details = redact_deleted_activity_issue(session, entry.get("action") or "", entry.get("details") or {})
+    return {**event, "payload": {**payload, "entry": {**entry, "details": details}}}
+
+
 def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """事务内解析受众，提交后再推。无名单的私有项目没有内容接收者。"""
     P, M, S = tm.TeamProject, tm.TeamProjectMember, tm.TeamMember
@@ -279,6 +303,9 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
         current = private.setdefault(pid, set())
         if uid:
             current.add(uid)
+    events = [
+        _redact_event_activity(session, event) for event in events
+    ]
     for event in events:
         for project_id, members in event.get("_deleted_projects", {}).items():
             private[project_id] = set(members)
