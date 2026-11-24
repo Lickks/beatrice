@@ -120,7 +120,7 @@ def test_publish_list_withdraw_permissions(env: Env) -> None:
     assert env.publish(ids, env.dave).status_code == 404  # 团队空间外
     tpl = env.publish(ids).json()["result"]
     assert tpl["summary"] == {"skills": 1, "employees": 2, "squads": 1, "workflows": 1, "autopilots": 1,
-                              "quick_actions": 0, "labels": 0, "views": 0}
+                              "quick_actions": 0, "labels": 0, "skill_labels": 0, "views": 0}
     types = [e["type"] for e in env.h.delivered if e["space_id"] == env.src]
     assert "template:published" in types
     # 任何登录的真人都看得见（dave 不在任何团队空间）
@@ -297,10 +297,11 @@ def test_preview_lists_existing_needs_and_employee_runtime(env: Env) -> None:
     assert pv["version"] == 1
     assert items["s1"]["existing_id"] == skill and items["e2"]["existing_id"] is None
     assert (items["e1"]["engine"], items["e1"]["env_keys"]) == ("claude", ["GITLAB_TOKEN"])
-    assert items["q1"]["needs"] == ["e1"] and items["a1"]["needs"] == ["q1"] and "e2" in items["w1"]["needs"]
+    assert items["e1"]["needs"] == ["s1"] and set(items["q1"]["needs"]) == {"e1", "e2"}
+    assert items["a1"]["needs"] == ["q1"] and "e2" in items["w1"]["needs"]
     assert [o["id"] for o in pv["existing"]["skill"]] == [skill] and pv["existing"]["employee"] == []
     detail = env.req("GET", f"/templates/{tpl['id']}", env.dave)
-    assert detail["needs"]["q1"] == ["e1"] and detail["source_ids"]["employee_ids"] == [ids["lead"], ids["dev"]]
+    assert set(detail["needs"]["q1"]) == {"e1", "e2"} and detail["source_ids"]["employee_ids"] == [ids["lead"], ids["dev"]]
 
 
 def test_preview_and_install_only_offer_accessible_target_projects(env: Env) -> None:
@@ -356,6 +357,12 @@ def test_install_items_are_validated(env: Env) -> None:
                  json={"space_id": env.dst, "items": {**items, "e1": {"action": "skip"}}})
     assert (r.status_code, r.json()["code"], r.json()["data"]) == (
         400, "template_dependency_skipped", {"key": "q1", "needs": ["e1"]})
+    for skipped, dependent in [("s1", "e1"), ("e2", "q1")]:
+        overrides = {skipped: {"action": "skip"}, "w1": {"action": "skip"}}
+        response = env.call("POST", f"/templates/{tpl['id']}/install", env.carol,
+                            json={"space_id": env.dst, "items": {**items, **overrides}})
+        assert (response.status_code, response.json()["code"], response.json()["data"]) == (
+            400, "template_dependency_skipped", {"key": dependent, "needs": [skipped]})
     assert code(**{k: {"action": "skip"} for k in items}) == (400, "template_nothing_to_install")
     with env.h.ctx.session() as s:
         assert s.scalars(select(tm.TeamTemplateInstall)).all() == []
@@ -429,6 +436,28 @@ def test_undo_removes_unused_and_keeps_used(env: Env) -> None:
     assert (items["e1"]["conflict"], items["w1"]["conflict"]) == (False, True)
 
 
+def test_undo_keeps_active_squad_members_with_their_skills_and_labels(env: Env) -> None:
+    ids = env.build()
+    label = env.req("POST", f"/spaces/{env.src}/labels", json={
+        "name": "Review", "color": "#125678", "resource_type": "skill"})
+    env.req("POST", f"/skills/{ids['skill']}/labels", json={"label_id": label["id"]})
+    tpl = env.publish(ids, skill_label_ids=[label["id"]], workflow_ids=[], autopilot_ids=[]).json()["result"]
+    install = env.req("POST", f"/templates/{tpl['id']}/install",
+                      json={"space_id": env.dst, "items": env.items(tpl["id"])})
+    created = install["created"]
+    squad = created["squads"][0]["id"]
+    env.req("POST", f"/spaces/{env.dst}/autopilots", json={
+        "title": "Uses the new squad", "description": "Review", "assignee_type": "squad",
+        "assignee_id": squad, "execution_mode": "create_issue"})
+    undo = env.req("POST", f"/template-installs/{install['install_id']}/undo")
+    assert undo["removed"] == []
+    assert {i["id"] for i in undo["kept"]} == {i["id"] for entries in created.values() for i in entries}
+    assert {m["member_id"] for m in env.req("GET", f"/squads/{squad}/members")} == {
+        e["id"] for e in created["employees"]}
+    skill = created["skills"][0]["id"]
+    assert [item["id"] for item in env.req("GET", f"/skills/{skill}/labels")] == [created["skill_labels"][0]["id"]]
+
+
 def test_undo_keeps_employee_with_runs(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids, employee_ids=[ids["dev"]], skill_ids=[], squad_ids=[], workflow_ids=[],
@@ -475,6 +504,7 @@ def test_existing_template_installs_original_snapshot_then_republishes_with_curr
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
     old = {kind: tpl["content"][kind] for kind in ("skills", "employees", "squads")}
+    old["skills"] = [{k: v for k, v in skill.items() if k != "label_keys"} for skill in old["skills"]]
     old_steps = [{**step, "handler": {"type": "none"}} if step["handler"]["type"] == "member" else step
                  for step in tpl["content"]["workflows"][0]["steps"]]
     old.update(
@@ -515,7 +545,7 @@ def test_existing_template_installs_original_snapshot_then_republishes_with_curr
             assert (bad.status_code, bad.json()["code"]) == (400, "template_invalid")
     next_version = env.req("POST", f"/templates/{tpl['id']}/versions", json={"name": "New", "skill_ids": [ids["skill"]]})
     assert next_version["version"] == 2 and set(next_version["content"]) == {
-        "skills", "employees", "squads", "autopilots", "workflows", "labels", "quick_actions", "views"}
+        "skills", "employees", "squads", "autopilots", "workflows", "labels", "skill_labels", "quick_actions", "views"}
     [record] = env.req("GET", f"/spaces/{env.dst}/template-installs")
     assert (record["template_version"], record["latest_version"]) == (1, 2)
     assert {"project", "goal"} <= {i["kind"] for i in record["items"]}
@@ -525,6 +555,28 @@ def test_existing_template_installs_original_snapshot_then_republishes_with_curr
     with env.h.ctx.session() as s:
         assert s.get(tm.TeamGoal, goal["id"]) is None
         assert s.get(tm.TeamWorkflow, flow["id"]) is None
+
+
+def test_snapshot_without_skill_labels_installs_without_reading_live_source_labels(env: Env) -> None:
+    base = f"/spaces/{env.src}"
+    skill = env.req("POST", base + "/skills", json={"name": "review"})["id"]
+    tpl = env.req("POST", base + "/templates", json={"name": "Old template", "skill_ids": [skill]})
+    with env.h.ctx.session() as session:
+        row = session.get(tm.TeamTemplate, tpl["id"])
+        old_content = {k: v for k, v in row.content_json.items() if k != "skill_labels"}
+        old_content["skills"] = [{k: v for k, v in item.items() if k != "label_keys"} for item in old_content["skills"]]
+        row.content_json = old_content
+        row.summary_json = {k: len(v) for k, v in old_content.items()}
+        row.source_ids_json = {"skill_ids": [skill]}
+
+    added = env.req("POST", base + "/labels", json={"name": "Later", "color": "#112233", "resource_type": "skill"})
+    env.req("POST", f"/skills/{skill}/labels", json={"label_id": added["id"]})
+    install = env.req("POST", f"/templates/{tpl['id']}/install",
+                      json={"space_id": env.dst, "items": env.items(tpl["id"])})
+    assert [s["name"] for s in install["created"]["skills"]] == ["review"]
+    local_id = install["created"]["skills"][0]["id"]
+    assert env.req("GET", f"/skills/{local_id}/labels") == []
+    assert env.req("GET", f"/templates/{tpl['id']}")["content"] == old_content
 
 
 def test_publish_new_version(env: Env) -> None:

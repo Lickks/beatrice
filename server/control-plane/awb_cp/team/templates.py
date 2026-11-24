@@ -53,9 +53,9 @@ from awb_cp.team.core import (
 from awb_cp.team.statuses import BUILTIN_CATEGORY
 
 #: 快照里的对象种类（顺序即安装顺序：被引用的先建）
-KINDS = ("skills", "employees", "squads", "workflows", "labels", "quick_actions", "views", "autopilots")
+KINDS = ("skill_labels", "skills", "employees", "squads", "workflows", "labels", "quick_actions", "views", "autopilots")
 PREFIX = {"employees": "e", "skills": "s", "squads": "q", "projects": "p", "autopilots": "a", "goals": "g",
-          "workflows": "w", "labels": "l", "quick_actions": "qa", "views": "v"}
+          "workflows": "w", "labels": "l", "skill_labels": "sl", "quick_actions": "qa", "views": "v"}
 #: kind → (表, 主键列, 名称列)
 MODEL = {
     "employees": (tm.TeamEmployee, "user_id", "name"),
@@ -65,14 +65,15 @@ MODEL = {
     "autopilots": (tm.TeamAutopilot, "id", "title"),
     "workflows": (tm.TeamWorkflow, "id", "name"),
     "quick_actions": (tm.TeamQuickAction, "id", "name"),
+    "skill_labels": (tm.TeamLabel, "id", "name"),
     "labels": (tm.TeamLabel, "id", "name"),
     "views": (tm.TeamIssueView, "id", "name"),
     "goals": (tm.TeamGoal, "id", "title"),
 }
 #: 能「用本空间已有的」接上的种类；自动化只能新建或不装
 LEGACY_KINDS = ("skills", "employees", "squads", "projects", "autopilots", "goals")
-USABLE = ("skills", "employees", "squads", "workflows", "labels", "quick_actions", "views")
-NAME_LIMITS = {"workflows": 64, "quick_actions": 32, "labels": 64, "views": 80}
+USABLE = ("skill_labels", "skills", "employees", "squads", "workflows", "labels", "quick_actions", "views")
+NAME_LIMITS = {"workflows": 64, "quick_actions": 32, "labels": 64, "skill_labels": 64, "views": 80}
 MAX_NAME = 128
 #: 和桌面「发布模板」弹窗的输入上限一致
 MAX_DESCRIPTION = 2000
@@ -120,8 +121,8 @@ def _object_scope(kind: str, space_id: str, principals: access.Principals) -> An
         return access.project_reference(space_id, tm.TeamAutopilot.project_id, principals)
     if kind == "workflows":
         return tm.TeamWorkflow.is_default.is_(False)
-    if kind == "labels":
-        return tm.TeamLabel.resource_type == "issue"
+    if kind in template_extras.LABEL_TYPES:
+        return tm.TeamLabel.resource_type == template_extras.LABEL_TYPES[kind]
     if kind == "quick_actions":
         return (tm.TeamQuickAction.visibility == "public") & (tm.TeamQuickAction.status == "active")
     if kind == "views":
@@ -181,10 +182,13 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
         return {"type": a_type, "key": ref(kind, a_id, by_kind, by_row, required=True)}
 
     content: dict[str, Any] = {kind: [] for kind in KINDS}
+    skill_labels = skills._labels(session, [s.id for s in rows["skills"]])
     for s in rows["skills"]:
         files = session.scalars(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == s.id)
                                 .order_by(tm.TeamSkillFile.path))
         content["skills"].append({"key": keys[("skills", s.id)], "name": s.name, "description": s.description,
+                                  "label_keys": [ref("skill_labels", label["id"], "skills", s, required=True)
+                                                 for label in skill_labels.get(s.id, [])],
                                   "content": s.content, "files": [{"path": f.path, "content": f.content} for f in files]})
     for e in rows["employees"]:
         mounted = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
@@ -212,7 +216,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
         })
     for wf in rows["workflows"]:
         content["workflows"].append(_workflow_snapshot(session, wf, keys[("workflows", wf.id)], ref))
-    for kind in ("quick_actions", "labels", "views"):
+    for kind in ("quick_actions", "labels", "skill_labels", "views"):
         for obj in rows[kind]:
             content[kind].append(template_extras.snapshot(session, kind, obj, keys, ref, principals,
                                                          content["workflows"]))
@@ -354,8 +358,14 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
     def put(key: str, refs: list[Any]) -> None:
         out[key] = list(dict.fromkeys(r for r in refs if r))
 
+    for skill in content.get("skills") or []:
+        if skill.get("label_keys"):
+            put(skill["key"], skill["label_keys"])
+    for employee in content.get("employees") or []:
+        if employee.get("skill_keys"):
+            put(employee["key"], employee["skill_keys"])
     for q in content.get("squads") or []:
-        put(q["key"], [q.get("leader_key")])
+        put(q["key"], [q.get("leader_key"), *(m.get("employee_key") for m in q.get("members") or [])])
     for a in content.get("autopilots") or []:
         put(a["key"], [(a.get("assignee") or {}).get("key")])
     if "workflows" in _install_kinds(content):
@@ -524,11 +534,17 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
     for _, choice in employee_choices:
         employees._require_model_listed(catalogs[choice["engine"]], choice["model"])
 
+    for obj, choice in todo("skill_labels"):
+        label_id = template_extras.install(ctx, session, "skill_labels", space_id, user_id, obj, choice, ids, principals)
+        done("skill_labels", obj["key"], label_id)
+
     for s, c in todo("skills"):
         # 第 29 项的版本在 create_skill 里写（REST 新建同一入口）
         row = skills.create_skill(session, space_id=space_id, creator_id=user_id, name=c["name"],
                                   description=s["description"], content=s["content"],
                                   files={f["path"]: f["content"] for f in s.get("files") or []})
+        for label_id in dict.fromkeys(ids[k] for k in s.get("label_keys") or []):
+            skills.set_label(session, row, label_id, True, actor_type=ACTOR_MEMBER, actor_id=user_id)
         done("skills", s["key"], row.id)
 
     for e, c in employee_choices:
@@ -542,7 +558,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
             "max_concurrent": int(e["max_concurrent"]), "custom_env_json": c["env"], "mcp_config_json": {},
         }
         row = employees._create(ctx, session, space_id=space_id, owner_id=user_id, fields=fields,
-                                skill_ids=list(dict.fromkeys(ids[k] for k in e.get("skill_keys") or [] if k in ids)))
+                                skill_ids=list(dict.fromkeys(ids[k] for k in e.get("skill_keys") or [])))
         done("employees", e["key"], row.user_id, username=session.get(cm.User, row.user_id).username)
 
     for q, c in todo("squads"):
@@ -760,6 +776,10 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
         squads.delete_squad(session, ctx, q, user_id)
 
     doomed: list[str] = []
+    active_squad_members = set(session.scalars(select(tm.TeamSquadMember.member_id).join(
+        tm.TeamSquad, tm.TeamSquad.id == tm.TeamSquadMember.squad_id).where(
+            tm.TeamSquad.space_id == rec.space_id, tm.TeamSquad.archived_at.is_(None),
+            tm.TeamSquadMember.member_type == ACTOR_EMPLOYEE)))
     for _k, e in rows("employees"):
         if e.deleted_at:
             continue
@@ -767,8 +787,8 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
                   busy(ACTOR_EMPLOYEE, e.user_id) or
                   ("leads_squad" if _count(session, tm.TeamSquad, tm.TeamSquad.leader_id == e.user_id,
                                            tm.TeamSquad.archived_at.is_(None)) else None))
-        if reason:
-            note(kept, "employees", e, reason)
+        if reason or e.user_id in active_squad_members:
+            note(kept, "employees", e, reason or "in_use")
         else:
             doomed.append(e.user_id)
 
@@ -782,6 +802,10 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
             continue
         note(removed, "skills", s)
         skills.delete_skill(session, s, actor_type=ACTOR_MEMBER, actor_id=user_id)
+
+    for _, label in rows("skill_labels"):
+        reason = template_extras.undo(session, "skill_labels", label, user_id)
+        note(kept if reason else removed, "skill_labels", label, reason)
 
     return removed, kept, doomed
 
@@ -1053,14 +1077,14 @@ def _register_tools(ctx: TeamContext) -> None:
         return _owner_role(session, ident)[0]
 
     @tool("template_list", "Templates in the company-wide template library: name, description, how many of each "
-          "kind (employees, skills, squads, workflows, labels, quick actions, shared views, autopilots) it has, version and install count.", {})
+          "kind (employees, skills, squads, workflows, task labels, Skill labels, quick actions, shared views, autopilots) it has, version and install count.", {})
     def template_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         rows = session.scalars(select(tm.TeamTemplate).where(tm.TeamTemplate.status == "published")
                                .order_by(tm.TeamTemplate.updated_at.desc()))
         return {"templates": [template_view(session, r) for r in rows]}
 
     @tool("template_get", "One template with its full content snapshot; objects refer to each other by template "
-          "keys (e1, s1, q1, w1, l1, qa1, v1, a1). needs lists, per key, the keys it cannot be installed without.",
+          "keys (e1, s1, q1, w1, l1, sl1, qa1, v1, a1). needs lists, per key, the keys it cannot be installed without.",
           {"template_id": template_ref}, ("template_id",))
     def template_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return template_view(session, _published(session, args["template_id"], reader(session, ident)), detail=True)
@@ -1078,8 +1102,8 @@ def _register_tools(ctx: TeamContext) -> None:
           "skip (not installed) or use (mapped onto a reusable object here by id). "
           "Created items get the suggested name unless names gives one. Created employees all use engine / model / "
           "effort; env gives their environment variable values by employee key. Autopilots arrive paused. "
-          "Fails with template_dependency_skipped if a kept "
-          "item needs a skipped one. Owner / admin only.",
+          "Fails with template_dependency_skipped if a "
+          "new item needs a skipped one. Reused objects keep their own dependencies. Owner / admin only.",
           {"template_id": template_ref,
            "engine": _p("string", "Engine for created employees", enum=["claude", "codex"]),
            "model": _p("string", "Model id from that engine's catalog, for created employees"),

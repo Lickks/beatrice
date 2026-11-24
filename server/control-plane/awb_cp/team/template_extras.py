@@ -14,6 +14,9 @@ from awb_cp.team.core import ACTOR_MEMBER, TeamContext, TeamError, publish
 from awb_cp.team.statuses import BUILTIN_KEYS
 
 
+LABEL_TYPES = {"labels": "issue", "skill_labels": "skill"}
+
+
 def _bad(message: str) -> TeamError:
     return TeamError(message, "template_invalid")
 
@@ -135,9 +138,9 @@ def _property_values(prop: tm.TeamProperty, values: list, actor: Callable, *, in
 def snapshot(session: Session, kind: str, row: Any, keys: dict, ref: Callable,
              principals: access.Principals, workflow_items: Iterable[dict] = ()) -> dict:
     item = {"key": keys[(kind, row.id)], "name": row.name}
-    if kind == "labels":
-        if row.resource_type != "issue":
-            raise _bad("only issue labels can be published")
+    if kind in LABEL_TYPES:
+        if row.resource_type != LABEL_TYPES[kind]:
+            raise _bad("label resource type does not match the template item")
         return {**item, "color": row.color, "description": row.description}
     if kind == "quick_actions":
         if row.visibility != "public" or row.status != "active":
@@ -200,10 +203,10 @@ def needs(obj: dict) -> list[str]:
 
 def install(ctx: TeamContext, session: Session, kind: str, space_id: str, user_id: str, obj: dict,
             choice: dict, ids: dict[str, str], principals: access.Principals) -> str:
-    if kind == "labels":
+    if kind in LABEL_TYPES:
         return issues.create_label(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id,
                                    fields={"name": choice["name"], "color": obj["color"],
-                                           "description": obj["description"], "resource_type": "issue"}).id
+                                           "description": obj["description"], "resource_type": LABEL_TYPES[kind]}).id
     if kind == "quick_actions":
         return quick_actions.create_quick_action(session, space_id, user_id, {
             "name": choice["name"], "visibility": "public", "prompt": obj["prompt"], "description": obj["description"],
@@ -263,9 +266,14 @@ def undo(session: Session, kind: str, row: Any, user_id: str) -> str | None:
         quick_actions._emit(session, "quick_action:deleted", row, user_id)
         session.delete(row)
     else:
-        assert kind == "labels"
-        assigned = select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id == row.id)
-        if session.scalar(assigned) or _view_filters_contain(session, row.space_id, row.id, ("label",)):
+        if kind == "skill_labels":
+            assigned = select(tm.TeamSkillLabel.skill_id).where(tm.TeamSkillLabel.label_id == row.id)
+        else:
+            assert kind == "labels"
+            assigned = select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id == row.id)
+            if _view_filters_contain(session, row.space_id, row.id, ("label",)):
+                return "in_use"
+        if session.scalar(assigned):
             return "in_use"
         session.delete(row)
         publish(session, "label:deleted", {"label_id": row.id}, space_id=row.space_id,
