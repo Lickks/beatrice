@@ -60,6 +60,8 @@ export interface ClaudeSubscriptionUsageSnapshot {
   scoped?: ClaudeScopedUsageWindow[];
   /** 订阅套餐(凭证 blob 的 subscriptionType: pro / max 等,记录时由 main 一并写入)。 */
   subscriptionType?: string | null;
+  planDisplayName?: string | null;
+  planTier?: string | null;
   /** headers 源的整体状态:allowed / allowed_warning / rejected。 */
   rateLimitStatus?: string | null;
   /** headers 源:当前代表性(最紧)窗口名,如 'five_hour' / 'seven_day'。 */

@@ -2,7 +2,7 @@
  * useAwbClaudeSubscriptionUsage — 节点共享 Claude 订阅余量。
  *
  * 桌面不持有订阅票；节点 RPC `claude_subscription_usage` 代查
- * GET /api/oauth/usage，只回百分比和重置时间。网关模式 reason=gateway。
+ * GET /api/oauth/usage，返回额度窗口和套餐显示信息。网关模式 reason=gateway。
  *
  * 轮询纪律（模块级共享 store）:
  *   - 订阅余量是节点级事实,所有 chip 实例看同一份:快照、inflight、3 分钟
@@ -129,6 +129,8 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
       scoped,
       extraUsage: parseExtraUsage(rec.extraUsage),
       subscriptionType: typeof rec.subscriptionType === 'string' ? rec.subscriptionType : null,
+      planDisplayName: typeof rec.planDisplayName === 'string' ? rec.planDisplayName : null,
+      planTier: typeof rec.planTier === 'string' ? rec.planTier : null,
       source: typeof rec.source === 'string' ? rec.source : 'oauth-endpoint',
       updatedAt,
     },

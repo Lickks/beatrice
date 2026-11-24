@@ -224,6 +224,7 @@ def test_x01_subscription_turn_and_usage(cp: Cp, me: Node, workspace: str, codex
     assert sentinel in turn["text"]
     usage = me.must("codex_subscription_usage")
     assert usage["available"] is True, usage
+    assert isinstance(usage["plan_type"], str) and usage["plan_type"].strip(), usage
     window = usage["rate_limit"]["primary_window"]
     assert isinstance(window["used_percent"], (int, float)) and window["limit_window_seconds"] == 18000, usage
     admin_usage = cp.must("admin_node_codex_usage", {"node_id": me.login["node"]["id"], "force": True})
@@ -422,6 +423,9 @@ def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_accou
     cp.must("admin_platform_settings_set", {"auth_mode": "claude_subscription"})
     try:
         _wait_settings_applied(cp)
+        usage = node.must("claude_subscription_usage")
+        assert not usage["available"] and usage["reason"] == "missing_credentials", usage
+        assert usage["planDisplayName"] is None and usage["planTier"] is None, usage
         callback = ClaudeBridge(node.url, node.token, path="/cc-mgr?role=callback")
         try:
             callback.hello()

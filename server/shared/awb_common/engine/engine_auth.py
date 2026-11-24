@@ -29,6 +29,9 @@ import hashlib
 import json
 import logging
 import os
+import re
+import subprocess
+import unicodedata
 import hmac
 import secrets
 import threading
@@ -2007,6 +2010,97 @@ def claude_code_user_agent() -> str:
     return f"claude-code/{_claude_code_version_for_ua()}"
 
 
+def _claude_plan_display_name(value: Any) -> str | None:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > 128 or any(unicodedata.category(c).startswith("C") for c in name):
+        return None
+    return name
+
+
+def _claude_plan_from_text(status: dict[str, Any], output: str) -> str | None:
+    fields: dict[str, str] = {}
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    for line in output.splitlines():
+        match = re.fullmatch(r"\s*(Login method|Email|Organization):\s*(.*?)\s*", line)
+        if match:
+            key, value = match.groups()
+            if key in fields:
+                return None
+            fields[key] = value
+    email = status.get("email")
+    org_name = status.get("orgName")
+    org_id = status.get("orgId")
+    organization = org_name or org_id
+    organizations = [organization] if isinstance(organization, str) and organization else []
+    if isinstance(org_name, str) and org_name and isinstance(org_id, str) and org_id:
+        organizations.append(f"{org_name} · {org_id}")
+    if not email or email != fields.get("Email") or fields.get("Organization") not in organizations:
+        return None
+    match = re.fullmatch(r"Claude (.+) account", fields.get("Login method", ""))
+    return _claude_plan_display_name(match[1]) if match else None
+
+
+def _claude_subscription_plan(account: str, oauth: dict[str, Any]) -> dict[str, str | None]:
+    # Credential metadata can identify legacy Max tiers without a CLI profile.
+    tier = {
+        "default_claude_max_5x": "max_5x",
+        "default_claude_max_20x": "max_20x",
+    }.get(oauth.get("rateLimitTier"))
+    fallback = {"planDisplayName": None, "planTier": tier}
+    blob = _account_blob_path(account)
+    binary = _claude_binary() if blob else None
+    if not binary or blob is None:
+        return fallback
+
+    env = {
+        "HOME": str(blob.parent.parent),
+        "CLAUDE_CONFIG_DIR": str(blob.parent),
+        "PATH": os.environ.get("PATH", os.defpath),
+        "LANG": "C.UTF-8",
+    }
+    deadline = time.monotonic() + 3.0
+
+    def read_status(format_arg: str) -> str:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return ""
+        return subprocess.run(
+            [binary, "auth", "status", format_arg],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            errors="replace",
+            timeout=remaining,
+            check=False,
+            env=env,
+        ).stdout
+
+    try:
+        status = json.loads(read_status("--json"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return fallback
+    if (
+        not isinstance(status, dict)
+        or status.get("loggedIn") is not True
+        or status.get("authMethod") != "claude.ai"
+        or status.get("apiKeySource")
+        or status.get("apiProvider") not in (None, "firstParty")
+    ):
+        return fallback
+    name = _claude_plan_display_name(status.get("planDisplayName"))
+    if not name:
+        try:
+            name = _claude_plan_from_text(status, read_status("--text"))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    current = _load_oauth_raw(account)
+    if _account_blob_path(account) != blob or not current or current.get("accessToken") != oauth.get("accessToken"):
+        return fallback
+    cli_tier = status.get("planTier")
+    return {"planDisplayName": name, "planTier": cli_tier if cli_tier in ("max_5x", "max_20x") else tier}
+
+
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
     payload = {
         "available": False,
@@ -2017,6 +2111,8 @@ def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
         "scoped": [],
         "extraUsage": None,
         "subscriptionType": None,
+        "planDisplayName": None,
+        "planTier": None,
         "source": None,
         "updatedAt": None,
     }
@@ -2038,6 +2134,8 @@ def _public_usage_snapshot(
         "scoped": list(snapshot.get("scoped") or []),
         "extraUsage": snapshot.get("extraUsage"),
         "subscriptionType": subscription_type,
+        "planDisplayName": snapshot.get("planDisplayName"),
+        "planTier": snapshot.get("planTier"),
         "source": snapshot.get("source") or "oauth-endpoint",
         "updatedAt": snapshot.get("updatedAt"),
     }
@@ -2132,29 +2230,41 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
             return _unavailable("rate_limited")
-        if state.in_flight and cached:
-            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        if state.in_flight:
+            if cached:
+                return _public_usage_snapshot(cached, subscription_type=subscription_type)
+            return _unavailable("refreshing")
+        state.fingerprint = fingerprint
         state.in_flight = True
     try:
         snapshot, reason = _fetch_oauth_usage(oauth)
         if snapshot == "empty":
-            _clear_usage_cache(account)
+            with _lock:
+                if _usage.get(account) is state:
+                    _usage.pop(account)
             return _unavailable("empty")
         if isinstance(snapshot, dict):
+            snapshot.update(_claude_subscription_plan(account, oauth))
             with _lock:
-                _usage[account] = _UsageState(
-                    cache=dict(snapshot), at=time.monotonic(), fingerprint=fingerprint
-                )
+                if _usage.get(account) is not state:
+                    return _unavailable("refreshing")
+                state.cache = dict(snapshot)
+                state.at = time.monotonic()
+                state.backoff_until = 0.0
+                state.backoff_sec = USAGE_BACKOFF_INITIAL_SEC
             return _public_usage_snapshot(
                 snapshot,
                 subscription_type=subscription_type,
             )
         if reason == "unauthorized":
-            _clear_usage_cache(account)
+            with _lock:
+                if _usage.get(account) is state:
+                    _usage.pop(account)
             return _unavailable("unauthorized")
         if reason == "rate_limited":
             with _lock:
-                state = _usage_state(account)
+                if _usage.get(account) is not state:
+                    return _unavailable("refreshing")
                 delay = state.backoff_sec
                 state.backoff_until = time.monotonic() + delay
                 state.backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
@@ -2166,6 +2276,5 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
         return _unavailable(reason or "error")
     finally:
         with _lock:
-            state = _usage.get(account)
-            if state is not None:
+            if _usage.get(account) is state:
                 state.in_flight = False

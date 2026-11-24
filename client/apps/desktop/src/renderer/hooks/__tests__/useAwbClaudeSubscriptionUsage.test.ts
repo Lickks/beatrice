@@ -12,6 +12,8 @@ describe('parseAwbClaudeSubscriptionUsage', () => {
       scoped: [{ utilization: 22, resetsAt: 99, modelDisplayName: 'Fable', modelId: null }],
       extraUsage: { isEnabled: true, utilization: null, usedCredits: null, monthlyLimit: null },
       subscriptionType: 'max',
+      planDisplayName: 'Ultra',
+      planTier: 'max_20x',
       source: 'oauth-endpoint',
       updatedAt: 1_800_000_000_000,
     });
@@ -19,7 +21,7 @@ describe('parseAwbClaudeSubscriptionUsage', () => {
     expect(parsed.snapshot?.fiveHour?.utilization).toBe(40);
     expect(parsed.snapshot?.scoped?.[0]).toMatchObject({ modelDisplayName: 'Fable', utilization: 22 });
     expect(parsed.snapshot?.extraUsage?.isEnabled).toBe(true);
-    expect(parsed.snapshot?.subscriptionType).toBe('max');
+    expect(parsed.snapshot).toMatchObject({ subscriptionType: 'max', planDisplayName: 'Ultra', planTier: 'max_20x' });
   });
 
   it('keeps gateway mode unavailable so the chip stays off', () => {

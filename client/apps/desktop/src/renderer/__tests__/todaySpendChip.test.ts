@@ -447,6 +447,25 @@ describe('shared usage-card provider projections', () => {
     },
   );
 
+  it.each([
+    ['prolite', 'Pro'],
+    ['pro', 'Pro (More)'],
+    ['promax', 'Pro (Max)'],
+  ])('shows the Codex CLI label for %s', (planType, label) => {
+    expect(buildCodexUsageCard({ planType }, null, t, now).planLabel).toBe(label);
+  });
+
+  it.each([
+    [{ subscriptionType: 'pro', planDisplayName: 'Ultra' }, 'Ultra'],
+    [{ subscriptionType: 'max', planTier: 'max_5x' }, 'Max 5×'],
+    [{ subscriptionType: 'max', planDisplayName: 'Max', planTier: 'max_20x' }, 'Max 20×'],
+    [{ subscriptionType: 'max' }, 'Max'],
+    [{ subscriptionType: 'pro' }, 'Pro'],
+    [{}, null],
+  ])('shows the Claude CLI name or confirmed tier for %j', (snapshot, label) => {
+    expect(buildClaudeUsageCard(snapshot, t).planLabel).toBe(label);
+  });
+
   it('preserves explicit zero reset credits and localizes their expiry', () => {
     const card = buildCodexUsageCard(
       null,

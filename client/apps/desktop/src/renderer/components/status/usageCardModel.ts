@@ -56,13 +56,13 @@ export interface UsageCardAccount {
   note?: string | null;
 }
 
-const PLAN_LABELS: Record<string, string> = {
+const CODEX_PLAN_LABELS: Record<string, string> = {
   free: 'Free',
   go: 'Go',
   plus: 'Plus',
-  pro: 'Pro',
-  prolite: 'Pro Lite',
-  max: 'Max',
+  pro: 'Pro (More)',
+  prolite: 'Pro',
+  promax: 'Pro (Max)',
   team: 'Team',
   business: 'Business',
   enterprise: 'Enterprise',
@@ -72,13 +72,27 @@ const PLAN_LABELS: Record<string, string> = {
   enterprise_cbp_usage_based: 'Enterprise CBP Usage Based',
 };
 
-function formatPlanType(value: unknown): string | null {
+function formatCodexPlanType(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const trimmed = value.trim();
   return (
-    PLAN_LABELS[trimmed.toLowerCase()] ??
+    CODEX_PLAN_LABELS[trimmed.toLowerCase()] ??
     trimmed.replace(/[_-]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
   );
+}
+
+function formatClaudePlan(snapshot: ClaudeSubscriptionUsageSnapshot): string | null {
+  const name = typeof snapshot.planDisplayName === 'string' ? snapshot.planDisplayName.trim() : '';
+  const type = typeof snapshot.subscriptionType === 'string' ? snapshot.subscriptionType.trim() : '';
+  if (name && name.toLowerCase() !== 'max') return name;
+  if (type.toLowerCase() === 'max') {
+    if (snapshot.planTier === 'max_5x') return 'Max 5×';
+    if (snapshot.planTier === 'max_20x') return 'Max 20×';
+    return 'Max';
+  }
+  if (name) return name;
+  if (!type) return null;
+  return type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
 }
 
 export function formatQuotaResetAt(
@@ -166,7 +180,7 @@ export function buildClaudeUsageCard(
     typeof rawRateLimitStatus === 'string' ? rawRateLimitStatus.trim().toLowerCase() : undefined;
   return {
     title: 'Claude',
-    planLabel: formatPlanType(snapshot.subscriptionType),
+    planLabel: formatClaudePlan(snapshot),
     windows,
     updatedAt: snapshot.updatedAt,
     emptyText: windows.length ? undefined : t('quotaCard.noWindows'),
@@ -241,7 +255,7 @@ export function buildCodexUsageCard(
   const exhausted = windows.some(({ window }) => window.utilization >= 99.95);
   return {
     title: 'ChatGPT',
-    planLabel: formatPlanType(snapshot?.planType),
+    planLabel: formatCodexPlanType(snapshot?.planType),
     windows,
     details,
     updatedAt: snapshot?.updatedAt,

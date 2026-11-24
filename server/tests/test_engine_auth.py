@@ -1062,6 +1062,56 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(captured["anthropic-beta"], engine_auth.ANTHROPIC_OAUTH_BETA)
         self.assertTrue(captured["user-agent"].startswith("claude-code/"))
 
+    def test_subscription_usage_keeps_plan_metadata_with_its_assigned_account(self) -> None:
+        self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
+        accounts = {
+            "one": {"accessToken": "access-one", "subscriptionType": "pro"},
+            "two": {"accessToken": "access-two", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"},
+        }
+
+        def run_status(args, *, env, **kwargs):
+            account = Path(env["CLAUDE_CONFIG_DIR"]).name
+            self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
+            if args[-1] == "--text":
+                # A profile change between JSON and text must not supply another login's name.
+                return MagicMock(stdout="Login method: Claude Ultra account\nEmail: other@example.test\nOrganization: Test")
+            return MagicMock(stdout=json.dumps({
+                "loggedIn": True,
+                "authMethod": "claude.ai",
+                "email": f"{account}@example.test",
+                "orgName": "Test",
+                **({"planDisplayName": "Ultra"} if account == "one" else {}),
+            }))
+
+        with (
+            patch.object(engine_auth, "_load_oauth_raw", side_effect=lambda account: accounts[account]),
+            patch.object(engine_auth, "_account_blob_path", side_effect=lambda account: self.data_dir / account / ".credentials.json"),
+            patch.object(engine_auth, "_claude_binary", return_value="/test/claude"),
+            patch.object(engine_auth, "_fetch_oauth_usage", side_effect=lambda _: ({"sevenDay": {"utilization": 15}}, None)),
+            patch.object(engine_auth.subprocess, "run", side_effect=run_status) as status_cli,
+        ):
+            first = engine_auth.subscription_usage_snapshot(account="one")
+            self.assertEqual(first["subscriptionType"], "pro")
+            self.assertEqual(first["planDisplayName"], "Ultra")
+            self.assertEqual(first, engine_auth.subscription_usage_snapshot(account="one"))
+            status_cli.assert_called_once()
+
+            second = engine_auth.subscription_usage_snapshot(account="two")
+            self.assertIsNone(second["planDisplayName"])
+            self.assertEqual(second["planTier"], "max_20x")
+
+            accounts["one"] = accounts["two"]
+            status_cli.side_effect = OSError("CLI unavailable")
+            replaced = engine_auth.subscription_usage_snapshot(account="one")
+            self.assertIsNone(replaced["planDisplayName"])
+            self.assertEqual(replaced["planTier"], "max_20x")
+
+    def test_claude_text_plan_requires_matching_login_identity(self) -> None:
+        status = {"email": "one@example.test", "orgName": "Example", "orgId": "org-1"}
+        output = "Login method: Claude Ultra account\nEmail: one@example.test\nOrganization: Example · org-1"
+        self.assertEqual(engine_auth._claude_plan_from_text(status, output), "Ultra")
+        self.assertIsNone(engine_auth._claude_plan_from_text(status, output.replace("org-1", "org-2")))
+
     def test_subscription_usage_401_stops_retrying_until_token_changes(self) -> None:
         self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
         engine_auth.save_oauth({"accessToken": "at-dead", "refreshToken": "rt-1", "scopes": ["user:inference"]})
