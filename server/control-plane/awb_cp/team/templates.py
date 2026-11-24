@@ -11,8 +11,8 @@
 - ``POST /team/v1/template-installs/{id}/undo``     撤销：没被用起来的删掉，用起来的留下并写明原因
 
 快照按白名单抄字段，对象之间用模板内 key（``e1`` / ``s1`` / ``q1`` / ``p1`` / ``a1`` / ``g1`` / ``w1``）互相引用。
-绝不进模板：环境变量值（只留键名）、MCP 配置、自定义启动参数、GitLab 令牌 / VCS 连接、SSH 主机、项目资源、记忆、
-Access 指定成员名单、真人（小队真人成员、项目真人负责人、工作流真人处理人、自动化订阅者）、Webhook 触发器与密钥。
+模板从不保存环境变量值（只留键名）、MCP 配置、自定义启动参数、GitLab 令牌 / VCS 连接、SSH 主机、项目资源、记忆、
+Access 指定成员名单、真人 ID、Webhook 触发器与密钥。
 
 实时：``template:published|updated|withdrawn`` 发到来源团队空间；``template:installed|install_undone`` 发到目标团队
 空间，安装、撤销另照各对象既有的 ``*:created`` / ``*:deleted``。数字员工的 ``template_*`` 工具在文件末尾注册。
@@ -27,7 +27,7 @@ from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from awb_cp import avatar_store, models as cm
-from awb_cp.team import employees, models as tm, project_access as access, projects, skills, squads, workflows
+from awb_cp.team import employees, models as tm, project_access as access, projects, skills, squads, template_extras, workflows
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -53,9 +53,9 @@ from awb_cp.team.core import (
 from awb_cp.team.statuses import BUILTIN_CATEGORY
 
 #: 快照里的对象种类（顺序即安装顺序：被引用的先建）
-KINDS = ("skills", "employees", "squads", "projects", "autopilots", "goals")
+KINDS = ("skills", "employees", "squads", "workflows", "labels", "quick_actions", "views", "autopilots")
 PREFIX = {"employees": "e", "skills": "s", "squads": "q", "projects": "p", "autopilots": "a", "goals": "g",
-          "workflows": "w"}
+          "workflows": "w", "labels": "l", "quick_actions": "qa", "views": "v"}
 #: kind → (表, 主键列, 名称列)
 MODEL = {
     "employees": (tm.TeamEmployee, "user_id", "name"),
@@ -63,14 +63,29 @@ MODEL = {
     "squads": (tm.TeamSquad, "id", "name"),
     "projects": (tm.TeamProject, "id", "title"),
     "autopilots": (tm.TeamAutopilot, "id", "title"),
+    "workflows": (tm.TeamWorkflow, "id", "name"),
+    "quick_actions": (tm.TeamQuickAction, "id", "name"),
+    "labels": (tm.TeamLabel, "id", "name"),
+    "views": (tm.TeamIssueView, "id", "name"),
     "goals": (tm.TeamGoal, "id", "title"),
 }
-#: 能「用本空间已有的」接上的种类；自动化、目标只能新建或不装
-USABLE = ("skills", "employees", "squads", "projects")
+#: 能「用本空间已有的」接上的种类；自动化只能新建或不装
+LEGACY_KINDS = ("skills", "employees", "squads", "projects", "autopilots", "goals")
+USABLE = ("skills", "employees", "squads", "workflows", "labels", "quick_actions", "views")
+NAME_LIMITS = {"workflows": 64, "quick_actions": 32, "labels": 64, "views": 80}
 MAX_NAME = 128
 #: 和桌面「发布模板」弹窗的输入上限一致
 MAX_DESCRIPTION = 2000
 INSTALL_PAUSE_REASON = "template_install"
+
+
+def _install_kinds(content: dict[str, Any]) -> tuple[str, ...]:
+    """已发布快照保留发布时的安装内容；下一次发布使用当前种类。"""
+    return LEGACY_KINDS if "projects" in content or "goals" in content else KINDS
+
+
+def _usable_kinds(content: dict[str, Any]) -> tuple[str, ...]:
+    return ("skills", "employees", "squads", "projects") if _install_kinds(content) == LEGACY_KINDS else USABLE
 
 
 def _singular(kind: str) -> str:
@@ -103,6 +118,15 @@ def _object_scope(kind: str, space_id: str, principals: access.Principals) -> An
         return access.predicate(principals)
     if kind == "autopilots":
         return access.project_reference(space_id, tm.TeamAutopilot.project_id, principals)
+    if kind == "workflows":
+        return tm.TeamWorkflow.is_default.is_(False)
+    if kind == "labels":
+        return tm.TeamLabel.resource_type == "issue"
+    if kind == "quick_actions":
+        return (tm.TeamQuickAction.visibility == "public") & (tm.TeamQuickAction.status == "active")
+    if kind == "views":
+        return (tm.TeamIssueView.shared.is_(True)
+                & (func.coalesce(tm.TeamIssueView.config_json["scope"].as_string(), "issues") == "issues"))
     return true()
 
 
@@ -113,9 +137,9 @@ def _object_scope(kind: str, space_id: str, principals: access.Principals) -> An
 
 def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
                    principals: access.Principals) -> dict[str, Any]:
-    """按选中的 id 抄白名单字段。引用了没选进来的对象：可有可无的（Skill 挂载、项目负责人、工作流处理人、
-    自动化的项目、上级目标）直接不带；缺了就装不起来的（小队 leader / 成员、自动化执行方、目标负责人）报
-    ``template_incomplete``，``data.missing`` 列出缺哪个、被谁引用。员工挂着的 Skill 也属于缺了装不起来（required）。"""
+    """按选中的对象生成快照，跨对象引用转成模板内的 key。"""
+    if "goal_ids" in body or "project_ids" in body:
+        raise TeamError("projects and goals cannot be published in a template", "template_invalid")
     rows: dict[str, list[Any]] = {}
     for kind in KINDS:
         field = f"{_singular(kind)}_ids"
@@ -137,8 +161,9 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
 
     def name_of(kind: str, obj_id: str) -> str:
         model, pk, attr = MODEL[kind]
-        row = session.get(model, obj_id)
-        return getattr(row, attr) if row is not None else obj_id
+        name = session.scalar(select(getattr(model, attr)).where(getattr(model, pk) == obj_id,
+                              model.space_id == space_id, _object_scope(kind, space_id, principals)))
+        return name or obj_id
 
     def ref(kind: str, obj_id: str | None, by_kind: str, by_row: Any, *, required: bool) -> str | None:
         if not obj_id:
@@ -155,7 +180,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
         kind = "squads" if a_type == ACTOR_SQUAD else "employees"
         return {"type": a_type, "key": ref(kind, a_id, by_kind, by_row, required=True)}
 
-    content: dict[str, Any] = {kind: [] for kind in (*KINDS, "workflows")}
+    content: dict[str, Any] = {kind: [] for kind in KINDS}
     for s in rows["skills"]:
         files = session.scalars(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == s.id)
                                 .order_by(tm.TeamSkillFile.path))
@@ -185,22 +210,12 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
             "members": [{"employee_key": ref("employees", m.member_id, "squads", q, required=True), "role": m.role}
                         for m in members],
         })
-    workflow_keys: dict[str, str] = {}
-    for p in rows["projects"]:
-        wf = session.get(tm.TeamWorkflow, p.workflow_id) if p.workflow_id else None
-        wf_key = None
-        if wf is not None and wf.space_id == space_id and not wf.is_default:
-            if wf.id not in workflow_keys:
-                workflow_keys[wf.id] = f"{PREFIX['workflows']}{len(workflow_keys) + 1}"
-                content["workflows"].append(_workflow_snapshot(session, wf, workflow_keys[wf.id], keys))
-            wf_key = workflow_keys[wf.id]
-        content["projects"].append({
-            "key": keys[("projects", p.id)], "title": p.title, "description": p.description, "icon": p.icon,
-            "priority": p.priority,
-            "lead_key": (ref("employees", p.lead_id, "projects", p, required=False)
-                         if p.lead_type == ACTOR_EMPLOYEE else None),
-            "workflow_key": wf_key,
-        })
+    for wf in rows["workflows"]:
+        content["workflows"].append(_workflow_snapshot(session, wf, keys[("workflows", wf.id)], ref))
+    for kind in ("quick_actions", "labels", "views"):
+        for obj in rows[kind]:
+            content[kind].append(template_extras.snapshot(session, kind, obj, keys, ref, principals,
+                                                         content["workflows"]))
     for a in rows["autopilots"]:
         triggers = session.scalars(select(tm.TeamAutopilotTrigger).where(
             tm.TeamAutopilotTrigger.autopilot_id == a.id, tm.TeamAutopilotTrigger.kind == "schedule")
@@ -209,16 +224,10 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
             "key": keys[("autopilots", a.id)], "title": a.title, "description": a.description,
             "assignee": owner_ref(a.assignee_type, a.assignee_id, "autopilots", a),
             "execution_mode": a.execution_mode, "issue_title_template": a.issue_title_template,
-            "project_key": ref("projects", a.project_id, "autopilots", a, required=False),
+            "bindings": ([{"key": "project", "kind": "project", "name": "project", "required": False}]
+                         if a.project_id else []),
             "triggers": [{"label": t.label, "cron_expression": t.cron_expression, "timezone": t.timezone,
                           "enabled": bool(t.enabled)} for t in triggers],
-        })
-    for g in rows["goals"]:
-        content["goals"].append({
-            "key": keys[("goals", g.id)], "title": g.title, "description": g.description, "scope": g.scope,
-            "constraints": g.constraints, "done_when": g.done_when, "stop_if": g.stop_if,
-            "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
-            "token_budget": g.token_budget,
         })
     if missing:
         names = "; ".join(f"{m['kind']} {m['name']!r} (needed by {m['required_by']['kind']} "
@@ -227,17 +236,22 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
     return content
 
 
-def _workflow_snapshot(session: Session, wf: tm.TeamWorkflow, key: str, keys: dict[tuple[str, str], str]) -> dict:
+def _workflow_snapshot(session: Session, wf: tm.TeamWorkflow, key: str, ref: Any) -> dict:
     catalog = workflows.status_map(session, wf.space_id)
     steps = []
+    bindings = {}
     for step in workflows.flow_of(wf).steps:
         handler = step["handler"]
-        h_key = keys.get(("employees", handler.get("id", ""))) if handler["type"] == ACTOR_EMPLOYEE else None
+        typ = handler["type"]
+        if typ in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+            target = ref(f"{typ}s", handler["id"], "workflows", wf, required=True)
+            handler = {"type": typ, f"{typ}_key": target}
+        elif typ == ACTOR_MEMBER:
+            slot = bindings.setdefault(handler["id"], f"member{len(bindings) + 1}")
+            handler = {"type": typ, "binding": slot}
         out: dict[str, Any] = {
             "status_key": step["status_key"],
-            # 真人处理人、没选进模板的数字员工都退成「无人接手」
-            "handler": ({"type": ACTOR_EMPLOYEE, "employee_key": h_key} if h_key
-                        else {"type": "project_lead"} if handler["type"] == "project_lead" else {"type": "none"}),
+            "handler": handler,
             "instructions": step.get("instructions", ""),
         }
         status = catalog.get(step["status_key"])
@@ -247,7 +261,10 @@ def _workflow_snapshot(session: Session, wf: tm.TeamWorkflow, key: str, keys: di
             if step.get(ref_key):
                 out[ref_key] = step[ref_key]
         steps.append(out)
-    return {"key": key, "name": wf.name, "description": wf.description, "steps": steps}
+    return {"key": key, "name": wf.name, "description": wf.description, "steps": steps,
+            "bindings": [{"key": slot, "kind": "member", "name": ", ".join(
+                step.get("status", {}).get("name", step["status_key"]) for step in steps
+                if step["handler"].get("binding") == slot), "required": False} for slot in bindings.values()]}
 
 
 def _summary(content: dict[str, Any]) -> dict[str, int]:
@@ -331,8 +348,7 @@ def _existing(session: Session, space_id: str, kind: str, principals: access.Pri
 
 
 def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
-    """缺了就装不起来的引用：模板内 key → 它要的 key。小队的 leader、自动化的执行方、目标的负责人和
-    命令检查跑在哪个项目。可有可无的（Skill 挂载、小队成员、项目负责人、自动化的项目）不算。"""
+    """新建每个对象时必须保留或映射的模板项。"""
     out: dict[str, list[str]] = {}
 
     def put(key: str, refs: list[Any]) -> None:
@@ -342,6 +358,13 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
         put(q["key"], [q.get("leader_key")])
     for a in content.get("autopilots") or []:
         put(a["key"], [(a.get("assignee") or {}).get("key")])
+    if "workflows" in _install_kinds(content):
+        for w in content.get("workflows", []):
+            handlers = [step["handler"] for step in w["steps"]]
+            put(w["key"], [h.get("employee_key") or h.get("squad_key") for h in handlers])
+    for kind in ("quick_actions", "views"):
+        for obj in content.get(kind) or []:
+            put(obj["key"], template_extras.needs(obj))
     for g in content.get("goals") or []:
         put(g["key"], [(g.get("owner") or {}).get("key")])
     return out
@@ -350,14 +373,15 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
 def plan(session: Session, space_id: str, content: dict[str, Any], principals: access.Principals) -> list[dict[str, Any]]:
     """与目标团队空间里可见的对象或本模板中已分配的名字重复时，建议「名称 (2)」。"""
     items = []
-    for kind in KINDS:
-        taken = _taken(session, space_id, kind, principals)
+    for kind in _install_kinds(content):
+        occupied = {v.casefold() for v in _taken(session, space_id, kind, principals)}
         for obj in content.get(kind) or []:
             name = obj[_name_field(kind)]
             new, n = name, 2
-            while new in taken:
-                new, n = f"{name} ({n})", n + 1
-            taken.add(new)
+            while new.casefold() in occupied:
+                suffix = f" ({n})"
+                new, n = name[:NAME_LIMITS.get(kind, MAX_NAME) - len(suffix)] + suffix, n + 1
+            occupied.add(new.casefold())
             items.append({"kind": _singular(kind), "key": obj["key"], "name": name, "new_name": new,
                           "conflict": new != name})
     return items
@@ -367,24 +391,29 @@ def preview(session: Session, space_id: str, row: tm.TeamTemplate, principals: a
     """安装前看一眼：每项的建议名、撞名时同名的已有对象（``existing_id``，可以直接接上）、它离不开哪些项（``needs``），
     数字员工还带模板里的引擎和要填的环境变量名；``existing`` 是本空间里能接上的已有对象。"""
     content = row.content_json or {}
-    existing = {kind: _existing(session, space_id, kind, principals) for kind in USABLE}
-    by_name = {kind: {o["name"]: o["id"] for o in objs} for kind, objs in existing.items()}
+    existing = {kind: _existing(session, space_id, kind, principals) for kind in _usable_kinds(content)}
+    by_name = {kind: {o["name"].casefold(): o["id"] for o in objs} for kind, objs in existing.items()}
     needs = needs_of(content)
-    employees_by_key = {e["key"]: e for e in content.get("employees") or []}
+    objects = {o["key"]: o for k in _install_kinds(content) for o in content.get(k, [])}
+    binding_kinds = set()
     items = []
     for item in plan(session, space_id, content, principals):
         kind = f"{item['kind']}s"
         item["needs"] = needs.get(item["key"], [])
-        item["existing_id"] = by_name[kind].get(item["name"]) if kind in USABLE and item["conflict"] else None
-        if e := employees_by_key.get(item["key"]):
-            item["engine"], item["env_keys"] = e.get("engine") or "", list(e.get("env_keys") or [])
+        item["existing_id"] = by_name[kind].get(item["name"].casefold()) if kind in existing and item["conflict"] else None
+        obj = objects[item["key"]]
+        if kind == "employees":
+            item["engine"], item["env_keys"] = obj.get("engine") or "", list(obj.get("env_keys") or [])
+        item["bindings"] = obj.get("bindings", [])
+        binding_kinds.update(b["kind"] for b in item["bindings"])
         items.append(item)
+    options = template_extras.binding_options(session, space_id, binding_kinds, principals)
     return {"version": int(row.version), "items": items,
-            "existing": {_singular(kind): objs for kind, objs in existing.items()}}
+            "existing": {**{_singular(kind): objs for kind, objs in existing.items()}, **options}}
 
 
 _CHOICE_FIELDS = {
-    "create": {"action", "name", "engine", "model", "effort", "env"},
+    "create": {"action", "name", "engine", "model", "effort", "env", "bindings"},
     "use": {"action", "id"},
     "skip": {"action"},
 }
@@ -396,13 +425,13 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any,
     ``use`` 带本空间里已有对象的 id，``skip`` 不装。装的项离不开的项被 skip 了报 ``template_dependency_skipped``。"""
     if not isinstance(raw, dict):
         raise TeamError("items must be an object of {key: {action, ...}}", "template_invalid")
-    objs = {obj["key"]: (kind, obj) for kind in KINDS for obj in content.get(kind) or []}
+    objs = {obj["key"]: (kind, obj) for kind in _install_kinds(content) for obj in content.get(kind) or []}
     if unknown := sorted(set(raw) - set(objs)):
         raise TeamError(f"items.{unknown[0]} is not in this template", "template_invalid")
     if missing := [k for k in objs if k not in raw]:
         raise TeamError(f"items.{missing[0]} is required: create, use or skip it", "template_invalid")
-    usable = {kind: {o["id"] for o in _existing(session, space_id, kind, principals)} for kind in USABLE}
-    taken = {kind: _taken(session, space_id, kind, principals) for kind in KINDS}
+    usable = {kind: {o["id"] for o in _existing(session, space_id, kind, principals)} for kind in _usable_kinds(content)}
+    taken = {kind: {n.casefold() for n in _taken(session, space_id, kind, principals)} for kind in _install_kinds(content)}
     out: dict[str, dict[str, Any]] = {}
     for key, (kind, obj) in objs.items():
         field = f"items.{key}"
@@ -413,7 +442,7 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any,
         if extra := sorted(set(choice) - _CHOICE_FIELDS[action]):
             raise TeamError(f"{field}.{extra[0]} is not allowed with action {action}", "template_invalid")
         if action == "use":
-            if kind not in USABLE:
+            if kind not in usable:
                 raise TeamError(f"{field}: a {_singular(kind)} can only be created or skipped", "template_invalid")
             obj_id = _text(choice.get("id"), f"{field}.id", required=True)
             if obj_id not in usable[kind]:
@@ -423,13 +452,15 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any,
         elif action == "skip":
             out[key] = {"action": "skip"}
         else:
-            name = _text(choice.get("name"), f"{field}.name", MAX_NAME, required=True)
-            if name in taken[kind]:
+            name = _text(choice.get("name"), f"{field}.name", NAME_LIMITS.get(kind, MAX_NAME), required=True)
+            if name.casefold() in taken[kind]:
                 raise TeamConflict(f"{_singular(kind)} name {name!r} is already taken in this team space",
                                    "template_name_taken", data={"key": key, "name": name})
-            taken[kind].add(name)
+            taken[kind].add(name.casefold())
             made: dict[str, Any] = {"action": "create", "name": name}
             if kind == "employees":
+                if "bindings" in choice:
+                    raise TeamError(f"{field}: employee does not take bindings", "template_invalid")
                 env = employees._env(choice.get("env"))
                 allowed = list(obj.get("env_keys") or [])
                 if stray := sorted(set(env) - set(allowed)):
@@ -439,12 +470,25 @@ def _choices(session: Session, space_id: str, content: dict[str, Any], raw: Any,
                             model=employees._text(choice.get("model"), f"{field}.model", 256, required=True),
                             effort=employees._text(choice.get("effort"), f"{field}.effort", 32),
                             env={k: env.get(k, "") for k in allowed})
+            elif obj.get("bindings") or "bindings" in choice:
+                slots = {slot["key"]: slot for slot in obj.get("bindings", [])}
+                values = choice.get("bindings", {})
+                if not isinstance(values, dict) or set(values) - set(slots) or set(choice) - {"action", "name", "bindings"}:
+                    raise TeamError(f"{field}: invalid bindings", "template_invalid")
+                options = template_extras.binding_options(session, space_id, {s["kind"] for s in slots.values()}, principals)
+                for slot_key, slot in slots.items():
+                    value = values.get(slot_key)
+                    if value is None and not slot["required"]:
+                        continue
+                    if not isinstance(value, str) or not any(o["id"] == value for o in options[slot["kind"]]):
+                        raise TeamError(f"{field}: select a local {slot['kind']} for {slot_key}", "template_invalid")
+                made["bindings"] = values
             elif set(choice) - {"action", "name"}:
                 raise TeamError(f"{field}: only a digital employee takes engine / model / effort / env",
                                 "template_invalid")
             out[key] = made
     for key, needs in needs_of(content).items():
-        if out[key]["action"] == "skip":
+        if key not in out or out[key]["action"] != "create":
             continue
         if skipped := [n for n in needs if n in out and out[n]["action"] == "skip"]:
             raise TeamError(f"{key} needs {', '.join(skipped)}: install it, use an existing one, or skip {key} too",
@@ -462,10 +506,11 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
     content = tpl.content_json or {}
     choices = _choices(session, space_id, content, items, principals)
     ids: dict[str, str] = {k: c["id"] for k, c in choices.items() if c["action"] == "use"}
-    created: dict[str, list[dict[str, Any]]] = {kind: [] for kind in KINDS}
-    made_workflows: dict[str, str] = {}
+    created: dict[str, list[dict[str, Any]]] = {kind: [] for kind in _install_kinds(content)}
 
     def todo(kind: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        if kind not in created:
+            return []
         return [(obj, choices[obj["key"]]) for obj in content.get(kind) or []
                 if choices[obj["key"]]["action"] == "create"]
 
@@ -513,6 +558,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
                 squads.add_member(session, squad, user_id, ACTOR_EMPLOYEE, member_id, m["role"])
         done("squads", q["key"], squad.id)
 
+    made_workflows: dict[str, str] = {}
     workflows_by_key = {w["key"]: w for w in content.get("workflows") or []}
     for p, c in todo("projects"):
         lead = ids.get(p.get("lead_key") or "")
@@ -522,18 +568,27 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
                                               "lead_type": ACTOR_EMPLOYEE if lead else None, "lead_id": lead})
         if (wf_key := p.get("workflow_key")) in workflows_by_key:
             if wf_key not in made_workflows:
-                made_workflows[wf_key] = _install_workflow(session, space_id, user_id, workflows_by_key[wf_key], ids)
+                made_workflows[wf_key] = _install_workflow(session, space_id, user_id, workflows_by_key[wf_key], ids,
+                                                            {"name": workflows_by_key[wf_key]["name"]}, legacy=True)
             row.workflow_id = made_workflows[wf_key]
             publish(session, "project:updated", {"project": projects.project_view(session, row)},
                     space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
         done("projects", p["key"], row.id)
 
+    for w, c in todo("workflows"):
+        done("workflows", w["key"], _install_workflow(session, space_id, user_id, w, ids, c))
+    for kind in ("labels", "quick_actions", "views"):
+        for obj, choice in todo(kind):
+            done(kind, obj["key"], template_extras.install(ctx, session, kind, space_id, user_id,
+                                                           obj, choice, ids, principals))
+
     autopilots = ctx.services["autopilots"]
     for a, c in todo("autopilots"):
+        project_id = ids.get(a["project_key"]) if a.get("project_key") else c.get("bindings", {}).get("project")
         view = autopilots.create(session, space_id, user_id, {
             "title": c["name"], "description": a["description"], "execution_mode": a["execution_mode"],
             "issue_title_template": a["issue_title_template"], "assignee_type": a["assignee"]["type"],
-            "assignee_id": ids[a["assignee"]["key"]], "project_id": ids.get(a.get("project_key") or ""),
+            "assignee_id": ids[a["assignee"]["key"]], "project_id": project_id,
             "triggers": [{"kind": "schedule", **t} for t in a.get("triggers") or []]})
         ap = session.get(tm.TeamAutopilot, view["id"])
         # 装完先暂停，安装人看过 Runbook、执行方再手动启用
@@ -548,8 +603,8 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
     record = tm.TeamTemplateInstall(
         id=new_id("ttpi"), template_id=tpl.id, space_id=space_id, installed_by=user_id,
         template_version=int(tpl.version), status="installed",
-        created_json={**{kind: {c["key"]: c["id"] for c in created[kind]} for kind in KINDS},
-                      "workflows": made_workflows},
+        created_json={**{kind: {c["key"]: c["id"] for c in entries} for kind, entries in created.items()},
+                      **({"workflows": made_workflows} if made_workflows else {})},
         created_at=iso())
     session.add(record)
     session.flush()
@@ -572,22 +627,25 @@ def _live(session: Session, kind: str, space_id: str, obj_id: str,
         return "", False
     if row.space_id != space_id:
         return None
+    if (kind == "views" and (not row.shared or (row.config_json or {}).get("scope") == "my")
+            or kind == "quick_actions" and row.visibility != "public"):
+        return None
     if kind == "projects" and not access.project_visible(session, row, principals):
         return None
     if kind == "autopilots" and not access.allows(session, space_id, row.project_id, principals):
         return None
     gone = ((kind == "employees" and (row.deleted_at or row.archived_at))
-            or (kind == "squads" and row.archived_at) or (kind == "autopilots" and row.status == "archived"))
+            or (kind == "squads" and row.archived_at) or (kind in ("autopilots", "quick_actions") and row.status == "archived"))
     return getattr(row, attr), not gone
 
 
 def install_view(session: Session, rec: tm.TeamTemplateInstall, principals: access.Principals) -> dict[str, Any]:
     tpl = session.get(tm.TeamTemplate, rec.template_id)
     content = (tpl.content_json if tpl else None) or {}
-    names = {obj["key"]: obj[_name_field(kind)] for kind in KINDS for obj in content.get(kind) or []}
+    names = {obj["key"]: obj[_name_field(kind)] for kind in MODEL for obj in content.get(kind) or []}
     made = rec.created_json or {}
     items = []
-    for kind in KINDS:
+    for kind in MODEL:
         for key, obj_id in (made.get(kind) or {}).items():
             live = _live(session, kind, rec.space_id, obj_id, principals)
             if live is None:
@@ -659,14 +717,31 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
         note(removed, "projects", p)
         projects.delete_project(session, ctx, p.id, actor_type=ACTOR_MEMBER, actor_id=user_id)
 
-    for wf_id in (made.get("workflows") or {}).values():
-        wf = session.get(tm.TeamWorkflow, wf_id)
-        if wf is not None and not _count(session, tm.TeamProject, tm.TeamProject.workflow_id == wf_id):
+    for kind in ("views", "quick_actions", "labels"):
+        for _, row in rows(kind):
+            reason = template_extras.undo(session, kind, row, user_id)
+            note(kept if reason else removed, kind, row, reason)
+        session.flush()
+
+    for _, wf in rows("workflows"):
+        if _count(session, tm.TeamProject, tm.TeamProject.workflow_id == wf.id) or wf.updated_at != wf.created_at:
+            note(kept, "workflows", wf, "in_use")
+        else:
+            note(removed, "workflows", wf)
             session.delete(wf)
             workflows._workflow_changed(session, rec.space_id, user_id, "deleted")
+    session.flush()
 
     def busy(actor_type: str, actor_id: str) -> str | None:
         """还有人在用：有任务、没归档的自动化、目标。"""
+        if template_extras.view_uses_actor(session, rec.space_id, actor_type, actor_id):
+            return "in_use"
+        if _count(session, tm.TeamQuickAction, tm.TeamQuickAction.target_type == actor_type,
+                  tm.TeamQuickAction.target_id == actor_id, tm.TeamQuickAction.status == "active"):
+            return "in_use"
+        for wf in session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == rec.space_id)):
+            if any(step["handler"] == {"type": actor_type, "id": actor_id} for step in workflows.flow_of(wf).steps):
+                return "in_use"
         if _count(session, tm.TeamIssue, tm.TeamIssue.assignee_type == actor_type, tm.TeamIssue.assignee_id == actor_id):
             return "has_issues"
         if _count(session, tm.TeamAutopilot, tm.TeamAutopilot.assignee_type == actor_type,
@@ -711,16 +786,20 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
     return removed, kept, doomed
 
 
-def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str, Any], ids: dict[str, str]) -> str:
-    """自定义状态按名称复用目标空间已有的，没有就建；同名工作流加「 (2)」。"""
+def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str, Any], ids: dict[str, str],
+                      choice: dict[str, Any], *, legacy: bool = False) -> str:
+    """安装独立工作流，把步骤的状态和处理人解析为目标空间里的对象。"""
     workflows.ensure_default(session, space_id)  # 先存 Default，这次新建的状态不进它（同 create_workflow）
     inputs = []
     for step in w["steps"]:
         handler = step["handler"]
-        if handler["type"] == ACTOR_EMPLOYEE and handler.get("employee_key") in ids:
-            handler = {"type": ACTOR_EMPLOYEE, "id": ids[handler["employee_key"]]}
-        elif handler["type"] == ACTOR_EMPLOYEE:
-            handler = {"type": "none"}
+        typ = handler["type"]
+        if typ in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+            target_id = ids.get(handler.get(f"{typ}_key"))
+            handler = {"type": typ, "id": target_id} if target_id else {"type": "none"}
+        elif typ == ACTOR_MEMBER:
+            member_id = choice.get("bindings", {}).get(handler["binding"])
+            handler = {"type": typ, "id": member_id} if member_id else {"type": "none"}
         raw = {"handler": handler, "instructions": step.get("instructions", "")}
         raw.update({"new_status": step["status"]} if step.get("status") else {"status_key": step["status_key"]})
         inputs.append(raw)
@@ -731,9 +810,16 @@ def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str
             if src.get(ref_key) in key_map:
                 dst[ref_key] = key_map[src[ref_key]]
     steps = workflows.arrange(steps)
-    name, n = w["name"], 2
-    while workflows._name_taken(session, space_id, name):
-        name, n = f"{w['name']} ({n})", n + 1
+    name = choice["name"]
+    if legacy:
+        n = 2
+        while workflows._name_taken(session, space_id, name):
+            suffix = f" ({n})"
+            name = choice["name"][:workflows.MAX_NAME - len(suffix)] + suffix
+            n += 1
+    elif workflows._name_taken(session, space_id, name):
+        raise TeamConflict("workflow name already taken", "template_name_taken")
+    workflows._check_handlers(session, space_id, steps, [], user_id)
     workflows.validate(name, w.get("description", ""), steps, False, workflows.status_map(session, space_id))
     now = iso()
     row = tm.TeamWorkflow(id=new_id("twf"), space_id=space_id, name=name, description=w.get("description", ""),
@@ -967,14 +1053,14 @@ def _register_tools(ctx: TeamContext) -> None:
         return _owner_role(session, ident)[0]
 
     @tool("template_list", "Templates in the company-wide template library: name, description, how many of each "
-          "kind (employees, skills, squads, projects, autopilots, goals) it has, version and install count.", {})
+          "kind (employees, skills, squads, workflows, labels, quick actions, shared views, autopilots) it has, version and install count.", {})
     def template_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         rows = session.scalars(select(tm.TeamTemplate).where(tm.TeamTemplate.status == "published")
                                .order_by(tm.TeamTemplate.updated_at.desc()))
         return {"templates": [template_view(session, r) for r in rows]}
 
     @tool("template_get", "One template with its full content snapshot; objects refer to each other by template "
-          "keys (e1, s1, q1, p1, a1, g1). needs lists, per key, the keys it cannot be installed without.",
+          "keys (e1, s1, q1, w1, l1, qa1, v1, a1). needs lists, per key, the keys it cannot be installed without.",
           {"template_id": template_ref}, ("template_id",))
     def template_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return template_view(session, _published(session, args["template_id"], reader(session, ident)), detail=True)
@@ -982,17 +1068,17 @@ def _register_tools(ctx: TeamContext) -> None:
     @tool("template_preview", "What installing a template into this team space would create: each item's key, "
           "suggested name (\"Name (2)\" when taken), existing_id of the same-named object already here, needs, and "
           "for employees the template's engine and the environment variable names to fill. existing lists the "
-          "skills / employees / squads / projects you can access that template items can be mapped onto.",
+          "reusable objects and local binding options you can access that template items can be mapped onto.",
           {"template_id": template_ref}, ("template_id",))
     def template_preview(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return preview(session, ident.space_id, _published(session, args["template_id"], reader(session, ident)),
                        access.for_identity(session, ident))
 
     @tool("template_install", "Install a template into this team space. Every item is created unless listed in "
-          "skip (not installed) or use (mapped onto an existing skill / employee / squad / project here: its id). "
+          "skip (not installed) or use (mapped onto a reusable object here by id). "
           "Created items get the suggested name unless names gives one. Created employees all use engine / model / "
-          "effort; env gives their environment variable values by employee key. Autopilots and goals arrive paused "
-          "(resume a goal once you have read its sections and budget). Fails with template_dependency_skipped if a kept "
+          "effort; env gives their environment variable values by employee key. Autopilots arrive paused. "
+          "Fails with template_dependency_skipped if a kept "
           "item needs a skipped one. Owner / admin only.",
           {"template_id": template_ref,
            "engine": _p("string", "Engine for created employees", enum=["claude", "codex"]),
@@ -1001,6 +1087,7 @@ def _register_tools(ctx: TeamContext) -> None:
            "skip": _p("array", "Template keys not to install", items={"type": "string"}),
            "use": _p("object", "{template key: id of an existing object in this team space}"),
            "names": _p("object", "{template key: name for the created object}"),
+           "bindings": _p("object", "{item key: {slot key from preview: local object id or null}}"),
            "env": _p("object", "{employee key: {VARIABLE: value}}")},
           ("template_id",), visible=_may_manage_employees)
     def template_install(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -1018,6 +1105,8 @@ def _register_tools(ctx: TeamContext) -> None:
                 items[key] = {"action": "use", "id": use[key]}
             else:
                 items[key] = {"action": "create", "name": names.get(key, item["new_name"])}
+                if key in (args.get("bindings") or {}):
+                    items[key]["bindings"] = args["bindings"][key]
                 if item["kind"] == "employee":
                     items[key].update(engine=args.get("engine"), model=args.get("model"),
                                       effort=args.get("effort") or "", env=env.get(key) or {})

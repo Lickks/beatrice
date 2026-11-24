@@ -1657,7 +1657,7 @@ class TeamTemplate(ControlBase):
     published_by: Mapped[str] = _id()
     #: published / withdrawn
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="published")
-    #: {"employees": [...], "skills": [...], "squads": [...], "projects": [...], "autopilots": [...], "goals": [...]}
+    #: 发布时勾选的模板项和项之间的引用，按种类分组。
     content_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: {"employees": n, ...} 列表卡片用
     summary_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)

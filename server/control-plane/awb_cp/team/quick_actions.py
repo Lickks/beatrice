@@ -290,6 +290,30 @@ def run_quick_action(session: Session, ctx: TeamContext, issue: tm.TeamIssue, qa
 # ---------------------------------------------------------------------------
 
 
+def create_quick_action(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> tm.TeamQuickAction:
+    role = require_member(session, space_id, user_id)
+    visibility = _visibility(body.get("visibility"))
+    if visibility == "public":
+        _require_public_role(role)
+    name = _name(body.get("name"))
+    target_type, target_id = _target(body.get("target_type"), body.get("target_id"))
+    prompt = validate_prompt(body.get("prompt"))
+    description = _description(body.get("description"))
+    _validate_binding(session, space_id, target_type, target_id, visibility)
+    if _count_active(session, space_id) >= MAX_ACTIVE:
+        raise TeamError(f"a team space can have at most {MAX_ACTIVE} active quick actions; archive one first",
+                        "team_quick_action_limit")
+    now = iso()
+    qa = tm.TeamQuickAction(id=new_id("tqa"), space_id=space_id, name=name, description=description,
+                            target_type=target_type, target_id=target_id, prompt=prompt,
+                            visibility=visibility, status="active", use_count=0, created_by=user_id,
+                            created_at=now, updated_at=now)
+    session.add(qa)
+    session.flush()
+    _emit(session, "quick_action:created", qa, user_id)
+    return qa
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
@@ -304,27 +328,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)):
         with ctx.session() as session:
-            role = require_member(session, space_id, user["id"])
-            visibility = _visibility(body.get("visibility"))
-            if visibility == "public":
-                _require_public_role(role)
-            name = _name(body.get("name"))
-            target_type, target_id = _target(body.get("target_type"), body.get("target_id"))
-            prompt = validate_prompt(body.get("prompt"))
-            description = _description(body.get("description"))
-            _validate_binding(session, space_id, target_type, target_id, visibility)
-            if _count_active(session, space_id) >= MAX_ACTIVE:
-                raise TeamError(f"a team space can have at most {MAX_ACTIVE} active quick actions; archive one first",
-                                "team_quick_action_limit")
-            now = iso()
-            qa = tm.TeamQuickAction(id=new_id("tqa"), space_id=space_id, name=name, description=description,
-                                    target_type=target_type, target_id=target_id, prompt=prompt,
-                                    visibility=visibility, status="active", use_count=0, created_by=user["id"],
-                                    created_at=now, updated_at=now)
-            session.add(qa)
-            session.flush()
-            _emit(session, "quick_action:created", qa, user["id"])
-            return ok(quick_action_view(session, qa))
+            return ok(quick_action_view(session, create_quick_action(session, space_id, user["id"], body)))
 
     @router.patch("/v1/quick-actions/{qa_id}")
     def update_route(qa_id: str, body: dict[str, Any] = Body(default_factory=dict),
