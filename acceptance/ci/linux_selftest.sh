@@ -70,6 +70,7 @@ start() {
   mkdir -p "$cache/electron-gyp"
   docker build -q -t "$image" --build-arg "NPM_REGISTRY=${npm_config_registry:-http://10.0.9.226:4873}" - < "$repo/acceptance/ci/Dockerfile.linux-desktop"
   docker run -d --init --name "$name" --user "$(id -u):$(id -g)" --shm-size 256m \
+    -v "$PWD/acceptance/ci/linux_selftest_window.mjs:/opt/selftest-window.mjs:ro" \
     -v "$repo:/workspace" -v "$state:/selftest" -v "$cache:/cache" -v "$cache/electron-gyp:/tmp/.electron-gyp" -w /workspace \
     -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun \
     -e npm_config_registry="${npm_config_registry:-http://10.0.9.226:4873}" -e ELECTRON_MIRROR -e CI=1 \
@@ -89,7 +90,7 @@ start() {
       exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
     '
 }
-probe() { docker exec "$name" node acceptance/ci/linux_selftest_window.mjs "$sha" "$@"; }
+probe() { docker exec "$name" node /opt/selftest-window.mjs "$sha" "$@"; }
 began=$SECONDS
 if [[ $warm == false ]] || ! probe; then
   stop
