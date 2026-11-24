@@ -26,16 +26,21 @@ def test_human_changes_are_recorded_with_old_and_new(cp: Cp, me: Node) -> None:
         emp = new_employee(me, sid, made, instructions="acc-old rules")
         assert revisions(me, emp) == [], "新建就有改动记录"
         path = f"/employees/{emp['id']}"
+        catalog = must(team("GET", f"/spaces/{sid}/models?engine={emp['engine']}&employee_id={emp['id']}", me),
+                       "列数字员工可用的模型")["models"]
+        model = next((entry["id"] for entry in catalog if entry["id"] != emp["model"]), None)
+        assert model, "W-120 需要数字员工至少有两个可用模型"
+        update = {"instructions": "acc-new rules", "model": model}
         with listen(me) as tap:
-            must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "改指令和模型")
-            must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "原样再存一次")
+            must(team("PATCH", path, me, update), "改指令和模型")
+            must(team("PATCH", path, me, update), "原样再存一次")
             rows = revisions(me, emp)
             tap.wait(lambda e: e["type"] == "employee_revision:created"
                      and e["payload"]["revision"]["employee_id"] == emp["id"], "employee_revision:created")
             pushed_events = tap.settle(1.0)  # 同一次改动的几条记录一起推，等齐
         got = {r["field"]: (r["old"], r["new"]) for r in rows}
         assert len(rows) == 2 and got == {"instructions": ("acc-old rules", "acc-new rules"),
-                                          "model": (emp["model"], "acc-model-x")}, f"{rows!r:.600}"
+                                          "model": (emp["model"], model)}, f"{rows!r:.600}"
         me_id = me.login["user"]["id"]
         assert all((r["actor_type"], r["actor_id"], r["action"]) == ("member", me_id, "update") for r in rows)
         pushed = [e["payload"]["revision"]["id"] for e in pushed_events if e["type"] == "employee_revision:created"
@@ -124,7 +129,7 @@ def test_library_mcp_and_avatar_changes_are_recorded(cp: Cp, me: Node) -> None:
         must(team("DELETE", f"{path}/{srv['id']}", me), "解除")
         must(team("DELETE", f"/spaces/{sid}/mcp-servers/{srv['id']}", me), "删库条目")
         must(team("PATCH", f"/employees/{emp['id']}", me, {
-            "avatar": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGJQAAAABJRU5ErkJggg==",
+            "avatar": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
         }), "换头像")
         rows = revisions(me, emp)
         lib = [r for r in rows if r["field"] == "mcp_library"]
