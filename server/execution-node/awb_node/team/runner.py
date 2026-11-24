@@ -718,7 +718,7 @@ class RawEventSink(MessageSink):
         key: tuple[Any, ...]
         params = event.get("params")
         method = str(event.get("method") or "")
-        codex_delta = method.endswith("/delta") and isinstance(params, dict) and isinstance(params.get("delta"), str)
+        codex_delta = method.endswith(("/delta", "Delta")) and isinstance(params, dict) and isinstance(params.get("delta"), str)
         if codex_delta:
             key = (method, str(params.get("itemId")), str(params.get("summaryIndex")))
             delta = params["delta"]

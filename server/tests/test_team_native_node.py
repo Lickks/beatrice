@@ -1397,8 +1397,11 @@ def test_native_runner_turn_changes_uses_real_native_snapshot_registration(tmp_p
         sink.close()
 
 
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_native_chat_output_redacts_a_run_token_split_across_deltas(engine):
+@pytest.mark.parametrize(("engine", "method"), [
+    ("claude", ""), ("codex", "item/agentMessage/delta"),
+    ("codex", "item/commandExecution/outputDelta"),
+])
+def test_native_chat_output_redacts_a_run_token_split_across_deltas(engine, method):
     cp = CP()
     token = payload()["run_token"]
     sink = RawEventSink(cp, {**payload(), "engine": engine})
@@ -1408,7 +1411,7 @@ def test_native_chat_output_redacts_a_run_token_split_across_deltas(engine):
                 event = {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
                          "delta": {"type": "text_delta", "text": part}}}
             else:
-                event = {"method": "item/agentMessage/delta", "params": {"itemId": "i1", "delta": part}}
+                event = {"method": method, "params": {"itemId": "i1", "delta": part}}
             sink.raw_event(event)
     finally:
         sink.close()
