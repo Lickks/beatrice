@@ -46,3 +46,12 @@ def test_no_prior_session_or_no_recorded_dir_changes_nothing(monkeypatch: pytest
     assert fresh.resume_id is None and fresh.prompt == "RESUMED"
     no_dir = _request(monkeypatch, tmp_path, "claude", {"session_id": "sdk-1", "work_dir": None}, str(tmp_path / "new"))
     assert no_dir.resume_id == "sdk-1" and no_dir.prompt == "RESUMED"
+
+
+@pytest.mark.parametrize(("engine", "filename"), [("codex", "AGENTS.md"), ("claude", "CLAUDE.md"), ("claude", ".claude/CLAUDE.md")])
+def test_project_instructions_in_turn_request(monkeypatch, tmp_path, engine, filename):
+    path = tmp_path / filename
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"rules")
+    request = _request(monkeypatch, tmp_path, engine, {}, str(tmp_path))
+    assert {"kind": "instruction_file", "name": filename, "size_bytes": 5, "delivery": "available"} in request.context_sources

@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 import urllib.error
@@ -1510,7 +1511,6 @@ class TeamRunner:
 
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", chat_id):
             raise EngineError("invalid chat id", "invalid_chat_id")
-        import stat
 
         if not os.path.isabs(op.personal_root) or any(value is None for value in (op.unix_uid, op.unix_gid)):
             raise EngineError("chat temp directory requires operator identity", "environment_prepare_failed")
