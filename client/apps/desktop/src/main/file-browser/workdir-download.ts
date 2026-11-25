@@ -216,9 +216,9 @@ export async function writeWorkdirZip(
     zip.on('warning', (error) => zip.destroy(error));
     const output = pipeline(zip, createWriteStream(partPath, { flags: 'wx' }), { signal });
     try {
-      zip.append('', { name: `${rootName}/`, type: 'directory' });
+      zip.append('', { name: `${rootName}/` });
       for (const emptyDir of plan.emptyDirs) {
-        zip.append('', { name: `${rootName}/${safeOutputRel(emptyDir)}/`, type: 'directory' });
+        zip.append('', { name: `${rootName}/${safeOutputRel(emptyDir)}/` });
       }
       for (const file of plan.files) {
         const outputRel = safeOutputRel(file.outputRel);

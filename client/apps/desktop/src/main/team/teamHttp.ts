@@ -370,7 +370,8 @@ export function teamDownloadToFile(
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
       timeoutMs: 600_000,
-    }, options.signal);
+      signal: options.signal,
+    });
     if (res.status < 200 || res.status >= 300) {
       parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
     }

@@ -1104,7 +1104,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       const queuedModes = createOpts as { permissionMode?: unknown; planMode?: unknown } | undefined;
       let latestScheduledModes: { permissionMode: string; planModeEnabled: boolean } | null = null;
       const assertScheduledModes = (): void => {
-        const live = sess.stablePermissionModeState;
+        const live = sess?.stablePermissionModeState;
         if (
           !latestScheduledModes ||
           deps.getSession(sessionId) !== sess ||
@@ -1244,7 +1244,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ...(typeof (createOpts as { planMode?: unknown } | undefined)?.planMode === 'boolean'
             ? { planMode: (createOpts as { planMode: boolean }).planMode }
             : {}),
-          ...(sess.agentKind === 'pi' &&
+          ...(session.agentKind === 'pi' &&
           persistUserMessage &&
           containsManagedAttachment(persistUserMessage.content) &&
           deps.linkPiUserEntry

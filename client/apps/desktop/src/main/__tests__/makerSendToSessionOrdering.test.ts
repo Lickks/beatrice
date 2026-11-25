@@ -440,7 +440,7 @@ describe('sendToSession ordering', () => {
     );
     const directSendSwitchBlock = extractBetween(
       source,
-      'pendingAgentSwitchApplyHolder = async (sessionId, signal, selection, scheduledModelOverride) =>',
+      'pendingAgentSwitchApplyHolder = async (sessionId, signal, selection, scheduledModelOverride, requireSettled) =>',
       'ipcMain.handle(MAKER_INVOKE.MARK_ORCA_ROLE',
     );
 
