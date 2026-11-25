@@ -320,10 +320,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = session.get(tm.TeamBlob, blob_id)
             run = session.get(tm.TeamRun, run_id) if run_id else None
-            principals = access.for_run(session, run) if run and run.node_id == node_id and row and run.space_id == row.space_id else ()
+            from awb_cp.team.runs import RunService
+
+            principals = access.for_runtime(session, run) if (
+                run and run.node_id == node_id and row and run.space_id == row.space_id
+                and not RunService.access_failure(session, run)
+            ) else ()
             if row is None or (run_id and not principals) or not access.allows_blob(
                 session, row, principals, chat_user_id=access.chat_creator_for_run(session, run),
-                upload_user_id=run.originator_user_id if run else row.created_by_id,
+                upload_user_id=run.originator_user_id if run else row.created_by_id, chat_run=run,
             ):
                 raise TeamNotFound("blob not found", "team_blob_not_found")
             meta = (row.filename, row.content_type, row.size_bytes)

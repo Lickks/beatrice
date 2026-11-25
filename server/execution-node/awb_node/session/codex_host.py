@@ -784,7 +784,7 @@ class CodexHost:
                 scope.prepare(op)
                 with fs_identity.as_operator(op.unix_uid, op.unix_gid):
                     enabled = smart_subagent.read_smart_routing_enabled(op.personal_root)
-                mount_identity = (scope.mount_identity(), self._is_subscription_mode(), enabled, op.model_group_id)
+                mount_identity = (scope.mount_key(), self._is_subscription_mode(), enabled, op.model_group_id)
                 compatible = self._scope_mounts.get(op_id) == mount_identity
             control = self.control_socket(op_id) if compatible else None
             if compatible and self._daemon_running(op_id, op):
@@ -895,6 +895,7 @@ class CodexHost:
             ensure_os_tree(op, self._settings)
             child_env = self._build_daemon_env(op, operator_id)
         else:
+            scope.user_settings.apply_codex(scope.home, op, scope.disabled_paths)
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
 
         # 订阅模式：daemon 起来后经 JSON-RPC 拿平台 token（托管模式，见 codex_auth），
@@ -932,7 +933,8 @@ class CodexHost:
         # 读上一版。
         catalog_options = {"trusted_path": scope.root / smart_subagent.SMART_CATALOG_FILE} if scope else {}
         cmd, ro_bind_pairs = self._apply_smart_routing(
-            cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid, **catalog_options
+            cmd, list(scope.user_assets) if scope else [], operator_id=operator_id, op=op,
+            gid=ident.unix_gid, **catalog_options
         )
         spawn_options = {}
         if scope is not None:

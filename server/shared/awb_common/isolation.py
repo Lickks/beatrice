@@ -885,6 +885,7 @@ def build_bwrap_command(
     scoped_memory_bind: tuple[str, str] | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    workspace_git_views: tuple[Path, ...] = (),
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -952,8 +953,17 @@ def build_bwrap_command(
             "isolation_sandbox_no_root",
         )
     work = Path(cwd).resolve()
+    transport_work = False
+    if scoped_root is not None and scoped_base is not None and not include_agent_tools:
+        from awb_common.team_runtime import employee_runtime_root
+
+        transport = employee_runtime_root(Path(scoped_base).resolve().parent, op.id) / "git-transport"
+        transport_work = (
+            Path(scoped_root) == transport and work.is_relative_to(transport / "state") and work != transport / "state"
+        )
     try:
-        work.relative_to(personal)
+        if not transport_work:
+            work.relative_to(personal)
     except ValueError as e:
         raise IsolationError(
             f"cwd {work} is outside personal_root {personal}",
@@ -972,8 +982,7 @@ def build_bwrap_command(
             or scope.resolve() != scope
             or not scope.is_dir()
             or Path(cwd) != work
-            or not work.is_relative_to(workspaces)
-            or work == workspaces
+            or (not transport_work and (not work.is_relative_to(workspaces) or work == workspaces))
             or not work.is_dir()
         ):
             raise IsolationError("invalid Team runtime mount scope", "isolation_sandbox_scope_invalid")
@@ -1130,8 +1139,9 @@ def build_bwrap_command(
 
     if scoped_root is not None:
         bind_flag = "--ro-bind" if readonly_personal else "--bind"
-        _declare_bind_parent_dirs(args, [str(scoped_root), str(work)])
-        for path in (scoped_root, work):
+        paths = (scoped_root,) if transport_work else (scoped_root, work)
+        _declare_bind_parent_dirs(args, list(map(str, paths)))
+        for path in paths:
             args.extend([bind_flag, str(path), str(path)])
         if scoped_team_git_objects is not None:
             source = Path(scoped_team_git_objects)
@@ -1161,8 +1171,7 @@ def build_bwrap_command(
                 except ValueError:
                     parts = ()
                 allowed = (
-                    (len(parts) == 2 and parts[0] == ".team-git-cache" and re.fullmatch(r"[a-f0-9]{64}", parts[1]))
-                    or (len(parts) == 3 and parts[1:] == ("repo", ".git"))
+                    (len(parts) == 3 and parts[1:] == ("repo", ".git"))
                     or (len(parts) == 6 and parts[1] == "worktrees" and parts[-2:] == (".git", "objects"))
                 )
                 if not allowed:
@@ -1218,6 +1227,33 @@ def build_bwrap_command(
                 if src.is_dir():
                     args.extend([bind_flag, str(src), str(src)])
 
+    for view in workspace_git_views:
+        if scoped_root is not None or writable_root is None or include_agent_tools or scoped_base is None:
+            raise IsolationError("Git workspace views require a scoped terminal", "isolation_sandbox_scope_invalid")
+        root = scoped_base.resolve().parent / "team-git-published" / hashlib.sha256(str(op.id).encode()).hexdigest()
+        if (
+            view.parent != root / "views" or not re.fullmatch(r"[a-f0-9]{64}", view.name)
+            or view.resolve() != view or not view.is_dir()
+            or view.stat().st_uid != 0 or view.stat().st_mode & 0o222
+        ):
+            raise IsolationError("invalid Git workspace view", "isolation_sandbox_scope_invalid")
+        try:
+            binding = json.loads((view / "binding.json").read_text(encoding="utf-8"))
+            relative = Path(binding["checkout"])
+            parts = relative.parts
+            checkout = personal / "workspaces" / relative
+            if (
+                relative.is_absolute() or len(parts) != 4 or ".." in parts
+                or not re.fullmatch(r"tp-[a-f0-9]{10}-[a-f0-9]{10}(?:-tasks)*", parts[0])
+                or parts[1] != "worktrees" or not checkout.is_relative_to(jail)
+                or view.name != hashlib.sha256(str(checkout).encode()).hexdigest()
+            ):
+                raise ValueError("view is outside the selected workspace")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise IsolationError("invalid Git workspace view binding", "isolation_sandbox_scope_invalid") from exc
+        _declare_bind_parent_dirs(args, [str(view)])
+        args.extend(["--ro-bind", str(view), str(view)])
+
     extra_ro_paths = [
         Path(raw).resolve() for raw in extra_ro_binds or () if Path(raw).exists()
     ]
@@ -1251,18 +1287,33 @@ def build_bwrap_command(
     # src != dest overlays (codex auth.json gate): source lives outside
     # personal_root entirely, dest overlays a path inside it.
     if scoped_root is not None:
-        skills = personal / "home" / ".agents" / "skills"
+        home = personal / "home"
         for raw_src, raw_dest in extra_ro_bind_pairs or ():
             src, dest = Path(raw_src), Path(raw_dest)
-            if (
-                src.parent != skills
-                or not src.name.startswith("team-")
-                or src.resolve() != src
-                or not src.is_dir()
-                or not dest.is_relative_to(scoped_root)
-                or dest.resolve() != dest
-            ):
-                raise IsolationError("invalid Team skill mount", "isolation_sandbox_scope_invalid")
+            if not src.is_relative_to(home) or not dest.is_relative_to(scoped_root / "home"):
+                raise IsolationError("invalid Team user asset mount", "isolation_sandbox_scope_invalid")
+            source = src.relative_to(home).parts
+            target = dest.relative_to(scoped_root / "home").parts
+            skill = (
+                len(source) == len(target) == 3
+                and source[1:] == target[1:]
+                and source[1] == "skills"
+                and source[0] in (".claude", ".codex", ".agents")
+                and target[0] in (".claude", ".codex", ".agents")
+                and not source[2].startswith(".")
+                and (not source[2].startswith("team-") or source[0] == target[0] == ".agents")
+            )
+            installed_asset = source == target and (
+                source in ((".claude", "commands"), (".claude", "agents"))
+                or (len(source) == 3 and source[:2] == (".claude", "plugins")
+                    and not source[2].startswith(".") and source[2] not in ("cache", "data", "marketplaces"))
+                or (len(source) == 6 and source[:3] in (
+                    (".claude", "plugins", "cache"), (".codex", "plugins", "cache"),
+                ))
+            )
+            if (not (skill or installed_asset) or src.resolve() != src or not src.is_dir()
+                    or dest.resolve() != dest):
+                raise IsolationError("invalid Team user asset mount", "isolation_sandbox_scope_invalid")
 
     ro_bind_pairs = [
         (Path(raw_src), _validate_extra_bind(Path(raw_dest), scoped_root or personal))
@@ -1432,6 +1483,7 @@ def spawn_as_operator(
     scoped_memory_bind: tuple[str, str] | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    workspace_git_views: tuple[Path, ...] = (),
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
     preexec_fn: Callable[[], None] | None = None,
@@ -1540,6 +1592,7 @@ def spawn_as_operator(
             scoped_memory_bind=scoped_memory_bind,
             scoped_git_ro_binds=scoped_git_ro_binds,
             scoped_team_git_objects=scoped_team_git_objects,
+            workspace_git_views=workspace_git_views,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
@@ -1561,6 +1614,7 @@ def spawn_as_operator(
                     source = Path(final_cmd[index + 1])
                     if not (
                         source == narrow_workspace
+                        or source in workspace_git_views
                         or (scoped_root is not None and (
                             source.is_relative_to(personal) or source in (scoped_root, socket_root, scoped_team_git_objects)
                         ))

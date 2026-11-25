@@ -652,6 +652,10 @@ class ClaudeTurn(NativeConversation):
                 **self.req.extra_options,
             },
         }
+        if self.req.runtime_scope is not None:
+            plugins = self.req.runtime_scope.claude_local_plugins()
+            if plugins:
+                params["extraOptions"]["plugins"] = plugins
         if self.req.chat_id:
             params["interactive"] = True
             params["captureFileChanges"] = True

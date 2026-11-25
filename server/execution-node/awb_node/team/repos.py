@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from awb_common.config import Settings
+from awb_common.fs_identity import root_only
 from awb_common.ownership import chown_path_to_operator
 from awb_common.store.types import Operator
 
@@ -29,7 +30,7 @@ WORKSPACE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 #: 与控制面 projects.issue_branch 同口径（并发同任务时第 6 项可加后缀）
 BRANCH_RE = re.compile(r"^agent/[a-z0-9-]{1,30}/[a-z0-9-]{1,64}$")
 LEGACY_REPO_DIR = "repo"
-CACHE_DIR = ".team-git-cache"
+CACHE_DIR = "remote-cache"
 _CACHE_LOCKS = [threading.Lock() for _ in range(64)]
 _CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
 _START_COMMIT = "beatrice.startCommit"
@@ -110,7 +111,7 @@ def _spawn_git(
             if ssh.is_dir():
                 mounts.append(str(ssh))
                 known_hosts = shlex.quote(str(scope.home / "known_hosts"))
-                env["GIT_SSH_COMMAND"] += f" -o UserKnownHostsFile={known_hosts}"
+                env["GIT_SSH_COMMAND"] += f" -F /dev/null -o UserKnownHostsFile={known_hosts}"
         # 工位用到的 git 命令输出都很小（rev-parse / status / ls-files），上限只防失控
         trusted_view = published or published_view_path(settings, operator, cwd)
         out, err, code, timed_out, truncated = _spawn_operator(
@@ -281,14 +282,16 @@ def checkout_path(workspace: Path, branch: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def resolve_base_ref(settings: Settings, operator: Operator, repo: Path, ref: str | None = None) -> str | None:
+def resolve_base_ref(settings: Settings, operator: Operator, repo: Path, ref: str | None = None, *,
+                     transport: bool = False) -> str | None:
     """新任务分支从哪里分出来：指定 ref 优先取远端的（fetch 后才是新的），其次 tag / commit；
     没指定就用远端默认分支（Multica getRemoteDefaultBranch 的顺序）。仓库一个提交都没有返回 None。"""
     if ref and (ref.startswith("-") or any(c.isspace() for c in ref)):
         raise RepoError(f"invalid ref: {ref!r}", "bad_params")
     candidates = [f"origin/{ref}", ref] if ref else ["origin/HEAD", "origin/main", "origin/master", "HEAD"]
     for candidate in candidates:
-        code, _ = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", check=False)
+        code, _ = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}",
+                       check=False, transport=transport)
         if code == 0:
             return candidate
     if ref:
@@ -383,6 +386,33 @@ def published_view_path(settings: Settings, operator: Operator, path: Path) -> P
     return published_root(settings, operator) / "views" / hashlib.sha256(str(path).encode()).hexdigest()
 
 
+@root_only
+def worksite_git_views(settings: Settings, operator: Operator, workspace: Path,
+                       selected: Path | None = None) -> tuple[Path, ...]:
+    """The caller authorizes the public workspace; never derive mounts from a task's Git config."""
+    root = _workspaces_root(operator)
+    if (
+        workspace.parent != root or not re.fullmatch(r"tp-[a-f0-9]{10}-[a-f0-9]{10}(?:-tasks)*", workspace.name)
+        or workspace.resolve() != workspace
+    ):
+        return ()
+    if selected is None:
+        paths = sorted((workspace / WORKTREES_DIR).glob("*/*"))
+    else:
+        if not selected.is_relative_to(workspace / WORKTREES_DIR):
+            return ()
+        parts = selected.relative_to(workspace).parts
+        paths = [workspace.joinpath(*parts[:3])] if len(parts) >= 3 else []
+    views = []
+    for checkout in paths:
+        if checkout.resolve() != checkout or (checkout / ".git").is_symlink() or not (checkout / ".git").is_dir():
+            continue
+        view = published_view_path(settings, operator, checkout)
+        if (view / "binding.json").is_file():
+            views.append(view)
+    return tuple(views)
+
+
 def ensure_published_view(settings: Settings, operator: Operator, path: Path) -> Path:
     """Create an empty node-owned inode for both engines to bind before lazy checkout."""
     view = published_view_path(settings, operator, path)
@@ -391,6 +421,7 @@ def ensure_published_view(settings: Settings, operator: Operator, path: Path) ->
     view.mkdir(exist_ok=True, mode=0o555)
     if view.resolve() != view or view.stat().st_uid != os.geteuid() or view.stat().st_mode & 0o222:
         raise RepoError("invalid published objects view", "team_repo_corrupt")
+    view.chmod(0o555)
     return view
 
 
@@ -494,7 +525,11 @@ def restore_published_views(settings: Settings, operator: Operator, staging: Pat
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
             binding = json.loads(stream.read(4096))
-        checkout, revision = binding["checkout"], binding["generation"]
+        if not isinstance(binding, dict):
+            raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
+        checkout, revision = binding.get("checkout"), binding.get("generation")
+        if not isinstance(checkout, str) or not isinstance(revision, str):
+            raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
         parts = checkout.split("/")
         if (
             len(parts) != 4 or not WORKSPACE_RE.fullmatch(parts[0]) or parts[1] != WORKTREES_DIR
@@ -503,7 +538,7 @@ def restore_published_views(settings: Settings, operator: Operator, staging: Pat
             raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
         path = workspaces / checkout
         source = source_snapshots / revision
-        if source.is_symlink() or not source.is_dir() or path.resolve() != path or not (path / ".git").is_dir():
+        if source.is_symlink() or not source.is_dir() or path.resolve() != path or (path / ".git").is_symlink() or not (path / ".git").is_dir():
             raise RepoError("transferred Git binding does not match a checkout", "team_repo_corrupt")
         targets.append((path, source, checkout, revision))
     views = target / "views"
@@ -534,9 +569,9 @@ def prune_published_snapshots(settings: Settings, operator: Operator, cutoff: fl
 
 def _published_refs(settings: Settings, operator: Operator, cache: Path) -> tuple[str, str, str]:
     _, refs = _git(settings, operator, cache, "for-each-ref", "--format=%(objectname) %(refname)",
-                   "refs/heads", "refs/tags")
-    _, head = _git(settings, operator, cache, "symbolic-ref", "--quiet", "HEAD", check=False)
-    _, object_format = _git(settings, operator, cache, "rev-parse", "--show-object-format")
+                   "refs/heads", "refs/tags", transport=True)
+    _, head = _git(settings, operator, cache, "symbolic-ref", "--quiet", "HEAD", check=False, transport=True)
+    _, object_format = _git(settings, operator, cache, "rev-parse", "--show-object-format", transport=True)
     return refs, head.strip(), object_format.strip()
 
 
@@ -594,8 +629,8 @@ def _refresh_cache(
 ) -> Path:
     if not git_url or git_url.startswith("-"):
         raise RepoError("git_url required", "bad_params")
-    root = _workspaces_root(operator)
-    cache = root / CACHE_DIR
+    scope = platform_git_scope(settings, operator, _workspaces_root(operator), transport=True)
+    cache = scope.state / CACHE_DIR
     _make_directory(operator, cache)
     repo = cache / hashlib.sha256(git_url.encode()).hexdigest()
     if repo.is_symlink():
@@ -616,7 +651,7 @@ def _refresh_cache(
                          config=auth, timeout=CLONE_TIMEOUT, transport=True)
     for line in advertised.splitlines():
         if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
-            _git(settings, operator, repo, "symbolic-ref", "HEAD", line[5:-5])
+            _git(settings, operator, repo, "symbolic-ref", "HEAD", line[5:-5], transport=True)
             break
     return repo
 
@@ -636,7 +671,7 @@ def prepare_project_workspace(
     _workspace_path(store, operator, workspace)
     with _cache_lock(git_url or ""):
         cache = _refresh_cache(settings, operator, git_url or "", auth_config(git_url or "", env or {}, gitlab_hosts))
-        base = resolve_base_ref(settings, operator, cache, ref)
+        base = resolve_base_ref(settings, operator, cache, ref, transport=True)
     return {"path": str(cache), "is_git": True, "base_ref": base}
 
 
@@ -689,7 +724,7 @@ import tempfile
 from pathlib import Path
 
 
-git_env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
+git_env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 git_command = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 
 
@@ -751,7 +786,7 @@ if not linked:
 with tempfile.TemporaryDirectory(prefix=".team-git-migrate-", dir=worktree) as temp:
     git_dir = Path(temp) / ".git"
     object_format = git("rev-parse", "--show-object-format", cwd=source).decode().strip()
-    git("init", "--template=", f"--object-format={object_format}", temp, cwd=worktree)
+    git("init", "--template=", f"--object-format={object_format}", temp, cwd=temp)
     roots = {head, task_tip, base.encode(), start.encode()} - {b""}
     saved = None
     if savepoint_ref:
@@ -940,7 +975,8 @@ def push_issue_branch(
         # In the transport process the only task input is the selected ref's objects.
         # A task's Git config, hooks and remote cannot influence authenticated Git.
         objects = repo / ".git" / "objects"
-        stage_root = _workspaces_root(operator) / ".team-git-push"
+        scope = platform_git_scope(settings, operator, repo, transport=True)
+        stage_root = scope.state / "push"
         _make_directory(operator, stage_root)
         _, object_format = _git(settings, operator, repo, "rev-parse", "--show-object-format")
         with tempfile.TemporaryDirectory(dir=stage_root) as temp:

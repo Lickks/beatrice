@@ -2322,15 +2322,14 @@ def test_team_git_platform_mounts_explicit_sources_only(tmp_path: Path) -> None:
     workspace = personal / "workspaces" / "tp-demo"
     task = workspace / "worktrees" / "eve" / "task-one"
     sibling = task.with_name("task-two")
-    cache = personal / "workspaces" / ".team-git-cache" / ("a" * 64)
     legacy = workspace / "repo" / ".git"
     objects = sibling / ".git" / "objects"
     ssh = personal / "home" / ".ssh"
     runtime = tmp_path / "team-runtime" / "alice" / "git-platform"
-    for path in (task, legacy, cache, objects, ssh, runtime):
+    for path in (task, legacy, objects, ssh, runtime):
         path.mkdir(parents=True)
     op = make_operator(personal_root=str(personal), home_dir=str(ssh.parent))
-    allowed = [str(path) for path in (cache, legacy, objects, ssh)]
+    allowed = [str(path) for path in (legacy, objects, ssh)]
     options = {
         "cwd": task, "uid": 30001, "gid": 30001, "scoped_root": runtime,
         "scoped_base": runtime.parents[1], "include_agent_tools": False,
@@ -2350,3 +2349,25 @@ def test_team_git_platform_mounts_explicit_sources_only(tmp_path: Path) -> None:
             build_bwrap_command(op, ["git"], **options, scoped_git_ro_binds=[str(denied)])
     with pytest.raises(IsolationError):
         build_bwrap_command(op, ["codex"], **(options | {"include_agent_tools": True}), scoped_git_ro_binds=allowed)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="需要 POSIX 路径")
+def test_team_git_transport_uses_node_private_state_without_workspaces(tmp_path: Path) -> None:
+    from awb_common.team_runtime import employee_runtime_root
+
+    personal = tmp_path / "operators" / "alice"
+    personal.mkdir(parents=True)
+    op = make_operator(personal_root=str(personal))
+    transport = employee_runtime_root(tmp_path, op.id) / "git-transport"
+    mirror = transport / "state" / "remote-cache" / "mirror"
+    mirror.mkdir(parents=True)
+    base = tmp_path / "team-runtime"
+    options = {
+        "cwd": mirror, "uid": 30001, "gid": 30001, "scoped_root": transport, "scoped_base": base,
+    }
+    command = build_bwrap_command(op, ["git"], **options, include_agent_tools=False)
+    mounts = [command[i + 1] for i, flag in enumerate(command) if flag in ("--bind", "--ro-bind")]
+    assert str(transport) in mounts and str(mirror) not in mounts
+    assert str(personal) not in mounts
+    with pytest.raises(IsolationError):
+        build_bwrap_command(op, ["claude"], **options, include_agent_tools=True)

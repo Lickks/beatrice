@@ -36,7 +36,7 @@ def for_actor(session: Session, actor_type: str, actor_id: str, run_id: str | No
         return member(actor_id)
     if actor_type == ACTOR_EMPLOYEE:
         run = session.get(tm.TeamRun, run_id) if run_id else None
-        return for_run(session, run) if run and run.employee_id == actor_id else ()
+        return for_runtime(session, run) if run and run.employee_id == actor_id else ()
     return None
 
 
@@ -55,6 +55,10 @@ def for_identity(session: Session, ident: RunIdentity) -> Principals:
     run = session.get(tm.TeamRun, ident.run_id)
     if run is None or run.employee_id != ident.employee_id:
         raise TeamNotFound("run not found", "team_run_not_found")
+    return for_runtime(session, run)
+
+
+def for_runtime(session: Session, run: tm.TeamRun) -> Principals:
     members = for_run(session, run)
     project_id = (run.context_json or {}).get("runtime_project_id")
     return ProjectRunMembers(members, project_id) if project_id else members
@@ -211,7 +215,8 @@ def blob_projects(session: Session, blob: tm.TeamBlob) -> set[str]:
 
 
 def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
-                chat_user_id: str | None = None, upload_user_id: str | None = None) -> bool:
+                chat_user_id: str | None = None, upload_user_id: str | None = None,
+                chat_run: tm.TeamRun | None = None) -> bool:
     """私聊附件和项目权限取交集，未挂接的用户上传只对上传者开放。"""
     run = session.get(tm.TeamRun, blob.run_id) if blob.run_id else None
     A, M, C = tm.TeamAttachment, tm.TeamChatMessage, tm.TeamChat
@@ -224,7 +229,7 @@ def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
     if run and run.chat_id:
         chat_ids.add(run.chat_id)
     if chat_ids:
-        if not chat_user_id:
+        if not chat_user_id or (chat_run is not None and chat_run.chat_id not in chat_ids):
             return False
         for chat_id in chat_ids:
             chat = session.get(C, chat_id)

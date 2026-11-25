@@ -720,6 +720,11 @@ class TermHost:
                 cmd = [shell, "-i"]
 
             hide = discover_term_hide_paths(operator)
+            git_views = ()
+            if getattr(operator, "kind", None) == "ai":
+                from awb_node.team.repos import worksite_git_views
+
+                git_views = worksite_git_views(self._settings, operator, root)
             proc = spawn_as_operator(
                 self._settings,
                 operator,
@@ -732,6 +737,7 @@ class TermHost:
                 include_agent_tools=False,
                 hide_paths=hide,
                 writable_root=root,
+                **({"workspace_git_views": git_views} if git_views else {}),
                 extra_ro_binds=term_ro_binds(home, helper_dir),
                 # We setsid()+TIOCSCTTY ourselves (see pty_ctty_preexec_fn) so the
                 # shell gets a real controlling terminal and job control works

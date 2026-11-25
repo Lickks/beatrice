@@ -72,6 +72,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return p.returncode, p.stdout, p.stderr
 
     monkeypatch.setattr(repos, "run_git", fake_run)
+    def fake_scope(settings, operator, cwd, *, transport=False):
+        state = Path(settings.data_dir) / "fake-transport"
+        state.mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(state=state)
+    monkeypatch.setattr(repos, "platform_git_scope", fake_scope)
     op = Operator(id="op1", name="user_emp", display_name="Emp", personal_root=str(tmp_path / "op1"), created_at="t")
     human = Operator(id="op2", name="user_bob", display_name="Bob", personal_root=str(tmp_path / "op2"), created_at="t")
     root = tmp_path / "op1" / "workspaces"

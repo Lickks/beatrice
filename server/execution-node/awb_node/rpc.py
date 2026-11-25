@@ -699,6 +699,37 @@ class RpcRouter:
                 "is_git_repo": False,
             }
 
+    def _workspace_git_runner(self, ctx: AuthContext, workspace: Path):
+        if not ctx.actor_id or ctx.operator is None:
+            return None
+        from subprocess import CompletedProcess, TimeoutExpired
+
+        from awb_common.fs_identity import root_only
+        from awb_node.git.git_exec import _spawn_operator, build_git_env
+        from awb_node.team.repos import WORKTREES_DIR, worksite_git_views
+
+        operator = ctx.operator
+
+        @root_only
+        def run(cwd, args, *, timeout, stdin, extra_env, **kwargs):
+            jail = workspace
+            tree_root = workspace / WORKTREES_DIR
+            if cwd.is_relative_to(tree_root):
+                parts = cwd.relative_to(workspace).parts
+                if len(parts) >= 3:
+                    jail = workspace.joinpath(*parts[:3])
+            views = worksite_git_views(self.settings, operator, workspace, cwd)
+            command = ["git", *args]
+            out, err, code, timed_out, truncated = _spawn_operator(
+                self.settings, operator, command, cwd=cwd, env={**build_git_env(self.settings, operator), **extra_env},
+                stdin_bytes=stdin or b"", timeout=timeout, stdout_cap=512 * 1024 + 1,
+                writable_root=jail, workspace_git_views=views,
+            )
+            if timed_out or truncated:
+                raise TimeoutExpired(command, timeout)
+            return CompletedProcess(command, code if code is not None else -1, out, err)
+        return run
+
     def git_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """File-tree decorations: porcelain kind map, no diffs.
 
@@ -718,12 +749,13 @@ class RpcRouter:
                 )
             except fsmod.FsError as e:
                 raise RpcError(e.message, e.code) from e
-        from awb_node.git.git_status import collect_git_status
+        from awb_node.git.git_status import collect_git_status, using_runner
 
         uid, gid = self._owner_ids(ctx)
 
         try:
-            return collect_git_status(target, uid=uid, gid=gid)
+            with using_runner(self._workspace_git_runner(ctx, root)):
+                return collect_git_status(target, uid=uid, gid=gid)
         except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
             return {"is_git_repo": False, "files": [], "truncated": False}
 
@@ -747,12 +779,13 @@ class RpcRouter:
                 raise RpcError(e.message, e.code) from e
         raw_paths = params.get("paths")
         paths = raw_paths if isinstance(raw_paths, list) else []
-        from awb_node.git.git_status import collect_git_check_ignore
+        from awb_node.git.git_status import collect_git_check_ignore, using_runner
 
         uid, gid = self._owner_ids(ctx)
 
         try:
-            return collect_git_check_ignore(target, [str(p) for p in paths], uid=uid, gid=gid)
+            with using_runner(self._workspace_git_runner(ctx, root)):
+                return collect_git_check_ignore(target, [str(p) for p in paths], uid=uid, gid=gid)
         except Exception:  # noqa: BLE001 —— 置灰失败就当没有 ignored
             return {"paths": [], "truncated": False}
 

@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -64,6 +66,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (tmp_path / "op1" / "workspaces").mkdir(parents=True)
     data = tmp_path / "data"
     data.mkdir()
+    def fake_scope(settings, operator, cwd, *, transport=False):
+        state = Path(settings.data_dir) / "fake-transport"
+        state.mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(state=state)
+    monkeypatch.setattr(repos, "platform_git_scope", fake_scope)
     settings = SimpleNamespace(data_dir=data)
     return SimpleNamespace(tmp=tmp_path, src=src, bare=bare, op=op, store=FakeStore(), calls=calls, settings=settings)
 
@@ -133,6 +140,49 @@ def test_deleted_remote_branch_objects_do_not_seed_new_checkouts(env: SimpleName
     assert sh(first, "rev-parse", "HEAD") == published
 
 
+def test_worksite_git_views_are_limited_to_the_selected_public_project(env: SimpleNamespace) -> None:
+    public = "tp-1234567890-0123456789"
+    other = "tp-0123456789-1234567890"
+    first, _ = checkout(env, public, "agent/e/s-1")
+    second, _ = checkout(env, public, "agent/e/s-2")
+    third, _ = checkout(env, other, "agent/e/s-3")
+    chat, _ = checkout(env, f"team-chat-12345678-{public}", "agent/e/chat")
+    state = lambda path: repos.published_view_path(env.settings, env.op, path)
+    workspace = first.parents[2]
+    assert set(repos.worksite_git_views(env.settings, env.op, workspace)) == {state(first), state(second)}
+    assert repos.worksite_git_views(env.settings, env.op, workspace, first) == (state(first),)
+    assert repos.worksite_git_views(env.settings, env.op, workspace, third) == ()
+    assert repos.worksite_git_views(env.settings, env.op, chat.parents[2], chat) == ()
+
+
+def test_account_transfer_restores_published_view_without_remote(env: SimpleNamespace) -> None:
+    branch = "agent/e/s-1"
+    prior, refs = checkout(env, "tp-a-b", branch)
+    (prior / "unpublished").write_text("private object")
+    sh(prior, "add", "-A")
+    sh(prior, "commit", "-qm", "work")
+    private = sh(prior, "rev-parse", "HEAD")
+
+    destination = replace(env.op, id="new-op", personal_root=str(env.tmp / "new-op"))
+    target_root = Path(destination.personal_root) / "workspaces"
+    target = target_root / prior.relative_to(Path(env.op.personal_root) / "workspaces")
+    shutil.copytree(prior, target)
+    source = repos.published_root(env.settings, env.op)
+    staged = env.tmp / "staged"
+    shutil.copytree(source, staged, ignore=shutil.ignore_patterns("pack"))
+    restored_view = repos.ensure_published_view(env.settings, destination, target)
+    view_inode = restored_view.stat().st_ino
+    for _ in range(2):
+        repos.restore_published_views(env.settings, destination, staged)
+        moved = repos.resume_checkout(env.settings, destination, target, target.parents[2], branch,
+                                      git_url="file:///unreachable", ref=None, start_from=None)
+        assert moved["base_ref"] == refs["base_ref"] and moved["start_ref"] == refs["start_ref"]
+        assert sh(target, "rev-parse", "HEAD") == private
+        assert sh(target, "cat-file", "-t", refs["base_ref"]) == "commit"
+        assert restored_view.stat().st_ino == view_inode
+        assert (target / ".git/objects/info/alternates").read_text().strip() == str(restored_view)
+
+
 def test_gitlab_token_only_goes_to_gitlab_host_and_never_into_argv(env: SimpleNamespace) -> None:
     cfg = repos.auth_config("https://gitlab.corp/team/app.git", {"GITLAB_TOKEN": "glpat-secret"})
     assert cfg[0][0] == "http.https://gitlab.corp/.extraHeader" and cfg[0][1].startswith("Authorization: Basic ")
@@ -172,8 +222,9 @@ def test_symlinked_workspace_or_repo_refused(env: SimpleNamespace) -> None:
     env.store.rows["tp-link"] = Workspace("ws", "op1", "tp-link", str(link), "t")
     assert code(lambda: prepare(env, workspace="tp-link", git_url=str(env.bare))) == "fs_path_escape"
 
-    root = Path(env.op.personal_root) / "workspaces"
-    (root / repos.CACHE_DIR).symlink_to(outside)
+    transport_root = env.settings.data_dir / "fake-transport"
+    transport_root.mkdir()
+    (transport_root / repos.CACHE_DIR).symlink_to(outside)
     assert code(lambda: prepare(env, workspace="tp-r", git_url=str(env.bare))) == "fs_path_escape"
     assert code(lambda: repos.checkout_refs(None, env.op, env.src)) == "fs_path_escape"
 
