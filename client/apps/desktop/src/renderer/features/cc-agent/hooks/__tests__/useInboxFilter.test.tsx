@@ -9,7 +9,7 @@ import { projectIdentityKey } from '../../lib/projectGrouping';
 afterEach(() => localStorage.clear());
 
 it.each([
-  projectIdentityKey('local', 'awb://project'),
+  projectIdentityKey('remote', 'awb://project', 'awb'),
   projectIdentityKey('remote', '/projects/shared', 'ssh-host'),
 ])('clears a removed project from the persisted inbox selection: %s', (key) => {
   const original = Object.getOwnPropertyDescriptor(window, 'electronAPI');

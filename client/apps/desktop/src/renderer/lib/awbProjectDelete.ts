@@ -111,7 +111,7 @@ export async function deleteAwbProject(workspaceName: string): Promise<DeleteAwb
     const path = `awb://${name}`;
     removeInboxProjectSelection(owner.dataOwnerId, [
       projectIdentityKey('remote', path, AWB_REMOTE_HOST_ID),
-      projectIdentityKey('local', path),
+      projectIdentityKey('local', path, null),
     ]);
   }
 
