@@ -265,6 +265,11 @@
           "title": "完整短语无结果时，可找到包含所有搜索词的记忆"
         },
         {
+          "id": "team-squad-active-avatars",
+          "category": "improvement",
+          "title": "工作中和置顶任务显示小队执行头像，优先展示正在执行的成员"
+        },
+        {
           "id": "team-private-access",
           "category": "fix",
           "title": "项目或对话权限收回后，相关工位、待派发运行和附件按新权限复验"
@@ -648,6 +653,11 @@
           "id": "memory-search",
           "category": "improvement",
           "title": "Find memories containing all search terms when an exact phrase returns no results"
+        },
+        {
+          "id": "team-squad-active-avatars",
+          "category": "improvement",
+          "title": "See squad avatars in Working and Pinned tasks, with actively running members shown first"
         },
         {
           "id": "team-private-access",
