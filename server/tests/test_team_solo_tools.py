@@ -529,7 +529,7 @@ def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
     assert e.h.client.get(f"/team/v1/issues/{first['id']}", headers=e.bob["headers"]).status_code == 404
     assert e.h.client.get(f"{workspace}/members", headers=e.bob["headers"]).status_code == 404
     base = f"{workspace}/guest/issues/{first['id']}"
-    assert e.h.client.put(f"{base}/subscription", json={"subscribed": True}, headers=e.bob["headers"]).status_code == 200
+    assert e.h.client.put(f"{base}/subscription", json={"action": "subscribe"}, headers=e.bob["headers"]).status_code == 200
     assert e.ok(guest, "guest_issue_comment", {"issue_id": first["id"], "content": "Looks good"})["author"] == "Bob"
     assert e.call(guest, "guest_issue_comment", {
         "issue_id": first["id"], "content": f"[@Eve](mention://employee/{e.emp})",
@@ -540,6 +540,89 @@ def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
     assert e.h.client.put(grants, json={"project_ids": []}, headers=e.alice["headers"]).status_code == 200
     assert e.h.client.get(base, headers=e.bob["headers"]).status_code == 404
     assert e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"] == []
+
+
+def test_guest_collaboration_controls_are_scoped_to_the_project() -> None:
+    e = SoloEnv()
+    owner, guest = e.solo_token(), e.solo_token(e.bob)
+    shared = e.ok(owner, "project_create", {"title": "Shared"})
+    hidden = e.ok(owner, "project_create", {"title": "Hidden"})
+    issue = e.ok(owner, "issue_create", {"title": "Visible", "project": shared["id"]})
+    other = e.ok(owner, "issue_create", {"title": "Unshared", "project": hidden["id"]})
+    author = e.alice["id"]
+    alice_comment = e.ok(owner, "issue_comment_add", {"issue_id": issue["id"], "content": "Hello"})
+    guest_headers = e.bob["headers"]
+    root = f"/team/v1/spaces/{e.space}"
+    grant = f"{root}/guests/{e.bob['id']}"
+    client = e.h.client
+    assert client.put(grant, json={"project_ids": [shared["id"]]}, headers=e.alice["headers"]).is_success
+    base = f"{root}/guest"
+    task = f"{base}/issues/{issue['id']}"
+    mention = f"[@Alice](mention://member/{author})"
+    c = e.ok(guest, "guest_issue_comment", {"issue_id": issue["id"], "content": mention})
+    assert c["mine"]
+    assert e.call(guest, "guest_comment_edit", {
+        "issue_id": issue["id"], "comment_id": alice_comment["id"], "expected_revision": 1, "content": "Wrong",
+    }).status_code == 403
+    changed = e.ok(guest, "guest_comment_edit", {
+        "issue_id": issue["id"], "comment_id": c["id"], "expected_revision": c["revision"], "content": "Edited",
+    })
+    assert changed["content"] == "Edited"
+    assert e.call(guest, "guest_comment_edit", {
+        "issue_id": issue["id"], "comment_id": c["id"], "expected_revision": changed["revision"],
+        "content": "[@All](mention://all/all)",
+    }).status_code == 403
+    e.ok(guest, "guest_comment_react", {
+        "issue_id": issue["id"], "comment_id": alice_comment["id"], "emoji": "👍", "active": True,
+    })
+    details = client.get(task, headers=guest_headers).json()["result"]
+    assert details["mention_candidates"] == [{"id": author, "name": "Alice"}]
+    assert details["comments"][0]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+    upload = f"{root}/blobs"
+    upload_headers = {**guest_headers, "X-Filename": "feedback.txt", "Content-Type": "text/plain"}
+    assert client.post(upload, content=b"feedback", headers={
+        **upload_headers, "X-Guest-Comment": alice_comment["id"],
+    }).status_code == 403
+    result = client.post(upload, content=b"feedback", headers={**upload_headers, "X-Guest-Comment": c["id"]})
+    assert result.is_success, result.text
+    blob_id = result.json()["result"]["id"]
+    download = f"/team/v1/blobs/{blob_id}"
+    assert client.get(download, headers=guest_headers).content == b"feedback"
+
+    stale = client.patch(f"{task}/comments/{c['id']}", headers=guest_headers,
+                         json={"content": "Stale edit", "expected_revision": changed["revision"]})
+    assert stale.status_code == 409
+    assert "source_run_id" not in stale.text and "uploader_id" not in stale.text
+
+    progress = f"{base}/projects/{shared['id']}/progress"
+    assert client.get(progress, headers=guest_headers).json()["result"]["scope"] == 1
+    assert client.get(f"{base}/projects/{hidden['id']}/activity", headers=guest_headers).status_code == 404
+    assert client.get(f"{base}/issues/{other['id']}", headers=guest_headers).status_code == 404
+    assert client.get(f"{base}/projects/{shared['id']}/activity", headers=guest_headers).json()["result"]["entries"]
+
+    e.ok(guest, "guest_issue_subscription", {"issue_id": issue["id"], "action": "subscribe"})
+    e.ok(guest, "guest_issue_subscription", {"issue_id": issue["id"], "action": "unsubscribe"})
+    assert client.get(task, headers=guest_headers).json()["result"]["can_undo_unsubscribe"]
+    assert e.ok(guest, "guest_issue_subscription", {"issue_id": issue["id"], "action": "undo"})["subscribed"]
+    e.ok(owner, "issue_comment_add", {"issue_id": issue["id"], "content": "Follow-up"})
+    assert client.get(f"{base}/notices", headers=guest_headers).json()["result"]
+    assert client.put(f"{base}/notification-preferences", json={"archive_on_comment": True},
+                      headers=guest_headers).is_success
+    e.ok(guest, "guest_issue_comment", {"issue_id": issue["id"], "content": "Thanks"})
+    assert client.get(f"{base}/notices", headers=guest_headers).json()["result"] == []
+
+    ordinary_endpoint = f"/team/v1/issues/{issue['id']}"
+    assert client.patch(ordinary_endpoint, json={"project_id": None}, headers=e.alice["headers"]).is_success
+    assert client.get(download, headers=guest_headers).status_code == 404
+    assert client.patch(ordinary_endpoint, json={"project_id": shared["id"]}, headers=e.alice["headers"]).is_success
+    assert client.get(download, headers=guest_headers).content == b"feedback"
+
+    assert e.ok(guest, "guest_comment_delete", {"issue_id": issue["id"], "comment_id": c["id"]})["deleted"]
+    assert client.get(download, headers=guest_headers).status_code == 404
+
+    assert client.put(grant, json={"project_ids": []}, headers=e.alice["headers"]).is_success
+    assert client.get(download, headers=guest_headers).status_code == 404
+    assert client.get(progress, headers=guest_headers).status_code == 404
 
 
 def test_removed_private_project_stops_guest_realtime_updates() -> None:

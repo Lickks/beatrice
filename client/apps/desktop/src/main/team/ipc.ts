@@ -395,19 +395,21 @@ export function registerTeamIpc(): void {
     assertTrustedAppRendererEvent(event);
     try {
       const spaceId = typeof spaceIdRaw === 'string' ? spaceIdRaw : '';
-      const file = (fileRaw ?? {}) as { filePath?: string; filename?: string; contentType?: string; base64?: string };
+      const file = (fileRaw ?? {}) as { filePath?: string; filename?: string; contentType?: string; base64?: string; guestCommentId?: string };
       if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
       if (typeof file.filePath === 'string' && file.filePath) {
         // 从文件流式上传：大文件不再整份 readFile 进内存。
         return await teamUploadBlobFromFile(spaceId, file.filePath, {
           filename: file.filename || path.basename(file.filePath),
           contentType: file.contentType,
+          guestCommentId: file.guestCommentId,
         });
       }
       if (typeof file.base64 !== 'string') throw new TeamHttpError('file required', 'invalid_params', 400);
       return await teamUploadBlob(spaceId, {
         filename: file.filename || 'file',
         contentType: file.contentType,
+        guestCommentId: file.guestCommentId,
         data: Buffer.from(file.base64, 'base64'),
       });
     } catch (error) {

@@ -1,5 +1,17 @@
 {
   "guest": {
+    "archiveOnComment": "發表留言後封存該任務通知",
+    "employeeWorking": "{{name}} 正在處理",
+    "unsubscribeSubtree": "取消訂閱任務及子任務",
+    "undoUnsubscribe": "復原取消訂閱",
+    "commentDeleted": "留言已刪除",
+    "react": "加入表情",
+    "edit": "編輯",
+    "delete": "刪除",
+    "confirmDelete": "刪除這則留言？",
+    "attach": "加入附件",
+    "mention": "提及成員",
+    "cancel": "取消",
     "projects": "受邀專案",
     "manageProjects": "管理可存取的專案",
     "demote": "將 {{name}} 設為訪客將撤回其現有團隊權限。",

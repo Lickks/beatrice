@@ -161,7 +161,7 @@ PROJECT_ACTIVITY_ACTIONS = (
 
 
 def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals,
-                     before: str | None = None) -> dict[str, Any]:
+                     before: str | None = None, *, visible_project_ids: set[str] | None = None) -> dict[str, Any]:
     from awb_cp.team.comments import _timeline_cursor
     from awb_cp.team.issues import identifier
 
@@ -177,12 +177,16 @@ def project_activity(session: Session, project: tm.TeamProject, principals: acce
     def visible(issue_id: str) -> bool:
         issue = session.get(I, issue_id)
         return bool(issue and issue.space_id == project.space_id
-                    and access.allows(session, issue.space_id, issue.project_id, principals))
+                    and (issue.project_id in visible_project_ids if visible_project_ids is not None
+                         else access.allows(session, issue.space_id, issue.project_id, principals)))
 
     entries = []
     for entry, issue in rows[:30]:
         details = access.redact_activity_references(entry.action, entry.details_json or {}, visible)
-        if not access.activity_visible(session, project.space_id, entry.action, details, principals):
+        if visible_project_ids is None:
+            if not access.activity_visible(session, project.space_id, entry.action, details, principals):
+                continue
+        elif not access.activity_projects(session, entry.action, details).issubset(visible_project_ids):
             continue
         entries.append({"id": entry.id, "action": entry.action, "created_at": entry.created_at,
                         "actor_id": entry.actor_id, "actor_type": entry.actor_type, "details": details,

@@ -90,7 +90,7 @@ NOTIF_GROUP = {
 PREF_GROUPS = tuple(dict.fromkeys(NOTIF_GROUP.values()))
 PREF_DEFAULTS = {"status_changes": "muted"}
 #: chat_replies 和 system_notifications 由桌面读取，只控制角落提醒
-PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies", "auto_archive_completed", "auto_archive_agent_trigger", "squad_handoffs", "others_issues")
+PREF_KEYS = (*PREF_GROUPS, "system_notifications", "chat_replies", "auto_archive_completed", "auto_archive_agent_trigger", "auto_archive_on_comment", "squad_handoffs", "others_issues")
 PASSIVE_SUBSCRIPTIONS = frozenset({"creator", "assignee", "commenter", "mentioned"})
 #: 只有状态变化会冒泡到父任务的订阅者
 PARENT_BUBBLE = {"status_changed"}
@@ -1472,6 +1472,16 @@ def _validate_prefs(value: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()}
 
 
+def _save_prefs(session: Session, space_id: str, user_id: str, prefs: dict[str, str]) -> None:
+    P = tm.TeamNotificationPreference
+    row = session.get(P, (space_id, user_id))
+    if row is None and not insert_if_absent(session, P(
+            space_id=space_id, user_id=user_id, prefs_json=prefs, updated_at=iso())):
+        row = session.get(P, (space_id, user_id), with_for_update=True, populate_existing=True)
+    if row is not None:
+        row.prefs_json, row.updated_at = prefs, iso()
+
+
 def _project_subscribed(session: Session, project: tm.TeamProject, user_id: str) -> bool:
     return session.get(tm.TeamProjectSubscriber, (project.id, user_id)) is not None
 
@@ -1861,11 +1871,5 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         prefs = _validate_prefs(body.get("preferences"))
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            row = session.get(tm.TeamNotificationPreference, (space_id, user["id"]))
-            if row is None and not insert_if_absent(session, tm.TeamNotificationPreference(
-                    space_id=space_id, user_id=user["id"], prefs_json=prefs, updated_at=iso())):
-                row = session.get(tm.TeamNotificationPreference, (space_id, user["id"]), with_for_update=True,
-                                  populate_existing=True)
-            if row is not None:
-                row.prefs_json, row.updated_at = prefs, iso()
+            _save_prefs(session, space_id, user["id"], prefs)
             return ok({"space_id": space_id, "preferences": prefs})
