@@ -1,14 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export const MACOS_EXTERNAL_MAIN_DEPS = [
-  '@larksuiteoapi/node-sdk',
-  'docx',
-  'pptxgenjs',
-  'exceljs',
-  'jszip',
-] as const;
-
 type ResolvePackage = (name: string, fromDirs?: string[]) => string;
 
 /** Copy runtime closures, reusing only the exact source package visible to Node. */
