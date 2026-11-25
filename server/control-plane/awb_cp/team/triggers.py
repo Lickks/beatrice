@@ -301,14 +301,14 @@ class TriggerService:
             return _outcome(*assigned_to, "deferred", "issue_in_backlog")
         if current == "blocked" and unblock_issue_ids(issue.unblock_json):
             return _outcome(*assigned_to, "deferred", "issue_blocked_by_dependencies")
-        if (source == "status" and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
+        if (source in ("status", "unblock_resolved") and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
                 and self._is_same_issue_run(session, change.run_id, issue, emp.user_id)):
             return _outcome(*assigned_to, "deferred", "already_active")
         if (squad_id is None and source == "assign" and not change.is_create and not change.entered_handoff_step
                 and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
                 and self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)):
             return _outcome(*assigned_to, "deferred", "already_active")
-        if (source == "status" or (change.entered_handoff_step and not squad_id)) and issue.id and \
+        if (source in ("status", "unblock_resolved") or (change.entered_handoff_step and not squad_id)) and issue.id and \
                 self._has_run(session, issue.id, emp.user_id, PENDING_RUN,
                              self.review_head_sha(session, issue), squad_id=squad_id):
             return _outcome(*assigned_to, "coalesced", "coalesced")

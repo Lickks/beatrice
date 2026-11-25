@@ -296,3 +296,14 @@ def test_removing_last_dependency_releases_waiting_assignment() -> None:
     assert not e.runs(e.emp, "assign")
     e.patch(blocked["id"], status="todo")
     assert [run.issue_id for run in e.runs(e.emp, "unblock_resolved")] == [blocked["id"]]
+
+
+def test_employee_releasing_own_dependency_does_not_enqueue_itself() -> None:
+    e = Env()
+    prerequisite = e.issue()
+    blocked = e.issue(assignee_type="employee", assignee_id=e.emp, status="blocked",
+                      unblock={"issue_ids": [prerequisite["id"]]})
+    token, _ = e.token(issue_id=blocked["id"])
+    result = e.call(token, "issue_status", {"issue_id": blocked["id"], "status": "todo"})
+    assert result.status_code == 200, result.text
+    assert not e.runs(e.emp, "unblock_resolved")
