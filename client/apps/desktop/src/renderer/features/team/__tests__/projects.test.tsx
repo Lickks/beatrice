@@ -665,12 +665,10 @@ describe('ProjectDetailPage', () => {
       '/team/v1/projects/p2': other,
     });
     renderAt('/team/s1/projects/p1');
-    fireEvent.click(await screen.findByRole('button', { name: 'page.switchProject' }));
-    const current = await screen.findByRole('option', { name: 'Tapeout' });
-    expect(current.getAttribute('aria-selected')).toBe('true');
-    fireEvent.change(screen.getByRole('textbox', { name: 'page.search' }), { target: { value: 'fbjh' } });
-    expect(screen.queryByRole('option', { name: 'Tapeout' })).toBeNull();
-    fireEvent.click(screen.getByRole('option', { name: '发布计划' }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'page.switchProject' }), { key: 'Enter' });
+    const current = await screen.findByRole('menuitemradio', { name: 'Tapeout' });
+    expect(current.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '发布计划' }));
     expect(await screen.findByRole('heading', { level: 2, name: '发布计划' })).toBeTruthy();
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p2');
     const sidebar = screen.getByTestId('project-aside-sections');

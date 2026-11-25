@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -31,7 +32,7 @@ import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { DateField, OptionsPicker } from '../issues/pickers';
+import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
 import { useIssueCatalog } from '../issues/catalog';
 import { useTeamEvents } from '../events';
@@ -587,27 +588,27 @@ function ProjectDetail({ spaceId, projectId }: { spaceId: string; projectId: str
             <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2">
               <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
               <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
-              <OptionsPicker
-                ariaLabel={t('page.switchProject')}
-                searchPlaceholder={t('page.search')}
-                wrapLabels
-                selected={[project.id]}
-                options={Array.from(availableProjects.values(), (item) => ({
-                  value: item.id,
-                  label: item.title,
-                  icon: <span className="shrink-0" aria-hidden><ProjectIcon value={item.icon ?? ''} size={14} /></span>,
-                  trailing: item.archived_at ? <span className="shrink-0 text-xs text-muted-foreground">{t('page.archived')}</span> : undefined,
-                }))}
-                onSelect={(id) => {
-                  if (id !== project.id) navigate(teamPath(spaceId, `projects/${encodeURIComponent(id)}`), { state: location.state });
-                }}
-                trigger={
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
                   <button type="button" aria-label={t('page.switchProject')}
                     className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                     <ChevronDown size={14} aria-hidden />
                   </button>
-                }
-              />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-[min(24rem,60vh)] w-64 overflow-y-auto">
+                  <DropdownMenuRadioGroup value={project.id} onValueChange={(id) => {
+                    if (id !== project.id) navigate(teamPath(spaceId, `projects/${encodeURIComponent(id)}`), { state: location.state });
+                  }}>
+                    {Array.from(availableProjects.values(), (item) => (
+                      <DropdownMenuRadioItem key={item.id} value={item.id} textValue={item.title} title={item.title}>
+                        <span className="flex shrink-0" aria-hidden><ProjectIcon value={item.icon ?? ''} size={14} /></span>
+                        <span className="min-w-0 truncate">{item.title}</span>
+                        {item.archived_at && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t('page.archived')}</span>}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
             <nav aria-label={t('tabs.label')} className="flex min-h-9 max-w-full items-stretch overflow-x-auto">
               {(['overview', 'issues', 'activity'] as const).map((name) => (
