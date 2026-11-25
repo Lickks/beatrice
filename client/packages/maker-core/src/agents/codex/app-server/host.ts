@@ -344,7 +344,7 @@ export class AppServerHost {
   private shutdownPromise: Promise<void> | null = null;
 
   private readonly subscribers = new Map<string, ThreadEventHandlers>();
-  private readonly replacementClaims = new WeakMap<ThreadEventHandlers, Promise<boolean>>();
+  private readonly replacementClaims = new WeakMap<ThreadEventHandlers, Promise<'adopted' | 'rejected' | 'uncertain'>>();
   // null records an unconfirmed release that the next resume must retry.
   private readonly pendingThreadReleases = new Map<string, Promise<void> | null>();
   /** root / descendant threadId → 当前拥有该子树订阅的 root threadId。 */
@@ -793,14 +793,17 @@ export class AppServerHost {
         const previous = threadId && this.subscribers.get(threadId);
         if (previous) {
           const claim = request.then(
-            () => true,
+            () => 'adopted' as const,
             // A correlated RPC rejection proves the replacement did not take
             // ownership. A transport failure or timeout has no such proof.
-            (error: unknown) => typeof (error as { code?: unknown } | null)?.code !== 'number',
+            (error: unknown) => typeof (error as { code?: unknown } | null)?.code === 'number'
+              ? 'rejected' as const : 'uncertain' as const,
           );
           const pending = this.replacementClaims.get(previous);
           this.replacementClaims.set(previous, pending
-            ? Promise.all([pending, claim]).then(([older, newer]) => older || newer)
+            ? Promise.all([pending, claim]).then((claims) =>
+                claims.includes('adopted') ? 'adopted'
+                  : claims.includes('uncertain') ? 'uncertain' : 'rejected')
             : claim);
         }
       }
@@ -1104,12 +1107,18 @@ export class AppServerHost {
       if (releasePromise) return releasePromise;
       const claim = this.replacementClaims.get(handlers);
       if (claim) {
-        releasePromise = claim.then((replaced) => {
+        releasePromise = claim.then((outcome) => {
           releasePromise = null;
           if (this.replacementClaims.get(handlers) !== claim) return release({ guardResume });
           this.replacementClaims.delete(handlers);
-          if (!replaced) return release({ guardResume });
-          if (this.subscribers.get(threadId) === handlers) this.subscribers.delete(threadId);
+          if (outcome === 'rejected') return release({ guardResume });
+          const current = this.subscribers.get(threadId);
+          if (current === handlers) this.subscribers.delete(threadId);
+          if (outcome === 'uncertain' && (!current || current === handlers)) {
+            this.pendingThreadReleases.set(threadId, null);
+            localReleased = true;
+            throw new CodexResumePreparationBlockedError('Replacement Codex thread ownership is unconfirmed');
+          }
           serverReleased = true;
         });
         return releasePromise;

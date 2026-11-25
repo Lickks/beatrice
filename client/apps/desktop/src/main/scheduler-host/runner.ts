@@ -2225,7 +2225,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           getSessionRowSnapshot(sessionId),
           this.deps.maker.getSessionMeta(sessionId).catch(() => null),
         ]);
-        if (!hasScheduledModelOverride(schedule) && this.deps.isScheduledTargetSwitchPending?.(sessionId)) {
+        if (!schedule.model?.trim() && this.deps.isScheduledTargetSwitchPending?.(sessionId)) {
           const pending = new QueuedSlotUnavailableError('The scheduled target’s model switch has not settled');
           failAfterAccept(pending);
           failDispatch(pending);
