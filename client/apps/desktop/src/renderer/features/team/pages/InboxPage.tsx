@@ -1,3 +1,4 @@
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 /**
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。详情打开即标已读；「标为未读」后即使开着也保持未读。
@@ -863,6 +864,7 @@ function InboxBody() {
   const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView; reason?: 'agent_triggered' | 'issue_status_terminal'; index?: number } | null>(null);
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
+  const undoKey = useAppShortcutDisplay('team-undo-inbox');
   const [undoItem, setUndoItem] = useState<string | null>(null);
   const canUndo = undoItem !== null;
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
@@ -1536,7 +1538,7 @@ function InboxBody() {
                   {canUndo && <div className="flex min-w-0 items-center gap-2 text-xs">
                     <span className="max-w-60 truncate" title={undoItem ?? undefined}>{undoItem}</span>
                     <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
-                      {t('toast.undo')} <kbd>Z</kbd>
+                      {t('toast.undo')} {undoKey && <kbd>{undoKey}</kbd>}
                     </Button>
                   </div>}
                   {snoozedSummary?.count ? (

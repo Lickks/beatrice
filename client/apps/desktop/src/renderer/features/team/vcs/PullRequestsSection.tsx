@@ -121,7 +121,7 @@ export function PullRequestsSection({ issueId, identifier, emptyMode }: { issueI
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;
   if (emptyMode === 'only' && ((!data && !isError) || prs.length)) return null;
   if (!prs.length) {
-    if (emptyMode === 'hide' && (data || isError)) return null;
+    if (emptyMode === 'hide') return null;
     return <div className="flex min-w-0 items-center gap-1">
       <LinkPopover base={base} onLinked={setData} compact />
       <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />

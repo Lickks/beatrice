@@ -205,7 +205,7 @@ function QuickActorPicker({ value, onChange, showSelected }: { value: QuickActor
         onChange({ type: type as QuickActor['type'], id: rest.join(':') });
       }}
       trigger={
-        <PropertyButton aria-label={t('quick.pickActor')}
+        <PropertyButton
           icon={showSelected && value ? <><ActorFace name={name} type={value.type} id={value.id} /><ChevronDown size={13} /></> : <ChevronDown size={13} />}
           label={showSelected ? name || undefined : undefined}
         />

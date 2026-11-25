@@ -428,10 +428,10 @@ function Leaderboard({ data, unpriced }: { data: UsagePageData; unpriced: boolea
           </thead>
           <tbody>
           {visible.flatMap((row) => {
-            const renderRow = (r: UsageTotals, id: string, name: ReactNode, click?: () => void, opened?: boolean) => {
+            const renderRow = (r: UsageTotals, id: string, name: ReactNode, click?: () => void, opened?: boolean, title?: string) => {
               const share = max > 0 ? SORT_VALUE[sort](r) / max : 0;
               return (
-                <tr key={id} onClick={click} aria-expanded={opened}
+                <tr key={id} onClick={click} aria-expanded={opened} title={title}
                   tabIndex={click ? 0 : undefined} onKeyDown={click ? (ev) => {
                     if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); click(); }
                   } : undefined}
@@ -456,7 +456,7 @@ function Leaderboard({ data, unpriced }: { data: UsagePageData; unpriced: boolea
               const open = row.employee_id === RESTRICTED || !row.name ? undefined
                 : () => navigate(teamPath(spaceId, `employees/${encodeURIComponent(row.employee_id)}`));
               return [renderRow(row, row.employee_id,
-                <span title={open ? t('leaderboard.openEmployee') : undefined}><EmployeeName id={row.employee_id} name={row.name} archived={row.archived} /></span>, open)];
+                <EmployeeName id={row.employee_id} name={row.name} archived={row.archived} />, open, undefined, open ? t('leaderboard.openEmployee') : undefined)];
             }
             const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
             const opened = expanded.has(row.squad_id);
