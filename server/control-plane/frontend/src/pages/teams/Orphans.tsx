@@ -27,7 +27,7 @@ export default function Orphans({ token, rows, onChanged }: { token: string; row
   };
 
   return (
-    <Section title="已删空间遗留的数字员工" desc="团队空间删除时会自动清掉员工在节点上的 Linux 用户和工位；节点离线等原因没清掉的留在这里，可以手动删除。" flush>
+    <Section title="已删空间遗留的数字员工" desc="删除空间后未能清理的员工工位和节点账号，可在此手动删除。" flush>
       <div className="ltable">
         <table>
           <thead>

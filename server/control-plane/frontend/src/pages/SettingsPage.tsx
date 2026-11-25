@@ -468,10 +468,10 @@ export default function SettingsPage() {
 
       {section === "access" && (
         <Section title="对外访问" flush>
-          <SettingsRow label="对外访问地址" desc="客户端登录时连接的地址，填错会导致无法登录。">
+          <SettingsRow label="对外访问地址" desc="用于客户端登录，修改后请确认地址可访问。">
             <input className="sinput mono" aria-label="对外访问地址" value={form.publicUrl} onChange={(event) => setField("publicUrl", event.target.value)} placeholder="https://awb.example.com" />
           </SettingsRow>
-          <SettingsRow label="模型网关" desc="两个引擎共用的上游地址（网关认证模式用）。">
+          <SettingsRow label="模型网关" desc="使用网关认证的引擎共用此地址。">
             <input className="sinput mono" aria-label="网关 Base URL" value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" />
           </SettingsRow>
           <SettingsRow label="网关密钥" desc={secretDesc(settings?.gateway?.api_key_configured, settings?.gateway?.api_key_fingerprint)}>
@@ -495,17 +495,15 @@ export default function SettingsPage() {
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
             </select>
           </SettingsRow>
-          <SettingsRow label="Codex 引擎认证" desc="两个引擎可分别选择认证方式。">
+          <SettingsRow label="Codex 引擎认证">
             <select aria-label="Codex 认证方式" value={form.codexAuthMode} onChange={(event) => setField("codexAuthMode", event.target.value)} disabled={busy}>
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
             </select>
           </SettingsRow>
-          {MODEL_ENGINES.some(authChanged) ? (
+          {MODEL_ENGINES.some(authChanged) && (
             <Note tone="warn">
-              保存后 {MODEL_ENGINES.filter(authChanged).map((engine) => MODEL_ENGINE_LABELS[engine]).join("、")} 的模型目录会标为「需要刷新」，到 <Link className="link" to="/models">模型目录</Link> 刷新一次。
+              保存后请到 <Link className="link" to="/models">模型目录</Link> 刷新 {MODEL_ENGINES.filter(authChanged).map((engine) => MODEL_ENGINE_LABELS[engine]).join("、")} 的目录。
             </Note>
-          ) : (
-            <Note>改认证方式后，对应引擎的模型目录要到「模型目录」刷新一次。</Note>
           )}
         </Section>
       )}
@@ -513,7 +511,7 @@ export default function SettingsPage() {
       {section === "ldap" && (
         <Section title="LDAP 登录" flush>
           {ldapError && <ErrorBar onRetry={() => void loadLdap()}>{ldapError}</ErrorBar>}
-          <SettingsRow label="启用 LDAP" desc="开启后，已绑定账号使用域密码，本地密码失效；未绑定账号照旧。可用 Beatrice 或域账号名登录，绑定和开号在「域账号」页。">
+          <SettingsRow label="启用 LDAP" desc="已绑定的账号改用域密码，本地密码失效。可用 Beatrice 或域账号名登录。">
             <Switch label="启用 LDAP" checked={form.ldap.enabled} onChange={(value) => setLdapField("enabled", value)} />
           </SettingsRow>
           <SettingsRow label="标签">
@@ -535,8 +533,8 @@ export default function SettingsPage() {
           <SettingsRow label="Application DN" desc="查询服务账号，仅需只读权限。">
             <input className="sinput mono" aria-label="Application DN" maxLength={LIMITS.ldapDn} value={form.ldap.bind_dn} onChange={(event) => setLdapField("bind_dn", event.target.value)} placeholder="cn=svc-beatrice,cn=Users,dc=example,dc=local" />
           </SettingsRow>
-          <SettingsRow label="Application DN 密码" desc={ldap?.bind_password_configured ? "已配置，留空保存不改" : "未配置"}>
-            <input className="sinput" type="password" autoComplete="new-password" aria-label="Application DN 密码" value={form.ldap.bind_password || ""} onChange={(event) => setLdapField("bind_password", event.target.value)} placeholder={ldap?.bind_password_configured ? "填写新值以更换" : "未配置"} />
+          <SettingsRow label="Application DN 密码">
+            <input className="sinput" type="password" autoComplete="new-password" aria-label="Application DN 密码" value={form.ldap.bind_password || ""} onChange={(event) => setLdapField("bind_password", event.target.value)} placeholder={ldap?.bind_password_configured ? "已配置，留空保留现有密码" : "未配置"} />
           </SettingsRow>
           <SettingsRow label="搜索库">
             <input className="sinput mono" aria-label="搜索库" maxLength={LIMITS.ldapDn} value={form.ldap.search_base} onChange={(event) => setLdapField("search_base", event.target.value)} placeholder="dc=example,dc=local" />
@@ -564,10 +562,10 @@ export default function SettingsPage() {
       {section === "channels" && (
         <Section title="聊天工具渠道" flush>
           {channelsError && <ErrorBar onRetry={() => void loadChannels()}>{channelsError}</ErrorBar>}
-          <SettingsRow label="钉钉" desc="允许数字员工连接钉钉机器人，支持私聊和群聊 @。">
+          <SettingsRow label="钉钉" desc="支持私聊和群聊 @。">
             <Switch label="钉钉" checked={form.channels.dingtalk} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, dingtalk: value } }))} />
           </SettingsRow>
-          <SettingsRow label="泛微 E10" desc="允许数字员工连接 E10 机器人，需部署桥接插件。">
+          <SettingsRow label="泛微 E10" desc="需要部署 E10 桥接插件。">
             <Switch label="泛微 E10" checked={form.channels.weaver} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, weaver: value } }))} />
           </SettingsRow>
           <SettingsRow
@@ -594,7 +592,7 @@ export default function SettingsPage() {
 
       {section === "gitlab" && (
         <Section title="GitLab 反馈" flush>
-          <SettingsRow label="GitLab 地址" desc="客户端问题反馈会提交到此项目。Beatrice 每半小时同步一次回复和状态更新。">
+          <SettingsRow label="GitLab 地址" desc="客户端反馈提交到此 GitLab 项目，每半小时同步回复和状态。">
             <input className="sinput mono" aria-label="GitLab 地址" value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" />
           </SettingsRow>
           <SettingsRow label="项目路径">
@@ -619,7 +617,7 @@ export default function SettingsPage() {
           <SettingsRow label="会话空闲回收" desc="单位分钟，适用于两个引擎。运行中的会话不回收，下次发消息自动恢复；节点可用内存低于 25% 时按 5 分钟回收。">
             <input type="number" min="1" max="1440" aria-label="会话闲置多久后回收（分钟）" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} />
           </SettingsRow>
-          <SettingsRow label="上传上限" desc="单个文件，单位 MB。">
+          <SettingsRow label="单文件上传上限（MB）">
             <input type="number" min="1" max="10240" aria-label="上传上限（MB）" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} />
           </SettingsRow>
           <SettingsRow label="SSH 上传">
@@ -628,7 +626,7 @@ export default function SettingsPage() {
           <SettingsRow label="个人磁盘配额" desc="包含 home、工作区和会话数据。超额后禁止上传，已有内容保留。">
             <Switch label="启用个人磁盘配额" checked={form.workspaceQuotaEnabled} onChange={(value) => setField("workspaceQuotaEnabled", value)} />
           </SettingsRow>
-          <SettingsRow label="默认配额" desc="单位 MB，0 表示不限。">
+          <SettingsRow label="默认配额（MB）" desc="0 为不限">
             <input type="number" min="0" max="1048576" aria-label="默认配额（MB，0 为不限）" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} />
           </SettingsRow>
         </Section>

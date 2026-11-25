@@ -374,7 +374,6 @@ export default function OverviewPage() {
           <ServiceChain stages={chain} />
           {attention.length > 0 && (
             <div className="hero-chips ov-chain-todo">
-              <span className="ov-chain-k">待处理</span>
               {attention.map((a) =>
                 a.to ? (
                   <Link key={a.key} className={`tag ${a.tone} link-tag`} to={a.to}>
@@ -435,8 +434,7 @@ export default function OverviewPage() {
             minWidth={620}
           />
           <RankCard
-            title={`消耗排行 · ${rangeLabel}`}
-            desc=""
+            title={`Token 消耗排行 · ${rangeLabel}`}
             empty={usage.err ? `读取失败：${usage.err}` : usage.data ? "所选范围内暂无用量" : "加载中…"}
             actions={
               <>

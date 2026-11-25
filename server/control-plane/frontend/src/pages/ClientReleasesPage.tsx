@@ -17,7 +17,7 @@ import { PLATFORMS, releaseList, statusOf, type Release } from "./releases/model
 function Adoption({ uploads, current }: { uploads: ClientLogUpload[] | null; current: string | null }) {
   if (!uploads) return <p className="muted rel-none">正在读设备上报…</p>;
   const { total, rows } = deviceSpread(uploads);
-  if (!total) return <p className="muted rel-none">近 14 天没有设备上报，看不出装机情况</p>;
+  if (!total) return <p className="muted rel-none">近 14 天没有设备上报</p>;
   const onCurrent = rows.find((r) => r.version === current)?.n || 0;
   const max = Math.max(1, ...rows.map((r) => r.n));
   return (
@@ -293,7 +293,7 @@ export default function ClientReleasesPage() {
               <CurrentRelease release={rows.find((r) => r.version === currentVersion) ?? null} onOpen={(v) => go({ v })} uploads={uploads} />
               </div>
             ) : (
-              <EmptyState loading={loading}>{loaded ? "还没有版本，点右上角「新建发版」。" : undefined}</EmptyState>
+              <EmptyState loading={loading}>{loaded ? "还没有版本" : undefined}</EmptyState>
             )}
           </PageBody>
         </>

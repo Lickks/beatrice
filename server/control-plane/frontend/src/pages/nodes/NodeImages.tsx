@@ -164,9 +164,7 @@ export default function NodeImages({
   return <>
     <Section
       title="节点版本"
-      desc={nodes.length ? (versionKinds > 1
-        ? <span className="nw-sub bad">{nodes.length} 台节点跑着 {versionKinds} 个版本；控制面和节点要同版本，请统一升级</span>
-        : `${nodes.length} 台节点版本一致`) : undefined}
+      desc={versionKinds > 1 && <span className="nw-sub bad">节点版本不一致，请统一到控制面版本。</span>}
       flush
     >
       <div className="nw-tw"><table className="nw-table">
@@ -198,7 +196,7 @@ export default function NodeImages({
         {overview?.upgrader.configured
           ? <StatusDot tone={executorOnline ? "ok" : "bad"}>升级执行器 {executorOnline ? "在线" : "离线"}{seen ? <> · 最后心跳 <RelTime value={overview.upgrader.last_seen_at} /></> : ""}</StatusDot>
           : <StatusDot tone="bad">升级执行器未配置</StatusDot>}
-        <span>只接受发版私钥签过名的镜像包；升级时选中的节点会一起停服</span>
+        <span>仅支持上传已签名的镜像包</span>
       </span>}
       flush
       actions={<>

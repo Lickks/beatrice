@@ -207,7 +207,6 @@ export default function QuotasPage() {
       <PageHeader
         title="额度"
         count={rows.length || undefined}
-        desc="所有账号按统一时刻重置 · 每天最后一档 4 小时"
         busy={loading}
         actions={
           <>
@@ -239,7 +238,7 @@ export default function QuotasPage() {
               />
             }
             unit={savedDefaultM === "0" ? undefined : "M / 档"}
-            sub="点数字修改，0 为不限"
+            sub="0 为不限"
           />
         </Stats>
 
@@ -354,7 +353,7 @@ export default function QuotasPage() {
 
         {reset.dialog}
         {resetsOpen && (
-          <Drawer title="重置记录" sub={<span className="muted">最近 200 次「重置用量」，新的在前</span>} onClose={() => setResetsOpen(false)}>
+          <Drawer title="重置记录" sub={<span className="muted">最近 200 次重置</span>} onClose={() => setResetsOpen(false)}>
             <QuotaResetList resets={resets} error={resetsError} />
           </Drawer>
         )}

@@ -246,7 +246,7 @@ function SpaceCards({ spaces, staff, onOpen }: { spaces: TeamSpaceSummary[]; sta
   );
   return (
     <>
-      {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} desc="没有可用的空间所有者，或有员工无人能唤醒" /><CardGrid>{risky.map(card)}</CardGrid></>}
+      {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} /><CardGrid>{risky.map(card)}</CardGrid></>}
       {calm.length > 0 && <><GroupTitle tone="ok" title="正常" count={calm.length} /><CardGrid>{calm.map(card)}</CardGrid></>}
       <SpaceCompare spaces={spaces} onOpen={onOpen} />
     </>

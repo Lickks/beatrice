@@ -258,7 +258,7 @@ function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineC
       <div><dt>会话</dt><dd>{counts.sessions}</dd></div>
       <div><dt>Agent 进程</dt><dd>{counts.processes}</dd></div>
     </dl>
-    {(snapshotStale(row) || row.error) && <div className="nw-sub bad">{row.error ? `采集失败：${row.error.slice(0, 60)}` : "快照已过期，点页头「立即采集」重新拉取"}</div>}
+    {(snapshotStale(row) || row.error) && <div className="nw-sub bad">{row.error ? `采集失败：${row.error.slice(0, 60)}` : "快照已过期"}</div>}
     <div className="ent-foot">
       <span>心跳 <RelTime value={row.node.last_heartbeat_at} /></span>
       <span className="sp" />
@@ -268,6 +268,6 @@ function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineC
   </button>;
   return <>
     {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} /><CardGrid min={300}>{online.map(card)}</CardGrid></>}
-    {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} desc="离线或已停用，不会分到新账号" /><CardGrid min={300}>{others.map(card)}</CardGrid></>}
+    {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} /><CardGrid min={300}>{others.map(card)}</CardGrid></>}
   </>;
 }

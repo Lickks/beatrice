@@ -126,11 +126,6 @@ td .empty-state { min-height: 103px; }
 .nav.on > svg { color: var(--accent-fg); }
 .nav .n { margin-left: auto; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); font-size: 11px; line-height: 15px; color: var(--c-amber); font-weight: 550; font-variant-numeric: tabular-nums; }
 .nav .pip { margin-left: auto; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
-.side-foot { margin-top: auto; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--t3); }
-.side-foot .ava { width: 26px; height: 26px; font-size: 12.5px; font-weight: 600; }
-.side-user { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-.side-user b { font-weight: 550; color: var(--t1); }
-.side-user small { font-size: 11.5px; color: var(--t4); }
 .icon-btn, .iconb { width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: var(--r-sm); border: 0; background: none; color: var(--t3); display: inline-grid; place-items: center; }
 .icon-btn:hover:not(:disabled), .iconb:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 
@@ -155,7 +150,7 @@ main.main { overflow: auto; padding: 0 28px 48px; min-width: 0; position: relati
   main.main { padding: 0 17px 41px; }
   .topbar { margin: 0 -17px; padding: 0 17px; }
   .split { margin: 0 -17px -41px; }
-  .brand-name, .nav-l, .side .grp-t, .side-user, .side-foot { display: none; }
+  .brand-name, .nav-l, .side .grp-t { display: none; }
   .find kbd { display: none; }
   .side .grp { align-items: center; margin-bottom: 10px; }
   .side .nav { width: 34px; justify-content: center; padding: 0; }

@@ -174,7 +174,7 @@ export default function EngineMatrix({
       title="引擎版本"
       desc={<span className="nw-desc-row">
         {summary}
-        {updating && <StatusDot tone="warn">更新进行中（{roundStats.done + roundStats.failed}/{roundStats.total} 项已结束{roundStats.failed ? `，${roundStats.failed} 项失败` : ""}），进度自动刷新</StatusDot>}
+        {updating && <StatusDot tone="warn">更新进行中（{roundStats.done + roundStats.failed}/{roundStats.total} 项已结束{roundStats.failed ? `，${roundStats.failed} 项失败` : ""}）</StatusDot>}
         {!updating && roundStats.total > 0 && roundStats.failed > 0 && <StatusDot tone="bad">上一轮 {roundStats.failed} 项失败，可在表格里重试</StatusDot>}
       </span>}
       flush

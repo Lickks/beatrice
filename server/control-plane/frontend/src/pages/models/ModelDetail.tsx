@@ -149,7 +149,7 @@ export default function ModelDetail({
 
       <div className="mp-dfoot">
         {source?.detail && <p className="mp-hint">{source.detail}</p>}
-        <p className="mp-hint">每个引擎可指定一个辅助模型，用于标题、摘要等。测试和探测会消耗少量 Token。</p>
+        <p className="mp-hint">辅助模型用于生成标题和摘要。</p>
         {!canEdit && <p className="mp-hint">当前引擎使用订阅认证，模型配置以官方目录为准，不能手工覆盖。</p>}
       </div>
     </Drawer>

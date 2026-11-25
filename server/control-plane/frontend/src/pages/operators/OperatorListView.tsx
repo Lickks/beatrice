@@ -311,7 +311,7 @@ export default function OperatorListView({
     <>
       <Section
         title="账号用起来了吗"
-        desc={lastUse ? "按用量记录统计，点击图表筛选账号。" : "正在读近 90 天用量…"}
+        desc={lastUse ? undefined : "正在读取近 90 天用量…"}
         actions={lifeFilter ? <button type="button" className="quiet sm" onClick={() => setLifeFilter("")}>清除筛选</button> : undefined}
       >
         <Funnel
@@ -388,7 +388,7 @@ export default function OperatorListView({
             <option value="archived">已归档</option>
           </select>
         </Toolbar>
-        {view === "node" && <p className="acc-hint">拖动账号可迁移节点；未分配账号可直接分配。</p>}
+        {view === "node" && <p className="acc-hint">拖动账号可调整归属节点。</p>}
 
         {sections.length ? (
           <div className="ltable" ref={tableRef} tabIndex={0} onKeyDown={onTableKey} aria-label="账号列表">

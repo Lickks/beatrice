@@ -132,7 +132,7 @@ export default function BatchProvisionModal({
         {created.length > 0 && <p className="muted">已开号 {created.length} 人，他们用域账号密码登录。{!done && "下面没开成的改一下再开。"}</p>}
         {!done && (
           <>
-            <p className="muted">开号后用域账号密码登录，不生成本地密码。账号名默认取域账号名，可以改。</p>
+            <p className="muted">开号后使用域账号密码登录。</p>
             <div className="form-section">
               <div className="form-section-title">节点分配</div>
               <Segmented<Mode>

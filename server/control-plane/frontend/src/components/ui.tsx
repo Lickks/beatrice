@@ -453,14 +453,13 @@ export function CardGrid({ children, min = 300 }: { children: ReactNode; min?: n
   );
 }
 
-/** 卡片墙里的分段标题：状态点 + 名称 + 计数 + 一句说明，后面拉一条线。 */
-export function GroupTitle({ tone, title, count, desc }: { tone?: Tone; title: ReactNode; count?: ReactNode; desc?: ReactNode }) {
+/** 卡片墙里的分段标题：状态点、名称、计数和分隔线。 */
+export function GroupTitle({ tone, title, count }: { tone?: Tone; title: ReactNode; count?: ReactNode }) {
   return (
     <div className="group-title">
       {tone && <i className={`dot ${tone}`} />}
       <b>{title}</b>
       {count != null && <span className="n">{count}</span>}
-      {desc && <span className="d">{desc}</span>}
       <span className="ln" />
     </div>
   );

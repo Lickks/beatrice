@@ -323,13 +323,6 @@ function Shell({ children }: { children: ReactNode }) {
             ))}
           </nav>
         ))}
-        <div className="side-foot">
-          <span className="ava">A</span>
-          <span className="side-user">
-            <b>Admin</b>
-            <small>管理员</small>
-          </span>
-        </div>
       </aside>
       <main className="main">
         <div className="topbar">

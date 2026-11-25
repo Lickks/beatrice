@@ -296,7 +296,7 @@ export default function ModelsPage() {
   const err = refreshError[engine];
   // 页头副信息只留一行：来源 · 获取时间；异常状态由下方横幅 / 错误条说明，不在这里重复
   const desc = pending ? (
-    <StatusDot tone="warn">正在后台获取 {label} 模型目录，其他页面可继续使用</StatusDot>
+    <StatusDot tone="warn">正在获取 {label} 模型目录</StatusDot>
   ) : hasCatalog && !mismatch ? (
     <>
       {meta.stale && "上一次成功的目录 · "}

@@ -198,7 +198,7 @@ export default function SpaceDetail({
           </div>
         </Section>
 
-        <Section title="数字员工" desc="含已归档员工。">
+        <Section title="数字员工">
           <div className="table-wrap">
             <table>
               <thead>

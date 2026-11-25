@@ -214,7 +214,6 @@ export default function CompliancePage() {
     <>
       <PageHeader
         title="合规审查"
-        desc="官方分类器命中记录，按账号汇总"
         busy={loading && !!data}
         actions={
           <button className="icon-btn" disabled={loading} onClick={() => void load()} title="刷新" type="button">
@@ -260,7 +259,7 @@ export default function CompliancePage() {
         ))}
 
         {data && rows.length === 0 && detail.length === 0 ? (
-          <Section title="命中情况" desc={`${rangeHead}${hasFilter ? " · 已筛选" : ""}`}>
+          <Section title="命中情况">
             <div className="empty-hero">
               <span className="empty-hero-ic"><IconShield /></span>
               <h3>{emptyHeading}</h3>
@@ -279,7 +278,7 @@ export default function CompliancePage() {
           {scoped.length > 0 && <HitMap hits={scoped} start={rangeState.range === "all" ? addDaysISO(todayISO(), -29) : start} end={rangeState.range === "all" ? todayISO() : end} account={account} onPick={toggle} nameOf={textOf} />}
           <DataGrid
             title="按账号汇总"
-            desc="点一行只看该账号的明细，再点取消"
+            desc="选中账号可筛选明细"
             cols={sumCols}
             rows={rows}
             rowKey={(r) => r.operator}

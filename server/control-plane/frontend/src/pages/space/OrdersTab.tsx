@@ -50,7 +50,7 @@ export default function OrdersTab({
   return (
     <>
       {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
-      <Section title="清理记录" desc="最近 100 张。" plain actions={<button type="button" className="secondary sm" onClick={() => void load()}><IconRefresh />刷新</button>}>
+      <Section title="清理记录" desc="最近 100 条" plain actions={<button type="button" className="secondary sm" onClick={() => void load()}><IconRefresh />刷新</button>}>
         <div className="ltable">
           <table className="mp-t">
             <thead><tr><th>发起时间</th><th>来源</th><th>目标</th><th>状态</th><th className="r">腾出</th><th className="r">清掉 / 跳过 / 失败</th></tr></thead>

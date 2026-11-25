@@ -65,13 +65,8 @@ export default function CreateOperatorModal({
       }
     >
       <form id="create-operator-form" onSubmit={submit}>
-        {ldap ? (
-          <p className="muted">开号后这个人用域账号 <span className="mono">{ldap.ldap_username}</span>（{ldap.display_name}）的密码登录，不需要本地密码。</p>
-        ) : (
-          <p className="muted">这里建的是真人账号。数字员工在团队空间里由成员创建，不在这里建。</p>
-        )}
+        {ldap && <p className="muted">使用域账号 <span className="mono">{ldap.ldap_username}</span>（{ldap.display_name}）的密码登录。</p>}
         <div className="form-section">
-          <div className="form-section-title">账号信息</div>
           <label>
             账号
             <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" placeholder="alice" maxLength={64} />
@@ -79,7 +74,6 @@ export default function CreateOperatorModal({
           {username.trim() && !usernameOk && <p className="err">账号只能用字母、数字和 . _ -，1 到 64 个字符</p>}
         </div>
         <div className="form-section">
-          <div className="form-section-title">节点分配</div>
           <NodeSelect nodes={nodes} value={nodeId} onChange={setNodeId} required />
         </div>
         {error && <p className="err">{error}</p>}

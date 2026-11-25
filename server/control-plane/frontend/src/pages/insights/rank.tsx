@@ -7,12 +7,12 @@ import { Delta, pctChange } from "./trend";
 export type RankItem = { key: string; name: ReactNode; sub?: ReactNode; tokens: number; cost: number; prev?: number | null };
 
 /** 排行卡：前 5 名，名次、名称、占比条、Token 和费用。 */
-export function RankCard({ title, items, empty, desc = "按 Token", actions, limit = 5 }: { title: ReactNode; items: RankItem[]; empty: string; desc?: ReactNode; actions?: ReactNode; limit?: number }) {
+export function RankCard({ title, items, empty, actions, limit = 5 }: { title: ReactNode; items: RankItem[]; empty: string; actions?: ReactNode; limit?: number }) {
   const sum = items.reduce((a, r) => a + r.tokens, 0);
   const top = [...items].sort((a, b) => b.tokens - a.tokens).slice(0, limit);
   const max = Math.max(1, ...top.map((r) => r.tokens));
   return (
-    <Section title={title} desc={desc} actions={actions} className="rank-card">
+    <Section title={title} actions={actions} className="rank-card">
       {top.length ? (
         <ol className="rank5">
           {top.map((r, i) => (

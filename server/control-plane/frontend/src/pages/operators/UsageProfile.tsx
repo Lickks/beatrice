@@ -46,10 +46,7 @@ export function UsageProfile({ daily, models, actions }: { daily: ProfileDay[]; 
   return (
     <section className="card up">
       <header className="up-head">
-        <div>
-          <h2>使用画像</h2>
-          <p>近 90 天 · 颜色越深当天用得越多</p>
-        </div>
+        <h2>近 90 天使用画像</h2>
         {actions}
       </header>
       <div className="up-body">

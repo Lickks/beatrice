@@ -474,17 +474,17 @@ export default function UsagePage() {
 
             <div className="rank-cards">
               <RankCard
-                title="账号排行"
+                title="账号 Token 排行"
                 empty="暂无账号用量"
                 items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevOps.get(r.operator) || 0 : undefined }))}
               />
               <RankCard
-                title="模型排行"
+                title="模型 Token 排行"
                 empty="暂无模型用量"
                 items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevModels.get(`${r.engine}:${r.model}`) || 0 : undefined }))}
               />
               <RankCard
-                title="团队空间排行"
+                title="团队空间 Token 排行"
                 empty="暂无用量"
                 items={spaceRows.map((r) => ({ key: r.key, name: r.name, sub: `${r.accounts} 个账号`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
               />

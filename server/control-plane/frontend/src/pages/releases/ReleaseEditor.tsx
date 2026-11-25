@@ -165,14 +165,13 @@ export default function ReleaseEditor({
               </div>
               <div>
                 <Ring value={health?.devices ? (health.crashDevices / health.devices) * 100 : 0} size={48} tone={health?.crashDevices ? (health.devices < 5 ? "warn" : "bad") : "ok"} label={health?.devices ? `${health.crashDevices}/${health.devices}` : "—"} />
-                <span>崩溃过的设备<b>{health ? `${health.crashDevices} 台 · ${health.crashes} 次` : "没有上报"}</b>{health && health.devices < 5 && <em className="rel-few">样本少</em>}</span>
+                <span>近 7 天崩溃设备<b>{health ? `${health.crashDevices} 台 · ${health.crashes} 次` : "没有上报"}</b>{health && health.devices < 5 && <em className="rel-few">样本少</em>}</span>
               </div>
               <div>
                 <Ring value={(plats / PLATFORMS.length) * 100} size={48} tone={plats === PLATFORMS.length ? "ok" : "warn"} label={`${plats}/${PLATFORMS.length}`} />
                 <span>平台安装包<b>{plats === PLATFORMS.length ? "齐了" : `缺 ${PLATFORMS.length - plats} 个`}</b></span>
               </div>
             </div>
-            <p className="muted rel-none">崩溃统计基于近 7 天的客户端日志</p>
           </section>
         );
       })()}

@@ -213,7 +213,7 @@ export default function ModelGroupsPage() {
           hasDefault ? (
             <>没挂组的账号按默认分组算。</>
           ) : (
-            <>没设默认分组：<b>没挂组的账号能看到目录里的全部模型</b>。想把某个模型对所有人藏掉，先设一个默认分组。</>
+            <b>未设默认分组，未分组的账号可使用全部模型。</b>
           )
         }
         actions={
@@ -255,7 +255,7 @@ export default function ModelGroupsPage() {
           </div>
         )}
 
-        <Section title="授权矩阵" desc="勾选允许使用，立即保存，可撤销。" flush>
+        <Section title="授权矩阵" desc="更改授权立即生效，可撤销" flush>
             <div className="mp-matrix-wrap">
               <table className="mp-matrix mp-t">
                 <thead>
@@ -315,7 +315,7 @@ export default function ModelGroupsPage() {
                     <tr>
                       <td colSpan={groups.length + 1}>
                         <EmptyState loading={!loaded || settings === null}>
-                          {!groups.length ? "还没有分组，所有账号都能看到目录里的全部模型。点右上角「新建分组」。" : `当期目录里还没有 ${label} 模型。先到「模型目录」刷新目录。`}
+                          {!groups.length ? "还没有模型分组" : `目录中没有 ${label} 模型，请到「模型目录」刷新。`}
                         </EmptyState>
                       </td>
                     </tr>
