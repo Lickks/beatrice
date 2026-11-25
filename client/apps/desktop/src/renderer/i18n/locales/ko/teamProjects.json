@@ -80,6 +80,7 @@
     "lastActivity": "최근 활동"
   },
   "page": {
+    "backToProjects": "프로젝트 목록으로 돌아가기",
     "archived": "보관된 프로젝트",
     "archivedEmpty": "보관된 프로젝트가 없습니다",
     "title": "프로젝트",

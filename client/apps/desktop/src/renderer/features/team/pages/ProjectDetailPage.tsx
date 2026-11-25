@@ -1,5 +1,5 @@
 /**
- * 项目详情（照 Multica project-detail）：顶栏是面包屑「项目 › 项目名」（点「项目」回列表）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
+ * 项目详情（照 Multica project-detail）：顶栏的项目名菜单提供返回项目列表+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存；工具条上常驻「添加已有任务」，空项目的空状态里也有）；
  * 概览正文展示项目描述和资源。右栏提供属性、项目进度、任务分布、最近动态。
@@ -9,12 +9,13 @@
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertCircle, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronLeft, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -53,7 +54,7 @@ import {
   useSpaceActors,
   canManageSshMachine,
 } from '../projects/model';
-import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { LeadPicker, ProjectIcon, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
@@ -473,9 +474,10 @@ export function ProjectDetailPage() {
     [projectId, setProject, offerAfterCompletion],
   );
 
+  const projectsPath = teamPath(spaceId, 'projects') + (location.state?.projectListArchived === true ? '?archived=1' : '');
   const breadcrumb = (
     <TeamBreadcrumb
-      segments={[{ label: t('page.title'), to: teamPath(spaceId, 'projects') + (location.state?.projectListArchived === true ? '?archived=1' : '') }]}
+      segments={[{ label: t('page.title'), to: projectsPath }]}
       leaf={project && <span className="truncate" title={project.title}>{project.title}</span>}
     />
   );
@@ -573,7 +575,23 @@ export function ProjectDetailPage() {
   return (
     <>
       <TeamPage
-        title={breadcrumb}
+        title={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" title={project.title}
+                className="flex h-7 max-w-[min(100%,15rem)] items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] [-webkit-app-region:no-drag]">
+                <span className="flex shrink-0" aria-hidden><ProjectIcon value={project.icon} size={15} /></span>
+                <span className="min-w-0 truncate">{project.title}</span>
+                <ChevronDown size={12} className="shrink-0 text-muted-foreground" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => navigate(projectsPath)}>
+                <ChevronLeft size={14} aria-hidden />{t('page.backToProjects')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
         afterTitle={<nav aria-label={t('tabs.label')} className="flex min-w-0 items-stretch self-stretch overflow-x-auto [-webkit-app-region:no-drag]">
           {(['overview', 'issues', 'activity'] as const).map((name) => (
             <button key={name} type="button"

@@ -80,6 +80,7 @@
     "lastActivity": "Recent activity"
   },
   "page": {
+    "backToProjects": "Back to projects",
     "archived": "Archived projects",
     "archivedEmpty": "No archived projects",
     "title": "Projects",

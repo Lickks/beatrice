@@ -169,7 +169,8 @@ describe('ProjectsPage', () => {
     fireEvent.scroll(tableScroll);
     fireEvent.click(heading);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'page.title' }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Tapeout' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'page.backToProjects' }));
     const returned = await screen.findByText('Tapeout');
     expect(returned.closest('table')!.parentElement!.scrollTop).toBe(360);
     expect(returned.closest('table')!.parentElement!.scrollLeft).toBe(112);
@@ -724,9 +725,8 @@ describe('ProjectDetailPage', () => {
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
     });
-    // 顶栏面包屑「项目 › 项目名」，正文里还有大号项目名
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');
-    expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
+    expect(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'Tapeout' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Tapeout' })).toBeTruthy();
     expect(screen.queryByTestId('project-resource')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
