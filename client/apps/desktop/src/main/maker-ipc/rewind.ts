@@ -107,7 +107,7 @@ export function registerMakerRewindIpc(): void {
       const cid = requireString(clientId, 'clientId');
       try {
         return await withRewindHistoryRuntime(sid, () => previewRewindAtMessage(sid, cid),
-          false, () => assertRewindOwner(ownerScope));
+          { assertOwner: () => assertRewindOwner(ownerScope) });
       } catch (err) {
         log.warn('rewind:preview failed', { sid, cid, error: String(err) });
         wrapErr(err);
@@ -167,7 +167,7 @@ export function registerMakerRewindIpc(): void {
         // transaction. Edit-last-message keeps its existing direct orchestration.
         const result = await withRewindHistoryRuntime(sid, () => stopIfRunning
           ? withSessionInputStoppedForRewind(sid, () => commitAfterStopping(sid, cid, commitOpts), assertCurrent)
-          : commitAfterPersistBarrier(sid, cid, commitOpts), true, assertCurrent);
+          : commitAfterPersistBarrier(sid, cid, commitOpts), { keepClaudeRewind: true, assertOwner: assertCurrent });
         assertCurrent();
         visibleSubagentIdentitiesAfterCommit =
           await listVisibleSubagentObservationIdentities(sid);

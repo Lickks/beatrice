@@ -16403,13 +16403,13 @@ function setSessionRuntime(
   });
 }
 
-function clearContextSnapshot(sessionId: string): void {
+function clearContextSnapshot(sessionId: string, { preserveTokens = false } = {}): void {
   if (!sessionId) return;
   setState(sessionId, (s) => ({
     ...s,
     agentStatus: {
       ...s.agentStatus,
-      contextTokens: 0,
+      contextTokens: preserveTokens ? s.agentStatus.contextTokens : 0,
       contextWindow: 0,
       contextUsage: null,
       cacheStats: null,

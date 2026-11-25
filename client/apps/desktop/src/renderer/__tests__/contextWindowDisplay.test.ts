@@ -62,6 +62,25 @@ describe('resolveDisplayContextWindow', () => {
 });
 
 describe('makerChatStore context window refresh', () => {
+  it('can retain the latest token count when resetting model-specific context data', () => {
+    const sessionId = 'context-window-compact-after-model-switch';
+    try {
+      makerChatStore.__applyStatusUpdateForTest(sessionId, {
+        sessionId, status: 'Done', isRunning: false, tokenUsage: 100,
+        costUsd: 0, contextTokens: 20_000, contextWindow: 100_000,
+      });
+      makerChatStore.clearContextSnapshot(sessionId, { preserveTokens: true });
+      makerChatStore.setContextWindow(sessionId, 200_000);
+      expect(makerChatStore.getSnapshot(sessionId).agentStatus)
+        .toMatchObject({ contextTokens: 20_000, contextWindow: 200_000, contextUsage: null, cacheStats: null });
+
+      makerChatStore.clearContextSnapshot(sessionId);
+      expect(makerChatStore.getSnapshot(sessionId).agentStatus.contextTokens).toBe(0);
+    } finally {
+      makerChatStore.purgeSession(sessionId);
+    }
+  });
+
   it('updates the displayed context window without waiting for the next turn', () => {
     const sessionId = 'context-window-switch-test';
     makerChatStore.purgeSession(sessionId);

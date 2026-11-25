@@ -1,6 +1,6 @@
 // 状态栏上下文圆环：D-53 Codex 会话问完一轮后，hover 卡片里的「平均缓存命中率」显示百分比而不是「暂无」[A]；
 import assert from 'node:assert/strict';
-import { WEEKLY, acc, accName, after, app, before, chooseEngine, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle } from './desktop.mjs';
+import { WEEKLY, acc, accName, after, app, before, chooseEngine, chooseModel, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, node, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle } from './desktop.mjs';
 
 let page;
 let WS;
@@ -117,6 +117,47 @@ for (const kind of ['AWB', 'SSH']) {
       await dialog.waitFor({ state: 'hidden' });
       await stream.getByText(prompt, { exact: true }).waitFor({ state: 'hidden' });
     }
+  });
+}
+
+for (const kind of ['AWB', 'SSH']) {
+  test(acc.case('D-2312', `Codex 切模型后直接压缩（${kind} 项目）`), { skip: !WEEKLY && '每周档' }, async () => {
+    const n = await node();
+    const models = (await n.must('agent_capabilities', { agent: 'codex' })).availableModels ?? [];
+    const [original, selected] = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-sol', 'gpt-5.6-terra']
+      .map((id) => models.find((model) => model.id === id)).filter(Boolean);
+    assert.ok(original && selected, 'D-2312 需要两个支持压缩的 Codex 模型');
+    const workspace = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+    await openNewDraftForProject(page, workspace, kind === 'AWB' ? {} : { worktree: null });
+    await chooseEngine(page, 'Codex');
+    await chooseModel(page, original.displayName || original.id);
+    const prompt = `${accName('compact-model')}：请只回复 OK，不要调用工具。`;
+    const stream = page.locator('.msg-stream-items');
+    await sendChatMessage(page, prompt);
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash));
+    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    created.push(id);
+    await stream.getByText('OK', { exact: true }).first().waitFor({ timeout: 90_000 });
+    await waitSessionIdle(page, id);
+
+    await chooseModel(page, selected.displayName || selected.id);
+    if (kind === 'AWB') {
+      await page.getByRole('button', { name: /点击压缩上下文/ }).click();
+      await page.getByRole('alertdialog', { name: '压缩上下文？' })
+        .getByRole('button', { name: '压缩', exact: true }).click();
+    } else {
+      await sendChatMessage(page, '/compact');
+    }
+    const success = page.getByText('上下文已压缩', { exact: true });
+    const failure = page.getByText('压缩失败', { exact: true });
+    await success.or(failure).first().waitFor({ timeout: 120_000 });
+    assert.equal(await failure.count(), 0);
+    assert.equal(await success.count(), 1);
+
+    await sendChatMessage(page, '请只回复 COMPACT_MODEL_OK，不要调用工具。');
+    await stream.getByText('COMPACT_MODEL_OK', { exact: true }).waitFor({ timeout: 90_000 });
+    await waitSessionIdle(page, id);
+    assert.equal(await stream.getByText(prompt, { exact: true }).count(), 1);
   });
 }
 

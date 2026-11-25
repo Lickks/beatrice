@@ -711,6 +711,7 @@ import {
   resolveModelUnavailableReason,
 } from '../../shared/modelUnavailableError.js';
 import { getAwbModelIdsSnapshot, getAwbModelCapabilitiesSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { liveSessionNeedsModelRebuild } from '../awb/sessionModelStale.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
 import {
@@ -3019,22 +3020,27 @@ const productTurnWallClockTracker = new ProductTurnWallClockTracker();
 const productTurnUsageTargetTracker = new ProductTurnUsageTargetTracker();
 const claudeOutputLagTimingGuard = new ClaudeOutputLagTimingGuard();
 
+interface HistoryRuntimeOptions {
+  keepClaudeRewind?: boolean;
+  reconcileCodexModel?: boolean;
+  assertOwner?: () => void;
+}
+
 let historyRuntime: (<T>(
   sessionId: string,
   action: () => Promise<T>,
-  keepClaudeRewind: boolean,
+  options: HistoryRuntimeOptions,
   assertCurrent: () => void,
 ) => Promise<T>) | undefined;
 
 export function withRewindHistoryRuntime<T>(
   sessionId: string,
   action: () => Promise<T>,
-  keepClaudeRewind = false,
-  assertOwner?: () => void,
+  options: HistoryRuntimeOptions = {},
 ): Promise<T> {
   const generation = getActiveAppSession().generation;
   const assertCurrent = () => {
-    assertOwner?.();
+    options.assertOwner?.();
     if (getActiveAppSession().generation !== generation)
       throwIpcError('PRECONDITION_FAILED', 'Account changed while preparing task history');
   };
@@ -3044,7 +3050,7 @@ export function withRewindHistoryRuntime<T>(
     assertCurrent();
     return result;
   };
-  return historyRuntime ? historyRuntime(sessionId, scopedAction, keepClaudeRewind, assertCurrent) : scopedAction();
+  return historyRuntime ? historyRuntime(sessionId, scopedAction, options, assertCurrent) : scopedAction();
 }
 
 /**
@@ -16094,13 +16100,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return written;
   });
 
-  historyRuntime = (sessionId, action, keepClaudeRewind, assertCurrent) => withSendToSessionLock(sessionId, async () => {
+  historyRuntime = (sessionId, action, options, assertCurrent) => withSendToSessionLock(sessionId, async () => {
     assertCurrent();
-    if (maker.getSession(sessionId)) return action();
+    const live = maker.getSession(sessionId);
+    if (live && (!options.reconcileCodexModel || live.agentKind !== 'codex' ||
+      !isAwbBackedSession(live.workDir, live.remoteHostId))) return action();
     const [row] = await getDbClient().drizzle.select().from(sessions)
       .where(eq(sessions.id, sessionId)).limit(1);
     assertCurrent();
     if (!row || row.status !== 'active') throwIpcError('NOT_FOUND', 'Active task not found');
+    if (live && !liveSessionNeedsModelRebuild({
+      liveModel: live.model,
+      desiredModel: row.model,
+      catalogIds: getAwbModelIdsSnapshot(live.agentKind),
+    })) return action();
     if (!row.workingDir) throwIpcError('PRECONDITION_FAILED', 'Task has no available native history');
     const agentKind = dbToMakerAgentKind(row.agentKind);
     if (agentKind !== 'claude-code' && agentKind !== 'codex')
@@ -16136,6 +16149,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     assertCurrent();
     await ensureRemoteReadyForSessionStart({ createOpts });
     assertCurrent();
+    if (live && maker.getSession(sessionId) === live) {
+      if (live.isTurnRunning()) throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
+      await withRehydrateCloseSuppressed(sessionId, () => maker.closeSession(sessionId));
+      assertCurrent();
+    }
     const { session } = await bootstrapSession(createOpts, async () => assertCurrent(), assertCurrent);
     let committed = false;
     try {
@@ -16146,7 +16164,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       committed = true;
       return result;
     } finally {
-      if (!(committed && keepClaudeRewind && agentKind === 'claude-code') &&
+      const keepRuntime = committed && (live || (options.keepClaudeRewind && agentKind === 'claude-code'));
+      if (!keepRuntime &&
           maker.getSession(sessionId) === session && !session.isTurnRunning()) {
         await withRehydrateCloseSuppressed(sessionId, () => maker.closeSession(sessionId));
       }
@@ -16192,7 +16211,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             return null;
           }
           return sess.compactSession(instructions, requestId);
-        });
+        }, { reconcileCodexModel: true });
       } finally {
         compactingSessions.delete(sessionId);
         if (getActiveAppSession().generation === generation) {

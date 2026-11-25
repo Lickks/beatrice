@@ -31745,6 +31745,55 @@ describe('CodexAgent context window reporting', () => {
 });
 
 describe('CodexAgent manual compaction acknowledgement', () => {
+  it.each([
+    ['awb://default', 'awb'],
+    ['ssh://host/repo', 'host'],
+  ])('confirms the selected model before compacting a resumed %s thread', async (workingDir, remoteHostId) => {
+    const agent = new CodexAgent(createDeps({}, {
+      prepareRemoteCodexSession: async () => ({ config: {} }),
+    }));
+    const update = deferred<object>();
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadSettingsUpdate) return update.promise;
+      if (method === Method.ThreadCompactStart) return {};
+      return undefined;
+    });
+    const handle = await agent.startSession({
+      sessionId: 'session-manual-compact-model',
+      resumeSessionId: '11111111-1111-1111-1111-111111111111',
+      model: 'gpt-5.5',
+      workingDir,
+      remoteHostId,
+    });
+    const completion = handle.compactSession!();
+    void completion.catch(() => {});
+    try {
+      await vi.waitFor(() => expect(host.request).toHaveBeenCalledWith(
+        Method.ThreadSettingsUpdate, { threadId: 'resume-thread-id', model: 'gpt-5.5' },
+      ));
+      expect(host.request.mock.calls.some(([method]) => method === Method.ThreadCompactStart)).toBe(false);
+      update.resolve({});
+      await vi.waitFor(() => expect(host.request).toHaveBeenCalledWith(
+        Method.ThreadCompactStart, { threadId: 'resume-thread-id' },
+      ));
+      const handlers = host.getThreadHandlers()!;
+      handlers.itemCompleted?.({
+        threadId: 'resume-thread-id',
+        turnId: 'compact-turn',
+        item: { id: 'compact-item', type: 'contextCompaction' },
+      } as never);
+      handlers.turnCompleted?.({
+        threadId: 'resume-thread-id',
+        turn: { id: 'compact-turn', status: 'completed' },
+      } as never);
+      await expect(completion).resolves.toMatchObject({ tokensBefore: expect.any(Number) });
+    } finally {
+      update.resolve({});
+      await handle.close();
+      await agent.dispose();
+    }
+  });
+
   it('acknowledges receipt independently of completion and keeps the thread busy', async () => {
     const agent = new CodexAgent(createDeps());
     const ack = deferred<object>();

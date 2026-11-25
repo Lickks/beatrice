@@ -13929,18 +13929,33 @@ export class CodexAgent extends BaseAgent {
           data: { status: 'Compacting context…', ...usageTracker.snapshot(), isRunning: true, manualCompaction: true },
           source: 'codex',
         });
-        void host.request(Method.ThreadCompactStart, { threadId }).then(
-          () => {
-            if (requestId && manualCompact === operation) {
-              eventQueue.push({ type: 'manual_compact_accepted', data: requestId, source: 'codex' });
+        const startCompaction = async () => {
+          // A loaded thread can keep its previous settings on resume. Unlike
+          // turn/start, thread/compact/start has no per-turn model override.
+          const model = mutableCatalogModel;
+          if (awbBacked && model && model !== 'gpt-5') {
+            await settingsUpdateChain;
+            if (manualCompact !== operation) return;
+            if (!operation.cancelled) {
+              assertCurrentHost(Method.ThreadSettingsUpdate);
+              await host.request<ThreadSettingsUpdateResponse>(Method.ThreadSettingsUpdate, { threadId, model });
             }
-          },
-          (error: unknown) => {
-            if (manualCompact === operation) {
-              failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
-            }
-          },
-        );
+          }
+          if (manualCompact !== operation) return;
+          if (operation.cancelled) {
+            finishManualCompact(new Error('Codex compaction interrupted'));
+            return;
+          }
+          await host.request(Method.ThreadCompactStart, { threadId });
+          if (requestId && manualCompact === operation) {
+            eventQueue.push({ type: 'manual_compact_accepted', data: requestId, source: 'codex' });
+          }
+        };
+        void startCompaction().catch((error: unknown) => {
+          if (manualCompact === operation) {
+            failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
+          }
+        });
         return result;
       },
 

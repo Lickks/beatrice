@@ -2787,7 +2787,8 @@ export function CCAgentSessionView({
         : undefined;
       const m = getModelById(newModelId, remoteDeviceId);
       if (sessionId) {
-        makerChatStore.clearContextSnapshot(sessionId);
+        // The Codex history survives a model switch and is still available for manual compaction.
+        makerChatStore.clearContextSnapshot(sessionId, { preserveTokens: usesAwbNodeCatalog && realAgentKind === 'codex' });
         makerChatStore.setContextWindow(sessionId, awbWindow ?? m?.contextWindow);
       }
       // fast 支持判定走统一 helper(per-provider,本地 + device-link 同口径);providerId 取该会话选中来源
@@ -2818,6 +2819,7 @@ export function CCAgentSessionView({
       session?.providerId,
       session?.agentKind,
       usesAwbNodeCatalog,
+      realAgentKind,
       awbCatalog.capabilities?.availableModels,
       resetFastMode,
       refreshServerSession,
