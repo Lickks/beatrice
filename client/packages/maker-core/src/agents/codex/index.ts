@@ -9038,7 +9038,12 @@ export class CodexAgent extends BaseAgent {
       publishedLiveRate = Boolean(usage.tokenSpeed?.streaming && usage.tokenSpeed.rate > 0);
       eventQueue.push({
         type: 'status',
-        data: { status: text, ...usage, isRunning: true },
+        data: {
+          status: text,
+          ...usage,
+          isRunning: true,
+          ...(manualCompact ? { manualCompaction: true } : {}),
+        },
         source: 'codex',
       });
     }

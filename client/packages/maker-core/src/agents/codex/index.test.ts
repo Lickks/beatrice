@@ -31775,6 +31775,20 @@ describe('CodexAgent manual compaction acknowledgement', () => {
 
       const handlers = host.getThreadHandlers();
       if (!handlers) throw new Error('expected thread handlers');
+      handlers.turnStarted?.({
+        threadId: 'start-thread-id',
+        turn: { id: 'compact-turn' },
+      } as never);
+      handlers.itemStarted?.({
+        threadId: 'start-thread-id',
+        turnId: 'compact-turn',
+        item: { id: 'compact-item', type: 'contextCompaction' },
+      } as never);
+      await vi.waitFor(() => expect(seen.filter((event) => event.type === 'status')).toHaveLength(2));
+      expect(seen.filter((event) => event.type === 'status').at(-1)?.data).toMatchObject({
+        isRunning: true,
+        manualCompaction: true,
+      });
       handlers.itemCompleted?.({
         threadId: 'start-thread-id',
         turnId: 'compact-turn',
