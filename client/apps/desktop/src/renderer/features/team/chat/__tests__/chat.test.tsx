@@ -1329,7 +1329,7 @@ describe('ChatPage', () => {
     expect(await screen.findByText('final answer')).toBeTruthy();
     expect(container.querySelector('[data-chat-project="p1"]')).toBeTruthy();
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
-    expect(reply.querySelector('time')).toBeTruthy();
+    expect(within(reply).getByText('message.replied')).toBeTruthy();
     expect(within(reply).getByRole('button', { name: 'chat.messageActionBar.copy' })).toBeTruthy();
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0');
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]);
@@ -1563,7 +1563,7 @@ describe('ChatPage', () => {
     expect(parseRawError('boom')).toEqual({ status: null, requestId: null });
   });
 
-  it('a finished reply footer keeps the time visible and reveals copy on hover, Solo style', async () => {
+  it('shows a finished reply time only in the footer and reveals copy on hover, Solo style', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
@@ -1577,10 +1577,12 @@ describe('ChatPage', () => {
     await screen.findByText('final answer');
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
     const copy = within(reply).getByRole('button', { name: 'chat.messageActionBar.copy' });
+    const times = reply.querySelectorAll('time');
+    expect(times).toHaveLength(1);
+    expect(times[0].parentElement).toBe(copy.parentElement);
     expect(copy.parentElement?.className).toContain('opacity-0');
     fireEvent.mouseEnter(reply.firstElementChild!);
     await waitFor(() => expect(copy.parentElement?.className).toContain('opacity-100'));
-    expect(reply.querySelector('time')).toBeTruthy();
   });
 
   it('clicking the title renames it in place; the second line shows employee · description', async () => {
