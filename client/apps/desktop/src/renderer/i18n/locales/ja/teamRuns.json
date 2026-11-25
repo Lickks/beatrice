@@ -72,6 +72,7 @@
   "failure": {
     "runtime_offline": "ノードオフライン",
     "runtime_recovery": "ノード再起動",
+    "codex_dispatch_unconfirmed": "実行結果を確認できません",
     "timeout": "タイムアウト",
     "codex_semantic_inactivity": "長時間出力なし",
     "resume_invalid": "セッションを再開できません",
@@ -146,6 +147,7 @@
     "environment_prepare_failed": "作業場所の準備中にエラーが発生しました。多くは実行ノードの異常です。エラー詳細で原文を確認してください。",
     "runtime_offline": "実行ノードがオフラインです。復旧してから再試行してください。",
     "runtime_recovery": "実行ノードの再起動で実行が中断されました。再試行してください。",
+    "codex_dispatch_unconfirmed": "リクエストの送信を試みた後、実行結果を確認できませんでした。再試行する前に、すでに行われた作業を確認してください。",
     "timeout": "実行に時間がかかりすぎて停止しました。タスクを分割して再試行してください。",
     "codex_semantic_inactivity": "長時間進展がなかったため停止しました。新しいセッションで自動的に再試行されます。繰り返す場合は Issue を分割してください。",
     "resume_invalid": "以前のセッションが見つかりません（エンジンやプロジェクトを変更した場合など）。完全なコンテキストで新しいセッションを自動的に再試行します。",

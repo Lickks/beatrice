@@ -274,6 +274,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【连续操作】页面和定位条件已知时，beatrice_browser 的 browser action=batch 可串联最多八步，在同一标签页打开、筛选和读取。失败时查看已完成步骤，再从当前页面继续。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
+      '【数字员工】数字员工的 beatrice_host 调用只回到本次运行发起时使用的桌面。该电脑须在线且开启「本机命令执行」，每项操作须本人确认。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。无桌面发起设备的运行没有此工具。',
       '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。外置浏览器可在用户授权后复用日常浏览器登录态。',
     ].join(' '),
   },

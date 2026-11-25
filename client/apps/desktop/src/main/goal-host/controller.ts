@@ -14,7 +14,7 @@
  * 持久化全代码驱动。
  */
 
-import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
+import { isTerminalAgentErrorEvent, SessionRuntimeRetiredError } from '@cindy/maker-core';
 import type { AgentEvent } from '@cindy/maker-core';
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
 
@@ -340,6 +340,8 @@ interface TurnAccumulator {
   continuationTokens: number;
   /** 本轮是否已 finalize(去重 done / 终止 error 双触发)。 */
   finalized: boolean;
+  /** One native-session recovery before the next accepted Goal turn. */
+  retriedRetiredRuntime?: boolean;
   /** 正常 turn 换代只递增 generation，不替换整个 Goal 生命周期 owner。 */
   generation: number;
   /** 显式 Stop 正在把 paused 落盘；迟到事件与自动恢复都必须停在这条边界外。 */
@@ -2282,7 +2284,7 @@ export class GoalController {
         this.logTurnNotDispatched(sessionId, 'stale-after-agent-switch-lock');
         return;
       }
-      const session = await this.deps.ensureSession(sessionId);
+      const session = await this.deps.ensureSession(sessionId, lifecycleBoundary.retriedRetiredRuntime);
       if (!isCurrentLifecycle()) {
         this.logTurnNotDispatched(sessionId, 'stale-after-ensure-session');
         return;
@@ -2376,6 +2378,7 @@ export class GoalController {
         agentHandoffPending.consume(sessionId);
       }
       if (result.accepted) {
+        lifecycleBoundary.retriedRetiredRuntime = false;
         this.awbQuotaResumeNotes.delete(sessionId);
         this.lastInputBlockLog.delete(sessionId);
       }
@@ -2411,6 +2414,14 @@ export class GoalController {
       this.deps.logger.warn('[goal] fireTurn send failed', { sessionId, kind, error: String(e) });
       if (!isCurrentFailure()) return;
 
+      if (e instanceof SessionRuntimeRetiredError && !lifecycleBoundary.retriedRetiredRuntime
+        && !dispatchAbortController.signal.aborted) {
+        // The Codex transport proves turn/start was never sent. Let the normal
+        // continuation reacquire the input gates and restore the native thread.
+        lifecycleBoundary.retriedRetiredRuntime = true;
+        this.scheduleContinuation(sessionId);
+        return;
+      }
       if ((e as { code?: unknown } | null)?.code === 'SESSION_RUNNING') {
         // dispatch 前的窄 race；先处理当前输入；终态与输入空闲通知负责稍后续跑。
         this.scheduleContinuation(sessionId);

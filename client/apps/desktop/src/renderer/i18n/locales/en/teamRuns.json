@@ -72,6 +72,7 @@
   "failure": {
     "runtime_offline": "node offline",
     "runtime_recovery": "node restarted",
+    "codex_dispatch_unconfirmed": "Run outcome unconfirmed",
     "timeout": "timed out",
     "codex_semantic_inactivity": "no output for too long",
     "resume_invalid": "Session could not be resumed",
@@ -146,6 +147,7 @@
     "environment_prepare_failed": "Something went wrong while preparing the workspace, most likely on the execution node. Open the error details for the original message.",
     "runtime_offline": "The execution node is offline; retry once it's back.",
     "runtime_recovery": "A node restart interrupted the run; just retry.",
+    "codex_dispatch_unconfirmed": "The platform could not confirm the result after dispatch was attempted. Check the work already done before retrying.",
     "timeout": "The run took too long; split the issue and retry.",
     "codex_semantic_inactivity": "Stopped after a long stretch without progress; it is retried in a fresh session, and if it keeps happening, split the issue.",
     "resume_invalid": "The previous session is gone (the engine or project changed); retries automatically in a fresh session with full context.",

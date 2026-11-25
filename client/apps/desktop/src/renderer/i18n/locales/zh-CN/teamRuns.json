@@ -72,6 +72,7 @@
   "failure": {
     "runtime_offline": "节点离线",
     "runtime_recovery": "节点重启",
+    "codex_dispatch_unconfirmed": "运行结果未确认",
     "timeout": "超时",
     "codex_semantic_inactivity": "长时间没有输出",
     "resume_invalid": "会话续接失效",
@@ -146,6 +147,7 @@
     "environment_prepare_failed": "准备工位时出错，多半是执行节点异常；展开错误详情看原文。",
     "runtime_offline": "执行节点离线，等它恢复后重试。",
     "runtime_recovery": "执行节点重启打断了运行，重试即可。",
+    "codex_dispatch_unconfirmed": "Codex 发出请求后，平台没能确认执行结果。请先检查已有产出，再决定是否重试。",
     "timeout": "运行太久被停下，拆小任务后重试。",
     "codex_semantic_inactivity": "长时间没有新进展被停下；会自动换新会话重试，反复出现就把任务拆小。",
     "resume_invalid": "原来的会话找不到了（换过引擎或项目）；会自动用完整上下文新开会话重试。",

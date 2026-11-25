@@ -60,6 +60,7 @@ from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm, project_access as access
+from awb_cp.team import desktop_host
 from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
@@ -678,6 +679,10 @@ class ChatService:
         session.flush()
         if guidance_run is not None:
             message.run_id = guidance_run.id
+            if device := desktop_host.device_for(user_id):
+                context = guidance_run.context_json or {}
+                bindings = {**context.get("guidance_host_devices", {}), message.id: device}
+                guidance_run.context_json = {**context, "guidance_host_devices": bindings}
             session.add(tm.TeamChatGuidance(
                 message_id=message.id, chat_id=chat.id, run_id=guidance_run.id, author_id=user_id,
                 status="pending", created_at=message.created_at, updated_at=message.created_at,
@@ -828,11 +833,13 @@ class ChatService:
                 if (message is None or row.author_id != chat.user_id or
                         (run.context_json or {}).get("generation") != chat.generation):
                     raise TeamConflict("chat changed", "team_chat_stale_generation")
-                result = self.ctx.services["runs"].enqueue(
-                    session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                    trigger_source="chat", originator_user_id=row.author_id, priority=GUIDANCE_REQUEUE_PRIORITY,
-                    context={"member_chat_message_id": message.id},
-                )
+                device = (run.context_json or {}).get("guidance_host_devices", {}).get(message.id)
+                with desktop_host.restore_device(row.author_id, device):
+                    result = self.ctx.services["runs"].enqueue(
+                        session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
+                        trigger_source="chat", originator_user_id=row.author_id, priority=GUIDANCE_REQUEUE_PRIORITY,
+                        context={"member_chat_message_id": message.id},
+                    )
             except TeamConflict as error:
                 if error.code == "team_chat_command_pending":
                     break

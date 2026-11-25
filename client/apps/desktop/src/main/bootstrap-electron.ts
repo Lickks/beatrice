@@ -439,6 +439,7 @@ import {
 // AWB (Beatrice Server) — Token+HTTP remote; product path, not SSH.
 import { clearAndRevokeAwbSession, registerAwbIpc } from './awb';
 import { registerTeamIpc } from './team/ipc';
+import { startTeamDesktopHost } from './team/desktopHost.js';
 import {
   registerHookControlIpc,
   startHookControlAccount,
@@ -470,6 +471,7 @@ import {
   setProviderAccessRuntimeRefreshListener,
   restartCodexAfterAuthModeChange,
   waitForInitialCustomMcpRefresh,
+  getPluginRegistry,
 } from './maker-host/index.js';
 import { createDynamicMaker } from './maker-host/dynamic-maker.js';
 import { ensureBundledRipgrepReady } from './maker-host/runtime-configs.js';
@@ -1878,6 +1880,9 @@ async function enterMainLocalSession(): Promise<authManager.AuthState> {
   }
 }
 registerTeamIpc();
+void app.whenReady().then(() => {
+  if (isAwbProductModeEnabled()) startTeamDesktopHost(() => getPluginRegistry().isEnabled('host-exec'));
+});
 
 // ── 资源用量面板 IPC ─────────────────────────────────────────────────
 // 订阅驱动采样(面板不开不采样),interval 已 unref 不拖退出;terminate 只认

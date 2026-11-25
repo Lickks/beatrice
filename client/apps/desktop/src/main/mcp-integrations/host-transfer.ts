@@ -7,6 +7,7 @@
  * 说话 —— 单独成文件是为了不让 host-exec 直接依赖 AWB 登录态那条链。
  */
 
+import { AwbHttpClient } from '../awb/httpClient.js';
 import {
   assertBoundAwbFsContextCurrent,
   awbRpcPath,
@@ -113,29 +114,55 @@ export function createAwbServerFiles(
         } catch (err) {
           throw explain(err);
         }
-        const reader = response.body!.getReader();
-        // 响应头之后请求层的 abort 不一定还挂着;到时限直接掐断读流,卡住的流也能停下。
-        const stop = (): void => void reader.cancel().catch(() => undefined);
-        deadline.signal.addEventListener('abort', stop, { once: true });
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            // cancel 让 read 以 done 收场 —— 那不是传完了。
-            if (deadline.signal.aborted) throw new Error('aborted');
-            if (done) break;
-            assertBoundAwbFsContextCurrent(context);
-            if (value?.byteLength) await onChunk(value);
-          }
-        } finally {
-          deadline.signal.removeEventListener('abort', stop);
-          await reader.cancel().catch(() => undefined);
-          reader.releaseLock();
-        }
+        await readHostTransfer(response, deadline.signal, async (chunk) => {
+          assertBoundAwbFsContextCurrent(context);
+          await onChunk(chunk);
+        });
       } catch (err) {
         throw deadline.explain(err);
       } finally {
         deadline.done();
       }
+    },
+  };
+}
+
+async function readHostTransfer(
+  response: Response,
+  signal: AbortSignal,
+  onChunk: (chunk: Uint8Array) => Promise<void>,
+): Promise<void> {
+  const reader = response.body!.getReader();
+  const stop = (): void => void reader.cancel().catch(() => undefined);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      if (value?.byteLength) await onChunk(value);
+    }
+  } finally {
+    signal.removeEventListener('abort', stop);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+export function createEmployeeHostFiles(
+  authorizedFile: () => { url: string; token: string; signal: AbortSignal },
+): HostServerFiles {
+  return {
+    maxUploadBytes: getAwbUploadMaxBytes,
+    async put(localPath, size) {
+      const { url, token, signal } = authorizedFile();
+      return new AwbHttpClient(url, token).fsDesktopHostPut(awbUploadSourceFromBufferFile(localPath, size), signal);
+    },
+    async get(_serverPath, onChunk) {
+      const { url, token, signal } = authorizedFile();
+      const response = await new AwbHttpClient(url, token).fsDesktopHostGet(signal);
+      await readHostTransfer(response, signal, onChunk);
     },
   };
 }
