@@ -1,4 +1,4 @@
-"""运行结束上报带 ``changed_files``；SSH 主机名单写进 target 文件。"""
+"""运行结束上报带 ``changed_files``；SSH 凭证仅交给按运行授权的私有进程。"""
 
 from __future__ import annotations
 
@@ -182,3 +182,49 @@ def test_project_ssh_credentials_stay_in_private_worker(tmp_path: Path, monkeypa
     assert sent[1][3]["hosts"] == [] and sent[1][3]["target"] is None
     assert calls == [("/node/v1/runs/r1/ssh-targets", {"token": "run-token"})] * 2
     assert not (Path(op.personal_root) / "state").exists()
+
+
+def test_concurrent_ssh_requests_reauthorize_after_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    runner, op = _runner_with_home(tmp_path)
+    payload = {"run_id": "r1", "run_token": "run-token", "builtin_tools": {"ssh": True}}
+    execution = RunExecution(runner, payload)
+    execution.op = op
+    execution.prepared = {"cwd": str(tmp_path)}
+    execution._ssh_accepting.set()
+    runner.executions["r1"] = execution
+    entered_worker, release_worker, second_started = Event(), Event(), Event()
+    inventory = [{"host_id": "project", "host": "example.test", "user": "deploy",
+                  "auth": "password", "secret": "synthetic"}]
+    received = []
+    monkeypatch.setattr(runner.cp, "post", lambda *_a, **_kw: list(inventory))
+
+    def team_tool(_op, _run_id, _cwd, frame):
+        received.append(frame)
+        if len(received) == 1:
+            entered_worker.set()
+            assert release_worker.wait(5)
+        return {"content": []}
+
+    monkeypatch.setattr(runner, "_ssh_helper", SimpleNamespace(team_tool=team_tool), raising=False)
+    body = {"token": "run-token", "name": "ssh_list_hosts", "args": {}}
+
+    def second():
+        second_started.set()
+        return runner.proxy_ssh(body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(runner.proxy_ssh, body)
+        assert entered_worker.wait(5)
+        second_result = pool.submit(second)
+        assert second_started.wait(5)
+        try:
+            assert len(received) == 1
+            inventory.clear()
+        finally:
+            release_worker.set()
+        first.result(timeout=5)
+        second_result.result(timeout=5)
+    assert [len(frame["hosts"]) for frame in received] == [1, 0]

@@ -475,6 +475,11 @@ def test_private_attachment_is_scoped_to_the_exact_chat() -> None:
     assert e.call(sibling_token, "attachment_download", {"attachment_id": "tatt_source"}).status_code == 404
     assert h.client.get(route, params={"run_id": sibling_run}, headers=h.default_node["headers"]).content == b"private"
 
+    orphan_id = e.ok(source_token, "attachment_upload", {"filename": "orphan.txt", "content": "private"})["blob_id"]
+    with h.ctx.session() as s:
+        s.get(tm.TeamBlob, orphan_id).run_id = "missing-run"
+    assert e.call(sibling_token, "attachment_download", {"attachment_id": orphan_id}).status_code == 404
+
 
 def test_project_bound_issue_cannot_clear_or_reroute_its_project() -> None:
     e = Env()
