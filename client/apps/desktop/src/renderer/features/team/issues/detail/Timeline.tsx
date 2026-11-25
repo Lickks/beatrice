@@ -913,7 +913,7 @@ const CommentCard = memo(function CommentCard({
             ) : open ? (
               // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
               <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
-                <TeamMarkdown content={text} attachments={comment.attachments} compactImages={imageLayout === 'thumbnails'} />
+                <TeamMarkdown content={text} attachments={comment.attachments} compactImages={imageLayout === 'thumbnails'} cacheStaticComment />
                 {long && expanded && (
                   <button
                     type="button"
