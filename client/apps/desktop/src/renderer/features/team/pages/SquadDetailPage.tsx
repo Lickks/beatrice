@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -116,15 +115,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const statuses = useQuery(squadStatusOptions(spaceId, squadId), teamQueryClient).data ?? NO_STATUSES;
   const [descDraft, setDescDraft] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
-  const [briefMember, setBriefMember] = useState('');
-  const [briefOpen, setBriefOpen] = useState(false);
-  const briefCandidates = members.filter((member) => member.member_type === 'employee' && member.member_id !== squad?.leader_id);
-  const briefId = briefCandidates.find((member) => member.member_id === briefMember)?.member_id ?? briefCandidates[0]?.member_id;
-  const brief = useQuery({
-    queryKey: [...squadKeys.all(spaceId), 'member-brief', squadId, briefId],
-    enabled: Boolean(briefOpen && squad?.can_manage && !squad.archived_at && briefId),
-    queryFn: () => teamApi.get<{ brief: string }>(`${squadPath(squadId)}/members/${encodeURIComponent(briefId!)}/brief`),
-  }, teamQueryClient);
 
   const base = squadPath(squadId);
   /** 改完让这个小队的详情、成员、状态和列表一起重取 */
@@ -314,17 +304,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             <SquadInstructions squadId={squad.id} value={squad.instructions} canManage={canManage}
               onSave={(instructions) => patch({ instructions }, t('toasts.instructionsSaved'))} />
           </div>
-          {canManage && briefId && <details className="border-t border-[var(--settings-theme-card-border)] px-5 py-3"
-            onToggle={(event) => setBriefOpen(event.currentTarget.open)}>
-            <summary className="cursor-pointer text-13 font-medium">{t('handoff.preview')}</summary>
-            {briefOpen && <div className="mt-3 space-y-2">
-              <SelectField ariaLabel={t('handoff.previewMember')} value={briefId} onValueChange={setBriefMember}
-                options={briefCandidates.map((member) => ({ value: member.member_id, label: member.name }))} />
-              {brief.isError ? <LoadFailed message={squadErrorText(t, brief.error)} onRetry={() => void brief.refetch()} />
-                : brief.data ? <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-12">{brief.data.brief}</pre>
-                  : <SkeletonDetail />}
-            </div>}
-          </details>}
         </aside>
         <section className={cn(SQUAD_CARD, 'flex min-w-0 flex-1 flex-col gap-6 p-5 lg:min-h-0 lg:overflow-y-auto')}>
           <SquadMembersTab
