@@ -115,7 +115,15 @@ def resolve_target(path: str, workspace_root: Path | None, personal_root: Path |
     return target
 
 
-def operator_spawn(settings: Settings, operator: Operator, *, enforce_quota: bool = True) -> Spawn:
+def team_transfer_path(path: str, workspace: Path, personal_root: str) -> str:
+    target = Path(resolve_target(path, workspace, personal_root))
+    if (workspace != workspace.resolve(strict=True) or target == workspace
+            or not target.is_relative_to(workspace) or not target.resolve().is_relative_to(workspace)):
+        raise fsmod.FsError("文件必须位于本次运行的工作目录中。", "fs_path_forbidden")
+    return str(target)
+
+
+def operator_spawn(settings: Settings, operator: Operator, *, enforce_quota: bool = True, workspace: Path | None = None) -> Spawn:
     """Spawn inside the /cmd sandbox (whole home + workspaces, no state/).
 
     ``enforce_quota=False`` keeps the tree writable when the operator is over
@@ -123,20 +131,22 @@ def operator_spawn(settings: Settings, operator: Operator, *, enforce_quota: boo
     """
     ident = operator_identity(operator, settings)
     env = build_term_env(settings, unix_user=ident.unix_user, home_dir=ident.home_dir)
-    env["PATH"] = resolve_operator_path(settings, operator, engine="claude")
+    env["PATH"] = ("/usr/local/bin:/usr/bin:/bin" if workspace else
+                   resolve_operator_path(settings, operator, engine="claude"))
 
     def spawn(argv: list[str]) -> subprocess.Popen:
         return spawn_as_operator(
             settings,
             operator,
             argv,
-            cwd=Path(ident.home_dir),
+            cwd=workspace or Path(ident.home_dir),
+            writable_root=workspace,
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             include_agent_tools=False,
-            hide_paths=discover_term_hide_paths(operator),
+            hide_paths=[] if workspace else discover_term_hide_paths(operator),
             enforce_workspace_quota=enforce_quota,
             new_session=False,
         )

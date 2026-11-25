@@ -1297,7 +1297,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             target = await asyncio.to_thread(_operator_fs_target, ctx, path, workspace)
             assert ctx.operator is not None
-            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator)
+            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator,
+                                            **({"workspace": Path(ctx.transfer_root)} if ctx.transfer_root else {}))
             size, body = await asyncio.to_thread(operator_fs.open_read, spawn, target)
             return StreamingResponse(
                 body,
@@ -1333,7 +1334,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     content={"error": f"file too large (max {limit} bytes)", "code": "fs_too_large"},
                 )
             await asyncio.to_thread(router._quota_check, ctx, delta=size)
-            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator)
+            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator,
+                                            **({"workspace": Path(ctx.transfer_root)} if ctx.transfer_root else {}))
             put = await asyncio.to_thread(operator_fs.PutSession, spawn, target, size, overwrite)
             received = 0
             try:
@@ -1382,8 +1384,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=403, detail="数字员工运行已结束。")
         if not execution.consume_host_file_token(claims["call_id"]):
             raise HTTPException(status_code=403, detail="本次文件传输授权已使用。")
-        path = operator_fs.resolve_target(claims["path"], Path(execution.prepared["cwd"]), execution.op.personal_root)
-        return path, claims.get("overwrite") is True, AuthContext(kind="operator", operator=execution.op)
+        workspace = Path(execution.prepared["cwd"])
+        path = operator_fs.team_transfer_path(claims["path"], workspace, execution.op.personal_root)
+        return path, claims.get("overwrite") is True, AuthContext(kind="operator", operator=execution.op,
+                                                                   transfer_root=str(workspace))
 
     @app.get("/fs/desktop-host/file")
     async def desktop_host_file_read(authorization: str | None = Header(None)) -> Any:

@@ -147,3 +147,16 @@ def test_put_into_readonly_dir_fails(tmp_path: Path) -> None:
         assert _code(lambda: _put(ro / "a", b"x")) == "fs_write_failed"
     finally:
         ro.chmod(0o755)
+
+
+def test_team_host_transfer_stays_in_authorized_workdir(tmp_path):
+    private = tmp_path / "one"
+    other = tmp_path / "two"
+    private.mkdir()
+    other.mkdir()
+    (private / "neighbor").symlink_to(other, target_is_directory=True)
+    assert operator_fs.team_transfer_path("result.txt", private, str(tmp_path)) == str(private / "result.txt")
+    for path in ("../two/result.txt", str(other / "result.txt"), "neighbor/result.txt"):
+        with pytest.raises(fsmod.FsError) as error:
+            operator_fs.team_transfer_path(path, private, str(tmp_path))
+        assert error.value.code == "fs_path_forbidden"

@@ -100,6 +100,7 @@ class AuthContext:
     actor_id: str = ""
     workspace_denied: frozenset[str] = frozenset()
     workspace_ssh_denied: bool = False
+    transfer_root: str | None = None
 
 
 def is_team_chat_workspace(name: str) -> bool:
