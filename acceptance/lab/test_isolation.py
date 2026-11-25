@@ -190,9 +190,12 @@ const { promisify } = require('node:util');
 const { launch } = require('/usr/local/bin/beatrice-node-browser');
 const run = promisify(execFile);
 (async () => {
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
+    const glyph = { '/first-glyph': '五', '/second-glyph': '上' }[request.url];
     response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
-    response.end('<h1>Beatrice 中文网页</h1><button onclick="this.textContent=\'Done\'">Open</button>');
+    response.end(glyph
+      ? `<!doctype html><h1 style="font: 48px sans-serif">${glyph}</h1>`
+      : '<h1>Beatrice 中文网页</h1><button onclick="this.textContent=\'Done\'">Open</button>');
   });
   await once(server.listen(0, '127.0.0.1'), 'listening');
   const url = `http://127.0.0.1:${server.address().port}/`;
@@ -207,6 +210,11 @@ const run = promisify(execFile);
       await page.goto(url);
       await page.getByRole('button', {name: 'Open'}).click();
       await page.getByRole('button', {name: 'Done'}).waitFor();
+      // Missing CJK fonts draw the same replacement box for both characters.
+      await page.goto(new URL('first-glyph', url).href);
+      const firstGlyph = await page.screenshot();
+      await page.goto(new URL('second-glyph', url).href);
+      assert.ok(!firstGlyph.equals(await page.screenshot()), 'Chinese glyphs render as identical boxes');
     } finally {
       await browser.close();
     }
