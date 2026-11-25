@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import urllib.error
@@ -9,6 +8,7 @@ import urllib.request
 import uuid
 from typing import Any, Callable
 
+from awb_common import json_codec
 from awb_common import node_ops
 from awb_node.node_credential import resolve_credential
 
@@ -24,7 +24,7 @@ class NodeAgentError(RuntimeError):
 
 
 def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: float = 10.0) -> dict[str, Any]:
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    body = json_codec.dump_bytes(payload)
     request = urllib.request.Request(
         url,
         data=body,
@@ -41,7 +41,7 @@ def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: fl
         error = NodeAgentError(f"control plane returned HTTP {e.code}")
         error.status = e.code
         try:
-            detail = json.loads(e.read())
+            detail = json_codec.loads(e.read())
             error.code = str(detail.get("code") or "")
             error.detail = str(detail.get("error") or "")
         except (ValueError, AttributeError, OSError):
@@ -51,7 +51,7 @@ def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: fl
         raise NodeAgentError(f"control plane unavailable: {e.reason}") from e
     if not raw:
         return {}
-    result = json.loads(raw)
+    result = json_codec.loads(raw)
     if not isinstance(result, dict):
         raise NodeAgentError("control plane returned invalid JSON")
     return result

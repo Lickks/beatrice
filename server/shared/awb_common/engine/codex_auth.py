@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CODEX, engine_auth, subscription_pool
 from awb_common.engine.subscription_pool import PRIMARY
 
@@ -186,7 +187,7 @@ def _migrated_login_dir() -> Path:
         legacy = STATE_DIR / _LEGACY_SECRET_NAME
         if (target / "auth.json").exists() or not legacy.is_file():
             return target
-        raw = json.loads(legacy.read_text(encoding="utf-8"))
+        raw = json_codec.loads(legacy.read_text(encoding="utf-8"))
         oauth = raw.get("oauth", raw) if isinstance(raw, dict) else {}
         tokens = {
             "id_token": oauth.get("idToken"),
@@ -200,7 +201,7 @@ def _migrated_login_dir() -> Path:
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
         _atomic_write(
             target / "auth.json",
-            json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": None}),
+            json_codec.dump_text({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": None}),
             uid=0,
             gid=0,
             mode=0o600,
@@ -227,7 +228,7 @@ def _jwt_claims(token: str | None) -> dict[str, Any]:
         return {}
     try:
         part = token.split(".")[1]
-        data = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        data = json_codec.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
     except Exception:  # noqa: BLE001
         return {}
     return data if isinstance(data, dict) else {}
@@ -237,7 +238,7 @@ def read_login(account: str = PRIMARY) -> dict[str, Any] | None:
     """The mounted login as ``{accessToken, accountId, planType, expiresAt}``
     (``expiresAt`` in epoch ms), or None when absent / unusable."""
     try:
-        data = json.loads(auth_json_path(account).read_text(encoding="utf-8"))
+        data = json_codec.loads(auth_json_path(account).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     tokens = data.get("tokens") if isinstance(data, dict) else None
@@ -264,7 +265,7 @@ def secret_values() -> list[str]:
     out: list[str] = []
     for account in subscription_pool.accounts(ENGINE_CODEX):
         try:
-            data = json.loads(auth_json_path(account).read_text(encoding="utf-8"))
+            data = json_codec.loads(auth_json_path(account).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         tokens = data.get("tokens") if isinstance(data, dict) else None
@@ -399,7 +400,7 @@ def run_login_app_server(
         # One request at a time: ``account/read {refreshToken}`` must finish
         # (and write auth.json) before anything after it reads the account.
         for req in requests:
-            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.write(json_codec.dump_text(req) + "\n")
             proc.stdin.flush()
             if "id" not in req:
                 continue
@@ -408,7 +409,7 @@ def run_login_app_server(
                 if not line:
                     raise CodexAuthError(f"codex app-server exited before answering {req['method']}", "codex_cli_failed")
                 try:
-                    frame = json.loads(line)
+                    frame = json_codec.loads(line)
                 except ValueError:
                     continue
                 if not isinstance(frame, dict) or "method" in frame or frame.get("id") != req["id"]:

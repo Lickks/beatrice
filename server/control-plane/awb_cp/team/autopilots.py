@@ -41,10 +41,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query, Request
-from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, defer
 
+from awb_common import json_codec
+from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
@@ -1494,7 +1495,7 @@ class AutopilotService:
         if not body.strip():
             return 400, {"error": "empty body"}
         try:
-            parsed = json.loads(body)
+            parsed = json_codec.loads(body)
         except ValueError as error:
             return 400, {"error": f"invalid json: {error}"}
         if not isinstance(parsed, (dict, list)):
@@ -1527,7 +1528,7 @@ class AutopilotService:
                 """投递详情：签名结果、挑出来的请求头、原始请求体，以及回给发送方的响应。"""
                 row.signature_status, row.selected_headers_json = sig, selected_headers(headers)
                 row.raw_body = body.decode("utf-8", "replace")
-                row.response_status, row.response_body = status, json.dumps(resp, ensure_ascii=False)
+                row.response_status, row.response_body = status, json_codec.dump_text(resp)
                 row.attempt_count, row.last_received_at = 1, row.triggered_at
                 return status, resp
 

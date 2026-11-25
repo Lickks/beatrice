@@ -10,11 +10,11 @@
 
 from __future__ import annotations
 
-import json
 import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
+from awb_common import json_codec
 from awb_common.node_ops import NodeOpsError
 
 #: 配置文件读取上限，超了当作没有
@@ -73,7 +73,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
         if engine == "claude":
             raw = read_inside(claude_home_dir(root) / ".claude.json", root)
             try:
-                doc = json.loads(raw) if raw else {}
+                doc = json_codec.loads(raw) if raw else {}
             except ValueError:
                 doc = {}
             servers = doc.get("mcpServers") if isinstance(doc, dict) else None

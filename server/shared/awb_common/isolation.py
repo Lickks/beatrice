@@ -16,6 +16,7 @@ demo/dev mode only and OS-level checks are skipped.
 
 from __future__ import annotations
 
+from awb_common import json_codec
 from awb_common.fs_identity import root_only
 
 import hashlib
@@ -1488,7 +1489,7 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        data = json_codec.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -1525,7 +1526,7 @@ def merge_legacy_claude_enabled_plugins(
         if raw is None:
             return None
         try:
-            data = json.loads(raw)
+            data = json_codec.loads(raw)
         except ValueError:
             return None
         return data if isinstance(data, dict) else None

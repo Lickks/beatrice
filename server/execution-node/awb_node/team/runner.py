@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from awb_common import json_codec
 from awb_common.git_url import same_git_repository
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
@@ -108,7 +109,7 @@ class CPClient:
                 "Content-Type": "application/json"}
 
     def post(self, path: str, body: dict[str, Any], *, timeout: float = 30.0) -> Any:
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        data = json_codec.dump_bytes(body)
         return self._json(self._call("POST", path, data, self._headers(), timeout))
 
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
@@ -123,7 +124,7 @@ class CPClient:
 
     @staticmethod
     def _json(raw: bytes) -> Any:
-        payload = json.loads(raw or b"{}")
+        payload = json_codec.loads(raw or b"{}")
         return payload.get("result") if isinstance(payload, dict) else payload
 
     def put_stream(self, path: str, body: Any, size: int, *, timeout: float = 300.0) -> Any:
@@ -156,7 +157,7 @@ class CPClient:
             yield
         except urllib.error.HTTPError as error:
             try:
-                payload = json.loads(error.read() or b"{}")
+                payload = json_codec.loads(error.read() or b"{}")
             except ValueError:
                 payload = {}
             raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""),
@@ -296,7 +297,7 @@ class _SpoolQueue:
 
     @staticmethod
     def _encode(item: dict[str, Any]) -> bytes:
-        return json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return json_codec.dump_bytes(item)
 
     def append(self, item: dict[str, Any]) -> None:
         self.extend([item])
@@ -364,7 +365,7 @@ class _SpoolQueue:
                         return None
                     end = fh.tell()
                     try:
-                        item = json.loads(line)
+                        item = json_codec.loads(line)
                     except ValueError:
                         self._spool_offset = end  # 坏行丢掉，继续看下一行
                         continue
@@ -1326,7 +1327,7 @@ class TeamRunner:
         self._command_results: dict[str, dict[str, Any]] = {}
         self._command_path = Path(getattr(settings, "data_dir", ".")) / "team-command-results.json"
         if self._command_path.exists():
-            self._command_results = json.loads(self._command_path.read_text(encoding="utf-8"))
+            self._command_results = json_codec.loads(self._command_path.read_text(encoding="utf-8"))
             # 旧回执没有完成时间：以启动时刻起算 24 小时，之后随轮询清掉。
             now = time.time()
             for ack in self._command_results.values():
@@ -1449,7 +1450,7 @@ class TeamRunner:
     def _save_command_results(self) -> None:
         self._command_path.parent.mkdir(parents=True, exist_ok=True)
         temp = self._command_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(self._command_results, ensure_ascii=False), encoding="utf-8")
+        temp.write_text(json_codec.dump_text(self._command_results), encoding="utf-8")
         temp.chmod(0o600)
         os.replace(temp, self._command_path)
 
@@ -1835,7 +1836,7 @@ class TeamRunner:
         try:
             raw = read_operator_file(dir_fd, path.name)
             try:
-                data = json.loads(raw) if raw else {}
+                data = json_codec.loads(raw) if raw else {}
             except ValueError:
                 data = {}
             if not isinstance(data, dict):
@@ -2150,7 +2151,7 @@ class TeamRunner:
                       "user": str(m["user"]), "auth": str(m["auth"]), "secret": str(m["secret"])}
                      for m in machines if m.get("secret")]
             data = {"host": host, **({"cwd": cwd} if cwd.startswith("/") else {}), **({"hosts": hosts} if hosts else {})}
-            write_operator_file(dir_fd, f"{session_id}.json", json.dumps(data).encode("utf-8"),
+            write_operator_file(dir_fd, f"{session_id}.json", json_codec.dump_bytes(data),
                                 uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
         finally:
             os.close(dir_fd)

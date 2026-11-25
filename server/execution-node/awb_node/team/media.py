@@ -14,6 +14,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
+
+
 log = logging.getLogger("awb.team.media")
 MAX_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
@@ -109,7 +112,7 @@ def _candidates(event: Any) -> list[tuple[str, str | None]]:
                             or (key == "result" and kind in {"mcpToolCall", "dynamicToolCall"}))
             if key in {"text", "output", "result"} and child_output and isinstance(child, str) and len(child) <= 128 * 1024:
                 try:
-                    child = json.loads(child)
+                    child = json_codec.loads(child)
                 except ValueError:
                     continue
             if isinstance(child, (dict, list)):

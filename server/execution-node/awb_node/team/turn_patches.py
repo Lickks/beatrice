@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_node.team.turn_changes import _sensitive
 
 MAX_BYTES = 12 * 1024 * 1024
@@ -146,7 +147,7 @@ class TurnPatchStore:
 
     def load(self, record_id: str, digest: str) -> dict:
         try:
-            record = json.loads(self._path(record_id).read_bytes())
+            record = json_codec.loads(self._path(record_id).read_bytes())
         except (FileNotFoundError, ValueError) as error:
             raise TurnPatchError("registered patch unavailable", "team_turn_change_not_found") from error
         if record.get("digest") != digest or _digest(record["immutable"]) != digest:
@@ -278,7 +279,7 @@ class TurnPatchStore:
         record_id = _digest({k: immutable[k] for k in ("chat_id", "run_id", "native_turn_id", "employee_id")})
         with self._lock:
             if self._path(record_id).exists():
-                existing = json.loads(self._path(record_id).read_bytes())
+                existing = json_codec.loads(self._path(record_id).read_bytes())
                 if existing["immutable"]["patch"] != patch or existing["immutable"]["cwd"] != cwd:
                     raise TurnPatchError("native turn was registered with different contents")
                 return self.state(existing)

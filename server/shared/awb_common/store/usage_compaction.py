@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 from datetime import date, datetime, timedelta
@@ -21,6 +20,7 @@ from typing import Any
 
 from sqlalchemy import insert, text
 
+from awb_common import json_codec
 from awb_common.db import upsert
 from awb_common.store.models import (
     ComplianceDailyRow,
@@ -62,7 +62,7 @@ def _validated_day(raw: Any, key: str) -> str | None:
     """高水位必须是 ``YYYY-MM-DD``；坏值直接炸——静默当 None 会把已汇总的日
     重新当 raw 读，和汇总表双算，这种错不能靠「当没配过」糊过去。
 
-    值经 :func:`json.dumps` 落库（与 platform_settings 的 JSON 值约定一致），
+    值经 JSON 编码后落库（与 platform_settings 的 JSON 值约定一致），
     可能读到带引号的 JSON 字符串，剥一层再校验。
     """
     if raw is None:
@@ -70,7 +70,7 @@ def _validated_day(raw: Any, key: str) -> str | None:
     value = str(raw).strip()
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
         try:
-            value = str(json.loads(value)).strip()
+            value = str(json_codec.loads(value)).strip()
         except ValueError:
             pass
     if not _DAY_RE.fullmatch(value):
@@ -105,7 +105,7 @@ def _write_high_water(s: Any, key: str, day: str) -> None:
         [
             {
                 "setting_key": key,
-                "value_json": json.dumps(day),
+                "value_json": json_codec.dump_text(day),
                 "updated_at": _now(),
                 "updated_by": "usage-compaction",
             }

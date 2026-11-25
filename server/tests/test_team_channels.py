@@ -320,6 +320,7 @@ def test_router_logs_committed_channel_and_run_ids_without_message_text(platform
     private_text = "message contents must not appear in the route log"
     msg = ce.InboundMessage(installation_id=x.inst, message_id="trace-message", chat_id="conversation",
                             sender_id="u-alice", chat_type="p2p", text=private_text)
+    caplog.clear()  # 绑定账号本身也会产生一条路由记录。
     with caplog.at_level(logging.INFO, logger=ce.log.name):
         receipt = router.handle(msg)
         duplicate = router.handle(msg)

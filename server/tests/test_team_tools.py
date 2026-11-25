@@ -50,11 +50,12 @@ class Env:
               employee: str | None = None, space: str | None = None) -> tuple[str, str]:
         run_id, token = f"trun_{uuid.uuid4().hex}", new_token("trt")
         with self.h.ctx.session() as s:
+            owner_id = s.get(tm.TeamEmployee, employee or self.emp).owner_id
             s.add(tm.TeamRun(id=run_id, space_id=space or self.space, employee_id=employee or self.emp, kind="issue",
                              issue_id=issue_id, status="running", trigger_source="mention" if trigger_comment_id
                              else "assign", trigger_comment_id=trigger_comment_id, coalesced_comment_ids_json=[],
                              delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
-                             originator_user_id=self.alice["id"], created_at=iso()))
+                             originator_user_id=owner_id, created_at=iso()))
             s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=employee or self.emp,
                                   space_id=space or self.space, expires_at=iso_after(3600), created_at=iso()))
         return token, run_id
@@ -160,7 +161,8 @@ def test_list_tools_categories() -> None:
     r = e.h.client.post("/team/node/v1/tools/list", json={"token": token}, headers=e.h.default_node["headers"])
     cats = {c["name"]: c["tool_count"] for c in r.json()["result"]["categories"]}
     expected = {t.category for t in e.h.ctx.tools.all()}
-    assert set(cats) == expected
+    # 任务运行使用员工身份，个人快捷操作只在 Solo 工具列表出现。
+    assert set(cats) == expected - {"quick_action"}
     assert {"issue", "comment", "project", "label", "property", "space", "employee", "attachment", "repo"} <= expected
     assert cats["comment"] == 6
     tools = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "comment"},

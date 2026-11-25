@@ -1,7 +1,6 @@
 """Make an imported Codex transcript resumable under the node's model provider."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from awb_common import json_codec
 from awb_common.ownership import open_operator_parent
 
 _ROLLOUT_STAMP = re.compile(r"rollout-((\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2})-")
@@ -70,7 +70,7 @@ def copy_imported_rollout(
             before = os.fstat(history.fileno())
             if not stat.S_ISREG(before.st_mode):
                 raise ValueError("imported Codex rollout is not a regular file")
-            first = json.loads(history.readline())
+            first = json_codec.loads(history.readline())
             meta = first.get("payload") if isinstance(first, dict) and first.get("type") == "session_meta" else None
             if not isinstance(meta, dict) or meta.get("id") != native:
                 raise ValueError("imported Codex rollout does not match the bound thread")
@@ -109,13 +109,13 @@ def copy_imported_rollout(
 
 
 def _jsonl(record: dict) -> bytes:
-    return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return json_codec.dump_bytes(record) + b"\n"
 
 
 def _settings_event(raw: bytes) -> tuple[dict, dict, dict] | None:
     if b"thread_settings_applied" not in raw:
         return None
-    record = json.loads(raw)
+    record = json_codec.loads(raw)
     if not isinstance(record, dict) or record.get("type") != "event_msg":
         return None
     payload = record.get("payload")

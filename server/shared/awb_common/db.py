@@ -21,6 +21,9 @@ from pymysql.err import OperationalError
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from awb_common import json_codec
+
+
 
 @dataclass
 class MysqlConfig:
@@ -188,6 +191,8 @@ def make_engine(cfg: MysqlConfig) -> Engine:
     return create_engine(
         cfg.sqlalchemy_url(),
         connect_args=cfg.sqlalchemy_connect_args(),
+        json_serializer=json_codec.dump_text,
+        json_deserializer=json_codec.loads,
         pool_pre_ping=True,
         pool_recycle=3600,
         pool_size=10,

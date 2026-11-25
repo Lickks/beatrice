@@ -35,6 +35,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -1933,7 +1934,7 @@ def _tool_body(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm
         if not sep:
             raise TeamError("until_property takes PROPERTY_ID=VALUE", "INVALID_ARGS")
         try:
-            value = json.loads(raw)
+            value = json_codec.loads(raw)
         except ValueError:
             value = raw
         conditions.append({"type": "issue_field", "field": "property",

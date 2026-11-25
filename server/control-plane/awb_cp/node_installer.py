@@ -27,6 +27,7 @@ import pymysql
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
+from awb_common import json_codec
 from awb_cp.deployment_crypto import public_key, seal, unseal
 from awb_cp.node_install import host, port, url
 from awb_cp.node_upgrade import IMAGE_REPO, load_public_key, verify_signature
@@ -94,19 +95,19 @@ def archive_image_ids(path: Path, version: str) -> tuple[str, ...]:
 
     try:
         with tarfile.open(path) as archive:
-            manifest = json.loads(small_bytes(archive, "manifest.json"))
+            manifest = json_codec.loads(small_bytes(archive, "manifest.json"))
             if not isinstance(manifest, list) or len(manifest) != 1:
                 raise InstallFailure("节点镜像包必须只包含一个镜像")
             if manifest[0].get("RepoTags") != [f"{IMAGE_REPO}:{version}"]:
                 raise InstallFailure("镜像包内的标签与已签名版本不一致")
             config_bytes = small_bytes(archive, manifest[0]["Config"])
-            config = json.loads(config_bytes)
+            config = json_codec.loads(config_bytes)
             if (config.get("os"), config.get("architecture")) != ("linux", "amd64"):
                 raise InstallFailure("节点镜像必须是 Linux amd64 平台")
             config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
             identities = [config_id]
             if "index.json" in archive.getnames():
-                index = json.loads(small_bytes(archive, "index.json"))
+                index = json_codec.loads(small_bytes(archive, "index.json"))
                 for descriptor in index.get("manifests", []):
                     digest = descriptor.get("digest", "")
                     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
@@ -114,7 +115,7 @@ def archive_image_ids(path: Path, version: str) -> tuple[str, ...]:
                     blob = small_bytes(archive, "blobs/sha256/" + digest.split(":")[1])
                     if "sha256:" + hashlib.sha256(blob).hexdigest() != digest:
                         raise InstallFailure("镜像包 OCI 清单摘要不一致")
-                    if json.loads(blob).get("config", {}).get("digest") == config_id:
+                    if json_codec.loads(blob).get("config", {}).get("digest") == config_id:
                         identities.append(digest)
             return tuple(dict.fromkeys(identities))
     except (KeyError, TypeError, ValueError, AttributeError, tarfile.TarError) as error:
@@ -154,7 +155,7 @@ class Installer:
             saved = self.work / f"{job['node_id']}.json"
             if not saved.exists():
                 raise InstallFailure("执行器缺少此机器的维护记录，请重新填写连接信息")
-            record = json.loads(saved.read_text())
+            record = json_codec.loads(saved.read_text())
             if any(record[k] != job[k] for k in ("host", "port", "username", "fingerprint")):
                 raise InstallFailure("维护记录与目标机器不一致")
             credentials = unseal(self.private, record["credentials"])
@@ -240,7 +241,7 @@ class Installer:
         script = (ASSETS / "install-host.py").read_text()
         command = self._sudo(job, credentials, "python3 -c " + shlex.quote(script))
         result = self._exec(client, command, self._data(job, credentials, json.dumps({"job": job, "step": step, **values})))
-        payload = json.loads(result)
+        payload = json_codec.loads(result)
         if payload.get("error"):
             raise InstallFailure(str(payload["error"]))
         return payload
@@ -260,7 +261,7 @@ class Installer:
             marker = shlex.quote(f"/etc/beatrice/nodes/{job['node_id']}/installation.json")
             command = "sh -c " + shlex.quote(f"if test -f {marker}; then cat {marker}; else echo '{{}}'; fi")
             owner = self._exec(client, self._sudo(job, credentials, command), self._data(job, credentials))
-            if json.loads(owner) != {"job_id": job["id"], "node_id": job["node_id"]}:
+            if json_codec.loads(owner) != {"job_id": job["id"], "node_id": job["node_id"]}:
                 raise InstallFailure("节点服务端口或 HTTPS 端口已占用，请换一台专用机器")
         if job["mode"] == "reinstall" and job.get("external_tls"):
             vhost = shlex.quote(f"/etc/nginx/conf.d/beatrice-{job['node_id']}.conf")
@@ -297,7 +298,7 @@ class Installer:
         for file in self.work.glob("*.json"):
             if file.name == "inventory.json":
                 continue
-            item = json.loads(file.read_text())
+            item = json_codec.loads(file.read_text())
             node_id = file.stem
             creds = unseal(self.private, item["credentials"])
             hostname = item["host"] if item["port"] == 22 else f"[{item['host']}]:{item['port']}"
@@ -336,7 +337,7 @@ class Installer:
             return
         cursor.execute(f"SHOW TABLES FROM `{database}`")
         tables = {row[0] for row in cursor.fetchall()}
-        if tables <= {"beatrice_installation"} and ledger.exists() and json.loads(ledger.read_text()) == expected:
+        if tables <= {"beatrice_installation"} and ledger.exists() and json_codec.loads(ledger.read_text()) == expected:
             cursor.execute(f"CREATE TABLE IF NOT EXISTS `{database}`.beatrice_installation (id VARCHAR(32) PRIMARY KEY)")
             cursor.execute(f"INSERT IGNORE INTO `{database}`.beatrice_installation VALUES (%s)", (job["id"],))
         if "beatrice_installation" not in tables and not ledger.exists():
@@ -445,7 +446,7 @@ class Installer:
     def _login(self, client, job, credentials):
         engine = job["engine"]
         record = self.work / f"{job['node_id']}.json"
-        container = json.loads(record.read_text())["run"]["container"]
+        container = json_codec.loads(record.read_text())["run"]["container"]
         # Codex 认证目录必须与节点刷新凭据时读的 /codex-login 一致。
         directory = "/codex-login"
         if engine == "codex":
@@ -616,7 +617,7 @@ class Installer:
             # 重试 start 已有容器时也读取 run.json；文件在容器启动前写，防止中断丢失维护信息。
             if "args" not in run:
                 raw = self._exec(client, self._sudo(job, credentials, "cat " + shlex.quote(f"/etc/beatrice/nodes/{job['node_id']}/run.json")), self._data(job, credentials))
-                run = json.loads(raw)
+                run = json_codec.loads(raw)
             self._persist_maintenance(job, credentials, run)
             deadline = time.monotonic() + 300
             while time.monotonic() < deadline:
@@ -627,7 +628,7 @@ class Installer:
                 except HTTPError as error:
                     if error.code != 409:
                         raise
-                    code = json.load(error).get("code")
+                    code = json_codec.loads(error.read()).get("code")
                     if code == "install_cancelled":
                         raise Stopped() from None
                     if code != "node_not_ready":
