@@ -5979,8 +5979,12 @@ function releaseWiredSessionRegistration(registration: WiredSessionRegistration)
     // 否则 rebuild 失败或 close 后不 rebuild 时 coordinator 残留旧状态
     // 阻塞后续发送)。其余清理(凭证切换 / git snapshot / Orca hydration
     // 标记 / wiring teardown)照常。
+    const plannedRehydrate = rehydrateCloseSuppression.isSuppressed(session.id);
+    const retiredBeforeDispatch = session.wasRuntimeRetiredBeforeDispatch()
+      && (session.wasClosedByRuntime() || plannedRehydrate);
     agentInputCoordinatorHolder?.onSessionClosed(session.id, {
-      preserveInputBoundary: rehydrateCloseSuppression.isSuppressed(session.id),
+      preserveInputBoundary: retiredBeforeDispatch || plannedRehydrate,
+      retiredBeforeDispatch,
       preserveAutoResumeIntent,
       // Requested / rebuild closes own their follow-up; a self-close has no
       // done event, so queued user input would otherwise wait forever.

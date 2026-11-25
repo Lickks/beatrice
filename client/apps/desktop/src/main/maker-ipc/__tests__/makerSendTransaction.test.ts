@@ -2,6 +2,7 @@ import {
   AUTO_REVIEW_SOURCE_CONTENT,
   AUTO_REVIEW_USER_INTENT,
   CodexResumePreparationBlockedError,
+  SessionRuntimeRetiredError,
   appendAutoReviewUserIntent,
   type AgentKind,
   type SessionSendOptions,
@@ -102,6 +103,37 @@ function createDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
 }
 
 describe('maker SEND transaction', () => {
+  it.each(['awb://workspace', 'ssh://host/workspace'])(
+    'resumes a retired Codex connection before dispatch without persisting twice (%s)',
+    async (workingDir) => {
+      const { deps, session } = createDeps();
+      Object.assign(session, { workDir: workingDir, remoteHostId: 'awb' });
+      const resumed = createSession({ workDir: workingDir, remoteHostId: 'awb' });
+      vi.mocked(deps.bootstrapSession).mockResolvedValue({
+        session: resumed,
+        didInjectOrcaInstructions: false,
+        didInjectProjectContext: false,
+      });
+      vi.mocked(session.send).mockImplementation(async (_message, options) => {
+        await options?.onAccepted?.();
+        throw new SessionRuntimeRetiredError('retired before turn/start');
+      });
+
+      await createMakerSendTransaction(deps).sendToAgentAccepted(
+        session.id, 'continue',
+        { agentKind: 'codex', workingDir, remoteHostId: 'awb', resumeSessionId: 'original-thread' },
+        { persistUserMessage: { clientId: 'continue-1', content: 'continue' } },
+      );
+
+      expect(deps.closeSession).toHaveBeenCalledExactlyOnceWith(session.id);
+      expect(deps.bootstrapSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        resumeSessionId: 'original-thread', requireNativeResume: true,
+      }));
+      expect(deps.createDbMessage).toHaveBeenCalledTimes(1);
+      expect(resumed.send).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([false, true])('records the actual model only at dispatch (scheduled=%s)', async (scheduled) => {
     const applyPendingAgentSwitch = vi.fn(async () => {});
     const onModelDispatched = vi.fn();

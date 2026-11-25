@@ -1511,7 +1511,19 @@ export function safeTurnContinuationCancellationReason(reason: unknown): TurnCon
  * 一个已启动的 agent 会话句柄。
  * 上层 Session 类持有此句柄并对外暴露 UI 友好的 API。
  */
+/** The bound runtime retired before this send could reach the provider. */
+export class SessionRuntimeRetiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SessionRuntimeRetiredError';
+  }
+}
+
 export interface AgentSessionHandle {
+  /** True when this runtime binding can never accept another turn. */
+  isRuntimeRetired?(): boolean;
+  /** The provider shut down without a start RPC or an active logical turn. */
+  retiredWithoutActiveTurn?(): boolean;
   /** SDK 内部 sessionId，session.started 后会回填 */
   readonly id: string;
   readonly agentKind: AgentKind;
