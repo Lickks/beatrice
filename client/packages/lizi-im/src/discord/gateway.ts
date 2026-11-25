@@ -116,7 +116,7 @@ class DiscordJsGateway implements DiscordGateway {
           this.ev.onStatus(mapDiscordLoginErrorToStatus(error));
           this.#client = null;
         }
-        void disposeDiscordClient(client);
+        client.destroy();
         throw error;
       })
       .finally(() => {
@@ -136,7 +136,7 @@ class DiscordJsGateway implements DiscordGateway {
     this.#appId = '';
     this.#botTag = '';
     if (client) {
-      void disposeDiscordClient(client);
+      client.destroy();
     }
   }
 
@@ -205,14 +205,6 @@ class DiscordJsGateway implements DiscordGateway {
     } catch {
       // Keep transient Discord client errors non-fatal even if the host callback fails.
     }
-  }
-}
-
-async function disposeDiscordClient(client: Client): Promise<void> {
-  try {
-    await client.destroy();
-  } catch (error) {
-    log.warn(`discord client teardown failed: ${errorMessage(error)}`);
   }
 }
 
