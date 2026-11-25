@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
-import { inboxKeys, issueListKeys } from '../query/queries';
+import { inboxKeys, inboxListKeys, issueListKeys } from '../query/queries';
 import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
 import { TeamQueryProvider, TeamRealtimeSync } from '../query/TeamQueryProvider';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -318,6 +318,32 @@ describe('InboxPage', () => {
     expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline/thread/c1');
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/issues/i2');
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('reads the latest discussion when a focused row changes target during the delay', async () => {
+    const initial = item({ issue_title: 'Focused row', landing: { kind: 'comment', id: 'older' } });
+    api.get.mockResolvedValue([initial]);
+    renderPage();
+    await waitFor(() => expect(screen.getByText('Focused row').closest('[data-virtuoso-stub]')).toBeTruthy());
+    const row = screen.getByTestId('inbox-row');
+    vi.useFakeTimers();
+    try {
+      act(() => row.focus());
+      await act(() => vi.advanceTimersByTimeAsync(60));
+      await act(async () => {
+        const newer = { ...initial, landing: { kind: 'comment' as const, id: 'newer' } };
+        teamQueryClient.setQueriesData({
+          queryKey: inboxListKeys.all('s1'),
+          predicate: (query) => query.queryKey[2] === 'main',
+        }, { pages: [{ items: [newer], next_cursor: null, has_more: false }], pageParams: [null] });
+      });
+      expect(document.activeElement).toBe(row);
+      await act(() => vi.advanceTimersByTimeAsync(60));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline/thread/newer');
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/issues/i1/timeline/thread/older');
   });
 
   it('preloads the default archive page after opening inbox without loading snoozed', async () => {

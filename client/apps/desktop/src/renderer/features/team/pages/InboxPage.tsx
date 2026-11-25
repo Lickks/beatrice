@@ -973,13 +973,20 @@ function InboxBody() {
   const previousItem = previous?.key !== requestedKey ? visible.find((item) => groupKey(item) === previous?.key) : undefined;
   const shown = detailReady ? requested : previousItem ?? null;
   const shownKey = shown ? groupKey(shown) : '';
+  const prefetchRows = useRef({ visible, shownKey });
+  useLayoutEffect(() => {
+    prefetchRows.current = { visible, shownKey };
+  }, [visible, shownKey]);
   const prefetchRow = useCallback((item: InboxItem, anchor: HTMLElement, intent: InboxPrefetchIntent) => {
-    if (groupKey(item) === shownKey || !item.issue_id || detailGoalId(item)) {
-      cancelPrefetch();
-      return;
-    }
-    schedulePrefetch(item.issue_id, item.landing?.kind === 'comment' ? item.landing.id : undefined, anchor, intent);
-  }, [shownKey, schedulePrefetch, cancelPrefetch]);
+    const key = groupKey(item);
+    schedulePrefetch(anchor, intent, () => {
+      const current = prefetchRows.current;
+      // The row may stay focused while a newer notification changes its target.
+      const row = current.visible.find((candidate) => groupKey(candidate) === key);
+      if (!row?.issue_id || detailGoalId(row) || key === current.shownKey) return;
+      return { issueId: row.issue_id, commentId: row.landing?.kind === 'comment' ? row.landing.id : undefined };
+    });
+  }, [schedulePrefetch]);
   const shownSelection = shownKey && detailReady && requestedLanding ? requestedLanding : previous?.key === shownKey ? previous : null;
   const landing = shownSelection ? shownSelection.landing : shown?.landing;
   const landingAttempt = shownSelection?.attempt;
