@@ -178,10 +178,13 @@ export function buildClaudeUsageCard(
   const extra = snapshot.extraUsage?.isEnabled ? snapshot.extraUsage : null;
   const extraDetails = extra ? [t('quotaCard.extraUsageEnabled')] : [];
   const hasExtraReading = extra != null && (extra.utilization != null || extra.usedCredits != null);
-  if (windows.length === 0 && extra?.utilization != null) {
+  const hasProviderWindow = windows.some(window => window.key !== mine?.key);
+  if (!hasProviderWindow && extra?.utilization != null) {
     extraDetails.push(t('quotaCard.extraUsageUtilization', { percent: extra.utilization }));
-  } else if (windows.length === 0 && extra?.usedCredits === 0) {
-    extraDetails.push(t('quotaCard.extraUsageUnused'));
+  } else if (!hasProviderWindow && extra?.usedCredits != null) {
+    extraDetails.push(extra.usedCredits === 0
+      ? t('quotaCard.extraUsageUnused')
+      : t('quotaCard.extraUsageCredits', { credits: extra.usedCredits }));
   }
   const rawRateLimitStatus = snapshot.rateLimitStatus;
   const status =

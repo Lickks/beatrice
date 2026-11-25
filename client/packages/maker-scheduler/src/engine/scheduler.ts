@@ -294,14 +294,76 @@ export const RUN_LEGACY_STALE_MS = 2 * 60 * 60 * 1000;
  */
 const DB_SYNC_INTERVAL_MS = 30_000;
 const STORAGE_DEADLINE_MS = 5_000;
-const MAX_OUTSTANDING_READS = 3;
-const MAX_STORAGE_RECOVERY_PROBES = 3;
-const STORAGE_RECOVERY_PROBE_INTERVAL_MS = 120_000;
+const MAX_OUTSTANDING_STORAGE_REQUESTS = 3;
+const MAX_OUTSTANDING_PROBES = 2;
+const OUTSTANDING_REQUEST_ORPHAN_MS = 10 * 60_000;
+const OUTSTANDING_PROBE_BASE_MS = 5 * 60_000;
+const OUTSTANDING_PROBE_MAX_MS = 30 * 60_000;
 
-class SchedulerStorageTimeout extends Error {
-  constructor(operation: string) {
-    super(`Scheduler storage deadline exceeded: ${operation}`);
+const PRE_GATE_TIMEOUT_LOG_THROTTLE_MS = 30_000;
+
+/** 预闸门阶段等待 storage 超时的信号;由 withStorageTimeout 抛出。 */
+class StorageAwaitTimeoutError extends Error {
+  constructor(readonly phase: string) {
+    super(`storage await timed out in pre-gate phase: ${phase}`);
+    this.name = 'StorageAwaitTimeoutError';
   }
+}
+
+/**
+ * 给 storage await 加硬上限。永不 settle 的 storage promise 会把调用方挂死,
+ * try/catch 帮不上忙(#11490:预闸门阶段挂死让并发闸门数小时不放行)。
+ *
+ * 超时抛 StorageAwaitTimeoutError;原 promise 此后才 settle 的结果(含拒绝)
+ * 被静默吞掉 —— 阶段已经放弃,迟到的结果没有消费者,拒绝也绝不能变成
+ * unhandled rejection。未能取消的底层调用照常在后台跑完。
+ *
+ * 时长钳进 [1, 2^31-1]:Node 对超上限的 setTimeout 按 1ms 触发而不是延长等待,
+ * 宿主传「极大值等效关闭」会反过来变成立刻超时(Greptile P2 on #11577)。
+ */
+async function withStorageTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  phase: string,
+): Promise<T> {
+  const ms = Math.min(Math.max(1, Math.floor(timeoutMs)), 2_147_483_647);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // 先挂处理器再 race:无论谁赢,迟到的拒绝都已被消化。
+    const guarded = promise.then(
+      (value) => ({ ok: true as const, value }),
+      (error) => ({ ok: false as const, error }),
+    );
+    const outcome = await Promise.race([
+      guarded,
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), ms);
+      }),
+    ]);
+    if ('timedOut' in outcome) throw new StorageAwaitTimeoutError(phase);
+    if (!outcome.ok) throw outcome.error;
+    return outcome.value;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** 本轮预闸门共享预算的剩余毫秒(墙钟)。耗尽后返回 ≤0,调用方直接放弃该阶段。 */
+function preGateRemaining(deadline: number): number {
+  return deadline - Date.now();
+}
+
+interface StorageFlight<T> {
+  result: Promise<T>;
+  recoveryGeneration: number;
+  superseded: boolean;
+  settled: boolean;
+}
+
+interface GuardRead {
+  flight: StorageFlight<Schedule | null>;
+  targets: Map<string, Schedule>;
+  applied: Promise<void>;
 }
 
 /** 公开快照字段之外，再保留最近一次长跑诊断时间用于日志节流。 */
@@ -315,6 +377,29 @@ interface StalledClaimPlan {
   runId: string;
   startedAt: number;
   source: ScheduleFireSource;
+}
+
+interface ReplanWriteReceipt {
+  identity: string;
+  issue: number;
+  generation: number;
+  pending: boolean;
+  retired: boolean;
+}
+
+/** Timing fields matched by ScheduleStorage.update. Metadata-only edits preserve the schedule. */
+function replanWriteIdentity(row: Schedule): string {
+  return JSON.stringify([
+    row.lastFiredAt ?? null,
+    row.nextFireAt ?? null,
+    row.status,
+    row.recurring,
+    row.manual ?? false,
+    row.cronExpr ?? null,
+    row.timezone ?? null,
+    row.intervalMs ?? null,
+    row.expireAt ?? null,
+  ]);
 }
 
 interface InflightAttempt extends SchedulerInflightRun {
@@ -410,9 +495,18 @@ export class Scheduler extends EventEmitter {
   private readonly validateTargetSession?: SchedulerOptions['validateTargetSession'];
   private readonly passive: boolean;
   private lastDbSyncAt = 0;
-  private readonly outstandingStorage = new Map<string, Map<Promise<unknown>, number>>();
-  private readonly storageRecoveryProbedAt = new Map<string, number>();
-  private readonly storageRecoveredAt = new Map<string, number>();
+  private readonly outstandingStorage = new Map<string, Map<object, number>>();
+  private readonly retiredStorage = new Map<string, Set<object>>();
+  private readonly storageProbes = new Map<string, { nextAt: number; backoffMs: number }>();
+  private storageResponseAt: number | undefined;
+  private listActiveFailed = false;
+  private storageRecoveryGeneration = 0;
+  private lastPreGateTimeoutLogAt = -Infinity;
+  private readonly guardReads = new Map<string, GuardRead>();
+  private readonly expiryReads = new Map<string, StorageFlight<Schedule | null>>();
+  private readonly expiryWrites = new Map<string, { version: number; flight: StorageFlight<Schedule | null>; done: Promise<void> }>();
+  private sweepFlight: StorageFlight<void> | undefined;
+  private retryingReplans = false;
   private readonly replannedRunStart = new Map<string, number>();
   private readonly pendingSweepReplans = new Map<string, symbol>();
 
@@ -446,6 +540,9 @@ export class Scheduler extends EventEmitter {
    * 只存内存：真到了重启，start() 的归一本来就会补上。
    */
   private readonly pendingReplans = new Map<string, StalledClaimPlan>();
+  private replanIssue = 0;
+  private readonly latestReplanIssues = new Map<string, number>();
+  private readonly replanWriteReceipts = new Map<string, Set<ReplanWriteReceipt>>();
   /**
    * 严格 cron 解析上线前可能落库的畸形 active 任务。清空 nextFireAt 若遇到存储故障，
    * 周期 DB 同步仍会读回旧的到期时间；在用户修正表达式前必须持续把它们隔离在内存里。
@@ -583,7 +680,9 @@ export class Scheduler extends EventEmitter {
     const now = this.clock.now();
     let wakeAt = now + (this.tickIntervalMs ?? Math.max(SCHEDULE_RETRY_MS, this.lastDbSyncAt + DB_SYNC_INTERVAL_MS - now));
     if (this.tickIntervalMs === undefined) {
-      if (this.pendingReplans.size > 0) wakeAt = Math.min(wakeAt, now + SCHEDULE_RETRY_MS);
+      if (this.pendingReplans.size > 0 || this.pendingSweepReplans.size > 0) {
+        wakeAt = Math.min(wakeAt, now + SCHEDULE_RETRY_MS);
+      }
       const canDispatch = this.countSlotsInUse() < this.maxConcurrentRuns;
       for (const schedule of this.activeSchedules.values()) {
         const fireAt = canDispatch && !this.inflightByschedule.has(schedule.id)
@@ -616,6 +715,18 @@ export class Scheduler extends EventEmitter {
     this.tickGeneration++;
     this.replannedRunStart.clear();
     this.pendingSweepReplans.clear();
+    this.latestReplanIssues.clear();
+    this.replanWriteReceipts.clear();
+    this.outstandingStorage.clear();
+    this.retiredStorage.clear();
+    this.storageProbes.clear();
+    this.storageResponseAt = undefined;
+    this.listActiveFailed = false;
+    this.guardReads.clear();
+    this.expiryReads.clear();
+    this.expiryWrites.clear();
+    this.sweepFlight = undefined;
+    this.retryingReplans = false;
     this.dispatchingDue = false;
     this.nextTickAt = Infinity;
     if (this.tickHandle) {
@@ -663,66 +774,99 @@ export class Scheduler extends EventEmitter {
     this.emitRuntimeState();
   }
 
-  // Public for testing. Manual ticks wait for the runs they dispatch.
-  private async boundedStorage<T>(operation: string, read: boolean, run: () => Promise<T>): Promise<T> {
-    let pending = this.outstandingStorage.get(operation);
-    if (!pending) {
-      pending = new Map();
-      this.outstandingStorage.set(operation, pending);
-    }
-    const regularLimit = read ? MAX_OUTSTANDING_READS : 1;
-    if (pending.size >= regularLimit) {
-      const now = this.clock.now();
-      const lastProbe = this.storageRecoveryProbedAt.get(operation);
-      const recovered = this.storageRecoveredAt.get(operation);
-      const canProbe = lastProbe === undefined || now - lastProbe >= STORAGE_RECOVERY_PROBE_INTERVAL_MS ||
-        (recovered !== undefined && recovered >= lastProbe);
-      if (!canProbe) throw new SchedulerStorageTimeout(operation);
-      if (pending.size >= regularLimit + MAX_STORAGE_RECOVERY_PROBES) {
-        const oldest = pending.entries().next().value;
-        if (!oldest || now - oldest[1] < STORAGE_RECOVERY_PROBE_INTERVAL_MS * 2) {
-          throw new SchedulerStorageTimeout(operation);
-        }
-        // The host transport has already had two probe intervals to finish it.
-        // Retire its slot and make one bounded probe instead of blocking all future ticks.
-        pending.delete(oldest[0]);
+  /** Retiring a wedged request frees its slot, but it remains counted until the transport settles. */
+  private startStorage<T>(operation: string, run: () => Promise<T>): StorageFlight<T> {
+    const now = this.clock.now();
+    const active = this.outstandingStorage.get(operation) ?? new Map<object, number>();
+    if (active.size >= MAX_OUTSTANDING_STORAGE_REQUESTS) {
+      const oldest = active.entries().next().value!;
+      const retired = this.retiredStorage.get(operation) ?? new Set<object>();
+      const probe = this.storageProbes.get(operation);
+      if (now - oldest[1] < OUTSTANDING_REQUEST_ORPHAN_MS ||
+          retired.size >= MAX_OUTSTANDING_PROBES ||
+          (probe && now < probe.nextAt) ||
+          this.storageResponseAt === undefined ||
+          now - this.storageResponseAt > OUTSTANDING_PROBE_MAX_MS) {
+        throw new StorageAwaitTimeoutError(operation);
       }
-      this.storageRecoveryProbedAt.set(operation, now);
+      const backoff = probe?.backoffMs ?? OUTSTANDING_PROBE_BASE_MS;
+      this.storageProbes.set(operation, {
+        nextAt: now + backoff,
+        backoffMs: Math.min(backoff * 2, OUTSTANDING_PROBE_MAX_MS),
+      });
+      active.delete(oldest[0]);
+      retired.add(oldest[0]);
+      this.retiredStorage.set(operation, retired);
     }
-    const calls = pending;
-    const request = Promise.resolve().then(run);
-    calls.set(request, this.clock.now());
-    const settled = () => {
-      calls.delete(request);
-      if (calls.size === 0 && this.outstandingStorage.get(operation) === calls) {
-        this.outstandingStorage.delete(operation);
-        this.storageRecoveryProbedAt.delete(operation);
-        this.storageRecoveredAt.delete(operation);
-      }
+
+    const token = {};
+    active.set(token, now);
+    this.outstandingStorage.set(operation, active);
+    const flight: StorageFlight<T> = {
+      result: Promise.resolve().then(run),
+      recoveryGeneration: this.storageRecoveryGeneration,
+      superseded: false,
+      settled: false,
     };
-    void request.then(() => {
-      if (this.storageRecoveryProbedAt.has(operation)) this.storageRecoveredAt.set(operation, this.clock.now());
-      settled();
-    }, settled);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      flight.settled = true;
+      const live = this.outstandingStorage.get(operation);
+      const retired = this.retiredStorage.get(operation);
+      if (!live?.delete(token) && !retired?.delete(token)) return;
+      if (live?.size === 0) this.outstandingStorage.delete(operation);
+      if (retired?.size === 0) this.retiredStorage.delete(operation);
+      this.storageResponseAt = this.clock.now();
+      this.storageProbes.delete(operation);
+    };
+    void flight.result.then(settle, settle);
+    return flight;
+  }
+
+  private async boundedStorage<T>(
+    operation: string,
+    run: () => Promise<T>,
+    deadline = Date.now() + STORAGE_DEADLINE_MS,
+  ): Promise<T> {
+    const remaining = preGateRemaining(deadline);
+    if (remaining <= 0) throw new StorageAwaitTimeoutError(operation);
+    return withStorageTimeout(this.startStorage(operation, run).result, remaining, operation);
+  }
+
+  private async runPreGatePhase(
+    phase: string,
+    deadline: number,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const remaining = preGateRemaining(deadline);
+    if (remaining <= 0) return;
     try {
-      return await Promise.race([
-        request,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new SchedulerStorageTimeout(operation)), STORAGE_DEADLINE_MS);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
+      await withStorageTimeout(work(), remaining, phase);
+    } catch (err) {
+      if (!(err instanceof StorageAwaitTimeoutError)) throw err;
+      this.logPreGateTimeout(err.phase);
     }
   }
 
+  private logPreGateTimeout(phase: string): void {
+    const now = this.clock.now();
+    if (now - this.lastPreGateTimeoutLogAt < PRE_GATE_TIMEOUT_LOG_THROTTLE_MS) return;
+    this.lastPreGateTimeoutLogAt = now;
+    this.logger?.warn?.('scheduler: pre-gate storage await timed out — due-fire can proceed', {
+      schedulerInstanceId: this.schedulerInstanceId,
+      processId: this.processId,
+      phase,
+      timeoutMs: STORAGE_DEADLINE_MS,
+    });
+  }
+
+  // Public for testing. Manual ticks wait for the runs they dispatch.
   async tick(): Promise<void> {
     return this.dispatchDue(this.lastTickAt, true);
   }
 
   private async dispatchDue(expectedWakeAt: number, waitForRuns: boolean): Promise<void> {
     const now = this.clock.now();
+    const preGateDeadline = Date.now() + STORAGE_DEADLINE_MS;
     const generation = this.tickGeneration;
     // 挂起唤醒防误杀:tick 间隔出现大缺口说明进程刚从系统睡眠恢复。同机共库的
     // 实例一起睡一起醒,此刻所有 in-flight 心跳都停留在睡前——立刻清扫会把对方
@@ -738,67 +882,22 @@ export class Scheduler extends EventEmitter {
     // 也只是空转一次。lastDbSyncAt 在 await 前先置位,防重叠 tick 并发同步。
     if (now - this.lastDbSyncAt >= DB_SYNC_INTERVAL_MS) {
       this.lastDbSyncAt = now;
-      try {
-        const dispatchSnapshots = new Map(this.automaticDispatchSchedules);
-        const actives = await this.boundedStorage('list-active', true, () => this.storage.listActive());
-        if (this.tickGeneration !== generation) return;
-        const previousSchedules = new Map(this.activeSchedules);
-        this.activeSchedules.clear();
-        const activeIds = new Set(actives.map((sch) => sch.id));
-        for (const scheduleId of this.invalidScheduleIds) {
-          if (!activeIds.has(scheduleId)) this.invalidScheduleIds.delete(scheduleId);
-        }
-        for (const sch of actives) {
-          const previous = previousSchedules.get(sch.id);
-          const cadenceChanged =
-            !previous ||
-            previous.cronExpr !== sch.cronExpr ||
-            previous.timezone !== sch.timezone ||
-            previous.intervalMs !== sch.intervalMs ||
-            previous.manual !== sch.manual;
-          const current = this.keepInvalidScheduleQuarantined(sch, now, cadenceChanged);
-          this.activeSchedules.set(current.id, current);
-        }
-        // Other instances can edit the deadline while a claimed run waits in
-        // its runner. Include rows that have just left listActive after expiry.
-        const currentById = new Map(actives.map((sch) => [sch.id, sch]));
-        for (const [runId, previous] of dispatchSnapshots) {
-          const current = currentById.get(previous.id) ?? await this.boundedStorage(
-            `get:${previous.id}`, true, () => this.storage.get(previous.id),
-          );
-          if (this.tickGeneration !== generation) return;
-          // An awaited read must not overwrite a newer local edit or reinsert
-          // a dispatch guard whose attempt has already finished.
-          if (current && this.automaticDispatchSchedules.get(runId) === previous) {
-            this.automaticDispatchSchedules.set(runId, current);
-          }
-        }
-      } catch (err) {
-        this.logger?.warn?.('scheduler: active-schedule DB sync failed', err);
-      }
-      // 顺路做运行期僵尸清扫:另一实例崩溃留下的 'running' 行不再等谁重启才收尾,
-      // 本实例在心跳过期后就地改写 interrupted 并广播 'changed' 刷 UI。
-      // excludeRunIds 兜底排除本进程 in-flight(即使自家心跳续期停摆也绝不自伤)。
-      await this.sweepStaleRunningRuns(now);
+      await this.syncActiveSchedules(now, generation, preGateDeadline);
+      if (this.tickGeneration !== generation) return;
+      // A timed-out write can still settle and queue its affected schedules for repair.
+      await this.runPreGatePhase('sweep', preGateDeadline, () => this.sweepStaleRunningRuns(now));
     }
-    // 补排重试要排在挑选 due 之前:本次刚补上的 nextFireAt 若已到期,同一个 tick 就能
-    // 把它捞进 due,不必再等一整个 tick 间隔。
+
     if (this.tickGeneration !== generation) return;
-    await this.retryPendingReplans(now);
-    for (const [scheduleId, marker] of this.pendingSweepReplans) {
-      if (this.tickGeneration !== generation) return;
-      const settled = await this.rescheduleAfterSweep(scheduleId, now);
-      if (this.tickGeneration !== generation) return;
-      if (settled && this.pendingSweepReplans.get(scheduleId) === marker) {
-        this.pendingSweepReplans.delete(scheduleId);
-      }
-    }
+    await this.runPreGatePhase('retryPendingReplans', preGateDeadline, () =>
+      this.retryPreGateReplans(now, generation, preGateDeadline));
     if (this.tickGeneration !== generation) return;
     const due: Schedule[] = [];
     for (const sch of this.activeSchedules.values()) {
-      if (await this.expireSchedule(sch, this.clock.now())) continue;
+      if (await this.expireSchedule(sch, this.clock.now(), preGateDeadline)) continue;
       if (this.tickGeneration !== generation) return;
-      if (sch.nextFireAt !== undefined && sch.nextFireAt <= now && !this.inflightByschedule.has(sch.id)) {
+      if (sch.nextFireAt !== undefined && sch.nextFireAt <= now &&
+          !this.inflightByschedule.has(sch.id) && !this.isRetiredReplanWrite(sch)) {
         due.push(sch);
       }
     }
@@ -847,31 +946,212 @@ export class Scheduler extends EventEmitter {
     else void finished.catch((err) => this.logger?.error?.('scheduler run error', err));
   }
 
-  /** Deadline expiry never aborts an already running turn. Match the persisted
-   * snapshot so another instance extending the deadline wins over this scan. */
-  private async expireSchedule(schedule: Schedule, now: number): Promise<boolean> {
-    if (!hasExpired(schedule, now)) return false;
-    const generation = this.tickGeneration;
-    const active = this.activeSchedules.get(schedule.id);
+  private async syncActiveSchedules(now: number, generation: number, deadline: number): Promise<void> {
+    const dispatchSnapshots = new Map(this.automaticDispatchSchedules);
+    const priorActive = new Map(this.activeSchedules);
+    let activeRows: Schedule[] | undefined;
     try {
-      const updated = await this.boundedStorage(`expire:${schedule.id}`, false, () =>
-        this.storage.update(schedule.id, { status: 'expired', nextFireAt: undefined }, schedule));
-      const current = updated ?? await this.boundedStorage(
-        `get:${schedule.id}`, true, () => this.storage.get(schedule.id),
-      );
-      if (this.tickGeneration !== generation || this.activeSchedules.get(schedule.id) !== active) return true;
-      if (current) this.refreshAutomaticDispatchSchedules(current);
-      if (current?.status === 'active') this.activeSchedules.set(current.id, current);
-      else this.activeSchedules.delete(schedule.id);
-      if (updated) this.emitEvent({ type: 'changed', scheduleId: schedule.id });
+      activeRows = await this.boundedStorage('list-active', () => this.storage.listActive(), deadline);
     } catch (err) {
-      // Keep it available for persistence retry, but never dispatch past deadline.
-      if (this.tickGeneration === generation && this.activeSchedules.get(schedule.id) === active) {
-        this.activeSchedules.set(schedule.id, schedule);
+      if (this.tickGeneration !== generation) return;
+      this.listActiveFailed = true;
+      if (err instanceof StorageAwaitTimeoutError) this.logPreGateTimeout(err.phase);
+      else this.logger?.warn?.('scheduler: active-schedule DB sync failed', err);
+    }
+    if (this.tickGeneration !== generation) return;
+
+    const currentById = new Map((activeRows ?? []).map((schedule) => [schedule.id, schedule]));
+    if (activeRows) {
+      if (this.listActiveFailed) {
+        this.storageRecoveryGeneration++;
+        this.listActiveFailed = false;
       }
-      this.logger?.warn?.('scheduler: could not persist deadline expiry', { scheduleId: schedule.id, error: String(err) });
+      for (const [id, previous] of priorActive) {
+        if (!currentById.has(id) && this.activeSchedules.get(id) === previous) {
+          this.activeSchedules.delete(id);
+          this.invalidScheduleIds.delete(id);
+        }
+      }
+      for (const schedule of activeRows) {
+        const previous = priorActive.get(schedule.id);
+        // While the list was in flight, a local mutation or claim can have already moved this row.
+        if (this.activeSchedules.get(schedule.id) !== previous || this.isSupersededSnapshot(schedule)) continue;
+        const cadenceChanged =
+          !previous ||
+          previous.cronExpr !== schedule.cronExpr ||
+          previous.timezone !== schedule.timezone ||
+          previous.intervalMs !== schedule.intervalMs ||
+          previous.manual !== schedule.manual;
+        this.activeSchedules.set(schedule.id, this.keepInvalidScheduleQuarantined(schedule, now, cadenceChanged));
+      }
+    }
+
+    // Start every missing guard lookup even if listActive consumed this tick's entire budget.
+    // One lookup's timeout or failure cannot prevent the remaining lookups from being issued.
+    const reads = new Set<Promise<void>>();
+    for (const [runId, previous] of dispatchSnapshots) {
+      const current = currentById.get(previous.id);
+      if (current) {
+        this.applyGuardSnapshot(runId, previous, current);
+        continue;
+      }
+      if (this.automaticDispatchSchedules.get(runId) !== previous) continue;
+      try {
+        reads.add(this.refreshGuardByRead(runId, previous));
+      } catch (err) {
+        if (err instanceof StorageAwaitTimeoutError) this.logPreGateTimeout(err.phase);
+        else this.logger?.warn?.('scheduler: dispatch guard read failed', { scheduleId: previous.id, error: String(err) });
+      }
+    }
+    if (reads.size > 0) await this.runPreGatePhase('dispatchSnapshotGet', deadline, async () => {
+      await Promise.all(reads);
+    });
+  }
+
+  private refreshGuardByRead(runId: string, previous: Schedule): Promise<void> {
+    const id = previous.id;
+    let read = this.guardReads.get(id);
+    if (!read || read.flight.settled || read.flight.recoveryGeneration < this.storageRecoveryGeneration) {
+      const generation = this.tickGeneration;
+      let flight: StorageFlight<Schedule | null>;
+      try {
+        flight = this.startStorage(`guard-get:${id}`, () => this.storage.get(id));
+      } catch (err) {
+        if (read && !read.flight.settled && err instanceof StorageAwaitTimeoutError) {
+          if (!read.targets.has(runId)) read.targets.set(runId, previous);
+          return read.applied;
+        }
+        throw err;
+      }
+      if (read) {
+        read.flight.superseded = true;
+        read.targets.clear();
+      }
+      const targets = new Map<string, Schedule>();
+      const applied = flight.result.then((current) => {
+        if (!current || flight.superseded || this.tickGeneration !== generation) return;
+        for (const [targetId, snapshot] of targets) this.applyGuardSnapshot(targetId, snapshot, current);
+      }, (err) => {
+        if (!flight.superseded && this.tickGeneration === generation) {
+          this.logger?.warn?.('scheduler: dispatch guard read failed', { scheduleId: id, error: String(err) });
+        }
+      });
+      read = { flight, targets, applied };
+      this.guardReads.set(id, read);
+      const issued = read;
+      const clear = () => {
+        if (this.guardReads.get(id) === issued) this.guardReads.delete(id);
+      };
+      void applied.then(clear, clear);
+    }
+    if (!read.targets.has(runId)) read.targets.set(runId, previous);
+    return read.applied;
+  }
+
+  private applyGuardSnapshot(runId: string, previous: Schedule, current: Schedule): void {
+    if (this.automaticDispatchSchedules.get(runId) === previous && !this.isSupersededSnapshot(current)) {
+      this.automaticDispatchSchedules.set(runId, current);
+    }
+  }
+
+  private currentScheduleSnapshot(id: string): Schedule | undefined {
+    let newest = this.activeSchedules.get(id);
+    for (const schedule of this.automaticDispatchSchedules.values()) {
+      if (schedule.id === id && (!newest || schedule.updatedAt > newest.updatedAt)) newest = schedule;
+    }
+    return newest;
+  }
+
+  private isSupersededSnapshot(current: Schedule): boolean {
+    const latest = this.currentScheduleSnapshot(current.id);
+    return latest !== undefined && latest.updatedAt > current.updatedAt;
+  }
+
+  /** A deadline blocks dispatch even if its CAS or follow-up read outlives this tick. */
+  private async expireSchedule(
+    schedule: Schedule,
+    now: number,
+    deadline = Date.now() + STORAGE_DEADLINE_MS,
+  ): Promise<boolean> {
+    if (!hasExpired(schedule, now)) return false;
+    const remaining = preGateRemaining(deadline);
+    if (remaining <= 0) return true;
+    const generation = this.tickGeneration;
+    const id = schedule.id;
+    const active = this.activeSchedules.get(id);
+    let pending = this.expiryWrites.get(id);
+    if (pending && pending.version > schedule.updatedAt) return true;
+    if (!pending || pending.version < schedule.updatedAt ||
+        pending.flight.recoveryGeneration < this.storageRecoveryGeneration) {
+      let flight: StorageFlight<Schedule | null>;
+      try {
+        flight = this.startStorage(`expire:${id}`, () =>
+          this.storage.update(id, { status: 'expired', nextFireAt: undefined }, schedule));
+      } catch (err) {
+        if (err instanceof StorageAwaitTimeoutError) this.logPreGateTimeout(err.phase);
+        else this.logger?.warn?.('scheduler: could not persist deadline expiry', { scheduleId: id, error: String(err) });
+        return true;
+      }
+      if (pending) pending.flight.superseded = true;
+      const done = flight.result.then(async (updated) => {
+        if (this.tickGeneration !== generation || (flight.superseded && !updated)) return;
+        const fallback = updated ? undefined : this.getExpiryRead(id);
+        const current = updated ?? await fallback?.result;
+        if (this.tickGeneration !== generation || (fallback && (flight.superseded || fallback.superseded))) return;
+        // A late CAS/read cannot put back an entry removed by a more recent local mutation.
+        const visible = this.activeSchedules.get(id);
+        if (visible !== active && (!visible || visible.updatedAt > schedule.updatedAt ||
+            (updated && visible.expireAt !== schedule.expireAt))) return;
+        if (current) {
+          if (this.isSupersededSnapshot(current)) return;
+          const latest = this.currentScheduleSnapshot(id);
+          if (updated && latest && latest.expireAt !== schedule.expireAt) return;
+          this.refreshAutomaticDispatchSchedules(current);
+          if (current.status === 'active') this.activeSchedules.set(id, current);
+          else this.activeSchedules.delete(id);
+        } else {
+          this.activeSchedules.delete(id);
+        }
+        if (updated) this.emitEvent({ type: 'changed', scheduleId: id });
+      });
+      pending = { version: schedule.updatedAt, flight, done };
+      this.expiryWrites.set(id, pending);
+      const issued = pending;
+      const clear = () => {
+        if (this.expiryWrites.get(id) === issued) this.expiryWrites.delete(id);
+      };
+      void done.then(clear, (err) => {
+        clear();
+        if (!flight.superseded && this.tickGeneration === generation) {
+          this.logger?.warn?.('scheduler: could not persist deadline expiry', { scheduleId: id, error: String(err) });
+        }
+      });
+    }
+    try {
+      await withStorageTimeout(pending.done, remaining, 'expireSchedule');
+    } catch (err) {
+      if (err instanceof StorageAwaitTimeoutError) this.logPreGateTimeout(err.phase);
     }
     return true;
+  }
+
+  private getExpiryRead(id: string): StorageFlight<Schedule | null> {
+    const existing = this.expiryReads.get(id);
+    if (existing && existing.recoveryGeneration >= this.storageRecoveryGeneration) return existing;
+    let flight: StorageFlight<Schedule | null>;
+    try {
+      flight = this.startStorage(`expiry-get:${id}`, () => this.storage.get(id));
+    } catch (err) {
+      if (existing && err instanceof StorageAwaitTimeoutError) return existing;
+      throw err;
+    }
+    if (existing) existing.superseded = true;
+    this.expiryReads.set(id, flight);
+    const clear = () => {
+      if (this.expiryReads.get(id) === flight) this.expiryReads.delete(id);
+    };
+    void flight.result.then(clear, clear);
+    return flight;
   }
 
   private refreshAutomaticDispatchSchedules(schedule: Schedule): void {
@@ -899,6 +1179,7 @@ export class Scheduler extends EventEmitter {
       await this.fireOneInner(schedule, runId, this.captureFireOwner?.());
     } finally {
       this.automaticDispatchSchedules.delete(runId);
+      this.guardReads.get(schedule.id)?.targets.delete(runId);
       this.finishInflightAttempt(runId);
     }
   }
@@ -1855,6 +2136,10 @@ export class Scheduler extends EventEmitter {
     // Do not reuse scheduling or validation decisions after a concurrent write.
     // A deleted row or stale approval guard is rejected by the fresh read.
     if (!updated) return this.updateUnlocked(id, patch, expected);
+    if (needsRecompute || expiryChanged || replanWriteIdentity(existing) !== replanWriteIdentity(updated)) {
+      this.invalidateStalledReplan(id, updated.status !== 'active' || updated.manual === true ||
+        updated.nextFireAt !== undefined);
+    }
     this.refreshAutomaticDispatchSchedules(updated);
     if (updated.status === 'active') {
       this.activeSchedules.set(id, this.keepInvalidScheduleQuarantined(updated, now));
@@ -1899,6 +2184,7 @@ export class Scheduler extends EventEmitter {
       ...(webhook ? { webhookTrigger: { ...webhook, revision: webhook.revision + 1 } } : {}),
     });
     if (!updated) throw new Error(`Schedule not found: ${id}`);
+    this.invalidateStalledReplan(id);
     this.invalidScheduleIds.delete(id);
     this.activeSchedules.delete(id);
     this.emitEvent({ type: 'changed', scheduleId: id });
@@ -1933,6 +2219,7 @@ export class Scheduler extends EventEmitter {
       nextFireAt: hasExpired(existing, now) ? undefined : beforeDeadline(existing, next),
     });
     if (!updated) throw new Error(`Schedule not found: ${id}`);
+    this.invalidateStalledReplan(id);
     this.invalidScheduleIds.delete(id);
     if (updated.status === 'active') this.activeSchedules.set(id, updated);
     else this.activeSchedules.delete(id);
@@ -1984,6 +2271,7 @@ export class Scheduler extends EventEmitter {
     // fireOne 尾部对 schedule 行的重排 update 同样 no-op —— 均无副作用。
     await this.abortInflightAndWait(id, opts?.exemptRunId);
     await this.storage.delete(id);
+    this.invalidateStalledReplan(id);
     this.invalidScheduleIds.delete(id);
     this.activeSchedules.delete(id);
     this.emitEvent({ type: 'changed', scheduleId: id });
@@ -2132,28 +2420,53 @@ export class Scheduler extends EventEmitter {
    */
   private async sweepStaleRunningRuns(now: number): Promise<void> {
     if (now < this.sweepBlockedUntil) return;
+    const previous = this.sweepFlight;
+    if (previous && previous.recoveryGeneration >= this.storageRecoveryGeneration) return;
     const generation = this.tickGeneration;
     try {
-      // 带心跳的行按心跳窗口(60s)判僵尸;NULL 心跳行(老版本实例写入,活着也不会
-      // 续心跳)单独用宽得多的 RUN_LEGACY_STALE_MS 按 firedAt 判 —— 既不把跨版本
-      // 双开时对方正在跑的 run 秒杀,也不让老版本崩溃残留永久卡死 busy probe
-      // (codex review P2:一刀切跳过 NULL 行会让启动时未过期的残留永远无人收)。
-      await this.boundedStorage('sweep-runs', false, async () => {
+      const flight = this.startStorage('sweep-runs', async () => {
         const affected = await this.storage.markRunningAsInterrupted(
           now - RUN_HEARTBEAT_STALE_MS,
           [...this.inflightControllers.keys()],
           { legacyStaleBefore: now - RUN_LEGACY_STALE_MS },
         );
         if (this.tickGeneration !== generation) return;
-        // The write may settle after its observer times out. Retain its affected IDs
-        // so the next tick can restore the cadence without repeating the write.
+        // Even a retired write may have interrupted a run; keep these repair
+        // requests when the database really changed.
         for (const scheduleId of new Set(affected)) {
           this.pendingSweepReplans.set(scheduleId, Symbol());
           this.emitEvent({ type: 'changed', scheduleId });
         }
+        if (affected.length > 0) this.armNextTick();
       });
+      this.sweepFlight = flight;
+      try {
+        await flight.result;
+      } finally {
+        if (this.sweepFlight === flight) this.sweepFlight = undefined;
+      }
     } catch (err) {
-      this.logger?.warn?.('scheduler: stale running-run sweep failed', err);
+      if (this.tickGeneration !== generation) return;
+      if (err instanceof StorageAwaitTimeoutError) this.logPreGateTimeout(err.phase);
+      else this.logger?.warn?.('scheduler: stale running-run sweep failed', err);
+    }
+  }
+
+  private async retryPreGateReplans(now: number, generation: number, deadline: number): Promise<void> {
+    if (this.retryingReplans) return;
+    this.retryingReplans = true;
+    try {
+      await this.retryPendingReplans(now, generation, deadline);
+      for (const [scheduleId, marker] of this.pendingSweepReplans) {
+        if (this.tickGeneration !== generation || preGateRemaining(deadline) <= 0) return;
+        const settled = await this.rescheduleAfterSweep(scheduleId, now, deadline);
+        if (this.tickGeneration !== generation) return;
+        if (settled && this.pendingSweepReplans.get(scheduleId) === marker) {
+          this.pendingSweepReplans.delete(scheduleId);
+        }
+      }
+    } finally {
+      if (this.tickGeneration === generation) this.retryingReplans = false;
     }
   }
 
@@ -2164,27 +2477,27 @@ export class Scheduler extends EventEmitter {
    * 跳过它,任务无声停摆直到某个实例重启(start() 归一)。这里按 start() 同款
    * 语义就地补排(codex review P1)。
    */
-  private async rescheduleAfterSweep(scheduleId: string, now: number): Promise<boolean> {
+  private async rescheduleAfterSweep(scheduleId: string, now: number, deadline: number): Promise<boolean> {
     const generation = this.tickGeneration;
     try {
-      const schedule = await this.boundedStorage(`get:${scheduleId}`, true, () => this.storage.get(scheduleId));
+      const schedule = await this.boundedStorage(`get:${scheduleId}`, () => this.storage.get(scheduleId), deadline);
       if (this.tickGeneration !== generation) return false;
       if (!schedule || schedule.status !== 'active') return true;
-      if (await this.expireSchedule(schedule, now)) return true;
+      if (await this.expireSchedule(schedule, now, deadline)) return true;
       // nextFireAt 仍在 = 悬置的不是认领(如 runNow 僵尸),排期没坏,不动。
       if (schedule.nextFireAt !== undefined) return true;
       // 该 schedule 仍有 running 行(如清的是 runNow 僵尸、cron 认领正被另一活
       // 实例执行)→ 不抢排,等执行方 fireOne 收口时按 recurring 语义重排。
       // 必须用无上限的状态查询:listRuns 带展示上限,活跃 claim run 被更新的
       // runNow/终态行挤出窗口会漏判并误补排(codex review P2)。
-      if (await this.boundedStorage(`has-runs:${scheduleId}`, true, () =>
-        this.storage.hasRunningRuns(scheduleId)) || this.tickGeneration !== generation) return false;
+      if (await this.boundedStorage(`has-runs:${scheduleId}`, () =>
+        this.storage.hasRunningRuns(scheduleId), deadline) || this.tickGeneration !== generation) return false;
       // manual / 已消耗的一次性任务 computeNextFireAt 返回 undefined → 与 start()
       // 归一同款:保持无排期,不强行续命。
       const next = computeNextFireAt(schedule, now);
       if (next === undefined) return true;
-      const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () =>
-        this.storage.update(scheduleId, { nextFireAt: next }, schedule));
+      const updated = await this.boundedStorage(`replan:${scheduleId}`, () =>
+        this.storage.update(scheduleId, { nextFireAt: next }, schedule), deadline);
       if (this.tickGeneration !== generation) return false;
       // 内存副本同步跟上,不等下一轮 30s DB 同步。
       if (!updated) return false;
@@ -3207,13 +3520,17 @@ export class Scheduler extends EventEmitter {
    *
    * recurring=false 的自动 claim 走**过期**而不是重排 —— 见函数体内注释(第七轮 P1)。
    */
-  private async replanAfterStalledClaim(attempt: StalledClaimPlan, now: number): Promise<void> {
+  private async replanAfterStalledClaim(
+    attempt: StalledClaimPlan, now: number, deadline = Date.now() + STORAGE_DEADLINE_MS,
+  ): Promise<void> {
     const { scheduleId } = attempt;
     if (attempt.source !== 'automatic' || (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt) return;
     const generation = this.tickGeneration;
+    const issue = ++this.replanIssue;
+    this.latestReplanIssues.set(scheduleId, issue);
     try {
-      await this.applyStalledClaimReplan(attempt, now, generation);
-      if (this.tickGeneration !== generation) return;
+      await this.applyStalledClaimReplan(attempt, now, generation, issue, deadline);
+      if (this.tickGeneration !== generation || this.latestReplanIssues.get(scheduleId) !== issue) return;
       this.replannedRunStart.set(scheduleId, Math.max(this.replannedRunStart.get(scheduleId) ?? -Infinity, attempt.startedAt));
       // **任何确定性结论都要摘除重试凭据**:补上了 / 行已删 / 已 paused / 已消耗 /
       // 别的路径已经补过。只要还留着,这条凭据就永久上膛 —— 等那次合法触发被认领、
@@ -3225,6 +3542,7 @@ export class Scheduler extends EventEmitter {
       }
     } catch (err) {
       if (this.tickGeneration !== generation ||
+          this.latestReplanIssues.get(scheduleId) !== issue ||
           (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt ||
           (this.pendingReplans.get(scheduleId)?.startedAt ?? -Infinity) > attempt.startedAt) return;
       // 只有"这次没做成"才保留/上膛,由后续 tick 重试(见 retryPendingReplans)。
@@ -3243,7 +3561,9 @@ export class Scheduler extends EventEmitter {
   }
 
   /** replanAfterStalledClaim 的函数体;抛错即"本次没做成",由调用方决定重试。 */
-  private async applyStalledClaimReplan(attempt: StalledClaimPlan, now: number, generation: number): Promise<void> {
+  private async applyStalledClaimReplan(
+    attempt: StalledClaimPlan, now: number, generation: number, issue: number, deadline: number,
+  ): Promise<void> {
     const { scheduleId } = attempt;
     if (attempt.source !== 'automatic') {
       this.logger?.info?.('scheduler: skipping replan for stalled non-automatic run', {
@@ -3256,13 +3576,15 @@ export class Scheduler extends EventEmitter {
       return;
     }
     {
-      const current = await this.boundedStorage(`get:${scheduleId}`, true, () => this.storage.get(scheduleId));
+      const current = await this.boundedStorage(`get:${scheduleId}`, () => this.storage.get(scheduleId), deadline);
       if (this.tickGeneration !== generation ||
+          this.latestReplanIssues.get(scheduleId) !== issue ||
           (this.replannedRunStart.get(scheduleId) ?? -Infinity) >= attempt.startedAt) return;
       if (!current) return; // 行已删,无需补排
       if (current.status !== 'active') return; // paused / expired:resume 时自己会重算
-      if (await this.expireSchedule(current, now) || this.tickGeneration !== generation) return;
-      if (current.nextFireAt !== undefined) return; // 已有排期(别的路径已补),不覆盖
+      if (await this.expireSchedule(current, now, deadline) ||
+          this.tickGeneration !== generation || this.latestReplanIssues.get(scheduleId) !== issue) return;
+      if (current.nextFireAt !== undefined && !this.isRetiredReplanWrite(current)) return;
       // 一次性任务(Once)必须**过期**而不是重排。强制收口没走 fireOneInner 的正常终态段,
       // lastFiredAt 从未落定,computeNextFireAt 因此把它当成"还没跑过"又排一次 —— 一个
       // 失败的 Once 任务会自己再跑一遍(第七轮 P1)。这里补上正常路径的那套写入:记下
@@ -3274,13 +3596,13 @@ export class Scheduler extends EventEmitter {
       // 自动 attempt,这个分支理论上到不了 manual 行;但真到了也不能把它标 expired ——
       // 那会让一个"只按需手动跑"的任务在 UI 上变成已过期。
       if (!current.recurring && !current.manual) {
-        const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () => this.storage.update(scheduleId, {
+        const updated = await this.boundedStorage(`replan:${scheduleId}`, () => this.storage.update(scheduleId, {
           lastFiredAt: attempt.startedAt,
           lastFinishedAt: now,
           status: 'expired',
           nextFireAt: undefined,
-        }, current));
-        if (this.tickGeneration !== generation) return;
+        }, current), deadline);
+        if (this.tickGeneration !== generation || this.latestReplanIssues.get(scheduleId) !== issue) return;
         if (!updated) throw new Error('Schedule changed during replan');
         this.activeSchedules.delete(scheduleId);
         this.logger?.info?.('scheduler: expired one-shot schedule after stalled run', {
@@ -3292,13 +3614,14 @@ export class Scheduler extends EventEmitter {
         });
         return;
       }
-      const next = computeNextFireAt(current, now);
-      if (next === undefined) return; // manual:按语义不续命
-      const updated = await this.boundedStorage(`replan:${scheduleId}`, false, () =>
-        this.storage.update(scheduleId, { nextFireAt: next }, current));
-      if (this.tickGeneration !== generation) return;
+      const next = computeNextFireAt(current, Math.max(now, this.clock.now()));
+      if (next === undefined) return;
+      const updated = await this.writeStalledReplan(current, next, issue, deadline);
+      if (this.tickGeneration !== generation || this.latestReplanIssues.get(scheduleId) !== issue) return;
+      // A losing CAS leaves the repair queued. The next tick reads the new snapshot
+      // and replaces only a retired write, preserving any scheduling edit.
       if (!updated) throw new Error('Schedule changed during replan');
-      if (updated && updated.status === 'active') {
+      if (!this.isSupersededSnapshot(updated) && updated.status === 'active') {
         this.activeSchedules.set(scheduleId, updated);
       }
       this.logger?.info?.('scheduler: replanned schedule after stalled run', {
@@ -3310,16 +3633,95 @@ export class Scheduler extends EventEmitter {
     }
   }
 
+  private invalidateStalledReplan(id: string, cadenceIsEstablished = true): void {
+    this.replanWriteReceipts.delete(id);
+    if (cadenceIsEstablished) {
+      this.pendingReplans.delete(id);
+      this.latestReplanIssues.delete(id);
+    }
+  }
+
+  private isRetiredReplanWrite(row: Schedule): boolean {
+    if (row.nextFireAt === undefined) return false;
+    const receipts = this.replanWriteReceipts.get(row.id);
+    if (!receipts) return false;
+    const identity = replanWriteIdentity(row);
+    return [...receipts].some((receipt) =>
+      receipt.identity === identity && (receipt.pending || receipt.retired ||
+        receipt.generation < this.storageRecoveryGeneration ||
+        receipt.issue < (this.latestReplanIssues.get(row.id) ?? 0)));
+  }
+
+  private async writeStalledReplan(
+    current: Schedule, nextFireAt: number, issue: number, deadline: number,
+  ): Promise<Schedule | null> {
+    const id = current.id;
+    const operation = `replan:${id}`;
+    const remaining = preGateRemaining(deadline);
+    if (remaining <= 0) throw new StorageAwaitTimeoutError(operation);
+    const flight = this.startStorage(operation, () =>
+      this.storage.update(id, { nextFireAt }, current));
+
+    // Register before the storage write runs. Its execution and acknowledgement
+    // are separate events and the next read can observe a committed, timed-out write.
+    const receipt: ReplanWriteReceipt = {
+      identity: replanWriteIdentity({ ...current, nextFireAt }),
+      issue,
+      generation: this.storageRecoveryGeneration,
+      pending: true,
+      retired: false,
+    };
+    const receipts = this.replanWriteReceipts.get(id) ?? new Set<ReplanWriteReceipt>();
+    receipts.add(receipt);
+    this.replanWriteReceipts.set(id, receipts);
+    const drop = () => {
+      receipts.delete(receipt);
+      if (receipts.size === 0 && this.replanWriteReceipts.get(id) === receipts) {
+        this.replanWriteReceipts.delete(id);
+      }
+    };
+    void flight.result.then(
+      (persisted) => {
+        if (!persisted) { drop(); return; }
+        receipt.pending = false;
+        receipt.identity = replanWriteIdentity(persisted);
+        for (const older of receipts) {
+          if (!older.pending && older.issue < receipt.issue) receipts.delete(older);
+        }
+      },
+      drop,
+    );
+    try {
+      const updated = await withStorageTimeout(flight.result, remaining, operation);
+      if (updated && this.latestReplanIssues.get(id) === issue && this.replanWriteReceipts.get(id) === receipts) {
+        if (receipt.generation !== this.storageRecoveryGeneration) {
+          receipt.retired = true;
+          throw new Error('Storage recovered before confirming the previous replan');
+        }
+        // A known-good write makes this exact persisted timing authoritative,
+        // including older attempts that happened to calculate the same slot.
+        for (const other of receipts) {
+          if (other.identity === receipt.identity) receipts.delete(other);
+        }
+        drop();
+      }
+      return updated;
+    } catch (err) {
+      if (err instanceof StorageAwaitTimeoutError) receipt.retired = true;
+      throw err;
+    }
+  }
+
   /**
    * 重试上一次因存储瞬时错误而没做成的排期补偿。每个 tick 跑一次,顺序、串行、不并发 ——
    * 队列通常是空的,非空时也只有个别条目(卡死本身是罕见事件)。
    * 仍失败的条目留在队列里等下一个 tick;成功或确定无需补排的由 replanAfterStalledClaim
    * 自己摘除。
    */
-  private async retryPendingReplans(now: number): Promise<void> {
-    if (this.pendingReplans.size === 0) return;
+  private async retryPendingReplans(now: number, generation: number, deadline: number): Promise<void> {
     for (const pending of [...this.pendingReplans.values()]) {
-      await this.replanAfterStalledClaim(pending, now);
+      if (this.tickGeneration !== generation || preGateRemaining(deadline) <= 0) return;
+      await this.replanAfterStalledClaim(pending, now, deadline);
     }
   }
 

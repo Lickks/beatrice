@@ -61,7 +61,7 @@ export interface UseAttachmentsReturn {
   attachments: AttachedFile[];
   hasAttachments: boolean;
   addFiles: (fileList: FileList | readonly File[]) => Promise<void>;
-  addClipboardImage: (blob: Blob) => Promise<void>;
+  addClipboardImage: (blob: Blob, resource?: { name: string; resourceKey?: string; onAdded(): void }) => Promise<void>;
   /**
    * Files rejected on the most recent add attempt (oversize / empty / blocked
    * type / max-files / read failure). Rendered inline near the composer; stays
@@ -255,20 +255,20 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
 
   const settleAttachmentsForScope = useCallback(
     (scope: AttachmentOperationScope, items: readonly AttachedFile[]) => {
-      if (items.length === 0) return;
+      if (items.length === 0) return false;
       if (!isAttachmentDraftScopeActive(scope)) {
         for (const item of items) cleanupRemovedCachedImage(item);
         cleanupStagedChatAttachmentFiles(items);
-        return;
+        return false;
       }
       if (isSameAttachmentOperationScope(attachmentOperationScopeRef.current, scope)) {
         appendAttachments(items);
-        return;
+        return true;
       }
       if (!scope.storageKey) {
         for (const item of items) cleanupRemovedCachedImage(item);
         cleanupStagedChatAttachmentFiles(items);
-        return;
+        return false;
       }
       const existing = getComposerDraft(scope.storageKey);
       saveComposerDraft(
@@ -283,6 +283,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
         },
         { silent: true },
       );
+      return true;
     },
     [appendAttachments],
   );
@@ -706,7 +707,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
    * Fallback (F6): blob → base64 in-memory + toast warning.
    */
   const addClipboardImage = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, resource?: { name: string; resourceKey?: string; onAdded(): void }) => {
       const operationScope = attachmentOperationScopeRef.current;
       setRejections([]);
 
@@ -717,10 +718,12 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
         'image/jpeg': '.jpg',
         'image/gif': '.gif',
         'image/webp': '.webp',
+        'image/avif': '.avif',
+        'image/bmp': '.bmp',
       };
       const ext = extMap[mimeType] ?? '.png';
       const timestamp = Date.now();
-      const name = `clipboard-${timestamp}${ext}`;
+      const name = resource?.name ?? `clipboard-${timestamp}${ext}`;
 
       const currentSessionId = operationScope.sessionId;
 
@@ -744,7 +747,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
         }
 
         if (cached) {
-          settleAttachmentsForScope(operationScope, [
+          const added = settleAttachmentsForScope(operationScope, [
             {
               id: crypto.randomUUID(),
               name,
@@ -755,8 +758,10 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
               mimeType,
               url: cached.url,
               originalName: name,
+              ...(resource?.resourceKey ? { mcpAppResourceKey: resource.resourceKey } : {}),
             },
           ]);
+          if (added) resource?.onAdded();
         } else {
           if (!isDataOwnerGenerationCurrent(operationScope.dataOwner)) return;
           // F6 fallback
@@ -765,7 +770,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
           if (currentSessionId && isAttachmentOperationScopeCurrent(operationScope)) {
             toast.warning(t('logic.toasts.attachmentLocalCacheFailed'));
           }
-          settleAttachmentsForScope(operationScope, [
+          const added = settleAttachmentsForScope(operationScope, [
             {
               id: crypto.randomUUID(),
               name,
@@ -776,8 +781,10 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
               mimeType,
               base64,
               originalName: name,
+              ...(resource?.resourceKey ? { mcpAppResourceKey: resource.resourceKey } : {}),
             },
           ]);
+          if (added) resource?.onAdded();
         }
       } catch (err) {
         pushScopedRejections(operationScope, [

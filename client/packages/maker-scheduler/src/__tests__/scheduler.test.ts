@@ -4333,6 +4333,71 @@ describe('Scheduler: 排队不占槽与卡死守卫', () => {
     }
   });
 
+  it.each(['late write', 'committed before acknowledgement', 'renamed after commit'] as const)(
+    'replaces a timed-out replan with the recovered cadence (%s)',
+    async (mode) => {
+      vi.useFakeTimers();
+      const stuck = Promise.withResolvers<FireResult>();
+      const h = makeHarness({
+        runStallMs: 60_000,
+        runStallAbortGraceMs: 30_000,
+        runnerImpl: () => stuck.promise,
+      });
+      let fired: Promise<void> | undefined;
+      try {
+        const intervalMs = 600_000;
+        const schedule = await h.scheduler.create({ ...baseInput, intervalMs });
+        const update = h.storage.update.bind(h.storage);
+        const acknowledge = Promise.withResolvers<void>();
+        const writeStarted = Promise.withResolvers<number>();
+        let first = true;
+        vi.spyOn(h.storage, 'update').mockImplementation(async (id, patch, expected) => {
+          if (!first || id !== schedule.id || patch.nextFireAt === undefined) {
+            return update(id, patch, expected);
+          }
+          first = false;
+          if (mode === 'late write') {
+            writeStarted.resolve(patch.nextFireAt);
+            await acknowledge.promise;
+            return update(id, patch, expected);
+          }
+          const row = await update(id, patch, expected);
+          writeStarted.resolve(patch.nextFireAt);
+          await acknowledge.promise;
+          return row;
+        });
+
+        h.clock.setTo(schedule.nextFireAt!);
+        fired = h.scheduler.tick();
+        await vi.waitFor(() => expect(h.fireCalls).toHaveLength(1));
+        h.clock.advance(60_001);
+        await vi.advanceTimersByTimeAsync(RUN_HEARTBEAT_INTERVAL_MS);
+        h.clock.advance(30_001);
+        await vi.advanceTimersByTimeAsync(RUN_HEARTBEAT_INTERVAL_MS);
+        const oldSlot = await writeStarted.promise;
+        await vi.advanceTimersByTimeAsync(5_000);
+        h.clock.setTo(oldSlot + 1);
+        if (mode === 'late write') {
+          acknowledge.resolve();
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        if (mode === 'renamed after commit') {
+          await h.scheduler.update(schedule.id, { name: 'still the same cadence' });
+        }
+        expect((await h.storage.get(schedule.id))?.nextFireAt).toBe(oldSlot);
+        await h.scheduler.tick();
+        expect(h.fireCalls).toHaveLength(1);
+        expect((await h.storage.get(schedule.id))?.nextFireAt).toBe(h.clock.now() + intervalMs);
+        acknowledge.resolve();
+      } finally {
+        stuck.resolve({ sessionId: 'late' });
+        await fired;
+        await h.scheduler.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('重试发现别的路径已补好排期:凭据必须摘除,不能永久上膛', async () => {
     // 重试的每一个"确定性结论"(补上了 / 行已删 / 已 paused / 已消耗 / 别人已补过)都要摘
     // 凭据。留着的话它永久上膛:等那次合法触发被认领、nextFireAt 又被清空时,重叠的 tick
@@ -5127,6 +5192,211 @@ describe('Scheduler: attempt 生命周期状态机(#1016)', () => {
 });
 
 describe('Scheduler runtime storage deadlines', () => {
+  it('issues all queued guard lookups after listActive uses the shared budget', async () => {
+    vi.useFakeTimers();
+    const release = Promise.withResolvers<void>();
+    const h = makeHarness({ runnerImpl: async (_schedule, ctx) => {
+      await release.promise;
+      return { sessionId: '', deferred: ctx.canDispatch?.() === false };
+    } });
+    let fired: Promise<void> | undefined;
+    try {
+      const deadline = h.clock.now() + 180_000;
+      const first = await h.scheduler.create({ ...baseInput, expireAt: deadline });
+      const second = await h.scheduler.create({ ...baseInput, expireAt: deadline });
+      h.clock.setTo(first.nextFireAt!);
+      fired = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fireCalls).toHaveLength(2);
+
+      const current = h.clock.now() + 30_000;
+      await h.storage.update(second.id, { expireAt: current, status: 'expired', updatedAt: current });
+      const list = Promise.withResolvers<Schedule[]>();
+      vi.spyOn(h.storage, 'listActive').mockReturnValueOnce(list.promise);
+      const oldRead = Promise.withResolvers<Schedule | null>();
+      const get = h.storage.get.bind(h.storage);
+      const lookup = vi.spyOn(h.storage, 'get').mockImplementation((id) =>
+        id === first.id ? oldRead.promise : get(id));
+      h.clock.setTo(current);
+      const tick = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await tick;
+
+      expect(lookup.mock.calls).toEqual([[first.id], [second.id]]);
+      expect(h.fireCalls.map(({ ctx }) => ctx.canDispatch?.())).toEqual([true, false]);
+
+      // The original slow lookup can still apply its real deadline once it returns.
+      oldRead.resolve({ ...first, expireAt: current, status: 'expired', updatedAt: current });
+      list.resolve([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fireCalls.map(({ ctx }) => ctx.canDispatch?.())).toEqual([false, false]);
+      lookup.mockRestore();
+    } finally {
+      release.resolve();
+      await fired;
+      await h.scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses one expiry scan budget and still fires an unrelated due task', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    try {
+      const expireAt = h.clock.now() + 60_000;
+      const first = await h.scheduler.create({ ...baseInput, expireAt });
+      await h.scheduler.create({ ...baseInput, expireAt });
+      const due = await h.scheduler.create(baseInput);
+      const changed = vi.fn();
+      h.scheduler.on('changed', (event) => { if (event.scheduleId === first.id) changed(); });
+      const expiry = Promise.withResolvers<Schedule | null>();
+      const update = h.storage.update.bind(h.storage);
+      const write = vi.spyOn(h.storage, 'update').mockImplementation((id, patch, expected) =>
+        patch.status === 'expired' ? expiry.promise : update(id, patch, expected));
+      h.clock.setTo(expireAt);
+      const tick = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await tick;
+
+      expect(write.mock.calls.filter(([, patch]) => patch.status === 'expired'))
+        .toEqual([[first.id, { status: 'expired', nextFireAt: undefined }, expect.objectContaining({ id: first.id })]]);
+      expect(h.fireCalls.map(({ schedule }) => schedule.id)).toEqual([due.id]);
+      expect(changed).not.toHaveBeenCalled();
+      expiry.resolve(await update(first.id, { status: 'expired', nextFireAt: undefined }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      await h.scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not let an acknowledged late expiry erase a more recent extension', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    try {
+      const expireAt = h.clock.now() + 60_000;
+      const schedule = await h.scheduler.create({ ...baseInput, expireAt });
+      const stored = Promise.withResolvers<Schedule | null>();
+      const update = h.storage.update.bind(h.storage);
+      let expired: Schedule | null = null;
+      vi.spyOn(h.storage, 'update').mockImplementationOnce(async (id, patch, expected) => {
+        expired = await update(id, patch, expected);
+        return stored.promise;
+      });
+      h.clock.setTo(expireAt);
+      const tick = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await tick;
+      expect(expired).toMatchObject({ status: 'expired' });
+      const extended = await h.scheduler.update(schedule.id, { expireAt: expireAt + 600_000 });
+      expect(extended.nextFireAt).toBeDefined();
+      stored.resolve(expired);
+      await vi.advanceTimersByTimeAsync(0);
+      h.clock.setTo(extended.nextFireAt!);
+      await h.scheduler.tick();
+      expect(h.fireCalls.map(({ schedule: fired }) => fired.id)).toEqual([schedule.id]);
+    } finally {
+      await h.scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('retires a wedged guard read on storage recovery and ignores the superseded response', async () => {
+    vi.useFakeTimers();
+    const release = Promise.withResolvers<void>();
+    const h = makeHarness({ runnerImpl: async () => {
+      await release.promise;
+      return { sessionId: 'finished' };
+    } });
+    let fired: Promise<void> | undefined;
+    try {
+      const schedule = await h.scheduler.create({ ...baseInput, expireAt: h.clock.now() + 180_000 });
+      h.clock.setTo(schedule.nextFireAt!);
+      fired = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fireCalls).toHaveLength(1);
+      const current = h.clock.now() + 30_000;
+      await h.storage.update(schedule.id, { expireAt: current, status: 'expired', updatedAt: current });
+
+      const list = Promise.withResolvers<Schedule[]>();
+      vi.spyOn(h.storage, 'listActive').mockReturnValueOnce(list.promise);
+      const stale = Promise.withResolvers<Schedule | null>();
+      const lookup = vi.spyOn(h.storage, 'get').mockReturnValueOnce(stale.promise);
+      h.clock.setTo(current);
+      const failedSync = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await failedSync;
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(h.fireCalls[0].ctx.canDispatch?.()).toBe(true);
+
+      h.clock.advance(30_000);
+      await h.scheduler.tick();
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(h.fireCalls[0].ctx.canDispatch?.()).toBe(false);
+
+      stale.resolve({ ...schedule, updatedAt: current, expireAt: current + 300_000 });
+      list.resolve([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fireCalls[0].ctx.canDispatch?.()).toBe(false);
+    } finally {
+      release.resolve();
+      await fired;
+      await h.scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps retired storage requests within the real outstanding cap', async () => {
+    vi.useFakeTimers();
+    const release = Promise.withResolvers<void>();
+    const h = makeHarness({ runStallMs: 0, runnerImpl: async () => {
+      await release.promise;
+      return { sessionId: 'finished' };
+    } });
+    let fired: Promise<void> | undefined;
+    try {
+      const schedule = await h.scheduler.create({ ...baseInput, expireAt: h.clock.now() + 180_000 });
+      h.clock.setTo(schedule.nextFireAt!);
+      fired = h.scheduler.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fireCalls).toHaveLength(1);
+      await h.storage.update(schedule.id, { status: 'expired' });
+
+      const list = vi.spyOn(h.storage, 'listActive');
+      const pending: Array<ReturnType<typeof Promise.withResolvers<Schedule | null>>> = [];
+      const lookup = vi.spyOn(h.storage, 'get').mockImplementation(() => {
+        const read = Promise.withResolvers<Schedule | null>();
+        pending.push(read);
+        return read.promise;
+      });
+      const sync = async (delay: number) => {
+        h.clock.advance(delay);
+        const tick = h.scheduler.tick();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await tick;
+      };
+      const recover = async () => {
+        list.mockRejectedValueOnce(new Error('working storage temporarily unavailable'));
+        await sync(31 * 60_000);
+        await sync(30_000);
+      };
+      for (let i = 0; i < 8; i++) await recover();
+      // Each path can retain three active requests and two retired requests.
+      expect(pending).toHaveLength(5);
+      pending[0].resolve({ ...schedule, status: 'expired' });
+      await vi.advanceTimersByTimeAsync(0);
+      await recover();
+      expect(pending).toHaveLength(6);
+      lookup.mockRestore();
+    } finally {
+      release.resolve();
+      await fired;
+      await h.scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('rearms periodic dispatch and reads again after a stuck active-schedule snapshot', async () => {
     vi.useFakeTimers();
     let scheduler: Scheduler | undefined;

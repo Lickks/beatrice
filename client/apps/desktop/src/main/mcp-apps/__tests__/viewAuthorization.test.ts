@@ -4,7 +4,7 @@ import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.j
 import type { JSONRPCMessage, Notification } from '@modelcontextprotocol/sdk/types.js';
 import type { McpAppRecord } from '../../../shared/mcpApps.js';
 import type { AppConnection } from '../connection.js';
-import { McpAppsHost, appServerRevision } from '../host.js';
+import { McpAppsHost, appServerRevision, type McpAppsHostDeps } from '../host.js';
 import { handleMcpAppFrameOperation, handleMcpAppOperation } from '../operations.js';
 
 const hosts: McpAppsHost[] = [];
@@ -53,18 +53,24 @@ const requests = [
   ['prompts/list', {}, 'listPrompts', { prompts: [{ name: marker }] }],
 ] as const;
 
-async function fixture(caller = 'renderer:1') {
+async function fixture(caller = 'renderer:1', addComposerAttachment?: McpAppsHostDeps['addComposerAttachment']) {
   let owner = {};
   let enabled = true;
   let visible = true;
   const config = { id: 'example', url: 'https://mcp.example.invalid', transport: 'http' as const };
+  const resolvedConfig = addComposerAttachment
+    ? { id: config.id, transport: 'stdio' as const, command: 'attachment-fixture' }
+    : config;
   const card: McpAppRecord = {
     version: 1,
     serverId: config.id,
-    serverRevision: appServerRevision(config),
+    serverRevision: appServerRevision(resolvedConfig),
     resourceUri: 'ui://form',
     tool,
     arguments: {},
+    ...(addComposerAttachment ? {
+      result: { content: [{ type: 'resource_link' as const, uri: 'res://attached', name: 'note.txt' }] },
+    } : {}),
   };
   const methods = {
     callTool: vi.fn(),
@@ -116,11 +122,12 @@ async function fixture(caller = 'renderer:1') {
   });
   const host = new McpAppsHost({
     owner: () => owner,
-    config: () => (enabled ? config : undefined),
+    config: () => (enabled ? resolvedConfig : undefined),
     readCard,
     writeCard: async () => {},
     authorizeTool,
     sendMessage: async () => {},
+    addComposerAttachment,
     connection: () => connection,
   });
   hosts.push(host);
@@ -553,4 +560,20 @@ describe('MCP App upstream result authorization', () => {
       expect(operation).toHaveBeenCalledOnce();
     },
   );
+});
+
+it('issues a session-bound ticket for SDK button activation and rejects ungranted resources', async () => {
+  const attachment = vi.fn(async () => {});
+  const f = await fixture('renderer:1', attachment);
+  await f.dispatch({ jsonrpc: '2.0', method: 'cindy/composer-attachment/add', id: 610,
+    params: { uri: 'res://attached', name: 'note.txt', requestId: 'b4514acf-2fa9-43b1-8c05-46ed3691dea1' } });
+  await vi.waitFor(() => expect(f.outgoing).toContainEqual({ jsonrpc: '2.0', id: 610, result: {} }));
+  expect(attachment).toHaveBeenCalledExactlyOnceWith('renderer:1', 'task', expect.any(String), expect.stringMatching(/^[a-f0-9]{64}$/));
+  await f.dispatch({ jsonrpc: '2.0', method: 'cindy/composer-attachment/add', id: 612,
+    params: { uri: 'res://attached', name: 'note.txt', requestId: 'b4514acf-2fa9-43b1-8c05-46ed3691dea1' } });
+  await vi.waitFor(() => expect(f.outgoing).toContainEqual({ jsonrpc: '2.0', id: 612, result: {} }));
+  await f.dispatch({ jsonrpc: '2.0', method: 'cindy/composer-attachment/add', id: 611,
+    params: { uri: 'res://not-granted', name: 'note.txt' } });
+  await vi.waitFor(() => expect(f.outgoing).toContainEqual(expect.objectContaining({ id: 611, error: expect.anything() })));
+  expect(attachment).toHaveBeenCalledTimes(1);
 });

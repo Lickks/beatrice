@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { sidebarOwnerStorageKey } from '@/lib/sidebarOwnerStorage';
 import type { UseSidebarFilterReturn } from './useSidebarFilter';
 import {
   gcProjectsAgainstActive,
@@ -7,6 +8,10 @@ import {
   loadProjects,
   loadVendor,
   nextProjectsAfterToggle,
+  removeInboxProjectSelection,
+  INBOX_PROJECTS_KEY,
+  INBOX_PROJECTS_CHANGED,
+  type FilterProjects,
   persistLastActivity,
   persistProjects,
   persistVendor,
@@ -15,7 +20,7 @@ import {
 export function useInboxFilter(owner: string | null, filter: UseSidebarFilterReturn) {
   const vendorKey = `cc-agent.solo-inbox.filter.vendor:${owner}`;
   const activityKey = `cc-agent.solo-inbox.filter.lastActivity:${owner}`;
-  const projectsKey = 'cc-agent.solo-inbox.filter.projects';
+  const projectsKey = INBOX_PROJECTS_KEY;
   const [projects, setProjects] = useState(() => loadProjects(owner, projectsKey));
   const [vendor, setVendor] = useState(() => loadVendor(vendorKey));
   const [lastActivity, setLastActivity] = useState(() => loadLastActivity(activityKey));
@@ -34,12 +39,31 @@ export function useInboxFilter(owner: string | null, filter: UseSidebarFilterRet
     setLastActivity(next);
     persistLastActivity(next, activityKey);
   };
+  useEffect(() => {
+    const onRemoved = (event: Event) => {
+      const { detail } = event as CustomEvent<{ owner: string | null; projects: FilterProjects }>;
+      if (detail.owner === owner) setProjects(detail.projects);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (owner && event.key === sidebarOwnerStorageKey(projectsKey, owner))
+        setProjects(loadProjects(owner, projectsKey));
+    };
+    window.addEventListener(INBOX_PROJECTS_CHANGED, onRemoved);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(INBOX_PROJECTS_CHANGED, onRemoved);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [owner, projectsKey]);
+  const removeProjects = useCallback((keys: readonly string[]) =>
+    removeInboxProjectSelection(owner, keys), [owner]);
   return {
     ...filter,
     status: 'all',
     projects, projectsAsSet, vendor, lastActivity,
     isSessionContentFiltered,
     isFilterActive: isSessionContentFiltered,
+    removeProjects,
     setProjectsAll: () => updateProjects('all'),
     toggleProject: (key) => updateProjects(nextProjectsAfterToggle(projects, key, window.electronAPI.platform)),
     setVendor: updateVendor,

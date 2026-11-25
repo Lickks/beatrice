@@ -1,5 +1,5 @@
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
-import { randomUUID, randomBytes, createHmac } from 'node:crypto';
+import { createHash, randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps/app-bridge';
@@ -41,6 +41,7 @@ import {
 // must not keep a Main-owned tool request alive indefinitely.
 const MCP_APP_TOOL_TIMEOUT_MS = 30 * 60_000;
 
+const COMPOSER_ATTACHMENT_ADD = 'cindy/composer-attachment/add';
 const COMPOSER_ATTACHMENT_METHOD = 'cindy/composer-attachment/drag-ticket';
 const MAX_COMPOSER_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_COMPOSER_VIEW_BYTES = 16 * 1024 * 1024;
@@ -51,6 +52,7 @@ type ComposerAttachmentTicket = {
   name: string;
   uri: string;
   expiresAt: number;
+  purpose: 'drag' | 'add';
 };
 
 export interface McpAppsHostDeps {
@@ -73,6 +75,7 @@ export interface McpAppsHostDeps {
     content: unknown[],
     assertCurrent: McpAppMessageGuard,
   ): Promise<void>;
+  addComposerAttachment?(caller: string, sessionId: string, ticket: string, resourceKey: string): Promise<void>;
   disposeDocument?(viewId: string): void;
   connection?(config: AppServerConfig): AppConnection;
   audit?(method: string): void;
@@ -464,7 +467,7 @@ export class McpAppsHost {
           updateModelContext: { text: {}, structuredContent: {} },
           sandbox: { permissions: {}, csp: policy.csp },
           ...(canDragAttachment
-            ? { experimental: { 'cindy/composer-attachment': { drag: { version: 1 } } } }
+            ? { experimental: { 'cindy/composer-attachment': { drag: { version: 1 }, ...(this.deps.addComposerAttachment ? { version: 1 } : {}) } } }
             : {}),
         },
         { hostContext: context },
@@ -500,28 +503,62 @@ export class McpAppsHost {
       }
       const assertCurrent = () => this.assertCurrentView(viewId, view);
       if (view.composerAttachment) {
+        const resource = z.object({ uri: z.string().url().max(2048), name: z.string().min(1).max(180) });
+        const issueTicket = async (uri: string, name: string, purpose: 'drag' | 'add') => {
+          await assertCurrent();
+          const attachment = view.composerAttachment!;
+          const now = Date.now();
+          if (view.suspended || view.tearingDown || attachment.count >= MAX_COMPOSER_VIEW_COUNT ||
+              !name.trim() || name === '.' || name === '..' || /[\x00-\x1f\\/:*?"<>|]/.test(name) ||
+              /^(?:file|https?|data|javascript|ui):/i.test(uri) ||
+              !this.composerResultGrants(view, uri)) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+          for (const [id, item] of attachment.tickets) {
+            if (item.expiresAt <= now || (purpose === 'drag' && item.purpose === 'drag' && item.uri === uri)) attachment.tickets.delete(id);
+          }
+          if (attachment.tickets.size >= MAX_COMPOSER_VIEW_COUNT) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_LIMIT');
+          const id = randomUUID();
+          attachment.tickets.set(id, { id, name, uri, expiresAt: now + 30_000, purpose });
+          return { ticket: id };
+        };
         bridge.setRequestHandler(
-          z.object({
-            method: z.literal(COMPOSER_ATTACHMENT_METHOD),
-            params: z.object({ uri: z.string().url().max(2048), name: z.string().min(1).max(180) }),
-          }),
-          async ({ params: { uri, name } }) => {
-            await assertCurrent();
-            const attachment = view.composerAttachment!;
-            const now = Date.now();
-            if (view.suspended || view.tearingDown || attachment.count >= MAX_COMPOSER_VIEW_COUNT ||
-                !name.trim() || name === '.' || name === '..' || /[\x00-\x1f\\/:*?"<>|]/.test(name) ||
-                /^(?:file|https?|data|javascript|ui):/i.test(uri) ||
-                !this.composerResultGrants(view, uri)) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
-            for (const [id, item] of attachment.tickets) {
-              if (item.expiresAt <= now || item.uri === uri) attachment.tickets.delete(id);
-            }
-            if (attachment.tickets.size >= MAX_COMPOSER_VIEW_COUNT) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_LIMIT');
-            const id = randomUUID();
-            attachment.tickets.set(id, { id, name, uri, expiresAt: now + 30_000 });
-            return { ticket: id };
-          },
+          z.object({ method: z.literal(COMPOSER_ATTACHMENT_METHOD), params: resource }),
+          async ({ params }) => issueTicket(params.uri, params.name, 'drag'),
         );
+        const addComposerAttachment = this.deps.addComposerAttachment;
+        if (addComposerAttachment) {
+          const receipts = new Set<string>();
+          let adding = false;
+          bridge.setRequestHandler(
+            z.object({
+              method: z.literal(COMPOSER_ATTACHMENT_ADD),
+              params: resource.extend({ requestId: z.string().uuid().optional() }),
+            }),
+            async ({ params }) => {
+              await assertCurrent();
+              if (params.requestId && receipts.has(params.requestId)) return {};
+              if (adding) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_BUSY');
+              adding = true;
+              let ticket: string | undefined;
+              try {
+                ({ ticket } = await issueTicket(params.uri, params.name, 'add'));
+                const resourceKey = createHash('sha256')
+                  .update(JSON.stringify([sessionId, clientId, params.uri])).digest('hex');
+                await addComposerAttachment(caller, sessionId, ticket, resourceKey);
+                if (params.requestId) {
+                  if (receipts.size >= 64) {
+                    const oldest = receipts.values().next().value;
+                    if (oldest) receipts.delete(oldest);
+                  }
+                  receipts.add(params.requestId);
+                }
+                return {};
+              } finally {
+                if (ticket) view.composerAttachment?.tickets.delete(ticket);
+                adding = false;
+              }
+            },
+          );
+        }
       }
       if (viewState) {
         const pending = { owner, sessionId, clientId, writer: viewState.writer };

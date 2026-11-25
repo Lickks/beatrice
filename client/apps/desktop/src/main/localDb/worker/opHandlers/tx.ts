@@ -1,5 +1,5 @@
 import { fingerprintForkMessages } from '../../forkMessageFingerprint.js';
-import { compactToolDiagnosticsSql } from '../../compactToolDiagnosticsSql.js';
+import { extractToolResultDiagnostics } from '@cindy/maker-shared/tool-result-compaction';
 // inproc 回滚口：仅在 XDT_DB_INPROC=true 时使用。
 // 默认热路径走 file worker（dbWorker.ts + dispatcher），这里要和同名 tx handler 保持一致。
 
@@ -878,6 +878,11 @@ function compactSessionToolResults(
   const sessionId = expectString(payload.sessionId, 'sessionId');
   const now = expectNumber(payload.now, 'now');
 
+  db.function('tool_result_diagnostics', { deterministic: true }, (content: unknown) => {
+    const diagnostics = extractToolResultDiagnostics(content);
+    return diagnostics ? JSON.stringify(diagnostics) : null;
+  });
+
   const selectSession = db.prepare(`
     SELECT id
       FROM sessions
@@ -912,13 +917,12 @@ function compactSessionToolResults(
   `);
   const compactMessages = db.prepare(`
     UPDATE messages
-       SET content = json_object(
+       SET content = json_patch(json_object(
          'type', 'tool_result_compacted',
          'version', 1,
          'originalBytes', octet_length(content),
-         'compactedAt', ?,
-         'diagnosticCodes', json(${compactToolDiagnosticsSql})
-       )
+         'compactedAt', ?
+       ), json_object('diagnostics', json(tool_result_diagnostics(content))))
      WHERE session_id = ?
        AND role = 'tool_result'
        AND (${uncompactedContentPredicate}) = 1

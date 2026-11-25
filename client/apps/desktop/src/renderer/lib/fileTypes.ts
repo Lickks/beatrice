@@ -54,6 +54,7 @@ export interface AttachedFileInput {
 }
 
 export interface AttachedFile {
+  mcpAppResourceKey?: string;
   id: string;
   name: string;
   path: string;

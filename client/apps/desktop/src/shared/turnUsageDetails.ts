@@ -10,6 +10,8 @@ import {
   type RegionalMoney,
 } from './regionalMoney.js';
 
+import { normalizeGenerationTrace, type GenerationTrace } from '@cindy/maker-shared/usage-format';
+
 export interface TurnUsageDetails {
   /** 新输入 token：未命中缓存、按输入价计费的部分。 */
   inputTokens: number;
@@ -45,9 +47,11 @@ export interface TurnUsageDetails {
    * 跑的 Haiku) —— tooltip 据此展示「按模型成本明细」。老消息无此字段。
    */
   perModelCost?: Array<{ model: string; money: RegionalMoney }>;
+  trace?: GenerationTrace;
 }
 
 export interface BuildTurnUsageDetailsInput {
+  trace?: unknown;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
@@ -189,6 +193,7 @@ export function aggregateTurnUsageDetails(
     model: modelNames.length === 1 ? modelNames[0] : undefined,
     models: modelNames,
     perModelCost: [...perModel.entries()].map(([model, money]) => ({ model, money })),
+    trace: [...details].reverse().find((detail) => detail.trace)?.trace,
   });
 }
 
@@ -229,7 +234,8 @@ export function buildTurnUsageDetails(input: BuildTurnUsageDetailsInput): TurnUs
   const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheCreateTokens;
   const durationMs = sanitizeDuration(input.durationMs);
   const turnDurationMs = sanitizeDuration(input.turnDurationMs);
-  if (totalTokens <= 0 && turnDurationMs === undefined) return null;
+  const trace = normalizeGenerationTrace(input.trace);
+  if (totalTokens <= 0 && turnDurationMs === undefined && !trace) return null;
 
   const cacheDenominator = inputTokens + cacheReadTokens + cacheCreateTokens;
   const cacheHitRate = cacheDenominator > 0 ? cacheReadTokens / cacheDenominator : null;
@@ -250,6 +256,7 @@ export function buildTurnUsageDetails(input: BuildTurnUsageDetailsInput): TurnUs
     ...(models ? { models } : {}),
     ...(perModelCost ? { perModelCost } : {}),
     ...(input.firstUserRound === true ? { firstUserRound: true as const } : {}),
+    ...(trace ? { trace } : {}),
   };
 }
 
@@ -259,6 +266,7 @@ export function normalizeTurnUsageDetails(value: unknown): TurnUsageDetails | un
   const raw = value as Record<string, unknown>;
   return (
     buildTurnUsageDetails({
+      trace: raw.trace,
       inputTokens: typeof raw.inputTokens === 'number' ? raw.inputTokens : undefined,
       outputTokens: typeof raw.outputTokens === 'number' ? raw.outputTokens : undefined,
       cacheReadTokens: typeof raw.cacheReadTokens === 'number' ? raw.cacheReadTokens : undefined,

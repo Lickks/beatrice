@@ -1,3 +1,5 @@
+import { normalizeGenerationTrace, type GenerationTrace } from './generationTrace.js';
+
 interface RateCounters {
   durationMs: number;
   outputTokens: number;
@@ -25,6 +27,7 @@ export interface RateHistory {
   latestSampleAt?: number;
   speedOffsetMs?: number;
   speedElapsedMs?: number;
+  trace?: GenerationTrace;
   lastHostMeasurement?: Pick<TokenSpeedSnapshot, 'elapsedMs' | 'tokens' | 'rate'>;
 }
 
@@ -74,6 +77,7 @@ export function recordRunningTokenRate(
         peak: history.startedAt === startedAt ? history.peak : 0,
         speedOffsetMs: undefined,
         speedElapsedMs: undefined,
+        trace: undefined,
         lastHostMeasurement: undefined,
       }
     : history;
@@ -144,18 +148,6 @@ const MAX_CACHED_SESSIONS = 20;
  * 刻意不落盘（磁盘持久化超出本功能边界），应用重启后自然清零。
  */
 const rateHistoryBySession = new Map<string, RateHistory>();
-const recentTurnTraces = new Map<string, RateHistory[]>();
-
-export function findTurnRateHistory(sessionId: string, messageTime: number): RateHistory | undefined {
-  if (!Number.isFinite(messageTime)) return;
-  const traces = recentTurnTraces.get(sessionId);
-  for (let index = (traces?.length ?? 0) - 1; index >= 0; index--) {
-    const history = traces![index];
-    if (history.startedAt !== null && history.startedAt <= messageTime &&
-        history.latestSampleAt !== undefined && messageTime <= history.latestSampleAt + 2_000) return history;
-  }
-}
-
 export function loadCachedRateHistory(sessionKey: string): RateHistory | null {
   const cached = rateHistoryBySession.get(sessionKey);
   if (!cached) return null;
@@ -171,32 +163,31 @@ export function saveCachedRateHistory(
 ): void {
   // 没有采样点就没有可恢复的图表，不必占缓存名额。
   if (history.samples.length === 0) return;
-  if (history.startedAt !== null && history.latestSampleAt !== undefined) {
-    const traces = recentTurnTraces.get(sessionKey) ?? [];
-    const existing = traces.findIndex((trace) => trace.startedAt === history.startedAt);
-    const samples = history.samples.filter((sample) => sample.turnStartedAt === history.startedAt);
-    if (samples.length) {
-      const trace = { ...history, samples, peak: Math.max(...samples.map((sample) => sample.rate)) };
-      if (existing < 0) traces.push(trace);
-      else traces[existing] = trace;
-      if (traces.length > 10) traces.shift();
-      recentTurnTraces.set(sessionKey, traces);
-    }
-  }
   rateHistoryBySession.delete(sessionKey);
   rateHistoryBySession.set(sessionKey, history);
   while (rateHistoryBySession.size > MAX_CACHED_SESSIONS) {
     const oldestKey = rateHistoryBySession.keys().next().value;
     if (oldestKey === undefined) break;
     rateHistoryBySession.delete(oldestKey);
-    recentTurnTraces.delete(oldestKey);
   }
 }
 
 /** 整体清空；供测试与将来的登出/数据清理流程使用。 */
 export function clearRateHistoryCache(): void {
   rateHistoryBySession.clear();
-  recentTurnTraces.clear();
+}
+
+export interface RateMark {
+  durationMs: number;
+  thinkingTokens: number | null;
+  requests: number;
+}
+
+export interface TokenSpeedRequestMark {
+  index: number;
+  atMs: number;
+  thinkingTokens?: number;
+  outputTokens?: number;
 }
 
 /** The calibrated generation measurement used by the footer and its history. */
@@ -213,6 +204,8 @@ export interface TokenSpeedSnapshot {
   peak?: number;
   /** Display-only cumulative output when some reported tokens had no matching model time. */
   totalOutputTokens?: number;
+  request?: TokenSpeedRequestMark;
+  trace?: GenerationTrace;
 }
 
 export function readTokenSpeedSnapshot(value: unknown): TokenSpeedSnapshot | undefined {
@@ -221,7 +214,9 @@ export function readTokenSpeedSnapshot(value: unknown): TokenSpeedSnapshot | und
   const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (!finite(speed.rate) || !finite(speed.average) || !finite(speed.tokens) ||
     !finite(speed.elapsedMs) || typeof speed.streaming !== 'boolean') return undefined;
+  const trace = normalizeGenerationTrace(speed.trace);
   return { rate: speed.rate, average: speed.average, tokens: speed.tokens,
+    ...(trace ? { trace } : {}),
     elapsedMs: speed.elapsedMs, streaming: speed.streaming,
     ...(finite(speed.totalOutputTokens) && speed.totalOutputTokens >= speed.tokens
       ? { totalOutputTokens: speed.totalOutputTokens } : {}),
@@ -259,6 +254,7 @@ export function recordTokenSpeed(
     lastReport: null,
     speedOffsetMs: offset,
     speedElapsedMs: speed.elapsedMs,
+    trace: speed.trace ?? (reset ? undefined : history.trace),
     lastHostMeasurement: measured
       ? { elapsedMs: speed.elapsedMs, tokens: speed.tokens, rate: speed.rate }
       : previousMeasurement,

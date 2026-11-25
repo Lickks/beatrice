@@ -55,3 +55,11 @@ describe('capImportedToolResultContent', () => {
     expect(capImportedToolResultContent('tool_result', { text: huge })).toEqual({ text: huge });
   });
 });
+
+it('keeps a structured diagnostic after live persistence truncation', async () => {
+  const { extractToolResultDiagnostics } = await import('@cindy/maker-shared/tool-result-compaction');
+  const raw = JSON.stringify({ message: 'details '.repeat(2048), errorCode: 'BROWSER_NOT_CONNECTED' });
+  const capped = capToolResultTextForPersist(raw);
+  expect(capped.length).toBeLessThanOrEqual(TOOL_RESULT_PERSIST_CONTENT_LIMIT);
+  expect(extractToolResultDiagnostics(capped)).toEqual({ errorCode: 'BROWSER_NOT_CONNECTED' });
+});

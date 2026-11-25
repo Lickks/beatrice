@@ -302,7 +302,8 @@ describe('db worker tx handlers', () => {
           ['plain', largeText, 'tool-1'],
           ['missing-id', largeText, null],
           ['orphan', largeText, 'missing'],
-          ['structured', JSON.stringify({ ok: true, output: largeText }), 'tool-2'],
+          ['structured', JSON.stringify({ ok: false, errorCode: 'ACT_INVALID_REQUEST', output: largeText }), 'tool-2'],
+          ['quoted-code', JSON.stringify({ output: 'BROWSER_NOT_CONNECTED' }), 'tool-2'],
           ['media', mediaContent, 'tool-3'],
           ['malformed', malformedStructured, 'tool-4'],
           ['media-like-text', mediaLikePlainText, 'tool-5'],
@@ -360,6 +361,8 @@ describe('db worker tx handlers', () => {
             version: 1,
             originalBytes: Buffer.byteLength(originalContent),
             compactedAt: 500,
+            ...(id === 'structured' ? { diagnostics: { ok: false, errorCode: 'ACT_INVALID_REQUEST' } } : {}),
+            ...(id === 'media' ? { diagnostics: { ok: true } } : {}),
           });
         }
         expect(JSON.parse(rows.find((row) => row.id === 'small')!.content)).toEqual({

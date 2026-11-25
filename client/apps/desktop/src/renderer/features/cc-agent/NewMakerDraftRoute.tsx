@@ -102,8 +102,7 @@ import {
 } from '../../../shared/awbProfile';
 import { getBranchName } from '../../../shared/managedWorktreeBranches';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
-import { useChatContentWidth } from '@/hooks/useChatWidthPreference';
-import { useProportionalWidth } from '@/hooks/useProportionalWidth';
+import { STANDARD_CHAT_MESSAGE_WIDTH, useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import * as sessionService from '@/lib/sessionService';
 import { sessionsStore } from '@/lib/sessionsStore';
@@ -678,12 +677,11 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
   const handledDialogueTargetRequestRef = useRef<string | null>(null);
   const modePickerSelectionSeqRef = useRef(0);
   const defaultProjectRequest = useRef<{ key: string; previous: string | null; seq: number; applied: boolean } | null>(null);
-  // 首参 914=内容封顶宽(→ inputWidth 封顶 934):大屏留出左右呼吸空间,不再顶满全宽;
+  // 标准模式与运行中的对话共享内容上限，宽屏模式按可用宽度计算。
   // 与进行中对话页(CCAgentSessionView 同传 914)一致,发送首条消息时输入框宽度不跳变。
   // minWidth=640:小屏兜一个体面下限(与对话页对称);窄于下限时 hook 自动回落成
   // "填满容器",不溢出。
-  const maxChatWidth = useChatContentWidth();
-  const { containerRef, inputWidth } = useProportionalWidth(maxChatWidth, { minWidth: 640 });
+  const { containerRef, inputWidth } = useProportionalWidth(STANDARD_CHAT_MESSAGE_WIDTH, { minWidth: 640 });
   // The available rail can shrink when either sidebar opens while the
   // viewport itself remains wide. Keep the draft layout responsive to that
   // actual content width rather than relying on viewport breakpoints.
@@ -5305,8 +5303,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
           <div
             className={cn("relative flex w-full flex-col items-start", floating && "mt-auto")}
             // 与进行中对话页同源:内容列宽度跟随 useProportionalWidth 算出的
-            // inputWidth(封顶 914+20=934px,见 hook 首参),不再死锁 800——大屏留出
-            // 左右呼吸空间、窄屏自适应收窄,且发送后同一个 ChatInput 无宽度跳变。
+            // inputWidth 给两侧留白，窄栏按可用宽度收窄。
             // inputWidth 由 useLayoutEffect 同步量出
             // (paint 前已就绪);极端未量到(0)时回落旧默认 800,不放大到全宽。
             style={{ maxWidth: inputWidth || 800 }}

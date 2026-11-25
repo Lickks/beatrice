@@ -1,7 +1,7 @@
 import type { MouseEventHandler } from 'react';
-import { forwardRef } from 'react';
+import { forwardRef, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check } from 'lucide-react';
+import { ArrowUp, Check, Clock } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -16,6 +16,8 @@ interface SendButtonProps {
   ariaLabel?: string;
   /** Save reuses the send button shell while queue content is edited in the composer. */
   action?: 'send' | 'save';
+  /** Alternate action previewed by the running-turn delivery menu. */
+  alternateGlyph?: 'steer' | 'queue' | null;
   /** CREATE AGENT 首页按 Figma 185:2724 使用独立私有 token。 */
   visualVariant?: 'default' | 'create-agent';
 }
@@ -47,17 +49,39 @@ export const SendButton = forwardRef<HTMLButtonElement, SendButtonProps>(functio
     highlighted = false,
     ariaLabel,
     action = 'send',
+    alternateGlyph = null,
     visualVariant = 'default',
   },
   ref,
 ) {
   const { t } = useTranslation();
   const isCreateAgentVariant = visualVariant === 'create-agent';
+  const currentAction = isStreaming ? 'stop' : action;
+  const pressedAction = useRef<typeof currentAction | null>(null);
+  const showAlternate = Boolean(alternateGlyph) && action === 'send' && !isStreaming;
+  const lastAlternateGlyph = useRef<'steer' | 'queue'>('steer');
+  if (alternateGlyph) lastAlternateGlyph.current = alternateGlyph;
   return (
     <button
       ref={ref}
+      type="button"
       disabled={disabled}
-      onClick={onClick}
+      data-send-action={currentAction}
+      data-send-alternate={showAlternate || undefined}
+      // The slot stays mounted when a round starts or ends; a press belongs to its original action.
+      onPointerDown={() => { pressedAction.current = currentAction; }}
+      onPointerCancel={() => { pressedAction.current = null; }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (event.repeat) event.preventDefault();
+        else pressedAction.current = currentAction;
+      }}
+      onBlur={() => { pressedAction.current = null; }}
+      onClick={(event) => {
+        const initialAction = pressedAction.current;
+        pressedAction.current = null;
+        if (initialAction === null || initialAction === currentAction) onClick(event);
+      }}
       className={cn(
         // transform 进过渡集:承载 active 按压缩放(DESIGN.md §14.4 按压原型)。
         'flex shrink-0 items-center justify-center rounded-full transition-[color,background-color,transform]',
@@ -80,13 +104,26 @@ export const SendButton = forwardRef<HTMLButtonElement, SendButtonProps>(functio
           className={cn(
             'col-start-1 row-start-1 flex items-center justify-center',
             'transition-[opacity,transform] duration-[var(--motion-fast,150ms)] ease-[var(--motion-ease-out)]',
-            isStreaming ? 'scale-75 opacity-0' : 'scale-100 opacity-100',
+            isStreaming || showAlternate ? 'scale-75 opacity-0' : 'scale-100 opacity-100',
           )}
         >
           {action === 'save' ? (
             <Check className="h-4 w-4" strokeWidth={2.4} />
           ) : (
             <CreateAgentSendIcon />
+          )}
+        </span>
+        <span
+          className={cn(
+            'col-start-1 row-start-1 flex items-center justify-center',
+            'transition-[opacity,transform] duration-[var(--motion-fast,150ms)] ease-[var(--motion-ease-out)]',
+            showAlternate ? 'scale-100 opacity-100' : 'scale-75 opacity-0',
+          )}
+        >
+          {lastAlternateGlyph.current === 'queue' ? (
+            <Clock className="h-4 w-4" strokeWidth={2.4} />
+          ) : (
+            <ArrowUp className="h-4 w-4" strokeWidth={2.4} />
           )}
         </span>
         <span

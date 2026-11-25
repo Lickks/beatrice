@@ -466,3 +466,21 @@ describe('MessageActionBar', () => {
     });
   });
 });
+it('opens the stored trace and its request and reasoning metrics from the token label without a price', () => {
+  render(
+    <MessageActionBar copyText="historical reply" hovered align="left"
+      turnUsageDetails={{
+        inputTokens: 100, outputTokens: 100, cacheReadTokens: 0, cacheCreateTokens: 0,
+        totalTokens: 200, cacheHitRate: null,
+        trace: {
+          durationMs: 2_000, requests: 2, speed: [[1_000, 33], [2_000, 55]],
+          marks: [[1_000, 10, 1], [2_000, 50, 1]], reportedOutputTokens: 100,
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'chat.messageActionBar.turnTokens' }));
+  expect(screen.getByTestId('turn-generation-trace')).toBeTruthy();
+  expect(screen.getByTestId('turn-thinking-share')).toBeTruthy();
+  expect(screen.getByText('usageDetails.traceRequests')).toBeTruthy();
+});

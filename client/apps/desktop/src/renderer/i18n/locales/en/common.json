@@ -636,13 +636,13 @@
         "classic": "Classic",
         "failed": "Could not change the Dock icon."
       },
-      "conversationWidth": "Conversation width",
-      "conversationWidthOptions": {
-        "default": "Default",
+      "chatLayout": {
+        "label": "Chat layout",
         "standard": "Standard",
-        "wide": "Wide"
+        "wide": "Wide",
+        "width": "Content width",
+        "hint": "A share of the space between the chat margins. Narrow panes adjust automatically."
       },
-      "conversationWidthReset": "Reset",
       "title": "Appearance",
       "modeLabel": "Appearance Mode",
       "sidebarAndPanels": "Sidebar & panels",
@@ -4972,6 +4972,7 @@
     "limitRejected": "Plan limit reached; requests may be rejected",
     "limitWarning": "Approaching plan limit",
     "extraUsageUtilization": "Extra usage used {{percent}}%",
+    "extraUsageCredits": "Extra usage: {{credits}} credits",
     "extraUsageUnused": "No extra usage yet",
     "extraUsageEnabled": "Extra usage enabled",
     "sharedNodeNote": "Shared node subscription",
@@ -4998,6 +4999,10 @@
     "weekly": "Wk {{percent}}%"
   },
   "usageDetails": {
+    "traceChartLabel": "Generation speed and reasoning per request this turn",
+    "traceRequests": "Requests this turn: {{requests}}",
+    "traceThinkingShare": "Reasoning: {{share}} of output",
+    "traceThinkingTokens": "Reasoning: {{thinking}} tokens",
     "durationSeconds": "{{value}}s",
     "durationMinutesSeconds": "{{minutes}}m {{seconds}}s",
     "durationHoursMinutes": "{{hours}}h {{minutes}}m",
@@ -5151,6 +5156,12 @@
         "sideChat": "Side chat"
       },
       "sideChat": {
+        "origin": "This conversation started in a side chat.",
+        "originNamed": "This conversation started in a side chat from “{{title}}”.",
+        "originUnavailable": "This conversation started in a side chat. The original task is unavailable.",
+        "returnToSideChat": "Back to side chat",
+        "reopenSideChat": "Reopen side chat",
+        "reopenFailed": "Could not open the side chat. Try again.",
         "derivedFrom": "Alongside: {{title}}",
         "derivedFromUnknown": "Alongside the current task",
         "saveToSidebar": "Save to sidebar",
@@ -6098,6 +6109,15 @@
       "connect": "Open Settings",
       "sendBlocked": "Source disconnected — switch or reconnect a source to send"
     },
+    "sendDelivery": {
+      "menuAria": "How to send this message",
+      "queueHint": "After this reply",
+      "steerHint": "At the next step",
+      "setDefault": "Set as default",
+      "nowDefault": "Now the default",
+      "switchToSteer": "Steer by default",
+      "switchToQueue": "Queue by default"
+    },
     "sendButton": {
       "steer": "Steer",
       "steerTooltip": "Click to steer, or use {{shortcut}} to send.",
@@ -6904,6 +6924,8 @@
       }
     },
     "runningStatus": {
+      "lastRequestRate": "Last request average",
+      "thinkingShare": "Reasoning",
       "currentRate": "Latest speed",
       "waitingSample": "Sampling",
       "averageRate": "Turn average",

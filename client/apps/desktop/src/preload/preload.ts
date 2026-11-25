@@ -5749,6 +5749,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onProvidersChanged: fanOutMakerProvidersChanged,
 
     mcpApps: (sessionId: string, input: unknown): Promise<unknown> => ipcRenderer.invoke('maker:mcp-apps:v1', sessionId, input),
+    onMcpAppComposerAdd: (listener: (input: { sessionId: string; ticket: string; resourceKey: string }) => void) => {
+      const channel = 'maker:mcp-app-composer-add';
+      const handle = (_event: Electron.IpcRendererEvent, input: { sessionId: string; ticket: string; resourceKey: string }) => listener(input);
+      ipcRenderer.on(channel, handle);
+      return () => ipcRenderer.removeListener(channel, handle);
+    },
     // 自定义 MCP 服务器配置 CRUD（可选 bearer token 另走通用 safeStorage IPC，不经这里）。
     listCustomMcpServers: (): Promise<{
       servers: import('../shared/customMcp').CustomMcpConfig[];
