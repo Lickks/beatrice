@@ -83,6 +83,7 @@ import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { InboxSnoozeDialog, InboxSnoozeMenu } from '../inbox/InboxSnooze';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { refreshSnoozedInbox, useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
+import { useInboxIssuePrefetch, type InboxPrefetchIntent } from '../inbox/useInboxIssuePrefetch';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
@@ -352,6 +353,8 @@ const InboxRow = memo(function InboxRow({
   selected,
   compact,
   onSelect,
+  onPrefetch,
+  cancelPrefetch,
   onContextMenu,
   actions,
   activity,
@@ -365,6 +368,8 @@ const InboxRow = memo(function InboxRow({
   /** 这条任务上数字员工的状态；时间旁出「正在工作 / 排队中」（只给徽标，不弹悬停卡，照 Multica） */
   activity?: IssueActivity;
   onSelect: (item: InboxItem) => void;
+  onPrefetch: (item: InboxItem, anchor: HTMLElement, intent: InboxPrefetchIntent) => void;
+  cancelPrefetch: (anchor: HTMLElement, intent: InboxPrefetchIntent) => void;
   onContextMenu: (item: InboxItem, event: MouseEvent) => void;
   actions: RowActions;
   t: T;
@@ -394,6 +399,16 @@ const InboxRow = memo(function InboxRow({
       data-testid="inbox-row"
       aria-current={selected || undefined}
       onClick={() => onSelect(item)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') onPrefetch(item, e.currentTarget, 'pointer');
+      }}
+      onPointerLeave={(e) => cancelPrefetch(e.currentTarget, 'pointer')}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) onPrefetch(item, e.currentTarget, 'focus');
+      }}
+      onBlur={(e) => {
+        if (e.target === e.currentTarget) cancelPrefetch(e.currentTarget, 'focus');
+      }}
       onKeyDown={(e) => {
         // 行内按钮（标已读 / 归档）自己处理回车和空格，不当成选中这一行
         if (e.target !== e.currentTarget) return;
@@ -856,6 +871,7 @@ function InboxBody() {
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
   const scope = `${spaceId}:${view}:${navKey}`;
+  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useInboxIssuePrefetch(scope, viewerId);
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
   useLayoutEffect(() => {
     if (preserveTabNavigation.current) {
@@ -957,12 +973,23 @@ function InboxBody() {
   const previousItem = previous?.key !== requestedKey ? visible.find((item) => groupKey(item) === previous?.key) : undefined;
   const shown = detailReady ? requested : previousItem ?? null;
   const shownKey = shown ? groupKey(shown) : '';
+  const prefetchRow = useCallback((item: InboxItem, anchor: HTMLElement, intent: InboxPrefetchIntent) => {
+    if (groupKey(item) === shownKey || !item.issue_id || detailGoalId(item)) {
+      cancelPrefetch();
+      return;
+    }
+    schedulePrefetch(item.issue_id, item.landing?.kind === 'comment' ? item.landing.id : undefined, anchor, intent);
+  }, [shownKey, schedulePrefetch, cancelPrefetch]);
   const shownSelection = shownKey && detailReady && requestedLanding ? requestedLanding : previous?.key === shownKey ? previous : null;
   const landing = shownSelection ? shownSelection.landing : shown?.landing;
   const landingAttempt = shownSelection?.attempt;
   const shownGoal = detailGoalId(shown);
   const canActOnShown = !!shown && (!isRetained || groupKey(shown) !== requestedKey);
   useTeamEvents((event) => {
+    if (event.type === 'project_access:changed' || event.type === 'reset'
+        || (event.space_id === spaceId && (event.type === 'member:removed' || event.type === 'space:deleted'))) {
+      cancelPrefetch();
+    }
     const payload = event.payload as { issue_id?: string; reason?: string } | undefined;
     const reason = payload?.reason;
     if (view === 'inbox' && event.type === 'inbox:batch' && event.space_id === spaceId
@@ -1045,6 +1072,7 @@ function InboxBody() {
   };
 
   const select = (item: InboxItem) => {
+    cancelPrefetch();
     setRetained(null);
     const key = groupKey(item);
     setRequestedKey(key);
@@ -1238,6 +1266,8 @@ function InboxBody() {
       selected={groupKey(item) === shownKey}
       compact={compact}
       onSelect={select}
+      onPrefetch={prefetchRow}
+      cancelPrefetch={cancelPrefetch}
       onContextMenu={openRowMenu}
       actions={actions}
       activity={item.issue_id ? activeIssueIds.get(item.issue_id) : undefined}

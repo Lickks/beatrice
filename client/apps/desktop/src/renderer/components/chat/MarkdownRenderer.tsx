@@ -57,6 +57,7 @@ import {
 } from './rehypeStreamWordFade';
 import { repairStreamingMarkdown, findUnterminatedFenceBody } from './repairStreamingMarkdown';
 import { StreamingMarkdownChunk } from './StreamingMarkdownChunk';
+import { commentMarkdownOptions } from './commentMarkdownCache';
 import { splitStreamingMarkdownChunks } from './streamingMarkdownChunks';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useStreamFadeEnabled } from '@/hooks/useStreamFadePreference';
@@ -400,6 +401,8 @@ const previewSafeUrlTransform: UrlTransform = (url, key) => {
 interface MarkdownRendererProps {
   /** Assistant bodies only: decode cindy-ui component fences before Markdown. */
   renderRichAnswers?: boolean;
+  /** Cache parsed Markdown for settled Team task comments across mounts. */
+  cacheStaticComment?: boolean;
   /** F1: session cwd used to resolve relative paths in markdown links.
    *  Stable per-session — only changes on session switch (parent remount). */
   workingDir: string;
@@ -1860,6 +1863,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   renderCodeBlock,
   extraRemarkPlugins,
   renderRichAnswers,
+  cacheStaticComment = false,
 }: MarkdownRendererProps) {
   const backend = useConversationMessageBackend();
   renderLink ??= backend?.renderLink;
@@ -2159,6 +2163,10 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
     ],
   );
 
+  const staticContent = cacheStaticComment && !progressive && !backend && !allowPrivilegedLinks && !emitSourceLines
+    ? commentMarkdownOptions(renderedContent, remarkPlugins, REHYPE_PLUGINS, extraRemarkPlugins)
+    : { source: renderedContent, remarkPlugins, rehypePlugins: REHYPE_PLUGINS };
+
   return (
     <div className="msg-markdown select-text">
       {progressive ? (
@@ -2180,13 +2188,13 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         ))
       ) : (
         <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={REHYPE_PLUGINS}
+          remarkPlugins={staticContent.remarkPlugins}
+          rehypePlugins={staticContent.rehypePlugins}
           components={components}
           urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}
           skipHtml
         >
-          {renderedContent}
+          {staticContent.source}
         </ReactMarkdown>
       )}
       {lightboxSrc &&

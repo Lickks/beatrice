@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -262,6 +262,63 @@ describe('InboxPage', () => {
         </MemoryRouter>
       </TeamQueryProvider>,
     );
+
+  it('preloads only the notification the cursor stays on, then reuses those reads on open', async () => {
+    const rows = [
+      item({ issue_title: 'Passed over', landing: { kind: 'comment', id: 'c1' } }),
+      item({ id: 'n2', issue_id: 'i2', issue_title: 'Read next', landing: { kind: 'comment', id: 'c2' } }),
+    ];
+    api.get.mockImplementation(async (path: string) => path.includes('/issues/i2') ? [] : rows);
+    renderPage();
+    await waitFor(() => expect(screen.getByText('Read next').closest('[data-virtuoso-stub]')).toBeTruthy());
+    const [first, second] = screen.getAllByTestId('inbox-row');
+    const point = (row: HTMLElement) => {
+      const event = createEvent.pointerOver(row);
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      fireEvent(row, event);
+    };
+    const issueReads = () => api.get.mock.calls.map(([path]) => path).filter((path) => /^\/team\/v1\/issues\//.test(path));
+    vi.useFakeTimers();
+    try {
+      point(first);
+      await act(() => vi.advanceTimersByTimeAsync(80));
+      fireEvent.pointerOut(first, { relatedTarget: second });
+      point(second);
+      await act(() => vi.advanceTimersByTimeAsync(120));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(issueReads()).toEqual(['/team/v1/issues/i2', '/team/v1/issues/i2/timeline/thread/c2']);
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(second);
+    await screen.findByTestId('issue-detail');
+    expect(issueReads().filter((path) => path === '/team/v1/issues/i2')).toHaveLength(1);
+    expect(issueReads().filter((path) => path.endsWith('/timeline/thread/c2'))).toHaveLength(1);
+  });
+
+  it('preloads a keyboard-focused notice after the delay and clears a pending read on access changes', async () => {
+    api.get.mockResolvedValue([
+      item({ issue_title: 'Focused', landing: { kind: 'comment', id: 'c1' } }),
+      item({ id: 'n2', issue_id: 'i2', issue_title: 'Other task', landing: { kind: 'comment', id: 'c2' } }),
+    ]);
+    renderPage();
+    await waitFor(() => expect(screen.getByText('Focused').closest('[data-virtuoso-stub]')).toBeTruthy());
+    const [first, second] = screen.getAllByTestId('inbox-row');
+    vi.useFakeTimers();
+    try {
+      act(() => first.focus());
+      await act(() => vi.advanceTimersByTimeAsync(120));
+      act(() => second.focus());
+      act(() => events.handler({ type: 'project_access:changed', space_id: 's1' }));
+      await act(() => vi.advanceTimersByTimeAsync(120));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1');
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline/thread/c1');
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/issues/i2');
+    expect(api.post).not.toHaveBeenCalled();
+  });
 
   it('preloads the default archive page after opening inbox without loading snoozed', async () => {
     api.get.mockImplementation(async (path: string) => {

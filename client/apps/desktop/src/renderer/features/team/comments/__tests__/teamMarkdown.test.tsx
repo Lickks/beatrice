@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as commentCache from '@/components/chat/commentMarkdownCache';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../../api', async (orig) => {
@@ -68,6 +70,42 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     const code = container.querySelector('pre');
     expect(code?.querySelector('br')).toBeNull();
     expect(code?.textContent).toContain('a\nb');
+  });
+
+  it('reuses the rendered tree across comment mounts, preserving code and mentions and respecting edits and account switches', () => {
+    const options = vi.spyOn(commentCache, 'commentMarkdownOptions');
+    const content = '复核材料。'.repeat(300)
+      + '\n\n[@Eve](mention://employee/e1)\n\n```ts\nconst value = 1;\n```';
+    const mount = (text: string) => render(
+      <IssueCatalogProvider spaceId="s1"><TeamMarkdown content={text} cacheStaticComment /></IssueCatalogProvider>,
+    );
+    const used = () => options.mock.results.at(-1)?.value.source;
+    try {
+      setDataOwnerGeneration('alice');
+      const first = mount(content);
+      expect(first.container.querySelector('pre')?.textContent).toContain('const value = 1;');
+      expect(first.container.querySelector('[data-mention]')?.textContent).toBe('@Eve');
+      expect(used()).not.toBe('');
+      first.unmount();
+
+      const reopened = mount(content);
+      expect(used()).toBe('');
+      expect(reopened.container.querySelector('pre')?.textContent).toContain('const value = 1;');
+      expect(reopened.container.querySelector('[data-mention]')?.textContent).toBe('@Eve');
+      reopened.unmount();
+
+      const edited = mount(content.replace('value = 1', 'value = 2'));
+      expect(used()).not.toBe('');
+      expect(edited.container.querySelector('pre')?.textContent).toContain('const value = 2;');
+      edited.unmount();
+
+      setDataOwnerGeneration('bob');
+      mount(content);
+      expect(used()).not.toBe('');
+    } finally {
+      options.mockRestore();
+      setDataOwnerGeneration(null);
+    }
   });
 
   it('opens Markdown, HTML and referenced images in the order the reader sees them', async () => {
