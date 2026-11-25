@@ -165,7 +165,8 @@ function classifyLocalCandidate(
   headingId?: string,
 ): MarkdownTarget {
   const knownPath = resolveKnownLocalFileHref(href, files);
-  const lineInfo = headingId === undefined ? splitLocalLineSuffix(originalHref) : {};
+  const lineInfo: Pick<ParsedLineSuffix, 'line' | 'column'> =
+    headingId === undefined ? splitLocalLineSuffix(originalHref) : {};
   if (knownPath) {
     return {
       kind: 'resolved-local',

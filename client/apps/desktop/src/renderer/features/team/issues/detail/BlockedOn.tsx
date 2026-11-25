@@ -81,7 +81,7 @@ export function BlockersSection({ issue, onAdd, onRemove }: {
     <section aria-label={t('blocked.waiting')}>
       <SidebarSectionHeader title={t('blocked.waiting')} count={blockers.length} open={open}
         onToggle={() => setOpen((value) => !value)}
-        actions={<Button size="xs" variant="ghost" aria-label={t('blocked.addDependency')} onClick={onAdd}><Plus size={14} /></Button>} />
+        actions={<Button size="xs" tone="quiet" aria-label={t('blocked.addDependency')} onClick={onAdd}><Plus size={14} /></Button>} />
       {open && blockers.map((blocker) => (
         <div key={blocker.issue_id} className="flex min-w-0 items-center gap-1 px-2">
           <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left text-xs hover:underline"
@@ -89,7 +89,7 @@ export function BlockersSection({ issue, onAdd, onRemove }: {
             {blocker.identifier} {blocker.title}
             <span className="ml-1 text-muted-foreground">{catalog.status(blocker.status)?.name}</span>
           </button>
-          <Button size="xs" variant="ghost" aria-label={t('blocked.removeDependency', { id: blocker.identifier })}
+          <Button size="xs" tone="quiet" aria-label={t('blocked.removeDependency', { id: blocker.identifier })}
             onClick={() => onRemove(blocker.issue_id)}><X size={13} /></Button>
         </div>
       ))}

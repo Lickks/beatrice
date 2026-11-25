@@ -53,7 +53,7 @@ describe('unblock helpers', () => {
   it('describes who / what or the waited issue', () => {
     expect(unblockText(t, null)).toBe('');
     expect(unblockText(t, { owner_type: 'member', owner_id: 'u2', owner_name: 'Bob', ask: '给密码' })).toBe('blocked.onOwner|Bob|给密码');
-    expect(unblockText(t, { issue_id: 'i9', identifier: 'ACM-9', title: 'API' })).toBe('blocked.onIssue|ACM-9');
+    expect(unblockText(t, { issues: [{ issue_id: 'i9', identifier: 'ACM-9', title: 'API', status: 'todo' }] })).toBe('blocked.onIssue|ACM-9');
   });
 
   it('builds the PATCH payload only when both who and what are filled', () => {
@@ -77,7 +77,7 @@ describe('BlockedOnLine', () => {
   it('links to the waited issue', () => {
     render(
       <MemoryRouter>
-        <BlockedOnLine issue={issue({ unblock: { issue_id: 'i9', identifier: 'ACM-9', title: 'API', status: 'todo' } })} />
+        <BlockedOnLine issue={issue({ unblock: { issues: [{ issue_id: 'i9', identifier: 'ACM-9', title: 'API', status: 'todo' }] } })} />
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button'));
@@ -87,7 +87,7 @@ describe('BlockedOnLine', () => {
   it('shows the waited issue title after its number', () => {
     render(
       <MemoryRouter>
-        <BlockedOnLine issue={issue({ unblock: { issue_id: 'i9', identifier: 'ACM-9', title: 'API' } })} />
+        <BlockedOnLine issue={issue({ unblock: { issues: [{ issue_id: 'i9', identifier: 'ACM-9', title: 'API', status: 'todo' }] } })} />
       </MemoryRouter>,
     );
     expect(screen.getByRole('button').textContent).toContain('API');
@@ -96,7 +96,7 @@ describe('BlockedOnLine', () => {
   it('is hidden when not blocked or not specified', () => {
     const { container } = render(
       <MemoryRouter>
-        <BlockedOnLine issue={issue({ status: 'todo', unblock: { issue_id: 'i9', identifier: 'ACM-9' } })} />
+        <BlockedOnLine issue={issue({ status: 'todo', unblock: { issues: [{ issue_id: 'i9', identifier: 'ACM-9', title: 'API', status: 'todo' }] } })} />
         <BlockedOnLine issue={issue({ unblock: null })} />
       </MemoryRouter>,
     );

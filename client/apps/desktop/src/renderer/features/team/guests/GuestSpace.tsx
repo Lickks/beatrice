@@ -166,10 +166,10 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => subscribe(issue.subscribed ? 'unsubscribe' : 'subscribe')}>
                     {t(issue.subscribed ? 'guest.unsubscribe' : 'guest.subscribe')}
                   </Button>
-                  {issue.subscribed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => subscribe('subtree')}>
+                  {issue.subscribed && <Button size="sm" tone="quiet" disabled={busy} onClick={() => subscribe('subtree')}>
                     {t('guest.unsubscribeSubtree')}
                   </Button>}
-                  {issue.can_undo_unsubscribe && <Button size="sm" variant="ghost" disabled={busy} onClick={() => subscribe('undo')}>
+                  {issue.can_undo_unsubscribe && <Button size="sm" tone="quiet" disabled={busy} onClick={() => subscribe('undo')}>
                     {t('guest.undoUnsubscribe')}
                   </Button>}
                 </div>}>
@@ -181,23 +181,23 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                         <p className="whitespace-pre-wrap break-words">
                           {entry.content.replace(/\[(@?[^\]]+)\]\(mention:\/\/member\/[\w-]+\)/g, '$1')}
                         </p>
-                        {entry.attachments.map((file) => <Button key={file.id} size="sm" variant="ghost"
+                        {entry.attachments.map((file) => <Button key={file.id} size="sm" tone="quiet"
                           className="min-w-0 max-w-full" title={file.filename} onClick={() => void act(() => teamApi.saveBlob(file.blob_id, file.filename))}>
                           <span className="truncate">{file.filename}</span>
                         </Button>)}
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {entry.reactions.map((reaction) => <Button key={reaction.emoji} size="sm" variant="ghost"
+                          {entry.reactions.map((reaction) => <Button key={reaction.emoji} size="sm" tone="quiet"
                             disabled={busy} aria-pressed={reaction.mine} onClick={() => react(entry.id, reaction.emoji, !reaction.mine)}>
                             {reaction.emoji} {reaction.count}
                           </Button>)}
                           <EmojiPicker onPick={(emoji) => react(entry.id, emoji, true)} trigger={
-                            <Button size="sm" variant="ghost" disabled={busy} aria-label={t('guest.react')}><SmilePlus size={16} /></Button>
+                            <Button size="sm" tone="quiet" disabled={busy} aria-label={t('guest.react')}><SmilePlus size={16} /></Button>
                           } />
                           {entry.mine && <>
-                            <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+                            <Button size="sm" tone="quiet" disabled={busy} onClick={() => {
                               setEditing({ id: entry.id, revision: entry.revision }); setComment(entry.content);
                             }}>{t('guest.edit')}</Button>
-                            <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+                            <Button size="sm" tone="quiet" disabled={busy} onClick={() => {
                               if (!window.confirm(t('guest.confirmDelete'))) return;
                               void act(async () => {
                                 await teamApi.del(commentPath(entry.id));
@@ -251,9 +251,9 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
             {progress.data && <div className="mb-4 max-w-4xl"><ProjectProgress data={progress.data} dueDate={null} /></div>}
             {progress.isError && <LoadFailed message={t('guest.loadFailed')} onRetry={() => void progress.refetch()} />}
             <div className="mb-3 flex gap-2">
-              <Button size="sm" variant={activityPage === 'issues' ? 'secondary' : 'ghost'}
+              <Button size="sm" variant="secondary" tone={activityPage === 'issues' ? 'default' : 'quiet'}
                 onClick={() => setActivityPage('issues')}>{t('tabs.issues', { ns: 'teamProjects' })}</Button>
-              <Button size="sm" variant={activityPage === 'activity' ? 'secondary' : 'ghost'}
+              <Button size="sm" variant="secondary" tone={activityPage === 'activity' ? 'default' : 'quiet'}
                 onClick={() => setActivityPage('activity')}>{t('tabs.activity', { ns: 'teamProjects' })}</Button>
             </div>
           </>}
@@ -270,7 +270,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                   </Link>
                 </li>)}
                 {!activity.data.entries.length && <li>{t('activity.empty', { ns: 'teamProjects' })}</li>}
-                {activity.data.next_cursor && <li><Button size="sm" variant="ghost" onClick={() =>
+                {activity.data.next_cursor && <li><Button size="sm" tone="quiet" onClick={() =>
                   setBefore(activity.data!.next_cursor!)}>{t('activity.more', { ns: 'teamProjects' })}</Button></li>}
               </ul>
           ) : <>

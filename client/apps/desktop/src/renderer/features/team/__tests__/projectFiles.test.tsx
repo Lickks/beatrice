@@ -193,7 +193,7 @@ describe('ProjectFilesPage', () => {
     renderAt(`/team/s1/projects/p1/files?resource=${resource}`);
     fireEvent.click(await screen.findByRole('button', { name: 'files.downloadZip' }));
     await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/archive?path=reports`, 'reports.zip', expect.objectContaining({ signal: expect.any(AbortSignal) })));
-    fireEvent.click(screen.getByRole('button', { name: 'files.download', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'files.download' }));
     await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith(`${base}/content?path=note.txt`, 'note.txt', expect.objectContaining({ signal: expect.any(AbortSignal) })));
     expect(screen.queryByRole('button', { name: /files.actions/ })).toBeNull();
   });
@@ -253,7 +253,11 @@ describe('ProjectFilesPage', () => {
     try {
       const rows = await screen.findAllByTestId('project-file');
       expect(api.post).not.toHaveBeenCalled();
-      act(() => deliver([{ target: rows[1], isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      const rect = rows[1].getBoundingClientRect();
+      act(() => deliver([{
+        target: rows[1], isIntersecting: true, intersectionRatio: 1,
+        boundingClientRect: rect, intersectionRect: rect, rootBounds: null, time: 0,
+      }], {} as IntersectionObserver));
       expect(api.post).toHaveBeenNthCalledWith(1, `${base}/sizes`, { paths: ['visible.txt'] });
       await act(async () => { finishVisible({ sizes: { visible: 7 } }); });
       expect(within(rows[1]).getByText('7 B')).toBeTruthy();

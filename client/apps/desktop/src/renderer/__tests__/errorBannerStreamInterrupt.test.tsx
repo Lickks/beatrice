@@ -145,7 +145,7 @@ describe('structured provider guidance', () => {
   it.each(['live', 'history'])('keeps diagnostic-only fields folded in %s', (surface) => {
     const error = '502: {"input":{"message":"request body"},"url":"https://debug.example.com"}';
     render(surface === 'live'
-      ? createElement(ErrorBanner, { error, onRetry: vi.fn(), agentKind: 'claude-code' })
+      ? createElement(ErrorBanner, { error, onRetry: vi.fn(), agentKind: 'cc' })
       : createElement(ErrorMessageCard, { message: error }));
 
     expect(screen.queryByText(/request body/)).toBeNull();

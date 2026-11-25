@@ -20,9 +20,9 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({
-  AwbRemoteHostsSection: ({ renderHeader }: import('react').ComponentProps<
+  AwbRemoteHostsSection: ({ renderHeader }: NonNullable<import('react').ComponentProps<
     typeof import('@/components/settings/AwbRemoteHostsSection').AwbRemoteHostsSection
-  >) => <div>ssh-hosts{renderHeader?.({
+  >>) => <div>ssh-hosts{renderHeader?.({
     toggleManualAdd: vi.fn(),
     hosts: [{ id: 'existing', host: 'existing.example.com', port: 22, user: 'deploy', auth: 'key', projects: [] }],
     loading: false,
