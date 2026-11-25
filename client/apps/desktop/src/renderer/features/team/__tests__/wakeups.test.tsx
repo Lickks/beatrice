@@ -117,6 +117,7 @@ describe('wakeup model', () => {
     const base = { ...emptyDraft('e1', 'Asia/Shanghai', now), instruction: ' go ' };
     expect(buildWakeupInput({ ...base, condition: null }, now)).toEqual({ error: 'missing_condition' });
     expect(buildWakeupInput({ ...base, condition: 'at', instruction: ' ' }, now)).toEqual({ error: 'instruction_invalid' });
+    expect(buildWakeupInput({ ...base, condition: 'at', instruction: '查'.repeat(4_001) }, now)).toEqual({ error: 'instruction_too_long' });
     expect(buildWakeupInput({ ...base, condition: 'at', atPreset: '10m' }, now)).toEqual({
       input: { employee_id: 'e1', instruction: 'go', kind: 'at', mode: 'once', at: new Date(now.getTime() + 600_000).toISOString() },
     });

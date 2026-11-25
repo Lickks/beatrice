@@ -107,17 +107,18 @@
     "close": "關閉"
   },
   "runConfirm": {
-    "confirmAssign": "確認指派",
-    "confirmPromote": "移動並開始",
-    "createWillStart": "建立後 {{name}} 會馬上開始工作。",
-    "createWillStartSquad": "建立後 {{name}} 的隊長會評估並安排任務。",
-    "createParked": "已指派，放在「{{status}}」時不會開始工作。",
-    "suppress": "暫不開始",
+    "confirmAssign": "指派並送出執行",
+    "confirmPromote": "移動並送出執行",
+    "createWillStart": "建立後將為 {{name}} 送出執行。",
+    "createWillStartSquad": "建立後將為 {{name}} 的隊長送出執行。",
+    "createParked": "建立後，這次指派不會觸發執行。",
+    "suppress": "僅指派",
+    "moveOnly": "僅移動",
     "titleAssign": "確認指派？",
     "titlePromote": "現在開始處理？",
-    "assign": "指派給 {{name}}，符合運行條件時會馬上開始。",
-    "assignBatch": "把 {{count}} 個任務指派給 {{name}}，符合運行條件時會馬上開始。",
-    "promote": "移出待規劃後，{{name}} 在符合運行條件時會馬上開始。"
+    "assign": "符合執行條件時，將為 {{name}} 送出一次執行。",
+    "assignBatch": "把 {{count}} 個任務指派給 {{name}}。符合條件的任務會送出執行。",
+    "promote": "移出待規劃後，符合條件時將為 {{name}} 送出執行。"
   },
   "page": {
     "issues": "任務",
@@ -150,7 +151,6 @@
     "empty": "還沒有任務",
     "noMatch": "沒有符合篩選條件的任務",
     "count": "共 {{count}} 條",
-    "emptyDescription": "任務是交給成員或數位員工的一件具體工作。派給數位員工，它就會開始處理。",
     "breakDownWithChat": "用對話拆解需求",
     "breakDownPrompt": "我想完成下面這件事。先問清楚你需要了解的，然後在這個團隊空間裡把它拆成任務："
   },
@@ -283,7 +283,7 @@
     "subIssues": "子任務",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任務",
-    "notFound": "任務不存在或已被刪除。",
+    "notFound": "無法開啟這項任務。請核對連結，或聯絡分享者確認你有存取權限。",
     "conflict": "任務已被他人修改，已加載最新版本，請核對後再改。",
     "pin": "置頂",
     "unpin": "取消置頂",
@@ -507,10 +507,10 @@
     "changeOriginal": "更改原任務"
   },
   "deliverables": {
-    "viewAll": "查看全部 {{count}} 個產物",
-    "overviewTitle": "{{identifier}} 的產物",
-    "summary": "{{count}} 個產物 · {{size}}",
-    "filterLabel": "篩選產物",
+    "viewAll": "查看全部 {{count}} 個交付物",
+    "overviewTitle": "{{identifier}} 的交付物",
+    "summary": "{{count}} 個交付物 · {{size}}",
+    "filterLabel": "篩選交付物",
     "filters": {
       "all": "全部",
       "image": "圖片",
@@ -518,12 +518,12 @@
       "video": "影片",
       "other": "其他"
     },
-    "empty": "沒有此類型的產物",
+    "empty": "沒有此類型的交付物",
     "comment": "留言",
     "locateComment": "定位到留言",
     "linkMissing": "找不到這份交付物",
     "linkLoadFailed": "無法載入交付物的最新版本",
-    "title": "产物",
+    "title": "交付物",
     "version": "第 {{n}} 版"
   },
   "sourceContext": {

@@ -1,29 +1,51 @@
 name: Beatrice macOS candidate
 on:
   push:
-    branches: [task/mac-native-parity]
+    branches: [task/mac-native-parity, task/mac-widgets-activity]
   workflow_dispatch:
     inputs:
       version:
         description: Release version in x.y.z format
         type: string
         required: true
+      live_activity:
+        description: Include the system Live Activity (requires macOS SDK 27.3 or newer)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: ${{ inputs.live_activity && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 45
     env:
       BEATRICE_RELEASE_VERSION: ${{ inputs.version || '2.2.0' }}
       BEATRICE_BUILD_FLAVOR: awb
       AWB_CONTROL_PLANE_URL: http://beatrice.bgintech.local
       XDT_MIGRATION_BASE_REF: HEAD
+      BEATRICE_REQUIRE_LIVE_ACTIVITY: ${{ inputs.live_activity && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Select an Xcode with the macOS Live Activity SDK
+        if: env.BEATRICE_REQUIRE_LIVE_ACTIVITY == '1'
+        run: |
+          sw_vers
+          for xcode in /Applications/Xcode*.app; do
+            developer_dir="$xcode/Contents/Developer"
+            sdk="$(DEVELOPER_DIR="$developer_dir" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" || continue
+            if [[ "$sdk" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] &&
+                (( BASH_REMATCH[1] > 27 || (BASH_REMATCH[1] == 27 && BASH_REMATCH[2] >= 3) )); then
+              echo "Using macOS SDK $sdk from $xcode"
+              echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "macOS SDK $sdk from $xcode"
+          done
+          echo "::error::macOS SDK 27.3 or newer is required to package the system Live Activity."
+          exit 1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
@@ -43,7 +65,7 @@ jobs:
           bun run install:deps
       - name: Check the macOS update executor
         working-directory: client
-        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts
+        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts src/main/agent-island/__tests__/liveActivity.test.ts src/main/agent-island/__tests__/visibleSessionIpcAllPlatforms.test.ts
       - name: Exercise the native macOS bundle replacement and restart
         working-directory: client
         run: bun apps/desktop/scripts/ci/smoke-macos-update.ts

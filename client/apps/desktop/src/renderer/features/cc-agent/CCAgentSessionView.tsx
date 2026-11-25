@@ -1911,6 +1911,7 @@ export function CCAgentSessionView({
   // 按下发送到 agent 推回首个 status 之间,main 侧还在做派发前准备;状态栏先点亮、
   // 计时从按下算起,真实 status 到达后由 handleStatusUpdate 接上同一个起点。
   const showDispatchPending = dispatchPending !== null && !agentStatus.isRunning;
+  const manualCompactionRunning = agentStatus.isRunning && agentStatus.manualCompaction === true;
   const showContinuing = showDispatchPending && dispatchPending.continuationClientId !== undefined;
   const composerStatus = runningWorkflow
     ? runningWorkflow.total > 0
@@ -2997,39 +2998,46 @@ export function CCAgentSessionView({
         // greptile P1)。claude-code 分支继续走 inputCoordinator,不在此通道内。
         // pi 原生压缩不依赖 workingDir,这里不再校验(copilot review)。
         const maker = makerApiForSticky(sourceSessionId);
-        try {
-          const result = await maker.compactSession(sourceSessionId);
-          const accepted = result != null;
-          // 视图换代只抑制提示。发送方仍需要真实受理结果来收尾原会话的草稿。
-          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return accepted;
-          if (result?.noop) {
-            // 良性 noop(上下文太小 / AWB 尚无 resume)或失败信息。
-            const awbCode =
-              result && typeof result === 'object' && 'code' in result
-                ? String((result as { code?: unknown }).code || '')
-                : '';
-            const awbError =
-              result && typeof result === 'object' && 'error' in result
-                ? (result as { error?: unknown }).error
-                : null;
-            if (awbCode === 'no_resume' && typeof awbError === 'string' && awbError.trim()) {
-              toast.warning(awbError);
+        const runCompaction = async (requestId?: string): Promise<boolean> => {
+          try {
+            const result = requestId
+              ? await maker.compactSession(sourceSessionId, undefined, requestId)
+              : await maker.compactSession(sourceSessionId);
+            const accepted = result != null;
+            // 视图换代只抑制提示。发送方仍需要真实受理结果来收尾原会话的草稿。
+            if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return accepted;
+            if (result?.noop) {
+              // 良性 noop(上下文太小 / AWB 尚无 resume)或失败信息。
+              const awbCode =
+                result && typeof result === 'object' && 'code' in result
+                  ? String((result as { code?: unknown }).code || '')
+                  : '';
+              const awbError =
+                result && typeof result === 'object' && 'error' in result
+                  ? (result as { error?: unknown }).error
+                  : null;
+              if (awbCode === 'no_resume' && typeof awbError === 'string' && awbError.trim()) {
+                toast.warning(awbError);
+              } else {
+                toast.info(t('ccAgent.sidebar.sessionMenu.compactNothing'));
+              }
+            } else if (result) {
+              toast.success(t('ccAgent.sidebar.sessionMenu.compactSuccess'));
             } else {
-              toast.info(t('ccAgent.sidebar.sessionMenu.compactNothing'));
+              toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
             }
-          } else if (result) {
-            toast.success(t('ccAgent.sidebar.sessionMenu.compactSuccess'));
-          } else {
+            return accepted;
+          } catch (err) {
+            if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return false;
+            // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
+            log.warn('context compact-session failed', err);
             toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
+            return false;
           }
-          return accepted;
-        } catch (err) {
-          if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
-          // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
-          log.warn('context compact-session failed', err);
-          toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
-        }
-        return;
+        };
+        return await (fromCodexCommand
+          ? makerChatStore.dispatchManualCompaction(sourceSessionId, runCompaction)
+          : runCompaction());
       }
       // 真实 Claude Code:输入协调器的 maker:input:compact(旧行为不变)。
       if (channelNow !== 'claude-input') return;
@@ -3502,7 +3510,10 @@ export function CCAgentSessionView({
         toast.warning(t('chat.errorBanner.codexTurnReconnectRequired'));
         return false;
       }
-      const deliveryMode = opts?.deliveryMode ?? 'queue';
+      const statusAtSend = sessionId ? makerChatStore.getSnapshot(sessionId).agentStatus : null;
+      const deliveryMode = statusAtSend?.isRunning && statusAtSend.manualCompaction
+        ? 'queue'
+        : (opts?.deliveryMode ?? 'queue');
       const navigationRequestVersion =
         !opts?.literalText && matchNavigationCommandName(message)
           ? ++sessionNavigationVersionRef.current
@@ -5153,7 +5164,7 @@ export function CCAgentSessionView({
                     session?.source === 'review' ||
                     awbWorkspaceForeign
                   }
-                  settingsLocked={session?.source === 'review' || Boolean(activeQueueComposerEdit)}
+                  settingsLocked={manualCompactionRunning || session?.source === 'review' || Boolean(activeQueueComposerEdit)}
                   queuePaused={queuePaused}
                   queueExpanded={queueExpanded}
                   onQueueExpandedChange={setQueueExpanded}
@@ -5167,7 +5178,7 @@ export function CCAgentSessionView({
                   onQueueEditBegin={beginQueueComposerEdit}
                   onQueueEditSubmit={submitQueueComposerEdit}
                   onQueueEditCancel={cancelQueueComposerEdit}
-                  onQueueSteer={steerQueuedMessage}
+                  onQueueSteer={manualCompactionRunning ? undefined : steerQueuedMessage}
                   onQueueReorder={moveQueueItem}
                   onQueueInteractionLock={setQueueInteractionLock}
                   onQueueEditLock={setQueueEditLock}

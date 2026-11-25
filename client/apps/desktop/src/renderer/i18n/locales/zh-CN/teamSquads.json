@@ -17,7 +17,7 @@
     "mineEmpty": "你还没有创建小队",
     "noMatch": "没有匹配的小队",
     "loadFailedTitle": "无法加载小队列表",
-    "emptyDescription": "把数字员工和成员编成小队，任务就能整队派出。"
+    "emptyDescription": "把任务指派给小队后，由队长安排。"
   },
   "scope": {
     "mine": "我的",

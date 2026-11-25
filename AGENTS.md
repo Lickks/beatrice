@@ -34,7 +34,6 @@
 
 | 要改什么 | 先读 |
 |---|---|
-| 任何改动，选测试层 | [`测试规范`](docs/guides/测试规范.md) |
 | 藏 / 露出原版 Cindy 功能入口 | [`AWB-隐藏清单`](docs/guides/AWB-隐藏清单.md)，改完同步它 |
 | 隔离、供给、env 注入、resume、审批、凭证 | [`隔离不变量`](docs/guides/隔离不变量.md)，破坏任一条按 P0 |
 | 发版 | [`发版说明`](docs/release/发版说明.md)：打包前所有测试全量跑绿（Server、客户端、lab 验收含周档；桌面验收不用），再写并提交 `CHANGELOG.md` |
@@ -63,8 +62,8 @@
 ## 研发工作流
 
 - **Team（默认）**。数字员工按[研发测试说明](docs/guides/研发测试说明.md)接任务，在任务卡回填方案和验证结果，由工作流交接提测、批测和验收。
-- **Solo**。在当前会话出方案，经用户批准后实施，按[测试规范](docs/guides/测试规范.md)验证，再按本仓 worktree 规则提交、推送并汇报。日常改动跑相关局部检查，达到 L3 / L4 条件时才跑 227 端到端。
-- 两种模式的新增或改动用例按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)入库。收尾写实际验证结果，有新增或变更的验收用例才列编号，未执行的写清阻塞原因和恢复条件。
+- **Solo**。在当前会话出方案，经用户批准后实施。日常跑相关静态检查、单测或组件测试，确实需要真实环境或用户明确要求时，才到 227 跑相关端到端用例。按本仓 worktree 规则提交、推送并汇报。
+- 两种模式的新增或改动用例按[验收用例清单](acceptance/用例清单.md)入库。收尾写实际验证结果，有新增或变更的验收用例才列编号，未执行的写清阻塞原因和恢复条件。
 - 改到 `server/**`（含 admin-ui、`libexec` 脚本）后，收尾写明该功能当前能否在 lab 使用。用户要求马上验时，按[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)部署并核对版本和前置配置。
 - 定时和手动验收按[验收轮 Skill](.agents/skills/beatrice-acceptance-round/SKILL.md)及[远程测试机手册](docs/guides/开发手册-远程测试机.md)执行。
 
@@ -105,7 +104,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 服务端离线包统一在 227 的独立发版检出构建，步骤见[发版说明](docs/release/发版说明.md)。
 - 开发工作区负责构建客户端，产物经 GitLab 同步到测试服务器。客户端测试环境见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)。
 - desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
-- 开发工作区默认跑相关 Server 测试：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。连库用例借 227 的测试 MySQL，需要 root 的相关用例在 227 容器补跑。结构、共用基建、测试基建、schema 或协议改动按[测试规范](docs/guides/测试规范.md#6-横切规则)扩大范围。发版服务端全量统一在 227 跑，见[发版说明](docs/release/发版说明.md#在-227-跑服务端全量)。
+- 开发工作区默认跑相关 Server 测试：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。连库用例借 227 的测试 MySQL，需要 root 的相关用例在 227 容器补跑。涉及服务端目录结构、共用基建、测试基建、schema 或协议时跑服务端全量。发版服务端全量统一在 227 跑，见[发版说明](docs/release/发版说明.md#在-227-跑服务端全量)。
 - 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、周档和整套桌面用例；属于上面列的场景时，在命令里加 `ALLOW_FULL=1` 放行，并在汇报里写明理由
 
 ### 同步到本机
@@ -123,7 +122,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`（`shell: 'gitbash'`）跑[本地启动手册 2.1](docs/guides/开发手册-本地启动.md#21-启动) 的包装命令，等日志出现 `registering maker:* IPC handlers` 再让用户验收
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）
 - 要复现生产链路时用 `devtest` 账号、只开新会话
-- **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，按《测试规范》选层）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断
+- **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（需要端到端验证时传相关用例）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断
 
 ## 查 Cindy 原版
 

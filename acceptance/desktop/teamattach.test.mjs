@@ -1,5 +1,5 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」。
-// 不支持的类型）和产物点开也是预览；D-2030 验产物总览占满窗口和关闭后的焦点。
+// 不支持的类型）和交付物点开也是预览；D-2030 验交付物总览占满窗口和关闭后的焦点。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
 import assert from 'node:assert/strict';
@@ -181,7 +181,7 @@ test(acc.case('D-2089', '```html 代码块工具栏有「重新加载」：点�
   assert.equal(await block.getByRole('button', { name: '重新加载', exact: true }).isDisabled(), true, '看源码时「重新加载」还能点');
 });
 
-test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看全部文件，Esc 回到任务'), async () => {
+test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查看全部文件，Esc 回到任务'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   const ids = [];
@@ -190,13 +190,13 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
     await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `acc 交付 ${offset}`, attachment_ids: ids.slice(offset, offset + 2) } });
   }
   await openIssue(space, issue);
-  const outputs = page.getByRole('region', { name: '产物', exact: true });
+  const outputs = page.getByRole('region', { name: '交付物', exact: true });
   await outputs.getByRole('button', { name: /acc-out-39\.txt/ }).waitFor();
   assert.equal(await outputs.getByRole('button', { name: /acc-out-\d+\.txt/ }).count(), 4);
   assert.equal(await outputs.getByRole('button', { name: /acc-out-00\.txt/ }).count(), 0);
   const viewAll = outputs.getByRole('button', { name: /查看全部/ });
   await viewAll.click();
-  const overview = page.getByRole('dialog', { name: /产物/ });
+  const overview = page.getByRole('dialog', { name: /交付物/ });
   await overview.waitFor();
   const dialogBox = await overview.boundingBox();
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -208,7 +208,7 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
   const file = overview.getByRole('button', { name: /acc-out-39\.txt/ });
   await file.scrollIntoViewIfNeeded();
   const initialScroll = await list.evaluate((el) => el.scrollTop);
-  assert.ok(initialScroll > 0, '产物总览没有滚动');
+  assert.ok(initialScroll > 0, '交付物总览没有滚动');
   await file.click();
   const preview = page.getByRole('dialog', { name: 'acc-out-39.txt', exact: true });
   await preview.waitFor();
@@ -235,12 +235,12 @@ test(acc.case('D-2030', '侧栏只显示最近产物，全窗口总览可查看�
   const open = await layout();
 
   await press(toggle);
-  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'false', '「产物」区没折叠');
-  assert.deepEqual(await layout(), open, '折叠「产物」后右栏内容左右挪了');
+  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'false', '「交付物」区没折叠');
+  assert.deepEqual(await layout(), open, '折叠「交付物」后右栏内容左右挪了');
 
   await press(toggle);
-  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'true', '「产物」区没展开');
-  assert.deepEqual(await layout(), open, '重新展开「产物」后右栏内容左右挪了');
+  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'true', '「交付物」区没展开');
+  assert.deepEqual(await layout(), open, '重新展开「交付物」后右栏内容左右挪了');
 });
 
 test(acc.case('D-1968', '对话：只挂附件、正文留空也能发送；空框粘贴超长文本折成 pasted-text.txt 后同样能发；正文和附件都没有时发送钮不可用'), async () => {

@@ -81,6 +81,7 @@ export function GoalSectionsFields({ value, onChange, autoFocus }: { value: Goal
             </button>
           </TeamTip>
         </h3>
+        <p className="mb-1.5 text-12 text-[var(--text-secondary)]">{t('section.done_whenVisible')}</p>
         <Textarea value={value.done_when} onChange={(done_when) => onChange({ done_when })} rows={3} aria-label={t('section.done_when')} placeholder={t('section.done_whenPlaceholder')} />
       </section>
 

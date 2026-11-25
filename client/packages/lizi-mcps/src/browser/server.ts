@@ -6,22 +6,25 @@ import type { BrowserMcpDeps } from '../types.js';
 import { BrowserToolRegistry } from './tool-registry.js';
 import { registerBrowserTools } from './tools.js';
 import browserWorkflowRules from './prompts/rules/browser-workflow.md?raw';
-import recipeAuthorRules from './prompts/rules/recipe-author.md?raw';
 
 /** key → markdown body. Bundled into list_tools responses ONCE per category. */
 const RULES: Record<string, string> = {
   'browser-workflow': browserWorkflowRules,
-  'recipe-author': recipeAuthorRules,
 };
 
 const D_LIST_TOOLS =
-  '探索浏览器自动化可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
-  '传 category=browser → 返回浏览器操作工具。获取工具名后用 call_tool({name, args}) 执行。' +
-  '跟网页 DOM/JS/站点登录态打交道用这个;要操作桌面 GUI(启动应用、点原生窗口、截图)用 beatrice_computer。' +
-  '回答依赖网页图片内容时，读取图片或用截图查看；正文已足够时直接回答。访问公开站点时，可以先用 siteguide 查看免登录配方。';
+  '传 category=browser 查看浏览器详细用法，涵盖登录交接、批量操作、图片、代理和模式切换。' +
+  '常规操作可直接调用 call_tool。省略 category 返回工具类目。';
 
 const D_CALL_TOOL =
-  '调用具体浏览器自动化工具。先用 list_tools 拿工具名 + 简介;参数错误会返回 JSON Schema 用于自我修正。';
+  '直接用 call_tool({name:"browser", args:{action,…}}) 读网页或操作网页。参数错误会返回 JSON Schema。\n' +
+  '【读】action:"read" 可传 url、最多四个 pages 或现有 targetId，返回网页可见文字。需要看图时用 screenshot。\n' +
+  '【操作】用 open + afterSnapshot:{} 打开页面并获取元素 ref，再用 act 执行 click、type、select 或 press。' +
+  '已知的连续几步可用 batch；复杂操作按需用 list_tools({category:"browser"}) 查详细用法。\n' +
+  '【授权】用户已明确授权的操作直接执行，无需重复确认。下一步超出授权范围时先询问。\n' +
+  '【登录】继续打开登录入口、填写已知的非敏感账号信息，以及本任务主动发起的授权流程生成的设备码。' +
+  '需要私人密码、验证码、扫码或本人授权时，将对应页面交给用户，完成后继续。不要在聊天中索要凭证或填写来源不明的设备码。\n' +
+  '【配方】按需用 siteguide 查询站点配方；编写配方时用 recipeHelp。';
 
 const CATEGORY_ENUM = ['browser'] as const;
 
@@ -91,7 +94,7 @@ function registerCallToolEntry(server: McpServer, registry: BrowserToolRegistry)
     'call_tool',
     D_CALL_TOOL,
     {
-      name: z.string().describe('工具名,从 list_tools 获取(如 browser)'),
+      name: z.string().describe('工具名，浏览器操作传 browser'),
       args: jsonObjectArg('工具参数(JSON 对象)。不确定 schema 时可先传 {} 触发错误反馈。'),
     },
     async ({ name, args }, { signal }) => registry.call(name, args, signal),

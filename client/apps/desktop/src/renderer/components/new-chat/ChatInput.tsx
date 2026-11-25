@@ -8195,7 +8195,7 @@ export function ChatInput({
                             : showStopButton
                               ? defaultDeliveryMode === 'steer'
                                 ? t('newChat.sendButton.steerTooltip', { shortcut: composerSendShortcutLabel })
-                                : composerSendShortcutPreference === 'modifier-enter'
+                                : !onQueueSteer || composerSendShortcutPreference === 'modifier-enter'
                                 ? t('newChat.sendButton.queueTooltipSendMode', {
                                     shortcut: composerSendShortcutLabel,
                                   })

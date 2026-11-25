@@ -157,7 +157,7 @@ export function DingTalkBotGroups({ spaceId, inst, canForget, showDescription = 
         <h4 className="text-13 font-medium">{t('dingtalk.groupsTitle')}</h4>
         <span className="text-12 text-[var(--text-tertiary)]">{groups.length}</span>
       </div>
-      {showDescription && <p className="text-12 leading-5 text-muted-foreground">{t('dingtalk.groupsDescription')}</p>}
+      {showDescription && groups.length > 0 && <p className="text-12 leading-5 text-muted-foreground">{t('dingtalk.groupsDescription')}</p>}
       {active.isLoading ? (
         <p className="text-12 text-muted-foreground">{t('dingtalk.groupsLoading')}</p>
       ) : active.isError ? (

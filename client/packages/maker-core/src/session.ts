@@ -1531,7 +1531,7 @@ export class Session {
   }
 
   /** 手动压缩会话上下文(capability 见 Capabilities.manualCompact)。 */
-  async compactSession(instructions?: string): Promise<ManualCompactResult> {
+  async compactSession(instructions?: string, requestId?: string): Promise<ManualCompactResult> {
     this.ensureActive();
     if (!this.capabilities.manualCompact?.supported) {
       throw new NotSupportedError(
@@ -1551,7 +1551,7 @@ export class Session {
       this.abortRecoveryEpoch += 1;
       this.abortRecoveryScheduledFor = null;
     }
-    return this.handle.compactSession(instructions);
+    return this.handle.compactSession(instructions, requestId);
   }
 
   async getSessionTree(): Promise<SessionTreeSnapshot> {

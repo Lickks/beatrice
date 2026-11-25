@@ -107,17 +107,18 @@
     "close": "关闭"
   },
   "runConfirm": {
-    "confirmAssign": "确认指派",
-    "confirmPromote": "移动并开始",
-    "createWillStart": "创建后 {{name}} 会马上开始工作。",
-    "createWillStartSquad": "创建后 {{name}} 的队长会评估并安排任务。",
-    "createParked": "已指派，放在「{{status}}」时不会开始工作。",
-    "suppress": "暂不开始",
+    "confirmAssign": "指派并提交运行",
+    "confirmPromote": "移动并提交运行",
+    "createWillStart": "创建后将为 {{name}} 提交运行。",
+    "createWillStartSquad": "创建后将为 {{name}} 的队长提交运行。",
+    "createParked": "创建后，这次指派不会触发运行。",
+    "suppress": "仅指派",
+    "moveOnly": "仅移动",
     "titleAssign": "确认指派？",
-    "titlePromote": "现在开始处理？",
-    "assign": "指派给 {{name}}，符合运行条件时会马上开始。",
-    "assignBatch": "把 {{count}} 个任务指派给 {{name}}，符合运行条件时会马上开始。",
-    "promote": "移出待规划后，{{name}} 在符合运行条件时会马上开始。"
+    "titlePromote": "移出待规划？",
+    "assign": "符合运行条件时，将为 {{name}} 提交一次运行。",
+    "assignBatch": "把 {{count}} 个任务指派给 {{name}}。符合条件的任务会提交运行。",
+    "promote": "移出待规划后，符合条件时将为 {{name}} 提交运行。"
   },
   "page": {
     "issues": "任务",
@@ -150,7 +151,6 @@
     "empty": "还没有任务",
     "noMatch": "没有符合筛选条件的任务",
     "count": "共 {{count}} 条",
-    "emptyDescription": "任务是交给成员或数字员工的一件具体工作。派给数字员工，它就会开始处理。",
     "breakDownWithChat": "用对话拆解需求",
     "breakDownPrompt": "我想完成下面这件事。先问清楚你需要了解的，然后在这个团队空间里把它拆成任务："
   },
@@ -283,14 +283,14 @@
     "subIssues": "子任务",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任务",
-    "notFound": "任务不存在或已被删除。",
+    "notFound": "打不开这项任务。请核对链接，或联系分享人确认你有访问权限。",
     "conflict": "任务已被他人修改，已加载最新版本，请核对后再改。",
     "pin": "置顶",
     "unpin": "取消置顶",
     "delete": "删除任务",
     "deleteTitle": "删除这个任务？",
     "deleteDescription": "删除后无法恢复，只想停掉的话把状态改为「已取消」。",
-    "deleteRestricted": "只有创建者、团队空间的 owner 或 admin 能删除这个任务",
+    "deleteRestricted": "只有创建者、团队空间的所有者和管理员能删除这个任务",
     "activity": "动态",
     "addSubIssueInline": "添加子任务",
     "deleted": "已删除 {{id}}",
@@ -507,10 +507,10 @@
     "changeOriginal": "更改原任务"
   },
   "deliverables": {
-    "viewAll": "查看全部 {{count}} 个产物",
-    "overviewTitle": "{{identifier}} 的产物",
-    "summary": "{{count}} 个产物 · {{size}}",
-    "filterLabel": "筛选产物",
+    "viewAll": "查看全部 {{count}} 个交付物",
+    "overviewTitle": "{{identifier}} 的交付物",
+    "summary": "{{count}} 个交付物 · {{size}}",
+    "filterLabel": "筛选交付物",
     "filters": {
       "all": "全部",
       "image": "图片",
@@ -518,12 +518,12 @@
       "video": "视频",
       "other": "其他"
     },
-    "empty": "没有此类型的产物",
+    "empty": "没有此类型的交付物",
     "comment": "评论",
     "locateComment": "定位到评论",
     "linkMissing": "找不到这份交付物",
     "linkLoadFailed": "无法加载交付物的最新版本",
-    "title": "产物",
+    "title": "交付物",
     "version": "第 {{n}} 版"
   },
   "sourceContext": {

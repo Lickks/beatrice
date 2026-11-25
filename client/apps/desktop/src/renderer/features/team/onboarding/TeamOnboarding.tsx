@@ -224,7 +224,6 @@ export function TeamOnboarding() {
     name || t('onboarding.unnamed'),
     employeeCount ? t('onboarding.summaryEmployees', { count: employeeCount }) : t('onboarding.summaryNoEmployees'),
     template && selected.size > 0 && t('onboarding.summaryTemplate', { name: template.name }),
-    t(amadeusOn ? 'onboarding.destChat' : 'onboarding.destIssues'),
   ].filter(Boolean);
 
   const start = (

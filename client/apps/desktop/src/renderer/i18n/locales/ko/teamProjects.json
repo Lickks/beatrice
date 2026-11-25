@@ -67,8 +67,7 @@
     "failedHint_other": "작업 {{count}}개의 최근 실행이 실패함",
     "working_one": "{{count}}명 작업 중",
     "working_other": "{{count}}명 작업 중",
-    "workingHint": "{{names}} 작업 중",
-    "emptyDescription": "관련 작업을 프로젝트로 묶어 진행 상황과 담당자를 추적하세요."
+    "workingHint": "{{names}} 작업 중"
   },
   "field": {
     "title": "이름",
@@ -136,6 +135,7 @@
     "delete": "삭제",
     "deleteTitle": "프로젝트 \"{{name}}\"을(를) 삭제할까요?",
     "deleteHint": "작업은 팀 스페이스에 남고 프로젝트와의 연결만 해제됩니다. 설명, 상태, 리소스는 영구 삭제됩니다.",
+    "deletePrivateHint": "비공개 프로젝트에서 유지되는 작업은 팀 공간 멤버에게 표시됩니다.",
     "pin": "프로젝트 고정",
     "unpin": "프로젝트 고정 해제",
     "edit": "편집",
@@ -249,7 +249,7 @@
     "pin": "고정",
     "deleteTitle_other": "프로젝트 {{count}}개를 삭제할까요?",
     "deleted_other": "프로젝트 {{count}}개를 삭제했습니다",
-    "deletePartial": "{{count}}개 삭제, {{failed}}개 실패"
+    "deletePartial": "{{count}}개를 삭제했습니다. {{remaining}}개가 남아 있습니다."
   },
   "files": {
     "title": "파일",

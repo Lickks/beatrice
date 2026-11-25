@@ -10,11 +10,12 @@
  *
  * 单开文件:initAgentIslandService 是模块级单例,和 service.test.ts 同进程会互相污染。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import type { AgentEvent } from '@cindy/maker-core';
 
 import { AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL } from '../../../shared/agentIsland.js';
+import { initAgentIslandService, type AgentIslandService } from '../service.js';
 
 const mocks = vi.hoisted(() => ({
   ipcHandle: vi.fn(),
@@ -79,24 +80,22 @@ const focusedWindow = {
   isFocused: () => true,
 } as unknown as BrowserWindow;
 
-/** 非 mac 平台:没有原生岛,但状态机照旧以无头模式跑。 */
-async function initOnWindows() {
-  vi.resetModules();
-  platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-  const { initAgentIslandService } = await import('../service.js');
-  const service = initAgentIslandService({ getMainWindow: () => null });
-  if (!service) throw new Error('initAgentIslandService returned null');
-  return service;
-}
-
 function doneEvent(): AgentEvent {
   return { type: 'done', source: 'codex', data: { result: 'done' } };
 }
 
 let platformSpy: { mockRestore(): void } | null = null;
+let service: AgentIslandService;
+
+beforeAll(() => {
+  platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  const initialized = initAgentIslandService({ getMainWindow: () => null });
+  if (!initialized) throw new Error('initAgentIslandService returned null');
+  service = initialized;
+});
 
 beforeEach(() => {
-  mocks.ipcHandle.mockReset();
+  service.resetRuntimeState();
   mocks.browserWindowFromWebContents.mockReset();
   mocks.browserWindowFromWebContents.mockReturnValue(null);
   mocks.browserWindowGetAllWindows.mockReset();
@@ -106,15 +105,14 @@ beforeEach(() => {
   mocks.tapWindowBroadcast.mockReset();
 });
 
-afterEach(() => {
+afterAll(() => {
+  service?.resetRuntimeState();
   platformSpy?.mockRestore();
   platformSpy = null;
 });
 
 describe('agent-island 台前会话上报（无原生岛平台）', () => {
-  it('在非 mac 平台也注册可见会话 channel', async () => {
-    await initOnWindows();
-
+  it('在非 mac 平台也注册可见会话 channel', () => {
     expect(mocks.ipcHandle).toHaveBeenCalledWith(
       AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL,
       expect.any(Function),
@@ -122,8 +120,6 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
   });
 
   it('用户正在看的会话跑完不产生未读绿点', async () => {
-    const service = await initOnWindows();
-
     // 窗口聚焦后上报台前会话(主进程按 sourceWindow.isFocused() 采纳)。
     service.setAppFocused(true);
     mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
@@ -138,9 +134,7 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
     });
   });
 
-  it('对照:未上报台前会话时完成仍挂未读(证明抑制来自上报)', async () => {
-    const service = await initOnWindows();
-
+  it('对照:未上报台前会话时完成仍挂未读(证明抑制来自上报)', () => {
     service.setAppFocused(true);
     service.handleUserPrompt({ sessionId: 's2', agentKind: 'codex' }, 'hi');
     service.handleAgentEvent({ sessionId: 's2', agentKind: 'codex' }, doneEvent());
@@ -155,8 +149,6 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
   // visibleSessionIds,渲染进程刚报上来的台前会话会被抹掉,用户正看着的会话跑完
   // 就被记成未读 → 侧栏绿点,必须切走再切回才消。
   it('窗口重复获得焦点不会抹掉已上报的台前会话', async () => {
-    const service = await initOnWindows();
-
     service.setAppFocused(true);
     mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
     await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's3');
@@ -173,8 +165,6 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
   });
 
   it('失焦后重新聚焦会丢弃旧的台前会话,直到渲染进程重报', async () => {
-    const service = await initOnWindows();
-
     service.setAppFocused(true);
     mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
     await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's4');
@@ -195,8 +185,6 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
   // 它会经 notificationMarkSessionAttention 打到灵动岛。app-badge 镜像若不做
   // 「用户正在看」判断,就会把刚被抑制掉的台前完成重新标成未读 → 侧栏绿点。
   it('正在看的会话完成后,app-badge 标记不会把它重新标成未读', async () => {
-    const service = await initOnWindows();
-
     service.setAppFocused(true);
     mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
     await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's5');
@@ -213,8 +201,6 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
   });
 
   it('对照:后台会话完成后的 app-badge 标记照常点亮未读', async () => {
-    const service = await initOnWindows();
-
     service.setAppFocused(true);
     mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
     await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 'other');

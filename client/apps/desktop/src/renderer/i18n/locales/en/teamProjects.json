@@ -67,8 +67,7 @@
     "failedHint_other": "{{count}} issues failed on their latest run",
     "working_one": "{{count}} working",
     "working_other": "{{count}} working",
-    "workingHint": "{{names}} working",
-    "emptyDescription": "Group related tasks into a project to track progress and owners."
+    "workingHint": "{{names}} working"
   },
   "field": {
     "title": "Name",
@@ -139,6 +138,7 @@
     "delete": "Delete",
     "deleteTitle": "Delete project \"{{name}}\"?",
     "deleteHint": "Its issues stay in the team space and are no longer linked to a project. The description, status and resources are deleted permanently.",
+    "deletePrivateHint": "Tasks kept from private projects will be visible to team space members.",
     "pin": "Pin project",
     "unpin": "Unpin project",
     "edit": "Edit",
@@ -254,7 +254,7 @@
     "deleteTitle_other": "Delete {{count}} projects?",
     "deleted_one": "Deleted {{count}} project",
     "deleted_other": "Deleted {{count}} projects",
-    "deletePartial": "Deleted {{count}}, {{failed}} failed"
+    "deletePartial": "Deleted {{count}}. {{remaining}} remain."
   },
   "files": {
     "title": "Files",

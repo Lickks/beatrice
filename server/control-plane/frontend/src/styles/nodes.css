@@ -209,7 +209,7 @@ button.nodes-risk:hover:not(:disabled) { background: var(--hover); }
 .tn-p { text-align: right; font-variant-numeric: tabular-nums; color: var(--t3); }
 .tn-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--t3); }
 
-/* 节点详情：谁在吃这台机器 */
+/* 节点详情：账号资源占用 */
 .lm { padding: 0; overflow: hidden; margin-bottom: 10px; }
 .lm-head { padding: 10px 15px; border-bottom: 1px solid var(--line-soft); }
 .lm-head h2 { margin: 0; font-size: 13.5px; font-weight: 600; }

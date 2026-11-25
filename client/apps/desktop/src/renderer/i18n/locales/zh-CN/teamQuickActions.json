@@ -40,7 +40,7 @@
     "descriptionLabel": "描述（可选）",
     "descriptionPlaceholder": "这个操作用来做什么",
     "visibility": "可见范围",
-    "visibilityMemberHint": "只有 owner 和 admin 能创建团队操作。",
+    "visibilityMemberHint": "只有所有者和管理员能创建团队操作。",
     "executor": "执行者",
     "executorPublicHint": "团队操作必须选所有成员都能调用的数字员工（小队看队长）。",
     "target": "目标",
@@ -89,7 +89,7 @@
   },
   "errors": {
     "generic": "出错了，请重试。",
-    "team_admin_required": "只有 owner 和 admin 能管理团队快捷操作。",
+    "team_admin_required": "只有所有者和管理员能管理团队快捷操作。",
     "team_quick_action_limit": "一个团队空间最多 30 个启用中的快捷操作，请先归档一个。",
     "team_quick_action_archived": "这条快捷操作已归档。",
     "team_quick_action_not_found": "这条快捷操作已不存在。",

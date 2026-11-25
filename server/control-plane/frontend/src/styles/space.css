@@ -51,7 +51,7 @@ tr.space-row-picked td { background: color-mix(in srgb, var(--blue) 6%, var(--ca
 .space-head b { color: var(--t1); font-weight: 600; }
 .space-head > button { margin-left: auto; }
 
-/* 空间清理：磁盘去哪了 */
+/* 空间清理：磁盘占用 */
 .sp-where { list-style: none; margin: -3px -7px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .sp-where button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(120px, 189px) minmax(0, 1fr) 112px; align-items: center; gap: 12px; padding: 6px 7px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
 .sp-where button:hover { background: var(--hover-soft); }

@@ -202,7 +202,7 @@
     "archivedBanner": "已归档：不能被分配或 @，历史记录保留。",
     "notFoundTitle": "未找到该数字员工",
     "noAccessTitle": "你没有访问该数字员工的权限",
-    "noAccess": "只有它的所有者、Access 名单里的成员或团队空间管理员可以查看。",
+    "noAccess": "只有它的所有者、获准使用的成员或团队空间管理员可以查看。",
     "loadFailedTitle": "无法加载该数字员工",
     "loadFailedDefault": "获取该数字员工时出错。",
     "backToList": "返回数字员工列表",
@@ -230,7 +230,7 @@
     "quick_create": "快速创建"
   },
   "env": {
-    "hint": "执行时注入。只有它的所有者和团队空间 owner / admin 能看和改。",
+    "hint": "运行时使用这些变量。只有数字员工的所有者、空间所有者和管理员能查看或修改。",
     "key": "名称",
     "value": "值",
     "show": "显示值",
@@ -242,9 +242,9 @@
   "settings": {
     "manageEmployees": "允许管理员工",
     "manageEmployeesHint": "允许它新建、复制数字员工。",
-    "manageEmployeesAdminOnly": "只有团队空间的 owner / admin 能改这个开关。",
+    "manageEmployeesAdminOnly": "只有团队空间的所有者和管理员能改这个开关。",
     "concurrencyHint": "超出上限的运行排队等待（1–50）。",
-    "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
+    "mcpRedacted": "已配置。数字员工的所有者、空间所有者和管理员可查看。",
     "nameTaken": "名称重复，改一下才会保存",
     "needName": "名称不能为空，填好后自动保存",
     "needModel": "选好模型后自动保存",
@@ -318,7 +318,7 @@
     "team_no_home_node": "你的账号还没有分配执行节点，请联系管理员。",
     "team_employee_access_invalid": "「谁能用」里选的人不在这个团队空间里，刷新后再选。",
     "team_employee_access_owner_only": "只有所有者能改谁能用。",
-    "team_employee_manage_forbidden": "只有所有者和团队空间 owner / admin 能改这名数字员工。",
+    "team_employee_manage_forbidden": "只有数字员工的所有者、空间所有者和管理员能修改这名数字员工。",
     "team_employee_draft_invalid": "AI 草稿没读出来，再试一次，或者自己填写。",
     "team_employee_model_invalid": "选的模型现在用不了，换一个再试。",
     "team_employee_invalid": "有一项填得不对，检查后再试。",
@@ -332,7 +332,7 @@
     "team_mcp_name_taken": "团队空间里已经有同名的 MCP Server 了。",
     "team_mcp_not_found": "这个 MCP Server 已经不在团队空间里了，刷新后再试。",
     "team_mcp_not_assigned": "这个 MCP Server 没有分配给这名数字员工，刷新后再试。",
-    "team_admin_required": "只有团队空间 owner / admin 能做这件事。"
+    "team_admin_required": "只有团队空间所有者和管理员能做这件事。"
   },
   "revisions": {
     "empty": "还没有配置改动。",
@@ -540,6 +540,5 @@
       "task": "任务与目标",
       "other": "其他"
     }
-  },
-  "emptyDescription": "数字员工会接手派给它的任务，在团队的运行环境里逐个做完。"
+  }
 }

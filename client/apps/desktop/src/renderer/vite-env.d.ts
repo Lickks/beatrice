@@ -5725,6 +5725,7 @@ interface ElectronAPI {
     compactSession: (
       sessionId: string,
       instructions?: string,
+      requestId?: string,
     ) => Promise<{ tokensBefore?: number; estimatedTokensAfter?: number; noop?: boolean } | null>;
     /** 同会话原生分支树；旧 Pi 会话会在 main 侧按持久化元数据懒恢复。 */
     getSessionTree: (sessionId: string) => Promise<MakerSessionTreeSnapshot | null>;

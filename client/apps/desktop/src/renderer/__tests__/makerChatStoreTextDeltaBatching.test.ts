@@ -3078,6 +3078,58 @@ describe('makerChatStore text delta batching', () => {
     expect(snap.messages.some((m) => m.role === 'user' && m.content === 'queued')).toBe(false);
   });
 
+  it('releases manual compaction submission on its acknowledgement and preserves a racing queue update', async () => {
+    const completion = Promise.withResolvers<boolean>();
+    const invoke = vi.fn((_requestId: string) => completion.promise);
+    const accepted = makerChatStore.dispatchManualCompaction(SESSION_ID, invoke);
+    await flushPromises();
+    const requestId = invoke.mock.calls[0]![0];
+    const acknowledgement = { type: 'manual_compact_accepted', source: 'codex', data: requestId };
+
+    let released = false;
+    void accepted.then(() => { released = true; });
+    onEvent?.({ sessionId: 'different-session', event: acknowledgement });
+    await flushPromises();
+    expect(released).toBe(false);
+
+    const status = (isRunning: boolean) => onEvent?.({
+      sessionId: SESSION_ID,
+      event: {
+        type: 'status',
+        source: 'codex',
+        data: { isRunning, status: isRunning ? 'Compacting context…' : 'Done', manualCompaction: true },
+      },
+    });
+    status(true);
+    onEvent?.({ sessionId: SESSION_ID, event: acknowledgement });
+    await expect(accepted).resolves.toBe(true);
+    expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus).toMatchObject({
+      isRunning: true,
+      manualCompaction: true,
+    });
+
+    const reply = Promise.withResolvers<AgentInputProjection>();
+    input.enqueue.mockReturnValueOnce(reply.promise);
+    const send = makerChatStore.sendMessage(
+      SESSION_ID, 'after compaction', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR,
+    );
+    await flushPromises();
+    const queued = input.enqueue.mock.calls[0]![1];
+    status(false);
+    completion.resolve(true);
+    reply.resolve(projection(SESSION_ID, { pendingQueue: [queued] }));
+    await expect(send).resolves.toBe(true);
+    const state = makerChatStore.getSnapshot(SESSION_ID);
+    expect(state.agentStatus.manualCompaction).toBe(false);
+    expect(state.pendingQueue).toEqual([expect.objectContaining({ text: 'after compaction' })]);
+    expect(state.pendingQueue[0]?.isPendingEnqueue).not.toBe(true);
+  });
+
+  it('does not accept a compaction command rejected before acknowledgement', async () => {
+    const accepted = makerChatStore.dispatchManualCompaction(SESSION_ID, async () => false);
+    await expect(accepted).resolves.toBe(false);
+  });
+
   it('shows a local busy send before the enqueue projection settles', async () => {
     makerChatStore.__applyStatusUpdateForTest(SESSION_ID, {
       sessionId: SESSION_ID,

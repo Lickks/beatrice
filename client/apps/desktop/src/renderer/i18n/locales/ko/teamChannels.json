@@ -49,7 +49,7 @@
     "groupsTitle": "최근 그룹",
     "groupsDescription": "팀 스페이스 멤버가 DingTalk 계정을 연결하고 그룹에서 이 봇을 @멘션하면 표시됩니다. 기본 목록에는 최근 90일 동안 활동한 그룹만 표시됩니다.",
     "groupsLoading": "그룹을 불러오는 중…",
-    "groupsEmpty": "아직 그룹 메시지가 관찰되지 않았습니다.",
+    "groupsEmpty": "봇이 추가된 그룹에서 봇을 멘션하면 여기에 그룹이 표시됩니다.",
     "groupsNoRecent": "최근 90일 동안 활동한 그룹이 없습니다.",
     "groupsInactive": "장기 미활동({{count}})",
     "groupsLoadMore": "더 불러오기",

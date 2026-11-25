@@ -173,9 +173,11 @@ export default function LdapDirectoryPage() {
               <StatusDot tone="off">还没和 AD 同步过，每 {Math.round(sync.interval_sec / 60)} 分钟一次</StatusDot>
             )}
             <span className="toolbar-sp" />
-            <button type="button" className="secondary sm" disabled={syncing} onClick={() => void syncNow()} title="AD 里停用 / 删掉的人停用并踢下线，改名的跟着改">
-              {syncing ? "同步中…" : "立即同步"}
+            {syncing && <span role="status" className="muted">正在同步域账号…</span>}
+            <button type="button" className="secondary sm" disabled={syncing} onClick={() => void syncNow()} aria-describedby="ldap-sync-impact">
+              同步域账号
             </button>
+            <span id="ldap-sync-impact" className="muted">AD 中已停用或删除的账号会在 Beatrice 停用并下线。</span>
           </div>
         )}
         {!loaded ? (
@@ -188,8 +190,8 @@ export default function LdapDirectoryPage() {
               return (
                 <section className="card recon">
                   <header className="recon-head">
-                    <div><h2>对账</h2></div>
-                    <span className="recon-big">{entries.length ? Math.round((bound / entries.length) * 100) : 0}<small>% 目录里的人已能用域账号登录</small></span>
+                    <div><h2>绑定概况</h2></div>
+                    <span className="recon-big">{entries.length ? Math.round((bound / entries.length) * 100) : 0}<small>% 的域账号已绑定</small></span>
                   </header>
                   <div className="recon-labels">
                     <span style={{ flexGrow: Math.max(unprov + sug, 0.0001), display: unprov + sug ? undefined : "none" }}>只在 AD · {unprov + sug}</span>
@@ -206,7 +208,7 @@ export default function LdapDirectoryPage() {
               );
             })()}
 
-            <Section title="目录里的人" flush>
+            <Section title="域账号列表" flush>
               <Toolbar end={<span className="toolbar-count">{shown.length === entries.length ? `共 ${entries.length} 个` : `筛出 ${shown.length} / ${entries.length}`}</span>}>
                 <label className="input">
                   <IconSearch />
@@ -288,7 +290,7 @@ export default function LdapDirectoryPage() {
               )}
             </Section>
 
-            <Section title="域里对不上的 Beatrice 账号" flush>
+            <Section title="未匹配的 Beatrice 账号" flush>
               {unmatched.length === 0 ? (
                 <EmptyState>所有真人账号都已对上域账号</EmptyState>
               ) : (

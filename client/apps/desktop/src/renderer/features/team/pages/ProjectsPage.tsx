@@ -510,7 +510,6 @@ export function ProjectsPage() {
           <EmptyState
             icon={FolderKanban}
             title={t(showArchived ? 'page.archivedEmpty' : 'page.empty')}
-            hint={showArchived ? undefined : t('page.emptyDescription')}
             action={!showArchived && (
               <Button variant="cta" size="sm" compact onClick={() => setCreating(true)}>
                 <Plus className="h-3.5 w-3.5" />

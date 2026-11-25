@@ -1,4 +1,4 @@
-// 团队空间列表页正文：指标带、「数字员工此刻在做什么」（全站员工按工位状态分档，唤不醒的单列原因）、搜索、
+// 团队空间列表页正文：指标带、「数字员工状态」（全站员工按工位状态分档，唤不醒的单列原因）、搜索、
 // 空间卡片墙（每张卡一排工位，按有风险 / 正常分段）或列表表格，下方是已删空间遗留的数字员工。
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -68,7 +68,7 @@ export default function SpaceList({
       </Stats>
 
       {allSeats.length > 0 && (
-        <Section title="数字员工此刻在做什么" desc="待命：3 天内运行过；唤不醒：所有者不可用。">
+        <Section title="数字员工状态" desc="待命：3 天内运行过；唤不醒：所有者不可用。">
           <SegBar parts={SEAT_ORDER.map((k) => ({ key: k, label: SEAT_NAME[k], value: seatCount(k), tone: ({ stuck: "bad", busy: "ok", ready: "info", idle: "off", archived: "off" } as const)[k] }))} />
           {seatCount("stuck") + seatCount("idle") > 0 && (
             <>
@@ -129,7 +129,7 @@ export default function SpaceList({
                       <span className="ava">{s.name.slice(0, 1).toUpperCase()}</span>
                       <div>
                         <b className="cell-trunc" title={s.name}>{s.name}</b>
-                        <div className="cell-sub" title={s.owners.map((o) => o.name).join("、") || undefined}>{s.owners.length ? s.owners.map((o) => o.name).join("、") : "无 owner"}</div>
+                        <div className="cell-sub" title={s.owners.map((o) => o.name).join("、") || undefined}>{s.owners.length ? s.owners.map((o) => o.name).join("、") : "无空间所有者"}</div>
                       </div>
                     </div>
                   </td>
@@ -161,7 +161,7 @@ export default function SpaceList({
 function Risks({ s }: { s: TeamSpaceSummary }) {
   return hasRisk(s) ? (
     <div className="team-risks">
-      {s.no_active_owner && <StatusDot tone="bad">没有可用的 owner</StatusDot>}
+      {s.no_active_owner && <StatusDot tone="bad">没有可用的空间所有者</StatusDot>}
       {s.stuck_employee_count > 0 && <StatusDot tone="warn">{s.stuck_employee_count} 个员工无人能唤醒</StatusDot>}
     </div>
   ) : (
@@ -246,7 +246,7 @@ function SpaceCards({ spaces, staff, onOpen }: { spaces: TeamSpaceSummary[]; sta
   );
   return (
     <>
-      {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} desc="没有可用的 owner，或有员工无人能唤醒" /><CardGrid>{risky.map(card)}</CardGrid></>}
+      {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} desc="没有可用的空间所有者，或有员工无人能唤醒" /><CardGrid>{risky.map(card)}</CardGrid></>}
       {calm.length > 0 && <><GroupTitle tone="ok" title="正常" count={calm.length} /><CardGrid>{calm.map(card)}</CardGrid></>}
       <SpaceCompare spaces={spaces} onOpen={onOpen} />
     </>

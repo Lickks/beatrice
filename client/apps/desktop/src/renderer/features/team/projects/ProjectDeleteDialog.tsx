@@ -86,7 +86,10 @@ export function ProjectDeleteDialog({
       onOpenChange={(open) => { if (!open && !deleting.current) onClose(); }}
       loading={busy}
       title={batch ? t('batch.deleteTitle', { count: remaining.length }) : t('action.deleteTitle', { name: projects[0]?.title })}
-      description={t('action.deleteHint')}
+      description={[
+        t('action.deleteHint'),
+        remaining.some((project) => project.visibility === 'private') && t('action.deletePrivateHint'),
+      ].filter(Boolean).join(' ')}
       confirmText={t('action.delete')}
       cancelText={t('action.cancel')}
       tertiaryText={canArchiveInstead ? t('archive.instead') : undefined}
@@ -106,7 +109,7 @@ export function ProjectDeleteDialog({
             )}
             {error ? (
               <div role="alert" className="space-y-1 break-words text-sm text-[var(--error-fg)]">
-                {completedCount > 0 && <p>{t('batch.deletePartial', { count: completedCount, failed: remaining.length })}</p>}
+                {completedCount > 0 && <p>{t('batch.deletePartial', { count: completedCount, remaining: remaining.length })}</p>}
                 <p>{error}</p>
               </div>
             ) : busy && <p role="status" className="text-sm text-[var(--text-secondary)]">{t('action.deletingProject')}</p>}

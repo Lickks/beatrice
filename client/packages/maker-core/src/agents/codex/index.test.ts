@@ -31744,6 +31744,71 @@ describe('CodexAgent context window reporting', () => {
   });
 });
 
+describe('CodexAgent manual compaction acknowledgement', () => {
+  it('acknowledges receipt independently of completion and keeps the thread busy', async () => {
+    const agent = new CodexAgent(createDeps());
+    const ack = deferred<object>();
+    const host = installFakeHost(agent, (method) =>
+      method === Method.ThreadCompactStart ? ack.promise : undefined,
+    );
+    const handle = await agent.startSession({
+      sessionId: 'session-manual-compact-ack',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    const seen: AgentEvent[] = [];
+    const reader = (async () => {
+      for await (const event of handle.events()) seen.push(event);
+    })();
+    try {
+      const completion = handle.compactSession!(undefined, 'request-id');
+      expect(handle.isTurnRunning?.()).toBe(true);
+      expect(seen).not.toContainEqual(expect.objectContaining({ type: 'manual_compact_accepted' }));
+
+      ack.resolve({});
+      await vi.waitFor(() => expect(seen).toContainEqual({
+        type: 'manual_compact_accepted',
+        data: 'request-id',
+        source: 'codex',
+      }));
+      expect(handle.isTurnRunning?.()).toBe(true);
+
+      const handlers = host.getThreadHandlers();
+      if (!handlers) throw new Error('expected thread handlers');
+      handlers.turnStarted?.({
+        threadId: 'start-thread-id',
+        turn: { id: 'compact-turn' },
+      } as never);
+      handlers.itemStarted?.({
+        threadId: 'start-thread-id',
+        turnId: 'compact-turn',
+        item: { id: 'compact-item', type: 'contextCompaction' },
+      } as never);
+      await vi.waitFor(() => expect(seen.filter((event) => event.type === 'status')).toHaveLength(2));
+      expect(seen.filter((event) => event.type === 'status').at(-1)?.data).toMatchObject({
+        isRunning: true,
+        manualCompaction: true,
+      });
+      handlers.itemCompleted?.({
+        threadId: 'start-thread-id',
+        turnId: 'compact-turn',
+        item: { id: 'compact-item', type: 'contextCompaction' },
+      } as never);
+      handlers.turnCompleted?.({
+        threadId: 'start-thread-id',
+        turn: { id: 'compact-turn', status: 'completed' },
+      } as never);
+      await expect(completion).resolves.toMatchObject({ tokensBefore: expect.any(Number) });
+      expect(handle.isTurnRunning?.()).toBe(false);
+    } finally {
+      ack.resolve({});
+      await handle.close();
+      await reader;
+      await agent.dispose();
+    }
+  });
+});
+
 describe('CodexAgent compaction storm escalation', () => {
   /**
    * 复刻 rollout 019fcd52 (2026-08-04) 的故障:会话中途切模型后 codex 按旧模型窗口

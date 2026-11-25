@@ -49,7 +49,7 @@
     "groupsTitle": "近期釘群",
     "groupsDescription": "團隊空間成員關聯釘釘帳號並在群組內 @ 該機器人後，群組會顯示在這裡。預設顯示最近 90 天活躍的群組。",
     "groupsLoading": "正在載入釘群…",
-    "groupsEmpty": "尚未觀察到群組訊息。",
+    "groupsEmpty": "在已加入機器人的群組裡 @ 它，群組就會顯示在這裡。",
     "groupsNoRecent": "最近 90 天沒有活躍群組。",
     "groupsInactive": "長期未活躍（{{count}}）",
     "groupsLoadMore": "載入更多",

@@ -1,4 +1,4 @@
-import { ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
+import { app, ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
 import { showOpenDialog } from '../openDialog.js';
 import path from 'node:path';
 import { MacAgentIslandNativeHost } from './MacAgentIslandNativeHost.js';
@@ -24,7 +24,8 @@ import {
 
 import { clearSessionAttention, hasSessionAttention as hasAppBadgeSessionAttention } from '../appBadgeService.js';
 import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
-import { openMainWindowSession } from '../deepLink.js';
+import { AgentIslandLiveActivity, agentIslandLiveActivityStateFromPill } from './liveActivity.js';
+import { buildSessionDeepLink, openMainWindowSession } from '../deepLink.js';
 import {
   AGENT_ISLAND_MAX_RESIZABLE_WIDTH,
   AGENT_ISLAND_GET_DISPLAY_OPTIONS_CHANNEL,
@@ -317,6 +318,7 @@ export class AgentIslandService {
    * false —— setAppFocused(true) 据此决定要不要丢弃旧的可见集合(见该方法注释)。
    */
   private visibleSessionNeedsReport = true;
+  private readonly systemActivity = new AgentIslandLiveActivity();
   private layoutPreferenceWriteTimer: ReturnType<typeof setTimeout> | null = null;
   private streamingPreviewPublishTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -349,6 +351,10 @@ export class AgentIslandService {
         : HEADLESS_AGENT_ISLAND_NATIVE_HOST
     );
     this.headless = this.nativeHost.headless === true;
+    if (this.systemActivity.isSupported()) {
+      app.on('browser-window-focus', () => this.systemActivity.notifyWindowVisible());
+      app.once('will-quit', () => this.systemActivity.dispose());
+    }
   }
 
   setPermissionResolver(
@@ -610,6 +616,7 @@ export class AgentIslandService {
   }
 
   resetRuntimeState(): void {
+    this.systemActivity.sync(null);
     this.clearPublishTimer();
     this.clearStreamingPreviewPublishTimer();
     this.flushLayoutPreferenceWrites();
@@ -1522,6 +1529,7 @@ export class AgentIslandService {
       return;
     }
     if (!this.enabled) {
+      this.systemActivity.sync(null);
       this.mutedCompletionSoundSessionIds.clear();
       this.clearStreamingPreviewPublishTimer();
       this.lastSoundDisplayState = withAgentIslandConfig(
@@ -1556,6 +1564,19 @@ export class AgentIslandService {
     this.playSoundForDisplayTransition(this.lastSoundDisplayState, displayState, now);
     this.mutedCompletionSoundSessionIds.clear();
     this.lastSoundDisplayState = displayState;
+
+    if (this.systemActivity.isSupported()) {
+      const pill = displayState.pillSnapshot;
+      this.systemActivity.sync(agentIslandLiveActivityStateFromPill(pill, 'beatrice', {
+        needsInput: t('agentIsland.native.needsInput'),
+        running: t('agentIsland.native.running'),
+        completed: t('agentIsland.native.completed'),
+        error: t('agentIsland.native.error'),
+        runningCount: () => '',
+        alsoRunningCount: () => '',
+        waitingCount: () => '',
+      }, undefined, pill.priorityId ? buildSessionDeepLink(pill.priorityId) : undefined));
+    }
 
     if (this.nativeHost.failed) {
       this.logNativeRendererUnavailable(displayState);

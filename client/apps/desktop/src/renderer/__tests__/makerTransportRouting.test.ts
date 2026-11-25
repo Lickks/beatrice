@@ -138,9 +138,11 @@ describe('makerApiFor 路由(完整对等会话级操作)', () => {
 
     await api.compactSession('rs');
     await api.compactSession('rs', '');
+    await api.compactSession('rs', undefined, 'request-id');
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'dev-wire', 'maker:compact-session', ['rs']);
     expect(invoke).toHaveBeenNthCalledWith(2, 'dev-wire', 'maker:compact-session', ['rs', '']);
+    expect(invoke).toHaveBeenNthCalledWith(3, 'dev-wire', 'maker:compact-session', ['rs', '', 'request-id']);
   });
 
   it('远程 setModel 压缩 JSON 可选参数,保留中间占位且裁掉尾部 null', async () => {

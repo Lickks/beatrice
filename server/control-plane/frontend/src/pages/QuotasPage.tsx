@@ -174,7 +174,7 @@ export default function QuotasPage() {
     try {
       await setOperatorNodeTokenQuota(token, row.user_id, value);
     } catch (e) {
-      throw new Error(`${labelOf(row)} 额度保存失败：admin_operator_node_quota_set · ${errorMessage(e)}`);
+      throw new Error(`未能保存「${labelOf(row)}」的额度。${errorMessage(e)}`);
     }
     await load();
     toast(value === null ? `${labelOf(row)} 已恢复跟随默认` : value === 0 ? `${labelOf(row)} 已设为不限` : `${labelOf(row)} 上限已设为 ${tokens(value)}`, {

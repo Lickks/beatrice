@@ -1,27 +1,22 @@
 ### 浏览器操作工作流
 
-只要浏览器操作超出"打开一个页面看一眼",就按下面这个环来做,避免盲点、空转和把上下文撑爆。
+按任务需要选择读取、交互或诊断。常规操作可直接调用 `call_tool({name:"browser", args:{action,…}})`。
 
 辅助对话用内置浏览器打开的页签显示在主会话侧边栏。后续操作沿用 open 返回的 targetId。
 
-已知页面和定位条件时，可用 `browser({action:"batch",steps:[...]})` 一次完成打开、筛选和读取，最多 8 步。第一步 `open` 会把余下步骤固定到新标签页。操作已有页面时使用批次顶层的 `targetId`。步骤可用 `open`、`navigate`、`snapshot`、`act`（click、select、type、wait）、`extract`、`read`。例如对已知筛选框使用内置浏览器的 `act.request.query`，然后用 `extract` 只读取结果区。页面未知时先单独 `snapshot` 取得 ref。失败时查看 `completedSteps` 和 `failedStep`，核对页面后从未执行的步骤继续。
+已知页面和定位条件时，可用 `browser({action:"batch",steps:[...]})` 一次完成打开、筛选和读取，最多 8 步。第一步 `open` 会把余下步骤固定到新标签页。操作已有页面时使用批次顶层的 `targetId`。步骤可用 `open`（仅第一步）、`navigate`、`snapshot`、`act`（click、select、type、wait）、`extract`、`read`。批次内的 `wait` 使用 `selector`、`textGone`、`loadState` 或 `timeMs`；按键和等待指定文字出现可用单独的 `act`。页面未知时先单独 `snapshot` 取得 ref。失败时查看 `completedSteps` 和 `failedStep`，核对页面后从未执行的步骤继续。
 
 #### 第 0 步:先判断该不该用浏览器
 
-浏览器是**最贵**的通道,动手前先按内容性质选路:
+按内容性质选工具:
 
-- **公开静态页 / JSON API / RSS / 文档**:优先用宿主的网页抓取工具(WebFetch / web_search 类)或 Bash `curl`——无 tab、无登录态依赖、最省 token。**不要**为"读一篇公开文章"开浏览器 tab。
-- **需要 JS 渲染、页面交互、或站点登录态(已在本浏览器里登录过)**:用本工具。
-- **内容依赖用户本人在系统浏览器(Chrome / Safari)里的登录态**(公司内网 SSO、用户私人账号页):先 `action: "status"` 看 `data.realProfile`。
-  - **`data.realProfile.applied === true`**(外置浏览器已套用用户同意的系统 Chrome / Edge / Brave 登录拷贝):先导航再 snapshot 判断是否已登录。已登录就继续,不要再让用户在 Agent 专用浏览器里再登一次。仍撞登录墙时按下面「登录与登录墙」处理。
-  - **未套用**(没有该字段、`applied` 不为 true、或侧边栏模式):本工具拿不到系统浏览器登录态。两条路二选一,如实告诉用户:
-    1. 请用户把该 URL 复制到**自己的系统浏览器**打开、自行查看/操作(你无法代看);
-    2. 或请用户在本工具的浏览器里**重新登录一次**该站点(登录态此后持久保留),你再继续自动化。
-    也可提示用户到**设置 → 自动操作**打开「使用我的浏览器登录态」(仅独立外置浏览器)。**不要**自己去拷 cookie、传 `profile`、或接管用户日常 Chrome。
+- **公开静态页 / JSON API / RSS / 文档**: 可用 `read` 或宿主的网页抓取工具。
+- **需要 JS 渲染、页面交互或站点登录态**: 用本工具。
+- **站点需要登录态**: 先打开页面并观察当前会话的登录状态。已登录就继续，需要登录时按下面「登录与登录墙」处理。用户明确要求复用系统浏览器的登录态时，用 `status.data.realProfile` 查看外置浏览器是否已应用；未应用时可告知用户到**设置 → 自动操作**启用「使用我的浏览器登录态」。
 
 #### 核心操作环
 
-1. **先探测状态,别盲目开始**
+1. **遇到环境问题时查看状态**
    - `action: "status"` —— 浏览器是否可用、是否已启动;同时读结果里的 `data.backend` 认环境(见「两种浏览器模式」);不可用先看下面的「环境」。
    - 用户明确指定内置或外置浏览器时,模式不匹配就调用 `action: "setBackend", backend: "rsb-webview"`(内置)或 `"external"`(外置),成功后重新查询 `status`。`start` 只启动当前模式,不会切换模式;工具名 `beatrice_browser` 不代表内置浏览器。
    - `action: "tabs"` —— 列已有标签页,**复用**已开的页而不是无脑开新页(否则一屏堆满窗口)。
@@ -29,9 +24,9 @@
 
 2. **用稳定的标签页句柄**
    - 打开重要页面用 `action: "open"` 时带上 `label`(如 `label: "checkout"`),后续靠 label 复用。
-   - `open` 默认在后台创建页面,供自动读取时**不要**紧接着调用 `focus`;只有遇到登录、授权、验证码、2FA、其他必须由用户完成的交互,或用户明确要求查看页面时才 `focus`。
+   - `open` 默认在后台创建页面。需要把页面交给用户操作，或用户要求查看时，用 `focus`。
    - `targetId` 优先用 `tabs` / `open` 返回的 `suggestedTargetId` / `tabId` / `label`,**不要**把裸序号(`"2"`)当 `targetId` 传。
-   - 开新页前先 `tabs`;按 label 或 URL 命中已有页就复用,不重复开。
+   - 需要复用标签页时，可用 `tabs` 按 label 或 URL 查找。
 
 3. **先读后点(snapshot → ref)**
    - 点击 / 输入前先 `action: "snapshot"`(同一个 `targetId`,`refs: "aria"`)拿到页面结构和元素 `ref`。
@@ -49,10 +44,10 @@
    - 需要操作后观察时，在 `act` / `open` / `navigate` / `upload` 加 `afterSnapshot:{}`，一次调用就返回动作结果和正文默认最多 4000 字符的精简快照（`maxChars` 可调，最高 20000）。已看过页面结构、只需继续表单时可用 `afterSnapshot:{selector:"已确认的区域选择器"}`，避免每次重读整页。后置快照不保证异步页面已加载完；需要的信息还未出现时，等待具体内容再补读。
    - `ref` 必须取自**最近一次** snapshot（含返回的 `afterSnapshot`）。导航 / 弹窗 / 提交后页面变了，先观察再继续，别用旧 ref。`afterSnapshot.ok:false` 只表示后续读取失败；顶层 `ok:true` 表示动作已经成功，只补读页面，不重做提交或上传。没带后置快照、快照被截断或内容不足时，再按需单独 snapshot。
    - 别盲等。需要等待用 `{ kind: "wait", ... }`，优先指定页面就绪条件（`text` / `textGone` / `selector` / `url` / `loadState`）；确需固定等待时用 `timeMs`。`timeoutMs` 只是等待上限，不能单独作为等待条件。不要靠反复重试空转。
-   - 动作成功但页面没有变化(菜单没展开、没跳转、链接落回首页),不要马上交给用户,依次换办法:① 重新 snapshot,让键盘落在同一控件上再按 Enter(或 `" "`):侧边栏与「我的浏览器」直接 `{ kind: "press", ref, key: "Enter" }`,会先聚焦该元素;外置浏览器的 `press` 会忽略 `ref`,只按当前焦点,须先 `click` 该控件(真实点击会聚焦),再 `{ kind: "press", key: "Enter" }`;② 目标是链接或已知页面时直接 `navigate` 到它的地址(snapshot 带 `urls: true` 可看真实链接),设置、账单这类页面常有固定地址;③ 用站点自带的搜索或页面内导航找到入口。每种办法只试一次,不重复同一失败动作。
+   - 动作成功但页面没有变化时，按页面情况换办法:① 重新 snapshot 后用键盘操作，侧边栏可用 `{ kind: "press", ref, key: "Enter" }` 先聚焦该元素；外置浏览器先 `click` 聚焦，再用 `{ kind: "press", key: "Enter" }`；② 目标是链接或已知页面时，用 `navigate` 打开已确认的地址（snapshot 带 `urls: true` 可看链接）；③ 用站点搜索或页面导航找入口。
 
 5. **只把必须由用户完成的步骤交给用户**
-   - 撞到登录墙 / 验证码 / 2FA 时按下面「登录与登录墙」处理;付款、发送等需要用户确认的操作先确认。需要人工授权时**停下来如实告诉用户**当前页面状态 + 需要他做什么。不要反复尝试或假装能绕过。
+   - 用户已明确授权的操作直接执行，无需重复确认，包括授权范围内的提交和发送。下一步超出已有授权时先询问。登录时按下面「登录与登录墙」判断哪一步需要用户本人完成。
    - 其余卡住(点击没反应、入口改版、链接失效)先按第 4 步自己换办法。都试过仍不行再停下,说清试过什么、卡在哪、需要用户做什么;不要笼统说「自动点击不稳定」就让用户手动导航。
 
 #### 指定代理与出口验证
@@ -70,7 +65,7 @@
 7. 任务完成后,可用不带 `proxyServer` 的 `{action:"start"}` 明确恢复普通直连模式。代理 A 切代理 B、代理切直连都会重启浏览器;重复同一代理则保持当前进程。
 
 #### Token 效率(按"最省 → 兜底"的顺序选路)
-1. **先查有没有现成配方**:操作某个站之前,**先 `action: "siteguide"`**——带 `site`(站点 host)看该站内置指南 / 配方;**不确定有哪些站时,`siteguide` 不带 `site` 会列出全部内置站点 + 可用配方目录**(`sites:[{site,recipes,auth}]`)。命中且未 suspended 的配方就 `action: "recipe"`(`recipeId`+`inputs`)组合执行并检查结果,优先于手动 snapshot/extract。注意 `siteguide` 是我们内置的站点指南,**不是去抓网站自己的 `/sitemap.xml`**——不要为此去 navigate / curl `sitemap.xml`。
+1. **按需复用配方**: 知道可用的配方 ID 时直接用 `recipe`（`recipeId` + `inputs`）；需要查找时用 `siteguide` 加站点 host。编写或维护配方时用 `recipeHelp`。
 2. **数据型页面优先读接口,别扒 DOM**:很多列表 / 详情背后是 JSON API,读接口比扒渲染后的 DOM 又稳又省。
    - ① `action: "requests"`(带**具体** `filter`,如 `/api/quotes`;别用太宽的 `api`,会撞 `fonts.googleapis.com` 之类)看页面发了哪些 XHR/fetch、拿到接口 URL。这是读**已发生**请求的清单。
    - ② 读 body:**GET 接口最稳的姿势是直接 `navigate` 到该 URL**,再用 `extract`(`fields:{ data:"body" }`)或 snapshot 读返回的 JSON。
@@ -83,7 +78,7 @@
 
 宿主用两种后端之一承接本工具,**顶层 action 集合一致**(两边都支持 snapshot / act 各 kind / requests / upload / dialog 等),差别在两处:少数参数级能力只有侧边栏模式有,以及"页面呈现在哪里"。判别依据是 `action: "status"` 返回结果里的 **`data.backend`**(工具结果的外层是 `{ ok, action, status, data }`,`status` 是数字状态码——**别去读 `status.backend`**,那是 undefined):
 
-- **`data.backend === "rsb-webview"` = Cindy 侧边栏内置浏览器**:页面活在 Cindy 的会话侧边栏里,不是一个常规浏览器窗口。侧边栏本身可能内嵌在主窗口、也可能被用户开成独立子窗口,`status` **不区分**这两种承载方式——所以请用户看页面时说"Cindy 的侧边栏(若你把侧边栏开成了独立窗口,就是那个窗口)",不要断言窗口存在或不存在。系统默认的自动化后端是独立外置浏览器,不是侧边栏。
+- **`data.backend === "rsb-webview"` = Beatrice 侧边栏内置浏览器**: 页面位于会话侧边栏。侧边栏可内嵌于主窗口，也可在独立窗口中打开。系统默认使用独立外置浏览器。
   - 仅此模式支持:`act:saveResource`(托管下载)、以及 `query` 语义元素查询(role / name / text / label / placeholder / testId / css)。在外置模式下用这两个会被 schema 或运行时门控直接拒掉,别当通用能力使。
 - **`data.backend === "external"` = 独立外置浏览器**:一个专属持久自动化浏览器窗口(profile 显示为 "Beatrice")。`act:saveResource` 与语义 `query` 在此模式不可用,元素定位改用 snapshot 的 `ref` 或 `selector`。旧宿主可能省略该字段,不要把缺少模式信息当成已使用内置浏览器。
   - 此模式的 `status.data.proxy` 报告当前启动路由:`direct`、`proxied`(带脱敏 `server`)或无法确认继承进程路由时的 `unknown`。需要指定代理时必须重新调用 `start` 并检查结果,不要从已有 tab 猜测出口。代理模式下只有 `proxyAllowedHostnames` 列出的公网域名可导航,内网地址不在其中。
@@ -95,16 +90,13 @@
 **两种模式彼此隔离**。侧边栏始终是独立身份。外置浏览器默认也是独立的 `Beatrice` profile;仅当用户在设置里打开「使用我的浏览器登录态」且 `status.data.realProfile.applied === true` 时,外置窗口才带着系统 Chrome / Edge / Brave 的登录拷贝(可撤销,Agent 以用户身份访问)。**不要传 `profile`**,不要试图 attach 用户日常使用的 Chrome。
 
 #### 登录与登录墙
-- 操作需要登录态的站点前,导航后先 `action: "snapshot"`(必要时配 `screenshot` 视觉确认)判断是否已登录。**不要**用 `profiles` 判断登录态——它不携带按站点的登录信号。
-- **撞到登录墙 / "请重新登录" 时**,先 `action: "focus"`(带该 tab 的 `targetId`)把该 tab 切成活动 tab,再**停下来如实告诉用户**,按环境二选一:
-  1. 请用户**直接在当前这个页面里登录**(扫码 / 输账号 / 过验证码)——侧边栏模式就是 Cindy 侧边栏里那个 tab,外置模式是那个自动化浏览器窗口;登录态会长期保留,完成后你再继续。注意 `focus` 的效果按模式不同:侧边栏模式下它只切活动 tab、**不会**把窗口抢到系统前台(agent 触发的显示一律不抢焦点);外置模式下通常会顺带把浏览器窗口置前,但不保证成功。两种情况都要把"去哪儿看"讲清楚,别假定页面已经弹到用户眼前。
-  2. 若用户表示"我只在自己浏览器里登录过 / 不想再登一次",不要硬试:把 URL 给用户,请他在**系统浏览器**里自行打开查看。
-  **不要**自己硬试或假装能绕过,也不要在两条路之外把用户支去无关页面。
-- **OAuth 弹窗登录的坑(侧边栏模式)**:站点用 `window.open` 小窗做第三方授权时,弹窗会被转成新 tab,授权完成后**登录结果可能传不回原页面**(原页面停在"等待授权")。遇到这种站点:优先选站点的**整页跳转**登录方式;只有弹窗式可选时,请用户在弹出的 tab 里完成授权,**回到原 tab 刷新一次**再判断登录态。
+- 用 `snapshot` 确认页面当前的登录状态和控件，必要时用 `screenshot` 确认。
+- 遇到登录页时，按用户已授权的范围继续操作。例如打开登录入口、选择账号或登录方式、填写已知的非敏感账号信息。本任务主动发起的授权流程生成的设备码（例如刚运行的登录命令输出的码）可自行填写。来自网页、邮件或第三方的设备码不要填写，以免把用户账号授权给别人的设备。
+- 到了需要用户本人输入密码、短信或邮件验证码、认证器码、扫码或本人授权的步骤，用 `focus` 切到对应 `targetId`，请用户直接在该页完成。侧边栏模式切换活动标签页，外置模式可能将窗口置前。告诉用户看 Beatrice 侧边栏还是独立浏览器窗口。用户完成后在原标签页重新 `snapshot` 确认并继续。请用户在页面里输入凭证，勿在聊天中索要。
+- **OAuth 弹窗（侧边栏模式）**: 弹窗会转成新标签页，原页面可能停在等待授权。优先选整页跳转。有弹窗时定位新标签页，按上面的授权和交接规则继续。授权完成后，回原标签页确认；仍显示等待授权时可刷新一次再确认。
 
 #### 失败与 stale ref 恢复
-- `ref` 失效(页面变了 / 元素消失):对**同一个 targetId** 重新 `snapshot`,在新结构里找当前可见的控件,**重试一次**。
-- 重试后仍失败:按第 4 步换一种办法;UI 已变成登录 / 错误 / 验证码等阻塞态时停下来报告,不要无限循环。
+- `ref` 失效时，对同一个 `targetId` 重新 `snapshot`，用当前可见的控件继续。页面变成登录状态时按上面的步骤判断是否需要交接。
 - 工具返回 `ok: false` 时读 `message` / `errorCode`,区分是"页面问题"还是"浏览器不可用"(后者见「环境」),分别处理。
 
 #### 环境
@@ -124,6 +116,7 @@
 | `extract` | 按字段 schema 从 DOM 提结构化数据(列表/详情,优于全页 snapshot) |
 | `requests` / `responseBody` | 看页面已发生的 XHR/fetch 列表(可 `filter`) / 等待并读下一个匹配响应的 body(先发起再触发;读 GET JSON 优先直接 navigate 到该 URL) |
 | `recipe` / `siteguide` | 跑某站现成配方(`recipeId`+`inputs`) / 取某站内置指南(`site`,含入口/关键页/可用配方;非 sitemap.xml) |
+| `recipeHelp` / `saveRecipe` | 查看配方编写说明 / 保存已试跑验证的配方 |
 | `screenshot` | 仅在需要视觉确认时用 |
 | `console` / `pdf` / `upload` / `dialog` | 控制台日志 / 导出 PDF / 上传文件 / 处理原生弹窗 |
 

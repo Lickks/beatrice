@@ -6,7 +6,7 @@
 
 1. **侦察**:先 `action: "siteguide"` + `site` 看有没有现成指南/配方;没有就 `navigate` 到目标页 + **scoped `snapshot`**(带 `selector` 收窄)摸清结构,`action: "requests"`(带**具体** `filter`)看页面发了哪些 XHR/fetch。
 2. **优先发现接口**:很多列表/详情背后是 JSON API。找到接口 URL 后,把可变部分(关键词、页码、subreddit 等)抽成 `inputs` 变量,URL 里用 `{{var}}` 占位。**读 GET JSON 接口最稳的姿势:`navigate` 到该 URL,再 `extract` `{ fields: { body: "body" } }` 读回 JSON**(不要用 responseBody 来读历史响应,它是"等下一个匹配响应")。
-3. **鉴权**:判断是否需要登录。需要就在 siteguide 的 `auth` 字段写清楚,并在配方里把登录态相关步骤设 `optional: true` 做探测;真正登录由用户在持久浏览器里完成一次。
+3. **鉴权**: 在 siteguide 的 `auth` 字段说明是否需要已有登录态。需要建立或恢复登录时，按浏览器「登录与登录墙」规则在配方之外操作。
 4. **抽取**:扒 DOM 字段用 `extract`——**先 scoped `snapshot` 确认选择器在页面上真实存在再写**(别凭空猜选择器、别把属性拼进选择器)。`fields` 的 string 是纯 CSS 选择器(取 textContent),取属性用 `{selector, attr}`,取链接用 `{selector, type:"href"}`。列表用 `from` + `multiple`。
 5. **交互步**:`click` / `type` / `select` 直接写**稳定 CSS `selector`**(运行时由 act 解析,不写死 snapshot ref,跨会话不腐烂)。`type` 配 `submit: true` 提交表单。
 6. **验证**:用 `action:"recipe", site, recipeDraft, inputs` 当场试跑。交互和读取步骤须有 `guard:{url,selector?,text?}`：完整 URL 精确匹配，标准 CSS selector 须唯一可见匹配，可选 text 精确匹配（去首尾空格）。URL 应包含账号/项目身份；同 URL 多账号时用页面账号元素校验。最后一步须带 `expect:{minCount?,requiredFields?,equals?}`，用 `as` 和 `output:"{{变量}}"` 返回经过验证的结果。expect 检查每条记录的顶层字段，equals 的字符串可插值。guard/expect 不可 optional。
@@ -24,7 +24,7 @@
   { "action": "evaluate", "as": "posts",
     "fn": "async () => { const r = await fetch('/r/{{subreddit|js}}/hot.json?limit=25&raw_json=1', { credentials: 'include' }); const d = await r.json(); return (d.data?.children||[]).map(c => ({ title: c.data.title, score: c.data.score, url: 'https://www.reddit.com'+c.data.permalink })); }" }
   ```
-  `wait.fn` 必须是同步条件表达式/函数，不支持 async；等待异步内容时检查页面上的就绪标记。`evaluate` 的 `fn` 是一段**函数表达式源码**(可 `async`,会被 await),在页面上下文运行:因为已经在目标域上,`fetch(相对路径, { credentials: 'include' })` 自动带上该站 cookie(登录态),且是同源请求、不触发反爬。fn 的返回值用 `as` 存起来、`output` 引用(runner 会自动解包,见下)。**登录本身由用户在持久浏览器里完成一次**,配方只负责带着 cookie 取数。
+  `wait.fn` 必须是同步条件表达式或函数。等待异步内容时检查页面上的就绪标记。`evaluate` 的 `fn` 是在页面上下文运行的函数表达式，可用 `async`。在目标域上，`fetch(相对路径, { credentials: 'include' })` 会带上本站 cookie。用 `as` 保存返回值，再用 `output` 引用。
 
 #### recipe schema(写 `recipeDraft` 时照这个)
 

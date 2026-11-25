@@ -67,8 +67,7 @@
     "failedHint_other": "{{count}} 條任務最近一次執行失敗",
     "working_one": "{{count}} 個在工作",
     "working_other": "{{count}} 個在工作",
-    "workingHint": "{{names}} 正在工作",
-    "emptyDescription": "把相關的任務歸到一個專案裡，追蹤進度和負責人。"
+    "workingHint": "{{names}} 正在工作"
   },
   "field": {
     "title": "名稱",
@@ -136,6 +135,7 @@
     "delete": "刪除",
     "deleteTitle": "刪除專案「{{name}}」？",
     "deleteHint": "其中的任務會保留在團隊空間裡，只是不再屬於這個專案；專案的描述、狀態和資源會被永久刪除。",
+    "deletePrivateHint": "私有專案中保留的任務將對團隊空間成員可見。",
     "pin": "置頂專案",
     "unpin": "取消置頂專案",
     "edit": "編輯",
@@ -249,7 +249,7 @@
     "pin": "置頂",
     "deleteTitle_other": "刪除 {{count}} 個專案？",
     "deleted_other": "已刪除 {{count}} 個專案",
-    "deletePartial": "已刪除 {{count}} 個，{{failed}} 個失敗"
+    "deletePartial": "已刪除 {{count}} 個，還有 {{remaining}} 個未刪除。"
   },
   "files": {
     "title": "檔案",

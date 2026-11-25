@@ -34,6 +34,7 @@ import {
 } from './recipe-loader.js';
 import { runRecipe, findUnsafeEvaluateInterpolations } from './recipe-runner.js';
 import { isHttpUrl } from './url-guard.js';
+import recipeAuthorRules from './prompts/rules/recipe-author.md?raw';
 
 // Layered registries: bundled L1 (Vite glob, parsed once) merged with the host's
 // optional L2 user layer. Cached and keyed by the L2 `version` fingerprint, so a
@@ -97,6 +98,7 @@ const ACTIONS = [
   'read',
   'recipe',
   'siteguide',
+  'recipeHelp',
   'saveRecipe',
   'batch',
 ] as const;
@@ -641,7 +643,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
   const inputShape = {
     action: z.enum(ACTIONS).describe('浏览器操作类型'),
     steps: z.array(z.record(z.string(), z.unknown())).min(1).max(8).optional()
-      .describe('仅 batch 使用。步骤支持 open、navigate、snapshot、act、extract、read。先 open 或在批次参数提供 targetId。'),
+      .describe('仅 batch 使用。第一步 open，或在批次参数提供 targetId。支持 navigate、snapshot、extract、read 和 act（click、select、type、wait）；wait 使用 selector、textGone、loadState 或 timeMs。'),
     backend: z
       .enum(['external', 'rsb-webview'])
       .optional()
@@ -884,10 +886,11 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       'status 返回实际浏览器模式; setBackend 切换并保存全局浏览器模式(内置 rsb-webview / 外置 external)。' +
       '两种浏览器直连时均可访问用户电脑可达的内网 HTTP(S) 地址。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。' +
       'batch 在同一标签页顺序执行最多 8 个已知步骤，任一步失败即停止。' +
+      'recipeHelp 返回配方编写说明。' +
       '优先使用 snapshot 返回的 ref 执行 click/type/press,不要猜测 CSS selector。' +
       'act/open/navigate/upload 可带 afterSnapshot:{}，一次返回动作结果和精简快照；可用 selector 限定区域。' +
       '注意:直接调用本工具时,wait/evaluate/saveResource 不是顶层 action(会报 INVALID_ARGS),它们只能作为 act 的 request.kind 子操作(配方 steps 里仅 wait/evaluate 是合法 DSL action,saveResource 在配方中同样不可用)。',
-    rules: ['browser-workflow', 'recipe-author'],
+    rules: ['browser-workflow'],
     inputShape,
     handler: async (args: Args, signal?: AbortSignal, assertBatchActive?: () => void): Promise<BrowserToolResult> => {
       try {
@@ -937,6 +940,11 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               err instanceof Error ? err.message : 'proxyServer 不合法',
             );
           }
+        }
+        if (args.action === 'recipeHelp') {
+          return {
+            content: [{ type: 'text', text: resultText({ ok: true, action: 'recipeHelp', rules: recipeAuthorRules }) }],
+          };
         }
         let onRecipeDispatch: (() => void) | undefined;
         const runtime = getRuntime(deps, () => {

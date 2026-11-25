@@ -6372,8 +6372,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     compactSession: (
       sessionId: string,
       instructions?: string,
+      requestId?: string,
     ): Promise<{ tokensBefore?: number; estimatedTokensAfter?: number; noop?: boolean } | null> =>
-      ipcRenderer.invoke('maker:compact-session', sessionId, instructions),
+      ipcRenderer.invoke('maker:compact-session', sessionId, instructions, requestId),
     getSessionTree: (sessionId: string) => ipcRenderer.invoke('maker:get-session-tree', sessionId),
     navigateSessionTree: (
       sessionId: string,

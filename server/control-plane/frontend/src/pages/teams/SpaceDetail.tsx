@@ -1,4 +1,4 @@
-// 团队空间详情页：页头（转交所有者、⋯ 删除空间）、统计、风险提示；左边成员和数字员工两张表，右边团队信息栏（标识、所有者、角色分布、员工状态）。只有元数据，不含任务 / 评论 / 指令正文。
+// 团队空间详情页：页头（添加空间所有者、⋯ 删除空间）、统计、风险提示；左边成员和数字员工两张表，右边团队信息栏（标识、所有者、角色分布、员工状态）。只有元数据，不含任务 / 评论 / 指令正文。
 import { IconSpark, IconUsage, IconUsers } from "../../icons";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -31,7 +31,7 @@ export default function SpaceDetail({
 }: {
   token: string;
   detail: TeamSpaceDetail;
-  /** 站点内启用中的真人账号，用来指定 owner */
+  /** 站点内启用中的真人账号，用来添加空间所有者 */
   humans: ControlPlaneOperator[];
   onChanged: () => void;
   onDeleted: () => void;
@@ -102,7 +102,7 @@ export default function SpaceDetail({
           </div>
         </div>
         <div className="team-head-act">
-          <button type="button" className="secondary" disabled={busy} onClick={() => setOwnerOpen(true)}>转交所有者…</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setOwnerOpen(true)}>添加空间所有者…</button>
           <MoreMenu label="更多操作" items={[{ key: "delete", label: "删除团队空间", danger: true, disabled: busy, onClick: () => setPending({ kind: "space" }) }]} />
         </div>
       </div>
@@ -120,14 +120,14 @@ export default function SpaceDetail({
         <div className="team-risk-box">
           {space.no_active_owner && (
             <div className="team-banner">
-              <StatusDot tone="bad">没有可用的 owner</StatusDot>
-              <span className="muted">右上角「转交所有者…」选一位启用中的真人账号。</span>
+              <StatusDot tone="bad">没有可用的空间所有者</StatusDot>
+              <span className="muted">请添加一位启用中的空间所有者。</span>
             </div>
           )}
           {space.stuck_employee_count > 0 && (
             <div className="team-banner">
               <StatusDot tone="warn">{space.stuck_employee_count} 个员工无人能唤醒</StatusDot>
-              <span className="muted">它们的所有者已停用或不再是成员；在员工表里标「所有者已停用」的行，点行末「⋯」选「转交…」。</span>
+              <span className="muted">请转交标为「所有者不可用」的数字员工。</span>
             </div>
           )}
         </div>
@@ -203,7 +203,7 @@ export default function SpaceDetail({
             <table>
               <thead>
                 <tr>
-                  <th>名字</th><th>所有者</th><th>访问范围</th><th>节点</th><th>状态</th>
+                  <th>名字</th><th>所有者</th><th>使用权限</th><th>节点</th><th>状态</th>
                   <th>最近运行</th><th className="num">30 天运行</th><th>操作</th>
                 </tr>
               </thead>
@@ -218,7 +218,7 @@ export default function SpaceDetail({
                       </td>
                       <td>
                         {e.owner_name}
-                        {!e.owner_ok && <> <span className="tag" title="所有者已停用或已不是该空间成员，需要转交">所有者已停用</span></>}
+                        {!e.owner_ok && <> <span className="tag" title="所有者已停用或已不在此空间">所有者不可用</span></>}
                       </td>
                       <td><span className="tag">{ACCESS_LABEL[e.access] || e.access}</span></td>
                       <td className="muted">
@@ -261,12 +261,12 @@ export default function SpaceDetail({
 
       <Modal
         open={ownerOpen}
-        title="转交 owner"
+        title="添加空间所有者"
         onClose={() => { setOwnerOpen(false); setNewOwner(""); }}
         footer={
           <>
             <button type="button" className="secondary" disabled={busy} onClick={() => { setOwnerOpen(false); setNewOwner(""); }}>取消</button>
-            <button type="submit" form="space-owner-form" disabled={busy || !newOwner}>{busy ? "处理中…" : "指定为 owner"}</button>
+            <button type="submit" form="space-owner-form" disabled={busy || !newOwner}>{busy ? "处理中…" : "设为空间所有者"}</button>
           </>
         }
       >
@@ -275,12 +275,12 @@ export default function SpaceDetail({
           className="team-modal-form"
           onSubmit={(ev) => {
             ev.preventDefault();
-            if (newOwner) void act(() => setTeamMemberRole(token, space.id, newOwner, "owner"), "已指定 owner", () => { setOwnerOpen(false); setNewOwner(""); onChanged(); });
+            if (newOwner) void act(() => setTeamMemberRole(token, space.id, newOwner, "owner"), "已添加空间所有者", () => { setOwnerOpen(false); setNewOwner(""); onChanged(); });
           }}
         >
           <label>
             启用中的真人账号
-            <select aria-label="指定 owner" value={newOwner} disabled={busy} onChange={(ev) => setNewOwner(ev.target.value)}>
+            <select aria-label="选择空间所有者" value={newOwner} disabled={busy} onChange={(ev) => setNewOwner(ev.target.value)}>
               <option value="">选一个启用中的真人账号…</option>
               {ownerCandidates.map((h) => (
                 <option key={h.id} value={h.id}>
@@ -289,6 +289,7 @@ export default function SpaceDetail({
               ))}
             </select>
           </label>
+          <p className="muted">所选账号将获得空间所有者权限，现有所有者仍保有权限。未加入的账号会同时加入这个团队空间。</p>
           {!ownerCandidates.length && <p className="muted">没有可指定的启用中真人账号。</p>}
         </form>
       </Modal>
@@ -319,7 +320,10 @@ export default function SpaceDetail({
                 {transferChoices(transfer.emp).map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
               </select>
             </label>
-            <p className="muted">转交后只有新所有者能唤醒它。</p>
+            <p className="muted">
+              新所有者可以管理这名数字员工。团队成员按「使用权限」使用。
+              {transfer.emp.state === "archived" && "这名数字员工已归档，恢复后才能使用。"}
+            </p>
           </form>
         )}
       </Modal>
@@ -343,7 +347,7 @@ export default function SpaceDetail({
       <ConfirmDialog
         open={pending?.kind === "space"}
         title="删除团队空间"
-        body="任务、项目、对话等全部删除，不可恢复。员工的 Linux 用户和工位保留，之后在「已删空间遗留的数字员工」里清理。"
+        body="空间内的任务、项目和对话将永久删除。数字员工的 Linux 用户和工位会在后台清理。清理失败的员工可在「已删空间遗留的数字员工」处理。"
         confirmLabel="确认删除"
         danger
         busy={busy}

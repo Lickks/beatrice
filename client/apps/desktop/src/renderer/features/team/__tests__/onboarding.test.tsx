@@ -253,7 +253,7 @@ describe('TeamOnboarding', () => {
     expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
     // 摘要：名称还没填、Amadeus + 模板里的 1 名员工、建好去对话
     expect(screen.getByTestId('onboarding-summary').textContent).toBe(
-      'onboarding.unnamed · onboarding.summaryEmployees(2) · onboarding.summaryTemplate(Starter kit) · onboarding.destChat',
+      'onboarding.unnamed · onboarding.summaryEmployees(2) · onboarding.summaryTemplate(Starter kit)',
     );
   });
 

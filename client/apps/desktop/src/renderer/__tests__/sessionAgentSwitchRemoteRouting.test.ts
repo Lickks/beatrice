@@ -1303,7 +1303,7 @@ describe('CCAgentSessionView 上下文环压缩入口按 agent 能力分流(#192
     // device-link 远程 pi:粘滞归属路由到被控端,relay 重连窗口内不退回本机(greptile P1)。
     expect(viewSource).toContain('const sourceSessionId = sourceSession.id;');
     expect(viewSource).toContain('const maker = makerApiForSticky(sourceSessionId);');
-    expect(viewSource).toContain('await maker.compactSession(sourceSessionId)');
+    expect(viewSource).toContain('await maker.compactSession(sourceSessionId);');
     // 在途期间切换会话 / 登出 / 切回(换代):旧响应不得在当前视图弹 toast(并发收口)。
     expect(viewSource).toContain('const committedSessionId = sessionId ?? null;');
     expect(viewSource).toContain('compactRequestGuard.setCurrentSession(committedSessionId)');
@@ -1318,7 +1318,7 @@ describe('CCAgentSessionView 上下文环压缩入口按 agent 能力分流(#192
 
   it('压缩完成后仍向发送方报告受理结果，切换会话只抑制过期提示', () => {
     expect(viewSource).toMatch(
-      /const result = await maker\.compactSession\(sourceSessionId\);[\s\S]*?if \(!compactRequestGuard\.isCurrent\(sourceSessionId, begun\.epoch\)\) return (?:accepted|result != null);/,
+      /await maker\.compactSession\(sourceSessionId\);[\s\S]*?if \(!compactRequestGuard\.isCurrent\(sourceSessionId, begun\.epoch\)\) return (?:accepted|result != null);/,
     );
   });
 

@@ -202,7 +202,7 @@ export default function OverviewPage() {
     const failed = (teams.data || []).reduce((a, s) => a + s.failed_runs_7d, 0);
     if (failed) out.push({ key: "runs", tone: "bad", text: `近 7 天团队任务运行失败 ${failed} 次`, to: "/teams", action: "查看" });
     const risky = (teams.data || []).filter((s) => s.no_active_owner || s.stuck_employee_count > 0).length;
-    if (risky) out.push({ key: "risky", tone: "warn", text: `${risky} 个团队空间没有在职负责人或有卡住的数字员工`, to: "/teams", action: "查看" });
+    if (risky) out.push({ key: "risky", tone: "warn", text: `${risky} 个团队空间缺少可用的所有者或有数字员工无法启动`, to: "/teams", action: "查看" });
     if (compliance.data) out.push({ key: "comp", tone: "warn", text: `近 7 天合规规则命中 ${compliance.data} 次`, to: "/compliance", action: "去审查" });
     const unread = [
       [nodes, "节点"],
@@ -367,15 +367,14 @@ export default function OverviewPage() {
         <section className="card ov-chain" aria-label="服务链路">
           <header className="ov-chain-head">
             <div>
-              <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "整条链路正常"}</h2>
+              <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "暂无待处理告警"}</h2>
             </div>
             <span className="hero-sub">{lastAt ? `更新于 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : "加载中"}</span>
           </header>
           <ServiceChain stages={chain} />
-          {(attention.length > 0 || !attentionLoading) && (
+          {attention.length > 0 && (
             <div className="hero-chips ov-chain-todo">
               <span className="ov-chain-k">待处理</span>
-              {attention.length === 0 && <span className="tag ok">没有要处理的事</span>}
               {attention.map((a) =>
                 a.to ? (
                   <Link key={a.key} className={`tag ${a.tone} link-tag`} to={a.to}>

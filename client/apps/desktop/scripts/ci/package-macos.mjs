@@ -1,3 +1,5 @@
+import { installDesktopWidgets } from '../../native/desktop-widgets/build.mjs';
+import { AGENT_ACTIVITY_ADDON_RELATIVE_PATH, buildAgentActivityAddon, installAgentActivityExtension } from '../../native/agent-island/live-activity/build.mjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,6 +38,12 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
   const appPath = path.join(packagedDir, `${appName}.app`);
   const contents = path.join(appPath, 'Contents');
   const resourcesDir = path.join(contents, 'Resources');
+  const desktopWidgets = installDesktopWidgets(appPath, arch);
+  const liveActivity = buildAgentActivityAddon(path.join(resourcesDir, AGENT_ACTIVITY_ADDON_RELATIVE_PATH), arch)
+    && installAgentActivityExtension(appPath, arch);
+  if (!liveActivity && process.env.BEATRICE_REQUIRE_LIVE_ACTIVITY === '1') {
+    throw new Error('The macOS package requires the Beatrice Live Activity extension.');
+  }
   const plist = path.join(contents, 'Info.plist');
   const plistBuddy = '/usr/libexec/PlistBuddy';
   try {
@@ -111,6 +119,14 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
     const extractedApp = path.join(extracted, path.basename(appPath));
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', extractedApp]);
     const extractedResources = path.join(extractedApp, 'Contents', 'Resources');
+    for (const [built, name] of [[desktopWidgets, 'BeatriceDesktopWidgets'], [liveActivity, 'BeatriceAgentActivity']]) {
+      if (!built) continue;
+      const extensionPath = path.join(extractedApp, 'Contents/PlugIns', `${name}.appex`, 'Contents');
+      fs.accessSync(path.join(extensionPath, 'MacOS', name), fs.constants.X_OK);
+      fs.accessSync(path.join(extensionPath, 'Resources/Assets.car'));
+      if (execFileSync(plistBuddy, ['-c', 'Print :CFBundleDisplayName', path.join(extensionPath, 'Info.plist')],
+        { encoding: 'utf8' }).trim() !== 'Beatrice') throw new Error('Incorrect Beatrice extension display name');
+    }
     for (const file of [
       'cli/beatrice',
       'tools/agent-island/xdt-macos-agent-island-helper',

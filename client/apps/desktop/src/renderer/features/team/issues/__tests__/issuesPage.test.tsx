@@ -455,7 +455,7 @@ describe('run confirm', () => {
     return <button type="button" onClick={() => void write(issue('a', 'todo', 0), { assignee_type: 'employee', assignee_id: to })}>go</button>;
   }
 
-  it('changing an existing issue to a digital employee names it; the main button is "confirm assignment", the other "not now"', async () => {
+  it('changing an existing issue to a digital employee names it; offers to queue a run or assign only', async () => {
     confirmThree.mockResolvedValue('confirm');
     render(<Assign to="e1" />);
     fireEvent.click(screen.getByText('go'));
@@ -468,7 +468,7 @@ describe('run confirm', () => {
     });
   });
 
-  it('moving out of backlog with the same assignee asks with "move and start"', async () => {
+  it('moving out of backlog with the same assignee offers to queue a run or move only', async () => {
     confirmThree.mockResolvedValue(null);
     function Promote() {
       const write = useIssueWriter();
@@ -478,7 +478,7 @@ describe('run confirm', () => {
     render(<Promote />);
     fireEvent.click(screen.getByText('go'));
     await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
-    expect(confirmThree.mock.calls[0][0]).toMatchObject({ title: 'runConfirm.titlePromote', confirmText: 'runConfirm.confirmPromote' });
+    expect(confirmThree.mock.calls[0][0]).toMatchObject({ title: 'runConfirm.titlePromote', confirmText: 'runConfirm.confirmPromote', tertiaryText: 'runConfirm.moveOnly' });
   });
 });
 

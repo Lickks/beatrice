@@ -645,8 +645,10 @@ export default function SettingsPage() {
       <ConfirmDialog
         open={confirmClearSecret !== null}
         title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"}
-        body={<p className="muted">清除后依赖该凭据的全局能力会不可用。点底部「保存」后生效，保存前可以撤销。</p>}
-        confirmLabel="确认清除"
+        body={<p className="muted">{confirmClearSecret === "gateway"
+          ? "保存后，使用此 API Key 的模型网关可能无法通过认证。"
+          : "保存后，Beatrice 将无法用此 Token 提交和同步问题反馈。"}保存前可以撤销。</p>}
+        confirmLabel="标记清除"
         danger
         onConfirm={() => {
           if (confirmClearSecret === "gateway") setField("clearGatewayKey", true);

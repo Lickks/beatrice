@@ -675,6 +675,7 @@ export interface AgentStatus {
   cacheStats: NonNullable<ContextUsageData['cacheStats']> | null;
   isRunning: boolean;
   startedAt: number | null;
+  manualCompaction?: boolean;
   /** Turn-cumulative output tokens for live TPS. */
   outputTokens?: number;
   /** Generation-only milliseconds including any open interval at emit time. */
@@ -6951,7 +6952,7 @@ export function reduceConversationEvent(
 
 function handleStatusUpdate(
   state: SessionChatState,
-  update: CCAgentStatusUpdate,
+  update: CCAgentStatusUpdate & { manualCompaction?: boolean },
 ): SessionChatState {
   if (isTurnContinuationBoundaryEvent(update) && update.isRunning === false) {
     // The paired status(false) is only an SDK segment boundary. Keep the
@@ -7028,7 +7029,7 @@ function handleStatusUpdate(
 
   return {
     ...state,
-    dispatchPending: null,
+    dispatchPending: update.manualCompaction ? state.dispatchPending : null,
     // 真实 turn 的起/止都把 side-task 标记复位(它只描述「最近一次 stop」)。
     lastStopWasSideTask: false,
     // 真实 turn 的任意 status 都终结唤醒桥接:wake turn 启动(message_start 发
@@ -7047,6 +7048,7 @@ function handleStatusUpdate(
       cacheStats,
       isRunning: update.isRunning,
       startedAt,
+      manualCompaction: update.isRunning && update.manualCompaction === true,
       ...mergeLiveGenerationStatus(isTurnStart, update, state.agentStatus),
     },
     activeTurnRetryText: isTurnComplete ? null : state.activeTurnRetryText,
@@ -7655,6 +7657,12 @@ function initGlobalListeners(): void {
     const payload = raw as MakerEventPayload;
     if (!payload?.sessionId || !payload.event) return;
     const { sessionId, event } = payload;
+    if (event.type === 'manual_compact_accepted') {
+      if (event.source === 'codex' && typeof event.data === 'string') {
+        manualCompactAcknowledgements.get(event.data)?.(sessionId, ingress.remoteDeviceId);
+      }
+      return;
+    }
     const persistId = payload.persistId;
     const resolvedContent = payload.resolvedContent;
 
@@ -7705,8 +7713,11 @@ function initGlobalListeners(): void {
         ...(event.turnContinuationId !== undefined
           ? { turnContinuationId: event.turnContinuationId }
           : {}),
-      } as CCAgentStatusUpdate;
-      if (!isTurnContinuationBoundaryEvent(event) && !update.skipTurnReset && !update.isRunning) {
+      } as CCAgentStatusUpdate & { manualCompaction?: boolean };
+      // Manual compaction never owns the follow-up enqueue. Its terminal status
+      // can race the enqueue reply without invalidating that operation.
+      if (!isTurnContinuationBoundaryEvent(event) && !update.skipTurnReset &&
+          !update.manualCompaction && !update.isRunning) {
         supersedeInputProjectionRequests(sessionId, { supersedeOperations: true });
       }
       // typing-first：isLiveStatusRefreshFrame 在事件入口处已算好（前置 flush 与
@@ -13861,6 +13872,30 @@ async function sendMessageCore(
     });
 }
 
+const manualCompactAcknowledgements = new Map<
+  string,
+  (sessionId: string, remoteDeviceId?: string) => void
+>();
+
+function dispatchManualCompaction(
+  sessionId: string,
+  invoke: (requestId: string) => Promise<boolean>,
+): Promise<boolean> {
+  const requestId = crypto.randomUUID();
+  const deviceId = getStickySessionDeviceId(sessionId);
+  const owner = getDataOwnerGeneration();
+  const { promise: accepted, resolve } = Promise.withResolvers<boolean>();
+  manualCompactAcknowledgements.set(requestId, (ackSessionId, ackDeviceId) => {
+    if (ackSessionId === sessionId && ackDeviceId === deviceId && isDataOwnerGenerationCurrent(owner)) {
+      resolve(true);
+    }
+  });
+  // Keep the completion RPC running for outcome feedback. Its result also
+  // handles fast completion or a missed acknowledgement on device-link.
+  return Promise.race([accepted, Promise.resolve().then(() => invoke(requestId))])
+    .finally(() => manualCompactAcknowledgements.delete(requestId));
+}
+
 function compactSession(
   sessionId: string,
   model: string,
@@ -16526,6 +16561,7 @@ export const makerChatStore = {
   // /goal 从首页新建的会话不经普通发送路径,自动起名漏触发 —— 暴露此动作让调用方用目标文案补起名。
   autoNameSession: scheduleAutoName,
   compactSession,
+  dispatchManualCompaction,
   steerMessage,
   steerQueuedMessage,
   /** 订阅槽①:被意识钩子拦下的消息经编辑铅笔重发(普通重发,不 rewind、不 bypass)。 */
