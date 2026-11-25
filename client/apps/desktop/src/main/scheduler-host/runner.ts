@@ -2251,7 +2251,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // 的 4.4.1/4.4.2 语义,不让"任务改了模型且每轮都撞忙"的用户被静默忽略
         // (PR #972 review P2)。凭证形态需要切换的场景无法热切,跳过并留日志。
         try {
-          await this.applyQueuedHeartbeatRouting(schedule, live, {
+          await this.applyQueuedHeartbeatRouting(schedule, live, routingBaseline.resolvedSelection ? routingBaseline : {
             ...routingBaseline,
             model: live.model || acceptedRow?.model || acceptedMeta?.model || routingBaseline.model,
             providerId: acceptedRow ? acceptedRow.providerId : routingBaseline.providerId,

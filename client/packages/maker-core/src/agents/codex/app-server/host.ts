@@ -791,12 +791,18 @@ export class AppServerHost {
       if (method === Method.ThreadResume && opts?.replacesThreadSubscription) {
         const threadId = (params as { threadId?: string } | undefined)?.threadId;
         const previous = threadId && this.subscribers.get(threadId);
-        if (previous) this.replacementClaims.set(previous, request.then(
-          () => true,
-          // A correlated RPC rejection proves the replacement did not take
-          // ownership. A transport failure or timeout has no such proof.
-          (error: unknown) => typeof (error as { code?: unknown } | null)?.code !== 'number',
-        ));
+        if (previous) {
+          const claim = request.then(
+            () => true,
+            // A correlated RPC rejection proves the replacement did not take
+            // ownership. A transport failure or timeout has no such proof.
+            (error: unknown) => typeof (error as { code?: unknown } | null)?.code !== 'number',
+          );
+          const pending = this.replacementClaims.get(previous);
+          this.replacementClaims.set(previous, pending
+            ? Promise.all([pending, claim]).then(([older, newer]) => older || newer)
+            : claim);
+        }
       }
       return request;
     };
