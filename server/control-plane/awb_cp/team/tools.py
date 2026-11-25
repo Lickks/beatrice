@@ -799,7 +799,7 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 
 @_tool("issue_create", "issue", "Create an issue or sub-issue (multica issue create). status defaults to todo; "
-       "an issue assigned to a digital employee starts its run unless status is backlog or no_start is set. "
+       "an issue assigned to a digital employee or squad starts unless it is in backlog, has open prerequisite tasks, or no_start is set. "
        "The server attributes direct human requests in private chat and quick create to the requesting member. "
        "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically. "
        "An open issue with the same title in the same project and parent blocks it (409 active_duplicate_issue with "
@@ -872,7 +872,7 @@ def issue_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("issue_assign", "issue", "Assign or unassign (multica issue assign). Give exactly one of to / to_id / "
-       "unassign. Assigning a digital employee can start its run.", {
+       "unassign. Assigning a digital employee or squad can start its run. Tasks waiting on prerequisites stay waiting until released.", {
            "issue_id": _ISSUE_REF,
            "to": _p("string", "Member, digital employee or squad name (fuzzy) or id"),
            "to_id": _p("string", "Member user id, employee id or squad id"),
@@ -894,7 +894,7 @@ def issue_assign(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 @_tool("issue_status", "issue", "Change an issue's status (multica issue status). Setting blocked must say who "
        "unblocks it and what they must do (unblock_owner_type + unblock_owner_id + unblock_ask) or which issue it "
-       "waits on (waiting_issue_ids); a blocked status with only a reason is rejected (unblock_required).", {
+       "waits on (waiting_issue_ids); a blocked status with only a reason is rejected (unblock_required). A task waits until all prerequisite tasks end or the dependency is removed.", {
     "issue_id": _ISSUE_REF,
     "status": {**_ISSUE_WRITE_PROPS["status"], "description": "Status key (see space_get). Cannot be a done-category "
                "status (done, or a custom one in the done category): delivered work stops in in_review for a person "
