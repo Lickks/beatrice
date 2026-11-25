@@ -89,13 +89,16 @@ function Card({ children }: { children: ReactNode }) {
 }
 
 /** 可折叠的一组（照 Multica 属性 / 进度 / 描述分区）：标题行带箭头和悬停底色，内容缩进 */
-function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
+function Section({ title, children, actions, plain = false, initiallyOpen = true }: {
+  title: ReactNode; children: ReactNode; actions?: ReactNode; plain?: boolean; initiallyOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const Frame = plain ? 'section' : Card;
   return (
-    <Card>
-      <SidebarSectionHeader title={title} open={open} onToggle={() => setOpen(!open)} />
+    <Frame>
+      <SidebarSectionHeader title={title} open={open} onToggle={() => setOpen(!open)} actions={actions} />
       {open && <div className="pl-2">{children}</div>}
-    </Card>
+    </Frame>
   );
 }
 
@@ -257,6 +260,16 @@ function useProjectActivity(spaceId: string, projectId: string, enabled: boolean
   return { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage };
 }
 
+function activityTime(timestamp: string, language: string): string {
+  const seconds = Math.round((Date.parse(timestamp) - Date.now()) / 1000);
+  const formatter = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+  if (!Number.isFinite(seconds)) return '';
+  if (Math.abs(seconds) < 60) return formatter.format(0, 'second');
+  if (Math.abs(seconds) < 3600) return formatter.format(Math.trunc(seconds / 60), 'minute');
+  if (Math.abs(seconds) < 86400) return formatter.format(Math.trunc(seconds / 3600), 'hour');
+  return formatter.format(Math.trunc(seconds / 86400), 'day');
+}
+
 function ProjectActivityList({ activity, onOpen, compact = false }: {
   activity: ReturnType<typeof useProjectActivity>;
   onOpen: (id: string) => void;
@@ -272,9 +285,27 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   return (
     <div className={compact ? undefined : "px-5"}>
     <ul className="divide-y divide-[var(--border-default)]">
-      {(compact ? entries.slice(0, 5) : entries).map((entry) => (
+      {(compact ? entries.slice(0, 5) : entries).map((entry) => {
+        const actor = catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system');
+        return compact ? (
+        <li key={entry.id} className="flex min-w-0 items-start gap-2 py-2 text-xs">
+          <span aria-hidden className="shrink-0"><ActorFace type={entry.actor_type} id={entry.actor_id} /></span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[var(--text-secondary)]">
+              <span className="max-w-full truncate" title={actor}>{actor}</span>
+              <span>{t(`activity.${entry.action}`)}</span>
+            </div>
+            <button type="button" className="block max-w-full truncate text-left hover:underline" title={entry.issue.title}
+              onClick={() => onOpen(entry.issue.id)}>{entry.issue.identifier} {entry.issue.title}</button>
+          </div>
+          <time dateTime={entry.created_at} title={new Date(entry.created_at).toLocaleString(i18n.language)}
+            className="max-w-[36%] shrink-0 truncate text-[var(--text-secondary)]">
+            {activityTime(entry.created_at, i18n.language)}
+          </time>
+        </li>
+      ) : (
         <li key={entry.id} className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2", compact ? "text-xs" : "text-sm")}>
-          <span className="max-w-full truncate">{catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}</span>
+          <span className="max-w-full truncate" title={actor}>{actor}</span>
           <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
           <button type="button" className="max-w-full truncate text-left hover:underline" title={entry.issue.title}
             onClick={() => onOpen(entry.issue.id)}>
@@ -289,7 +320,8 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
             {new Date(entry.created_at).toLocaleString(i18n.language)}
           </time>
         </li>
-      ))}
+        );
+      })}
     </ul>
     {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
       onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
@@ -460,8 +492,9 @@ export function ProjectDetailPage() {
 
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
+  const ResourceFrame = tab === 'overview' ? 'section' : Card;
   const resourceSection = (
-    <Card>
+    <ResourceFrame>
       <ResourcesSection
         spaceId={spaceId}
         projectId={projectId}
@@ -474,12 +507,12 @@ export function ProjectDetailPage() {
         onChanged={reload}
         onError={toast.error}
       />
-    </Card>
+    </ResourceFrame>
   );
   const insights = (
     <>
       <Section title={t('field.progress')}>
-        {progress.data?.history ? <ProjectProgress data={progress.data} /> : (
+        {progress.data?.history ? <ProjectProgress data={progress.data} dueDate={project.due_date} /> : (
           <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
         )}
         {progress.isError && <LoadFailed message={t('insights.loadFailed')} onRetry={() => void progress.refetch()} />}
@@ -488,16 +521,19 @@ export function ProjectDetailPage() {
       {!!progress.data?.scope && <Section title={t('insights.distribution')}>
         <ProjectDistribution data={progress.data} onFilter={filterTasks} />
       </Section>}
-      <Section title={t('insights.recent')}>
-        <Button size="xs" variant="secondary" tone="quiet" className="mb-1" compact
+      <Section title={t('insights.recent')} actions={
+        <Button size="xs" variant="secondary" tone="quiet" compact
           onClick={() => showTab('activity')}>{t('insights.viewActivity')}</Button>
+      }>
         <ProjectActivityList activity={activity} onOpen={openIssue} compact />
       </Section>
     </>
   );
   const renderAside = (showInsights: boolean) => (
     <div className="space-y-3 py-3 pl-3">
-      <Section title={t('detail.properties')}>
+      {showInsights && tab === 'overview' && insights}
+      <Section key={tab === 'overview' ? 'overview-properties' : 'task-properties'} title={t('detail.properties')}
+        initiallyOpen={!showInsights || tab !== 'overview'}>
         <PropRow label={t('field.status')}>
           <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />
         </PropRow>
@@ -528,7 +564,7 @@ export function ProjectDetailPage() {
           }}
         />
       </Section>
-      {showInsights && insights}
+      {showInsights && tab !== 'overview' && insights}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
       {tab !== 'overview' && <>
         <Section title={t('field.description')}>
@@ -620,11 +656,13 @@ export function ProjectDetailPage() {
           </nav>
           {tab === 'overview' && (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="mx-auto flex max-w-3xl flex-col gap-5">
-                <Section title={t('field.description')}>
-                  <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+              <div className="mx-auto flex max-w-3xl flex-col gap-4">
+                <Section title={t('field.description')} plain actions={
+                  <span className="shrink-0 text-xs text-[var(--text-secondary)]">{t('insights.descriptionContext')}</span>
+                }>
+                  <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} compact />
                 </Section>
-                {resourceSection}
+                <div className="border-t border-[var(--border-default)] pt-3">{resourceSection}</div>
                 <WhenAsideHidden><div className="space-y-3">{insights}</div></WhenAsideHidden>
               </div>
             </div>

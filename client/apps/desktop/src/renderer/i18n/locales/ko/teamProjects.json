@@ -22,6 +22,8 @@
     "project_changed": "이동"
   },
   "insights": {
+    "deadline": "마감 {{date}}",
+    "descriptionContext": "디지털 직원에게 공유",
     "summary": "완료 {{completed}}, 진행 중 {{started}}, 대기 {{pending}}, 취소 {{cancelled}}",
     "completed": "완료 {{count}}",
     "started": "진행 중 {{count}}",

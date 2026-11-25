@@ -238,7 +238,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
           </nav>
           {selected?.description && <p className="mb-3 whitespace-pre-wrap break-words">{selected.description}</p>}
           {selected && <>
-            {progress.data && <div className="mb-4 max-w-4xl"><ProjectProgress data={progress.data} /></div>}
+            {progress.data && <div className="mb-4 max-w-4xl"><ProjectProgress data={progress.data} dueDate={null} /></div>}
             {progress.isError && <LoadFailed message={t('guest.loadFailed')} onRetry={() => void progress.refetch()} />}
             <div className="mb-3 flex gap-2">
               <Button size="sm" variant={activityPage === 'issues' ? 'secondary' : 'ghost'}

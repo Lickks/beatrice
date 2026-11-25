@@ -22,6 +22,8 @@
     "project_changed": "移动了"
   },
   "insights": {
+    "deadline": "截止 {{date}}",
+    "descriptionContext": "供数字员工参考",
     "summary": "已完成 {{completed}}，进行中 {{started}}，待处理 {{pending}}，已取消 {{cancelled}}",
     "completed": "已完成 {{count}}",
     "started": "进行中 {{count}}",

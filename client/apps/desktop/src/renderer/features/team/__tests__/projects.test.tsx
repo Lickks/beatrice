@@ -97,8 +97,8 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
       scope: 3, completed: 1, started: 1, cancelled: 0,
       history: [{ date: '2026-11-01', scope: 3, completed: 0, started: 1 },
         { date: '2026-11-25', scope: 3, completed: 1, started: 1 }],
-      completion_date: '2026-12-25', assignees: [{ key: 'employee:e1', count: 1 }],
-      labels: [{ key: 'none', count: 3 }],
+      completion_date: '2026-12-25', assignees: [{ key: 'employee:e1', count: 1, completed: 1 }],
+      labels: [{ key: 'none', count: 3, completed: 1 }],
     },
     '/team/v1/projects/p1/activity': { entries: [], next_cursor: null },
     '/team/v1/spaces/s1/issues?project=p1': {
@@ -627,15 +627,17 @@ describe('ProjectDetailPage', () => {
     const viewKey = 'team.issues.view.s1.project.p1';
     const savedFilters = JSON.stringify({ filters: { priority: ['urgent'] } });
     localStorage.setItem(viewKey, savedFilters);
-    respond();
+    respond('owner', { '/team/v1/projects/p1': { ...PROJECT, due_date: '2026-12-01' } });
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.overview' }));
     expect(await screen.findByText('insights.weekly')).toBeTruthy();
+    expect(screen.getByText('insights.deadline')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'detail.properties' }).getAttribute('aria-expanded')).toBe('false');
     expect((await screen.findAllByTestId('project-resource')).map((row) => row.textContent)).toEqual(
       expect.arrayContaining([expect.stringContaining('chip')]),
     );
     fireEvent.click(screen.getByRole('button', { name: 'insights.label' }));
-    fireEvent.click(screen.getByRole('button', { name: 'insights.unlabeled 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'insights.unlabeled 1/3' }));
     expect(issuesViewProps.current?.transientFilters).toEqual({ label: ['none'], archived: true });
     expect(issuesViewProps.current?.fixed).toEqual({ project: ['p1'], status_category: ['unstarted', 'started', 'done'] });
     fireEvent.click(screen.getByRole('button', { name: 'insights.clearDistribution' }));
