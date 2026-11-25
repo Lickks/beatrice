@@ -499,7 +499,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
            "assignee": _p("string", "Assignee name or id; 'none' for unassigned"),
            "created_by_user_id": _p("string", "Member user id. Includes issues the member created or directly asked a digital employee to create", maxLength=64),
            "project": _p("string", "Project id or title; 'none' for issues without a project"),
-           "label": _p("string", "Label name or id, or none for unlabeled issues"),
+           "label": _p("string", "Label name or id"),
+           "unlabeled": _p("boolean", "Include issues without labels, in addition to label matches if a label is given"),
            "parent": _p("string", "Parent issue (S-12 or id); 'none' for top-level issues only"),
            "q": _p("string", "Title words or issue number"),
            "metadata": _p("array", "Metadata filters \"key=value\" (all must match; value is JSON-parsed: true / 42 "
@@ -531,8 +532,11 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
             "%s:%s" % _resolve_actor(session, ident.space_id, args["assignee"])
     if args.get("project"):
         params["project"] = "none" if args["project"] == "none" else _project(session, ident, args["project"]).id
-    if args.get("label"):
-        params["label"] = "none" if args["label"] == "none" else _label(session, ident, args["label"]).id
+    labels = [_label(session, ident, args["label"]).id] if args.get("label") else []
+    if args.get("unlabeled"):
+        labels.append("none")
+    if labels:
+        params["label"] = ",".join(labels)
     if args.get("parent"):
         params["parent_id"] = "none" if args["parent"] == "none" else _issue(session, ctx, ident, args["parent"]).id
     if args.get("metadata"):

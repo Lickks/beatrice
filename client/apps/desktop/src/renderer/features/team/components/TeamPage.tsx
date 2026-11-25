@@ -75,6 +75,7 @@ export function TeamPage({
   actions,
   collapsedAsideActions,
   aside,
+  floatingAside,
   asideCollapseKey,
   asideMinPage = ASIDE_MIN_PAGE,
   asideWidePage = ASIDE_WIDE_PAGE,
@@ -99,6 +100,8 @@ export function TeamPage({
   actions?: ReactNode;
   collapsedAsideActions?: ReactNode;
   aside?: ReactNode;
+  /** 窄窗口保留在浮层的内容，正文可以同时承载其余信息。 */
+  floatingAside?: ReactNode;
   /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
   asideCollapseKey?: string;
   /** 页面宽度不到它时属性栏收进标题行的「属性」开关；正文本身要宽（如看板）的页面调大 */
@@ -285,7 +288,7 @@ export function TeamPage({
       {/* 页面进场（DESIGN §14.4）：标题行不动，正文淡入上浮 4px；嵌在预览里的不重复播 */}
       <div className={cn('relative flex min-h-0 flex-1', !embedded && 'team-enter', resize.isDragging && 'cursor-col-resize select-none')}>
         <AsideDockedContext.Provider value={!aside || docked}>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={Boolean(floatingAside && !fits && asideOpen)}>
             {pinned && <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable]">{pinned}</div>}
             <div className="relative flex min-h-0 min-w-0 flex-1">
               <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>
@@ -305,7 +308,7 @@ export function TeamPage({
         )}
         {aside && !fits && asideOpen && (
           <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col overflow-auto border-l [scrollbar-gutter:stable] border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
-            {aside}
+            {floatingAside ?? aside}
           </aside>
         )}
         {aside && fits && (

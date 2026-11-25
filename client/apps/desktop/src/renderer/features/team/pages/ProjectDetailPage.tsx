@@ -493,7 +493,7 @@ export function ProjectDetailPage() {
       </Section>
     </>
   );
-  const aside = (
+  const renderAside = (showInsights: boolean) => (
     <div className="space-y-3 py-3 pl-3">
       <Section title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
@@ -526,7 +526,7 @@ export function ProjectDetailPage() {
           }}
         />
       </Section>
-      {insights}
+      {showInsights && insights}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
       {tab !== 'overview' && <>
         <Section title={t('field.description')}>
@@ -573,7 +573,8 @@ export function ProjectDetailPage() {
             />
           </>
         }
-        aside={aside}
+        aside={renderAside(true)}
+        floatingAside={renderAside(false)}
         asideCollapseKey={ASIDE_HIDDEN_KEY}
         asideResizeKey="team.projectAsideWidth"
         asideMinPage={ASIDE_MIN_PAGE}
