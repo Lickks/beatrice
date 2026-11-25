@@ -7,7 +7,7 @@
  * 请求确实带对 id 发出、并且成功与失败各自给出对应的 toast,不是只断言按钮渲染。
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AwbRemoteHostsSection } from '../AwbRemoteHostsSection';
@@ -50,19 +50,13 @@ async function clickDelete() {
 describe('AwbRemoteHostsSection 删除主机', () => {
   it('删除按行的 id 发出请求,成功后给成功提示', async () => {
     const rpc = installRpc();
-    render(<AwbRemoteHostsSection />);
+    await act(async () => { render(<AwbRemoteHostsSection />); });
+    const button = screen.getByLabelText('settings.remote.button.remove');
 
-    await clickDelete();
+    await act(async () => { fireEvent.click(button); });
 
-    // 全量单测并发时组件挂载与确认链偶尔超过 waitFor 默认的 1s。
-    await waitFor(
-      () => expect(rpc).toHaveBeenCalledWith('ssh_host_remove', { id: 'web-1' }),
-      { timeout: 5_000 },
-    );
-    await waitFor(
-      () => expect(toastMocks.success).toHaveBeenCalledWith('settings.remoteControl.awbHosts.removed'),
-      { timeout: 5_000 },
-    );
+    expect(rpc).toHaveBeenCalledWith('ssh_host_remove', { id: 'web-1' });
+    expect(toastMocks.success).toHaveBeenCalledWith('settings.remoteControl.awbHosts.removed');
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
 

@@ -430,11 +430,13 @@ describe('ChatPage', () => {
         next_cursor: null,
       },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c1/draft-restores': { restores: [] },
     });
     renderAt('/team/s1/chat?session=c1');
     expect(await screen.findByText('done, here it is')).toBeTruthy();
     const box = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(teamQueryClient.isFetching()).toBe(0));
+    await act(async () => {});
     const before = mdRenders.n;
     for (const text of ['h', 'he', 'hel', 'hell', 'hello'])
       act(() => commentDrafts.setContent(draftKeys.chat('s1', 'c1'), text));
