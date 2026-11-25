@@ -111,6 +111,7 @@ test(acc.case('D-1463', '项目详情里改状态、优先级：点完选项马�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await go(page, `#/team/${space.id}/projects/${project.id}`);
   await page.getByRole('heading', { name: project.title }).waitFor();
+  await press(page.getByRole('button', { name: '任务', exact: true }));
 
   await press(page.getByRole('button', { name: '状态', exact: true }).first());
   await press(page.getByRole('option', { name: '已暂停', exact: true }));

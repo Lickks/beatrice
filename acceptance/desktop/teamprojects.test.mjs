@@ -72,6 +72,7 @@ test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作�
   await Promise.all(Array.from({ length: 5 }, () => api('GET', `/team/v1/spaces/${fresh.id}/workflows`)));
   await go(page, `#/team/${fresh.id}/projects/${project.id}`);
   await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
+  await press(page.getByRole('button', { name: '任务', exact: true }));
   await press(page.getByRole('button', { name: '选择工作流', exact: true }));
   const defaults = page.getByRole('menuitem').filter({ hasText: '默认工作流' });
   await defaults.first().waitFor();

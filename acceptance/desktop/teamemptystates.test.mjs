@@ -178,6 +178,7 @@ test(acc.case('D-2087', '空项目（列表）空态有「新建任务」和「�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const outside = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('outside') } });
   await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await press(page.getByRole('button', { name: '任务', exact: true }));
   await chooseMode('列表');
   await seen(page.getByRole('heading', { name: '这个项目还没有任务', exact: true }), '空项目的空态标题不对');
   await seen(page.getByRole('button', { name: '新建任务', exact: true }).last(), '空项目空态里没有「新建任务」');

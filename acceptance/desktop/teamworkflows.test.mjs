@@ -89,7 +89,7 @@ async function openWorkflows(space, query = '') {
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
 }
 
-test(acc.case('D-2088', '工作流编辑器给一列选「交给数字员工」→ 去向写「完成后进入」「打回时退回到」，下面一行说明两项都写进说明、受阻用「受阻」不用退回'), async () => {
+test(acc.case('D-2088', '工作流编辑器给一列选「交给数字员工」→ 显示完成和返工去向字段与简报预览'), async () => {
   const token = await login();
   const space = await createSpace(token);
   const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
@@ -98,10 +98,10 @@ test(acc.case('D-2088', '工作流编辑器给一列选「交给数字员工」�
   await openWorkflows(space, `&workflow=${flow.id}`);
   await press(page.getByRole('button', { name: /^进行中/ }));
   await press(page.getByRole('radio', { name: /交给数字员工/ }));
-  await page.getByText('完成后进入', { exact: true }).waitFor();
-  await page.getByText('打回时退回到', { exact: true }).waitFor();
-  assert.equal(await page.getByText('需要修改时退回', { exact: true }).count(), 0, '还是旧的「需要修改时退回」');
-  await page.getByText(/两项都会写进处理人收到的说明里.*受阻用「受阻」/).waitFor();
+  await page.getByText('完成时改为', { exact: true }).waitFor();
+  await page.getByText('需要返工时改为', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '预览数字员工收到的说明', exact: true }).waitFor();
+  assert.equal(await page.getByText('处理人会按这里的设置更新任务状态。', { exact: true }).count(), 0);
 });
 
 test(acc.case('D-2096', '工作流交接选数字员工 / 成员：带搜索的弹出列表、有头像，成员列表第一项是项目负责人'), async () => {
@@ -156,6 +156,7 @@ test(acc.case('D-902', '新建任务：项目工作流的待办交给项目负�
   });
   await sharedFlow(token, space, [project], { todo: { type: 'project_lead' } });
   await openProject(space, project);
+  await press(page.getByRole('button', { name: '任务', exact: true }));
 
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await press(todo.getByRole('button', { name: '在「待办」里新建任务', exact: true }));
@@ -216,6 +217,7 @@ test(acc.case('D-2060', '项目页只有右侧工作流入口；按钮只写名�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
   const flow = await sharedFlow(token, space, [project], { in_review: { type: 'project_lead' } });
   await openProject(space, project);
+  await press(page.getByRole('button', { name: '任务', exact: true }));
 
   const properties = page.getByRole('button', { name: '属性', exact: true }).and(page.locator('[aria-pressed]'));
   const wasClosed = await properties.getAttribute('aria-pressed') === 'false';
@@ -244,6 +246,7 @@ test(acc.case('D-2263', '项目看板列压到最窄 220px、列头露出「交�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
   await sharedFlow(token, space, [project]);
   await openProject(space, project);
+  await press(page.getByRole('button', { name: '任务', exact: true }));
 
   const column = page.getByRole('region', { name: '进行中', exact: true });
   await column.evaluate((el) => { el.style.maxWidth = '220px'; });
