@@ -1,3 +1,4 @@
+import { startMacDesktopWidgets } from './mac-desktop-widgets';
 import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } from './mac-region-recording';
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';
 import { hasActiveLegacyMigrationWorker, stopLegacyMigrationWorkers } from './awb/legacyConversationMigrationClient.js';
@@ -7347,6 +7348,7 @@ app.on('ready', async () => {
   // WebAuthn 是 app/session 级能力：在任何 RSB guest 或 popup WebContents 创建
   // 之前装账户选择回调；正式签名的 macOS 包同时启用 Touch ID 平台认证器。
   configureRsbBrowserWebAuthn();
+  if (isAwbProductModeEnabled()) startMacDesktopWidgets();
   if (process.platform === 'darwin' && app.isPackaged) {
     const registered = globalShortcut.register(MAC_SCREEN_CAPTURE_SHORTCUT, () => {
       const owner = BrowserWindow.getFocusedWindow() ?? mainWindowRef;

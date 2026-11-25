@@ -1,7 +1,7 @@
 name: Beatrice macOS candidate
 on:
   push:
-    branches: [task/mac-native-parity]
+    branches: [task/mac-native-parity, task/mac-widgets-activity]
   workflow_dispatch:
     inputs:
       version:
@@ -43,7 +43,7 @@ jobs:
           bun run install:deps
       - name: Check the macOS update executor
         working-directory: client
-        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts
+        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts src/main/agent-island/__tests__/liveActivity.test.ts
       - name: Exercise the native macOS bundle replacement and restart
         working-directory: client
         run: bun apps/desktop/scripts/ci/smoke-macos-update.ts
