@@ -322,3 +322,28 @@ def test_cached_usage_does_not_deadlock_when_walk_finishes_immediately(tmp_path:
     assert not worker.is_alive(), "cached_usage deadlocked on _inflight_lock"
     assert result == [0]
     assert str(tmp_path.resolve()) not in quota_mod._inflight
+
+
+def test_employee_quota_includes_scoped_history_and_shared_packs_once(tmp_path):
+    from awb_common.team_runtime import employee_published_root, employee_runtime_root
+
+    personal = tmp_path / "employee"
+    personal.mkdir()
+    employee = _op(personal, quota=100)
+    employee.kind = "ai"
+    settings = Settings(data_dir=tmp_path / "data")
+    runtime = employee_runtime_root(settings.data_dir, employee.id)
+    runtime.mkdir(parents=True)
+    (runtime / "history").write_bytes(b"h" * 25)
+    published = employee_published_root(settings.data_dir, employee.id)
+    snapshot = published / "snapshots" / "generation"
+    snapshot.mkdir(parents=True)
+    pack = snapshot / "pack"
+    pack.write_bytes(b"g" * 77)
+    views = published / "views"
+    views.mkdir()
+    os.link(pack, views / "first")
+    os.link(pack, views / "second")
+    assert quota_mod.quota_status(employee, settings, refresh=True)["workspace_usage_bytes"] == 102
+    with pytest.raises(quota_mod.QuotaError):
+        quota_mod.ensure_can_write(employee, settings)
