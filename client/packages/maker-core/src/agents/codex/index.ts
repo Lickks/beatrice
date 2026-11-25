@@ -3957,7 +3957,7 @@ export class CodexAgent extends BaseAgent {
       usageTracker.endTurn();
       eventQueue.push({
         type: 'status',
-        data: { status: 'Done', ...usageTracker.snapshot(), isRunning: false },
+        data: { status: 'Done', ...usageTracker.snapshot(), isRunning: false, manualCompaction: true },
         source: 'codex',
       });
       if (error) {
@@ -13902,7 +13902,7 @@ export class CodexAgent extends BaseAgent {
         return !Array.isArray(response?.data) || response.data.length > 0;
       },
 
-      async compactSession(instructions?: string): Promise<ManualCompactResult> {
+      async compactSession(instructions?: string, requestId?: string): Promise<ManualCompactResult> {
         if (closed) throw new Error('Codex session is closed');
         if (instructions?.trim()) throw new Error('Codex native compaction does not support custom instructions');
         if (handle.isTurnRunning?.() || isTurnStartPending || inFlightStarts.size > 0 || turnStartFailedWithoutTurnId) {
@@ -13921,14 +13921,21 @@ export class CodexAgent extends BaseAgent {
         const operation = manualCompact;
         eventQueue.push({
           type: 'status',
-          data: { status: 'Compacting context…', ...usageTracker.snapshot(), isRunning: true },
+          data: { status: 'Compacting context…', ...usageTracker.snapshot(), isRunning: true, manualCompaction: true },
           source: 'codex',
         });
-        void host.request(Method.ThreadCompactStart, { threadId }).catch((error: unknown) => {
-          if (manualCompact === operation) {
-            failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
-          }
-        });
+        void host.request(Method.ThreadCompactStart, { threadId }).then(
+          () => {
+            if (requestId && manualCompact === operation) {
+              eventQueue.push({ type: 'manual_compact_accepted', data: requestId, source: 'codex' });
+            }
+          },
+          (error: unknown) => {
+            if (manualCompact === operation) {
+              failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
+            }
+          },
+        );
         return result;
       },
 

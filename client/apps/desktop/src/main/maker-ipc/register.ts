@@ -16156,7 +16156,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const compactingSessions = new Set<string>();
   ipcMain.handle(
     MAKER_INVOKE.COMPACT_SESSION,
-    async (event, sessionId: unknown, instructions: unknown) => {
+    async (event, sessionId: unknown, instructions: unknown, requestId: unknown) => {
       // 会启动 Agent turn、产生模型费用:非 device-link 的本机调用必须来自受信顶层页面,
       // 不能让辅助窗口 / WebView / 子 frame 经隐藏入口触发(codex review)。device-link
       // 走独立鉴权通道,按既有 dual 模式放行。
@@ -16169,10 +16169,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (instructions !== undefined && typeof instructions !== 'string') {
         throwIpcError('INVALID_PARAMS', 'instructions must be a string when provided');
       }
+      if (requestId !== undefined && (typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))) {
+        throwIpcError('INVALID_PARAMS', 'requestId must be a UUID when provided');
+      }
       if (compactingSessions.has(sessionId)) {
         throwIpcError('SESSION_RUNNING', 'Context compaction is already in progress');
       }
       compactingSessions.add(sessionId);
+      const generation = getActiveAppSession().generation;
       // Codex uses the live native thread. Claude's /compact uses INPUT_COMPACT.
       try {
         return await withRewindHistoryRuntime(sessionId, async () => {
@@ -16187,10 +16191,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             });
             return null;
           }
-          return sess.compactSession(instructions);
+          return sess.compactSession(instructions, requestId);
         });
       } finally {
         compactingSessions.delete(sessionId);
+        if (getActiveAppSession().generation === generation) {
+          inputCoordinator.wakeSession(sessionId, 'manual-compaction-settled');
+        }
       }
     },
   );

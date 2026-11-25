@@ -30,7 +30,8 @@ export type AgentEventType =
   | 'interaction_dismissed' // pending interaction 被自动 resolve(如 setPermissionMode 切换)
   | 'plan_mode_changed'     // agent 自行切换计划模式(典型: 计划批准后自动退出), data: { enabled: boolean }; host 据此回写持久化 + 广播 UI
   | 'status'                // 状态变化（idle / running / waiting + UsageSnapshot 内联在 data 里）
-  | 'compact_boundary'      // auto-compact 边界
+  | 'compact_boundary'      // 上下文压缩边界
+  | 'manual_compact_accepted' // 引擎确认受理手动压缩，data 为请求 ID
   | 'session_id'            // SDK session id 回填
   | 'done'                  // 一轮 turn 完成
   | 'error';                // 错误（是否结束 turn 由 error data 的 isTerminal 显式表达）
