@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useBrowserWebview } from '../../hooks/useBrowserWebview';
 import { browserWebviewPool } from '../../lib/browserWebviewPool';
 import { pathToFileUrl } from '@/features/right-sidebar/lib/openInSidebarBrowser';
+import { isAwbRemoteHostId, parseEmployeeRemoteHostId, resolveAwbBackedWorkdir } from '@/../shared/awbProfile';
 import { resolveSessionFileOrigin } from '@/lib/sessionFileOrigin';
 import { toOsAbsolutePath } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
 import { useLocalHtmlAutoReload } from '../web-browser/useLocalHtmlAutoReload';
@@ -31,7 +32,9 @@ export function InlineHtmlPreview({ workdir, relPath, deviceId, remoteHostId, se
     const fileOrigin = resolveSessionFileOrigin(deviceId ?? undefined, remoteHostId);
     return fileOrigin.kind === 'awb' && remoteHostId ? { kind: 'ssh' as const, remoteHostId } : fileOrigin;
   }, [deviceId, remoteHostId]);
-  const absPath = toOsAbsolutePath(workdir, relPath);
+  const useAwbPath = !deviceId && !workdir.startsWith('ssh://') &&
+    (isAwbRemoteHostId(remoteHostId) || parseEmployeeRemoteHostId(remoteHostId));
+  const absPath = toOsAbsolutePath(useAwbPath ? resolveAwbBackedWorkdir(workdir) : workdir, relPath);
   const localUrl = origin?.kind === 'local' ? pathToFileUrl(absPath) : '';
   // File guests share the browser's bounded lifetime. Only their popup owner
   // and visibility are reported to main, outside the browser automation registry.

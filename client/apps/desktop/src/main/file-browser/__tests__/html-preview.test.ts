@@ -326,3 +326,21 @@ it('serializes resource copies so one preview cannot overlap 2 GiB materializati
   expect(maxActive).toBe(1);
   expect(materialize).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ['awb', 'awb://workspace/repo', 'awb://workspace/repo/site/index.html', 'awb://workspace/repo/site'],
+  ['awb-employee:employee-1', 'awb://workspace/repo', 'awb://workspace/repo/site/index.html', 'awb://workspace/repo/site'],
+  ['awb', 'ssh://server/work/repo', 'ssh://server/work/repo/site/index.html', 'ssh://server/work/repo/site'],
+])('keeps relative HTML resources in the preview directory for %s', (remoteHostId, workdir, absPath, root) => {
+  expect(previewLocation({ origin: { kind: 'ssh', remoteHostId }, workdir, absPath })).toEqual({
+    root, entry: 'index.html',
+  });
+});
+
+it('rejects AWB HTML outside the opened worktree', () => {
+  expect(() => previewLocation({
+    origin: { kind: 'ssh', remoteHostId: 'awb' },
+    workdir: 'awb://workspace/repo',
+    absPath: 'awb://workspace/other/index.html',
+  })).toThrow('OUTSIDE_WORKDIR');
+});

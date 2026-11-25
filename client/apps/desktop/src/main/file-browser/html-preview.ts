@@ -121,15 +121,16 @@ export function previewLocation(args: HtmlPreviewArgs): { root: string; entry: s
       parseEmployeeRemoteHostId(args.origin.remoteHostId) || args.workdir.startsWith('ssh://'))) {
     const rel = toWorkdirRel(args.workdir, args.absPath);
     if (!rel || !/\.(html?|xhtml)$/i.test(rel)) throw new Error('OUTSIDE_WORKDIR');
-    const segments = rel.split('/');
-    const entry = segments.pop()!;
     if (args.workdir.startsWith('ssh://')) {
+      const segments = rel.split('/');
+      const entry = segments.pop()!;
       const root = [args.workdir.replace(/\/$/, ''), ...segments].join('/');
       return { root, entry };
     }
     const { workspace, rel: workspacePath } = parseAwbWorkdirParts(args.workdir);
-    const root = 'awb://' + [workspace, workspacePath, ...segments].filter(Boolean).join('/');
-    return { root, entry };
+    if (workspacePath && !rel.startsWith(workspacePath + '/')) throw new Error('OUTSIDE_WORKDIR');
+    const root = 'awb://' + [workspace, path.posix.dirname(rel)].filter(part => part && part !== '.').join('/');
+    return { root, entry: path.posix.basename(rel) };
   }
   const p = /^[A-Za-z]:[\\/]|^\\\\/.test(args.absPath) ? path.win32 : path.posix;
   if (
