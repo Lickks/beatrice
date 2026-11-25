@@ -1,6 +1,6 @@
 /**
- * 项目详情（照 Multica project-detail）：顶栏的项目名菜单提供返回项目列表+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
- * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务
+ * 项目详情（照 Multica project-detail）：顶栏面包屑可返回项目列表，旁边有 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
+ * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务，标题行带项目下拉和视图页签。
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存；工具条上常驻「添加已有任务」，空项目的空状态里也有）；
  * 概览正文展示项目描述和资源。右栏提供属性、项目进度、任务分布、最近动态。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
@@ -54,7 +54,7 @@ import {
   useSpaceActors,
   canManageSshMachine,
 } from '../projects/model';
-import { LeadPicker, ProjectIcon, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
@@ -575,34 +575,7 @@ export function ProjectDetailPage() {
   return (
     <>
       <TeamPage
-        title={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" title={project.title} aria-label={t('page.projectMenu', { title: project.title })}
-                className="flex h-7 max-w-[min(100%,15rem)] items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] [-webkit-app-region:no-drag]">
-                <span className="flex shrink-0" aria-hidden><ProjectIcon value={project.icon} size={15} /></span>
-                <span className="min-w-0 truncate">{project.title}</span>
-                <ChevronDown size={12} className="shrink-0 text-muted-foreground" aria-hidden />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => navigate(projectsPath)}>
-                <ChevronLeft size={14} aria-hidden />{t('page.backToProjects')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
-        afterTitle={<nav aria-label={t('tabs.label')} className="flex min-w-0 items-stretch self-stretch overflow-x-auto [-webkit-app-region:no-drag]">
-          {(['overview', 'issues', 'activity'] as const).map((name) => (
-            <button key={name} type="button"
-              className={cn('flex min-h-full shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]',
-                tab === name ? 'border-current font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
-              aria-current={tab === name ? 'page' : undefined} onClick={() => { setDrilldown(null); showTab(name); }}>
-              {t(`tabs.${name}`)}
-              {name === 'issues' && <span aria-hidden className="tabular-nums text-muted-foreground">{project.issue_count}</span>}
-            </button>
-          ))}
-        </nav>}
+        title={breadcrumb}
         actions={
           <>
             <Button variant="secondary" size="sm" compact onClick={() => navigate(teamPath(spaceId, `projects/${project.id}/files`))}>
@@ -645,11 +618,35 @@ export function ProjectDetailPage() {
         asideBadge={projectFailed.length > 0}
       >
         <div className="flex h-full flex-col">
-          <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
-            <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
-            <div className="flex min-h-9 min-w-0 flex-1 items-center">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-5 pb-2 pt-4" data-testid="project-title-row">
+            <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2">
+              <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
               <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label={t('page.projectMenu', { title: project.title })}
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+                    <ChevronDown size={14} aria-hidden />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => navigate(projectsPath)}>
+                    <ChevronLeft size={14} aria-hidden />{t('page.backToProjects')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
+            <nav aria-label={t('tabs.label')} className="flex min-h-9 max-w-full items-stretch overflow-x-auto">
+              {(['overview', 'issues', 'activity'] as const).map((name) => (
+                <button key={name} type="button"
+                  className={cn('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]',
+                    tab === name ? 'border-current font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
+                  aria-current={tab === name ? 'page' : undefined} onClick={() => { setDrilldown(null); showTab(name); }}>
+                  {t(`tabs.${name}`)}
+                  {name === 'issues' && <span aria-hidden className="tabular-nums text-muted-foreground">{project.issue_count}</span>}
+                </button>
+              ))}
+            </nav>
           </div>
           {project.archived_at && (
             <ArchivedProjectNotice restoring={changingArchive} onRestore={() => void restore([project])} />

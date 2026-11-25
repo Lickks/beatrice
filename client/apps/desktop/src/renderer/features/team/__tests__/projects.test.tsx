@@ -725,7 +725,12 @@ describe('ProjectDetailPage', () => {
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
     });
-    expect(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'page.projectMenu' })).toBeTruthy();
+    const breadcrumb = screen.getByRole('heading', { level: 1 });
+    expect(within(breadcrumb).getByRole('button', { name: 'page.title' })).toBeTruthy();
+    expect(within(breadcrumb).queryByRole('button', { name: 'page.projectMenu' })).toBeNull();
+    const titleRow = screen.getByTestId('project-title-row');
+    expect(within(titleRow).getByRole('button', { name: 'page.projectMenu' })).toBeTruthy();
+    expect(within(titleRow).getByRole('navigation', { name: 'tabs.label' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Tapeout' })).toBeTruthy();
     expect(screen.queryByTestId('project-resource')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
