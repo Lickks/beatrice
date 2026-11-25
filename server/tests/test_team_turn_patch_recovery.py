@@ -121,7 +121,11 @@ class TurnPatchRecoveryTests(unittest.TestCase):
         command = {"command_id": "undo-command", "run_id": "run", "chat_id": "chat", "generation": "generation",
                    "revision": 1, "command": {"type": "turn_change", "run": payload, "record": identity,
                                                "action": "undo", "expected_state": "applied"}}
-        runner._chat_command(command)
+        with patch.object(runner.cp, "post", return_value={"allowed": True}) as permission:
+            runner._chat_command(command)
+        self.assertEqual(permission.call_count, 2)
+        for request in permission.call_args_list:
+            self.assertEqual(request.args, ("/node/v1/chat-commands/undo-command/permission", {}))
         ack = runner._command_results["undo-command"]
         self.assertEqual(ack["status"], "completed", ack)
         self.assertEqual(ack["result"]["workspace_state"], "undone")
