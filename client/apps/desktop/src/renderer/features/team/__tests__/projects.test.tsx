@@ -169,8 +169,7 @@ describe('ProjectsPage', () => {
     fireEvent.scroll(tableScroll);
     fireEvent.click(heading);
 
-    fireEvent.keyDown(await screen.findByRole('button', { name: 'page.projectMenu' }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'page.backToProjects' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'page.title' }));
     const returned = await screen.findByText('Tapeout');
     expect(returned.closest('table')!.parentElement!.scrollTop).toBe(360);
     expect(returned.closest('table')!.parentElement!.scrollLeft).toBe(112);
@@ -659,6 +658,26 @@ describe('ProjectDetailPage', () => {
     expect(localStorage.getItem(viewKey)).toBe(savedFilters);
   });
 
+  it('switches between accessible projects from the title and shows one continuous sidebar', async () => {
+    const other = { ...PROJECT, id: 'p2', title: '发布计划' };
+    respond('owner', {
+      '/team/v1/spaces/s1/projects': [PROJECT, other],
+      '/team/v1/projects/p2': other,
+    });
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'page.switchProject' }));
+    const current = await screen.findByRole('option', { name: 'Tapeout' });
+    expect(current.getAttribute('aria-selected')).toBe('true');
+    fireEvent.change(screen.getByRole('textbox', { name: 'page.search' }), { target: { value: 'fbjh' } });
+    expect(screen.queryByRole('option', { name: 'Tapeout' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: '发布计划' }));
+    expect(await screen.findByRole('heading', { level: 2, name: '发布计划' })).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p2');
+    const sidebar = screen.getByTestId('project-aside-sections');
+    expect(sidebar.querySelectorAll(':scope > section').length).toBeGreaterThan(1);
+    expect(sidebar.querySelector('section.rounded-xl')).toBeNull();
+  });
+
   it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {
     respond('member');
     const base = api.get.getMockImplementation()!;
@@ -733,9 +752,9 @@ describe('ProjectDetailPage', () => {
     });
     const breadcrumb = screen.getByRole('heading', { level: 1 });
     expect(within(breadcrumb).getByRole('button', { name: 'page.title' })).toBeTruthy();
-    expect(within(breadcrumb).queryByRole('button', { name: 'page.projectMenu' })).toBeNull();
+    expect(within(breadcrumb).queryByRole('button', { name: 'page.switchProject' })).toBeNull();
     const titleRow = screen.getByTestId('project-title-row');
-    expect(within(titleRow).getByRole('button', { name: 'page.projectMenu' })).toBeTruthy();
+    expect(within(titleRow).getByRole('button', { name: 'page.switchProject' })).toBeTruthy();
     expect(within(titleRow).getByRole('navigation', { name: 'tabs.label' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Tapeout' })).toBeTruthy();
     expect(screen.queryByTestId('project-resource')).toBeNull();

@@ -80,8 +80,7 @@
     "lastActivity": "最近のアクティビティ"
   },
   "page": {
-    "projectMenu": "{{title}} のプロジェクトメニュー",
-    "backToProjects": "プロジェクト一覧に戻る",
+    "switchProject": "プロジェクトを切り替える",
     "archived": "アーカイブ済みプロジェクト",
     "archivedEmpty": "アーカイブ済みのプロジェクトはありません",
     "title": "プロジェクト",

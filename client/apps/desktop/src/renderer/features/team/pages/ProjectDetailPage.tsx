@@ -9,13 +9,12 @@
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertCircle, ChevronDown, ChevronLeft, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
+import { AlertCircle, ChevronDown, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -32,7 +31,7 @@ import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { DateField } from '../issues/pickers';
+import { DateField, OptionsPicker } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
 import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
@@ -54,7 +53,7 @@ import {
   useSpaceActors,
   canManageSshMachine,
 } from '../projects/model';
-import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { LeadPicker, ProjectIcon, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
@@ -79,26 +78,16 @@ const ASIDE_HIDDEN_KEY = 'team.project.asideHidden';
 const ASIDE_MIN_PAGE = 1100;
 const ASIDE_WIDE_PAGE = 1400;
 
-/** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <section className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5">
-      {children}
-    </section>
-  );
-}
-
-/** 可折叠的一组（照 Multica 属性 / 进度 / 描述分区）：标题行带箭头和悬停底色，内容缩进 */
-function Section({ title, children, actions, plain = false }: {
-  title: ReactNode; children: ReactNode; actions?: ReactNode; plain?: boolean;
+/** 可折叠分区，与任务和目标侧栏共用标题控件。 */
+function Section({ title, children, actions }: {
+  title: ReactNode; children: ReactNode; actions?: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
-  const Frame = plain ? 'section' : Card;
   return (
-    <Frame>
+    <section>
       <SidebarSectionHeader title={title} open={open} onToggle={() => setOpen(!open)} actions={actions} />
       {open && <div className="pl-2">{children}</div>}
-    </Frame>
+    </section>
   );
 }
 
@@ -297,10 +286,15 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
 }
 
 export function ProjectDetailPage() {
-  const { t } = useTranslation('teamProjects');
-  const ti = useTranslation('teamIssues').t;
   const spaceId = useTeamSpaceId();
   const projectId = useParams<{ projectId: string }>().projectId ?? '';
+  return <ProjectDetail key={`${spaceId}:${projectId}`} spaceId={spaceId} projectId={projectId} />;
+}
+
+function ProjectDetail({ spaceId, projectId }: { spaceId: string; projectId: string }) {
+  const { t } = useTranslation('teamProjects');
+  const ti = useTranslation('teamIssues').t;
+  const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const { actors, role } = useSpaceActors(spaceId);
   const { space, myId } = useSpace(spaceId);
@@ -464,6 +458,9 @@ export function ProjectDetailPage() {
     );
   }
 
+  const availableProjects = new Map([...catalog.projects, ...(catalog.archivedProjects?.values() ?? [])]
+    .map((item) => [item.id, { id: item.id, title: item.title, icon: item.icon, archived_at: item.archived_at }]));
+  availableProjects.set(project.id, project);
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
   const resourceSection = (
@@ -503,7 +500,7 @@ export function ProjectDetailPage() {
     </>
   );
   const renderAside = (showInsights: boolean) => (
-    <div className="space-y-3 py-3 pl-3">
+    <div className="flex flex-col gap-3 py-3 pl-3" data-testid="project-aside-sections">
       <Section title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
           <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />
@@ -589,19 +586,27 @@ export function ProjectDetailPage() {
             <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2">
               <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
               <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label={t('page.projectMenu', { title: project.title })}
+              <OptionsPicker
+                ariaLabel={t('page.switchProject')}
+                searchPlaceholder={t('page.search')}
+                wrapLabels
+                selected={[project.id]}
+                options={Array.from(availableProjects.values(), (item) => ({
+                  value: item.id,
+                  label: item.title,
+                  icon: <span className="shrink-0" aria-hidden><ProjectIcon value={item.icon ?? ''} size={14} /></span>,
+                  trailing: item.archived_at ? <span className="shrink-0 text-xs text-muted-foreground">{t('page.archived')}</span> : undefined,
+                }))}
+                onSelect={(id) => {
+                  if (id !== project.id) navigate(teamPath(spaceId, `projects/${encodeURIComponent(id)}`), { state: location.state });
+                }}
+                trigger={
+                  <button type="button" aria-label={t('page.switchProject')}
                     className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                     <ChevronDown size={14} aria-hidden />
                   </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem onSelect={() => navigate(projectsPath)}>
-                    <ChevronLeft size={14} aria-hidden />{t('page.backToProjects')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                }
+              />
             </div>
             <nav aria-label={t('tabs.label')} className="flex min-h-9 max-w-full items-stretch overflow-x-auto">
               {(['overview', 'issues', 'activity'] as const).map((name) => (
@@ -636,7 +641,7 @@ export function ProjectDetailPage() {
           {tab === 'overview' && (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               <div className="mx-auto flex max-w-3xl flex-col gap-4">
-                <Section title={t('field.description')} plain actions={
+                <Section title={t('field.description')} actions={
                   <span className="shrink-0 text-xs text-[var(--text-secondary)]">{t('insights.descriptionContext')}</span>
                 }>
                   <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} compact />
