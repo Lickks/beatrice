@@ -410,6 +410,9 @@ function finishLinux({ artifactDir, baseName, version, region }) {
   const packagedDir = path.join(DESKTOP_ROOT, 'out', `${appName}-${TARGET_PLATFORM_KEY}`);
   const files = [];
 
+  // Packager may move a private temporary directory into out/ with mode 0700.
+  fs.chmodSync(packagedDir, 0o755);
+
   console.log('==> Creating tar.gz from packaged app...');
   const tarPath = path.join(artifactDir, `${baseName}-${TARGET_PLATFORM_KEY}.tar.gz`);
   execFileSync('tar', [
