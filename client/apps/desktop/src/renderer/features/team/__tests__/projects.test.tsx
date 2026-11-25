@@ -665,10 +665,17 @@ describe('ProjectDetailPage', () => {
       '/team/v1/projects/p2': other,
     });
     renderAt('/team/s1/projects/p1');
-    fireEvent.keyDown(await screen.findByRole('button', { name: 'page.switchProject' }), { key: 'Enter' });
-    const current = await screen.findByRole('menuitemradio', { name: 'Tapeout' });
-    expect(current.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: '发布计划' }));
+    await screen.findByRole('textbox', { name: 'detail.descriptionPlaceholder' });
+    fireEvent.click(screen.getByRole('button', { name: 'page.switchProject' }));
+    const search = await screen.findByPlaceholderText('page.search');
+    // jsdom has no layout, so the picker can mark its popup detached. Assert the rows inside that popup.
+    const list = search.parentElement!.querySelector('[role="listbox"]')!;
+    expect(list.querySelector('[data-value="p1"]')?.getAttribute('aria-selected')).toBe('true');
+    fireEvent.change(search, { target: { value: '发布' } });
+    expect(list.querySelector('[data-value="p1"]')).toBeNull();
+    const destination = list.querySelector('[data-value="p2"]');
+    expect(destination?.textContent).toContain('发布计划');
+    fireEvent.click(destination!);
     expect(await screen.findByRole('heading', { level: 2, name: '发布计划' })).toBeTruthy();
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p2');
     const sidebar = screen.getByTestId('project-aside-sections');

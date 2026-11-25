@@ -29,7 +29,8 @@ import { TeamTip } from '../components/TeamTip';
 import { InteractiveSubmenu } from '../components/InteractiveSubmenu';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
-import { catalogProject } from '../projects/model';
+import { catalogProject, type TeamProject } from '../projects/model';
+import { ProjectIcon } from '../projects/ProjectIcon';
 import { type Workflow } from '../workflows/model';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
@@ -839,6 +840,8 @@ function LabelPickerImpl({ value, onChange, trigger, defaultOpen }: LabelPickerP
 // 项目
 // ---------------------------------------------------------------------------
 
+type PickerProject = Pick<TeamProject, 'id' | 'title' | 'icon' | 'archived_at'>;
+
 interface ProjectPickerProps {
   value: string | null;
   onChange: (id: string | null) => void;
@@ -846,6 +849,8 @@ interface ProjectPickerProps {
   showCurrentArchived?: boolean;
   trigger?: ReactNode;
   defaultOpen?: boolean;
+  /** 在项目详情间导航时，允许切到归档项目，并用详情补上当前项目。 */
+  switchFrom?: PickerProject;
 }
 
 const projectIcon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
@@ -865,6 +870,8 @@ export const truncTitle = (full: string | undefined) => ({
 export function ProjectPicker(props: ProjectPickerProps) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  const tp = useTranslation('teamProjects').t;
+  const ariaLabel = props.switchFrom ? tp('page.switchProject') : t('field.project');
   const current = props.showCurrentArchived
     ? catalogProject(catalog, props.value)
     : catalog.projects.find((p) => p.id === props.value);
@@ -872,13 +879,13 @@ export function ProjectPicker(props: ProjectPickerProps) {
     <PropertyButton icon={projectIcon} label={current?.title} placeholder={t('project.none')} {...truncTitle(current?.title)} />
   );
   return (
-    <DeferredPopup trigger={trigger} ariaLabel={t('field.project')} eager={!!props.defaultOpen}>
+    <DeferredPopup trigger={trigger} ariaLabel={ariaLabel} eager={!!props.defaultOpen}>
       {(open) => <ProjectPickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
     </DeferredPopup>
   );
 }
 
-function ProjectPickerImpl({ value, onChange, trigger, defaultOpen, showCurrentArchived }: ProjectPickerProps & { trigger: ReactNode }) {
+function ProjectPickerImpl({ value, onChange, trigger, defaultOpen, showCurrentArchived, switchFrom }: ProjectPickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
   const tp = useTranslation('teamProjects').t;
   const catalog = useIssueCatalog();
@@ -886,24 +893,29 @@ function ProjectPickerImpl({ value, onChange, trigger, defaultOpen, showCurrentA
   const archived = showCurrentArchived && value && !catalog.projects.some((p) => p.id === value)
     ? catalog.archivedProjects?.get(value)
     : undefined;
-  const projects = archived ? [...catalog.projects, archived] : catalog.projects;
+  const choices = switchFrom
+    ? [...catalog.projects, ...(catalog.archivedProjects?.values() ?? [])]
+    : archived ? [...catalog.projects, archived] : catalog.projects;
+  const projects = new Map<string, PickerProject>(choices.map((project) => [project.id, project]));
+  if (switchFrom) projects.set(switchFrom.id, switchFrom);
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
-      ariaLabel={t('field.project')}
+      ariaLabel={switchFrom ? tp('page.switchProject') : t('field.project')}
+      searchPlaceholder={switchFrom ? tp('page.search') : undefined}
       options={[
-        { value: 'none', label: t('project.none'), icon, empty: true },
-        ...projects.map((p) => ({
+        ...(switchFrom ? [] : [{ value: 'none', label: t('project.none'), icon, empty: true }]),
+        ...Array.from(projects.values(), (p) => ({
           value: p.id,
           label: p.title,
-          icon: p.icon ? <span>{p.icon}</span> : icon,
-          trailing: p === archived
+          icon: <span className="shrink-0" aria-hidden>{switchFrom ? <ProjectIcon value={p.icon} size={14} /> : p.icon || icon}</span>,
+          trailing: p.archived_at
             ? <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs text-[var(--text-tertiary)]">{tp('page.archived')}</span>
             : undefined,
         })),
       ]}
       selected={[value ?? 'none']}
-      onSelect={(v) => { if (v !== archived?.id) onChange(v === 'none' ? null : v); }}
+      onSelect={(v) => { if (switchFrom || v !== archived?.id) onChange(v === 'none' ? null : v); }}
       // 项目名下拉里完整显示、换行不截断（照上游 #9591）
       wrapLabels
       trigger={trigger}
