@@ -170,7 +170,7 @@ function isDesktopHostPath(path: string): boolean {
 }
 
 export function teamDesktopHostRequest<T>(action: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  if (!/^(poll|hcr_[A-Za-z0-9_-]+\/(authorize|result))$/.test(action) || !desktopHostDeviceKey) {
+  if (!/^(poll|hcr_[A-Za-z0-9_-]+\/(prepare|result))$/.test(action) || !desktopHostDeviceKey) {
     throw new TeamHttpError('本机工具未配置。', 'host_device_required');
   }
   return requestTeamJson<T>('POST', DESKTOP_HOST_PATH + action, body, signal);

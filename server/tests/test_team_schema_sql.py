@@ -133,3 +133,19 @@ def test_startup_migrates_folder_grouping_without_resetting_other_project_prefer
     with store._session() as session:
         assert session.get(TeamProjectPreference, ("s", "u")).config_json == {**config, "group": "none"}
         assert session.get(TeamProjectPreference, ("s", "v")).config_json == {**config, "group": "lead"}
+
+
+def test_startup_enables_host_tools_for_existing_employees():
+    from sqlalchemy import text
+    from awb_cp.control_store import ControlStore
+    from team_harness import TeamHarness
+    from test_team_runs import setup
+
+    harness = TeamHarness()
+    employee = setup(harness).emp
+    with harness.store.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_employees DROP COLUMN host_enabled"))
+    ControlStore(engine=harness.store.engine)
+    with harness.store.engine.connect() as conn:
+        assert conn.execute(text("SELECT host_enabled FROM team_employees WHERE user_id = :id"),
+                            {"id": employee}).scalar_one() == 1

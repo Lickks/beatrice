@@ -454,7 +454,7 @@ export type SettingsPart = 'general' | 'access' | 'tools';
 const PART_FIELDS: Record<SettingsPart, (keyof EmployeeDraft)[]> = {
   general: ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent'],
   access: ['access', 'access_members'],
-  tools: ['memory_enabled', 'ssh_enabled', 'docs_enabled', 'allow_manage_employees'],
+  tools: ['memory_enabled', 'ssh_enabled', 'docs_enabled', 'host_enabled', 'allow_manage_employees'],
 };
 
 /** 这一页要存的字段；谁能用只有所有者能改，允许管理员工只有空间管理员能改 */

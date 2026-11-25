@@ -199,6 +199,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
             "effort": e.effort, "max_concurrent": int(e.max_concurrent), "access": e.access,
             "memory_enabled": bool(e.memory_enabled),
             "ssh_enabled": bool(e.ssh_enabled), "docs_enabled": bool(e.docs_enabled),
+            "host_enabled": bool(e.host_enabled),
             # 挂着的 Skill 没选进模板就是缺件（员工装起来少了能力），和小队成员一样报 template_incomplete
             "skill_keys": [k for sid in mounted if (k := ref("skills", sid, "employees", e, required=True))],
             "env_keys": sorted(e.custom_env_json or {}),
@@ -555,6 +556,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
             "access": e["access"], "access_members_json": [], "memory_enabled": bool(e.get("memory_enabled", True)),
             # 老模板内容没有这两项，按产品默认（开）装
             "ssh_enabled": bool(e.get("ssh_enabled", True)), "docs_enabled": bool(e.get("docs_enabled", True)),
+            "host_enabled": bool(e.get("host_enabled", True)),
             "max_concurrent": int(e["max_concurrent"]), "custom_env_json": c["env"], "mcp_config_json": {},
         }
         row = employees._create(ctx, session, space_id=space_id, owner_id=user_id, fields=fields,

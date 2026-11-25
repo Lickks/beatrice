@@ -36,6 +36,12 @@ SET @stmt := IF(EXISTS (
 ), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN diff_line_stats JSON NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'host_enabled'
+), 'DO 0', 'ALTER TABLE team_employees ADD COLUMN host_enabled BOOL NOT NULL DEFAULT 1');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 INSERT INTO schema_meta (component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = GREATEST(version, 14), updated_at = UTC_TIMESTAMP();

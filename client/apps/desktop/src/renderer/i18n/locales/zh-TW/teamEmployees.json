@@ -156,6 +156,8 @@
     "memory": "記憶",
     "sshTool": "SSH 工具",
     "docsTool": "文件工具",
+    "hostTool": "本機命令執行",
+    "hostToolHint": "允許該員工直接在執行發起人的電腦上執行命令和操作檔案。",
     "concurrency": "並發上限",
     "descriptionPlaceholder": "它負責什麼？",
     "sectionIdentity": "身分",
@@ -220,6 +222,7 @@
       "memory": "記憶",
       "ssh": "SSH",
       "docs": "文件",
+      "host": "本機命令執行",
       "manage": "管理員工"
     }
   },

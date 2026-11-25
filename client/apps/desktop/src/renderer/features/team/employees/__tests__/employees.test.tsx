@@ -105,7 +105,7 @@ function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
     id: 'e1', space_id: 's1', number: 1, owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
     avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: 'claude-code-m', effort: 'medium',
-    access: 'private', access_members: [], memory_enabled: true, ssh_enabled: true, docs_enabled: true, max_concurrent: 6, system_key: null,
+    access: 'private', access_members: [], memory_enabled: true, ssh_enabled: true, docs_enabled: true, host_enabled: true, max_concurrent: 6, system_key: null,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,
     archived_by: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
     can_manage: true, can_invoke: true, is_owner: true, ...over,
@@ -1220,7 +1220,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
     expect(subNav('tabs.capabilities')).toEqual(['tabs.instructions', 'tabs.skills', 'tabs.mcp', 'tabs.tools']);
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
-    for (const name of ['form.memory', 'form.sshTool', 'form.docsTool', 'settings.manageEmployees']) {
+    for (const name of ['form.memory', 'form.sshTool', 'form.docsTool', 'form.hostTool', 'settings.manageEmployees']) {
       expect(screen.getByRole('switch', { name })).toBeTruthy();
     }
   });
@@ -1367,7 +1367,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(sw.disabled).toBe(false);
     fireEvent.click(sw);
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(api.patch.mock.calls[0][1]).toEqual({ memory_enabled: true, ssh_enabled: true, docs_enabled: true, allow_manage_employees: true });
+    expect(api.patch.mock.calls[0][1]).toEqual({ memory_enabled: true, ssh_enabled: true, docs_enabled: true, host_enabled: true, allow_manage_employees: true });
   });
 
   it('员工所有者不是空间管理员时「允许管理员工」不可改、保存也不带它', async () => {
@@ -1385,9 +1385,9 @@ describe('EmployeeDetailPage · runs and actions', () => {
     const sw = screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
     expect(sw.disabled).toBe(true);
     expect(sw.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('switch', { name: 'form.memory' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'form.hostTool' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(api.patch.mock.calls[0][1]).toMatchObject({ memory_enabled: false });
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ host_enabled: false });
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
   });
 
@@ -1486,7 +1486,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(within(props).queryByText(/emp-/)).toBeNull();
     // 能力：只列开着的工具
     const caps = screen.getByRole('region', { name: 'tabs.capabilities' });
-    expect(within(caps).getByText('detail.toolShort.memory · detail.toolShort.ssh · detail.toolShort.manage')).toBeTruthy();
+    expect(within(caps).getByText('detail.toolShort.memory · detail.toolShort.ssh · detail.toolShort.host · detail.toolShort.manage')).toBeTruthy();
     fireEvent.click(within(caps).getByRole('button', { name: 'detail.skillCount' }));
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(within(props).getByRole('button', { name: 'detail.allSettings' }));

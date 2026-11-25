@@ -2096,7 +2096,7 @@ class TeamRunner:
         if builtin.get("host"):
             brief_parts.append(
                 "## Local computer tools\n"
-                "beatrice_host runs on the desktop that initiated this run. Its owner must confirm each operation. "
+                "beatrice_host runs on the desktop that initiated this run. This tool has full access when enabled by the employee and the desktop. "
                 "Host paths refer to that computer. For host_upload and host_download, Server paths refer to "
                 "your current workspace and are accessed as this digital employee."
             )

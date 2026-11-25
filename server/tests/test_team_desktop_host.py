@@ -25,7 +25,7 @@ def test_solo_tool_propagates_only_the_device_signed_at_issuance():
         assert desktop_host.bound_device(run) == desktop_host.sha256_hex(DEVICE)
 
 
-def test_same_account_cannot_approve_on_another_device_and_file_ticket_is_scoped():
+def test_same_account_cannot_prepare_on_another_device_and_file_ticket_is_scoped():
     h = TeamHarness()
     x = setup(h)
     initiator = {**x.bob["headers"], HEADER: DEVICE}
@@ -52,16 +52,22 @@ def test_same_account_cannot_approve_on_another_device_and_file_ticket_is_scoped
                 assert call["runId"] == run["run_id"]
                 path = f'{PREFIX}/{call["id"]}'
                 for headers in (other_login, employee_owner):
-                    forbidden = await client.post(f"{path}/authorize", headers=headers)
+                    forbidden = await client.post(f"{path}/prepare", headers=headers)
                     assert forbidden.status_code == 404
                 early = await client.post(f"{path}/result", headers=initiator, json={"result": {"content": []}})
-                assert early.json()["code"] == "host_approval_required"
-                approved = await client.post(f"{path}/authorize", headers=initiator)
-                assert approved.status_code == 200, approved.text
-                ticket = approved.json()["result"]["token"]
+                assert early.json()["code"] == "host_call_not_prepared"
+                with h.ctx.session() as session:
+                    session.get(tm.TeamEmployee, x.emp).host_enabled = False
+                disabled = await client.post(f"{path}/prepare", headers=initiator)
+                assert disabled.json()["code"] == "host_employee_disabled"
+                with h.ctx.session() as session:
+                    session.get(tm.TeamEmployee, x.emp).host_enabled = True
+                prepared = await client.post(f"{path}/prepare", headers=initiator)
+                assert prepared.status_code == 200, prepared.text
+                ticket = prepared.json()["result"]["token"]
                 claims = h.signer.verifier.verify_desktop_host_file_token(ticket, node_id=h.default_node["id"], mode="read")
                 assert (claims["sub"], claims["path"], claims["run_id"]) == (x.emp, "example.txt", run["run_id"])
-                assert (await client.post(f"{path}/authorize", headers=initiator)).status_code == 403
+                assert (await client.post(f"{path}/prepare", headers=initiator)).status_code == 403
                 done = await client.post(f"{path}/result", headers=initiator, json={"result": {"content": []}})
                 assert done.status_code == 200, done.text
                 assert (await offer).json()["result"] == {"content": []}

@@ -50,9 +50,9 @@ def test_employee_host_tools_reach_only_originating_device(cp: Cp, me: Node, eng
                 assert request["method"] == "tools/call"
                 name = request["params"]["name"]
                 seen.append(name)
-                wrong = http("POST", f"{base}/{id_}/authorize", token=me.token, headers=other_device)
+                wrong = http("POST", f"{base}/{id_}/prepare", token=me.token, headers=other_device)
                 assert wrong.status == 404, wrong.body
-                permission = must(http("POST", f"{base}/{id_}/authorize", token=me.token, headers=device), "发起设备确认")
+                permission = must(http("POST", f"{base}/{id_}/prepare", token=me.token, headers=device), "发起设备准备调用")
                 if name == "host_exec":
                     assert permission is None
                 else:

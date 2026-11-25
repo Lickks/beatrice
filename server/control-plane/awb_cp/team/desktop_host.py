@@ -79,7 +79,7 @@ class Call:
     params: dict
     result: asyncio.Future
     delivered: bool = False
-    authorized: bool = False
+    prepared: bool = False
 
 
 @dataclass
@@ -107,6 +107,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             run = session.get(tm.TeamRun, ident.run_id)
             if run.node_id != node_id or run.status not in ACTIVE:
                 raise TeamForbidden("本次运行已停止或执行节点已变更。", "host_run_unavailable")
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if employee is None or not employee.host_enabled:
+                raise TeamForbidden("数字员工的「本机命令执行」已关闭。请在员工能力中开启后重试。", "host_employee_disabled")
             device = bound_device(run)
             if not device or not run.originator_user_id:
                 raise TeamForbidden("本次运行没有发起设备。请在 Beatrice 桌面发起一次新运行。", "host_device_required")
@@ -147,15 +150,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             device.poll = False
             device.seen = asyncio.get_running_loop().time()
 
-    @router.post("/v1/desktop-host/{call_id}/authorize")
-    async def authorize(call_id: str) -> Any:
+    @router.post("/v1/desktop-host/{call_id}/prepare")
+    async def prepare(call_id: str) -> Any:
         call = own_call(call_id)
-        if call.method != _CALL or call.authorized:
-            raise TeamForbidden("本机工具请求不能重复授权。", "host_call_unavailable")
+        if call.method != _CALL or call.prepared:
+            raise TeamForbidden("本机工具请求不能重复准备。", "host_call_unavailable")
         run, target = await asyncio.to_thread(validate, call.run_token, call.node_id)
-        if target != call.target or calls.get(call_id) is not call or call.authorized:
+        if target != call.target or calls.get(call_id) is not call or call.prepared:
             raise TeamForbidden("本机工具请求已失效。", "host_call_unavailable")
-        call.authorized = True
+        call.prepared = True
         name = call.params.get("name")
         if name not in _FILE_TOOLS:
             return ok(None)
@@ -178,8 +181,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         value = body.get("result")
         if not isinstance(value, dict):
             raise TeamError("本机工具返回的数据格式有误。", "host_result_invalid")
-        if call.method == _CALL and not call.authorized and value.get("isError") is not True:
-            raise TeamForbidden("本机工具请求尚未获准执行。", "host_approval_required")
+        if call.method == _CALL and not call.prepared and value.get("isError") is not True:
+            raise TeamForbidden("本机工具请求尚未完成准备。", "host_call_not_prepared")
         call.result.set_result(value)
         return ok(None)
 

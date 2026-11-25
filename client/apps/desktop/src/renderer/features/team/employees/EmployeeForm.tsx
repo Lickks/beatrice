@@ -506,7 +506,7 @@ export function ToolFields({
   disabled,
   onChange,
 }: {
-  value: Pick<EmployeeDraft, 'memory_enabled' | 'ssh_enabled' | 'docs_enabled'>;
+  value: Pick<EmployeeDraft, 'memory_enabled' | 'ssh_enabled' | 'docs_enabled' | 'host_enabled'>;
   disabled?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
@@ -535,6 +535,14 @@ export function ToolFields({
           disabled={disabled}
           onCheckedChange={(docs_enabled: boolean) => onChange({ docs_enabled })}
           aria-label={t('form.docsTool')}
+        />
+      </Field>
+      <Field label={t('form.hostTool')} hint={t('form.hostToolHint')} toggle>
+        <Switch
+          checked={value.host_enabled}
+          disabled={disabled}
+          onCheckedChange={(host_enabled: boolean) => onChange({ host_enabled })}
+          aria-label={t('form.hostTool')}
         />
       </Field>
     </>

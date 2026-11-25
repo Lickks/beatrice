@@ -54,6 +54,7 @@ export interface TeamEmployee {
   /** 团队运行里能不能用 beatrice_ssh / beatrice_docs；所有者或空间管理员在设置里改 */
   ssh_enabled: boolean;
   docs_enabled: boolean;
+  host_enabled: boolean;
   max_concurrent: number;
   allow_manage_employees?: boolean;
   /** 内置员工的固定标识：'beatrice' = 团队空间的内置助手；普通员工为 null */
@@ -127,6 +128,7 @@ export interface EmployeeDraft {
   memory_enabled: boolean;
   ssh_enabled: boolean;
   docs_enabled: boolean;
+  host_enabled: boolean;
   max_concurrent: number;
   /** 只在设置页签里改；新建不带（新员工一律关） */
   allow_manage_employees?: boolean;
@@ -149,6 +151,7 @@ export const EMPTY_DRAFT: EmployeeDraft = {
   memory_enabled: true,
   ssh_enabled: true,
   docs_enabled: true,
+  host_enabled: true,
   max_concurrent: 6,
   skill_ids: [],
 };
@@ -168,6 +171,7 @@ export function draftOf(employee: TeamEmployee): EmployeeDraft {
     memory_enabled: employee.memory_enabled,
     ssh_enabled: employee.ssh_enabled,
     docs_enabled: employee.docs_enabled,
+    host_enabled: employee.host_enabled,
     max_concurrent: employee.max_concurrent,
     allow_manage_employees: employee.allow_manage_employees ?? false,
   };

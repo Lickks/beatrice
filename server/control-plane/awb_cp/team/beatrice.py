@@ -83,7 +83,7 @@ def creation_fields(*, engine: str, model: str, effort: str, language: str) -> d
         "name": DEFAULT_NAME, "avatar": avatar(), "description": DESCRIPTIONS[language], "instructions": "",
         "starters_json": list(STARTERS[language]), "engine": engine, "model": model, "effort": effort,
         "access": "space", "access_members_json": [], "memory_enabled": True,
-        "ssh_enabled": True, "docs_enabled": True,
+        "ssh_enabled": True, "docs_enabled": True, "host_enabled": True,
         # 建专职员工本来就是它的活（照 Mika）；它用发起人的身份建，发起人自己能建它才能建
         "allow_manage_employees": True, "system_key": SYSTEM_KEY,
     }

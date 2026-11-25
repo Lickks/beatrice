@@ -376,16 +376,16 @@ def test_tool_switches_default_on_only_managers_change_them_and_copy_keeps_them(
     _add(h, owner, sid, member)
     _add(h, owner, sid, admin, role="admin")
     emp = _emp(h, owner, sid)
-    assert (emp["ssh_enabled"], emp["docs_enabled"]) == (True, True)
+    assert (emp["ssh_enabled"], emp["docs_enabled"], emp["host_enabled"]) == (True, True, True)
     url = f"/team/v1/employees/{emp['id']}"
-    assert h.client.patch(url, json={"ssh_enabled": False}, headers=member["headers"]).status_code == 403
-    r = h.client.patch(url, json={"ssh_enabled": False, "docs_enabled": False}, headers=admin["headers"])
+    assert h.client.patch(url, json={"host_enabled": False}, headers=member["headers"]).status_code == 403
+    r = h.client.patch(url, json={"ssh_enabled": False, "docs_enabled": False, "host_enabled": False}, headers=admin["headers"])
     assert r.status_code == 200, r.text
-    assert (r.json()["result"]["ssh_enabled"], r.json()["result"]["docs_enabled"]) == (False, False)
+    assert (r.json()["result"]["ssh_enabled"], r.json()["result"]["docs_enabled"], r.json()["result"]["host_enabled"]) == (False, False, False)
     cp = h.client.post(f"{url}/copy", json={}, headers=owner["headers"]).json()["result"]
-    assert (cp["ssh_enabled"], cp["docs_enabled"]) == (False, False)
+    assert (cp["ssh_enabled"], cp["docs_enabled"], cp["host_enabled"]) == (False, False, False)
     # 数字员工自己的工具（employee_update 那条路）不能改自己的开关
-    assert not {"ssh_enabled", "docs_enabled"} & SERVICE_FIELDS
+    assert not {"ssh_enabled", "docs_enabled", "host_enabled"} & SERVICE_FIELDS
 
 
 def test_copy_keeps_avatar_reference_even_when_object_is_lost(object_store) -> None:

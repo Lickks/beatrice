@@ -156,6 +156,8 @@
     "memory": "Memory",
     "sshTool": "SSH tool",
     "docsTool": "Document tool",
+    "hostTool": "Local command execution",
+    "hostToolHint": "Run commands and work with files directly on the computer that started the run.",
     "concurrency": "Max concurrent runs",
     "descriptionPlaceholder": "What does it do?",
     "sectionIdentity": "Identity",
@@ -222,6 +224,7 @@
       "memory": "Memory",
       "ssh": "SSH",
       "docs": "Docs",
+      "host": "Local command execution",
       "manage": "Manage employees"
     }
   },

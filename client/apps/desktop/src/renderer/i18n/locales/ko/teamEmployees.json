@@ -156,6 +156,8 @@
     "memory": "기억",
     "sshTool": "SSH 도구",
     "docsTool": "문서 도구",
+    "hostTool": "로컬 명령 실행",
+    "hostToolHint": "실행을 시작한 사람의 컴퓨터에서 직접 명령을 실행하고 파일을 조작합니다.",
     "concurrency": "최대 동시 실행 수",
     "descriptionPlaceholder": "무엇을 하나요?",
     "sectionIdentity": "아이덴티티",
@@ -220,6 +222,7 @@
       "memory": "메모리",
       "ssh": "SSH",
       "docs": "문서",
+      "host": "로컬 명령 실행",
       "manage": "직원 관리"
     }
   },

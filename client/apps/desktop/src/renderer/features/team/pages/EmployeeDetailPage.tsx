@@ -477,6 +477,7 @@ function Properties({
       [employee.memory_enabled, 'memory'],
       [employee.ssh_enabled, 'ssh'],
       [employee.docs_enabled, 'docs'],
+      [employee.host_enabled, 'host'],
       [employee.allow_manage_employees, 'manage'],
     ] as const
   )

@@ -156,6 +156,8 @@
     "memory": "メモリ",
     "sshTool": "SSH ツール",
     "docsTool": "ドキュメントツール",
+    "hostTool": "ローカルコマンド実行",
+    "hostToolHint": "実行を開始した人のコンピューターでコマンドを実行し、ファイルを操作できます。",
     "concurrency": "同時実行の上限",
     "descriptionPlaceholder": "何を担当しますか？",
     "sectionIdentity": "基本情報",
@@ -220,6 +222,7 @@
       "memory": "メモリ",
       "ssh": "SSH",
       "docs": "ドキュメント",
+      "host": "ローカルコマンド実行",
       "manage": "社員の管理"
     }
   },

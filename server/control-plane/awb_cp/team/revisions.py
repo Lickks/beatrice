@@ -43,6 +43,7 @@ COLUMNS = {
     "memory_enabled": "memory_enabled",
     "ssh_enabled": "ssh_enabled",
     "docs_enabled": "docs_enabled",
+    "host_enabled": "host_enabled",
     "max_concurrent": "max_concurrent",
     "allow_manage_employees": "allow_manage_employees",
     "mcp_config": "mcp_config_json",
