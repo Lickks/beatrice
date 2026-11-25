@@ -818,7 +818,7 @@ describe('ProjectDetailPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     // 单行省略，悬停看全名
     expect((await screen.findByRole('button', { name: 'Tapeout' })).getAttribute('title')).toBe('Tapeout');
-    expect(screen.getByRole('heading', { name: 'Tapeout' }).getAttribute('title')).toBe('Tapeout');
+    expect(screen.getByRole('heading', { level: 2, name: 'Tapeout' }).getAttribute('title')).toBe('Tapeout');
     fireEvent.click(screen.getByRole('button', { name: 'Tapeout' }));
     const input = screen.getByLabelText('field.title');
     fireEvent.change(input, { target: { value: 'Tapeout v2' } });
@@ -863,7 +863,7 @@ describe('ProjectDetailPage', () => {
     respond('member');
     api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual(['action.rename', 'action.pin', 'action.archiveProject']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
@@ -1094,7 +1094,7 @@ describe('ProjectDetailPage', () => {
       .mockImplementationOnce(() => new Promise((_, reject) => { rejectDeletion = reject; }))
       .mockResolvedValueOnce({ deleted: true });
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     // 页头是「置顶 + ⋮」，⋮ 和列表行同一份菜单
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent?.trim())).toEqual([
@@ -1133,7 +1133,7 @@ describe('ProjectDetailPage', () => {
     api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: null, paused_autopilot_ids: [] });
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'action.archiveProject' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'archive.title' });
@@ -1154,7 +1154,7 @@ describe('ProjectDetailPage', () => {
     respond('owner');
     api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: '2026-11-18T09:00:00Z', paused_autopilot_ids: [] });
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'action.deleteProject' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'action.deleteTitle' });
@@ -1623,7 +1623,7 @@ describe('SSH 机器的权限（照服务端：空间 owner / admin，或真人�
   it('普通成员、负责人是数字员工：SSH 机器的编辑 / 移除禁用并给出原因，添加资源里没有 SSH 页签', async () => {
     respond('member', { '/team/v1/me': { id: 'u1' } });
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     for (const name of ['resource.edit', 'resource.remove']) {
       const btn = within(sshRow()).getByRole('button', { name });
       expect(btn.getAttribute('aria-disabled')).toBe('true');
@@ -1637,7 +1637,7 @@ describe('SSH 机器的权限（照服务端：空间 owner / admin，或真人�
   it('普通成员但是真人项目负责人：可以加、改、移除 SSH 机器', async () => {
     respond('member', { '/team/v1/me': { id: 'u1' }, '/team/v1/projects/p1': { ...PROJECT, lead_type: 'member', lead_id: 'u1' } });
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     expect(within(sshRow()).getByRole('button', { name: 'resource.edit' }).getAttribute('aria-disabled')).toBeNull();
     expect(within(sshRow()).getByRole('button', { name: 'resource.remove' }).getAttribute('aria-disabled')).toBeNull();
     await openAdd();
@@ -1647,7 +1647,7 @@ describe('SSH 机器的权限（照服务端：空间 owner / admin，或真人�
   it('空间 owner / admin：不管项目负责人是谁，都能用 SSH 机器', async () => {
     respond('admin', { '/team/v1/me': { id: 'u1' } });
     renderAt('/team/s1/projects/p1');
-    await screen.findByRole('heading', { name: 'Tapeout' });
+    await screen.findByRole('heading', { level: 2, name: 'Tapeout' });
     expect(within(sshRow()).getByRole('button', { name: 'resource.edit' }).getAttribute('aria-disabled')).toBeNull();
     await openAdd();
     expect(screen.getByText('resource.choice.ssh')).toBeTruthy();
