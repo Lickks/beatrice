@@ -13920,16 +13920,18 @@ export class CodexAgent extends BaseAgent {
         compactionStormTracker.reset();
         const tokensBefore = usageTracker.snapshot().contextTokens ?? 0;
         usageTracker.beginTurn();
-        const result = new Promise<ManualCompactResult>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            const error = new Error('Codex compaction timed out');
-            if (manualCompact?.dispatched) failUnconfirmedCompact(error);
-            else finishManualCompact(error);
-          }, 600_000);
-          timer.unref?.();
-          manualCompact = { turnId: null, dispatched: false, cancelled: false, compacted: false, tokensBefore, timer, resolve, reject };
-        });
-        const operation = manualCompact;
+        const { promise: result, resolve, reject } = Promise.withResolvers<ManualCompactResult>();
+        const timer = setTimeout(() => {
+          const error = new Error('Codex compaction timed out');
+          if (manualCompact?.dispatched) failUnconfirmedCompact(error);
+          else finishManualCompact(error);
+        }, 600_000);
+        timer.unref?.();
+        const operation = {
+          turnId: null, dispatched: false, cancelled: false, compacted: false,
+          tokensBefore, timer, resolve, reject,
+        };
+        manualCompact = operation;
         eventQueue.push({
           type: 'status',
           data: { status: 'Compacting context…', ...usageTracker.snapshot(), isRunning: true, manualCompaction: true },
