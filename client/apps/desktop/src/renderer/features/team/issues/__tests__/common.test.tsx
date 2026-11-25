@@ -107,10 +107,11 @@ describe('AssigneePicker', () => {
       render(<AssigneePicker type={null} id={null} onChange={vi.fn()} />);
       fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
       const names = screen.getAllByRole('option').map((o) => o.textContent);
-      expect(names[0]).toContain('Core');
-      expect(names[1]).toContain('Eve');
+      expect(names[0]).toBe('assignee.none');
+      expect(names[1]).toContain('Core');
+      expect(names[2]).toContain('Eve');
       expect(screen.getByRole('option', { name: /Private Bot/ })).toHaveProperty('disabled', true);
-      expect(names.findIndex((n) => n?.includes('Alice'))).toBeGreaterThan(1);
+      expect(names.findIndex((n) => n?.includes('Alice'))).toBeGreaterThan(2);
     } finally {
       localStorage.removeItem('team.assigneePicks:u1:s1');
       localStorage.removeItem('team.assigneePicks:u2:s1');

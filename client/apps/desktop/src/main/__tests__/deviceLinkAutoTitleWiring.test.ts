@@ -213,7 +213,7 @@ describe('user rename notification ordering', () => {
       // renameSessionTitlesInDb(MCP 批量改名)
       [
         'for (const change of changes) noteUserTitleWritten(change.sessionId);',
-        "getDbClient()\n    .tx('sessions.renameTitles'",
+        "await dbClient\n    .tx('sessions.renameTitles'",
       ],
     ] as const) {
       const noteAt = sessionsSource.indexOf(note);

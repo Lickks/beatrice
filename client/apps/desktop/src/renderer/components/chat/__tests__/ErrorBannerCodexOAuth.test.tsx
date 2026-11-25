@@ -1075,10 +1075,10 @@ describe('ErrorBanner OpenAI connection recovery', () => {
       />,
     );
 
-    expect(screen.getByText('chat.errorBanner.replyFailed')).toBeTruthy();
+    expect(screen.getByText('chat.errorBanner.accountUsageReached')).toBeTruthy();
     expect(screen.queryByText("You've hit your Claude session limit")).toBeNull();
-    fireEvent.click(screen.getByText('chat.errorBanner.networkShowRaw'));
-    expect(screen.getByText("You've hit your Claude session limit")).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.networkShowRaw')).toBeNull();
+    expect(screen.getByRole('button', { name: 'chat.errorBanner.retry' })).toBeTruthy();
     expect(screen.queryByText('chat.errorBanner.codexUsageLimit')).toBeNull();
   });
 

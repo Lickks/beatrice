@@ -110,10 +110,10 @@ describe('AskUserQuestionPrompt action labels', () => {
     fireEvent.keyDown(file, { key: 'Enter' });
     // 远程（SSH / AWB）来源的激活走取回副本的远程分流，和消息里的链接同一条路径。
     if (!remoteHostId) {
-      expect(links.html).toHaveBeenCalledWith('evidence', '/repo/sidebar-layout-v1.html', expect.any(Function));
+      expect(links.html).toHaveBeenCalledWith('evidence', '/repo/sidebar-layout-v1.html', expect.any(Function), null, false);
     }
     fireEvent.click(view.getByRole('link', { name: 'https://example.com/view' }));
-    await waitFor(() => expect(links.url).toHaveBeenCalledWith(expect.anything(), 'evidence', 'https://example.com/view', expect.any(Function)));
+    await waitFor(() => expect(links.url).toHaveBeenCalledWith(expect.anything(), 'evidence', 'https://example.com/view', expect.any(Function), null));
     expect(onAnswer).not.toHaveBeenCalled();
     expect(view.queryByRole('link', { name: 'missing.html' })).toBeNull();
     if (remoteHostId) expect(resolvePathBatch).not.toHaveBeenCalled();

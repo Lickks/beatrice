@@ -136,8 +136,9 @@ describe('ChatInput steer shortcut contract', () => {
     expect(composerSettingsSource).toContain("setPreference('enter');");
     expect(chatInputSource).toContain('useComposerSendShortcutPreference()');
     expect(chatInputSource).toContain('getComposerSendShortcutLabel(');
-    expect(chatInputSource).toContain("composerSendShortcutPreference === 'modifier-enter'");
-    expect(chatInputSource).toContain('newChat.sendButton.queueTooltipSendMode');
+    expect(chatInputSource).toMatch(/getComposerSendShortcutLabel\(\s*composerSendShortcutPreference,/);
+    expect(chatInputSource).toContain('newChat.sendButton.${runningFollowUpMode}');
+    expect(chatInputSource).toContain('· ${composerSendShortcutLabel}');
     expect(pendingQueuePanelSource).toContain('isPendingQueueSteerShortcut');
     expect(pendingQueuePanelSource).toContain('void onSteer(entry.clientId);');
   });

@@ -61,6 +61,7 @@ describe('GhostCardService', () => {
     expect(svc.hasCard('c1')).toBe(true);
     expect(broadcast).toHaveBeenCalledWith({
       callId: 'c1',
+      sessionId: 's1',
       ghostId: 'g1',
       toolUseId: 'tu1',
       html: 'S:<p>a</p>',

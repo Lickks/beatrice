@@ -35,12 +35,12 @@ afterEach(() => {
 
 describe('前缀映射', () => {
   it.each([
-    ['status:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S'], ['issues', 'S', 'search-catalog']]],
+    ['status:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S'], ['issues', 'S', 'search-catalog'], ['projects', 'S', 'detail']]],
     ['workflow:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S'], ['projects', 'S']]],
     // 标签改名 / 改色 / 删除，任务行和任务详情上的标签跟着变
-    ['label:created', [['labels', 'S'], ['issues', 'S', 'list'], ['issue-detail']]],
+    ['label:created', [['labels', 'S'], ['issues', 'S', 'list'], ['projects', 'S', 'detail'], ['issue-detail']]],
     // 任务上加 / 去标签：任务列表由别处的规则重取，这里补上标签列表里每个标签的任务数
-    ['issue_labels:changed', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['labels', 'S']]],
+    ['issue_labels:changed', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['labels', 'S'], ['projects', 'S', 'detail']]],
     ['property:updated', [['properties', 'S']]],
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary'], ['inbox', 'S']]],

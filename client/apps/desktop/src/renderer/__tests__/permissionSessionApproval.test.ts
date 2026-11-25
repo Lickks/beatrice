@@ -192,6 +192,7 @@ describe('permission interaction IPC', () => {
       suggestions,
       // 普通审批不是 Auto 审阅故障降级来的,标记恒为 false。
       autoReviewUnavailable: false,
+      autoReviewQuotaExhausted: false,
     });
   });
 

@@ -164,7 +164,7 @@ describe('SessionCard review regressions', () => {
     );
     // schedule 绑定与普通自动化都复用 AutomationTimerIcon;绑定态优先承载更多状态。
     expect(sessionCardSource).toMatch(
-      /const renderAutomationMeta = \(iconSize: number\) =>[\s\S]*?showScheduleBindingBadge \? \([\s\S]*?<ScheduleBindingBadge[\s\S]*?schedules=\{boundSchedules\}[\s\S]*?size=\{iconSize\}[\s\S]*?activeForeground=\{isActive\}[\s\S]*?\) : showAutomationTimer \? \([\s\S]*?<AutomationSessionButton[\s\S]*?size=\{iconSize\}/,
+      /const renderAutomationMeta = \(iconSize: number\) =>[\s\S]*?showScheduleBindingBadge \? \([\s\S]*?<ScheduleBindingBadge[\s\S]*?schedules=\{boundSchedules\}[\s\S]*?size=\{iconSize\}[\s\S]*?activeForeground=\{isActive\}[\s\S]*?\) : !inbox && showAutomationTimer \? \([\s\S]*?<AutomationSessionButton[\s\S]*?size=\{iconSize\}/,
     );
     expect(automationSessionButtonSource.match(/<AutomationTimerIcon\b/g)).toHaveLength(1);
     expect(automationSessionButtonSource).toContain('size={size}');
@@ -299,7 +299,7 @@ describe('SessionCard review regressions', () => {
 
   it('keeps every sidebar Agent-to-Timer gap as compact as the former Clock', () => {
     expect(sessionItemSource).toContain(
-      'const hasAutomationMeta = boundSchedules.length > 0 || isAutomationGenerated;',
+      'const hasAutomationMeta = !inbox && (boundSchedules.length > 0 || isAutomationGenerated);',
     );
     expect(sessionItemSource).toContain("!isEditing && hasAutomationMeta ? 'gap-1.5' : 'gap-2.5'");
     expect(automationGroupSource).toContain(

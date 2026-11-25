@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * buildRenderItemsKeyStability.test.ts
  * ---------------------------------------------------------------------------
@@ -11,9 +12,7 @@
  * orphan tool_result),所以默认窗口 `slice(-INITIAL_ITEMS)` 必然产出非空
  * `visibleRenderItems`,U2 同源死锁 bug 在 item 轴下不可能复现。
  *
- * 测试环境用默认 'node' —— buildRenderItems 是纯函数,MessageStream.tsx 模块
- * 加载即便有 React/component 依赖也不应触发 DOM 调用(同款 pattern 见
- * prevMessageJumpChip.test.ts —— 直接 import 组件里的 pure helper)。
+ * 滚动键用例需要 DOM 焦点目标，其余用例直接验证纯函数。
  */
 
 import { describe, it, expect } from 'vitest';
@@ -1999,6 +1998,7 @@ describe('focus scroll takeover keys', () => {
   });
 
   it('does not treat Space in an editable target as scroll takeover', () => {
+    expect(shouldHandleNavigationKey(' ', document.createElement('input'))).toBe(false);
     expect(shouldHandleNavigationKey(' ', null)).toBe(true);
     expect(shouldHandleNavigationKey('PageUp', null)).toBe(true);
     expect(shouldHandleNavigationKey('Enter', null)).toBe(false);

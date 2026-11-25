@@ -248,7 +248,7 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     );
     expect(automationGroupSource).toContain('sourceLabel: sourceLabelMap?.get(session.id)');
     const itemSource = read('features', 'cc-agent', 'sidebar', 'SessionItem.tsx');
-    expect(itemSource).toContain('{sourceLabel ? (');
+    expect(itemSource).toContain('{sourceLabel && !inbox ? (');
   });
 
   // 2026-09-12 用户裁决(推翻此前「排序 / 显示选完即关」的区分):所有子菜单
@@ -297,7 +297,8 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(pinnedProjectsBlock).not.toContain('filter.projectsAsSet');
     expect(pinnedProjectsBlock).not.toContain('allowedProjects');
     // 「最近活跃」本就豁免:置顶取 allGroups(未经活跃时间收窄),不是 activityFilteredSessions。
-    expect(sidebarUpperSource).toContain('const allGroups = useProjectGroups(sidebarSessions');
+    expect(sidebarUpperSource).toContain('const pinnedSourceSessions = showSoloInbox ? inboxScopeSessions : sidebarSessions;');
+    expect(sidebarUpperSource).toContain('const allGroups = useProjectGroups(pinnedSourceSessions');
   });
 
   // 2026-08-12 用户裁决:任务信息按用户勾选顺序显示(先勾时间再勾费用 → 时间在前)。

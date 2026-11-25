@@ -66,10 +66,11 @@ beforeEach(() => {
   credentialsGeneration = 0;
 });
 
+const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
+
 describe('resolveAwbWorkspacePath', () => {
   it('awb://<ws> → workspace_get 给出的真实路径 (尾部斜杠归一)', async () => {
     rpc.mockResolvedValueOnce({ path: '/data/operators/marcus/workspaces/myws/' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('awb://myws')).resolves.toBe(
       '/data/operators/marcus/workspaces/myws',
     );
@@ -79,7 +80,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('awb://<ws>/<rel> 的 worktree 子路径拼在工作区根之后', async () => {
     rpc.mockResolvedValueOnce({ path: '/data/operators/marcus/workspaces/myws' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(
       resolveAwbWorkspacePath('awb://myws/.cindy-worktrees/feature-x'),
     ).resolves.toBe('/data/operators/marcus/workspaces/myws/.cindy-worktrees/feature-x');
@@ -89,7 +89,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('ssh://host/dir → 按需建 scratch 工作区, 再解析成它的真实路径', async () => {
     rpc.mockResolvedValueOnce({ path: '/data/operators/marcus/workspaces/ssh-box-srv-app' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('ssh://box/srv/app')).resolves.toBe(
       '/data/operators/marcus/workspaces/ssh-box-srv-app',
     );
@@ -102,7 +101,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('两台机器上的同名目录落进不同的 scratch 工作区', async () => {
     rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/x' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await resolveAwbWorkspacePath('ssh://box-a/srv/app');
     await resolveAwbWorkspacePath('ssh://box-b/srv/app');
     expect(awbEnsureWorkspaceNamed.mock.calls.map((c) => c[0])).toEqual([
@@ -113,7 +111,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('缺省 workdir 落 default 工作区', async () => {
     rpc.mockResolvedValueOnce({ path: '/data/operators/marcus/workspaces/default' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath(undefined)).resolves.toBe(
       '/data/operators/marcus/workspaces/default',
     );
@@ -122,7 +119,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('workspace_get 抛错时回落到 operator 默认工作区目录, 不抛给调用方', async () => {
     rpc.mockRejectedValue(new Error('node offline'));
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('awb://myws/sub')).resolves.toBe(
       '/data/operators/awb/workspaces/myws/sub',
     );
@@ -133,7 +129,6 @@ describe('resolveAwbWorkspacePath', () => {
   // 建 scratch 工作区那一趟。
   it('同一个 awb:// 工作目录第二次解析不再发 workspace_get', async () => {
     rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/cached-ws' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('awb://cached-ws')).resolves.toBe(
       '/data/operators/marcus/workspaces/cached-ws',
     );
@@ -145,7 +140,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('同一个 ssh:// 工作目录第二次解析既不重建 scratch 也不再发 workspace_get', async () => {
     rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/ssh-cached-srv-app' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('ssh://cached/srv/app')).resolves.toBe(
       '/data/operators/marcus/workspaces/ssh-cached-srv-app',
     );
@@ -158,7 +152,6 @@ describe('resolveAwbWorkspacePath', () => {
 
   it('兜底路径不进缓存 —— 一次网络抖动不该固化成整段时间的错路径', async () => {
     rpc.mockRejectedValue(new Error('node offline'));
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('awb://flaky')).resolves.toBe(
       '/data/operators/awb/workspaces/flaky',
     );
@@ -173,7 +166,6 @@ describe('resolveAwbWorkspacePath', () => {
   it('凭证代际前进后, 命中的旧缓存视为未命中, 重新发 workspace_get', async () => {
     const { bumpAwbCredentialsGeneration } = await import('../../awb/store.js');
     rpc.mockResolvedValueOnce({ path: '/data/operators/alice/workspaces/default' });
-    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
     await expect(resolveAwbWorkspacePath('awb://default')).resolves.toBe(
       '/data/operators/alice/workspaces/default',
     );

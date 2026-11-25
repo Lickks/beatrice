@@ -130,6 +130,7 @@ describe('automation-generated sessions', () => {
       'review',
       'shared',
       'plugin',
+      'orca-side-chat',
     ]);
     expect(DESKTOP_VISIBLE_SESSION_SOURCES).toContain('feishu');
     expect(DESKTOP_VISIBLE_SESSION_SOURCES).toContain('telegram');

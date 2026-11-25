@@ -131,9 +131,9 @@ describe('maker:event hot path ordering', () => {
     for (const sideEffect of [
       'recordSessionContextSnapshot(',
       'recordCodexAccountUsageSnapshot(',
-      'recordTurnSpend(',
-      'recordSessionTurnSpend(',
-      'recordCodexTurnUsage(',
+      'writeUsageIfCurrent(recordTurnSpend,',
+      'writeUsageIfCurrent(recordSessionTurnSpend,',
+      'writeUsageIfCurrent(recordCodexTurnUsage,',
       'handleAgentIslandEventAfterBroadcast(',
       'sessionTurnActivityTracker.scheduleIdleAfterStatusBroadcast(',
       'sessionTurnActivityTracker.scheduleIdleAfterTerminalBroadcast(',
@@ -165,7 +165,7 @@ describe('maker:event hot path ordering', () => {
     expect(wireSessionSource).toContain(
       'const claudeTurnDurationMs =\n          completedTurnWallClockMs ??',
     );
-    expect(wireSessionSource.match(/claudeTurnDurationMs,/g)).toHaveLength(3);
+    expect(wireSessionSource.match(/claudeTurnDurationMs,/g)).toHaveLength(4);
   });
 
   it('uses the assistant API message id as Vertex output-lag evidence', () => {
@@ -610,9 +610,8 @@ describe('maker:event hot path ordering', () => {
     expect(closedBlock).toContain(
       'agentInputCoordinatorHolder?.onSessionClosed(session.id, {',
     );
-    expect(closedBlock).toContain(
-      'preserveInputBoundary: rehydrateCloseSuppression.isSuppressed(session.id),',
-    );
+    expect(closedBlock).toContain('const plannedRehydrate = rehydrateCloseSuppression.isSuppressed(session.id);');
+    expect(closedBlock).toContain('preserveInputBoundary: retiredBeforeDispatch || plannedRehydrate,');
     expectOrder(
       closedBlock,
       'agentInputCoordinatorHolder?.onSessionClosed(session.id, {',
@@ -1003,19 +1002,19 @@ describe('maker:event hot path ordering', () => {
     expect(codexDoneSource).toContain(
       "if (!isSubscriptionValue && money && price?.source === 'gateway')",
     );
-    expect(codexDoneSource).toContain('void recordTurnSpend(money);');
-    expect(codexDoneSource).toContain('void recordSessionTurnSpend(session.id, money);');
+    expect(codexDoneSource).toContain('void writeUsageIfCurrent(recordTurnSpend, money);');
+    expect(codexDoneSource).toContain('void writeUsageIfCurrent(recordSessionTurnSpend, session.id, money);');
     expect(codexDoneSource).toContain('const modelUsageRows = new Map');
     expect(codexDoneSource).toContain('for (const child of descendantUsage)');
     expect(codexDoneSource).toContain('Promise.all([...modelUsageRows.entries()]');
     expect(codexDoneSource).toMatch(
-      /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*money,\s*inputTokensDelta: 0,\s*outputTokensDelta: 0,\s*cacheReadTokensDelta: 0,\s*cacheCreateTokensDelta: 0,\s*\}\);/,
+      /await writeUsageIfCurrent\(recordModelTurnUsage, \{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*money,\s*inputTokensDelta: 0,\s*outputTokensDelta: 0,\s*cacheReadTokensDelta: 0,\s*cacheCreateTokensDelta: 0,\s*\}\);/,
     );
-    const costRecordIndex = codexDoneSource.indexOf('void recordTurnSpend(money);');
+    const costRecordIndex = codexDoneSource.indexOf('void writeUsageIfCurrent(recordTurnSpend, money);');
     const modelCostRecordIndex = codexDoneSource.indexOf(
       "if (!isSubscriptionValue && money && price?.source === 'gateway')",
     );
-    const schedulerCostRecordIndex = codexDoneSource.indexOf('await recordSchedulerTurnCost({');
+    const schedulerCostRecordIndex = codexDoneSource.indexOf('await writeUsageIfCurrent(recordSchedulerTurnCost, {');
     expect(costRecordIndex).toBeGreaterThanOrEqual(0);
     expect(modelCostRecordIndex).toBeGreaterThanOrEqual(0);
     expect(modelCostRecordIndex).toBeGreaterThan(codexDoneSource.indexOf('const pricing = isSubscriptionValue'));
@@ -1052,8 +1051,8 @@ describe('maker:event hot path ordering', () => {
     );
     expect(claudeDoneSource).toContain('providerId: sessionProviderForBilling');
     expect(claudeDoneSource).toContain('billingRoute,');
-    expect(claudeDoneSource).toContain('recordTurnSpend(turnMoney);');
-    expect(claudeDoneSource).toContain('recordSessionTurnSpend(session.id, turnMoney);');
+    expect(claudeDoneSource).toContain('writeUsageIfCurrent(recordTurnSpend, turnMoney);');
+    expect(claudeDoneSource).toContain('writeUsageIfCurrent(recordSessionTurnSpend, session.id, turnMoney);');
     expect(claudeDoneSource).toContain(
       "money: m.money?.kind === 'actual-cost' ? m.money : null,",
     );
@@ -1083,7 +1082,7 @@ describe('maker:event hot path ordering', () => {
     );
     // 纯订阅轮无 recordTurnSpend push, 模型行落库后重广播今日 spend 触发仪表盘刷新
     expect(claudeDoneSource).toContain(
-      'void Promise.allSettled(modelUsageWrites).then(() => rebroadcastTodaySpend());',
+      'void Promise.allSettled(modelUsageWrites).then(() => writeUsageIfCurrent(rebroadcastTodaySpend));',
     );
     // 保留 #216 的 tooltip token/cache 明细。
     expect(claudeDoneSource).toContain('buildClaudeTurnUsageDetails(');

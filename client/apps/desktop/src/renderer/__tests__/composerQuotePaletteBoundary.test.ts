@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 describe('composer quote palette boundary wiring', () => {
   it('resets slash and mention trigger scanning at composer quote atoms', () => {
     const source = readFileSync(
-      resolve(process.cwd(), 'src/renderer/components/new-chat/ChatInput.tsx'),
+      resolve(process.cwd(), 'src/renderer/components/new-chat/composerTrigger.ts'),
       'utf8',
     );
     const triggerStart = source.indexOf('function detectTrigger');

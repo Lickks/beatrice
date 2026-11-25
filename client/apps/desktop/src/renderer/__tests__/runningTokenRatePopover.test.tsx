@@ -70,6 +70,16 @@ it('distinguishes an unobserved peak from measured zero throughput', () => {
   expect(peak()?.textContent).toBe('0 tok/s');
 });
 
+function pickChartPoint(chart: HTMLElement) {
+  const surface = chart.parentElement!;
+  const bounds = vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 128, 64));
+  try {
+    fireEvent(surface, new MouseEvent('pointermove', { bubbles: true, clientX: 32 }));
+  } finally {
+    bounds.mockRestore();
+  }
+}
+
 it('keeps pinned history while its trigger falls back to tokens or elapsed-only', () => {
   const props = {
     elapsedText: '10s',
@@ -102,7 +112,8 @@ it('keeps pinned history while its trigger falls back to tokens or elapsed-only'
   expect(screen.getByRole('dialog')).toBe(dialog);
   expect(trigger.textContent).toContain('1.2k tok');
   expect(trigger.getAttribute('aria-label')).not.toContain('currentRate');
-  expect(screen.getByRole('img').querySelector('circle')).toBeTruthy();
+  pickChartPoint(screen.getByRole('img'));
+  expect(screen.getByTestId('trace-pick')).toBeTruthy();
   rerender(<RunningTokenRatePopover {...props} rateText={null} />);
   expect(trigger.textContent).toBe('10s');
   expect(screen.getByRole('dialog')).toBe(dialog);
@@ -237,7 +248,8 @@ it('keeps the pinned card across turns while awaiting a fresh rate', async () =>
   expect(chart.querySelector('circle')).toBeNull();
   rerender(<Harness startedAt={2} outputTokens={40} generationDurationMs={1000} />);
   expect(screen.getByRole('dialog').textContent).toContain('40');
-  expect(chart.querySelector('circle')).not.toBeNull();
+  pickChartPoint(chart);
+  expect(screen.getByTestId('trace-pick')).toBeTruthy();
   expect(chart.querySelectorAll('path')).toHaveLength(1);
   rerender(<Harness startedAt={2} outputTokens={70} generationDurationMs={2000} />);
   expect(chart.querySelectorAll('path')[2].getAttribute('d')?.match(/[ML]/g)).toHaveLength(2);

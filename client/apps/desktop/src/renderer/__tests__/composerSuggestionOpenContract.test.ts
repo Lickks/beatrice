@@ -93,7 +93,7 @@ describe('composer synthetic suggestion open contract', () => {
 
   it('已有文本选区时 + 仍以选区起点打开空查询面板', () => {
     const deriveStart = source.indexOf('function deriveSyntheticAtQuery');
-    const deriveEnd = source.indexOf('\n}\n\nexport function ChatInput', deriveStart);
+    const deriveEnd = source.indexOf('\n}', deriveStart);
     const derive = source.slice(deriveStart, deriveEnd);
     const handlerStart = source.indexOf('const handleComposerSuggestionOpenChange = useCallback');
     const handlerEnd = source.indexOf('// ── Send / Stop wiring', handlerStart);

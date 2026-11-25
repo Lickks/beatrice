@@ -372,7 +372,7 @@ describe('MembersSettings', () => {
     openMenu('members.actions');
     // 每个角色一项：图标 + 名字 + 说明，当前角色（成员）打勾；admin 菜单里没有「所有者」
     const items = (await screen.findAllByRole('menuitem')).map((el) => el.textContent);
-    expect(items).toEqual(['roles.adminmembers.roleDesc.admin', 'roles.membermembers.roleDesc.member', 'members.remove']);
+    expect(items).toEqual(['roles.adminmembers.roleDesc.admin', 'roles.membermembers.roleDesc.member', 'roles.guestmembers.roleDesc.guest', 'members.remove']);
     expect(screen.getByText('members.changeRole')).toBeTruthy();
     fireEvent.click(screen.getAllByRole('menuitem')[1]);
     expect(api.patch).not.toHaveBeenCalled(); // 点当前角色只收起菜单

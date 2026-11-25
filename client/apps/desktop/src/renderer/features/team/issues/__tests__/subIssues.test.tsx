@@ -116,7 +116,7 @@ describe('sub-issue rows edit in place', () => {
   it('changes the assignee from the row', async () => {
     renderSub();
     fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.assignee' }));
-    fireEvent.click(await screen.findByText('Bob'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Bob' }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { assignee_type: 'member', assignee_id: 'u2' }));
   });
 
@@ -124,10 +124,13 @@ describe('sub-issue rows edit in place', () => {
     patch.mockImplementation((path: string) => (path.endsWith('/c1') ? new Promise(() => {}) : Promise.reject(new Error('nope'))));
     renderSub();
     fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.assignee' }));
-    fireEvent.click(await screen.findByText('Bob'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Bob' }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', expect.anything()));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     fireEvent.click(within(row('c2')).getByRole('button', { name: 'field.assignee' }));
-    fireEvent.click(await screen.findByText('Bob'));
+    // Bob appears both under Recent and Members after the previous manual pick.
+    const options = await screen.findAllByRole('option', { name: /Bob/ });
+    fireEvent.click(options[0]);
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c2', expect.anything()));
     await waitFor(() => expect(within(row('c2')).queryByTitle('Bob')).toBeNull());
     expect(within(row('c1')).queryByTitle('Bob')).not.toBeNull();
