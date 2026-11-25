@@ -169,6 +169,11 @@ export default defineConfig(({ mode }) => {
           // Electron's unpatched filesystem implementation. The legacy userData
           // migration needs physical .asar files to remain ordinary files.
           'original-fs',
+          // The generated Feishu client is shipped as a runtime dependency
+          // on macOS so packaging can build under the default Node heap.
+          ...(process.platform === 'darwin' && mode === 'production'
+            ? ['@larksuiteoapi/node-sdk']
+            : []),
           // Node 22 的 builtinModules 不含 node:sqlite(scheme-only 内置),
           // forge plugin-vite 按宿主列表外部化,Node 22 打包机上要显式列出。
           'node:sqlite',
