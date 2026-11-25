@@ -1517,6 +1517,36 @@ export function ChatInput({
     [addFiles, isAwbSession, restoreFiles, t],
   );
   addFilesRef.current = attachComposerFiles;
+  const recordingTarget = useRef({ sessionId, workdir: attachmentWorkdirRef.current });
+  recordingTarget.current = { sessionId, workdir: attachmentWorkdirRef.current };
+  const recordingLifetime = useRef<object | null>(null);
+  useEffect(() => {
+    recordingLifetime.current = {};
+    return () => { recordingLifetime.current = null; };
+  }, [sessionId, workingDir]);
+
+  const recordComposerRegion = async (format: 'mov' | 'gif') => {
+    const target = recordingTarget.current;
+    const lifetime = recordingLifetime.current;
+    const record = window.electronAPI?.recordMacRegionForComposer;
+    if (!record || !target.workdir || !target.sessionId || !lifetime) return;
+    const current = () => recordingLifetime.current === lifetime
+      && recordingTarget.current.sessionId === target.sessionId
+      && recordingTarget.current.workdir === target.workdir;
+    try {
+      const savedPath = await record(format);
+      if (!savedPath || !current()) return;
+      const outcome = await uploadLocalPathsToAwbWorkspace({ workdir: target.workdir, localPaths: [savedPath] });
+      if (!current()) return;
+      if (outcome.attachments.length) restoreFiles(outcome.attachments);
+      else throw new Error(outcome.errors[0]?.message ?? 'upload failed');
+    } catch (error) {
+      if (current()) toast.error(t('extraDirs.awbUploadFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  };
+
   /**
    * AWB: folder drop / paste → upload tree into workspace `uploads/` → @dir chip
    * with the remote-relative path. Local sessions keep the original absolute path.
@@ -7855,6 +7885,20 @@ export function ChatInput({
                       if (files.length > 0) void attachComposerFiles(files);
                     }}
                   />
+                )}
+                {isAwbSession && sessionId && window.electronAPI?.platform === 'darwin' && (
+                  <>
+                    <button type="button" disabled={composerEditorLocked}
+                      className="shrink-0 rounded px-2 py-1 text-xs hover:bg-sidebar-item-hover"
+                      onClick={() => void recordComposerRegion('mov')}>
+                      {i18n.language.startsWith('zh') ? '录屏' : 'Record'}
+                    </button>
+                    <button type="button" disabled={composerEditorLocked}
+                      className="shrink-0 rounded px-2 py-1 text-xs hover:bg-sidebar-item-hover"
+                      onClick={() => void recordComposerRegion('gif')}>
+                      GIF
+                    </button>
+                  </>
                 )}
                 {/* 「+」只负责合成打开统一建议面板；内容与输入 @ 完全共用。 */}
                 <ExtraDirsButton

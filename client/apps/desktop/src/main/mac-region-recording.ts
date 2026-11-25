@@ -92,7 +92,7 @@ export function disposeMacRegionRecording(): void {
   stopMacRegionRecording();
 }
 
-export async function recordMacRegion(owner: BrowserWindow, format: 'mov' | 'gif', chinese: boolean): Promise<void> {
+export async function recordMacRegion(owner: BrowserWindow, format: 'mov' | 'gif', chinese: boolean): Promise<string | undefined> {
   if (active || quitting || isAppSessionBoundaryPending()) return;
   active = true;
   const scope = activeOwnerScopeKey();
@@ -156,6 +156,7 @@ export async function recordMacRegion(owner: BrowserWindow, format: 'mov' | 'gif
     });
     if (current() && !result.canceled && result.filePath) {
       await fs.copyFile(captured, result.filePath);
+      return current() ? result.filePath : undefined;
     }
   } catch {
     if (current()) await dialog.showMessageBox(owner, {

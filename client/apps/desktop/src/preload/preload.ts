@@ -3817,6 +3817,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 危险本地附件入托盘前先复制成受控缓存里的 `.bin` 副本。显示名仍由
   // renderer 单独保留，后续只能经“另存为”恢复原始扩展名。
+  recordMacRegionForComposer: (format: 'mov' | 'gif'): Promise<string | undefined> =>
+    ipcRenderer.invoke('mac-region:record-for-composer', format),
   stageChatAttachment: (params: {
     sourcePath: string;
     suggestedName: string;

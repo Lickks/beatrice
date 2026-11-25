@@ -1806,6 +1806,12 @@ registerAppShortcutIpc();
 registerAppearanceSettingsIpc();
 registerAccessibilitySupportIpc();
 registerLoginItemIpc();
+ipcMain.handle('mac-region:record-for-composer', (event, format: unknown) => {
+  assertTrustedAppRendererEvent(event);
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (process.platform !== 'darwin' || !app.isPackaged || !owner || (format !== 'mov' && format !== 'gif')) return;
+  return recordMacRegion(owner, format, getPreferredApplicationLocale().startsWith('zh'));
+});
 ipcMain.handle('mac-dock:set-icon', (event, style: unknown) => {
   assertTrustedAppRendererEvent(event);
   if (process.platform !== 'darwin' || (style !== 'rounded' && style !== 'classic')) return false;

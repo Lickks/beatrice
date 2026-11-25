@@ -2972,6 +2972,7 @@ interface ElectronAPI {
   openFileWithApp: (params: { filePath: string; appId: string }) => Promise<void>;
 
   /** Copy a dangerous local attachment into the controlled inert cache. */
+  recordMacRegionForComposer: (format: 'mov' | 'gif') => Promise<string | undefined>;
   stageChatAttachment: (params: { sourcePath: string; suggestedName: string }) => Promise<
     | { success: true; path: string }
     | {
