@@ -617,12 +617,13 @@ def test_guest_collaboration_controls_are_scoped_to_the_project() -> None:
     assert client.patch(ordinary_endpoint, json={"project_id": shared["id"]}, headers=e.alice["headers"]).is_success
     assert client.get(download, headers=guest_headers).content == b"feedback"
 
-    assert e.ok(guest, "guest_comment_delete", {"issue_id": issue["id"], "comment_id": c["id"]})["deleted"]
-    assert client.get(download, headers=guest_headers).status_code == 404
-
     assert client.put(grant, json={"project_ids": []}, headers=e.alice["headers"]).is_success
     assert client.get(download, headers=guest_headers).status_code == 404
     assert client.get(progress, headers=guest_headers).status_code == 404
+    assert client.put(grant, json={"project_ids": [shared["id"]]}, headers=e.alice["headers"]).is_success
+    assert client.get(download, headers=guest_headers).content == b"feedback"
+    assert e.ok(guest, "guest_comment_delete", {"issue_id": issue["id"], "comment_id": c["id"]})["deleted"]
+    assert client.get(download, headers=guest_headers).status_code == 404
 
 
 def test_removed_private_project_stops_guest_realtime_updates() -> None:
