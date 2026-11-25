@@ -229,6 +229,26 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('queries all matching subtasks and assignee types when opened from a project distribution', async () => {
+  const key = 'team.issues.view.s1.project.p1';
+  const saved = JSON.stringify({ show_sub_issues: false, tab: 'employees', filters: { priority: ['urgent'] } });
+  localStorage.setItem(key, saved);
+  render(<MemoryRouter><IssuesView spaceId="s1" storageKey={key}
+    fixed={{ project: ['p1'], status_category: ['unstarted', 'started', 'done'] }}
+    transientFilters={{ label: ['none'], archived: true }} /></MemoryRouter>);
+  await waitFor(() => {
+    const url = get.mock.calls.map(([path]) => String(path)).find((path) => path.includes('/issues?') && path.includes('label=none'));
+    expect(url).toBeDefined();
+    const params = new URL(url!, 'https://example.invalid').searchParams;
+    expect(params.get('project')).toBe('p1');
+    expect(params.get('archived')).toBe('include');
+    expect(params.has('assignee_types')).toBe(false);
+    expect(params.has('parent_id')).toBe(false);
+    expect(params.has('priority')).toBe(false);
+  });
+  expect(localStorage.getItem(key)).toBe(saved);
+});
+
 describe('viewConfig', () => {
   it('「在工作」是视图里的一项筛选：查询带 working=true，配置照存照读', () => {
     const c = normalizeConfig({ filters: { working: true } });

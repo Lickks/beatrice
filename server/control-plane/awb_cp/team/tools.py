@@ -1252,7 +1252,7 @@ def label_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
     return {"labels": [_label_view(r) for r in rows]}
 
 
-_LABEL_REF = _p("string", "Label name or id, or none for unlabeled issues")
+_LABEL_REF = _p("string", "Label name or id")
 
 
 @_tool("label_get", "label", "One label (multica label get).", {"label_id": _LABEL_REF,

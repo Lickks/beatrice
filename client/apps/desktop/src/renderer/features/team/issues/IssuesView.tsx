@@ -305,7 +305,7 @@ export function IssuesView({
   const viewKey = storageKey ?? `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
   const [config, setConfig] = useState<ViewConfig>(() => {
     const c = loadConfig(viewKey);
-    if (transientFilters) return { ...c, mode: 'list', filters: transientFilters, hidden_statuses: [] };
+    if (transientFilters) return { ...c, mode: 'list', tab: 'all', show_sub_issues: true, filters: transientFilters, hidden_statuses: [] };
     if (listOnly) return { ...c, mode: 'list' };
     return c === DEFAULT_CONFIG && defaultMode ? { ...c, mode: defaultMode } : c;
   });
