@@ -1,4 +1,4 @@
--- 现有 2.0.0 控制面升级到含此脚本的 2.1.0 时执行。
+-- 2.1.0 控制面升级到 2.2.0 时执行。
 -- 新库使用 init-schema-control.sql。
 -- 这一步会重建 team_employees 表，请在停写窗口执行。既有指令会保留。
 -- 已是 MEDIUMTEXT 时跳过；已有长指令的库回滚应用时保留列宽。
@@ -35,3 +35,7 @@ SET @stmt := IF(EXISTS (
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'diff_line_stats'
 ), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN diff_line_stats JSON NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+INSERT INTO schema_meta (component, version, updated_at)
+VALUES ('control-plane', 14, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = GREATEST(version, 14), updated_at = UTC_TIMESTAMP();
