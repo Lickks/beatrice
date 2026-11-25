@@ -578,7 +578,7 @@ export function ProjectDetailPage() {
         title={
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" title={project.title}
+              <button type="button" title={project.title} aria-label={t('page.projectMenu', { title: project.title })}
                 className="flex h-7 max-w-[min(100%,15rem)] items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] [-webkit-app-region:no-drag]">
                 <span className="flex shrink-0" aria-hidden><ProjectIcon value={project.icon} size={15} /></span>
                 <span className="min-w-0 truncate">{project.title}</span>

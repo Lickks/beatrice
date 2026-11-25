@@ -80,6 +80,7 @@
     "lastActivity": "最近活动"
   },
   "page": {
+    "projectMenu": "{{title}} 项目菜单",
     "backToProjects": "返回项目列表",
     "archived": "已归档项目",
     "archivedEmpty": "暂无已归档项目",

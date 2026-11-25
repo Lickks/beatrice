@@ -169,7 +169,7 @@ describe('ProjectsPage', () => {
     fireEvent.scroll(tableScroll);
     fireEvent.click(heading);
 
-    fireEvent.keyDown(await screen.findByRole('button', { name: 'Tapeout' }), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'page.projectMenu' }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'page.backToProjects' }));
     const returned = await screen.findByText('Tapeout');
     expect(returned.closest('table')!.parentElement!.scrollTop).toBe(360);
@@ -725,7 +725,7 @@ describe('ProjectDetailPage', () => {
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
     });
-    expect(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'Tapeout' })).toBeTruthy();
+    expect(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'page.projectMenu' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Tapeout' })).toBeTruthy();
     expect(screen.queryByTestId('project-resource')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));

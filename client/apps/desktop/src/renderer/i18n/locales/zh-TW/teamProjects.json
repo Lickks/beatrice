@@ -80,6 +80,7 @@
     "lastActivity": "最近活動"
   },
   "page": {
+    "projectMenu": "{{title}} 專案選單",
     "backToProjects": "返回專案列表",
     "archived": "已封存的專案",
     "archivedEmpty": "沒有已封存的專案",
