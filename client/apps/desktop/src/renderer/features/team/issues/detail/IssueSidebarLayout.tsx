@@ -50,8 +50,8 @@ function LayoutRow({ section, shown, onShown }: { section: Section; shown: boole
   );
 }
 
-export function IssueSidebarLayout({ userId, sections, reveal, emptyActions }: {
-  userId: string; sections: Section[]; reveal?: string; emptyActions?: { id: string; content: ReactNode }[];
+export function IssueSidebarLayout({ userId, sections, reveal }: {
+  userId: string; sections: Section[]; reveal?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const key = 'team.issueSidebar:' + userId;
@@ -71,7 +71,6 @@ export function IssueSidebarLayout({ userId, sections, reveal, emptyActions }: {
     }
   };
 
-  const additions = emptyActions?.filter(({ id }) => !layout.hidden.includes(id));
   return (
     <div className="space-y-4 py-4 pl-3">
       <div className="flex justify-end pr-2">
@@ -111,11 +110,6 @@ export function IssueSidebarLayout({ userId, sections, reveal, emptyActions }: {
       {ordered.filter(({ id }) => id === reveal || !layout.hidden.includes(id)).map(({ id, content }) => (
         <div key={id} data-issue-sidebar-section={id} className="empty:hidden">{content}</div>
       ))}
-      {!!additions?.length && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
-          {additions.map(({ id, content }) => <div key={id} className="min-w-0 empty:hidden">{content}</div>)}
-        </div>
-      )}
     </div>
   );
 }

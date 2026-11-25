@@ -31,6 +31,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
+import { Collapse } from '@/components/ui/collapse';
 import { Button } from '@/components/ui/button';
 
 import { TeamTip } from '../components/TeamTip';
@@ -71,6 +72,7 @@ import { ParentLine } from '../issues/detail/ParentLine';
 import { StatusIcon } from '../issues/icons';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton, type IssueOpeningSummary } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { JumpToLatest } from '../issues/detail/JumpToLatest';
 import { AssigneeField, IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
@@ -104,27 +106,56 @@ function shortDate(iso: string, locale: string): string {
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-/** 侧栏末尾的创建信息。 */
+/** 右栏「详情」区（照 Multica）：创建者（头像 + 名字）、创建时间、更新时间；可折叠 */
 function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
   const requesterId = issue.creator_type === 'employee' ? issue.requester_id : null;
   const requester = requesterId ? catalog.actorName('member', requesterId) : '';
-  const creation = `${t('field.creator')} · ${creator} · ${t('field.createdAt')} ${new Date(issue.created_at).toLocaleString(locale)}`;
+  const requestedOnBehalfOf = requester ? t('field.requestedOnBehalfOf', { name: requester }) : '';
+  const when = (iso: string) => (
+    <TeamTip text={new Date(iso).toLocaleString(locale)}>
+      <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
+    </TeamTip>
+  );
+  const row = (label: string, value: ReactNode, multiline = false) => (
+    <div className={cn('col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid rounded-md px-2', multiline ? 'items-start py-1.5' : 'items-center')}>
+      <span className="min-w-0 text-xs text-[var(--text-secondary)]">{label}</span>
+      <div className={cn('flex min-w-0 gap-1.5 truncate text-xs', multiline ? 'items-start' : 'items-center')}>{value}</div>
+    </div>
+  );
   return (
-    <section aria-label={t('detail.details')} data-testid="issue-details"
-      className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-[var(--border-default)] px-2 py-2 text-xs text-muted-foreground">
-      <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard size="sm" />
-      <span className="max-w-full truncate" title={creation}>{creator}</span>
-      <time dateTime={issue.created_at} title={creation}>{shortDate(issue.created_at, locale)}</time>
-      {requesterId && requester && (
-        <MemberHoverCard userId={requesterId}>
-          <Link to={memberPath(issue.space_id, requesterId)} className="max-w-full truncate hover:underline">
-            {t('field.requestedOnBehalfOf', { name: requester })}
-          </Link>
-        </MemberHoverCard>
-      )}
+    <section aria-label={t('detail.details')} data-testid="issue-details">
+      <SidebarSectionHeader title={t('detail.details')} open={open} onToggle={() => setOpen((v) => !v)} />
+      <Collapse open={open}>
+        <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
+          {row(
+            t('field.creator'),
+            <>
+              <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{creator}</span>
+                {requesterId && requestedOnBehalfOf && (
+                  <MemberHoverCard userId={requesterId}>
+                    <Link
+                      to={memberPath(issue.space_id, requesterId)}
+                      title={requestedOnBehalfOf}
+                      className="block truncate text-11 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {requestedOnBehalfOf}
+                    </Link>
+                  </MemberHoverCard>
+                )}
+              </div>
+            </>,
+            !!requestedOnBehalfOf,
+          )}
+          {row(t('field.createdAt'), when(issue.created_at))}
+          {row(t('field.updatedAt'), when(issue.updated_at))}
+        </div>
+      </Collapse>
     </section>
   );
 }
@@ -507,16 +538,15 @@ export function IssueDetailBody({
   };
   const aside = (
     <IssueSidebarLayout key={sidebarUser} userId={sidebarUser} reveal={params.has('deliverable') ? 'deliverables' : undefined}
-      emptyActions={[
-        { id: 'wakeups', content: <WakeupsSection {...wakeupProps} emptyMode="only" /> },
-        { id: 'pullRequests', content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="only" /> },
-      ]}
       sections={[
         { id: 'properties', label: t('detail.properties'), content: (
           <IssueProperties issue={issue} runFailed={Boolean(latestFailedRun(detail.runs))}
             onChange={changeProps} onEditUnblock={() => setBlocking({ patch: {} })} />
         ) },
         { id: 'quickActions', label: t('sidebar.quickActions'), content: <QuickActionsSection spaceId={spaceId} issueId={issue.id} /> },
+        { id: 'wakeups', label: t('sidebar.wakeups'), content: (
+          <WakeupsSection {...wakeupProps} />
+        ) },
         { id: 'waiting', label: t('blocked.waiting'), content: (
           <BlockersSection issue={issue}
             onAdd={() => setAddingBlocker(true)}
@@ -527,16 +557,13 @@ export function IssueDetailBody({
         ) },
         { id: 'parent', label: t('field.parent'), content: <ParentSection issue={issue} parent={parent} onChange={changeProps} /> },
         { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
-        { id: 'wakeups', label: t('sidebar.wakeups'), content: (
-          <WakeupsSection {...wakeupProps} emptyMode="hide" />
-        ) },
-        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="hide" /> },
+        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
         { id: 'deliverables', label: t('sidebar.deliverables'), content: (
           <DeliverablesSection key={issue.id} issueId={issue.id} identifier={issue.identifier} requested={params.get('deliverable')}
             onLocate={(commentId) => navigate(`${teamPath(spaceId, `issues/${issue.id}`)}?comment=${encodeURIComponent(commentId)}`)} />
         ) },
         { id: 'execution', label: t('sidebar.execution'), content: (
-          <ExecutionLog compact key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
+          <ExecutionLog key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
             runs={detail.runs} onChanged={detail.loadRuns} />
         ) },
         { id: 'details', label: t('detail.details'), content: <DetailsSection issue={issue} locale={i18n.language} /> },

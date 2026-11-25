@@ -343,12 +343,10 @@ export function WakeupCreateForm({
 /** 任务侧栏「唤醒」标题旁的「+」：浮层从侧边弹出，表单每次打开都是空白。 */
 export function WakeupCreate({
   issueId,
-  compact = false,
   defaultEmployeeId,
   onCreated,
 }: {
   issueId: string;
-  compact?: boolean;
   defaultEmployeeId?: string;
   onCreated?: () => void;
 }) {
@@ -361,10 +359,9 @@ export function WakeupCreate({
           <button
             type="button"
             aria-label={t('create.open')}
-            className={compact ? "flex items-center gap-1 rounded px-1 text-xs text-muted-foreground hover:text-foreground" : "rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"}
+            className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
           >
             <Plus size={14} />
-            {compact && <span>{t('create.open')}</span>}
           </button>
         </PopoverTrigger>
       </TeamTip>

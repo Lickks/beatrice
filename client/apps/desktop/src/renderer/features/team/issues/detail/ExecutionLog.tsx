@@ -352,11 +352,10 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * 正文：进行中的运行在上；下面 已花费 / Token / 数字员工工作 三项合计、每次运行的迷你费用柱、最近 3 次已结束的运行，
  * 还有更早的写「打开时间线 · 还有 N 次」。最近一次运行失败时它就在最上面，不用再点开。
  */
-export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, issueLabel, onChanged, compact = false }: {
+export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, issueLabel, onChanged }: {
   runs: TeamRun[];
   issueId?: string;
   hasChildren?: boolean;
-  compact?: boolean;
   issueLabel?: string;
   onChanged: () => void;
 }) {
@@ -450,7 +449,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
                 <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
                 <Stat label={t('statAgentTime')} value={timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—'} />
               </dl>
-              {!compact && <RunCostBars timeline={timeline} onOpen={openRuns} />}
+              <RunCostBars timeline={timeline} onOpen={openRuns} />
               <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
               {latest.map((r) => (
                 <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} compact />

@@ -66,9 +66,9 @@ function openExternal(url: string) {
   if (url) void window.electronAPI.openExternal(url);
 }
 
-export function PullRequestsSection({ issueId, identifier, emptyMode }: { issueId: string; identifier: string; emptyMode?: "hide" | "only" }) {
+export function PullRequestsSection({ issueId, identifier }: { issueId: string; identifier: string }) {
   const { t } = useTranslation('teamVcs');
-  const { data = null, isError } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
+  const { data = null } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
   const [open, setOpen] = useState(true);
   const base = `/team/v1/issues/${encodeURIComponent(issueId)}`;
   const spaceId = useTeamSpaceId();
@@ -119,9 +119,7 @@ export function PullRequestsSection({ issueId, identifier, emptyMode }: { issueI
 
   const prs = data?.pull_requests ?? [];
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;
-  if (emptyMode === 'only' && ((!data && !isError) || prs.length)) return null;
   if (!prs.length) {
-    if (emptyMode === 'hide') return null;
     return <div className="flex min-w-0 items-center gap-1">
       <LinkPopover base={base} onLinked={setData} compact />
       <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
