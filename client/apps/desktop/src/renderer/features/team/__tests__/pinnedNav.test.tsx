@@ -61,6 +61,7 @@ function serve(extra: Record<string, unknown> = {}) {
     '/team/v1/spaces/s1/workflows': [],
     '/team/v1/spaces/s1/assignee-frequency': [],
     '/team/v1/spaces/s1/pins': [PIN],
+    '/team/v1/spaces/s1/runs?status=active&limit=500': [],
     '/team/v1/issues/i1': ISSUE,
     '/team/v1/issues/i1/runs': runs,
     '/team/v1/issues/i1/children': { issues: [] },
@@ -106,6 +107,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it('shows the squad once and keeps the separate employee on a pinned issue', async () => {
+  const squad = { id: 'sq1', name: 'Review', leader_id: 'e1', avatar: '' };
+  serve({
+    '/team/v1/spaces/s1/squads': [squad],
+    '/team/v1/spaces/s1/squads?include_archived=true': [squad],
+    '/team/v1/spaces/s1/runs?status=active&limit=500': [
+      { ...RUN, usage_squad_id: 'sq1' },
+      { ...RUN, id: 'r2', employee_id: 'e2', employee_name: 'Ava', usage_squad_id: 'sq1' },
+      { ...RUN, id: 'r3' },
+    ],
+  });
+  renderPins();
+  const stack = await screen.findByRole('img', { name: 'detail.pinWorking · Review、Eve' });
+  expect(stack.querySelectorAll('[data-avatar="squad"]')).toHaveLength(1);
+  expect(stack.querySelectorAll('[data-avatar="employee"]')).toHaveLength(1);
 });
 
 describe('侧栏置顶任务的右键菜单（#9749）', () => {

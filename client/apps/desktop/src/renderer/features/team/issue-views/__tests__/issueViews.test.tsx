@@ -128,6 +128,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' && id === 'u1' ? 'Alice' : ''),
     actorAvatar: () => undefined,
+    squadMemberPreview: () => undefined,
   }),
 }));
 
@@ -625,7 +626,19 @@ describe('WorkingToggle', () => {
 describe('RunsChip', () => {
   const run = (id: string, extra: Partial<TeamRun> = {}) =>
     ({ id, employee_name: 'Bot', failure_reason: 'timeout', error: 'fatal: boom\nmore', ...extra }) as TeamRun;
-  const emp = (n: number) => ({ id: `e${n}`, name: `Bot${n}` });
+  const emp = (n: number) => ({ id: `e${n}`, name: `Bot${n}`, type: 'employee' as const, working: true });
+
+  it('groups repeated squad avatars across issues and retains an independent employee', () => {
+    const squad = { id: 'squad', name: 'Review', type: 'squad' as const, working: true };
+    render(<RunsChip workingRows={[
+      { issue: issue('a'), actors: [squad, emp(1)], startedAt: null },
+      { issue: issue('b'), actors: [squad], startedAt: null },
+    ]} failedRows={[]} working={false} failed={false} onFailed={() => {}} onOpenIssue={() => {}} onOpenRun={() => {}} />);
+    const stack = screen.getByTestId('runs-avatars');
+    expect(stack.querySelectorAll('[data-avatar="squad"]')).toHaveLength(1);
+    expect(stack.querySelectorAll('[data-avatar="employee"]')).toHaveLength(1);
+    expect(stack.querySelector('[data-avatar-more]')).toBeNull();
+  });
 
   it('stacks up to 3 working avatars then 「+N」; the popover lists who works on what and what failed, rows open the issue', async () => {
     const onOpenIssue = vi.fn();
@@ -636,8 +649,8 @@ describe('RunsChip', () => {
     render(
       <RunsChip
         workingRows={[
-          { issue: issue('a'), employees: [emp(1), emp(2)], startedAt },
-          { issue: issue('b'), employees: [emp(3), emp(4)], startedAt: null },
+          { issue: issue('a'), actors: [emp(1), emp(2)], startedAt },
+          { issue: issue('b'), actors: [emp(3), emp(4)], startedAt: null },
         ]}
         failedRows={[{ issue: issue('c'), run: run('r1') }]}
         filtered
@@ -687,7 +700,7 @@ describe('RunsChip', () => {
     rerender(<RunsChip workingRows={[]} failedRows={[]} {...props} working />);
     expect(screen.getByRole('button').textContent).toBe('filter.workingIdle');
     rerender(<RunsChip workingRows={[]} failedRows={[]} {...props} />);
-    rerender(<RunsChip workingRows={[{ issue: issue('a'), employees: [emp(1)], startedAt: null }]} failedRows={[]} {...props} />);
+    rerender(<RunsChip workingRows={[{ issue: issue('a'), actors: [emp(1)], startedAt: null }]} failedRows={[]} {...props} />);
     expect(screen.getByRole('button').getAttribute('aria-label')).toBe('filter.runsWorking');
     expect(screen.getByRole('button').textContent).not.toContain('filter.runsScopeNote');
   });

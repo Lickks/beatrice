@@ -283,6 +283,8 @@
     "subIssueFailed": "Failed to create sub-issue"
   },
   "detail": {
+    "pinWorking": "Working",
+    "pinQueued": "Queued",
     "details": "Details",
     "properties": "Properties",
     "addField": "Add property",

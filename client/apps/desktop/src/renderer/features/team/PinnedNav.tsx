@@ -9,11 +9,16 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { toast } from '@/lib/toast';
 import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { cn } from '@/lib/utils';
 
+import { ActorFace } from './avatar/ActorAvatar';
+import { useIssueCatalog } from './issues/catalog';
+import { executionActors } from './issues/executionActors';
+import { useWorkingRuns, type RunningRun } from './issues/useIssues';
 import { decodeTeamError } from './api';
 import { TeamTip } from './components/TeamTip';
 import { useContextMenu } from './components/contextMenu';
@@ -121,7 +126,23 @@ function PinStatusPicker({ issue, trigger }: { issue: TeamIssue; trigger: ReactN
   );
 }
 
-function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; onUnpin: (id: string) => void }) {
+function PinActivity({ runs }: { runs: RunningRun[] }) {
+  const catalog = useIssueCatalog();
+  const { t } = useTranslation('teamIssues');
+  const actors = executionActors(runs, catalog);
+  const running = actors.some((actor) => actor.working);
+  const status = t(running ? 'detail.pinWorking' : 'detail.pinQueued');
+  return (
+    <span data-testid="pin-execution-actors" role="img" aria-label={`${status} · ${actors.map((actor) => actor.name).join('、')}`}
+      className={cn('flex shrink-0 items-center', !running && 'opacity-50')}>
+      <AvatarStack size="xs" more={actors.length - 2}>
+        {actors.slice(0, 2).map((actor) => <ActorFace key={`${actor.type}:${actor.id}`} type={actor.type} id={actor.id} name={actor.name} />)}
+      </AvatarStack>
+    </span>
+  );
+}
+
+function PinRow({ spaceId, pin, onUnpin, runs }: { spaceId: string; pin: TeamPinItem; onUnpin: (id: string) => void; runs?: RunningRun[] }) {
   const { t } = useTranslation('team');
   const ctx = useContextMenu();
   // 菜单第一次打开才加载；之后留着，菜单关掉后还在跑的改负责人弹窗不会随之卸载
@@ -140,6 +161,7 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
         <span className="min-w-0 truncate">{pin.title || pin.item_id}</span>
         {pin.item_type === 'project' && pin.visibility === 'private' && <PrivateProjectLock />}
       </span>
+      {runs?.length ? <PinActivity runs={runs} /> : null}
       {pin.unread && (
         <span
           data-testid="pin-unread-dot"
@@ -222,6 +244,7 @@ export function PinnedList({
   const expanded = expandedSpace === spaceId;
   const shown = expanded ? pins : pins.slice(0, PINNED_PREVIEW_LIMIT);
   const hidden = pins.slice(shown.length);
+  const { activityByIssue } = useWorkingRuns(spaceId);
   return (
     <>
       <SortableList
@@ -232,7 +255,7 @@ export function PinnedList({
         // 默认的 filter 不让从链接起拖；置顶行整行就是链接
         filter="button, input, textarea, select, [data-no-drag]"
         className="space-y-0.5"
-        renderItem={(pin) => <PinRow spaceId={spaceId} pin={pin} onUnpin={onUnpin} />}
+        renderItem={(pin) => <PinRow spaceId={spaceId} pin={pin} onUnpin={onUnpin} runs={pin.item_type === 'issue' ? activityByIssue.get(pin.item_id) : undefined} />}
       />
       {pins.length > PINNED_PREVIEW_LIMIT && (
         <button

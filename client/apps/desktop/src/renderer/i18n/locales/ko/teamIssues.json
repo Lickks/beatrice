@@ -277,6 +277,8 @@
     "subIssueFailed": "하위 작업을 만들지 못했습니다"
   },
   "detail": {
+    "pinWorking": "작업 중",
+    "pinQueued": "대기 중",
     "details": "세부 정보",
     "properties": "속성",
     "addField": "속성 추가",

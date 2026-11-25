@@ -277,6 +277,8 @@
     "subIssueFailed": "子 Issue を作成できませんでした"
   },
   "detail": {
+    "pinWorking": "作業中",
+    "pinQueued": "待機中",
     "details": "詳細",
     "properties": "プロパティ",
     "addField": "プロパティを追加",

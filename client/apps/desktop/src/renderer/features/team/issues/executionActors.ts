@@ -7,8 +7,15 @@ interface Execution {
   status?: string;
 }
 
+export interface ExecutionActor {
+  id: string;
+  name: string;
+  type: 'squad' | 'employee';
+  working: boolean;
+}
+
 export function executionActors(runs: readonly Execution[], catalog: Pick<IssueCatalog, 'squads' | 'actorName'>) {
-  const actors = new Map<string, { id: string; name: string; type: 'squad' | 'employee'; working: boolean }>();
+  const actors = new Map<string, ExecutionActor>();
   for (const run of runs) {
     const squad = run.usage_squad_id ? catalog.squads.find((row) => row.id === run.usage_squad_id) : undefined;
     const type = squad ? 'squad' : 'employee';

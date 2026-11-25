@@ -77,6 +77,7 @@ import { IssueScrollParentContext } from './virtual';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
 import { issueOpeningSummary } from './detail/IssueDetailSkeleton';
 import type { TeamIssue, TeamRun } from './types';
+import { executionActors } from './executionActors';
 import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssueFacets, useIssues, useWorkingRuns } from './useIssues';
 import { useUpdateIssue } from './useUpdateIssue';
 
@@ -536,9 +537,9 @@ export function IssuesView({
   const workingRows = listed.flatMap((issue) => {
     const runs = workingRuns.runsByIssue.get(issue.id);
     if (!runs?.length) return [];
-    const employees = [...new Map(runs.map((r) => [r.employee_id, { id: r.employee_id, name: r.employee_name }])).values()];
+    const actors = executionActors(runs, catalog);
     const startedAt = runs.map((r) => r.started_at ?? '').filter(Boolean).sort()[0] ?? null;
-    return [{ issue, employees, startedAt }];
+    return [{ issue, actors, startedAt }];
   });
   const failedRows = listed.flatMap((issue) => {
     const run = failedRuns.get(issue.id);

@@ -18,7 +18,8 @@ import { STATE } from '../stateColors';
 import { InteractiveSubmenu } from '../components/InteractiveSubmenu';
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
-import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
+import type { ExecutionActor } from '../issues/executionActors';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { matches, useStatusLabel } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
@@ -415,7 +416,7 @@ export function WorkingToggle({
 /** 运行状态弹层「工作中」的一行：哪条任务、谁在跑、最早那次运行什么时候开始的（算已运行多久） */
 export interface WorkingRow {
   issue: TeamIssue;
-  employees: { id: string; name: string }[];
+  actors: ExecutionActor[];
   startedAt: string | null;
 }
 
@@ -428,7 +429,7 @@ export interface FailedRow {
 /**
  * 运行状态胶囊（照 Multica workspace-agent-working-chip，并把「运行失败」并进来）：「头像 1 工作中 · ⚠ 1 失败」一个胶囊，
  * 头像叠最多 3 个、再多写「+N」。两个数都只算当前列表里的任务（照 Multica：跟着页签和筛选走），筛选过时胶囊上注明「当前筛选」。
- * 有人在工作时点开是两段列表：「工作中」每行员工 + 任务 + 已运行多久，「运行失败」每行任务 + 失败原因 + 执行记录，
+ * 有人在工作时点开是两段列表：「工作中」每行小队或员工 + 任务 + 已运行多久，「运行失败」每行任务 + 失败原因 + 执行记录，
  * 点行进任务详情；每段右边「只看这些」切换只看这一类。只有失败一类时点胶囊直接切换「只看运行失败」。
  * 都没有时整个胶囊不显示；只有「在工作」筛选还开着时退回置灰的「数字员工工作中 0」，点了关掉筛选。
  */
@@ -461,18 +462,18 @@ export function RunsChip({
   const tc = useTranslation().t;
   const tr = useTranslation('teamRuns').t;
   const tp = useTranslation('teamProjects').t;
-  const employees = [...new Map(workingRows.flatMap((r) => r.employees).map((e) => [e.id, e])).values()];
+  const actors = [...new Map(workingRows.flatMap((row) => row.actors).map((actor) => [`${actor.type}:${actor.id}`, actor])).values()];
   const failedCount = failedRows.length;
-  if (!employees.length && !failedCount) return working && onWorking ? <WorkingToggle on onChange={onWorking} /> : null;
+  if (!actors.length && !failedCount) return working && onWorking ? <WorkingToggle on onChange={onWorking} /> : null;
   const parts = [
-    employees.length > 0 && t('filter.runsWorking', { count: employees.length }),
+    actors.length > 0 && t('filter.runsWorking', { count: actors.length }),
     failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
   ].filter(Boolean);
   const note = filtered ? t('filter.runsScopeNote') : '';
   const on = working || failed;
-  const onlyFailed = !employees.length;
+  const onlyFailed = !actors.length;
   const chip = (
-    <TeamTip text={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}>
+    <TeamTip text={actors.length ? actors.map((e) => e.name).join('、') : t('filter.failedHint')}>
       <button
         type="button"
         aria-pressed={onlyFailed ? failed : undefined}
@@ -480,13 +481,13 @@ export function RunsChip({
         aria-label={[...parts, note].filter(Boolean).join(' · ')}
         className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
       >
-        {employees.length > 0 && (
+        {actors.length > 0 && (
           <span className={cn('inline-flex items-center gap-1', STATE.orange.text)}>
             {!compact && (
               <span className="flex items-center" aria-hidden data-testid="runs-avatars">
-                <AvatarStack size="xs" more={employees.length - 3}>
-                  {employees.slice(0, 3).map((e) => (
-                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} />
+                <AvatarStack size="xs" more={actors.length - 3}>
+                  {actors.slice(0, 3).map((e) => (
+                    <ActorFace key={`${e.type}:${e.id}`} name={e.name} type={e.type} id={e.id} />
                   ))}
                 </AvatarStack>
               </span>
@@ -494,7 +495,7 @@ export function RunsChip({
             {parts[0]}
           </span>
         )}
-        {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
+        {actors.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
         {failedCount > 0 && (
           <span className={cn('inline-flex items-center gap-1', STATE.red.text)}>
             <AlertTriangle className="h-3 w-3" aria-hidden />
@@ -543,7 +544,7 @@ export function RunsChip({
         {note && <p className="px-2 pt-1 text-xs text-[var(--text-tertiary)]">{t('filter.runsScopeFiltered')}</p>}
         {section(
           t('filter.runsWorkingSection'),
-          workingRows.length,
+          actors.length,
           working,
           onWorking ? () => onWorking(!working) : undefined,
           workingRows.map((row) => {
@@ -552,12 +553,12 @@ export function RunsChip({
               <button key={row.issue.id} type="button" className={ROW} data-run-row="working" onClick={() => onOpenIssue(row.issue)}>
                 <span className="flex shrink-0" aria-hidden>
                   <AvatarStack size="sm">
-                    {row.employees.slice(0, 2).map((e) => (
-                      <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} size="sm" />
+                    {row.actors.slice(0, 2).map((e) => (
+                      <ActorFace key={`${e.type}:${e.id}`} name={e.name} type={e.type} id={e.id} size="sm" />
                     ))}
                   </AvatarStack>
                 </span>
-                <span className="max-w-[8em] shrink-0 truncate text-xs font-medium">{row.employees.map((e) => e.name).join('、')}</span>
+                <span className="max-w-[8em] shrink-0 truncate text-xs font-medium">{row.actors.map((e) => e.name).join('、')}</span>
                 <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{row.issue.identifier}</span>
                 <span className="min-w-0 flex-1 truncate" title={row.issue.title}>
                   {row.issue.title}
