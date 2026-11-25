@@ -277,8 +277,6 @@
     "subIssueFailed": "创建子任务失败"
   },
   "detail": {
-    "pinWorking": "工作中",
-    "pinQueued": "排队中",
     "details": "详情",
     "properties": "属性",
     "addField": "添加字段",

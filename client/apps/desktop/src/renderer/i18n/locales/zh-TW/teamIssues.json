@@ -277,8 +277,6 @@
     "subIssueFailed": "建立子任務失敗"
   },
   "detail": {
-    "pinWorking": "工作中",
-    "pinQueued": "排隊中",
     "details": "詳情",
     "properties": "屬性",
     "addField": "新增欄位",

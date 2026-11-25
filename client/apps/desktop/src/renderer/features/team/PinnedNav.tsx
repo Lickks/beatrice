@@ -131,7 +131,7 @@ function PinActivity({ runs }: { runs: RunningRun[] }) {
   const { t } = useTranslation('teamIssues');
   const actors = executionActors(runs, catalog);
   const running = actors.some((actor) => actor.working);
-  const status = t(running ? 'detail.pinWorking' : 'detail.pinQueued');
+  const status = t(running ? 'agentActivity.running' : 'agentActivity.queued');
   return (
     <span data-testid="pin-execution-actors" role="img" aria-label={`${status} · ${actors.map((actor) => actor.name).join('、')}`}
       className={cn('flex shrink-0 items-center', !running && 'opacity-50')}>

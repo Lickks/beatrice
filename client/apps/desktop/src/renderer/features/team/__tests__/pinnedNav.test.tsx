@@ -121,7 +121,7 @@ it('shows the squad once and keeps the separate employee on a pinned issue', asy
     ],
   });
   renderPins();
-  const stack = await screen.findByRole('img', { name: 'detail.pinWorking · Review、Eve' });
+  const stack = await screen.findByRole('img', { name: 'agentActivity.running · Review、Eve' });
   expect(stack.querySelectorAll('[data-avatar="squad"]')).toHaveLength(1);
   expect(stack.querySelectorAll('[data-avatar="employee"]')).toHaveLength(1);
 });
