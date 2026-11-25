@@ -16,8 +16,9 @@
     "loadFailed": "Could not load activity",
     "empty": "No activity yet",
     "system": "System",
-    "created": "created",
+    "created": "created this task",
     "status_changed": "changed the status of",
+    "status_transition": "changed the status from {{from}} to {{to}}",
     "assignee_changed": "changed the assignee of",
     "project_changed": "moved"
   },

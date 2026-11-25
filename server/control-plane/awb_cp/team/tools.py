@@ -1549,7 +1549,7 @@ def project_progress(session: Session, _ctx: TeamContext, ident: RunIdentity, ar
     return progress(session, _project(session, ident, args["project_id"]))
 
 
-@_tool("project_activity", "project", "Read recent task activity in a visible project.",
+@_tool("project_activity", "project", "Read recent task activity in a visible project, with historical changes and the task’s current status.",
        {"project_id": _p("string", "Project ID."),
         "before": _p("string", "next_cursor from the preceding activity page.")}, ("project_id",))
 def project_activity(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

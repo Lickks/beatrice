@@ -13,7 +13,9 @@ import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAni
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+  useTranslation: () => ({ t: (k: string, args?: { from?: string; to?: string }) => k === 'activity.status_transition'
+    ? k + ' ' + args?.from + ' ' + args?.to
+    : k, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('../api', async (orig) => ({
   ...(await orig<typeof import('../api')>()),
@@ -609,8 +611,9 @@ describe('ProjectDetailPage', () => {
     respond('member', { '/team/v1/me': { id: 'u1', username: 'alice', display_name: 'Alice' } });
     const get = api.get.getMockImplementation()!;
     api.get.mockImplementation((path: string) => path === '/team/v1/projects/p1/activity'
-      ? Promise.resolve({ entries: [{ id: 'a1', action: 'created', created_at: '2026-11-24T10:00:00Z',
-        actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan' }, details: {} }], next_cursor: null })
+      ? Promise.resolve({ entries: [{ id: 'a1', action: 'status_changed', created_at: '2026-11-24T10:00:00Z',
+        actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan', status: 'done', status_category: 'done' },
+        details: { from: 'in_progress', to: 'todo' } }], next_cursor: null })
       : get(path));
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));
@@ -620,6 +623,11 @@ describe('ProjectDetailPage', () => {
       expect(row.querySelector<HTMLElement>('[data-avatar="member"]')?.style.borderRadius).toBe('4px');
       expect(row.querySelector('time')?.dateTime).toBe('2026-11-24T10:00:00Z');
       expect(row.querySelector('time')?.title).toBeTruthy();
+      const task = within(row).getByRole('button', { name: 'ACM-1 Plan' });
+      expect(task.getAttribute('aria-description')).toBe('statusName.done');
+      expect(task.querySelector('svg')).toBeTruthy();
+      expect(task.parentElement).toBe(row.querySelector('time')?.parentElement);
+      expect(within(row).getByText('activity.status_transition statusName.in_progress statusName.todo')).toBeTruthy();
     }
     cleanup();
     renderAt('/team/s1/projects/p1');

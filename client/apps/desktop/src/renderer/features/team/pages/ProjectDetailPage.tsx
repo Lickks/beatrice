@@ -31,10 +31,12 @@ import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { DateField, ProjectPicker } from '../issues/pickers';
+import { DateField, ProjectPicker, useStatusLabel } from '../issues/pickers';
+import { StatusIcon } from '../issues/icons';
+import { useIssueCatalog } from '../issues/catalog';
 import { useFailedRuns } from '../issues/useIssues';
 import { useTeamEvents } from '../events';
-import type { TeamRun } from '../issues/types';
+import type { StatusCategory, TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { refreshTeamQueries, teamQueryClient } from '../query/client';
 import { issueListKeys } from '../query/queries';
@@ -224,7 +226,7 @@ interface ProjectActivity {
   actor_id: string;
   actor_type: 'member' | 'employee' | 'squad' | 'system';
   details: { from?: string; to?: string };
-  issue: { id: string; identifier: string; title: string };
+  issue: { id: string; identifier: string; title: string; status: string; status_category: StatusCategory | null };
 }
 
 function useProjectActivity(spaceId: string, projectId: string, enabled: boolean) {
@@ -255,6 +257,8 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   compact?: boolean;
 }) {
   const { t } = useTranslation('teamProjects');
+  const catalog = useIssueCatalog();
+  const statusLabel = useStatusLabel();
   const { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = activity;
   if (compact && !entries.length && data && !isError) return <p className="text-xs text-[var(--text-secondary)]">{t('activity.empty')}</p>;
   if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
@@ -263,21 +267,38 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   return (
     <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'}>
       <ol className="divide-y divide-[var(--border-default)]">
-        {(compact ? entries.slice(0, 5) : entries).map((entry) => (
-          <ActivityRow key={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
-            systemLabel={t('activity.system')} action={<span>{t(`activity.${entry.action}`)}</span>}
-            timestamp={entry.created_at}>
-            <button type="button" className="block max-w-full truncate text-left hover:underline"
-              title={`${entry.issue.identifier} ${entry.issue.title}`} onClick={() => onOpen(entry.issue.id)}>
-              {entry.issue.identifier} {entry.issue.title}
-            </button>
-            {!compact && entry.action === 'title_changed' && entry.details.from && (
-              <p className="truncate text-xs text-muted-foreground" title={entry.details.from}>
-                {t('activity.formerTitle', { title: entry.details.from })}
-              </p>
-            )}
-          </ActivityRow>
-        ))}
+        {(compact ? entries.slice(0, 5) : entries).map((entry) => {
+          const { issue, details } = entry;
+          const currentStatus = catalog.status(issue.status);
+          const title = issue.identifier + ' ' + issue.title;
+          const action = entry.action === 'status_changed' && details.from && details.to
+            ? t('activity.status_transition', {
+              from: statusLabel(catalog.status(details.from), details.from),
+              to: statusLabel(catalog.status(details.to), details.to),
+            })
+            : t(`activity.${entry.action}`);
+          return (
+            <ActivityRow key={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
+              systemLabel={t('activity.system')} action={<span className="min-w-0 break-words">{action}</span>}
+              timestamp={entry.created_at}
+              subject={
+                <button type="button" className="flex min-w-0 items-center gap-1.5 text-left hover:underline"
+                  title={title} aria-label={title} aria-description={statusLabel(currentStatus, issue.status)}
+                  onClick={() => onOpen(issue.id)}>
+                  <span aria-hidden className="inline-flex shrink-0">
+                    <StatusIcon status={currentStatus} statusKey={issue.status} category={issue.status_category} />
+                  </span>
+                  <span className="truncate">{title}</span>
+                </button>
+              }>
+              {!compact && entry.action === 'title_changed' && details.from && (
+                <p className="truncate text-xs text-muted-foreground" title={details.from}>
+                  {t('activity.formerTitle', { title: details.from })}
+                </p>
+              )}
+            </ActivityRow>
+          );
+        })}
       </ol>
       {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
         onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}

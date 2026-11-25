@@ -16,8 +16,9 @@
     "loadFailed": "无法加载活动",
     "empty": "暂无活动",
     "system": "系统",
-    "created": "创建了",
+    "created": "创建了这个任务",
     "status_changed": "更改了状态",
+    "status_transition": "状态从 {{from}} 改为 {{to}}",
     "assignee_changed": "更改了负责人",
     "project_changed": "移动了"
   },

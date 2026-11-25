@@ -55,7 +55,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.project_progress import project_progress
-from awb_cp.team.statuses import PRIORITIES, effective_status
+from awb_cp.team.statuses import BUILTIN_CATEGORY, PRIORITIES, effective_status
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
 AWB_SOURCES = ("shared", "git", "new")
@@ -163,7 +163,7 @@ PROJECT_ACTIVITY_ACTIONS = (
 def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals,
                      before: str | None = None, *, visible_project_ids: set[str] | None = None) -> dict[str, Any]:
     from awb_cp.team.comments import _timeline_cursor
-    from awb_cp.team.issues import identifier
+    from awb_cp.team.issues import identifier, status_map
 
     A, I = tm.TeamActivity, tm.TeamIssue
     query = select(A, I).join(I, I.id == A.issue_id).where(
@@ -180,6 +180,7 @@ def project_activity(session: Session, project: tm.TeamProject, principals: acce
                     and (issue.project_id in visible_project_ids if visible_project_ids is not None
                          else access.allows(session, issue.space_id, issue.project_id, principals)))
 
+    statuses = status_map(session, project.space_id) if rows else {}
     entries = []
     for entry, issue in rows[:30]:
         details = access.redact_activity_references(entry.action, entry.details_json or {}, visible)
@@ -188,9 +189,12 @@ def project_activity(session: Session, project: tm.TeamProject, principals: acce
                 continue
         elif not access.activity_projects(session, entry.action, details).issubset(visible_project_ids):
             continue
+        status = statuses.get(issue.status)
         entries.append({"id": entry.id, "action": entry.action, "created_at": entry.created_at,
                         "actor_id": entry.actor_id, "actor_type": entry.actor_type, "details": details,
-                        "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title}})
+                        "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title,
+                                  "status": issue.status,
+                                  "status_category": status.category if status else BUILTIN_CATEGORY.get(issue.status)}})
     next_cursor = None
     if len(rows) > 30:
         last, _ = rows[29]

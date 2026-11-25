@@ -16,8 +16,9 @@
     "loadFailed": "アクティビティを読み込めませんでした",
     "empty": "アクティビティなし",
     "system": "システム",
-    "created": "作成",
+    "created": "このタスクを作成",
     "status_changed": "ステータス変更",
+    "status_transition": "ステータスを {{from}} から {{to}} に変更",
     "assignee_changed": "担当者変更",
     "project_changed": "移動"
   },

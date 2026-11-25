@@ -480,7 +480,7 @@ def register_tools(ctx: TeamContext) -> None:
     def tool_progress(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict):
         return progress_for_guest(session, _membership(session, ident.space_id, ident.employee_id), args["project_id"])
 
-    @tool("guest_project_activity", "Read activity in a project shared with you.",
+    @tool("guest_project_activity", "Read activity in a project shared with you, with historical changes and each task’s current status.",
           {"project_id": _p("string", "Shared project ID"), "before": _p("string", "Next page cursor")},
           ("project_id",))
     def tool_activity(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict):

@@ -16,8 +16,9 @@
     "loadFailed": "활동을 불러올 수 없습니다",
     "empty": "활동 없음",
     "system": "시스템",
-    "created": "생성",
+    "created": "이 작업을 만들었습니다",
     "status_changed": "상태 변경",
+    "status_transition": "상태를 {{from}}에서 {{to}}(으)로 변경했습니다",
     "assignee_changed": "담당자 변경",
     "project_changed": "이동"
   },
