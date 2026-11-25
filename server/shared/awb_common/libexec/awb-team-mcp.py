@@ -32,10 +32,11 @@ import threading
 import urllib.error
 import urllib.request
 
-SERVER_NAME = "beatrice_team"
+DESKTOP_HOST = "--desktop-host" in sys.argv[1:]
+SERVER_NAME = "beatrice_host" if DESKTOP_HOST else "beatrice_team"
 SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL = "2025-06-18"
-TIMEOUT_SEC = 120
+TIMEOUT_SEC = 590 if DESKTOP_HOST else 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
@@ -363,6 +364,17 @@ def handle_call(msg_id, params: dict) -> None:
     send({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
 
+def handle_host(msg_id, method: str, params: dict) -> None:
+    try:
+        result = post("desktop-host", {"method": method, "params": params})
+    except ToolError as error:
+        if method == "tools/list":
+            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": str(error)}})
+            return
+        result = text_result({"code": error.code, "error": str(error)}, is_error=True)
+    send({"jsonrpc": "2.0", "id": msg_id, "result": result})
+
+
 def handle(message: dict) -> None:
     method = message.get("method")
     msg_id = message.get("id")
@@ -377,6 +389,10 @@ def handle(message: dict) -> None:
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+    elif DESKTOP_HOST and method in ("tools/list", "tools/call"):
+        worker = threading.Thread(target=handle_host, args=(msg_id, method, params), daemon=True)
+        _calls.append(worker)
+        worker.start()
     elif method == "tools/list":
         send({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}})
     elif method == "tools/call":

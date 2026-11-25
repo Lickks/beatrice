@@ -65,6 +65,7 @@ from awb_cp.team.core import (
     wake_job,
 )
 from awb_cp.team.mcp import employee_mcp_servers
+from awb_cp.team import desktop_host
 from awb_cp.team.pricing import run_usage_view
 from awb_cp.team import solo_tokens
 from awb_cp.team.solo_tokens import SOLO_TOKEN_PREFIX
@@ -525,6 +526,7 @@ class RunService:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
         context.pop("usage_squad_id", None)
+        device = desktop_host.attach_to_context(context, originator_user_id)
         usage_squad = squad_id
         source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
@@ -588,7 +590,8 @@ class RunService:
             if handoff_revision := context.get("workflow_handoff_revision"):
                 query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
             pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
-            if pending is not None and str((pending.context_json or {}).get("head_sha") or "") != head_sha:
+            if pending is not None and (str((pending.context_json or {}).get("head_sha") or "") != head_sha
+                                        or desktop_host.bound_device(pending) != device):
                 pending = None
             if pending is not None:
                 if is_leader and squad_id:
@@ -1109,7 +1112,8 @@ class RunService:
             "coauthor": co_author_trailer(session, run),
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
-            "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled)},
+            "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled),
+                              "host": desktop_host.bound_device(run) is not None},
             # 项目里的 SSH 机器（带凭证，同上面的 env 一样只给这次运行）：节点写进这次会话的 SSH 目标，运行结束删
             "ssh_machines": self._project_machines(session, run, employee),
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）

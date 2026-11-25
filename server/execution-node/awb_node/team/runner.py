@@ -933,6 +933,15 @@ class RunExecution(threading.Thread):
         self.op: Any = None
         self.prepared: dict[str, Any] | None = None
         self._checkout_lock = threading.Lock()
+        self._host_file_tokens: set[str] = set()
+        self._host_file_lock = threading.Lock()
+
+    def consume_host_file_token(self, call_id: str) -> bool:
+        with self._host_file_lock:
+            if call_id in self._host_file_tokens:
+                return False
+            self._host_file_tokens.add(call_id)
+            return True
 
     # -- 外部命令 --
 
@@ -1957,6 +1966,11 @@ class TeamRunner:
                         "BEATRICE_TEAM_TOKEN": str(payload.get("run_token") or "")},
             },
         }
+        if builtin.get("host"):
+            mcp["beatrice_host"] = {
+                "command": python, "args": [MCP_TEAM_SCRIPT, "--desktop-host"],
+                "env": dict(mcp["beatrice_team"]["env"]),
+            }
         if builtin["ssh"]:
             mcp["beatrice_ssh"] = {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]}
         # beatrice_docs：文档工坊，输出钳在本次运行的工作目录内。节点没有 Chromium / pdfjs，
@@ -1965,6 +1979,13 @@ class TeamRunner:
             mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
                                                                 "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
+        if builtin.get("host"):
+            brief_parts.append(
+                "## Local computer tools\n"
+                "beatrice_host runs on the desktop that initiated this run. Its owner must confirm each operation. "
+                "Host paths refer to that computer. For host_upload and host_download, Server paths refer to "
+                "your current workspace and are accessed as this digital employee."
+            )
         memory = payload.get("memory") or {}
         if memory.get("enabled") and memory.get("scope_key"):
             mcp["beatrice_memory"] = {"command": "node",

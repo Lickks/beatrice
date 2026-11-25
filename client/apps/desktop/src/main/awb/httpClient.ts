@@ -502,6 +502,10 @@ export class AwbHttpClient {
     );
   }
 
+  fsDesktopHostPut(source: AwbUploadSource, signal: AbortSignal): Promise<{ path: string; size: number; written: boolean }> {
+    return this.uploadRaw('/fs/desktop-host/file', {}, source, { signal });
+  }
+
   private uploadRaw(
     endpoint: string,
     query: Record<string, string | undefined>,
@@ -688,6 +692,10 @@ export class AwbHttpClient {
    */
   fsOperatorGet(workspace: string | null, path: string, signal?: AbortSignal): Promise<Response> {
     return this.downloadFrom('/fs/operator/get', workspace, path, signal);
+  }
+
+  fsDesktopHostGet(signal: AbortSignal): Promise<Response> {
+    return this.downloadFrom('/fs/desktop-host/file', null, '', signal);
   }
 
   private async downloadFrom(

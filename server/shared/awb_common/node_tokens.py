@@ -18,6 +18,7 @@ NODE_ADMIN_AUDIENCE = "node-admin"
 #: 换票、登出和其它节点接口按 node-access 验票，天然不认它。
 NODE_WORKSPACE_AUDIENCE = "node-workspace"
 NODE_CHAT_FILES_AUDIENCE = "node-chat-files"
+NODE_DESKTOP_HOST_FILE_AUDIENCE = "node-desktop-host-file"
 TOKEN_ISSUER = "beatrice-control-plane"
 TOKEN_VERSION = 1
 
@@ -170,6 +171,17 @@ class NodeTokenSigner:
             ttl_seconds=ttl_seconds, now=now,
         )
 
+    def issue_desktop_host_file_token(
+        self, *, user_id: str, node_id: str, run_id: str, call_id: str, path: str, mode: str,
+        overwrite: bool, ttl_seconds: int,
+    ) -> tuple[str, int]:
+        return self._issue(
+            audience=NODE_DESKTOP_HOST_FILE_AUDIENCE, subject=user_id, node_id=node_id,
+            extra_claims={"run_id": run_id, "call_id": call_id, "path": path, "mode": mode, "overwrite": overwrite},
+            ttl_seconds=ttl_seconds,
+            now=None,
+        )
+
     def issue_admin_token(self, *, node_id: str, ttl_seconds: int, now: int | None = None) -> tuple[str, int]:
         return self._issue(
             audience=NODE_ADMIN_AUDIENCE,
@@ -250,6 +262,14 @@ class NodeTokenVerifier:
         if (claims.get("scope") != "chat_files" or not root.startswith("/")
                 or posixpath.normpath(root) != root or not root.endswith("/tmp/chats/" + claims["chat_id"])):
             raise NodeTokenError("chat files token has invalid scope or root")
+        return claims
+
+    def verify_desktop_host_file_token(self, token: str, *, node_id: str, mode: str) -> dict[str, Any]:
+        claims = self._verify(token, audience=NODE_DESKTOP_HOST_FILE_AUDIENCE, node_id=node_id, now=None)
+        if claims.get("mode") != mode or any(
+            not isinstance(claims.get(key), str) or not claims[key] for key in ("sub", "run_id", "call_id", "path")
+        ):
+            raise NodeTokenError("invalid desktop host file permission")
         return claims
 
     def verify_user_token(
