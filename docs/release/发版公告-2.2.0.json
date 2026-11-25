@@ -40,11 +40,6 @@
           "title": "在任务产物总览中按类型筛选、预览文件并跳回来源评论"
         },
         {
-          "id": "team-quick-actions-solo",
-          "category": "feature",
-          "title": "在个人任务中查看、预览和执行有权限的团队快捷操作"
-        },
-        {
           "id": "team-desktop-tools",
           "category": "feature",
           "title": "让数字员工在发起运行的设备执行本机命令，可在员工能力中单独关闭"
@@ -67,12 +62,7 @@
         {
           "id": "mcp-card-attachments",
           "category": "feature",
-          "title": "把当前会话的交互卡片文件添加到消息输入框"
-        },
-        {
-          "id": "chat-image-save",
-          "category": "feature",
-          "title": "右键保存对话中的图片"
+          "title": "从支持添加附件的交互卡片把文件放进当前会话的输入框"
         },
         {
           "id": "mac-native-entrypoints",
@@ -88,6 +78,16 @@
           "id": "mac-usage-widget",
           "category": "feature",
           "title": "在 macOS 14 或更新版本添加桌面用量小组件，查看今日 Token 和剩余额度"
+        },
+        {
+          "id": "team-quick-actions-solo",
+          "category": "improvement",
+          "title": "可让 Solo 助手查看、预览和执行有权限的团队快捷操作"
+        },
+        {
+          "id": "chat-image-save",
+          "category": "improvement",
+          "title": "直接从聊天图片的右键菜单保存图片"
         },
         {
           "id": "team-project-navigation",
@@ -245,6 +245,21 @@
           "title": "MCP 应用全屏时可用退出按钮，切换时背景随主题显示"
         },
         {
+          "id": "chat-switch-engine",
+          "category": "improvement",
+          "title": "切换引擎续聊时保留可重读的文件和图片引用"
+        },
+        {
+          "id": "browser-hidden-audio",
+          "category": "improvement",
+          "title": "隐藏浏览器页签时暂停声音，重新打开时恢复原来的声音设置"
+        },
+        {
+          "id": "memory-search",
+          "category": "improvement",
+          "title": "完整短语无结果时，可找到包含所有搜索词的记忆"
+        },
+        {
           "id": "team-private-access",
           "category": "fix",
           "title": "项目或对话权限收回后，相关工位、待派发运行和附件按新权限复验"
@@ -257,12 +272,12 @@
         {
           "id": "team-comments",
           "category": "fix",
-          "title": "避免重试产生重复评论，并在任务描述有并行修改时提示冲突"
+          "title": "避免重试产生重复评论，防止助手覆盖同时编辑中的任务描述"
         },
         {
           "id": "team-annotation-draft",
           "category": "fix",
-          "title": "在同一网页的子页面跳转或重看讨论时保留批注草稿和阅读位置"
+          "title": "保留任务讨论中尚未提交的批注，手动滚动时停止自动定位评论"
         },
         {
           "id": "team-chat-notifications",
@@ -287,12 +302,12 @@
         {
           "id": "solo-subscription-resume",
           "category": "fix",
-          "title": "Solo 在订阅额度恢复后可接着处理被限流的消息和目标"
+          "title": "Solo 可预约在订阅额度重置后续发原消息，因额度暂停的目标也能继续"
         },
         {
           "id": "codex-dispatch-recovery",
           "category": "fix",
-          "title": "Codex 断线后恢复原对话中的未派发请求，结果不明确时给出提示"
+          "title": "Solo 会在原会话续发确认未派发的 Codex 消息，团队运行派发结果未确认时会提示"
         },
         {
           "id": "codex-compact-model",
@@ -305,14 +320,9 @@
           "title": "修复关闭一个 Codex 会话偶尔打断其他运行任务的问题"
         },
         {
-          "id": "chat-switch-engine",
-          "category": "fix",
-          "title": "跨引擎续接对话时保留文件和图片引用"
-        },
-        {
           "id": "chat-archive-drafts",
           "category": "fix",
-          "title": "归档任务后保留输入草稿和暂存附件"
+          "title": "归档 Solo 任务后保留输入草稿和暂存附件"
         },
         {
           "id": "solo-quick-chat-sidebar",
@@ -330,24 +340,14 @@
           "title": "修复工作区无头浏览器截图中的中文方框"
         },
         {
-          "id": "browser-hidden-audio",
-          "category": "fix",
-          "title": "隐藏浏览器页签时暂停声音，重新打开时恢复原来的声音设置"
-        },
-        {
           "id": "markdown-navigation",
           "category": "fix",
-          "title": "Markdown 章节链接直接跳到对应标题，空列表项可退出编辑"
+          "title": "聊天中指向另一份 Markdown 文件的章节链接会打开该文件并跳到对应标题"
         },
         {
           "id": "claude-retry-usage",
           "category": "fix",
           "title": "Claude 暂时故障显示重试进度，区分订阅用尽和限流"
-        },
-        {
-          "id": "memory-search",
-          "category": "fix",
-          "title": "记忆中的完整短语未匹配时按单词继续查找"
         },
         {
           "id": "team-detail-scroll",
@@ -362,12 +362,22 @@
         {
           "id": "chat-media-playback",
           "category": "fix",
-          "title": "离开对话后停止其中的媒体播放"
+          "title": "关闭或移除聊天里的音视频播放器时停止播放"
         },
         {
           "id": "account-switch-data",
           "category": "fix",
           "title": "切换账号后避免把上一账号的任务标题和今日用量写入当前账号"
+        },
+        {
+          "id": "browser-page-annotations",
+          "category": "fix",
+          "title": "内置浏览器中的嵌入页面自行跳转时保留当前网页批注"
+        },
+        {
+          "id": "editor-lists",
+          "category": "fix",
+          "title": "粘贴以长数字和顿号开头的文字时保留原样，空列表项可退出"
         }
       ]
     },
@@ -410,11 +420,6 @@
           "title": "Filter and preview deliverables in the task gallery and jump to the source comment"
         },
         {
-          "id": "team-quick-actions-solo",
-          "category": "feature",
-          "title": "List, preview, and run permitted team quick actions from Solo"
-        },
-        {
           "id": "team-desktop-tools",
           "category": "feature",
           "title": "Let digital employees run local commands on the initiating device, with a per-employee toggle"
@@ -437,12 +442,7 @@
         {
           "id": "mcp-card-attachments",
           "category": "feature",
-          "title": "Add files from interactive cards in the current conversation to the message composer"
-        },
-        {
-          "id": "chat-image-save",
-          "category": "feature",
-          "title": "Save conversation images from the context menu"
+          "title": "Add files to the current conversation’s composer from interactive cards that support attachments"
         },
         {
           "id": "mac-native-entrypoints",
@@ -458,6 +458,16 @@
           "id": "mac-usage-widget",
           "category": "feature",
           "title": "Add a desktop widget on macOS 14 or later to see today’s token use and remaining quota"
+        },
+        {
+          "id": "team-quick-actions-solo",
+          "category": "improvement",
+          "title": "Ask the Solo assistant to list, preview, or run permitted team quick actions"
+        },
+        {
+          "id": "chat-image-save",
+          "category": "improvement",
+          "title": "Save images directly from the conversation image context menu"
         },
         {
           "id": "team-project-navigation",
@@ -615,6 +625,21 @@
           "title": "Exit full-screen MCP apps from the toolbar and see theme-matched backgrounds when switching"
         },
         {
+          "id": "chat-switch-engine",
+          "category": "improvement",
+          "title": "Carry readable file and image references when continuing a conversation with a different engine"
+        },
+        {
+          "id": "browser-hidden-audio",
+          "category": "improvement",
+          "title": "Mute hidden browser tabs and restore their previous audio setting when reopened"
+        },
+        {
+          "id": "memory-search",
+          "category": "improvement",
+          "title": "Find memories containing all search terms when an exact phrase returns no results"
+        },
+        {
           "id": "team-private-access",
           "category": "fix",
           "title": "Recheck access to workstations, queued runs, and attachments after project or conversation access is revoked"
@@ -627,12 +652,12 @@
         {
           "id": "team-comments",
           "category": "fix",
-          "title": "Avoid duplicate comments on retry and flag concurrent edits to task descriptions"
+          "title": "Avoid duplicate comments on retry and prevent assistants from overwriting concurrent task description edits"
         },
         {
           "id": "team-annotation-draft",
           "category": "fix",
-          "title": "Keep annotation drafts and reading position when navigating embedded pages or revisiting discussions"
+          "title": "Keep unsent discussion annotations and stop automatic comment positioning when you scroll manually"
         },
         {
           "id": "team-chat-notifications",
@@ -657,12 +682,12 @@
         {
           "id": "solo-subscription-resume",
           "category": "fix",
-          "title": "Resume the rate-limited message and goal when subscription quota resets in Solo"
+          "title": "Schedule the original Solo message to resume when subscription quota resets and continue goals paused by the quota limit"
         },
         {
           "id": "codex-dispatch-recovery",
           "category": "fix",
-          "title": "Recover unsent requests in the original Codex conversation and flag uncertain results after a disconnect"
+          "title": "Resend confirmed-unsent Codex messages in the original Solo conversation and flag Team runs with unconfirmed results"
         },
         {
           "id": "codex-compact-model",
@@ -675,14 +700,9 @@
           "title": "Fix closing one Codex conversation occasionally interrupting other running tasks"
         },
         {
-          "id": "chat-switch-engine",
-          "category": "fix",
-          "title": "Keep file and image references when continuing a conversation with another engine"
-        },
-        {
           "id": "chat-archive-drafts",
           "category": "fix",
-          "title": "Keep composer drafts and pending attachments when archiving tasks"
+          "title": "Keep composer drafts and pending attachments when archiving Solo tasks"
         },
         {
           "id": "solo-quick-chat-sidebar",
@@ -700,24 +720,14 @@
           "title": "Fix missing Chinese characters in workspace headless browser screenshots"
         },
         {
-          "id": "browser-hidden-audio",
-          "category": "fix",
-          "title": "Mute hidden browser tabs and restore their previous audio setting when reopened"
-        },
-        {
           "id": "markdown-navigation",
           "category": "fix",
-          "title": "Jump to the right Markdown heading and exit an empty list item while editing"
+          "title": "Open the right heading in a Markdown file linked from chat"
         },
         {
           "id": "claude-retry-usage",
           "category": "fix",
           "title": "Show retry progress for temporary Claude failures and distinguish exhausted quota from rate limits"
-        },
-        {
-          "id": "memory-search",
-          "category": "fix",
-          "title": "Search for individual words if the full phrase does not match in memory"
         },
         {
           "id": "team-detail-scroll",
@@ -732,12 +742,22 @@
         {
           "id": "chat-media-playback",
           "category": "fix",
-          "title": "Stop media playback when leaving a conversation"
+          "title": "Stop chat audio or video when its player is closed or removed"
         },
         {
           "id": "account-switch-data",
           "category": "fix",
           "title": "Keep task titles and today’s usage with the right account when switching accounts"
+        },
+        {
+          "id": "browser-page-annotations",
+          "category": "fix",
+          "title": "Keep page annotations when an embedded frame navigates on its own"
+        },
+        {
+          "id": "editor-lists",
+          "category": "fix",
+          "title": "Keep pasted text that starts with a long number and a list separator, and exit empty list items"
         }
       ]
     }
