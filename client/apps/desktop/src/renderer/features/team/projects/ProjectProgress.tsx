@@ -105,25 +105,30 @@ function ProgressTrend({ history, dueDate, estimate, format }: {
       const upper = Math.max(1, ...history.map((point) => point.scope));
       const x = (date: string) => 1 + fraction(date) * (width - 2);
       const y = (count: number) => height - 2 - (count / upper) * (height - 6);
+      const completed = (point: ProgressPoint) => point.completed;
+      const started = (point: ProgressPoint) => point.completed + point.started;
       const series = [
-        { value: (p: ProgressPoint) => p.scope, color: '--text-tertiary', shaded: false },
-        { value: (p: ProgressPoint) => p.completed + p.started, color: '--warning-fg', shaded: true },
-        { value: (p: ProgressPoint) => p.completed, color: '--accent-cta-bg', shaded: true },
+        { value: (point: ProgressPoint) => point.scope, color: '--text-tertiary' },
+        { value: started, color: '--warning-fg' },
+        { value: completed, color: '--accent-cta-bg' },
       ];
-      for (const { value, color, shaded } of series) {
+      const fillBand = (upperValue: (point: ProgressPoint) => number, lowerValue: (point: ProgressPoint) => number, color: string) => {
+        ctx.beginPath();
+        history.forEach((point) => ctx.lineTo(x(point.date), y(upperValue(point))));
+        for (const point of [...history].reverse()) ctx.lineTo(x(point.date), y(lowerValue(point)));
+        ctx.fillStyle = css.getPropertyValue(color).trim();
+        ctx.globalAlpha = 0.16;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      };
+      fillBand(started, completed, '--warning-fg');
+      fillBand(completed, () => 0, '--accent-cta-bg');
+      for (const { value, color } of series) {
         ctx.beginPath();
         history.forEach((point) => ctx.lineTo(x(point.date), y(value(point))));
         ctx.strokeStyle = css.getPropertyValue(color).trim();
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        if (shaded) {
-          ctx.lineTo(x(latest.date), y(0));
-          ctx.lineTo(x(first.date), y(0));
-          ctx.fillStyle = ctx.strokeStyle;
-          ctx.globalAlpha = 0.15;
-          ctx.fill();
-          ctx.globalAlpha = 1;
-        }
       }
       if (estimate) {
         ctx.beginPath();
