@@ -19,8 +19,28 @@
     "created": "作成",
     "status_changed": "ステータス変更",
     "assignee_changed": "担当者変更",
-    "project_changed": "移動",
-    "progressSummary": "完了 {{completed}} · 残り {{remaining}} · キャンセル {{cancelled}}"
+    "project_changed": "移動"
+  },
+  "insights": {
+    "summary": "完了 {{completed}}、進行中 {{started}}、未着手 {{pending}}、キャンセル {{cancelled}}",
+    "completed": "完了 {{count}}",
+    "started": "進行中 {{count}}",
+    "pending": "未着手 {{count}}",
+    "cancelled": "キャンセル {{count}}",
+    "weekly": "毎週の進捗",
+    "weeklyPoint": "{{date}}、{{scope}} 件中 {{completed}} 件完了",
+    "estimate": "完了予定 {{date}}",
+    "distribution": "タスクの分布",
+    "assignee": "担当者",
+    "label": "ラベル",
+    "unassigned": "未割り当て",
+    "unlabeled": "ラベルなし",
+    "unknownAssignee": "不明な担当者",
+    "unknownLabel": "不明なラベル",
+    "recent": "最近のアクティビティ",
+    "viewActivity": "すべてのアクティビティを表示",
+    "clearDistribution": "分布フィルターを解除",
+    "loadFailed": "プロジェクトの進捗を読み込めませんでした"
   },
   "access": {
     "label": "アクセス",

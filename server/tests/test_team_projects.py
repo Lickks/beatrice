@@ -401,3 +401,44 @@ def test_project_activity_only_lists_visible_project_changes() -> None:
     assert [entry["action"] for entry in entries] == ["priority_changed", "status_changed", "created"]
     assert {entry["issue"]["id"] for entry in entries} == {issue["id"]}
     call(x, "GET", f"/projects/{p['id']}/activity", x.carol, status=404)
+
+
+def test_project_progress_breakdown_history_and_forecast(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from awb_cp.team import project_progress
+    from awb_cp.team.statuses import seed_builtin_statuses
+
+    x = setup()
+    project = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "Launch"})
+    pid = project["id"]
+    label = call(x, "POST", "/spaces/tsp/labels", x.alice, {"name": "frontend", "color": "#123456"})
+    add_issue(x, 1, "done", pid)
+    add_issue(x, 2, "in_progress", pid)
+    add_issue(x, 3, "cancelled", pid)
+    add_issue(x, 4, "done", None)
+    with x.h.ctx.session() as session:
+        seed_builtin_statuses(session, "tsp")
+        session.get(tm.TeamProject, pid).created_at = "2026-10-01T00:00:00Z"
+        for number in range(1, 5):
+            session.get(tm.TeamIssue, f"tis{number}").created_at = "2026-10-01T00:00:00Z"
+        session.get(tm.TeamIssue, "tis1").archived_at = "2026-11-01T14:00:00Z"
+        session.get(tm.TeamIssue, "tis2").assignee_type = "member"
+        session.get(tm.TeamIssue, "tis2").assignee_id = x.bob["id"]
+        session.add(tm.TeamIssueLabel(issue_id="tis2", label_id=label["id"]))
+        session.add(tm.TeamIssueLabel(issue_id="tis3", label_id=label["id"]))
+        session.add(tm.TeamActivity(id="progress-change", space_id="tsp", issue_id="tis1",
+                                    actor_type="member", actor_id=x.alice["id"], action="status_changed",
+                                    details_json={"from": "in_progress", "to": "done"},
+                                    created_at="2026-11-01T12:00:00.100000Z"))
+    monkeypatch.setattr(project_progress, "now_dt", lambda: datetime(2026, 11, 25, tzinfo=timezone.utc))
+    url = f"/projects/{pid}/progress"
+    view = call(x, "GET", url, x.alice)
+    assert (view["scope"], view["completed"], view["started"], view["cancelled"]) == (2, 1, 1, 1)
+    assert view["assignees"] == [{"key": f"member:{x.bob['id']}", "count": 1}, {"key": "none", "count": 1}]
+    assert {row["key"]: row["count"] for row in view["labels"]} == {label["id"]: 1, "none": 1}
+    assert view["history"][0] == {"date": "2026-10-01", "scope": 2, "completed": 0, "started": 2}
+    assert view["history"][-1] == {"date": "2026-11-25", "scope": 2, "completed": 1, "started": 1}
+    assert view["completion_date"] == "2026-12-23"
+    query = f"/spaces/tsp/issues?project={pid}&label=none&archived=include&status_category=unstarted,started,done"
+    assert [row["id"] for row in call(x, "GET", query, x.bob)["issues"]] == ["tis1"]
+    call(x, "GET", url, x.carol, status=404)

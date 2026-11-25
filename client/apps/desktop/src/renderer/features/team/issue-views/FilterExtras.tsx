@@ -707,7 +707,7 @@ export function FilterChipsBar({
         return [
           ti('field.labels'),
           (filters.label ?? [])
-            .map((l) => catalog.labels.find((x) => x.id === l)?.name ?? l)
+            .map((l) => l === 'none' ? tp('insights.unlabeled') : (catalog.labels.find((x) => x.id === l)?.name ?? l))
             .join(', '),
         ];
       default: {

@@ -19,8 +19,28 @@
     "created": "생성",
     "status_changed": "상태 변경",
     "assignee_changed": "담당자 변경",
-    "project_changed": "이동",
-    "progressSummary": "완료 {{completed}} · 남음 {{remaining}} · 취소 {{cancelled}}"
+    "project_changed": "이동"
+  },
+  "insights": {
+    "summary": "완료 {{completed}}, 진행 중 {{started}}, 대기 {{pending}}, 취소 {{cancelled}}",
+    "completed": "완료 {{count}}",
+    "started": "진행 중 {{count}}",
+    "pending": "대기 {{count}}",
+    "cancelled": "취소 {{count}}",
+    "weekly": "주간 진행 상황",
+    "weeklyPoint": "{{date}}, {{scope}}개 중 {{completed}}개 완료",
+    "estimate": "완료 예상일 {{date}}",
+    "distribution": "작업 분포",
+    "assignee": "담당자",
+    "label": "라벨",
+    "unassigned": "미배정",
+    "unlabeled": "라벨 없음",
+    "unknownAssignee": "알 수 없는 담당자",
+    "unknownLabel": "알 수 없는 라벨",
+    "recent": "최근 활동",
+    "viewActivity": "모든 활동 보기",
+    "clearDistribution": "분포 필터 지우기",
+    "loadFailed": "프로젝트 진행 상황을 불러오지 못했습니다"
   },
   "access": {
     "label": "접근 권한",

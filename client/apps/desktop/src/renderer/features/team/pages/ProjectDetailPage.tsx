@@ -2,7 +2,7 @@
  * 项目详情（照 Multica project-detail）：顶栏是面包屑「项目 › 项目名」（点「项目」回列表）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存；工具条上常驻「添加已有任务」，空项目的空状态里也有）；
- * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、本项目任务挂着的目标、描述（进执行上下文）、资源（拉取失败的标红）。
+ * 概览正文展示项目描述和资源。右栏提供属性、项目进度、任务分布、最近动态及相关目标。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
@@ -58,6 +58,7 @@ import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPick
 import { ArchivedProjectNotice, useProjectArchive } from '../projects/ProjectArchiveDialog';
 import { ProjectDeleteDialog } from '../projects/ProjectDeleteDialog';
 import { ProjectDescription } from '../projects/ProjectDescription';
+import { ProjectDistribution, ProjectProgress, type ProjectDistributionFilter, type ProjectProgressData } from '../projects/ProjectProgress';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { ProjectAccess } from '../projects/ProjectAccess';
 import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
@@ -234,45 +235,52 @@ interface ProjectActivity {
   issue: { id: string; identifier: string; title: string };
 }
 
-function ProjectActivityList({ projectId, spaceId, onOpen }: {
-  projectId: string;
-  spaceId: string;
-  onOpen: (id: string) => void;
-}) {
-  const { t, i18n } = useTranslation('teamProjects');
-  const catalog = useIssueCatalog();
+function useProjectActivity(spaceId: string, projectId: string, enabled: boolean) {
   const queryKey = [...projectDetailKeys.detail(spaceId, projectId), 'activity'] as const;
   const { data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey,
     initialPageParam: '',
+    enabled,
     queryFn: ({ pageParam }) => teamApi.get<{ entries: ProjectActivity[]; next_cursor: string | null }>(
       `/team/v1/projects/${encodeURIComponent(projectId)}/activity${qs({ before: pageParam })}`),
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   }, teamQueryClient);
   const entries = data?.pages.flatMap((page) => page.entries) ?? [];
   useTeamEvents((event) => {
-    if (event.space_id !== spaceId || !event.type.startsWith('issue:')) return;
+    if (!enabled || event.space_id !== spaceId || !event.type.startsWith('issue:')) return;
     const payload = event.payload as { issue?: { project_id?: string }; prev?: { project_id?: string }; issue_id?: string };
     if (payload?.issue?.project_id === projectId || payload?.prev?.project_id === projectId
         || entries.some((entry) => entry.issue.id === payload?.issue_id)) {
       void refreshTeamQueries({ queryKey });
     }
   });
+  return { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage };
+}
+
+function ProjectActivityList({ activity, onOpen, compact = false }: {
+  activity: ReturnType<typeof useProjectActivity>;
+  onOpen: (id: string) => void;
+  compact?: boolean;
+}) {
+  const { t, i18n } = useTranslation('teamProjects');
+  const catalog = useIssueCatalog();
+  const { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = activity;
+  if (compact && !entries.length && data && !isError) return <p className="text-xs text-[var(--text-secondary)]">{t('activity.empty')}</p>;
   if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
   if (!data) return <SkeletonDetail />;
   if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
-    <div className="px-5">
+    <div className={compact ? undefined : "px-5"}>
     <ul className="divide-y divide-[var(--border-default)]">
-      {entries.map((entry) => (
-        <li key={entry.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-sm">
+      {(compact ? entries.slice(0, 5) : entries).map((entry) => (
+        <li key={entry.id} className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2", compact ? "text-xs" : "text-sm")}>
           <span className="max-w-full truncate">{catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}</span>
           <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
           <button type="button" className="max-w-full truncate text-left hover:underline" title={entry.issue.title}
             onClick={() => onOpen(entry.issue.id)}>
             {entry.issue.identifier} {entry.issue.title}
           </button>
-          {entry.action === 'title_changed' && entry.details.from && (
+          {!compact && entry.action === 'title_changed' && entry.details.from && (
             <span className="max-w-full truncate text-xs text-muted-foreground" title={entry.details.from}>
               {t('activity.formerTitle', { title: entry.details.from })}
             </span>
@@ -283,7 +291,7 @@ function ProjectActivityList({ projectId, spaceId, onOpen }: {
         </li>
       ))}
     </ul>
-    {hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
+    {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
       onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
     </div>
   );
@@ -318,6 +326,19 @@ export function ProjectDetailPage() {
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
   const project = detail.data ?? null;
+  const progress = useQuery({
+    queryKey: [...projectDetailKeys.detail(spaceId, projectId), 'progress'],
+    queryFn: ({ signal }) => teamApi.get<ProjectProgressData>(
+      `/team/v1/projects/${encodeURIComponent(projectId)}/progress`, signal),
+    enabled: !!project && !detail.isError,
+  }, teamQueryClient);
+  const activity = useProjectActivity(spaceId, projectId, !!project && !detail.isError);
+  const [drilldown, setDrilldown] = useState<{ projectKey: string; filter: ProjectDistributionFilter } | null>(null);
+  const distributionFilter = drilldown && drilldown.projectKey === tabKey ? drilldown.filter : null;
+  const filterTasks = (filter: ProjectDistributionFilter) => {
+    setDrilldown({ projectKey: tabKey, filter });
+    showTab('issues');
+  };
   const [deleteTarget, setDeleteTarget] = useState<TeamProject | null>(null);
   const { archive, restore, busy: changingArchive, offerAfterCompletion, dialog: archiveDialog } = useProjectArchive(spaceId);
   useEffect(() => {
@@ -355,7 +376,13 @@ export function ProjectDetailPage() {
     }
   };
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
-  const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
+  const fixed = useMemo(() => ({
+    project: [projectId],
+    ...(distributionFilter ? { status_category: ['unstarted', 'started', 'done'] } : {}),
+  }), [projectId, distributionFilter]);
+  const transientFilters = useMemo(() => distributionFilter
+    ? { [distributionFilter.field]: [distributionFilter.value], archived: true }
+    : undefined, [distributionFilter]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
   const failingResource = useMemo(() => resources.find((r) => resourceFailure(r, projectFailed)), [resources, projectFailed]);
   /** 要打开属性栏并滚到的资源卡；n 每点一次加一，重复点也会再滚一次 */
@@ -433,6 +460,39 @@ export function ProjectDetailPage() {
 
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
+  const resourceSection = (
+    <Card>
+      <ResourcesSection
+        spaceId={spaceId}
+        projectId={projectId}
+        resources={resources}
+        failedRuns={projectFailed}
+        focus={focusResource}
+        canManageSsh={canManageSshMachine(space?.role, project, myId)}
+        onChanged={reload}
+        onError={toast.error}
+      />
+    </Card>
+  );
+  const insights = (
+    <>
+      <Section title={t('field.progress')}>
+        {progress.data?.history ? <ProjectProgress data={progress.data} /> : (
+          <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
+        )}
+        {progress.isError && <LoadFailed message={t('insights.loadFailed')} onRetry={() => void progress.refetch()} />}
+        {project.issue_count > 0 && <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />}
+      </Section>
+      {!!progress.data?.scope && <Section title={t('insights.distribution')}>
+        <ProjectDistribution data={progress.data} onFilter={filterTasks} />
+      </Section>}
+      <Section title={t('insights.recent')}>
+        <Button size="xs" variant="secondary" tone="quiet" className="mb-1" compact
+          onClick={() => showTab('activity')}>{t('insights.viewActivity')}</Button>
+        <ProjectActivityList activity={activity} onOpen={openIssue} compact />
+      </Section>
+    </>
+  );
   const aside = (
     <div className="space-y-3 py-3 pl-3">
       <Section title={t('detail.properties')}>
@@ -466,28 +526,14 @@ export function ProjectDetailPage() {
           }}
         />
       </Section>
-      {project.issue_count > 0 && (
-        <Section title={t('field.progress')}>
-          <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
-          <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
-        </Section>
-      )}
+      {insights}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
-      {tab !== 'overview' && <Section title={t('field.description')}>
-        <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
-      </Section>}
-      <Card>
-        <ResourcesSection
-          spaceId={spaceId}
-          projectId={projectId}
-          resources={resources}
-          failedRuns={projectFailed}
-          focus={focusResource}
-          canManageSsh={canManageSshMachine(space?.role, project, myId)}
-          onChanged={reload}
-          onError={toast.error}
-        />
-      </Card>
+      {tab !== 'overview' && <>
+        <Section title={t('field.description')}>
+          <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+        </Section>
+        {resourceSection}
+      </>}
     </div>
   );
 
@@ -534,7 +580,7 @@ export function ProjectDetailPage() {
         asideWidePage={ASIDE_WIDE_PAGE}
         asideNarrowWidth={288}
         asideBadge={projectFailed.length > 0}
-        asideOpenRequest={focusResource?.n}
+        asideOpenRequest={tab === 'overview' ? undefined : focusResource?.n}
       >
         <div className="flex h-full flex-col">
           <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
@@ -546,7 +592,7 @@ export function ProjectDetailPage() {
           {project.archived_at && (
             <ArchivedProjectNotice restoring={changingArchive} onRestore={() => void restore([project])} />
           )}
-          <WhenAsideHidden>
+          {tab !== 'overview' && <WhenAsideHidden>
             <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
               <div className="w-48">
                 <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
@@ -560,48 +606,48 @@ export function ProjectDetailPage() {
                 }
               />
             </div>
-          </WhenAsideHidden>
+          </WhenAsideHidden>}
           <nav aria-label={t('tabs.label')} className="flex shrink-0 gap-2 border-b border-[var(--border-default)] px-5 pb-2">
             {(['overview', 'issues', 'activity'] as const).map((name) => (
               <Button key={name} type="button" variant="secondary" tone={tab === name ? undefined : 'quiet'} size="sm" compact
-                aria-current={tab === name ? 'page' : undefined} onClick={() => showTab(name)}>
+                aria-current={tab === name ? 'page' : undefined} onClick={() => { setDrilldown(null); showTab(name); }}>
                 {t(`tabs.${name}`)}
               </Button>
             ))}
           </nav>
           {tab === 'overview' && (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="mb-4 max-w-96">
-                <h2 className="mb-2 text-sm font-medium">{t('field.progress')}</h2>
-                <ProgressBar done={project.done_count} total={project.issue_count - project.cancelled_count} wide />
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {t('activity.progressSummary', { completed: project.done_count,
-                    remaining: Math.max(0, project.issue_count - project.cancelled_count - project.done_count),
-                    cancelled: project.cancelled_count })}
-                </p>
+              <div className="mx-auto flex max-w-3xl flex-col gap-5">
+                <Section title={t('field.description')}>
+                  <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+                </Section>
+                {resourceSection}
+                <WhenAsideHidden><div className="space-y-3">{insights}</div></WhenAsideHidden>
               </div>
-              <h2 className="mb-2 text-sm font-medium">{t('field.description')}</h2>
-              <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
             </div>
           )}
           {tab === 'activity' && (
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <ProjectActivityList spaceId={spaceId} projectId={projectId} onOpen={openIssue} />
+              <ProjectActivityList activity={activity} onOpen={openIssue} />
             </div>
           )}
           {tab === 'issues' && <div className="min-h-0 flex-1">
             <IssuesView
-              key={projectId}
+              key={distributionFilter ? `${projectId}:${distributionFilter.field}:${distributionFilter.value}` : projectId}
               spaceId={spaceId}
               fixed={fixed}
+              transientFilters={transientFilters}
               storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
               defaultMode="board"
               onCreate={project.archived_at ? undefined : (defaults) => setCreating(defaults as Partial<IssueDraft>)}
-              toolbarExtra={project.archived_at ? undefined : (
-                <Button variant="secondary" size="sm" compact onClick={() => setAdding(true)}>
+              toolbarExtra={(distributionFilter || !project.archived_at) && <>
+                {distributionFilter && <Button variant="secondary" size="sm" compact onClick={() => setDrilldown(null)}>
+                  {t('insights.clearDistribution')}
+                </Button>}
+                {!project.archived_at && <Button variant="secondary" size="sm" compact onClick={() => setAdding(true)}>
                   {t('detail.addExistingIssue')}
-                </Button>
-              )}
+                </Button>}
+              </>}
               highlightId={created}
               empty={
                 <EmptyState

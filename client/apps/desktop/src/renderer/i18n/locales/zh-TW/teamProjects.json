@@ -19,8 +19,28 @@
     "created": "建立了",
     "status_changed": "變更狀態",
     "assignee_changed": "變更負責人",
-    "project_changed": "移動了",
-    "progressSummary": "已完成 {{completed}} · 剩餘 {{remaining}} · 已取消 {{cancelled}}"
+    "project_changed": "移動了"
+  },
+  "insights": {
+    "summary": "已完成 {{completed}}，進行中 {{started}}，待處理 {{pending}}，已取消 {{cancelled}}",
+    "completed": "已完成 {{count}}",
+    "started": "進行中 {{count}}",
+    "pending": "待處理 {{count}}",
+    "cancelled": "已取消 {{count}}",
+    "weekly": "每週進度",
+    "weeklyPoint": "{{date}}，已完成 {{completed}} / {{scope}}",
+    "estimate": "預計 {{date}} 完成",
+    "distribution": "任務分布",
+    "assignee": "負責人",
+    "label": "標籤",
+    "unassigned": "未分配",
+    "unlabeled": "無標籤",
+    "unknownAssignee": "未知負責人",
+    "unknownLabel": "未知標籤",
+    "recent": "近期動態",
+    "viewActivity": "查看所有動態",
+    "clearDistribution": "清除分布篩選",
+    "loadFailed": "無法載入專案進度"
   },
   "access": {
     "label": "存取權限",

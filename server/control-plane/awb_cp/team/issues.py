@@ -993,13 +993,14 @@ def _record_duplicate_mark(session: Session, issue: tm.TeamIssue, prev: dict[str
     if old is not None:
         details = {"original_id": old.id, "original_identifier": identifier(session, old)}
         if issue.status != prev["status"]:
-            details["to"] = issue.status
+            details.update({"from": prev["status"], "to": issue.status})
         rec(issue.id, "duplicate_unmarked", details)
         rec(old.id, "duplicate_removed", me)
         wrote = True
     new = session.get(tm.TeamIssue, issue.duplicate_of_issue_id) if issue.duplicate_of_issue_id else None
     if new is not None:
-        rec(issue.id, "duplicate_marked", {"original_id": new.id, "original_identifier": identifier(session, new)})
+        rec(issue.id, "duplicate_marked", {"original_id": new.id, "original_identifier": identifier(session, new),
+                                          "from": prev["status"]})
         rec(new.id, "duplicate_added", me)
         wrote = True
     return wrote
@@ -1680,7 +1681,9 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(I.project_id.in_(select(tm.TeamProject.id).where(
             tm.TeamProject.space_id == space_id, tm.TeamProject.status.in_(v))))
     if "label" not in skip and (v := _csv(params.get("label"))):
-        conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
+        links = select(tm.TeamIssueLabel.issue_id)
+        matches = I.id.in_(links.where(tm.TeamIssueLabel.label_id.in_([label for label in v if label != "none"])))
+        conds.append(or_(matches, I.id.not_in(links)) if "none" in v else matches)
     goal_ids = _csv(params.get("goal_id"))
     if goal_ids:
         ors = [I.goal_id.in_([g for g in goal_ids if g != "none"])]
@@ -1828,7 +1831,7 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
     """筛选菜单每项的任务数（照 Multica issue_table_facets）：筛选参数同 :func:`query_issues`，
     每一维算数时去掉这一维自己的条件（已选「进行中」时「已完成」仍显示它的数），其余维度照常 AND。
     → ``{total, facets: {status|priority|assignee|creator|project|project_status|label: {<项>: <条数>}}}``，
-    assignee / project 的 ``none`` = 没填；条数为 0 的项不出现。"""
+    assignee / project / label 的 ``none`` = 没填；条数为 0 的项不出现。"""
     I = tm.TeamIssue
     matched: dict[str, list[str]] = {}
 
@@ -1848,10 +1851,10 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
             select(tm.TeamProject.status, func.count()).select_from(I)
             .join(tm.TeamProject, tm.TeamProject.id == I.project_id)
             .where(*conds("project_status")).group_by(tm.TeamProject.status))},
-        "label": {k: n for k, n in session.execute(
-            select(tm.TeamIssueLabel.label_id, func.count(func.distinct(tm.TeamIssueLabel.issue_id)))
-            .where(tm.TeamIssueLabel.issue_id.in_(select(I.id).where(*conds("label"))))
-            .group_by(tm.TeamIssueLabel.label_id))},
+        "label": {k or "none": n for k, n in session.execute(
+            select(tm.TeamIssueLabel.label_id, func.count()).select_from(I)
+            .outerjoin(tm.TeamIssueLabel, tm.TeamIssueLabel.issue_id == I.id)
+            .where(*conds("label")).group_by(tm.TeamIssueLabel.label_id))},
     }
     total = session.scalar(select(func.count()).select_from(I).where(*_filter_conds(
         session, space_id, params, user_id=user_id, scope=scope, matched=matched))) or 0

@@ -19,8 +19,28 @@
     "created": "created",
     "status_changed": "changed the status of",
     "assignee_changed": "changed the assignee of",
-    "project_changed": "moved",
-    "progressSummary": "{{completed}} completed · {{remaining}} remaining · {{cancelled}} cancelled"
+    "project_changed": "moved"
+  },
+  "insights": {
+    "summary": "{{completed}} completed, {{started}} in progress, {{pending}} pending, {{cancelled}} cancelled",
+    "completed": "{{count}} completed",
+    "started": "{{count}} in progress",
+    "pending": "{{count}} pending",
+    "cancelled": "{{count}} cancelled",
+    "weekly": "Weekly progress",
+    "weeklyPoint": "{{date}}, {{completed}} of {{scope}} completed",
+    "estimate": "Estimated to finish {{date}}",
+    "distribution": "Task distribution",
+    "assignee": "Assignee",
+    "label": "Label",
+    "unassigned": "Unassigned",
+    "unlabeled": "No label",
+    "unknownAssignee": "Unknown assignee",
+    "unknownLabel": "Unknown label",
+    "recent": "Recent activity",
+    "viewActivity": "View all activity",
+    "clearDistribution": "Clear distribution filter",
+    "loadFailed": "Could not load project progress"
   },
   "access": {
     "label": "Access",

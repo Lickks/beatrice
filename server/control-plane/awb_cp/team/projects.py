@@ -1,7 +1,7 @@
 """第 3 项：项目与项目资源（照 Multica projects / project-resources）。
 
 - 项目：名称、图标、描述（进执行上下文）、状态、优先级、负责人（成员 / 数字员工）、起止日期；
-  进度 = 已完成或取消的任务数 / 任务总数。成员可建可改，只有 owner / admin 能删，
+  进度 = 已完成任务数 / 未取消任务数。成员可建可改，只有 owner / admin 能删，
   删除时任务解除关联后保留
 - 资源替代 Multica 的 GitHub 仓库 / 本地目录，项目的共享状态（ADR-0038）：``awb`` + ``{"source": "shared"}``
   共享文件夹（Beatrice 自己存，见 project_files；一个项目最多一个）、``awb`` + Git 仓库（按任务开 worktree；可以填已有
@@ -54,6 +54,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+from awb_cp.team.project_progress import project_progress
 from awb_cp.team.statuses import PRIORITIES, effective_status
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
@@ -1154,6 +1155,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_project_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(project_view(session, _load_project(session, project_id, user["id"])))
+
+    @router.get("/v1/projects/{project_id}/progress")
+    def project_progress_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(project_progress(session, _load_project(session, project_id, user["id"])))
 
     @router.get("/v1/projects/{project_id}/activity")
     def project_activity_route(project_id: str, before: str | None = None,

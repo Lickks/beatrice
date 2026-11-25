@@ -93,6 +93,14 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
     '/team/v1/spaces/s1/projects': [PROJECT],
     '/team/v1/projects/p1': PROJECT,
     '/team/v1/projects/p1/resources': RESOURCES,
+    '/team/v1/projects/p1/progress': {
+      scope: 3, completed: 1, started: 1, cancelled: 0,
+      history: [{ date: '2026-11-01', scope: 3, completed: 0, started: 1 },
+        { date: '2026-11-25', scope: 3, completed: 1, started: 1 }],
+      completion_date: '2026-12-25', assignees: [{ key: 'employee:e1', count: 1 }],
+      labels: [{ key: 'none', count: 3 }],
+    },
+    '/team/v1/projects/p1/activity': { entries: [], next_cursor: null },
     '/team/v1/spaces/s1/issues?project=p1': {
       issues: [
         { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'todo', status_name: 'Todo', priority: 'none', assignee_type: 'employee', assignee_id: 'e1' },
@@ -606,12 +614,33 @@ describe('ProjectDetailPage', () => {
       : get(path));
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));
-    expect(await screen.findByRole('button', { name: 'ACM-1 Plan' })).toBeTruthy();
+    expect((await screen.findAllByRole('button', { name: 'ACM-1 Plan' })).length).toBeGreaterThan(0);
     cleanup();
     renderAt('/team/s1/projects/p1');
-    expect(await screen.findByRole('button', { name: 'ACM-1 Plan' })).toBeTruthy();
+    expect((await screen.findAllByRole('button', { name: 'ACM-1 Plan' })).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
-    expect(screen.getByText('activity.progressSummary')).toBeTruthy();
+    expect(await screen.findByText('insights.estimate')).toBeTruthy();
+  });
+
+  it('shows the project resources and drills into the unlabeled distribution without changing saved task filters', async () => {
+    account.id = 'u1';
+    const viewKey = 'team.issues.view.s1.project.p1';
+    const savedFilters = JSON.stringify({ filters: { priority: ['urgent'] } });
+    localStorage.setItem(viewKey, savedFilters);
+    respond();
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.overview' }));
+    expect(await screen.findByText('insights.weekly')).toBeTruthy();
+    expect((await screen.findAllByTestId('project-resource')).map((row) => row.textContent)).toEqual(
+      expect.arrayContaining([expect.stringContaining('chip')]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'insights.label' }));
+    fireEvent.click(screen.getByRole('button', { name: 'insights.unlabeled 3' }));
+    expect(issuesViewProps.current?.transientFilters).toEqual({ label: ['none'], archived: true });
+    expect(issuesViewProps.current?.fixed).toEqual({ project: ['p1'], status_category: ['unstarted', 'started', 'done'] });
+    fireEvent.click(screen.getByRole('button', { name: 'insights.clearDistribution' }));
+    expect(issuesViewProps.current?.transientFilters).toBeUndefined();
+    expect(localStorage.getItem(viewKey)).toBe(savedFilters);
   });
 
   it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {

@@ -59,6 +59,8 @@ export interface Rule {
 const inSpace = (spaceId: string | null, ...keys: Array<(s: string) => QueryKey>): QueryKey[] =>
   spaceId ? keys.map((k) => k(spaceId)) : [];
 
+const projectDetails = (space: string) => [...projectKeys.all(space), 'detail'];
+
 const payloadOf = (event: TeamEvent) => (event.payload ?? {}) as Record<string, unknown>;
 
 /** 任务事件动没动到这些字段：`issue:updated` 带 `changes`，新建 / 删除 / 别的任务事件按「都动了」算 */
@@ -72,6 +74,7 @@ const PROJECT_STAT_FIELDS = ['project_id', 'status'];
 const COMMENT_ACTIVITY_EVENTS = new Set(['comment:created', 'comment:updated', 'comment:deleted']);
 /** 派活次数：负责人变了、新建（建时就派了）、删除才变 */
 const ASSIGNEE_FIELDS = ['assignee_type', 'assignee_id'];
+const PROJECT_PROGRESS_FIELDS = [...ASSIGNEE_FIELDS, 'labels'];
 
 function changesProjectActivity(event: TeamEvent): boolean {
   const payload = payloadOf(event);
@@ -272,12 +275,12 @@ export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: T
 }
 
 export const REFRESH_MAP: Rule[] = [
-  { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, issueKeys.searchCatalog) },
+  { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, issueKeys.searchCatalog, projectDetails) },
   { prefix: 'workflow:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, projectKeys.all) },
   // 标签改名 / 改色 / 删除：任务列表、任务详情上的标签芯片都带着标签的名字和颜色，一起重取
-  { prefix: 'label:', keys: (s) => (s ? [...inSpace(s, labelKeys.all, issueListKeys.all), ['issue-detail']] : []) },
+  { prefix: 'label:', keys: (s) => (s ? [...inSpace(s, labelKeys.all, issueListKeys.all, projectDetails), ['issue-detail']] : []) },
   // 任务上加 / 去标签：标签列表里每个标签的任务数跟着变
-  { prefix: 'issue_labels:', keys: (s) => inSpace(s, labelKeys.all) },
+  { prefix: 'issue_labels:', keys: (s) => inSpace(s, labelKeys.all, projectDetails) },
   { prefix: 'property:', keys: (s) => inSpace(s, propertyKeys.all) },
   {
     prefix: 'member:',
@@ -315,6 +318,8 @@ export const REFRESH_MAP: Rule[] = [
     keys: (s, e, qc) => [
       ...inSpace(s, issueKeys.searchCatalog),
       ...(touches(e, PROJECT_STAT_FIELDS) ? inSpace(s, projectKeys.all) : []),
+      ...(e.type === 'issue:updated' && touches(e, PROJECT_PROGRESS_FIELDS) && !touches(e, PROJECT_STAT_FIELDS)
+        ? inSpace(s, projectDetails) : []),
       ...(touches(e, ['project_id']) ? inSpace(s, issueKeys.projectMap) : []),
       ...(touches(e, ASSIGNEE_FIELDS) ? inSpace(s, workspaceKeys.assigneeFrequency) : []),
       ...pinnedChanged(s, e, qc),

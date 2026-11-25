@@ -265,6 +265,7 @@ export function IssuesView({
   highlightId,
   storageKey,
   defaultMode,
+  transientFilters,
   listOnly = false,
 }: {
   spaceId: string;
@@ -287,6 +288,7 @@ export function IssuesView({
   storageKey?: string;
   /** 还没存过配置时的视图（项目详情默认看板，照 Multica） */
   defaultMode?: ViewMode;
+  transientFilters?: ViewFilters;
   /** 只有列表、不出视图下拉（照 Multica ActorIssuesPanel modes={["list"]}） */
   listOnly?: boolean;
 }) {
@@ -303,6 +305,7 @@ export function IssuesView({
   const viewKey = storageKey ?? `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
   const [config, setConfig] = useState<ViewConfig>(() => {
     const c = loadConfig(viewKey);
+    if (transientFilters) return { ...c, mode: 'list', filters: transientFilters, hidden_statuses: [] };
     if (listOnly) return { ...c, mode: 'list' };
     return c === DEFAULT_CONFIG && defaultMode ? { ...c, mode: defaultMode } : c;
   });
@@ -385,8 +388,8 @@ export function IssuesView({
     return () => clearTimeout(h);
   }, [search]);
   useEffect(() => {
-    if (!activeId) saveConfig(viewKey, config);
-  }, [config, viewKey, activeId]);
+    if (!activeId && !transientFilters) saveConfig(viewKey, config);
+  }, [config, viewKey, activeId, transientFilters]);
 
   const effective = useMemo<IssueFilters>(
     () => ({ ...configToFilters(config), q, ...fixed }),
@@ -736,7 +739,8 @@ export function IssuesView({
         value={filters.label ?? []}
         onChange={(v) => setFilter('label', v)}
         counts={facets?.label}
-        options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
+        options={[{ value: 'none', label: tProject('insights.unlabeled') },
+          ...catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))]}
       />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
       <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />

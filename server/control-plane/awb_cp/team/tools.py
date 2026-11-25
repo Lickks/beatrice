@@ -499,7 +499,7 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
            "assignee": _p("string", "Assignee name or id; 'none' for unassigned"),
            "created_by_user_id": _p("string", "Member user id. Includes issues the member created or directly asked a digital employee to create", maxLength=64),
            "project": _p("string", "Project id or title; 'none' for issues without a project"),
-           "label": _p("string", "Label name or id"),
+           "label": _p("string", "Label name or id, or none for unlabeled issues"),
            "parent": _p("string", "Parent issue (S-12 or id); 'none' for top-level issues only"),
            "q": _p("string", "Title words or issue number"),
            "metadata": _p("array", "Metadata filters \"key=value\" (all must match; value is JSON-parsed: true / 42 "
@@ -532,7 +532,7 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
     if args.get("project"):
         params["project"] = "none" if args["project"] == "none" else _project(session, ident, args["project"]).id
     if args.get("label"):
-        params["label"] = _label(session, ident, args["label"]).id
+        params["label"] = "none" if args["label"] == "none" else _label(session, ident, args["label"]).id
     if args.get("parent"):
         params["parent_id"] = "none" if args["parent"] == "none" else _issue(session, ctx, ident, args["parent"]).id
     if args.get("metadata"):
@@ -1252,7 +1252,7 @@ def label_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
     return {"labels": [_label_view(r) for r in rows]}
 
 
-_LABEL_REF = _p("string", "Label name or id")
+_LABEL_REF = _p("string", "Label name or id, or none for unlabeled issues")
 
 
 @_tool("label_get", "label", "One label (multica label get).", {"label_id": _LABEL_REF,
@@ -1534,6 +1534,15 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return {"projects": _svc(ctx, "projects", "list_projects")(session, ident.space_id,
                                                              access.for_identity(session, ident), args)}
+
+
+@_tool("project_progress", "project", "Read a visible project's progress, weekly history, estimated completion date "
+       "and task counts by assignee and label. Excludes cancelled tasks from scope and distribution.",
+       {"project_id": _PROJECT_REF}, required=("project_id",))
+def project_progress(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.project_progress import project_progress as progress
+
+    return progress(session, _project(session, ident, args["project_id"]))
 
 
 @_tool("project_activity", "project", "Read recent task activity in a visible project.",

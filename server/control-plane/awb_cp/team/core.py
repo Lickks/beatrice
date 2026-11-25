@@ -507,7 +507,7 @@ def deadline_delay(when: str | datetime | None) -> float | None:
 GUEST_TOOLS = frozenset({"guest_project_list", "guest_issue_list", "guest_issue_get", "guest_issue_comment"})
 USER_TOOLS = GUEST_TOOLS | frozenset({
     "quick_action_list", "quick_action_create", "quick_action_update", "quick_action_delete", "quick_action_run",
-    "project_activity", "project_member_list", "project_member_add", "project_member_remove",
+    "project_activity", "project_progress", "project_member_list", "project_member_add", "project_member_remove",
     "issue_batch_update", "issue_delete", "view_create", "view_update", "view_duplicate", "view_delete",
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",

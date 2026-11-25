@@ -19,8 +19,28 @@
     "created": "创建了",
     "status_changed": "更改了状态",
     "assignee_changed": "更改了负责人",
-    "project_changed": "移动了",
-    "progressSummary": "已完成 {{completed}} · 剩余 {{remaining}} · 已取消 {{cancelled}}"
+    "project_changed": "移动了"
+  },
+  "insights": {
+    "summary": "已完成 {{completed}}，进行中 {{started}}，待处理 {{pending}}，已取消 {{cancelled}}",
+    "completed": "已完成 {{count}}",
+    "started": "进行中 {{count}}",
+    "pending": "待处理 {{count}}",
+    "cancelled": "已取消 {{count}}",
+    "weekly": "每周进度",
+    "weeklyPoint": "{{date}}，已完成 {{completed}} / {{scope}}",
+    "estimate": "预计 {{date}} 完成",
+    "distribution": "任务分布",
+    "assignee": "负责人",
+    "label": "标签",
+    "unassigned": "未分配",
+    "unlabeled": "无标签",
+    "unknownAssignee": "未知负责人",
+    "unknownLabel": "未知标签",
+    "recent": "最近动态",
+    "viewActivity": "查看全部动态",
+    "clearDistribution": "清除分布筛选",
+    "loadFailed": "项目进度加载失败"
   },
   "access": {
     "label": "访问权限",
