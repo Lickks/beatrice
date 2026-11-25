@@ -16,14 +16,14 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: ${{ (inputs.live_activity || github.ref == 'refs/heads/task/mac-widgets-activity' && github.event_name == 'push') && 'xcode-27' || 'macos-15' }}
+    runs-on: ${{ inputs.live_activity && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 45
     env:
       BEATRICE_RELEASE_VERSION: ${{ inputs.version || '2.2.0' }}
       BEATRICE_BUILD_FLAVOR: awb
       AWB_CONTROL_PLANE_URL: http://beatrice.bgintech.local
       XDT_MIGRATION_BASE_REF: HEAD
-      BEATRICE_REQUIRE_LIVE_ACTIVITY: ${{ (inputs.live_activity || github.ref == 'refs/heads/task/mac-widgets-activity' && github.event_name == 'push') && '1' || '0' }}
+      BEATRICE_REQUIRE_LIVE_ACTIVITY: ${{ inputs.live_activity && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +65,7 @@ jobs:
           bun run install:deps
       - name: Check the macOS update executor
         working-directory: client
-        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts src/main/agent-island/__tests__/liveActivity.test.ts
+        run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts src/main/agent-island/__tests__/liveActivity.test.ts src/main/agent-island/__tests__/visibleSessionIpcAllPlatforms.test.ts
       - name: Exercise the native macOS bundle replacement and restart
         working-directory: client
         run: bun apps/desktop/scripts/ci/smoke-macos-update.ts
