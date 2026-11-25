@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { ActorFace } from './avatar/ActorAvatar';
 import { useIssueCatalog } from './issues/catalog';
 import { executionActors } from './issues/executionActors';
-import { useWorkingRuns, type RunningRun } from './issues/useIssues';
+import { activityState, useWorkingRuns, type RunningRun } from './issues/useIssues';
 import { decodeTeamError } from './api';
 import { TeamTip } from './components/TeamTip';
 import { useContextMenu } from './components/contextMenu';
@@ -129,8 +129,9 @@ function PinStatusPicker({ issue, trigger }: { issue: TeamIssue; trigger: ReactN
 function PinActivity({ runs }: { runs: RunningRun[] }) {
   const catalog = useIssueCatalog();
   const { t } = useTranslation('teamIssues');
-  const actors = executionActors(runs, catalog);
-  const running = actors.some((actor) => actor.working);
+  const active = runs.filter((run) => activityState(run) === 'running');
+  const running = active.length > 0;
+  const actors = executionActors(running ? active : runs, catalog);
   const status = t(running ? 'agentActivity.running' : 'agentActivity.queued');
   return (
     <span data-testid="pin-execution-actors" role="img" aria-label={`${status} · ${actors.map((actor) => actor.name).join('、')}`}
@@ -191,7 +192,7 @@ function PinRow({ spaceId, pin, onUnpin, runs }: { spaceId: string; pin: TeamPin
           <TeamNavLink
             to={teamPath(spaceId, pinPath(pin, true))}
             draggable={false}
-            className={cn(ctx.at && 'bg-sidebar-item-hover')}
+            className={cn(runs?.length && 'pr-8', ctx.at && 'bg-sidebar-item-hover')}
           >
             {rowContent}
           </TeamNavLink>

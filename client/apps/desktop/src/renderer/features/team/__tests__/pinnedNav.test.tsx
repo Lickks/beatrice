@@ -118,12 +118,21 @@ it('shows the squad once and keeps the separate employee on a pinned issue', asy
       { ...RUN, usage_squad_id: 'sq1' },
       { ...RUN, id: 'r2', employee_id: 'e2', employee_name: 'Ava', usage_squad_id: 'sq1' },
       { ...RUN, id: 'r3' },
+      { ...RUN, id: 'r4', status: 'queued', employee_id: 'e3', employee_name: 'Queued only' },
     ],
   });
   renderPins();
   const stack = await screen.findByRole('img', { name: 'agentActivity.running · Review、Eve' });
   expect(stack.querySelectorAll('[data-avatar="squad"]')).toHaveLength(1);
   expect(stack.querySelectorAll('[data-avatar="employee"]')).toHaveLength(1);
+  expect(stack.closest('a')?.classList.contains('pr-8')).toBe(true);
+});
+
+it('shows queued activity half opaque when there are no running executions', async () => {
+  serve({ '/team/v1/spaces/s1/runs?status=active&limit=500': [{ ...RUN, status: 'queued' }] });
+  renderPins();
+  const stack = await screen.findByRole('img', { name: 'agentActivity.queued · Eve' });
+  expect(stack.classList.contains('opacity-50')).toBe(true);
 });
 
 describe('侧栏置顶任务的右键菜单（#9749）', () => {
