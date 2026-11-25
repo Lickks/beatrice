@@ -209,8 +209,9 @@ export function BatchToolbar({
     if (busy || !selected.length) return false;
     if (!quiet && !('properties' in fields)) contextMenu?.close();
     let suppress = false;
-    const onlyBacklog = rows.length === selected.length && rows.every((issue) => issue.status === 'backlog');
-    if (!onlyBacklog && isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
+    const allWaiting = rows.length === selected.length && rows.every((issue) =>
+      issue.status === 'backlog' || (issue.status === 'blocked' && issue.unblock?.issues?.length));
+    if (!allWaiting && isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
       const choice = await ask(
         catalog.actorName(fields.assignee_type as string, fields.assignee_id as string),
         'assign',

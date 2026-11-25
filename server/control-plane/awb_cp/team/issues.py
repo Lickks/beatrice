@@ -1240,6 +1240,7 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
 
 
 _STAGE_RELATION_FIELDS = {"parent_id", "stage", "project_id", "duplicate_of_issue_id"}
+_ISSUE_WRITE_LOCK_FIELDS = _STAGE_RELATION_FIELDS | {"unblock", "assignee_type", "assignee_id"}
 
 
 def _lock_stage_write(session: Session, space_id: str, project_id: str | None) -> None:
@@ -1261,9 +1262,7 @@ def update_issue(
     issue = get_issue(session, issue_id)
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     access.require_issue(session, issue, principals)
-    stage_write = bool(fields.keys() & (_STAGE_RELATION_FIELDS | {"unblock"}))
-    if issue.status == "blocked" and fields.keys() & {"assignee_type", "assignee_id"}:
-        stage_write = True
+    stage_write = bool(fields.keys() & _ISSUE_WRITE_LOCK_FIELDS)
     if "status" in fields and not stage_write:
         stages = {"backlog", "done", "cancelled"}
         stage_write = actor_type != ACTOR_SYSTEM or any(
@@ -2196,7 +2195,7 @@ def batch_update(
             raise _bad("label edits must be arrays of label IDs")
     if set(add).intersection(remove):
         raise _bad("the same label cannot be added and removed in one edit")
-    if not validate_only and plain.keys() & (_STAGE_RELATION_FIELDS | {"status"}):
+    if not validate_only and plain.keys() & (_ISSUE_WRITE_LOCK_FIELDS | {"status"}):
         _lock_stage_write(session, space_id, plain.get("project_id"))
     results = []
     for issue_id in ids:
