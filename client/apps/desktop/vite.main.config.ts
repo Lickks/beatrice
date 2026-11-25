@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
+import { MACOS_EXTERNAL_MAIN_DEPS } from './forge-runtime-deps';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
@@ -169,11 +170,8 @@ export default defineConfig(({ mode }) => {
           // Electron's unpatched filesystem implementation. The legacy userData
           // migration needs physical .asar files to remain ordinary files.
           'original-fs',
-          // The generated Feishu client is shipped as a runtime dependency
-          // on macOS so packaging can build under the default Node heap.
-          ...(process.platform === 'darwin' && mode === 'production'
-            ? ['@larksuiteoapi/node-sdk']
-            : []),
+          // Load bulky CommonJS libraries from the packaged dependency tree on macOS.
+          ...(process.platform === 'darwin' && mode === 'production' ? MACOS_EXTERNAL_MAIN_DEPS : []),
           // Node 22 的 builtinModules 不含 node:sqlite(scheme-only 内置),
           // forge plugin-vite 按宿主列表外部化,Node 22 打包机上要显式列出。
           'node:sqlite',

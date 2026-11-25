@@ -23,7 +23,7 @@ import {
   prunePackagedMigrationSnapshots,
   prunePackagedRuntime,
 } from './forge-prune-runtime';
-import { copyRuntimeDependencyTrees as copyRuntimeTrees } from './forge-runtime-deps';
+import { MACOS_EXTERNAL_MAIN_DEPS, copyRuntimeDependencyTrees as copyRuntimeTrees } from './forge-runtime-deps';
 import { packagedResourcesPath, stagePackagedThirdPartyNotices } from './forge-third-party-notices';
 import { verifyViteReleaseBundle } from './scripts/ci/vite-release-bundle.mjs';
 import { READ_SHEET_RUNTIME_PACKAGES } from '../../packages/lizi-mcps/src/cindy-docs/readSheetRuntimeDeps';
@@ -391,10 +391,10 @@ function bundleNativeDeps(buildPath: string): void {
     console.log(`[forge:afterCopy] bundled native dep: ${dep} <- ${src}`);
   }
   copyDiscordRuntimeDeps(destModules);
-  copyRuntimeDependencyTrees([
-    ...READ_SHEET_RUNTIME_PACKAGES,
-    ...(isMacTarget ? ['@larksuiteoapi/node-sdk'] : []),
-  ], destModules);
+  copyRuntimeDependencyTrees(
+    isMacTarget ? MACOS_EXTERNAL_MAIN_DEPS : READ_SHEET_RUNTIME_PACKAGES,
+    destModules,
+  );
 }
 
 // 针对 packaged buildPath 的 node_modules 强制重建 better-sqlite3 —— force:true 确保
