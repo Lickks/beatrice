@@ -67,8 +67,7 @@
     "failedHint_other": "{{count}} 件のタスクで直近の実行が失敗",
     "working_one": "{{count}} 人が作業中",
     "working_other": "{{count}} 人が作業中",
-    "workingHint": "{{names}} が作業中",
-    "emptyDescription": "関連するタスクをプロジェクトにまとめ、進捗と担当者を追跡します。"
+    "workingHint": "{{names}} が作業中"
   },
   "field": {
     "title": "名前",
@@ -136,6 +135,7 @@
     "delete": "削除",
     "deleteTitle": "プロジェクト「{{name}}」を削除しますか？",
     "deleteHint": "タスクはチームスペースに残り、プロジェクトとの関連だけが外れます。説明・ステータス・リソースは完全に削除されます。",
+    "deletePrivateHint": "非公開プロジェクトから残るタスクは、チームスペースのメンバーが閲覧できるようになります。",
     "pin": "プロジェクトをピン留め",
     "unpin": "ピン留めを解除",
     "edit": "編集",
@@ -249,7 +249,7 @@
     "pin": "ピン留め",
     "deleteTitle_other": "{{count}} 件のプロジェクトを削除しますか？",
     "deleted_other": "{{count}} 件のプロジェクトを削除しました",
-    "deletePartial": "{{count}} 件を削除、{{failed}} 件は失敗しました"
+    "deletePartial": "{{count}} 件を削除しました。{{remaining}} 件が残っています。"
   },
   "files": {
     "title": "ファイル",

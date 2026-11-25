@@ -67,8 +67,7 @@
     "failedHint_other": "{{count}} 条任务最近一次运行失败",
     "working_one": "{{count}} 个在工作",
     "working_other": "{{count}} 个在工作",
-    "workingHint": "{{names}} 正在工作",
-    "emptyDescription": "把相关的任务归到一个项目里，跟踪进度和负责人。"
+    "workingHint": "{{names}} 正在工作"
   },
   "field": {
     "title": "名称",
@@ -136,6 +135,7 @@
     "delete": "删除",
     "deleteTitle": "删除项目「{{name}}」？",
     "deleteHint": "其中的任务会保留在团队空间里，只是不再属于这个项目；项目的描述、状态和资源会被永久删除。",
+    "deletePrivateHint": "私有项目中保留的任务将对团队空间成员可见。",
     "pin": "置顶项目",
     "unpin": "取消置顶项目",
     "edit": "编辑",
@@ -213,7 +213,7 @@
       "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
       "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。",
       "team_resource_duplicate": "这个项目已经有共享文件夹了，一个项目只能有一个。",
-      "team_ssh_machine_forbidden": "只有空间 owner / admin 和真人项目负责人能添加或修改 SSH 机器。",
+      "team_ssh_machine_forbidden": "只有空间所有者、管理员和真人项目负责人能添加或修改 SSH 机器。",
       "team_ssh_login_failed": "登录不上这台机器，检查地址、端口、账号和密码：{{reason}}"
     },
     "svnUrl": "SVN 地址",
@@ -249,7 +249,7 @@
     "pin": "置顶",
     "deleteTitle_other": "删除 {{count}} 个项目？",
     "deleted_other": "已删除 {{count}} 个项目",
-    "deletePartial": "已删除 {{count}} 个，{{failed}} 个失败"
+    "deletePartial": "已删除 {{count}} 个，还有 {{remaining}} 个未删除。"
   },
   "files": {
     "title": "文件",

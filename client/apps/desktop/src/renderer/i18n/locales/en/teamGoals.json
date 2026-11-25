@@ -262,6 +262,7 @@
     "constraintsPlaceholder": "e.g. no scripts that convert pages in bulk; migrate each page by hand",
     "done_when": "Done when",
     "done_whenHint": "Each line must be verifiable: read the code, run a command, read a report. Anything that cannot be verified is judged not met; an independent AI evaluation checks every line, and the goal is achieved only when all are met.",
+    "done_whenVisible": "Say how to verify each condition.",
     "done_whenPlaceholder": "One per line, each saying how to verify it, e.g.\nLoad-test every public endpoint: p95 response time under 3 s\nEvery public endpoint reads the cache first, DB only on a miss (read the code)",
     "stop_if": "Stop if",
     "stop_ifHint": "When to stop and come to you instead of going on, one per line.",

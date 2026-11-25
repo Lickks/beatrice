@@ -61,7 +61,7 @@ export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, coun
       content,
       describeContent: true,
       confirmText: t(mode === 'promote' ? 'runConfirm.confirmPromote' : 'runConfirm.confirmAssign'),
-      tertiaryText: t('runConfirm.suppress'),
+      tertiaryText: t(mode === 'promote' ? 'runConfirm.moveOnly' : 'runConfirm.suppress'),
       showCancel: false,
       autoFocusConfirm: true,
     });

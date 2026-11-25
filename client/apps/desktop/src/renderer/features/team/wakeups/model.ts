@@ -457,6 +457,7 @@ export type DraftError =
   | 'missing_events'
   | 'until_missing'
   | 'instruction_invalid'
+  | 'instruction_too_long'
   | 'future_time'
   | 'until_future';
 
@@ -555,7 +556,8 @@ export function buildWakeupInput(
   if (!d.condition) return { error: 'missing_condition' };
   if (!d.employeeId) return { error: 'missing_agent' };
   const instruction = d.instruction.trim();
-  if (!instruction || new TextEncoder().encode(instruction).length > WAKEUP_INSTRUCTION_MAX_BYTES) return { error: 'instruction_invalid' };
+  if (!instruction) return { error: 'instruction_invalid' };
+  if (new TextEncoder().encode(instruction).length > WAKEUP_INSTRUCTION_MAX_BYTES) return { error: 'instruction_too_long' };
   const base = { employee_id: d.employeeId, instruction };
   if (d.condition === 'at') {
     let at: Date;

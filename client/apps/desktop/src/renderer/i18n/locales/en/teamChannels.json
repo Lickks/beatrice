@@ -49,7 +49,7 @@
     "groupsTitle": "Recent groups",
     "groupsDescription": "A group appears after a team space member links their DingTalk account and @mentions this bot there. Groups active in the last 90 days are shown by default.",
     "groupsLoading": "Loading groups…",
-    "groupsEmpty": "No group messages observed yet.",
+    "groupsEmpty": "Mention the bot in a group that has it added. The group will appear here.",
     "groupsNoRecent": "No groups were active in the last 90 days.",
     "groupsInactive": "Long inactive ({{count}})",
     "groupsLoadMore": "Load more",

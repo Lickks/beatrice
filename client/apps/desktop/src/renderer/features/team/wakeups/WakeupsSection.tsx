@@ -130,7 +130,7 @@ export function InstructionEditor({
       />
       {tooLong && (
         <p role="alert" className="text-12 text-[var(--text-danger)]">
-          {t('create.instruction_invalid')}
+          {t('create.instruction_too_long')}
         </p>
       )}
       <p className="text-11 text-[var(--text-tertiary)]">{t('instruction_effect')}</p>

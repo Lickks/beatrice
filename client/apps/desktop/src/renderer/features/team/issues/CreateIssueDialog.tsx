@@ -63,7 +63,7 @@ import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useAssigneeOptions, useRecordAssigneePick, useStatusLabel } from './pickers';
+import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, squadBlocked, StageField, StatusPicker, useAssigneeOptions, useRecordAssigneePick } from './pickers';
 import { useIssueDispatchNotice } from './runConfirm';
 import type { ActorType, IssuePriority, IssueWriteResult, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -134,7 +134,6 @@ function writeStored(key: string, value: string): void {
 function CreateRunHint({ spaceId, draft }: { spaceId: string; draft: IssueDraft }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const statusLabel = useStatusLabel();
   const { status, assignee_type: type, assignee_id: id, project_id: projectId } = draft;
   const agentLike = isAgentAssignee(type) && !!id;
   const [willStart, setWillStart] = useState<boolean | null>(null);
@@ -159,7 +158,7 @@ function CreateRunHint({ spaceId, draft }: { spaceId: string; draft: IssueDraft 
   if (!agentLike || willStart === null) return null;
   const name = catalog.actorName(type, id);
   const text = !willStart
-    ? t('runConfirm.createParked', { status: statusLabel(catalog.status(status), status) })
+    ? t('runConfirm.createParked')
     : t(type === 'squad' ? 'runConfirm.createWillStartSquad' : 'runConfirm.createWillStart', { name });
   return (
     <div aria-live="polite" data-testid="create-run-hint" className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]">

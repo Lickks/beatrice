@@ -49,7 +49,7 @@
     "groupsTitle": "近期钉群",
     "groupsDescription": "团队空间成员关联钉钉账号并在群内 @ 该机器人后，群会显示在这里。默认展示最近 90 天活跃的群。",
     "groupsLoading": "正在加载钉群…",
-    "groupsEmpty": "尚未观察到群消息。",
+    "groupsEmpty": "在已添加机器人的群里 @ 它，群就会显示在这里。",
     "groupsNoRecent": "最近 90 天没有活跃群。",
     "groupsInactive": "长期未活跃（{{count}}）",
     "groupsLoadMore": "加载更多",

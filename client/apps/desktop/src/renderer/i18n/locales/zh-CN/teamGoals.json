@@ -113,7 +113,7 @@
   "error": {
     "generic": "操作没成功，稍后再试",
     "team_goal_not_found": "目标不存在，可能已被删除",
-    "team_goal_forbidden": "只有提出人或团队空间的 owner / admin 能这样做",
+    "team_goal_forbidden": "只有提出人、空间所有者和管理员能这样做",
     "team_invoke_forbidden": "你没有这个负责人的使用权限，不能把活派给它",
     "team_goal_owner_invalid": "负责人必须是本团队空间里未归档的数字员工或小队",
     "team_goal_done_when_required": "达成条件必填：写清做到什么程度算达成。",
@@ -259,6 +259,7 @@
     "constraintsPlaceholder": "如：不许写脚本批量转换页面，每个页面手工迁",
     "done_when": "达成条件",
     "done_whenHint": "每条都要能验证：看代码、跑命令、看报告。说不清怎么验证的，评估一律判没达成；独立的 AI 评估逐条核对，全部满足才算达成。",
+    "done_whenVisible": "每条写清怎么验证。",
     "done_whenPlaceholder": "一行一条，每条写清怎么验证，如：\n压测全部对外接口，p95 响应时间低于 3 秒\n所有对外接口都先读缓存，没命中才查库（看代码）",
     "stop_if": "停止条件",
     "stop_ifHint": "碰到就停下来找你，不再往下做，一行一条。",

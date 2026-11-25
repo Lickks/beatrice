@@ -107,17 +107,18 @@
     "close": "Close"
   },
   "runConfirm": {
-    "confirmAssign": "Confirm assignment",
-    "confirmPromote": "Move and start",
-    "createWillStart": "{{name}} will start working right after creation.",
-    "createWillStartSquad": "{{name}}'s leader will review it and start assigning work right after creation.",
-    "createParked": "Assigned — won't start working in {{status}}.",
-    "suppress": "Not now",
+    "confirmAssign": "Assign and queue a run",
+    "confirmPromote": "Move and queue a run",
+    "createWillStart": "Creating the task will queue a run for {{name}}.",
+    "createWillStartSquad": "Creating the task will queue a run for the leader of {{name}}.",
+    "createParked": "This assignment won’t trigger a run when you create the task.",
+    "suppress": "Assign only",
+    "moveOnly": "Move only",
     "titleAssign": "Confirm assignment?",
     "titlePromote": "Start work now?",
-    "assign": "Assign this issue to {{name}}. They’ll start right away if the run conditions are met.",
-    "assignBatch": "Assign {{count}} issues to {{name}}. They’ll start right away if the run conditions are met.",
-    "promote": "Move this issue out of the backlog. {{name}} starts right away if the run conditions are met."
+    "assign": "If the run conditions are met, a run will be queued for {{name}}.",
+    "assignBatch": "Assign {{count}} tasks to {{name}}. Runs will be queued for eligible tasks.",
+    "promote": "After moving the task out of the backlog, a run will be queued for {{name}} if the conditions are met."
   },
   "page": {
     "issues": "Issues",
@@ -150,7 +151,6 @@
     "empty": "No issues yet",
     "noMatch": "No issues match the current filters",
     "count": "{{count}} issues",
-    "emptyDescription": "A task is one concrete piece of work for a member or a digital employee. Assign it to a digital employee and it starts working on it.",
     "breakDownWithChat": "Break it down in a chat",
     "breakDownPrompt": "I want to get the following done. Ask me what you need to know first, then break it into tasks in this team space:"
   },
@@ -289,7 +289,7 @@
     "subIssues": "Sub-issues",
     "progress": "{{closed}}/{{total}} done",
     "addSubIssue": "Add sub-issue",
-    "notFound": "This issue does not exist or has been deleted.",
+    "notFound": "Can’t open this task. Check the link or ask the person who shared it to confirm you have access.",
     "conflict": "Someone else changed this issue. The latest version has been loaded; please review and try again.",
     "pin": "Pin",
     "unpin": "Unpin",
@@ -531,7 +531,7 @@
     "summary_one": "{{count}} deliverable · {{size}}",
     "linkMissing": "Deliverable not found",
     "linkLoadFailed": "Could not load the latest version",
-    "title": "Outputs",
+    "title": "Deliverables",
     "version": "v{{n}}"
   },
   "sourceContext": {

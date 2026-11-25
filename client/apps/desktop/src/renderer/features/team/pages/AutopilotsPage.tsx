@@ -371,6 +371,7 @@ export function AutopilotsPage() {
           ]}
           className="self-start"
         />
+        <p className="text-12 text-muted-foreground">{t('page.tabHint')}</p>
         {tab === 'wakeups' ? (
           <WorkspaceWakeups onTotal={setWakeupCount} />
         ) : loading ? (

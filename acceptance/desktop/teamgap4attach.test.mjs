@@ -117,7 +117,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完整原图'), async () => {
+test(acc.case('D-2294', '交付物网格从桌面 IPC 读小图，点开查看完整原图'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   const name = `${accName('deliverable')}.png`;
@@ -147,7 +147,7 @@ test(acc.case('D-2294', '产物网格从桌面 IPC 读小图，点开查看完�
   assert.ok(Math.abs(height - width * 3 / 4) < 1, `缩略图 ${width} × ${height}px，应为 4∶3`);
   const thumbnailSize = await tile.evaluate(async (el) => {
     const src = getComputedStyle(el).backgroundImage.match(/^url\("(blob:[^"]+)"\)$/)?.[1];
-    if (!src) throw new Error('产物网格没有可读的小图');
+    if (!src) throw new Error('交付物网格没有可读的小图');
     const bytes = await (await fetch(src)).blob();
     const image = await createImageBitmap(bytes);
     try { return [bytes.type, image.width, image.height]; }

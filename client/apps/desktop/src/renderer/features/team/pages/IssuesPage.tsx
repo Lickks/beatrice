@@ -58,7 +58,6 @@ export function IssuesPage() {
         <EmptyState
           icon={ListTodo}
           title={t('list.empty')}
-          hint={t('list.emptyDescription')}
           action={
             <Button variant="secondary" size="sm" compact onClick={() => {
               prefillNewChat(spaceId, t('list.breakDownPrompt'));

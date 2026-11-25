@@ -49,7 +49,7 @@
     "groupsTitle": "最近のグループ",
     "groupsDescription": "チームスペースのメンバーが DingTalk アカウントを連携し、グループでこのボットを @メンションすると表示されます。通常は直近 90 日間に利用されたグループだけを表示します。",
     "groupsLoading": "グループを読み込み中…",
-    "groupsEmpty": "グループからのメッセージはまだありません。",
+    "groupsEmpty": "ボットが参加しているグループでメンションすると、そのグループがここに表示されます。",
     "groupsNoRecent": "直近 90 日間に利用されたグループはありません。",
     "groupsInactive": "長期間未使用（{{count}}）",
     "groupsLoadMore": "さらに読み込む",

@@ -52,6 +52,7 @@ export function WakeupCreateForm({
   const [draft, setDraft] = useState<WakeupDraft>(() => emptyDraft(defaultEmployeeId, timezone));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [instructionError, setInstructionError] = useState('');
   const set = (patch: Partial<WakeupDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const employees = catalog.employees.filter((e) => !e.archived_at && e.can_invoke !== false);
   const agentName = employees.find((e) => e.id === draft.employeeId)?.name || t('create.the_agent');
@@ -59,6 +60,8 @@ export function WakeupCreateForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    setError('');
+    setInstructionError('');
     // 默认员工可能已归档 / 不能被唤醒，选项里没有它：按没选处理
     if (!employees.some((e) => e.id === draft.employeeId)) {
       setError(t('create.missing_agent'));
@@ -68,11 +71,15 @@ export function WakeupCreateForm({
       draft.field === 'property' ? catalog.properties.find((p) => p.id === draft.fieldTarget)?.type : undefined;
     const built = buildWakeupInput(draft, new Date(), propertyType);
     if ('error' in built) {
-      setError(t(`create.${built.error}`));
+      const message = t(`create.${built.error}`);
+      if (built.error === 'instruction_invalid' || built.error === 'instruction_too_long') {
+        setInstructionError(message);
+      } else {
+        setError(message);
+      }
       return;
     }
     setBusy(true);
-    setError('');
     try {
       await teamApi.post(wakeupsPath(issueId), built.input);
       onClose();
@@ -259,8 +266,10 @@ export function WakeupCreateForm({
           rows={4}
           value={draft.instruction}
           placeholder={t('create.instruction_placeholder')}
-          onChange={(value) => set({ instruction: value })}
+          error={!!instructionError}
+          onChange={(value) => { set({ instruction: value }); setInstructionError(''); }}
         />
+        {instructionError && <p role="alert" className="text-12 text-[var(--error-fg)]">{instructionError}</p>}
 
         {isEventCondition(draft.condition) && (
           <>

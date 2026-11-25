@@ -400,8 +400,8 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(preferences, expect.objectContaining({ mode: 'board', group: 'priority' })));
   });
 
-  it('batch: pin the unpinned, then keep unconfirmed project deletions available to retry', async () => {
-    respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
+  it('batch: warn before deleting a private project and keep unconfirmed deletions available to retry', async () => {
+    respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, { ...SECOND, visibility: 'private' }] });
     api.del.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
     for (const project of [PROJECT, SECOND]) {
       teamQueryClient.setQueryData(projectDetailKeys.detail('s1', project.id), project);
@@ -419,6 +419,8 @@ describe('ProjectsPage', () => {
     for (const box of screen.getAllByRole('checkbox', { name: 'list.select' })) fireEvent.click(box);
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: /action\.delete/ }));
     const dialog = await screen.findByRole('alertdialog', { name: 'batch.deleteTitle' });
+    const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+    expect(description?.textContent).toContain('action.deletePrivateHint');
     const remove = within(dialog).getByRole('button', { name: 'action.delete' });
     expect(api.del).not.toHaveBeenCalled();
     fireEvent.click(remove);
