@@ -1,7 +1,5 @@
 import { registerHtmlPreviewIpc } from './html-preview-ipc.js';
 import { statSshPreviewMetadata } from './html-preview-read.js';
-import { parseEmployeeRemoteHostId } from '../../shared/awbProfile.js';
-import { withEmployeeScope } from '../awb/nodeScope.js';
 /**
  * registerFileBrowserIpc — main-side handlers for the workdir file-browser.
  *
@@ -23,7 +21,7 @@ import { withEmployeeScope } from '../awb/nodeScope.js';
  * watcherManager;远程 watch 桥接见 remote-watch.ts。
  */
 
-import { withEmployeeScopeArgs } from '../awb/nodeScope.js';
+import { withEmployeeScope, withEmployeeScopeArgs } from '../awb/nodeScope.js';
 import { ipcMain, BrowserWindow, type WebContents } from 'electron';
 import {
   createFile,
@@ -644,14 +642,14 @@ export function registerFileBrowserIpc(): void {
         });
       }
       if (args.origin.kind === 'local') throw new Error('BAD_ARGS');
-      const host = args.origin.remoteHostId;
-      const sshDir = sshProjectWorkdir(root, host);
-      if (sshDir) return { ...await sshStat(sshDir, relPath), relPath };
-      if (isAwbRemoteHostId(host) || parseEmployeeRemoteHostId(host)) {
-        return { ...await withEmployeeScope(host, () => awbStat(root, relPath)), relPath };
-      }
-      const stat = await statSshPreviewMetadata(getRemoteFileBrowser(), args, root, relPath, signal);
-      return { ...stat, relPath };
+      const origin = args.origin;
+      return withEmployeeScope(origin.remoteHostId, async (host) => {
+        const sshDir = sshProjectWorkdir(root, host);
+        if (sshDir) return { ...await sshStat(sshDir, relPath), relPath };
+        if (isAwbRemoteHostId(host)) return { ...await awbStat(root, relPath), relPath };
+        const stat = await statSshPreviewMetadata(getRemoteFileBrowser(), args, root, relPath, signal);
+        return { ...stat, relPath };
+      });
     },
     read: (args, root, entry, signal) => {
       const deviceId = args.origin.kind === 'device' ? args.origin.deviceId : undefined;
