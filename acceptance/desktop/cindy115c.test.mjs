@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, fileRow, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
+import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 /** lab 网关的 Claude 通道上能出字、能看图的另一个模型（deepseek-flash 不出字）。 */
@@ -444,7 +444,12 @@ test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中�
   const popup = await findPopup(30_000);
   assert.ok(popup, '应出现一个单独的页签窗口');
   const mergeBack = popup.getByTestId('sidebar-tab-window-merge-back');
-  await fileRow(popup, file).waitFor({ timeout: 30_000 });
+  const directoryEntry = popup.getByRole('button', { name: new RegExp(file.replace(/\./g, '\\.')) });
+  await directoryEntry.waitFor({ timeout: 30_000 });
+  const gridToggle = popup.getByRole('button', { name: '缩略图', exact: true });
+  await gridToggle.click();
+  assert.equal(await gridToggle.getAttribute('aria-pressed'), 'true');
+  await directoryEntry.waitFor({ timeout: 30_000 });
   assert.equal(await popup.getByText('面板加载失败').count(), 0, '弹出窗口里的面板不应加载失败');
 
   await mergeBack.click();
