@@ -4,20 +4,15 @@
  * 结束后折叠在回复上方，点开才去取这一轮的执行记录；失败的一轮展开后只列步骤，报错只在下面的失败卡片里出现一次。
  * 「查看详情」只在跑完后出现（展开「已工作」最下面），打开执行记录弹窗（筛选、时间轴、复制全部）；运行中照 Multica 状态行不放入口。
  */
-import { Check, Copy } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
-import { CHAT_ICON_BUTTON_CLASS } from '@/components/chat/chatChrome';
 import { localizeAgentStatus } from '@/features/cc-agent/lib/localizeAgentStatus';
 import { WorkGroupBlock, type WorkGroupChild } from '@/components/chat/WorkGroupBlock';
 import { Spinner } from '@/components/ui/spinner';
 import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
-import { formatSessionDuration } from '@/lib/sessionDurationFormat';
-import { cn } from '@/lib/utils';
 
-import { TeamTip } from '../components/TeamTip';
 import { ShimmerText } from '../components/motion';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
@@ -196,45 +191,6 @@ export function LiveStatus({
           · {waited}s
         </span>
       </div>
-    </div>
-  );
-}
-
-/** 回复下方：「回复用时 Ns」+ 复制（Multica「Replied in 23s · Copy」）；复制钮照 Solo 消息操作条，悬停这条回复时才出现。 */
-export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; text: string }) {
-  const { t } = useTranslation('teamChat');
-  const { t: common } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
-  const Icon = copied ? Check : Copy;
-  return (
-    <div className="flex h-6 items-center gap-0.5 text-12 text-[var(--settings-section-desc)]">
-      {elapsedMs != null && <span className="mr-1">{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
-      {text && (
-        <TeamTip text={copied ? t('message.copied') : t('message.copy')}>
-          <button
-            type="button"
-            aria-label={copied ? t('message.copied') : t('message.copy')}
-            className={cn(
-              CHAT_ICON_BUTTON_CLASS,
-              'group/copy h-6 w-6 transition-opacity enabled:hover:bg-[var(--cmd-palette-item-hover)]',
-              copied ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/reply:opacity-100',
-            )}
-            onClick={() =>
-              void navigator.clipboard
-                ?.writeText(text)
-                .then(() => setCopied(true))
-                .catch(() => {})
-            }
-          >
-            <Icon size={14} strokeWidth={2} className="text-[var(--cmd-palette-item-meta)] group-hover/copy:text-[var(--msg-assistant-text)]" />
-          </button>
-        </TeamTip>
-      )}
     </div>
   );
 }

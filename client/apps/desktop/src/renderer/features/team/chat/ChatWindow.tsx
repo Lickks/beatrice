@@ -3,7 +3,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
  * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（虚拟滚动，只画看得见的前后一屏；
  * 消息、在跑 / 排队、待恢复输入都是 react-query 缓存（query/chatDetail.ts），实时事件由 query/chatSync.ts 写进去；
  * 切到 / 打开一个对话先铺骨架，历史回来才画内容；滚到顶自动补更早的消息；回复上方「已工作 Ns ›」就地展开步骤、
- * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
+ * 回复悬停时显示操作栏；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：富文本编辑器，@ 提及、/ 选技能，粘贴 / 拖入 /「+」的文件都进输入框上方的待发条，另有项目上下文、发送 / 停止；不能发送的原因写在占位里）。
  * 发送时输入框立刻清空、先放上自己的气泡（气泡按 Markdown 渲染：提及 / 技能是 chip；图片成一组、文件成一组，在气泡上方靠右，照 Solo 的用户消息）。
  * 输入框的文字和附件按对话各存一份草稿（comments/drafts.ts，本机 localStorage），切走再回来还在，发出后清掉；服务端退回的文字另外拼在草稿前面。
@@ -684,12 +684,6 @@ export function ChatWindow({
       }
       return false;
     },
-    renderAssistantFooter: (clientId) => {
-      const metadata = metadataById.get(clientId);
-      return metadata && !metadata.failure_reason && metadata.elapsed_ms != null
-        ? <ReplyDuration elapsedMs={metadata.elapsed_ms} />
-        : null;
-    },
     renderAssistantPrefix: (clientId) => {
       const metadata = metadataById.get(clientId);
       if (!metadata) return null;
@@ -1161,16 +1155,6 @@ export function ChatWindow({
       </div>}
       {filePreview && chatId && <TeamConversationMedia chatId={chatId} url={filePreview} onClose={() => setFilePreview(null)} />}
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
-    </div>
-  );
-}
-
-function ReplyDuration({ elapsedMs }: { elapsedMs: number }) {
-  const { t } = useTranslation('teamChat');
-  const { t: common } = useTranslation();
-  return (
-    <div className="text-xs tabular-nums text-[var(--text-tertiary)]">
-      {t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}
     </div>
   );
 }

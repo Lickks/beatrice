@@ -52,10 +52,7 @@
     "dismiss": "無視"
   },
   "message": {
-    "stopped": "停止しました。",
-    "replied": "{{duration}} で返信しました",
-    "copy": "返信をコピー",
-    "copied": "コピーしました"
+"stopped": "停止しました。"
   },
   "status": {
     "label": "実行ステータス"

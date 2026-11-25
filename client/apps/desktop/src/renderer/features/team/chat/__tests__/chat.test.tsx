@@ -1314,7 +1314,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('window.newChat'));
   });
 
-  it('a finished reply has a collapsed steps row above, loaded on expand, and a replied-in footer with copy', async () => {
+  it('a finished reply has a collapsed steps row above, loaded on expand, and a footer with copy', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1', { project_id: 'p1' })],
       '/team/v1/chats/c1/messages?limit=50': {
@@ -1329,7 +1329,7 @@ describe('ChatPage', () => {
     expect(await screen.findByText('final answer')).toBeTruthy();
     expect(container.querySelector('[data-chat-project="p1"]')).toBeTruthy();
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
-    expect(within(reply).getByText('message.replied')).toBeTruthy();
+    expect(within(reply).queryByText('message.replied')).toBeNull();
     expect(within(reply).getByRole('button', { name: 'chat.messageActionBar.copy' })).toBeTruthy();
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0');
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]);

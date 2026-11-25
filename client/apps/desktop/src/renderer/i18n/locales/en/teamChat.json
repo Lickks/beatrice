@@ -52,10 +52,7 @@
     "dismiss": "Ignore"
   },
   "message": {
-    "stopped": "Stopped.",
-    "replied": "Replied in {{duration}}",
-    "copy": "Copy reply",
-    "copied": "Copied"
+"stopped": "Stopped."
   },
   "status": {
     "label": "Run status"

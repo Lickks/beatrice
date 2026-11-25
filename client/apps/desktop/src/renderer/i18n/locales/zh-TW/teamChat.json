@@ -52,10 +52,7 @@
     "dismiss": "忽略"
   },
   "message": {
-    "stopped": "已停止。",
-    "replied": "回覆用時 {{duration}}",
-    "copy": "複製回覆",
-    "copied": "已複製"
+"stopped": "已停止。"
   },
   "status": {
     "label": "運行狀態"

@@ -52,10 +52,7 @@
     "dismiss": "무시"
   },
   "message": {
-    "stopped": "중지되었습니다.",
-    "replied": "{{duration}} 만에 답변",
-    "copy": "답변 복사",
-    "copied": "복사됨"
+"stopped": "중지되었습니다."
   },
   "status": {
     "label": "실행 상태"
