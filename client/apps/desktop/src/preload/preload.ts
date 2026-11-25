@@ -1149,7 +1149,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelRequest: (readId: string): Promise<void> => ipcRenderer.invoke('team:request-cancel', readId),
     upload: (
       spaceId: string,
-      file: { filePath: string; filename?: string; contentType?: string } | { filename: string; contentType?: string; base64: string },
+      file: { filePath: string; filename?: string; contentType?: string; guestCommentId?: string } | { filename: string; contentType?: string; base64: string; guestCommentId?: string },
     ): Promise<unknown> => ipcRenderer.invoke('team:upload', spaceId, file),
     uploadFolder: (spaceId: string, folderPath: string): Promise<{ blob: unknown; skippedDirs: string[] }> =>
       ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),

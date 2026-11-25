@@ -504,7 +504,11 @@ def deadline_delay(when: str | datetime | None) -> float | None:
 #: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。范围对齐 Multica CLI；
 #: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只有运行中的员工才用得上的
 #: （唤醒的 checkin、聊天、squad_activity、目标负责人那一侧的账本 / 提问 / 上报 / 提交 / 停下、评估交结论）
-GUEST_TOOLS = frozenset({"guest_project_list", "guest_issue_list", "guest_issue_get", "guest_issue_comment"})
+GUEST_TOOLS = frozenset({
+    "guest_project_list", "guest_project_progress", "guest_project_activity",
+    "guest_issue_list", "guest_issue_get", "guest_issue_comment",
+    "guest_comment_edit", "guest_comment_delete", "guest_comment_react", "guest_issue_subscription",
+})
 USER_TOOLS = GUEST_TOOLS | frozenset({
     "quick_action_list", "quick_action_create", "quick_action_update", "quick_action_delete", "quick_action_run",
     "project_activity", "project_progress", "project_member_list", "project_member_add", "project_member_remove",

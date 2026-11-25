@@ -1,5 +1,17 @@
 {
   "guest": {
+    "archiveOnComment": "コメント後にタスク通知をアーカイブ",
+    "employeeWorking": "{{name}} が対応中",
+    "unsubscribeSubtree": "タスクとサブタスクの購読を解除",
+    "undoUnsubscribe": "購読解除を取り消す",
+    "commentDeleted": "コメントを削除しました",
+    "react": "リアクションを追加",
+    "edit": "編集",
+    "delete": "削除",
+    "confirmDelete": "このコメントを削除しますか？",
+    "attach": "添付ファイルを追加",
+    "mention": "メンバーにメンション",
+    "cancel": "キャンセル",
     "projects": "共有プロジェクト",
     "manageProjects": "プロジェクトへのアクセスを管理",
     "demote": "{{name}} をゲストにすると現在のチーム権限が取り消されます。",

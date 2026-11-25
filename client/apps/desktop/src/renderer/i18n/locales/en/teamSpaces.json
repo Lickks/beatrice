@@ -1,5 +1,17 @@
 {
   "guest": {
+    "archiveOnComment": "Archive task notifications after commenting",
+    "employeeWorking": "{{name}} is working on this",
+    "unsubscribeSubtree": "Unsubscribe from task and subtasks",
+    "undoUnsubscribe": "Undo unsubscribe",
+    "commentDeleted": "Comment deleted",
+    "react": "Add reaction",
+    "edit": "Edit",
+    "delete": "Delete",
+    "confirmDelete": "Delete this comment?",
+    "attach": "Add attachment",
+    "mention": "Mention a member",
+    "cancel": "Cancel",
     "projects": "Shared projects",
     "manageProjects": "Manage project access",
     "demote": "Change {{name}} to a guest. Their current team privileges will be withdrawn.",

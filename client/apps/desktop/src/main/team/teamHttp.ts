@@ -200,7 +200,7 @@ function requestTeamJson<T>(method: TeamMethod, path: string, body: unknown, sig
 /** 上传原始字节到 `/team/v1/spaces/{id}/blobs`，返回 blob 视图。 */
 export function teamUploadBlob<T = unknown>(
   spaceId: string,
-  file: { filename: string; contentType?: string; data: Buffer },
+  file: { filename: string; contentType?: string; data: Buffer; guestCommentId?: string },
 ): Promise<T> {
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs`;
   return withRefresh(async ({ baseUrl, token }) =>
@@ -212,6 +212,7 @@ export function teamUploadBlob<T = unknown>(
           'Content-Type': file.contentType || 'application/octet-stream',
           'Content-Length': String(file.data.length),
           'X-Filename': encodeURIComponent(file.filename),
+          ...(file.guestCommentId ? { 'X-Guest-Comment': file.guestCommentId } : {}),
         },
         body: file.data,
         timeoutMs: 600_000,
@@ -321,7 +322,7 @@ function parseErrorBody(body: Buffer, status = 0): never {
 export function teamUploadBlobFromFile<T = unknown>(
   spaceId: string,
   filePath: string,
-  file: { filename?: string; contentType?: string },
+  file: { filename?: string; contentType?: string; guestCommentId?: string },
 ): Promise<T> {
   const urlPath = `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs`;
   return withRefresh(async ({ baseUrl, token }) => {
@@ -335,6 +336,7 @@ export function teamUploadBlobFromFile<T = unknown>(
       'Content-Type': file.contentType || 'application/octet-stream',
       'Content-Length': String(stat.size),
       'X-Filename': encodeURIComponent(file.filename || 'file'),
+      ...(file.guestCommentId ? { 'X-Guest-Comment': file.guestCommentId } : {}),
     };
     if (stat.size === 0) {
       return parseEnvelope<T>(

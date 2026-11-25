@@ -1,5 +1,17 @@
 {
   "guest": {
+    "archiveOnComment": "댓글 작성 후 작업 알림 보관",
+    "employeeWorking": "{{name}} 님이 작업 중",
+    "unsubscribeSubtree": "작업 및 하위 작업 구독 해제",
+    "undoUnsubscribe": "구독 해제 취소",
+    "commentDeleted": "댓글 삭제됨",
+    "react": "반응 추가",
+    "edit": "편집",
+    "delete": "삭제",
+    "confirmDelete": "이 댓글을 삭제할까요?",
+    "attach": "첨부 파일 추가",
+    "mention": "멤버 멘션",
+    "cancel": "취소",
     "projects": "공유 프로젝트",
     "manageProjects": "프로젝트 접근 관리",
     "demote": "{{name}} 님을 게스트로 바꾸면 기존 팀 권한이 해제됩니다.",

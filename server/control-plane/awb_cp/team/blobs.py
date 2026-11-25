@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
@@ -29,6 +30,7 @@ from awb_cp.team import image_thumbnails, models as tm, project_access as access
 from awb_cp.team.image_metadata import IMAGE_HEADER_LIMIT, image_size, may_have_image_header
 from awb_cp.team.core import (
     ACTOR_MEMBER,
+    ROLE_GUEST,
     TeamContext,
     TeamError,
     TeamNotFound,
@@ -107,6 +109,20 @@ def delete_blob_object(ctx: TeamContext, blob_id: str) -> None:
 def _member_blob(session: Session, blob_id: str, user_id: str) -> tm.TeamBlob:
     row = session.get(tm.TeamBlob, blob_id)
     if row is None:
+        raise TeamNotFound("blob not found", "team_blob_not_found")
+    membership = session.get(tm.TeamMember, (row.space_id, user_id))
+    if membership and membership.role == ROLE_GUEST:
+        from awb_cp.team.guests import can_access_project
+
+        A, I = tm.TeamAttachment, tm.TeamIssue
+        linked = set(session.scalars(select(I.project_id).join(A, A.issue_id == I.id)
+                                     .where(A.blob_id == row.id, I.space_id == row.space_id)))
+        project_ids = linked | access.blob_projects(session, row)
+        run = session.get(tm.TeamRun, row.run_id) if row.run_id else None
+        if linked and None not in linked and not (row.run_id and (not run or run.chat_id)) and all(
+                (project := session.get(tm.TeamProject, project_id)) is not None
+                and can_access_project(session, membership, project) for project_id in project_ids):
+            return row
         raise TeamNotFound("blob not found", "team_blob_not_found")
     require_member(session, row.space_id, user_id)
     if not access.allows_blob(session, row, access.member(user_id), chat_user_id=user_id):
@@ -221,12 +237,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         space_id: str,
         request: Request,
         x_filename: str | None = Header(default=None),
+        x_guest_comment: str | None = Header(default=None, max_length=64),
         content_type: str | None = Header(default=None),
         user: dict[str, Any] = Depends(current_user),
     ) -> Any:
         # 先验成员、再看长度，最后才边收边算大小和 sha256：分块上传也不再有「先收完再判」的窗口。
+        from awb_cp.team.guests import attachment_target
+
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
+            if x_guest_comment:
+                attachment_target(session, space_id, user["id"], x_guest_comment)
+            else:
+                require_member(session, space_id, user["id"])
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > MAX_BLOB_BYTES:
             raise TeamError("file too large", "team_blob_too_large", status=413)
@@ -258,22 +280,46 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
                 raise
             width, height = image_size(bytes(reader.header))
-            with ctx.session() as session:
-                row = tm.TeamBlob(
-                    id=blob_id,
-                    space_id=space_id,
-                    filename=filename,
-                    content_type=content,
-                    size_bytes=reader.size,
-                    image_width=width,
-                    image_height=height,
-                    sha256=reader.digest.hexdigest(),
-                    created_by_type=ACTOR_MEMBER,
-                    created_by_id=user["id"],
-                    created_at=iso(),
-                )
-                session.add(row)
-                return blob_view(row)
+            try:
+                with ctx.session() as session:
+                    row = tm.TeamBlob(
+                        id=blob_id,
+                        space_id=space_id,
+                        filename=filename,
+                        content_type=content,
+                        size_bytes=reader.size,
+                        image_width=width,
+                        image_height=height,
+                        sha256=reader.digest.hexdigest(),
+                        created_by_type=ACTOR_MEMBER,
+                        created_by_id=user["id"],
+                        created_at=iso(),
+                    )
+                    session.add(row)
+                    if x_guest_comment:
+                        from awb_cp.team import comments
+                        from awb_cp.team.core import publish
+
+                        issue, comment = attachment_target(session, space_id, user["id"], x_guest_comment, lock=True)
+                        row.project_id = issue.project_id
+                        session.add(tm.TeamAttachment(
+                            id=new_id("tatt"), space_id=space_id, blob_id=row.id, issue_id=issue.id, comment_id=comment.id,
+                            uploader_type=ACTOR_MEMBER, uploader_id=user["id"], filename=filename, content_type=content,
+                            size_bytes=reader.size, image_width=width, image_height=height, created_at=iso(),
+                        ))
+                        comment.revision += 1
+                        comment.updated_at = iso()
+                        comments._touch_issue(issue)
+                        session.flush()
+                        publish(session, "comment:updated", comments._payload(session, comment, issue),
+                                space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+                    return blob_view(row)
+            except Exception:
+                try:
+                    ctx.objects.delete(key)
+                except Exception:
+                    log.exception("failed to clean up team blob %s", blob_id)
+                raise
 
         return ok(await asyncio.to_thread(store))
 

@@ -1,5 +1,17 @@
 {
   "guest": {
+    "archiveOnComment": "发评论后归档该任务通知",
+    "employeeWorking": "{{name}} 正在处理",
+    "unsubscribeSubtree": "退订任务及子任务",
+    "undoUnsubscribe": "撤销退订",
+    "commentDeleted": "评论已删除",
+    "react": "添加表情",
+    "edit": "编辑",
+    "delete": "删除",
+    "confirmDelete": "删除这条评论？",
+    "attach": "添加附件",
+    "mention": "提及成员",
+    "cancel": "取消",
     "projects": "获邀项目",
     "manageProjects": "管理可访问的项目",
     "demote": "将 {{name}} 设为访客将收回其原有的团队权限。",

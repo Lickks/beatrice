@@ -33,7 +33,7 @@ const COMPLETED_COLOR = 'bg-[var(--accent-cta-bg)]';
 const STARTED_COLOR = 'bg-[var(--warning-fg)]';
 const TRACK_COLOR = 'bg-[color-mix(in_srgb,var(--text-tertiary)_38%,transparent)]';
 
-export function ProjectProgress({ data }: { data: ProjectProgressData }) {
+export function ProjectProgress({ data }: { data: Omit<ProjectProgressData, 'assignees' | 'labels'> }) {
   const { t, i18n } = useTranslation('teamProjects');
   const { scope, completed, started, cancelled, history, completion_date: estimate } = data;
   const pending = scope - completed - started;

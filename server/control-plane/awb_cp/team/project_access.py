@@ -461,7 +461,8 @@ def events_for_delivery(session: Session, events: list[dict[str, Any]]) -> list[
             if kind == "project_access:changed" and raw.get("user_id"):
                 if any(g.space_id == space_id and g.user_id == raw["user_id"] for g in guest_rows):
                     guest_changes.add((space_id, raw["user_id"]))
-            if not kind.startswith(("issue:", "comment:", "project:")):
+            if not (kind.startswith(("issue:", "comment:", "project:", "reaction:"))
+                    or kind in ("run:running", "run:completed", "run:failed", "run:cancelled", "run:waiting")):
                 continue
             project_ids = _event_projects(session, kind, payload)
             project_ids.update(raw.get("_project_ids") or ())
