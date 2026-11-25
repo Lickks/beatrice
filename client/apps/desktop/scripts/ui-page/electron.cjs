@@ -36,6 +36,25 @@ const types = {
 };
 // Background checks must not take focus or add a Dock icon to the user's desktop.
 if (process.env.CINDY_UI_PREVIEW !== '1') app.dock?.hide();
+
+// The CLI normally closes this host. A force-killed CLI has no cleanup
+// callback, so the isolated host watches that exact owner's liveness.
+const ownerPid = Number(process.env.CINDY_UI_OWNER_PID);
+if (Number.isSafeInteger(ownerPid) && ownerPid > 0) {
+  const parentPid = process.ppid;
+  const watchOwner = setInterval(() => {
+    if (process.platform !== 'win32' && process.ppid !== parentPid) {
+      app.exit(0);
+      return;
+    }
+    try {
+      process.kill(ownerPid, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') app.exit(0);
+    }
+  }, 1000);
+  watchOwner.unref();
+}
 app.whenReady().then(() => {
   const ownSession = session.fromPartition('ui-check');
   ownSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));

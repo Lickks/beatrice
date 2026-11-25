@@ -188,7 +188,8 @@ Tailwind 配置由 Tailwind 直接从磁盘加载，两侧都用当前版本；�
 - `--engine chromium`：Playwright Chromium 或本机 Chrome（`--browser <路径>` 指定）。
 - `--timeout` 是每个变体的超时（默认 20 秒）；超时后场景不能再截图。Electron 各变体共用一个
   窗口，超时的场景仍在运行时本次检查直接停止，避免它操作后面的变体。Ctrl+C 会写完
-  `summary.json` 并关闭窗口。
+  `summary.json` 并关闭窗口。命令被强制终止时，隔离 Electron 检查到启动它的进程已结束后会退出。
+  下次运行清理已退出进程的临时目录，保留仍在用的目录和早期未记录进程号的预览。
 - `--platform` 默认是当前电脑的平台；指定其它平台只改变页面读到的 `electronAPI.platform`，
   报告会写明模拟的平台。
 - `ui:preview` 只用于人工验收：显示一个窗口，依赖的源码、样式、翻译或场景变化后自动重载，

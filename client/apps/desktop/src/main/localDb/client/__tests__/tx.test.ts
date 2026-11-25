@@ -1,3 +1,4 @@
+import { fingerprintForkMessages } from '../../forkMessageFingerprint.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1987,6 +1988,27 @@ describe('db worker tx handlers', () => {
         uuid: 'new-asst',
         parentUuid: 'toolu_external',
       });
+    });
+  });
+
+  it('fork.session rejects the same prefix length after a source edit', async () => {
+    await withClient(async (client) => {
+      await seedSession(client, 'src');
+      await client.exec(
+        'INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ['m1', 'c1', 'src', 'assistant', 'edited', 100],
+      );
+      await expect(client.tx('fork.session', {
+        sourceSessionId: 'src',
+        targetCreatedAt: 200,
+        sourceMessageFingerprint: fingerprintForkMessages([{
+          clientId: 'c1', role: 'assistant', content: 'original', createdAt: 100,
+          toolUseId: null, agentMeta: null, agentKind: null,
+        }]),
+        newSession: sessionRow('forked', { parentSessionId: 'src' }),
+        uuidMap: [],
+        newMessageIds: [{ id: 'copy', clientId: 'copy-client' }],
+      })).rejects.toThrow('source conversation changed');
     });
   });
 

@@ -54,6 +54,10 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, followingIds, onMa
   const [snoozes, setSnoozes] = useState(() => readSnoozes(key));
   const [now, setNow] = useState(Date.now);
   const [snoozeMenuId, setSnoozeMenuId] = useState<string | null>(null);
+  const [markReadHover, setMarkReadHover] = useState<{
+    sessionId: string;
+    groups: Record<InboxSection, Session[]>;
+  } | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<InboxSection>>(() => new Set(['pending']));
   const [pageSizes, setPageSizes] = useState<Partial<Record<InboxSection, number>>>({});
 
@@ -92,6 +96,32 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, followingIds, onMa
     return result;
   }, [awaitingIds, followingIds, now, rows.notifications, rows.runningSessionIds, sessions, snoozes]);
 
+  // A task can finish while the user is about to click another row's action.
+  // Keep the visible positions stable for the gesture and read updated row data by ID.
+  const visibleGroups = useMemo(() => {
+    if (!markReadHover) return groups;
+    const current = new Map(sessions.filter((session) => session.status !== 'deleted')
+      .map((session) => [session.id, session]));
+    const rowsIn = (section: InboxSection) => markReadHover.groups[section].flatMap((session) => {
+      const live = current.get(session.id);
+      return live ? [live] : [];
+    });
+    return {
+      pending: rowsIn('pending'),
+      working: rowsIn('working'),
+      snoozed: rowsIn('snoozed'),
+      archived: rowsIn('archived'),
+    };
+  }, [groups, markReadHover, sessions]);
+
+  useEffect(() => {
+    if (markReadHover && (!rows.notifications.has(markReadHover.sessionId) ||
+      awaitingIds.has(markReadHover.sessionId) ||
+      !sessions.some((session) => session.id === markReadHover.sessionId && session.status === 'active'))) {
+      setMarkReadHover(null);
+    }
+  }, [awaitingIds, markReadHover, rows.notifications, sessions]);
+
   function updateSnooze(id: string, delay?: number) {
     const since = Date.now();
     const next = readSnoozes(key);
@@ -110,7 +140,7 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, followingIds, onMa
   return (
     <div className="flex min-w-0 flex-col gap-2 px-2" data-testid="solo-task-inbox">
       {sections.map((section) => {
-        const group = groups[section];
+        const group = visibleGroups[section];
         const opened = expanded.has(section);
         const limit = pageSizes[section] ?? 30;
         return (
@@ -147,7 +177,17 @@ export function SoloTaskInbox({ owner, sessions, awaitingIds, followingIds, onMa
                 {rows.notifications.has(session.id) && !awaitingIds.has(session.id) && section !== 'archived' && (
                   <Button type="button" size="xs" compact variant="secondary" tone="quiet"
                     aria-label={t('ccAgent.sidebar.soloInbox.markRead')}
-                    onClick={() => onMarkRead(session.id)}><Inbox size={14} /></Button>
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== 'touch') {
+                        setMarkReadHover({ sessionId: session.id, groups: visibleGroups });
+                      }
+                    }}
+                    onPointerLeave={() => setMarkReadHover(null)}
+                    onPointerCancel={() => setMarkReadHover(null)}
+                    onClick={() => {
+                      setMarkReadHover(null);
+                      onMarkRead(session.id);
+                    }}><Inbox size={14} /></Button>
                 )}
                 {snoozeMenuId === session.id && section !== 'snoozed' && (
                   <div className="flex w-full flex-wrap gap-1 pl-3">

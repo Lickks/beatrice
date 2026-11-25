@@ -18,6 +18,7 @@ import { CodexResumePreparationBlockedError } from '@cindy/maker-core';
 import { CODEX_RESUME_NOT_READY_WIRE_MESSAGE } from '@cindy/maker-shared/agent-input-projection';
 
 import { getDbClient } from '../localDb/client/current';
+import { fingerprintForkMessages } from '../localDb/forkMessageFingerprint.js';
 import { sessions, messages } from '../localDb/schema';
 import { sessionToCamel } from '../localDb/mapper';
 import { getMaker } from '../maker-host/index.js';
@@ -815,6 +816,7 @@ export async function forkSessionAtMessage(
       sourceClearedAt: source.clearedAt,
       targetCreatedAt: copyBoundary.createdAt,
       targetRowid: copyBoundary.rowid,
+      sourceMessageFingerprint: fingerprintForkMessages(sourceMessages),
       newSession: {
         id: newSessionId,
         title: newTitle,

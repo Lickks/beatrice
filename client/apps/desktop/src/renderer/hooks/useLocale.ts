@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createElement } from 'react';
+import { toast } from '@/lib/toast';
 
 import {
   i18n,
@@ -92,12 +93,13 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   );
 
   const setLocale = useCallback((next: LocalePreference) => {
-    setLocaleState(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {
-      // 持久化失败不影响当前会话切换
+      toast.error(i18n.t('settings.language.saveFailed'));
+      return;
     }
+    setLocaleState(next);
     const eff = effectiveOf(next);
     setEffectiveLocale(eff);
     applyLocale(eff);

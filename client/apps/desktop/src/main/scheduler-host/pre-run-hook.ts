@@ -335,6 +335,7 @@ async function executeAwbPreRunHook(
   const client = getAwbHttpClientOrNull();
   if (!client) {
     return {
+      executionLocation: 'node',
       status: 'failed',
       decision: 'block',
       exitCode: null,
@@ -351,6 +352,7 @@ async function executeAwbPreRunHook(
   const syntaxError = await findAwbShellSyntaxError(input.command, input.cwd ?? '');
   if (syntaxError) {
     return {
+      executionLocation: 'node',
       status: 'failed',
       decision: 'block',
       exitCode: null,
@@ -389,6 +391,7 @@ async function executeAwbPreRunHook(
               ? 'skipped'
               : 'failed';
     return {
+      executionLocation: 'node',
       status,
       ...((status === 'passed' || status === 'skipped')
         && (result?.stdout ?? '').split(/\r?\n/).includes('BEATRICE_PRECHECK_OK')
@@ -409,6 +412,7 @@ async function executeAwbPreRunHook(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {
+      executionLocation: 'node',
       status: 'failed',
       decision: 'block',
       exitCode: null,

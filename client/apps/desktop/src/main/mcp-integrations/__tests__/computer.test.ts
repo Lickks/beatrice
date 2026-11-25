@@ -4060,6 +4060,34 @@ describe('computer driver update check', () => {
     }
   });
 
+  it.each([true, false])(
+    'clears a withdrawn cached target after another probe fails (tag listed=%s)',
+    async (tagListed) => {
+      mockDriverSpawn({ stdout: 'cua-driver 0.5.8\n' });
+      await checkComputerDriverUpdate(mockRefsThenReleaseFetch() as unknown as typeof fetch);
+
+      mockDriverSpawn({ stdout: 'cua-driver 0.5.8\n' });
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('matching-refs')) {
+          const versions = tagListed ? ['0.7.0', '0.6.8'] : ['0.6.8'];
+          return {
+            ok: true,
+            json: async () => versions.map(version => ({ ref: `refs/tags/cua-driver-rs-v${version}` })),
+          };
+        }
+        return { ok: false, status: url.endsWith('v0.7.0') ? 404 : 503 };
+      });
+
+      await expect(checkComputerDriverUpdate(fetchImpl as unknown as typeof fetch, { force: true }))
+        .resolves.toMatchObject({ latestVersion: null, updateAvailable: false });
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      const cachedOnly = vi.fn();
+      await expect(checkComputerDriverUpdate(cachedOnly as unknown as typeof fetch))
+        .resolves.toMatchObject({ latestVersion: null, updateAvailable: false });
+      expect(cachedOnly).not.toHaveBeenCalled();
+    },
+  );
+
   it('marks a GitHub rate-limited refresh as retryable instead of a broken check', async () => {
     mockDriverSpawn({ stdout: 'cua-driver 0.5.8\n' });
     await checkComputerDriverUpdate(mockRefsThenReleaseFetch() as unknown as typeof fetch);

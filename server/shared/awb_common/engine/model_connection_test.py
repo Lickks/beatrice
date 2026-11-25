@@ -11,6 +11,7 @@ from typing import Any
 from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth, subscription_pool
 from awb_common.admin import platform_settings as platset
+from awb_common.engine.gateway_url import gateway_endpoint
 
 TIMEOUT_SEC = 10.0
 MAX_RESPONSE_BYTES = 1_048_576
@@ -229,7 +230,7 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
                 code="AUTH_INVALID",
                 detail="gateway API key unavailable",
             )
-        url = base.rstrip("/") + "/v1/messages"
+        url = gateway_endpoint(base, "/v1/messages")
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -421,7 +422,7 @@ def test_codex_model_responses(model_id: str, *, timeout_sec: float | None = Non
             started=started, status=None, code="AUTH_INVALID",
             detail="gateway API key unavailable",
         )
-    url = base.rstrip("/") + "/v1/responses"
+    url = gateway_endpoint(base, "/v1/responses")
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",

@@ -151,8 +151,7 @@ import {
 import {
   newCodexRuntimeState,
   isAuthRelatedErrorMessage,
-  isCodexModelUnavailableError,
-  CODEX_MODEL_UNAVAILABLE_MESSAGE,
+  readCodexAccessRejection,
   CODEX_MODEL_UNAVAILABLE_REASON,
   readCodexGatewayFailureStatus,
   isRecoverableAppServerTransportError,
@@ -193,7 +192,7 @@ import {
   buildCompactionStormTerminalError,
 } from './compaction-storm.js';
 import { parseReconnectAttemptMessage } from '../shared/network-error.js';
-import { extractNonSecretErrorSignals, normalizeQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { ACCOUNT_ACCESS_DENIED_REASON, extractNonSecretErrorSignals, normalizeQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { AppServerHost, type ThreadEventHandlers, type ThreadSubscription } from './app-server/host.js';
 import { AppServerRequestTimeoutError } from './app-server/client.js';
 import {
@@ -408,7 +407,7 @@ async function requestToleratingArchivedThread<T>(
   method: typeof Method.ThreadResume | typeof Method.ThreadFork,
   params: { threadId: string },
   log: Logger,
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; replacesThreadSubscription?: boolean },
 ): Promise<T> {
   const send = () => (opts ? host.request<T>(method, params, opts) : host.request<T>(method, params));
   try {
@@ -5861,10 +5860,23 @@ export class CodexAgent extends BaseAgent {
       };
       acquireHostBindingLeaseIfNeeded();
       assertCurrentHost('thread/start');
-      const resp = await host.request<ThreadStartResponse>(Method.ThreadStart, params, {
+      const startingHost = host;
+      const releaseUnused = (id: string | undefined) => {
+        if (!id) return;
+        void startingHost.releaseUnclaimedFreshThread(id).catch((error) => {
+          log.warn('unclaimed Codex thread release failed', { threadId: id, error: String(error) });
+        });
+      };
+      const resp = await startingHost.request<ThreadStartResponse>(Method.ThreadStart, params, {
         timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
+        onLateResult: (result) => releaseUnused(result?.thread?.id),
       });
-      assertCurrentHost('thread/start');
+      try {
+        assertCurrentHost('thread/start');
+      } catch (error) {
+        releaseUnused(resp.thread.id);
+        throw error;
+      }
       if (Object.hasOwn(resp, 'serviceTier')) {
         mutableServiceTier = normalizeServiceTier(resp.serviceTier) ?? null;
       }
@@ -6024,7 +6036,7 @@ export class CodexAgent extends BaseAgent {
           Method.ThreadResume,
           params,
           log,
-          { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
+          { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS, replacesThreadSubscription: true },
         );
         assertCurrentHost('thread/resume');
         if (Object.hasOwn(resp, 'serviceTier')) {
@@ -7571,12 +7583,13 @@ export class CodexAgent extends BaseAgent {
       logLabel?: string;
       ignorePendingTools?: boolean;
       allowPendingTurnStart?: boolean;
+      pendingTurnId?: string;
       errorStatus?: number;
     }): void {
       if (closed) return;
       const pendingTurnId =
         opts?.allowPendingTurnStart && !isTurnInFlight && isTurnStartPending
-          ? reconnectStallTurnId
+          ? (opts.pendingTurnId ?? reconnectStallTurnId)
           : null;
       if (!isTurnInFlight && !pendingTurnId) return;
       if (!opts?.ignorePendingTools && pendingToolItemIds.size > 0) return;
@@ -7584,9 +7597,9 @@ export class CodexAgent extends BaseAgent {
       const msSinceLast =
         upstreamIdleLastEventAt > 0 ? Date.now() - upstreamIdleLastEventAt : null;
       const turnId = currentTurnId ?? pendingTurnId;
-      const modelUnavailable = opts?.reason === CODEX_MODEL_UNAVAILABLE_REASON;
-      if (modelUnavailable && turnId && reconnectStallCleanupTurnId === turnId) return;
-      const deferTurnCleanupUntilInterrupt = modelUnavailable || opts?.reason === 'codex_reconnect_stalled';
+      const accessRejected = opts?.reason === CODEX_MODEL_UNAVAILABLE_REASON || opts?.reason === ACCOUNT_ACCESS_DENIED_REASON;
+      if (accessRejected && turnId && reconnectStallCleanupTurnId === turnId) return;
+      const deferTurnCleanupUntilInterrupt = accessRejected || opts?.reason === 'codex_reconnect_stalled';
       if (deferTurnCleanupUntilInterrupt && !pendingTurnId && turnId) {
         // Keep Session.isTurnRunning() true until the interrupt ACK (or the
         // close/retire fallback) settles. Desktop may already have received
@@ -7604,7 +7617,7 @@ export class CodexAgent extends BaseAgent {
       // 先立终态墓碑:下面合成的本地收口据此走 suppressTerminalUi 分支(只清状态、
       // 不再推一遍终态 UI),迟到的 item / error 也一并被 stale guard 拦住。
       const publishTerminalError = () => {
-        const assistantAttemptFailure = modelUnavailable && turnId
+        const assistantAttemptFailure = accessRejected && turnId
           ? finishCodexSamplingTurn(translatorRt, threadId, turnId, 'failed', undefined, true)
           : undefined;
         if (turnId) terminalErroredTurnIds.add(turnId);
@@ -7621,7 +7634,7 @@ export class CodexAgent extends BaseAgent {
             isTerminal: true,
             ...(opts?.errorStatus === undefined ? {} : { errorStatus: opts.errorStatus }),
             ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
-            ...(modelUnavailable ? { willRetry: false } : {
+            ...(accessRejected ? { willRetry: false } : {
               idleMs,
               lastEventType: upstreamIdleLastEventType,
               msSinceLastEvent: msSinceLast,
@@ -7630,7 +7643,7 @@ export class CodexAgent extends BaseAgent {
           source: 'codex',
         });
       };
-      if (!modelUnavailable) publishTerminalError();
+      if (!accessRejected || pendingTurnId) publishTerminalError();
       if (pendingTurnId) {
         // 重连提示可能早于 turnStarted 到达。此时 turn/start 仍在飞，不能只清掉
         // 看门狗：迟到的 response / turnStarted 必须被隔离，否则用户已经看到终态后
@@ -7701,7 +7714,7 @@ export class CodexAgent extends BaseAgent {
         const interrupted = await interruptTurnForPermissionTighten(turnId, {
           suppressFailureEvent: true,
         });
-        if (modelUnavailable) {
+        if (accessRejected) {
           const finished: TurnCompletedParams | null = reconnectStallDeferredTurnCompletion;
           if (finished?.turn.status === 'completed') {
             settleReconnectStallCleanup(turnId);
@@ -7782,7 +7795,7 @@ export class CodexAgent extends BaseAgent {
         // 推过自己的终态 error 并在 close 里解除了订阅,不必再收一遍。
         try {
           await retireUnresponsiveHost(
-            modelUnavailable
+            accessRejected
               ? 'codex app-server unresponsive: turn/interrupt after model rejection was never acknowledged'
               : `codex app-server unresponsive: no upstream activity for ${Math.round(idleMs / 1000)}s and turn/interrupt was never acknowledged`,
           );
@@ -9586,7 +9599,7 @@ export class CodexAgent extends BaseAgent {
       deadTurnId: string,
       error: { message?: string; additionalDetails?: unknown } | null | undefined,
     ): boolean => {
-      if (isCodexModelUnavailableError(error)) return false;
+      if (readCodexAccessRejection(error)) return false;
       const state = overloadRetry;
       if (
         !deadTurnId
@@ -9725,7 +9738,7 @@ export class CodexAgent extends BaseAgent {
         recoveryState?.pendingHttpRecovery?.deadTurnId === turn.id
           ? recoveryState.pendingHttpRecovery
           : null;
-      if (recoveryState && pendingRecovery && isCodexModelUnavailableError(turn.error)) {
+      if (recoveryState && pendingRecovery && readCodexAccessRejection(turn.error)) {
         recoveryState.pendingHttpRecovery = null;
         pendingRecovery = null;
         terminalErroredTurnIds.delete(turn.id);
@@ -9963,16 +9976,18 @@ export class CodexAgent extends BaseAgent {
         proposedPlanText = null;
         planCycleActive = false;
         currentTurnPlanModeActive = false;
+        const rejection = readCodexAccessRejection(turn.error);
         if (policyDenialReason !== undefined) {
           // Already reported above as the authoritative terminal outcome; the
           // interrupt-derived message must not overwrite it.
-        } else if (turn.error?.message) {
+        } else if (turn.error?.message || rejection) {
           eventQueue.push({
             type: 'error',
             data: {
-              message: isCodexModelUnavailableError(turn.error)
-                ? CODEX_MODEL_UNAVAILABLE_MESSAGE
-                : redactSensitiveText(turn.error.message),
+              message: rejection?.message ?? redactSensitiveText(turn.error?.message ?? ''),
+              ...(rejection?.reason === ACCOUNT_ACCESS_DENIED_REASON ? {
+                reason: rejection.reason, willRetry: false,
+              } : {}),
               ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
               isTerminal: true,
             },
@@ -12009,20 +12024,23 @@ export class CodexAgent extends BaseAgent {
             && (!idLessCapacityError || idLessCapacityTargetsActiveTurn))
           || targetsPendingTurn
           || targetsIdLessPendingStart;
-        if (
-          !isTerminalError && !isTransportError && isTurnInFlight &&
-          params.threadId === threadId && params.turnId && params.turnId === currentTurnId &&
-          isCodexModelUnavailableError(params.error)
-        ) {
+        const rejection = !isTerminalError && !isTransportError && params.threadId === threadId
+          ? readCodexAccessRejection(params.error)
+          : null;
+        const pendingAccountDenial = rejection?.reason === ACCOUNT_ACCESS_DENIED_REASON &&
+          targetsPendingTurn && idLessAttributable;
+        if (rejection && params.turnId &&
+          ((isTurnInFlight && params.turnId === currentTurnId) || pendingAccountDenial)) {
           if (reconnectStallCleanupTurnId === params.turnId || skipIfStaleHost('turn/interrupt')) return;
           if (overloadRetry?.pendingHttpRecovery?.deadTurnId === params.turnId) {
             overloadRetry.pendingHttpRecovery = null;
           }
           onUpstreamIdleTimeout({
-            reason: CODEX_MODEL_UNAVAILABLE_REASON,
-            message: CODEX_MODEL_UNAVAILABLE_MESSAGE,
-            logLabel: 'Codex rejected the selected model — interrupting current turn',
+            ...rejection,
+            logLabel: 'Codex rejected access — interrupting current turn',
             ignorePendingTools: true,
+            allowPendingTurnStart: pendingAccountDenial,
+            ...(pendingAccountDenial ? { pendingTurnId: params.turnId } : {}),
           });
           return;
         }

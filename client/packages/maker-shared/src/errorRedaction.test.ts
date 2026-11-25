@@ -6,6 +6,7 @@ import {
   normalizeQuotaRejection,
   parseAgentErrorCode,
   parseQuotaRejection,
+  readProviderErrorExplanation,
   redactSensitiveText,
   redactSensitiveTextDeep,
 } from './errorRedaction.js';
@@ -59,6 +60,30 @@ describe('redactSensitiveTextDeep', () => {
       credentials: { apiKey: '[REDACTED]', refresh_token: '[REDACTED]' }, enabled: false });
     expect(input.nested[0]!.token).toBe('secret-value');
     expect(redactSensitiveTextDeep(result)).toEqual(result);
+  });
+});
+
+describe('structured provider error explanations', () => {
+  it('keeps the supplied explanation and masks URL credentials and signatures', () => {
+    const message = JSON.stringify({
+      error: {
+        user_message: 'Apply at https://demo-user:embed-secret@example.com/access?sig=opaque-signature to continue.',
+        diagnostic: 'PRIVATE_DIAGNOSTIC',
+      },
+    });
+
+    expect(readProviderErrorExplanation(message)).toBe(
+      'Apply at https://[REDACTED]@example.com/access?sig=[REDACTED] to continue.',
+    );
+  });
+
+  it('uses explicit text details without promoting stack traces or unrelated JSON', () => {
+    expect(readProviderErrorExplanation(JSON.stringify({ detail: 'Try a smaller file. See file:///private' })))
+      .toBe('Try a smaller file. See file:///private');
+    expect(readProviderErrorExplanation('502: {"input":{"message":"request body"},"url":"https://debug.example.com"}'))
+      .toBeNull();
+    expect(readProviderErrorExplanation(JSON.stringify({ message: 'Error: upstream failure\n    at request (/srv/provider.js:1:8)' })))
+      .toBeNull();
   });
 });
 

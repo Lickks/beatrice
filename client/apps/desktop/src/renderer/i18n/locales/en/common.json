@@ -894,6 +894,7 @@
       "macRestartNote": "On macOS, restart the app for changes to take effect."
     },
     "language": {
+      "saveFailed": "Could not save the display language. Try again.",
       "title": "Language",
       "label": "Display language",
       "hint": "Affects the app UI only. Agent replies follow the agent's own language settings.",
@@ -7001,6 +7002,7 @@
       "diagnoseTitle": "Diagnose this error in a new session",
       "diagnosePrompt": "Please diagnose this error: find the cause and tell me how to fix it.\n\nSession: {{sessionUrl}}\nError: {{message}}\nDetails:\n{{details}}\n\nIf you find it's a problem with Beatrice itself, let me know so I can choose whether to send feedback to the Beatrice team (via beatrice_issue).",
       "modelAccessDenied": "The upstream account cannot access this model. Select another model or check its access with the provider",
+      "accountAccessDenied": "The upstream account has been denied access. Contact your administrator or the provider to confirm account access.",
       "silentStopContinue": "Continue",
       "silentStopContinueTitle": "Continue the current task",
       "awbQuotaAutoResumeAt": "Continues automatically after the reset at {{resetAt}}",
@@ -8152,6 +8154,7 @@
         "cancel": "Cancel"
       },
       "confirmArchive": {
+        "namedTitle": "Archive “{{name}}”",
         "title": "Archive session",
         "description": "Archive this session? It will be removed from the list.",
         "dirtyWorktreeWarning": "This session's worktree has uncommitted changes; they will be saved as a git snapshot before archiving and can be restored from the session later.",
@@ -8837,6 +8840,7 @@
       }
     },
     "projectAutomation": {
+      "reloadFileMissing": "The project automation file was not found. Nothing was loaded.",
       "toast": {
         "summary": "added {{inserted}} · updated {{updated}} · removed {{deleted}}",
         "installed": "Project automation installed for {{projectName}} ({{summary}})",
@@ -8963,6 +8967,14 @@
         "fail": "Fail"
       },
       "preRun": {
+        "node": "Runs on the execution node",
+        "nextRun": "Next scheduled run: {{time}}",
+        "failure": {
+          "timedOut": "Timed out",
+          "aborted": "Cancelled",
+          "launchFailed": "Could not start the check",
+          "commandFailed": "The check command failed"
+        },
         "status": {
           "passed": "Pre-run check passed",
           "skipped": "Condition not met",

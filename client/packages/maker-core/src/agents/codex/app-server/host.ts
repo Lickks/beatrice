@@ -344,6 +344,7 @@ export class AppServerHost {
   private shutdownPromise: Promise<void> | null = null;
 
   private readonly subscribers = new Map<string, ThreadEventHandlers>();
+  private readonly replacementClaims = new WeakMap<ThreadEventHandlers, Promise<boolean>>();
   // null records an unconfirmed release that the next resume must retry.
   private readonly pendingThreadReleases = new Map<string, Promise<void> | null>();
   /** root / descendant threadId → 当前拥有该子树订阅的 root threadId。 */
@@ -774,8 +775,31 @@ export class AppServerHost {
   async request<R = unknown>(
     method: string,
     params?: unknown,
-    opts?: { timeoutMs?: number },
+    opts?: {
+      timeoutMs?: number;
+      onLateResult?: (value: R) => void;
+      replacesThreadSubscription?: boolean;
+    },
   ): Promise<R> {
+    const forward = (client: AppServerClient, timeoutMs?: number) => {
+      const request = client.request<R>(method, params, {
+        timeoutMs,
+        ...(opts?.onLateResult ? {
+          onLateResult: (value: R) => { if (this.client === client) opts.onLateResult?.(value); },
+        } : {}),
+      });
+      if (method === Method.ThreadResume && opts?.replacesThreadSubscription) {
+        const threadId = (params as { threadId?: string } | undefined)?.threadId;
+        const previous = threadId && this.subscribers.get(threadId);
+        if (previous) this.replacementClaims.set(previous, request.then(
+          () => true,
+          // A correlated RPC rejection proves the replacement did not take
+          // ownership. A transport failure or timeout has no such proof.
+          (error: unknown) => typeof (error as { code?: unknown } | null)?.code !== 'number',
+        ));
+      }
+      return request;
+    };
     if (method === Method.ThreadResume) {
       const threadId = (params as { threadId?: string } | undefined)?.threadId;
       if (threadId && this.pendingThreadReleases.has(threadId)) {
@@ -815,11 +839,11 @@ export class AppServerHost {
         throw new Error(`app-server startup (for ${method}) consumed the entire ${opts.timeoutMs}ms timeout budget`);
       }
       if (!this.client) throw new Error('AppServerHost: client missing after ensureStarted (unreachable)');
-      return this.client.request<R>(method, params, { ...opts, timeoutMs: remaining });
+      return forward(this.client, remaining);
     }
     await started;
     if (!this.client) throw new Error('AppServerHost: client missing after ensureStarted (unreachable)');
-    return this.client.request<R>(method, params, opts);
+    return forward(this.client);
   }
 
   private trackThreadRelease(threadId: string, cleanup: Promise<unknown>): Promise<void> {
@@ -847,7 +871,25 @@ export class AppServerHost {
     }
   }
 
-  /** Release one thread's live runtime without archiving or deleting its history. */
+  /** A timed-out fresh start may have allocated a thread without a session owner. */
+  async releaseUnclaimedFreshThread(threadId: string): Promise<void> {
+    const client = this.client;
+    const isUnclaimed = () => this.client === client &&
+      !this.subscribers.has(threadId) && !this.pendingThreadReleases.has(threadId);
+    if (!client || !isUnclaimed()) return;
+    await this.unsubscribeThread(threadId);
+    if (!isUnclaimed()) return;
+    try {
+      await this.archiveThread(threadId);
+    } catch (error) {
+      // A fresh thread never assigned to a session may have no rollout to archive.
+      // Apply the same empty-thread rule as the node's idle reclaimer.
+      if (!String(error).includes('no rollout found') || !isUnclaimed()) throw error;
+      await client.request('thread/delete', { threadId }, { timeoutMs: this.threadUnsubscribeTimeoutMs });
+    }
+  }
+
+  /** Unsubscribe without archiving or deleting its history. */
   async unsubscribeThread(threadId: string): Promise<void> {
     const client = this.client;
     if (!client) return;
@@ -1051,39 +1093,53 @@ export class AppServerHost {
     let localReleased = false;
     let serverReleased = false;
     let releasePromise: Promise<void> | null = null;
-    return {
-      release: ({ guardResume = false } = {}) => {
-        if (serverReleased) return Promise.resolve();
-        if (releasePromise) return releasePromise;
+    const release: ThreadSubscription['release'] = ({ guardResume = false } = {}) => {
+      if (serverReleased) return Promise.resolve();
+      if (releasePromise) return releasePromise;
+      const claim = this.replacementClaims.get(handlers);
+      if (claim) {
+        releasePromise = claim.then((replaced) => {
+          releasePromise = null;
+          if (this.replacementClaims.get(handlers) !== claim) return release({ guardResume });
+          this.replacementClaims.delete(handlers);
+          if (!replaced) return release({ guardResume });
+          if (this.subscribers.get(threadId) === handlers) this.subscribers.delete(threadId);
+          serverReleased = true;
+        });
+        return releasePromise;
+      }
 
-        if (!localReleased) {
-          const cur = this.subscribers.get(threadId);
-          // A later subscription for the same thread owns the live server state now.
-          if (cur !== handlers) {
-            serverReleased = true;
-            return Promise.resolve();
-          }
-          this.subscribers.delete(threadId);
-          this.deleteLineageForRoot(threadId);
-          this.buffered.delete(threadId);
-          localReleased = true;
-        } else if (this.subscribers.has(threadId)) {
-          // A retry must not unsubscribe a newer local owner for the same thread.
+      if (!localReleased) {
+        const cur = this.subscribers.get(threadId);
+        // A later subscription for the same thread owns the live server state now.
+        if (cur !== handlers) {
           serverReleased = true;
           return Promise.resolve();
         }
+        this.subscribers.delete(threadId);
+        this.deleteLineageForRoot(threadId);
+        this.buffered.delete(threadId);
+        localReleased = true;
+      } else if (this.subscribers.has(threadId)) {
+        // A retry must not unsubscribe a newer local owner for the same thread.
+        serverReleased = true;
+        return Promise.resolve();
+      }
 
-        const cleanup = this.unsubscribeThread(threadId);
-        releasePromise = (guardResume ? this.trackThreadRelease(threadId, cleanup) : cleanup)
-          .then(() => {
-            serverReleased = true;
-          })
-          .finally(() => {
-            releasePromise = null;
-          });
-        return releasePromise;
-      },
+      const cleanup = this.trackThreadRelease(threadId, this.unsubscribeThread(threadId));
+      releasePromise = (guardResume ? cleanup : cleanup.catch((error) => {
+        if (this.pendingThreadReleases.get(threadId) === null) this.pendingThreadReleases.delete(threadId);
+        throw error;
+      }))
+        .then(() => {
+          serverReleased = true;
+        })
+        .finally(() => {
+          releasePromise = null;
+        });
+      return releasePromise;
     };
+    return { release };
   }
 
   // ── 内部 ─────────────────────────────────────────────────────────────────

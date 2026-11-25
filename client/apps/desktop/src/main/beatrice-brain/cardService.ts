@@ -97,6 +97,7 @@ export interface GhostCardRow {
 /** 推送给 renderer 的载荷(带 html,免回查)。 */
 export interface GhostCardPush {
   callId: string;
+  sessionId: string | null;
   ghostId: string;
   /** agent 侧 tool_use id(claude 路径有,codex 为 null → renderer 走启发式锚定)。 */
   toolUseId: string | null;
@@ -438,6 +439,7 @@ export class GhostCardService {
     });
     this.deps.broadcast({
       callId: p.callId,
+      sessionId: entry.sessionId,
       ghostId: senderGhostId,
       toolUseId: entry.toolUseId,
       html: sanitized.html,

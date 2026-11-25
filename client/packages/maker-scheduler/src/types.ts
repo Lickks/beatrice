@@ -178,6 +178,7 @@ export type PreRunHookDecision = 'run' | 'skip' | 'block';
 export interface PreRunHookRunResult {
   /** Explicit successful check, including a healthy no-work skip. Optional for old hooks. */
   checkSucceeded?: true;
+  executionLocation?: 'node';
   status: PreRunHookRunStatus;
   decision: PreRunHookDecision;
   exitCode: number | null;

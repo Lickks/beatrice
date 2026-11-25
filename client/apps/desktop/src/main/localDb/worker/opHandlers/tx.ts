@@ -1,3 +1,4 @@
+import { fingerprintForkMessages } from '../../forkMessageFingerprint.js';
 import { compactToolDiagnosticsSql } from '../../compactToolDiagnosticsSql.js';
 // inproc 回滚口：仅在 XDT_DB_INPROC=true 时使用。
 // 默认热路径走 file worker（dbWorker.ts + dispatcher），这里要和同名 tx handler 保持一致。
@@ -1537,6 +1538,14 @@ function forkSession(db: Database.Database, args: unknown): { messageCount: numb
     agent_kind: string | null;
     created_at: number;
   }>;
+  if (payload.sourceMessageFingerprint !== undefined &&
+      fingerprintForkMessages(sourceMessages.map((row) => ({
+        clientId: row.client_id, role: row.role, content: row.content,
+        toolUseId: row.tool_use_id, agentMeta: row.agent_meta,
+        agentKind: row.agent_kind, createdAt: row.created_at,
+      }))) !== payload.sourceMessageFingerprint) {
+    throw invalidArgs('The source conversation changed while preparing the fork. Try again.');
+  }
   if (newMessageIds.length !== sourceMessages.length) {
     throw invalidArgs(
       `newMessageIds length mismatch: expected ${sourceMessages.length}, got ${newMessageIds.length}`,

@@ -894,6 +894,7 @@
       "macRestartNote": "macOS では変更を反映するにはアプリの再起動が必要です。"
     },
     "language": {
+      "saveFailed": "表示言語を保存できませんでした。もう一度お試しください。",
       "title": "言語",
       "label": "表示言語",
       "hint": "アプリの UI のみに影響します。Agent の応答言語は Agent 側の設定に従います。",
@@ -6990,6 +6991,7 @@
       "diagnoseTitle": "新しいセッションでこのエラーを診断",
       "diagnosePrompt": "このエラーを診断して、原因と解決方法を教えてください。\n\nエラーが起きたセッション：{{sessionUrl}}\nエラー表示：{{message}}\nエラー詳細：\n{{details}}\n\nBeatrice 自体の問題だと分かった場合は教えてください。beatrice_issue で Beatrice チームにフィードバックを送るかどうかは私が選びます。",
       "modelAccessDenied": "接続先のアカウントにはこのモデルへのアクセス権限がありません。別のモデルに切り替えるか、プロバイダーにアクセス権限を確認してください",
+      "accountAccessDenied": "接続先のアカウントへのアクセスが拒否されました。管理者またはプロバイダーに権限を確認してください。",
       "silentStopContinue": "続行",
       "silentStopContinueTitle": "現在のタスクを続行",
       "awbQuotaAutoResumeAt": "{{resetAt}} のリセット後に自動で続行します",
@@ -8127,6 +8129,7 @@
         "cancel": "キャンセル"
       },
       "confirmArchive": {
+        "namedTitle": "「{{name}}」をアーカイブ",
         "title": "セッションをアーカイブ",
         "description": "このセッションをアーカイブしますか？アーカイブ後はリストから消えます。",
         "dirtyWorktreeWarning": "このセッションのワークツリーには未コミットの変更があります。アーカイブ前に git スナップショットとして自動保存され、後でセッションから復元できます。",
@@ -8819,6 +8822,7 @@
       }
     },
     "projectAutomation": {
+      "reloadFileMissing": "プロジェクトの自動化設定ファイルが見つからず、読み込めませんでした。",
       "toast": {
         "summary": "追加 {{inserted}} · 更新 {{updated}} · 削除 {{deleted}}",
         "installed": "{{projectName}} のプロジェクト自動化をインストールしました（{{summary}}）",
@@ -8945,6 +8949,14 @@
         "fail": "失敗"
       },
       "preRun": {
+        "node": "実行ノードで実行",
+        "nextRun": "次回の予定：{{time}}",
+        "failure": {
+          "timedOut": "確認がタイムアウトしました",
+          "aborted": "確認はキャンセルされました",
+          "launchFailed": "確認を開始できませんでした",
+          "commandFailed": "確認コマンドが失敗しました"
+        },
         "status": {
           "passed": "事前チェック成功",
           "skipped": "条件を満たしていません",

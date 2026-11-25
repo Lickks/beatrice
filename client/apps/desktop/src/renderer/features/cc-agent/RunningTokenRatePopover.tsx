@@ -64,7 +64,7 @@ export function useRunningTokenRateHistory(input: {
     ? { ...history, latestRate: null } : history;
   return startedAt === null || history.startedAt === startedAt
     ? visibleHistory
-    : { ...history, startedAt, baseline: null, latestRate: null };
+    : { ...history, startedAt, baseline: null, latestRate: null, peak: 0 };
 }
 
 export function RunningTokenRatePopover({
@@ -93,7 +93,10 @@ export function RunningTokenRatePopover({
   const [mode, setMode] = useState<'idle' | 'hover' | 'pinned' | 'dismissed'>('idle');
   const open = mode === 'pinned';
   useEffect(() => onPinnedChange?.(open), [open, onPinnedChange]);
-  const samples = history.samples;
+  const samples = history.samples.filter(
+    (sample) => sample.turnStartedAt === undefined || sample.turnStartedAt === history.startedAt,
+  );
+  const peak = history.peak;
   const firstTime = samples[0]?.durationMs ?? 0;
   const span = (samples.at(-1)?.durationMs ?? 0) - firstTime;
   const ceiling = Math.max(1, ...samples.map((sample) => sample.rate));
@@ -160,9 +163,9 @@ export function RunningTokenRatePopover({
           <div className="flex items-center gap-2">
             <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.observedPeak')}</dt>
             <dd className="font-medium">
-              {history.peak > 0 || samples.length > 0
+              {peak > 0 || samples.length > 0
                 ? t('chat.runningStatus.tokenRate', {
-                    rate: formatRecentOutputTokenRate(history.peak),
+                    rate: formatRecentOutputTokenRate(peak),
                   })
                 : '—'}
             </dd>

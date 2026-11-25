@@ -430,7 +430,7 @@ export function SessionContentHeader({
     // 'unknown' 只弹普通归档确认,不摆 dirty 警告文案(那会谎称有未提交改动)。
     if (alwaysConfirm || preflight !== 'clean' || scheduleNames.length > 0) {
       const ok = await confirmDialog({
-        title: t('ccAgent.sidebar.confirmArchive.title'),
+        title: t('ccAgent.sidebar.confirmArchive.namedTitle', { name: displayTitle }),
         description: archiveConfirmDescription(t, {
           dirtyWorktree: preflight === 'dirty',
           scheduleNames,
@@ -443,6 +443,7 @@ export function SessionContentHeader({
     await runSessionAction(session.id, 'archive', { activeSessionId: session.id });
   }, [
     confirmDialog,
+    displayTitle,
     remoteWritesBlocked,
     runSessionAction,
     runningSessionIds,

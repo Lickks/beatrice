@@ -100,12 +100,21 @@ export class MemoryFts {
       // 被整 token 命中完全遮蔽 (limit=1 时不预留, 保住唯一最佳 MATCH)
       return [...top.slice(0, limit - 1), fallback[0]];
     }
-    return [...top, ...fallback].slice(0, limit);
+    if (top.length > 0 || fallback.length > 0) return [...top, ...fallback].slice(0, limit);
+
+    // Preserve phrase ranking and substring matches. Expand only an empty
+    // multi-word search, and require every term to appear in the same memory.
+    const terms = [...new Set(query.trim().split(/\s+/u).filter((term) => /[\p{L}\p{N}]/u.test(term)))];
+    if (terms.length < 2 || terms.length > 8) return [];
+    const ranked = this.searchMatch(query, opts, limit, terms.map(escapeFtsQuery).join(' AND '));
+    if (ranked.length > 0) return ranked;
+    return this.searchLike(query, opts, terms).slice(0, limit);
   }
 
   /** FTS5 MATCH 路径; query 语法错静默返空(让 LIKE 兜底接管) */
-  private searchMatch(query: string, opts: SearchOptions, limit: number): SearchHit[] {
-    const escapedQuery = escapeFtsQuery(query);
+  private searchMatch(
+    query: string, opts: SearchOptions, limit: number, escapedQuery = escapeFtsQuery(query),
+  ): SearchHit[] {
 
     let sql = `SELECT filename, type, title,
                       snippet(${TABLE}, -1, '<mark>', '</mark>', '…', ${SNIPPET_TOKEN_RADIUS}) AS snippet,
@@ -172,12 +181,15 @@ export class MemoryFts {
    * 不做 SQL LIMIT — 由调用方去重后再截断: 否则 LIKE-only 命中排在 MATCH 双命中行
    * 之后时会被先截掉, 预留名额失效 (memory 量级小, 全扫可接受)。
    */
-  private searchLike(query: string, opts: SearchOptions): SearchHit[] {
-    const pattern = `%${escapeLikePattern(query.trim())}%`;
+  private searchLike(query: string, opts: SearchOptions, terms = [query.trim()]): SearchHit[] {
+    const matchTerm = "(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')";
     let sql = `SELECT filename, type, title, description, body
                FROM ${TABLE}
-               WHERE (title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')`;
-    const params: unknown[] = [pattern, pattern, pattern];
+               WHERE ${terms.map(() => matchTerm).join(' AND ')}`;
+    const params: unknown[] = terms.flatMap((term) => {
+      const pattern = `%${escapeLikePattern(term)}%`;
+      return [pattern, pattern, pattern];
+    });
     if (opts.type) {
       sql += ` AND type = ?`;
       params.push(opts.type);
@@ -197,7 +209,7 @@ export class MemoryFts {
         type: r.type as MemoryType,
         title: r.title,
         // snippet 优先取实际命中的字段 (title/description/body), 保证与命中原因相关
-        snippet: truncate(hitField(r, query) ?? r.title, SNIPPET_FALLBACK_LEN),
+        snippet: truncate(hitField(r, query) ?? hitField(r, terms[0] ?? query) ?? r.title, SNIPPET_FALLBACK_LEN),
         // LIKE 兜底无 bm25: 用大值表示"未排名", 排在所有 MATCH 命中之后 (score 越小越相关)
         score: Number.MAX_SAFE_INTEGER,
       }));

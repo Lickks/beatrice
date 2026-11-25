@@ -13,7 +13,7 @@ const discordMock = vi.hoisted(() => {
 
     readonly listeners = new Map<string, Listener[]>();
     readonly login = vi.fn((token: string) => loginResults.shift() ?? Promise.resolve(token));
-    readonly destroy = vi.fn(() => {
+    readonly destroy = vi.fn(async () => {
       this.destroyed = true;
     });
 
@@ -226,6 +226,22 @@ describe('discord gateway pure logic', () => {
 
     warn.mockRestore();
     await gateway.destroy();
+  });
+
+  it('logs a rejected Discord SDK teardown without blocking disconnect', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { gateway } = createGatewayHarness();
+      await gateway.connect('token');
+      const client = discordMock.MockDiscordClient.instances[0];
+      client.destroy.mockRejectedValueOnce(new Error('destroy failed'));
+
+      await expect(gateway.destroy()).resolves.toBeUndefined();
+      expect(gateway.client).toBeNull();
+      expect(warn).toHaveBeenCalledWith('[im:discord:gateway]', 'discord client teardown failed: destroy failed');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('keeps a newer client when an older login rejects after reconnect', async () => {

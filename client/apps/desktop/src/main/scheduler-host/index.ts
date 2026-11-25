@@ -46,6 +46,7 @@ import { getAgentIslandService } from '../agent-island/service.js';
 import { shouldDispatchDesktopSessionEvent } from '../notificationService.js';
 import {
   acquirePendingAgentSwitchForDirectSend,
+  isScheduledTargetSwitchPending,
   preserveScheduledModelPreferencesUnderLock,
   recordDispatchedModel,
   broadcastSessionCreated,
@@ -131,7 +132,9 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     },
     beforeDispatchUserTurn: deps.beforeDispatchUserTurn,
     onUndispatchedUserTurn: deps.onUndispatchedUserTurn,
-    acquirePendingAgentSwitch: acquirePendingAgentSwitchForDirectSend,
+    acquirePendingAgentSwitch: (id, signal, selection, override) =>
+      acquirePendingAgentSwitchForDirectSend(id, signal, selection, override, true),
+    isScheduledTargetSwitchPending,
     preserveModelPreferences: preserveScheduledModelPreferencesUnderLock,
     onModelDispatched: recordDispatchedModel,
     resolveModelSelection: resolveScheduledModelSelectionLive,

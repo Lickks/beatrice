@@ -23881,6 +23881,39 @@ describe('CodexAgent turn lifecycle', () => {
     await handle.close();
   });
 
+  it('interrupts the current turn on a confirmed account-access refusal without retrying', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => method === Method.TurnInterrupt ? {} : undefined);
+    const handle = await agent.startSession({
+      sessionId: 'session-account-access-denied', model: 'gpt-5.4', workingDir: '/repo',
+    });
+    try {
+      const handlers = host.getThreadHandlers()!;
+      const iterator = handle.events()[Symbol.asyncIterator]();
+      const threadId = 'start-thread-id';
+      const turnId = 'turn-1';
+      handlers.turnStarted?.({ threadId, turn: { id: turnId } });
+      const message = JSON.stringify({
+        error: { code: 'ACCOUNT_SHARING_ACCESS_DENIED', message: 'Ask an administrator to grant access.' },
+      });
+      handlers.error?.({
+        threadId, turnId, willRetry: true,
+        error: { message: 'Reconnecting... 1/5', additionalDetails: `HTTP 407: ${message}` },
+      });
+
+      expect(await nextEvent(iterator)).toMatchObject({
+        type: 'error',
+        data: { reason: 'account_access_denied', isTerminal: true, willRetry: false, message },
+      });
+      expect(host.request.mock.calls.filter(([method]) => method === Method.TurnInterrupt)).toEqual([
+        [Method.TurnInterrupt, { threadId, turnId }],
+      ]);
+      expect(host.request.mock.calls.some(([method]) => method === Method.TurnStart)).toBe(false);
+    } finally {
+      await handle.close();
+    }
+  });
+
   it('does NOT escalate an invalid-credential retry-loop either (auth-related, review P1)', async () => {
     // invalid_api_key / authentication_error 这类「凭证无效」错误没有 401 字面,
     // 但 translator 同样按 auth UX 分类 — 升级判定必须排除同一集合, 否则会被

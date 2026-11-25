@@ -38,6 +38,40 @@ describe('persisted Orca session start options', () => {
     expect(getWorkerLink).not.toHaveBeenCalled();
   });
 
+  it.each(['codex', 'claude-code'] as const)('uses the active Worker when a %s Lead is restored', async (agentKind) => {
+    const opts = { ...baseOpts('lead-session'), agentKind };
+    const deps = {
+      getSessionRole: vi.fn().mockResolvedValue('lead'),
+      getWorkerLink: vi.fn(),
+      listWorkersByLead: vi.fn().mockResolvedValue([{ id: 'worker-one', sessionId: 'task-one' }]),
+      warn: vi.fn(),
+    };
+
+    await preparePersistedOrcaSessionStart('lead-session', opts, deps);
+    expect(opts.userPrompt).toContain('Verified Worker address at startup: worker_id=worker-one, target_session_id=task-one.');
+    await preparePersistedOrcaSessionStart('lead-session', opts, deps);
+    expect(opts.userPrompt?.match(/Verified Worker address/g)).toHaveLength(1);
+    expect(deps.listWorkersByLead).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not advertise an old Worker address even if a different Worker is active', async () => {
+    const opts: MakerSessionCreateOpts = {
+      ...baseOpts('lead-session'),
+      vendorOptions: {
+        orcaRole: 'lead',
+        initialWorker: { workerId: 'archived-worker', sessionId: 'archived-task' },
+      },
+    };
+    await preparePersistedOrcaSessionStart('lead-session', opts, {
+      getSessionRole: vi.fn(),
+      getWorkerLink: vi.fn(),
+      listWorkersByLead: vi.fn().mockResolvedValue([{ id: 'worker-one', sessionId: 'task-one' }]),
+      warn: vi.fn(),
+    });
+    expect(opts.userPrompt).not.toContain('Verified Worker address');
+    expect(opts.userPrompt).not.toContain('archived-worker');
+  });
+
   it('reconstructs persisted Worker link, vendor options, and instructions', async () => {
     const opts = baseOpts('worker-session');
 

@@ -36,7 +36,7 @@ import {
 import { isDataOwnerPushStamp } from '../../shared/dataOwnerPush';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion';
 import { claudeResumeSessionId } from '../../shared/awbProfile';
-import { parseAgentErrorCode, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { ACCOUNT_ACCESS_DENIED_REASON, parseAgentErrorCode, readProviderErrorExplanation, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
   formatRemoteError,
   isDeviceUnresponsiveRemoteError,
@@ -323,6 +323,7 @@ export function remoteErrorMessageForBanner(msg: string): string {
  */
 function liveErrorBannerText(message: string, reason: string | undefined): string {
   if (parseAgentErrorCode(message)?.code === 'AUTO_REVIEW_NO_AVAILABLE_MODEL') return message;
+  if (reason === ACCOUNT_ACCESS_DENIED_REASON || readProviderErrorExplanation(message)) return message;
   return reason === 'empty-response'
     ? i18n.t('logic.errors.emptyResponse')
     : reason === 'turn-failed'
@@ -4387,6 +4388,7 @@ function upsertCodexReconnectPendingCard(
 
 function isCodexUserActionableRetryError(data: unknown): boolean {
   const root = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  if (root.reason === ACCOUNT_ACCESS_DENIED_REASON) return true;
   const message = typeof root.message === 'string' ? root.message : '';
   const sdkError = typeof root.sdkError === 'string' ? root.sdkError : '';
   const rawStatus = root.errorStatus ?? root.status;

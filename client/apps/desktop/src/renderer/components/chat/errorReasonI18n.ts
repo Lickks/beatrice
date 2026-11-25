@@ -5,6 +5,7 @@ import {
 import { MODEL_UNAVAILABLE_REASON } from '../../../shared/modelUnavailableError';
 import { UPSTREAM_OVERLOAD_REASON } from '@/utils/overloadError';
 import { UPSTREAM_STREAM_INTERRUPTED_REASON } from '@/utils/streamInterruptError';
+import { ACCOUNT_ACCESS_DENIED_REASON } from '@cindy/maker-shared/error-redaction';
 
 /**
  * Stable maker-core error reason -> renderer i18n key.
@@ -14,6 +15,7 @@ import { UPSTREAM_STREAM_INTERRUPTED_REASON } from '@/utils/streamInterruptError
  * active and historical views.
  */
 export const ERROR_REASON_I18N_KEYS: Record<string, string> = {
+  [ACCOUNT_ACCESS_DENIED_REASON]: 'chat.errorBanner.accountAccessDenied',
   user_model_access_denied: 'chat.errorBanner.modelAccessDenied',
   'empty-response': 'logic.errors.emptyResponse',
   'turn-failed': 'logic.errors.turnFailed',
