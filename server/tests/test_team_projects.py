@@ -442,3 +442,11 @@ def test_project_progress_breakdown_history_and_forecast(monkeypatch) -> None:
     query = f"/spaces/tsp/issues?project={pid}&label=none&archived=include&status_category=unstarted,started,done"
     assert [row["id"] for row in call(x, "GET", query, x.bob)["issues"]] == ["tis1"]
     call(x, "GET", url, x.carol, status=404)
+    with x.h.ctx.session() as session:
+        session.get(tm.TeamIssue, "tis4").project_id = pid
+        session.add(tm.TeamActivity(id="progress-transfer", space_id="tsp", issue_id="tis4",
+                                    actor_type="member", actor_id=x.alice["id"], action="project_changed",
+                                    details_json={"from": None, "to": pid}, created_at="2026-11-24T12:00:00Z"))
+    view = call(x, "GET", url, x.alice)
+    assert view["history"][-1]["completed"] == 2
+    assert view["completion_date"] == "2026-12-23"  # The transferred, already completed task adds no velocity.

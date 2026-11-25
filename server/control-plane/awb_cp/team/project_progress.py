@@ -75,17 +75,20 @@ def project_progress(session: Session, project: tm.TeamProject) -> dict:
         created = datetime.fromisoformat(row.created_at)
         entered[row.id] = max(created, joined.get(row.id, created))
 
+    def category_at(row, at: datetime) -> str | None:
+        events = changes.get(row.id, [])
+        next_event = bisect_right(events, at, key=lambda event: event[0])
+        status = events[next_event][1] if next_event < len(events) else row.status
+        return categories.get(status)
+
     def snapshot(at: datetime) -> tuple[int, int, int] | None:
         scope = completed = started = 0
         for row in issues:
             if entered[row.id] > at:
                 continue
-            events = changes.get(row.id, [])
-            next_event = bisect_right(events, at, key=lambda event: event[0])
-            status = events[next_event][1] if next_event < len(events) else row.status
-            if status is None or status not in categories:
+            category = category_at(row, at)
+            if category is None:
                 return None
-            category = categories[status]
             if category != CATEGORY_CLOSED:
                 scope += 1
                 completed += category == CATEGORY_DONE
@@ -107,13 +110,21 @@ def project_progress(session: Session, project: tm.TeamProject) -> dict:
     history.append({"date": today.isoformat(), "scope": scope, "completed": completed, "started": started})
 
     forecast = None
-    forecast_start = today - timedelta(days=FORECAST_DAYS)
-    if forecast_start >= first_day and scope > completed:
-        baseline = snapshot(now - timedelta(days=FORECAST_DAYS))
-        if baseline is not None and completed > baseline[1]:
-            days_remaining = ceil((scope - completed) * FORECAST_DAYS / (completed - baseline[1]))
-            if days_remaining <= MAX_FORECAST_DAYS:
-                forecast = (today + timedelta(days=days_remaining)).isoformat()
+    forecast_start = now - timedelta(days=FORECAST_DAYS)
+    if forecast_start.date() >= first_day and scope > completed:
+        baseline = snapshot(forecast_start)
+        if baseline is not None:
+            # Moving or creating an already completed task changes the stock, not completion velocity.
+            entry_categories = [
+                category_at(row, entered[row.id])
+                for row in issues
+                if entered[row.id] > forecast_start and categories.get(row.status) == CATEGORY_DONE
+            ]
+            net_completed = completed - baseline[1] - entry_categories.count(CATEGORY_DONE)
+            if net_completed > 0 and None not in entry_categories:
+                days_remaining = ceil((scope - completed) * FORECAST_DAYS / net_completed)
+                if days_remaining <= MAX_FORECAST_DAYS:
+                    forecast = (today + timedelta(days=days_remaining)).isoformat()
 
     return {
         "scope": scope, "completed": completed, "started": started, "cancelled": cancelled,
