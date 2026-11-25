@@ -2063,7 +2063,8 @@ export async function renameSessionTitlesInDb(
   if (changes.length === 0) return [];
   const ownerScope = captureOwnerScope();
 
-  const db = getDbClient().drizzle;
+  const dbClient = getDbClient();
+  const db = dbClient.drizzle;
   const ids = changes.map((change) => change.sessionId);
   const rows = await db
     .select({
@@ -2074,6 +2075,7 @@ export async function renameSessionTitlesInDb(
     })
     .from(sessions)
     .where(inArray(sessions.id, ids));
+  if (!isOwnerScopeCurrent(ownerScope)) throwIpcError('PRECONDITION_FAILED', 'The active account changed');
   const rowById = new Map(rows.map((row) => [row.id, row]));
 
   const preview: RenameSessionMetaItem[] = [];
@@ -2105,7 +2107,7 @@ export async function renameSessionTitlesInDb(
   // 批量改名(MCP 工具)同样是"人给的名字",自动起名不得再覆盖;与上面两条出口
   // 一样先记号后写库,不给并发的智能标题留窗口。
   for (const change of changes) noteUserTitleWritten(change.sessionId);
-  const applied = await getDbClient()
+  const applied = await dbClient
     .tx('sessions.renameTitles', { changes })
     .catch((err) => {
       const code = (err as { code?: string }).code;

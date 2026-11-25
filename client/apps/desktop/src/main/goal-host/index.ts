@@ -58,11 +58,11 @@ export function startGoalController(deps: StartGoalControllerDeps): GoalControll
     // 确保会话活着:已活直接返回;未活按存档 SessionMeta resume(spawn agent),
     // 仿 scheduler 心跳。修"开了对话没发消息 → goal 发不出第一轮"的根因。
     // AWB original path: restoreSessionForGoal createSession like local/SSH.
-    ensureSession: (id): Promise<SessionLike | undefined> =>
+    ensureSession: (id, requireNativeResume): Promise<SessionLike | undefined> =>
       restoreSessionForGoal(id, {
         maker: deps.maker,
         warn: (message, meta) => logger.warn(message, meta),
-      }),
+      }, requireNativeResume),
     acquirePendingAgentSwitch: acquirePendingAgentSwitchForDirectSend,
     isSessionInTurn,
     ensureInputReady: ensureGoalInputReady,

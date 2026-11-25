@@ -33,6 +33,7 @@ import {
   type OverwritableAutoTitleTarget,
 } from '../localDb/ipc/sessions.js';
 import { createLogger } from '../logger.js';
+import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 
 import { generateMakerSessionTitle } from './title.js';
 
@@ -128,6 +129,14 @@ function enqueuePerSession<T>(sessionId: string, task: () => Promise<T>): Promis
  */
 const manuallyRenamed = new Set<string>();
 
+function sessionTitleKey(sessionId: string): string {
+  return JSON.stringify([getActiveAppSession().dataOwnerId, sessionId]);
+}
+
+function titleOwnerIsCurrent(owner: string): boolean {
+  return !isAppSessionBoundaryPending() && activeOwnerScopeKey() === owner;
+}
+
 /**
  * 是否装有启用中的 will-user-message 拦截意识。由 register 注入(避免
  * maker-ipc → cindy-brain 的额外静态依赖),未注入时按"没有"处理。
@@ -142,8 +151,9 @@ export function registerSessionAutoTitleHooks(hooks?: {
   isUserMessageScreeningActive?: () => boolean;
 }): void {
   setOnUserSessionTitleWritten((sessionId) => {
-    manuallyRenamed.add(sessionId);
-    synthesizedPlaceholders.delete(sessionId);
+    const key = sessionTitleKey(sessionId);
+    manuallyRenamed.add(key);
+    synthesizedPlaceholders.delete(key);
   });
   if (hooks?.isUserMessageScreeningActive) {
     isUserMessageScreeningActive = hooks.isUserMessageScreeningActive;
@@ -159,30 +169,38 @@ export function __resetSessionAutoTitleStateForTest(): void {
 
 /** 会话是否还需要自动起名(标题仍是系统占位、且用户没手动改过名)。 */
 export async function isSessionAutoTitleEligible(sessionId: string): Promise<boolean> {
-  if (manuallyRenamed.has(sessionId)) return false;
+  const owner = activeOwnerScopeKey();
+  if (!titleOwnerIsCurrent(owner)) return false;
+  const key = sessionTitleKey(sessionId);
+  if (manuallyRenamed.has(key)) return false;
   const eligible = await isUntitledSessionAwaitingAutoTitle(
     sessionId,
-    synthesizedPlaceholders.get(sessionId),
+    synthesizedPlaceholders.get(key),
   );
   // 不合格 = 标题已不是系统占位(用户改过名 / 已起过名),记着的合成串必然过期。
   // 这条预检会短路掉 runUnsynchronized,那边的回收走不到,归属会留到进程结束
   // (review)。抛错时刻意不删:读不出状态属于瞬时失败,不能拿它当作废依据。
-  if (!eligible) synthesizedPlaceholders.delete(sessionId);
+  if (!titleOwnerIsCurrent(owner)) return false;
+  if (!eligible) synthesizedPlaceholders.delete(key);
   return eligible;
 }
 
 async function runUnsynchronized(
   request: SessionAutoTitleRequest,
   deps: SessionAutoTitleDeps,
+  owner: string,
+  key: string,
 ): Promise<SessionAutoTitleResult> {
+  const stale = { applied: false, done: false };
+  if (!titleOwnerIsCurrent(owner)) return stale;
   const seedText = request.text.trim();
   if (!seedText) return { applied: false, done: false };
 
   // 用户已经手动给过名字 —— 条件写挡不住"同值改名"(WHERE title = 期望值 仍命中),
   // 只能靠这条显式记号收手(review P1)。
-  if (manuallyRenamed.has(request.sessionId)) return { applied: false, done: true };
+  if (manuallyRenamed.has(key)) return { applied: false, done: true };
 
-  const remembered = synthesizedPlaceholders.get(request.sessionId);
+  const remembered = synthesizedPlaceholders.get(key);
 
   let target: OverwritableAutoTitleTarget | null;
   try {
@@ -195,9 +213,10 @@ async function runUnsynchronized(
     });
     return { applied: false, done: false };
   }
+  if (!titleOwnerIsCurrent(owner)) return stale;
   if (target === null) {
     // 标题已不是系统占位(用户改过名 / 已起过名)→ 回收过期归属,不再尝试。
-    synthesizedPlaceholders.delete(request.sessionId);
+    synthesizedPlaceholders.delete(key);
     return { applied: false, done: true };
   }
 
@@ -223,6 +242,7 @@ async function runUnsynchronized(
     });
   }
 
+  if (!titleOwnerIsCurrent(owner)) return stale;
   if (request.isUserText === false) {
     // 不论写入是否**确认**成功都记归属。`persistSessionTitleIfStillDraft` 的 UPDATE
     // 与回读是两次 worker RPC:回读那一跳失败(worker 重启等)时更新其实已经提交,
@@ -232,21 +252,21 @@ async function runUnsynchronized(
     // 无条件记录是安全的:归属只是"这个串是系统合成的"这一条信息,资格判定仍拿它
     // 与 DB 实际标题比对(getOverwritableAutoTitle)。真没写进去时它压根不匹配,
     // 不会产生任何效果;标题已被用户改名时下一轮的 null 分支会把它回收掉。
-    synthesizedPlaceholders.set(request.sessionId, placeholder);
+    synthesizedPlaceholders.set(key, placeholder);
     // 还没用用户文字起名 —— 等他打字,别标记完成。
     return { applied: placeholderPersisted, done: false };
   }
 
   // 归属只在**用户文字占位确实写进去之后**才作废:写失败时 DB 里仍是旧的合成
   // 标题,提前删掉会让资格检查再也认不出它,后续消息永久跳过起名(review P1)。
-  if (placeholderPersisted) synthesizedPlaceholders.delete(request.sessionId);
+  if (placeholderPersisted) synthesizedPlaceholders.delete(key);
 
   // 2) 智能标题覆盖占位。
   //
   // 这中间隔着一次模型调用,用户完全来得及在这段时间里改名。改成别的串时条件写
   // 自然落空;改成与占位**逐字相同**的串时条件写仍会命中,所以每次落笔前都要再
   // 看一眼这条记号(review P1)。
-  if (manuallyRenamed.has(request.sessionId)) {
+  if (manuallyRenamed.has(key)) {
     return { applied: placeholderPersisted, done: true };
   }
 
@@ -288,6 +308,7 @@ async function runUnsynchronized(
   // 这里刻意**不**重新询问钩子本身:同一条消息被问两次会让 Ghost 产生它没预期的
   // 副作用(计数、日志、二次改写)。要给这类用户恢复智能标题,正解是让
   // coordinator 在筛查通过后再触发一次起名,那是独立于本 PR 的改动。
+  if (!titleOwnerIsCurrent(owner)) return stale;
   if (isUserMessageScreeningActive?.()) {
     return { applied: placeholderLive, done: placeholderLive };
   }
@@ -310,8 +331,9 @@ async function runUnsynchronized(
   // 本 PR 的主行为(Codex 式即时占位)。此处若返回 false,下一条消息会把标题改成
   // 第二句话 —— 标题就不再对应会话的开头了,那才是 bug。真正的瞬时失败是"占位也
   // 没写进去",那时 placeholderLive 为 false,照旧可重试。
+  if (!titleOwnerIsCurrent(owner)) return stale;
   if (!generated) return { applied: placeholderLive, done: placeholderLive };
-  if (manuallyRenamed.has(request.sessionId)) {
+  if (manuallyRenamed.has(key)) {
     return { applied: placeholderLive, done: true };
   }
 
@@ -335,7 +357,11 @@ export function runSessionAutoTitle(
   request: SessionAutoTitleRequest,
   deps: SessionAutoTitleDeps = defaultDeps,
 ): Promise<SessionAutoTitleResult> {
-  return enqueuePerSession(request.sessionId, () => runUnsynchronized(request, deps));
+  const owner = activeOwnerScopeKey();
+  const key = sessionTitleKey(request.sessionId);
+  return enqueuePerSession(JSON.stringify([owner, request.sessionId]), () =>
+    runUnsynchronized(request, deps, owner, key),
+  );
 }
 
 /** fire-and-forget 版本:调用方不关心结果(device-link 远控入队后触发)。 */

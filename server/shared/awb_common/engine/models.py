@@ -14,10 +14,10 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
-from urllib.parse import urljoin
 
 from awb_common import json_codec
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES
+from awb_common.engine.gateway_url import gateway_endpoint
 
 log = logging.getLogger("awb.engine.models")
 
@@ -955,7 +955,7 @@ def _fetch_gateway_models(
     base = _gateway_base()
     if not base:
         return failed("ANTHROPIC_BASE_URL not set")
-    url = urljoin(base + "/", "v1/models")
+    url = gateway_endpoint(base, "/v1/models")
     headers = {"Accept": "application/json"}
     key = _gateway_key()
     if key:

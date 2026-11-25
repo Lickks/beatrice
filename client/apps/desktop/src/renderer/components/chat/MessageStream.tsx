@@ -338,7 +338,7 @@ import {
 import { CARD_EXPAND_TOGGLE_EVENT, GhostToolCard } from './GhostToolCard';
 import {
   ensureCard,
-  ensureSessionCards,
+  retainSessionCards,
   getGhostCardSnapshot,
   subscribeGhostCards,
   type GhostCardSnapshot,
@@ -2912,14 +2912,14 @@ export function MessageStream(props: MessageStreamProps & { conversation?: Conve
 function SoloMessageStreamAdapter(props: MessageStreamProps) {
   const sessionFileValue = useChatSessionFileValue(props.sessionId, props.workingDir, props.remoteHostId);
   const turnChangeSets = useTurnChangeSets(props.sessionId, props.workingDir, props.remoteHostId);
-  useEffect(() => { if (props.sessionId) ensureSessionCards(props.sessionId); }, [props.sessionId]);
+  useEffect(() => props.sessionId ? retainSessionCards(props.sessionId) : undefined, [props.sessionId]);
   useEffect(() => {
     for (const message of props.messages) {
       if (message.role !== 'tool_result') continue;
       const id = extractGhostCardId(message.content);
-      if (id) ensureCard(id);
+      if (id) ensureCard(id, props.sessionId);
     }
-  }, [props.messages]);
+  }, [props.messages, props.sessionId]);
   const loadAround = useCallback(async (clientId: string) => props.sessionId ? (await makerChatStore.loadAroundMessageClientId(props.sessionId, clientId, { radius: 60 })) !== null : false, [props.sessionId]);
   return <CompleteMessageStream {...props} soloFileValue={sessionFileValue} soloTurnChangeSets={turnChangeSets} soloLoadAround={loadAround} />;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ScriptTarget, transpileModule } from 'typescript';
 
-import { TurnDispatchUnconfirmedError } from '@cindy/maker-core';
+import { SessionRuntimeRetiredError, TurnDispatchUnconfirmedError } from '@cindy/maker-core';
 import type { AgentEvent, SessionSendResult } from '@cindy/maker-core';
 
 import {
@@ -2705,6 +2705,39 @@ describe('GoalController', () => {
     await h.controller.maybeContinueActiveGoal('s1');
     await tick();
     expect(h.session.sends.length).toBe(afterPause);
+  });
+
+  it('restores the original Codex thread and reschedules a goal turn retired before dispatch', async () => {
+    const retired = new FakeSession('s1', 'codex');
+    const replacement = new FakeSession('s1', 'codex');
+    let live = retired;
+    vi.spyOn(retired, 'send').mockImplementation(async () => {
+      live = replacement;
+      throw new SessionRuntimeRetiredError('retired before turn/start');
+    });
+    const ensureSession = vi.fn(async () => live);
+    const h = makeController({ getSession: () => live, ensureSession });
+    await h.controller.setGoal({ sessionId: 's1', objective: 'finish in the same thread', agentKind: 'codex' });
+
+    await vi.waitFor(() => expect(replacement.sends).toHaveLength(1));
+    expect(ensureSession).toHaveBeenLastCalledWith('s1', true);
+    expect(await h.storage.get('s1')).toMatchObject({ status: 'active', turnsUsed: 0 });
+    await h.controller.dispose();
+  });
+
+  it('blocks the goal when its replacement runtime also retires before dispatch', async () => {
+    const retired = new FakeSession('s1', 'codex');
+    const send = vi.spyOn(retired, 'send').mockRejectedValue(
+      new SessionRuntimeRetiredError('retired before turn/start'),
+    );
+    const h = makeController({ getSession: () => retired, ensureSession: async () => retired });
+    await h.controller.setGoal({ sessionId: 's1', objective: 'avoid a retry loop', agentKind: 'codex' });
+
+    await vi.waitFor(async () => {
+      expect(await h.storage.get('s1')).toMatchObject({ status: 'blocked', turnsUsed: 0 });
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    await h.controller.dispose();
   });
 
   it('reports an input restoration failure without sending or silently staying active', async () => {

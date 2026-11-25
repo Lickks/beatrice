@@ -472,13 +472,16 @@ export function SchedulerPage() {
   const handleReloadProject = useCallback(
     async (workingDir: string) => {
       try {
-        await window.electronAPI.maker.projectAutomation.reconcile({ workingDir });
+        const result = await window.electronAPI.maker.projectAutomation.reconcile({ workingDir });
+        if (result.skipped === 'no-file') {
+          toast.warning(t('scheduler.projectAutomation.reloadFileMissing'));
+        }
         void refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const handlePromoteToProject = useCallback(

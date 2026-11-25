@@ -28,7 +28,7 @@ vi.mock('../../notificationService.js', () => ({ getDesktopNotificationsEnabled:
 vi.mock('../../maker-ipc/register.js', () => ({
   ensureSchedulerQueueRestored: mocks.restore,
   getSessionLastUserActionAt: mocks.lastUserActionAt,
-  applyPiImModelSelectionUnderLock: vi.fn(), acquirePendingAgentSwitchForDirectSend: vi.fn(),
+  applyPiImModelSelectionUnderLock: vi.fn(), acquirePendingAgentSwitchForDirectSend: vi.fn(), isScheduledTargetSwitchPending: vi.fn(),
   prepareScheduledModelPreferencesUnderLock: vi.fn(), preserveScheduledModelPreferencesUnderLock: vi.fn(),
   recordDispatchedModel: vi.fn(),
   broadcastSessionCreated: vi.fn(), cancelSchedulerAutoResume: vi.fn(),

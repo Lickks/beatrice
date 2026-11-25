@@ -4526,6 +4526,7 @@
       }
     },
     "language": {
+      "saveFailed": "無法儲存顯示語言，請重試。",
       "options": {
         "system": "跟隨系統",
         "ko": "한국어",
@@ -5306,6 +5307,7 @@
       "renameFailed": "重新命名失敗",
       "awbImportDone": "已上傳並建立 專案任務",
       "confirmArchive": {
+        "namedTitle": "封存「{{name}}」",
         "title": "歸檔任務",
         "scheduleWarning_one": "關聯的自動化{{names}}仍會執行，並恢復此任務。",
         "scheduleWarningMany_other": "其中 {{count}} 個任務關聯了自動化，後續執行時會恢復這些任務。",
@@ -6450,6 +6452,7 @@
       "syncAuthDaemonRestartFailed": "憑證已推送到遠端，但舊 daemon 沒重啟 — 請重連遠端後再點重試",
       "codexOrganizationUsageLimitWithReset": "目前連線的是企業 Codex 帳號，已達到用量上限，預計於 {{resetAt}} 恢復。",
       "modelAccessDenied": "目前上游帳號無權存取此模型。請切換模型，或向供應商確認模型存取權限",
+      "accountAccessDenied": "上游帳號存取遭拒。請聯絡管理員或供應商確認帳號權限。",
       "retry": "重試",
       "codexThreadStale": "Codex 鑑權模式已切換，當前任務無法繼續 —— 請新建任務後生效。",
       "codexOrganizationUsageLimit": "目前連線的是企業 Codex 帳號，已達到用量上限。請等待用量上限重置，或切換其他可用帳號後再重試。",
@@ -9541,6 +9544,7 @@
       "subtitleQueuedForSession": "排隊等待任務空閒"
     },
     "projectAutomation": {
+      "reloadFileMissing": "找不到專案自動化設定檔，本次未載入。",
       "toast": {
         "updated": "專案「{{projectName}}」自動化已更新（{{summary}}）",
         "installed": "專案「{{projectName}}」自動化已安裝（{{summary}}）",
@@ -9589,6 +9593,14 @@
       },
       "markReadTitle": "點選標記為已讀",
       "preRun": {
+        "node": "在執行節點執行",
+        "nextRun": "下次排程執行：{{time}}",
+        "failure": {
+          "timedOut": "檢查逾時",
+          "aborted": "檢查已取消",
+          "launchFailed": "無法啟動檢查",
+          "commandFailed": "檢查命令失敗"
+        },
         "stderr": "標準錯誤",
         "decision": {
           "run": "執行任務",

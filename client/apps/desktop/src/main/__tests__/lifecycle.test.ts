@@ -644,6 +644,29 @@ describe('installQuitHandler', () => {
     vi.clearAllMocks();
   });
 
+  it('keeps the app running for the uncoded ws handshake timeout', async () => {
+    const snapshot = snapshotProcessListeners([
+      'SIGINT', 'SIGTERM', 'exit', 'uncaughtException', 'unhandledRejection',
+    ]);
+    try {
+      const { installQuitHandler } = await freshLifecycle();
+      installQuitHandler();
+      const [handleUncaughtException] = snapshot.added('uncaughtException');
+      const error = new Error('Opening handshake has timed out');
+      handleUncaughtException(error, 'uncaughtException');
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        'ignored transient network error (no shutdown)', error,
+      );
+      expect(mocks.spawn).not.toHaveBeenCalled();
+      const { isTransientNetworkError } = await import('../logger');
+      expect(isTransientNetworkError(new Error('Invalid Sec-WebSocket-Accept'))).toBe(false);
+      expect(isTransientNetworkError(new Error('Opening handshake has timed out unexpectedly'))).toBe(false);
+    } finally {
+      snapshot.restore();
+    }
+  });
+
   it('disables terminal mirroring before logging broken stdio errors once', async () => {
     const snapshot = snapshotProcessListeners([
       'SIGINT',

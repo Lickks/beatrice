@@ -73,9 +73,16 @@ function StatusChip({ status }: { status: RunStatus }) {
 }
 
 /** 单轮前置检查摘要与完整诊断。异常/跳过默认展开，通过默认折叠。 */
-function PreRunHookResultDetails({ result }: { result: NonNullable<ScheduleRun['preRunHookResult']> }) {
+function PreRunHookResultDetails({ result, nextFireAt }: {
+  result: NonNullable<ScheduleRun['preRunHookResult']>;
+  nextFireAt?: number | null;
+}) {
   const { t } = useTranslation();
   const defaultOpen = result.status !== 'passed';
+  const failure = result.timedOut ? 'timedOut'
+    : result.aborted ? 'aborted'
+    : result.spawnError ? 'launchFailed'
+    : 'commandFailed';
   const outputSections = [
     { key: 'stdout', value: result.stdout, truncated: result.stdoutTruncated },
     { key: 'stderr', value: result.stderr, truncated: result.stderrTruncated },
@@ -105,6 +112,15 @@ function PreRunHookResultDetails({ result }: { result: NonNullable<ScheduleRun['
       </summary>
       <div className="flex flex-col gap-2 border-t border-[var(--cmd-palette-border)] px-2 py-2 text-11">
         <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {result.executionLocation === 'node' && (
+            <span>{t('scheduler.runs.preRun.node')}</span>
+          )}
+          {result.decision === 'block' && (
+            <span>{t(`scheduler.runs.preRun.failure.${failure}`)}</span>
+          )}
+          {result.decision === 'block' && nextFireAt != null && (
+            <span>{t('scheduler.runs.preRun.nextRun', { time: new Date(nextFireAt).toLocaleString() })}</span>
+          )}
           <span>{t('scheduler.runs.preRun.exitCode', { code: result.exitCode ?? '—' })}</span>
           {result.error && <span className="break-words">{result.error}</span>}
         </div>
@@ -131,6 +147,7 @@ function PreRunHookResultDetails({ result }: { result: NonNullable<ScheduleRun['
 interface Props {
   run: ScheduleRun;
   agentKind: AgentKind;
+  nextFireAt?: number | null;
   /** 删除单条历史 run 的回调；省略则不渲染删除按钮（向后兼容）。 */
   onDelete?: (run: ScheduleRun) => void | Promise<void>;
   /**
@@ -144,6 +161,7 @@ interface Props {
 
 export function RunHistoryCard({
   run,
+  nextFireAt,
   agentKind,
   onDelete,
   onRestart,
@@ -394,7 +412,7 @@ export function RunHistoryCard({
 
       {/* skipped:展示前置检查摘要(exit code / 耗时 / stdout 首行),灰阶弱化 —— 让
           "为什么这轮没跑"在历史里可追溯,与调度器故障区分。 */}
-      {run.preRunHookResult && <PreRunHookResultDetails result={run.preRunHookResult} />}
+      {run.preRunHookResult && <PreRunHookResultDetails result={run.preRunHookResult} nextFireAt={nextFireAt} />}
 
       {run.status === 'skipped' && run.preRunHookResult?.status !== 'skipped' && run.resultText && (
         <p

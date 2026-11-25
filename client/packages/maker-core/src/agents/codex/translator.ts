@@ -25,7 +25,9 @@ import { nativeToolMediaFields, type NativeToolMedia } from '@cindy/maker-shared
  */
 
 import {
+  ACCOUNT_ACCESS_DENIED_REASON,
   extractNonSecretErrorSignals,
+  readProviderAccountAccessDenial,
   redactSensitiveText,
 } from '@cindy/maker-shared/error-redaction';
 import {
@@ -645,6 +647,22 @@ function hasModelRejection(text: string, status: number | undefined): boolean {
   }
 }
 
+const CODEX_ERROR_HTTP_STATUS =
+  /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+status)?|(?:unexpected|last)\s+status(?:\s+code)?)\s*:?\s*(\d{3})\b/i;
+
+function readCodexAccountAccessDenial(error: CodexErrorInput | null | undefined): string | null {
+  const tag = codexErrorInfoTag(error?.codexErrorInfo);
+  if (tag && !['other', 'httpConnectionFailed', 'responseStreamConnectionFailed',
+    'responseStreamDisconnected', 'responseTooManyFailedAttempts'].includes(tag)) return null;
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 8192) : '';
+  const details = typeof error?.additionalDetails === 'string' ? error.additionalDetails.slice(0, 8192) : '';
+  const match = CODEX_ERROR_HTTP_STATUS.exec(message) ?? CODEX_ERROR_HTTP_STATUS.exec(details);
+  const status = readCodexTransportStatus(error?.codexErrorInfo) ?? (match ? Number(match[1]) : undefined);
+  if (status !== undefined && status !== 400 && status !== 403 && status !== 407) return null;
+  if (isAuthRelatedErrorMessage(message) || isAuthRelatedErrorMessage(details)) return null;
+  return readProviderAccountAccessDenial(message) ?? readProviderAccountAccessDenial(details);
+}
+
 export function isCodexModelUnavailableError(error: CodexErrorInput | null | undefined): boolean {
   const message = typeof error?.message === 'string' ? error.message.slice(0, 8192) : '';
   const details = typeof error?.additionalDetails === 'string' ? error.additionalDetails.slice(0, 8192) : '';
@@ -653,11 +671,21 @@ export function isCodexModelUnavailableError(error: CodexErrorInput | null | und
     || tag === 'serverOverloaded' || tag === 'internalServerError'
     || tag === 'contextWindowExceeded' || tag === 'cyberPolicy') return false;
   if (isAuthRelatedErrorMessage(message) || isAuthRelatedErrorMessage(details)) return false;
-  const statusPattern = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+status)?|(?:unexpected|last)\s+status(?:\s+code)?)\s*:?\s*(\d{3})\b/i;
-  const match = statusPattern.exec(message) ?? statusPattern.exec(details);
+  const match = CODEX_ERROR_HTTP_STATUS.exec(message) ?? CODEX_ERROR_HTTP_STATUS.exec(details);
   const status = readCodexTransportStatus(error?.codexErrorInfo) ?? (match ? Number(match[1]) : undefined);
   if (status !== undefined && status !== 400 && status !== 403 && status !== 404) return false;
   return hasModelRejection(message, status) || hasModelRejection(details, status);
+}
+
+export function readCodexAccessRejection(error: CodexErrorInput | null | undefined): {
+  reason: string;
+  message: string;
+} | null {
+  const accountDenial = readCodexAccountAccessDenial(error);
+  if (accountDenial) return { reason: ACCOUNT_ACCESS_DENIED_REASON, message: accountDenial };
+  return isCodexModelUnavailableError(error)
+    ? { reason: CODEX_MODEL_UNAVAILABLE_REASON, message: CODEX_MODEL_UNAVAILABLE_MESSAGE }
+    : null;
 }
 
 /**
@@ -736,6 +764,24 @@ export function translateErrorNotification(
       source: 'codex',
     });
     ctx.rt.samplingSegments.delete(JSON.stringify([params.threadId, params.turnId]));
+    return;
+  }
+  const accountDenial = readCodexAccountAccessDenial(params.error);
+  if (accountDenial) {
+    const assistantAttemptFailure = finishCodexSamplingTurn(
+      ctx.rt, params.threadId, params.turnId, 'failed', undefined, true,
+    );
+    queue.push({
+      type: 'error',
+      source: 'codex',
+      data: {
+        message: accountDenial,
+        reason: ACCOUNT_ACCESS_DENIED_REASON,
+        isTerminal: true,
+        willRetry: false,
+        ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
+      },
+    });
     return;
   }
   const overload = parseOverloadError(safeMessage, signals.errorStatus, errorInfoTag);

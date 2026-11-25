@@ -30,6 +30,7 @@ import {
 } from '@/lib/sessionAttentionStore';
 import {
   getAllWorkerProjectionVersion,
+  getWorkerProjectionSnapshot,
   listRetainedWorkerProjections,
   subscribeAllWorkerProjections,
 } from '../hooks/workerProjectionStore';
@@ -240,6 +241,16 @@ export function formatOrcaWorkerNotificationTitle(
   leadTitle: string | null,
 ): string {
   return leadTitle ? `${leadTitle} · ${workerTitle}` : workerTitle;
+}
+
+/** 同时有 Lead 问题或多个 Worker 提问时，留在 Lead，由用户选择。 */
+export function pendingOrcaWorkerQuestion(leadSessionId: string): string | undefined {
+  const statuses = makerChatStore.getRunningSnapshot();
+  if (statuses.get(leadSessionId)?.hasPendingAskUser) return;
+  const { workers } = getWorkerProjectionSnapshot(leadSessionId);
+  const asking = localOrcaWorkerSessionIds(workers, leadSessionId)
+    .filter((sessionId) => statuses.get(sessionId)?.hasPendingAskUser);
+  return asking.length === 1 ? asking[0] : undefined;
 }
 
 /** Worker 会话所属的本机 Lead(按已持有的投影反查);查不到返回 null。 */

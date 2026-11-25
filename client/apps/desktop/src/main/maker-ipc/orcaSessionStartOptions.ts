@@ -2,9 +2,10 @@ import {
   parseOrcaInitialWorkerRef,
   renderOrcaLeadSystemPrompt,
   renderOrcaWorkerSystemPrompt,
+  type OrcaInitialWorkerRef,
 } from '@cindy/orca-workflow';
 
-import { getSessionOrcaRole, getWorkerLink } from '../localDb/orcaTeamStore.js';
+import { getSessionOrcaRole, getWorkerLink, listWorkersByLead } from '../localDb/orcaTeamStore.js';
 import { createLogger } from '../logger.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
 import {
@@ -23,6 +24,7 @@ interface OrcaWorkerLink {
 export interface OrcaSessionStartOptionsDeps {
   getSessionRole(sessionId: string): Promise<OrcaRole | null>;
   getWorkerLink(workerSessionId: string): Promise<OrcaWorkerLink | null>;
+  listWorkersByLead?(leadSessionId: string): Promise<readonly { id: string; sessionId: string }[]>;
   warn(message: string, meta: Record<string, unknown>): void;
 }
 
@@ -31,6 +33,7 @@ const log = createLogger('maker-ipc:orca-session-start');
 const defaultDeps: OrcaSessionStartOptionsDeps = {
   getSessionRole: getSessionOrcaRole,
   getWorkerLink: (workerSessionId) => getWorkerLink({ workerSessionId }),
+  listWorkersByLead,
   warn: (message, meta) => log.warn(message, meta),
 };
 
@@ -96,14 +99,51 @@ export async function synthesizeOrcaVendorOptionsFromDb(
   return false;
 }
 
+// The bootstrap and Maker's lifecycle hook share the same startup vendor options.
+const leadStartupWorkers = new WeakMap<object, {
+  leadSessionId: string;
+  worker: OrcaInitialWorkerRef | null;
+}>();
+
+async function getVerifiedStartupWorker(
+  leadSessionId: string | undefined,
+  vendorOptions: Record<string, unknown>,
+  deps: OrcaSessionStartOptionsDeps,
+): Promise<OrcaInitialWorkerRef | null> {
+  if (!leadSessionId || !deps.listWorkersByLead) return null;
+  const cached = leadStartupWorkers.get(vendorOptions);
+  if (cached?.leadSessionId === leadSessionId) return cached.worker;
+  try {
+    const workers = await deps.listWorkersByLead(leadSessionId);
+    const preferred = parseOrcaInitialWorkerRef(vendorOptions.initialWorker);
+    const match = preferred
+      ? workers.find((worker) => worker.id === preferred.workerId && worker.sessionId === preferred.sessionId)
+      : workers.length === 1 ? workers[0] : undefined;
+    const worker = match ? { workerId: match.id, sessionId: match.sessionId } : null;
+    leadStartupWorkers.set(vendorOptions, { leadSessionId, worker });
+    return worker;
+  } catch (error) {
+    leadStartupWorkers.set(vendorOptions, { leadSessionId, worker: null });
+    deps.warn('orca startup: could not verify the Worker address', {
+      leadSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
 /** Inject the role-specific Orca instructions into the stable session startup prompt. */
-export function applyOrcaInstructions(o: MakerSessionCreateOpts): boolean {
+export async function applyOrcaInstructions(
+  o: MakerSessionCreateOpts,
+  deps: OrcaSessionStartOptionsDeps = defaultDeps,
+  leadSessionId = o.id,
+): Promise<boolean> {
   const vendorOptions = o.vendorOptions;
   if (!vendorOptions) return false;
   const role = vendorOptions.orcaRole;
   let prompt: string | null = null;
   if (role === 'lead') {
-    const initialWorker = parseOrcaInitialWorkerRef(vendorOptions.initialWorker);
+    const initialWorker = await getVerifiedStartupWorker(leadSessionId, vendorOptions, deps);
     prompt = renderOrcaLeadSystemPrompt(initialWorker);
   } else if (role === 'worker') {
     const workerId = typeof vendorOptions.orcaWorkerId === 'string'
@@ -141,5 +181,5 @@ export async function preparePersistedOrcaSessionStart(
   deps: OrcaSessionStartOptionsDeps = defaultDeps,
 ): Promise<boolean> {
   await synthesizeOrcaVendorOptionsFromDb(sessionId, o, deps);
-  return applyOrcaInstructions(o);
+  return applyOrcaInstructions(o, deps, sessionId);
 }

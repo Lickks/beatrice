@@ -47,6 +47,7 @@ from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES, engine_auth
 from awb_common.engine import codex_auth, subscription_pool
 from awb_common.engine import models as modelsmod
+from awb_common.engine.gateway_url import gateway_endpoint
 from awb_common.admin import platform_settings as platset
 from awb_common.store.base import Store
 from awb_common.store.types import Operator
@@ -202,7 +203,7 @@ def _oneshot_target(engine: str, account: str) -> tuple[str, dict[str, str], str
         if not key:
             raise OneShotError("gateway API key unavailable", "auth_invalid", 503)
         return (
-            base.rstrip("/") + "/v1/responses",
+            gateway_endpoint(base, "/v1/responses"),
             {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
@@ -242,7 +243,7 @@ def _oneshot_target(engine: str, account: str) -> tuple[str, dict[str, str], str
     if not key:
         raise OneShotError("gateway API key unavailable", "auth_invalid", 503)
     return (
-        base.rstrip("/") + "/v1/messages",
+        gateway_endpoint(base, "/v1/messages"),
         {
             "Accept": "application/json",
             "Content-Type": "application/json",

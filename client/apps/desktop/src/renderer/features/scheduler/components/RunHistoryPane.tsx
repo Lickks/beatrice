@@ -348,6 +348,7 @@ export function RunHistoryPane({
                       <RunHistoryCard
                         run={r}
                         agentKind={resolveRunAgent(r)}
+                        nextFireAt={isCurrent && s.status === 'active' ? s.nextFireAt : undefined}
                         sessionReference={r.sessionId ? sessionReferences.get(r.sessionId) : undefined}
                         onDelete={handleDeleteRun}
                         onRestart={handleRestartRun}
@@ -411,6 +412,7 @@ export function RunHistoryPane({
                               <RunHistoryCard
                                 run={r}
                                 agentKind={resolveRunAgent(r)}
+                                nextFireAt={isCurrent && s.status === 'active' ? s.nextFireAt : undefined}
                                 sessionReference={r.sessionId ? sessionReferences.get(r.sessionId) : undefined}
                                 onDelete={handleDeleteRun}
                                 onRestart={handleRestartRun}

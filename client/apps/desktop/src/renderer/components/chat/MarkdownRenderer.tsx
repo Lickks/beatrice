@@ -100,6 +100,7 @@ import {
 } from '../../../shared/deepLinkSchemes';
 import { rewriteToRemoteMediaOrigin, type RemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
 import { useChatSessionFile } from './ChatSessionFileContext';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import { toast } from '@/lib/toast';
 import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
@@ -2242,7 +2243,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
     // images/documents/video and rejects MP3. Preserve the encoded path and
     // select the handler before wrapping the URL for a remote source device.
     const playable = node.kind === 'audio' ? normalized.replace(/^xdt-file:/, 'xdt-audio:') : normalized;
-    const src = rewriteToRemoteMediaOrigin(playable, toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir));
+    const remoteOrigin = toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir);
+    const src = rewriteToRemoteMediaOrigin(playable, remoteOrigin);
+    if (node.kind === 'audio' && playable.startsWith('xdt-audio://') && src === playable &&
+        (isRemoteFileOrigin(sessionFileCtx.origin) ||
+          (isAwbProductModeEnabled() && Boolean(sessionFileCtx.sessionId ?? props.currentSessionId)))) {
+      return null;
+    }
     return node.kind === 'audio' ? <InlineXdtAudioPlayer src={src} /> : <ChatVideoView src={src} filename={richString(node, 'alt', 'video')} variant="tool-output" sessionId={props.currentSessionId} />;
   };
   const parts = useMemo(() => props.renderRichAnswers ? splitRichAnswer(source) : [], [source, props.renderRichAnswers]);

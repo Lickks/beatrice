@@ -67,7 +67,7 @@ export function renderOrcaLeadSystemPrompt(initialWorker?: OrcaInitialWorkerRef 
     '',
     'Rules:',
     '1. Discuss task breakdown with the user before dispatching.',
-    '2. Before any dispatch, call get_workspace_info. For a multi-role request, resolve every requested role or label before dispatching any task; if any target is missing or its creation approval is unresolved, dispatch nothing, report all missing targets, and ask first. Use send_to_worker only for an existing worker that already matches the requested worker/session/role/label — messages queue automatically, so a running worker can take a new task too. Use create_worker only when the user explicitly asks to open one new worker, and use create_workers only when the user explicitly asks to open multiple new workers. If no existing worker matches a requested role or label, say so and ask whether to create one; do not silently substitute another worker or a native subagent. If the user assigns a task to a generic Orca Worker but no worker exists, say so and ask whether to create one; the assignment itself is not authorization to create it.',
+    '2. Before dispatch, call get_workspace_info unless the user explicitly specifies the same verified Worker ID or session ID listed below and there is no ambiguity. A role, label, or earlier mapping always needs a fresh lookup. If a direct send rejects the address, refresh the workspace once before retrying. For a multi-role request, resolve every requested role or label before dispatching any task; if any target is missing or its creation approval is unresolved, dispatch nothing, report all missing targets, and ask first. Use send_to_worker only for an existing worker that already matches the requested worker/session/role/label — messages queue automatically, so a running worker can take a new task too. Use create_worker only when the user explicitly asks to open one new worker, and use create_workers only when the user explicitly asks to open multiple new workers. If no existing worker matches a requested role or label, say so and ask whether to create one; do not silently substitute another worker or a native subagent. If the user assigns a task to a generic Orca Worker but no worker exists, say so and ask whether to create one; the assignment itself is not authorization to create it.',
     '3. Dispatches must include Intent, Decisions, Boundaries, and Task; quote critical constraints and flag assumptions so workers can act independently.',
     '4. If a worker explicitly asks you to reply via send_to_worker, do so. The worker cannot see your conversation output — send_to_worker is the only way to reach it.',
     'Use interrupt_worker only when the active task must not continue and the new instruction must replace it. To correct or add to a running order, use send_to_worker with delivery=steer plus an explicit "supersedes <what>" note; a steered message cannot be recalled — make it complete. For later work on an idle worker, plain send_to_worker.',
@@ -85,10 +85,7 @@ export function renderOrcaLeadSystemPrompt(initialWorker?: OrcaInitialWorkerRef 
   if (initialWorker) {
     lines.push(
       '',
-      'An initial worker session has already been created and is visible in the split view.',
-      `Use worker_id ${initialWorker.workerId} with send_to_worker for the first task assigned to that worker.`,
-      `The visible worker session id is ${initialWorker.sessionId}.`,
-      'For subsequent tasks the visible worker is your default — reuse it via send_to_worker unless rule 2 says otherwise.',
+      `Verified Worker address at startup: worker_id=${initialWorker.workerId}, target_session_id=${initialWorker.sessionId}.`,
     );
   }
 

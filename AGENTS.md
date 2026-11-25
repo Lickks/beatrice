@@ -60,19 +60,13 @@
 - Server 写入 `/data/operators/<user>/`、operator `HOME`、workspace、`state`、`~/.ssh` 时，显式设置 operator 的 UID/GID 和 mode；补一条「root 写入后 operator 可读写」测试，在容器里用 `stat` 验，Claude/cc-mgr 要读的文件从 operator 身份实际读一次
 - 改了用户能用的功能或它背后的接口，同步改两处：一是对应的 MCP 工具，包括工具名、参数 schema、描述，以及 `list_tools` 一并下发的规则；二是 `beatrice_helper` 给模型讲 Beatrice 有什么功能的能力清单 `client/packages/lizi-mcps/src/xdt-helper/capabilities.ts`。功能下线或在产品模式里被藏掉的，两处都删掉。数字员工的团队任务工具在 `server/control-plane/awb_cp/team/tools.py`，跟着团队接口一起改
 
-## 行为验收用例
+## 研发工作流
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。开发验证、上线回归和验收轮的客户端端到端测试都在测试服务器01（227）跑，按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)选层。[验收轮 Skill](.agents/skills/beatrice-acceptance-round/SKILL.md) 只跑上一轮之后新增或改动的 lab 和桌面用例，再给用户一张验收清单。push 只跑清单门禁。整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。
-
-- 完成标准：相关单测通过、本次新增 / 改动的用例已写好入库、已 push。收尾汇报写清这些用例编号，以及用户在验收轮之后去哪儿验、该看到什么
-- Server / 管理端用 227 的 lab；跨平台桌面用例在 227 用 Linux Electron，Windows 原生用例在测试服务器的 Windows 虚拟机验证。客户端和 lab 对齐到同一提交。远程环境不可用就记录用例、阻塞原因和恢复条件，禁止启动或重启用户本机 `Beatrice-dev` 兜底。见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)。
-- 改到 `server/**`（含 admin-ui、`libexec` 脚本）：push 后 lab 不会自动更新，客户端新、节点旧时功能可能静默不出现。收尾汇报第一句写清这个功能现在在 lab 上能不能用；用户要马上测，就用下文的 `lab_deploy.sh` 重建，确认节点已是新代码、功能的前置配置满足后，再让用户测
-- 新功能、修 bug：每个行为只在一层测，能往下放就往下放（单测、组件测试优先），选层按[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。要写端到端用例的，先在清单加行（不用等用户拍板）、标上「为什么下层测不到」（标签见清单开头，`check_cases.py` push 时查），再写用例、再改代码
-- 已入库用例随行为变更直接改期望和步骤，不用等用户确认，收尾汇报写明改了哪些；不为凑绿 skip、删掉或放宽断言
-- 227 的客户端端到端测试和 lab 用例共用 lab 锁。lab 平时停在最新的 `Beatrice`；验别的分支时，整段持锁部署、验证并切回。手动跑时带 `ACC_LOCK_OWNER=<会话标题>`，排队时能看到谁在占用。exit 75 表示「没跑」。锁占用时排队，保留持有者的锁。本机开发版的重启与交互式走查走 `dev_lock.sh`。
-- 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
-- 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
-- 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常
+- **Team（默认）**。数字员工按[研发测试说明](docs/guides/研发测试说明.md)接任务，在任务卡回填方案和验证结果，由工作流交接提测、批测和验收。
+- **Solo**。在当前会话出方案，经用户批准后实施，按[测试规范](docs/guides/测试规范.md)验证，再按本仓 worktree 规则提交、推送并汇报。日常改动跑相关局部检查，达到 L3 / L4 条件时才跑 227 端到端。
+- 两种模式的新增或改动用例按[测试规范](docs/guides/测试规范.md#31-验收用例的三条要求)入库。收尾写实际验证结果，有新增或变更的验收用例才列编号，未执行的写清阻塞原因和恢复条件。
+- 改到 `server/**`（含 admin-ui、`libexec` 脚本）后，收尾写明该功能当前能否在 lab 使用。用户要求马上验时，按[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)部署并核对版本和前置配置。
+- 定时和手动验收按[验收轮 Skill](.agents/skills/beatrice-acceptance-round/SKILL.md)及[远程测试机手册](docs/guides/开发手册-远程测试机.md)执行。
 
 ## 分支
 
@@ -96,7 +90,6 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
 - 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck`（`desktop` 除外，只跑相关单测）→ rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
-- 端到端验证在测试服务器检出已推送的提交后跑，按 lab 锁排队。
 - 交互式桌面 UI 走查用仓库 skill [`beatrice-desktop-drive`](.agents/skills/beatrice-desktop-drive/SKILL.md)（`acceptance/desktop/drive.mjs`，Playwright `connectOverCDP` 附着 dev 实例），不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
 ## 在哪跑
@@ -130,7 +123,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`（`shell: 'gitbash'`）跑[本地启动手册 2.1](docs/guides/开发手册-本地启动.md#21-启动) 的包装命令，等日志出现 `registering maker:* IPC handlers` 再让用户验收
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）
 - 要复现生产链路时用 `devtest` 账号、只开新会话
-- **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，见「行为验收用例」）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断
+- **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，按《测试规范》选层）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断
 
 ## 查 Cindy 原版
 

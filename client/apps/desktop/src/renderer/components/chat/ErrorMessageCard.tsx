@@ -25,6 +25,7 @@ import {
 } from '../../../shared/modelUnavailableError';
 import { decodeRemoteErrorMessage, remoteErrorI18nKey } from '../../lib/makerChatStore';
 import { errorReasonI18nKeyFor } from './errorReasonI18n';
+import { renderProviderErrorExplanation } from './ProviderErrorExplanation';
 
 export function ErrorMessageCard({
   message,
@@ -74,6 +75,7 @@ export function ErrorMessageCard({
       key={`${reason ?? ''}:${kind}`}
       className="p-2"
       message={text}
+      description={kind === 'reply-error' && !quotaHint ? renderProviderErrorExplanation(message, text, t) : null}
       details={showRawToggle ? message : undefined}
       data-testid="error-message-card"
     />

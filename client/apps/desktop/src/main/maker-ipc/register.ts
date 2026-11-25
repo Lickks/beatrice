@@ -57,6 +57,7 @@ import {
   applyScheduledModelSelection,
   createScheduledModelScope,
   restoresWithoutRuntimeChange,
+  ScheduledModelSelectionBusyError,
   type ScheduledModelSelection,
   type ScheduledModelSelectionLease,
 } from './scheduledModelSelection.js';
@@ -271,6 +272,7 @@ import { buildReviewSessionTitle } from '../reviewer/reviewSessionTitle.js';
 import {
   CONTINUE_AFTER_ERROR_PROMPT,
   UI_ACTION_TRIGGER_PREFIX,
+  syntheticTriggerKindFromContent,
 } from '@cindy/maker-shared/synthetic-trigger';
 import { buildReviewFollowUpMessage, buildReviewInputSummary } from '../reviewer/reviewFollowUp.js';
 import {
@@ -2972,7 +2974,11 @@ function settlePendingCredentialSwitch(sessionId: string, source: string): void 
 let refreshRemoteCodexMcpOnTurnSettledHolder: ((sessionId: string) => void) | null = null;
 let deferredCodexRestartHolder: DeferredCodexRestartService | null = null;
 let pendingAgentSwitchApplyHolder:
-  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection, scheduledModelOverride?: boolean) => Promise<{ release: () => void; selection?: ScheduledModelSelection; restore?: () => Promise<void> }>) | null = null;
+  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection, scheduledModelOverride?: boolean, requireSettled?: boolean) => Promise<{ release: () => void; selection?: ScheduledModelSelection; restore?: () => Promise<void> }>) | null = null;
+let hasPendingAgentSwitchForScheduling: ((sessionId: string) => boolean) | null = null;
+export function isScheduledTargetSwitchPending(sessionId: string): boolean {
+  return hasPendingAgentSwitchForScheduling?.(sessionId) ?? false;
+}
 let cancelPendingAgentSwitchHolder: ((sessionId: string) => void) | null = null;
 let preserveScheduledModelPreferencesHolder: ((sessionId: string) => Promise<() => Promise<void>>) | null = null;
 let recordDispatchedModelHolder: ((sessionId: string, clientId: string) => void) | null = null;
@@ -3211,15 +3217,17 @@ export function acquirePendingAgentSwitchForDirectSend(
 ): Promise<ScheduledModelSelectionLease>;
 export function acquirePendingAgentSwitchForDirectSend(
   sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection, scheduledModelOverride?: boolean,
+  requireSettled?: boolean,
 ): Promise<(() => void) | ScheduledModelSelectionLease>;
 export async function acquirePendingAgentSwitchForDirectSend(
   sessionId: string,
   signal?: AbortSignal,
   selection?: ScheduledModelSelection,
   scheduledModelOverride?: boolean,
+  requireSettled?: boolean,
 ): Promise<(() => void) | ScheduledModelSelectionLease> {
   if (selection && !pendingAgentSwitchApplyHolder) throw new Error('Scheduled model selection is not initialized');
-  const lease = await pendingAgentSwitchApplyHolder?.(sessionId, signal, selection, scheduledModelOverride);
+  const lease = await pendingAgentSwitchApplyHolder?.(sessionId, signal, selection, scheduledModelOverride, requireSettled);
   if (!selection) return lease?.release ?? (() => {});
   if (!lease?.selection) {
     lease?.release();
@@ -4186,6 +4194,15 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
     }),
   );
 
+  const usageOwner = captureDataOwnerBroadcastScope();
+  const usageOwnerIsCurrent = () => isDataOwnerBroadcastScopeCurrent(usageOwner) &&
+    !isAppSessionBoundaryPending();
+
+  function writeUsageIfCurrent<Args extends unknown[], Result>(
+    write: (...args: Args) => Result, ...args: Args
+  ): Result | undefined {
+    if (usageOwnerIsCurrent()) return write(...args);
+  }
   // 转发事件到所有 window。interaction_dismissed 单独走专用 channel,
   // 让 renderer chat store 不必扫所有 vendor-raw 找它。
   registration.disposers.push(
@@ -5258,7 +5275,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             // 订阅轮打 #billing=subscription 标记(Claude 订阅:Anthropic 模型 + cost=0),
             // 或 bridge 订阅轮(chatgpt// xai/ 前缀,source==='subscription');两类均需触发
             // rebroadcastTodaySpend 刷新首页仪表盘。
-            const modelUsageWrites: Promise<unknown>[] = [];
+            const modelUsageWrites: Array<Promise<unknown> | undefined> = [];
             let hasSubscriptionValueRow = false;
             for (const m of perModel) {
               const isClaudeSubscriptionValueRow =
@@ -5268,7 +5285,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               if (isClaudeSubscriptionValueRow || isBridgeSubscriptionRow)
                 hasSubscriptionValueRow = true;
               modelUsageWrites.push(
-                recordModelTurnUsage({
+                writeUsageIfCurrent(recordModelTurnUsage, {
                   agentKind: 'claude-code',
                   model: isClaudeSubscriptionValueRow
                     ? claudeSubscriptionUsageModelKey(m.model)
@@ -5287,7 +5304,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             // recordTurnSpend。等模型行落库后重广播今日 spend 快照,通知已打开的首页
             // 仪表盘刷新(对齐 codex 订阅轮的 rebroadcastCodexTodayUsage)。
             if ((hasSubscriptionValueRow || estimatedTurnMoney) && !turnMoney) {
-              void Promise.allSettled(modelUsageWrites).then(() => rebroadcastTodaySpend());
+              void Promise.allSettled(modelUsageWrites).then(() => writeUsageIfCurrent(rebroadcastTodaySpend));
             }
             if (turnMoney && turnMoney.amount > 0) {
               // 保留 #216 的 token/cache 明细随费用落库 (MessageActionBar tooltip)。
@@ -5301,17 +5318,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 claudeGenerationDurationMs,
                 claudeTurnDurationMs,
               );
-              recordTurnSpend(turnMoney);
-              recordSessionTurnSpend(session.id, turnMoney);
+              writeUsageIfCurrent(recordTurnSpend, turnMoney);
+              writeUsageIfCurrent(recordSessionTurnSpend, session.id, turnMoney);
               // per-message 维度优先挂 assistant；纯 tool turn 则按 scheduler runId 直接归因。
-              const changedScheduleId = await recordSchedulerTurnCost({
+              const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
                 sessionId: session.id,
                 clientId: turnAssistantPersistId,
                 money: turnMoney,
                 turnUsageDetails,
                 turnOrigin: event.turnOrigin,
               });
-              if (changedScheduleId) broadcastSchedulerChanged(changedScheduleId);
+              if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
             } else if (turnAssistantPersistId) {
               // 无真实计费轮的「本轮价值」估算,挂到消息(isEstimate:true,chip 的
               // "本会话价值"由 useSessionEstimatedValue 汇总),不进 daily_spend /
@@ -5355,18 +5372,18 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 claudeTurnDurationMs,
               );
               if (turnEstimatedValue && turnEstimatedValue.amount > 0) {
-                const changedScheduleId = await recordSchedulerTurnCost({
+                const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   money: turnEstimatedValue,
                   turnUsageDetails,
                   turnOrigin: event.turnOrigin,
                 });
-                if (changedScheduleId) broadcastSchedulerChanged(changedScheduleId);
+                if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
               } else {
                 // 真实计费与订阅估值都拿不到(典型:网关目录整体不下发价格、模型不在价表)
                 // —— 钱没有,但 token 明细是算好的,落下来让 UI 退回显示本轮 token。
-                await recordTurnUsageOnMessage({
+                await writeUsageIfCurrent(recordTurnUsageOnMessage, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   turnUsageDetails,
@@ -5399,7 +5416,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             // 算不出来,UI 那一格据此退回显示 token 而不是空着。
             const recordUsageOnly = async () => {
               if (!turnAssistantPersistId) return;
-              await recordTurnUsageOnMessage({
+              await writeUsageIfCurrent(recordTurnUsageOnMessage, {
                 sessionId: session.id,
                 clientId: turnAssistantPersistId,
                 turnUsageDetails,
@@ -5438,28 +5455,28 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             }
             const ledgerCurrency = (await getGatewayAccountCurrency()) ?? currentLedgerCurrency();
             const money = usdToLedgerCurrency(rawDelta, ledgerCurrency);
-            recordTurnSpend(money);
-            recordSessionTurnSpend(session.id, money);
-            const changedScheduleId = await recordSchedulerTurnCost({
+            writeUsageIfCurrent(recordTurnSpend, money);
+            writeUsageIfCurrent(recordSessionTurnSpend, session.id, money);
+            const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
               sessionId: session.id,
               clientId: turnAssistantPersistId,
               money,
               turnUsageDetails,
               turnOrigin: event.turnOrigin,
             });
-            if (changedScheduleId) broadcastSchedulerChanged(changedScheduleId);
+            if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
           })();
         }
         // 与 spend 记账并列的另一个 turn-done side-effect: 刷新 Claude 账号月度配额
         // (LiteLLM /v2/user/info)。fire-and-forget, 模块内 2s 超时 + 10s 节流。
         // 故意放在 cumulative 块外面: spend 走 turn delta, 配额走 HTTP API, 两件事独立;
         // 但仍在 done && claude-code 的 if 内, 不要每个事件都打一次。
-        void triggerClaudeAccountUsageRefresh();
+        void writeUsageIfCurrent(triggerClaudeAccountUsageRefresh);
         // chatgpt/ 订阅轮: 额外触发 ChatGPT wham 额度刷新(与 codex 同一 ChatGPT 账户),让底部
         // chip 的订阅额度实时更新 —— bridge 轮不产生 codex account_usage 事件,须主动触发。
         void modelPromise
           .then((m) => {
-            if (m && m.startsWith(CHATGPT_MODEL_PREFIX)) triggerCodexAccountUsageRefresh();
+            if (m && m.startsWith(CHATGPT_MODEL_PREFIX)) writeUsageIfCurrent(triggerCodexAccountUsageRefresh);
           })
           .catch(() => {
             /* 模型解析失败: 跳过, 非致命 */
@@ -5467,7 +5484,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // Claude 订阅账号余量 (oauth/usage 端点) 同理 turn-done 触发一次 —— 节流 (180s) /
         // 429 退避 / 未连订阅 no-op 都在 reader 内部; turn 内的实时刷新由 proxy 旁路读
         // unified headers 兜住, 这里只负责把 scoped 分模型窗口等端点独有数据拉新。
-        triggerClaudeSubscriptionUsageRefresh();
+        writeUsageIfCurrent(triggerClaudeSubscriptionUsageRefresh);
       }
       // Codex done 事件: 记 today token 累计 (替代老 registerCodexIpc 里的 recordCodexTurnUsage 接入点)。
       // codex/index.ts 在 turn.completed 时把 SDK usage 翻成 camelCase 塞进 done.data.usage, 这里直接转给 broadcaster。
@@ -5487,7 +5504,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           descendantUsage?: unknown;
         } | undefined;
         const usage = eventData?.usage;
-        if (usage) recordCodexTurnUsage(usage);
+        if (usage) writeUsageIfCurrent(recordCodexTurnUsage, usage);
         // 按模型记账: codex done.data.usage 是 **per-turn 增量语义** (maker-core
         // codexDoneUsage 契约: promptTokens=本 turn 未命中输入, completionTokens=输出+推理
         // 合并, cachedTokens=命中缓存; 整 turn 没收到 tokenUsage/updated 时全 0)。
@@ -5528,7 +5545,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           const totalCacheCreationTokens = cacheCreationTokens + descendantUsage.reduce(
             (sum, entry) => sum + (Number(entry.cacheCreationTokens) || 0), 0,
           );
-          void recordSessionTurnTokens(
+          void writeUsageIfCurrent(recordSessionTurnTokens,
             session.id,
             totalPromptTokens + totalCompletionTokens + totalCachedTokens + totalCacheCreationTokens,
           );
@@ -5636,8 +5653,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               );
             }
             await Promise.all([...modelUsageRows.entries()].map(([model, row]) =>
-              recordModelTurnUsage({ agentKind: 'codex', model, ...row }),
-            )).finally(() => rebroadcastCodexTodayUsage());
+              writeUsageIfCurrent(recordModelTurnUsage, { agentKind: 'codex', model, ...row }),
+            )).finally(() => writeUsageIfCurrent(rebroadcastCodexTodayUsage));
 
             // Codex SDK 不报 $, 用价格表折算。普通模型 + oauth(订阅)显示为 token 价值;api 模式和 codex/
             // 折扣模型走 gateway API, 显示为 API cost。远端 Codex 由远端 daemon
@@ -5659,7 +5676,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             });
             const recordCodexUsageOnly = async () => {
               if (!turnAssistantPersistId) return;
-              await recordTurnUsageOnMessage({
+              await writeUsageIfCurrent(recordTurnUsageOnMessage, {
                 sessionId: session.id,
                 clientId: turnAssistantPersistId,
                 turnUsageDetails,
@@ -5701,7 +5718,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               // are value estimates and daily_model_usage cannot preserve RegionalMoney.kind, so
               // writing them into #billing=api would later reconstruct an estimate as actual cost.
               if (!isSubscriptionValue && money && price?.source === 'gateway') {
-                await recordModelTurnUsage({
+                await writeUsageIfCurrent(recordModelTurnUsage, {
                   agentKind: 'codex',
                   model: modelUsageKey,
                   money,
@@ -5714,17 +5731,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               if (money && money.amount > 0) {
                 const isActualApiCost = !isSubscriptionValue && price?.source === 'gateway';
                 if (isActualApiCost) {
-                  void recordTurnSpend(money);
-                  void recordSessionTurnSpend(session.id, money);
+                  void writeUsageIfCurrent(recordTurnSpend, money);
+                  void writeUsageIfCurrent(recordSessionTurnSpend, session.id, money);
                 }
-                const changedScheduleId = await recordSchedulerTurnCost({
+                const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   money,
                   turnUsageDetails,
                   turnOrigin: event.turnOrigin,
                 });
-                if (changedScheduleId) broadcastSchedulerChanged(changedScheduleId);
+                if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
               } else {
                 await recordCodexUsageOnly();
               }
@@ -5750,12 +5767,12 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 model.startsWith('codex/') ||
                 (sessionProvider === 'xd' && hasGatewayKey))
             ) {
-              void triggerClaudeAccountUsageRefresh();
+              void writeUsageIfCurrent(triggerClaudeAccountUsageRefresh);
             }
           })
           .catch(() => {
             if (sessionProvider === 'xd' && readClaudeApiKey()) {
-              void triggerClaudeAccountUsageRefresh();
+              void writeUsageIfCurrent(triggerClaudeAccountUsageRefresh);
             }
           });
       }
@@ -5784,7 +5801,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             tokens.outputTokens +
             tokens.cacheReadTokens +
             tokens.cacheCreateTokens;
-          void recordSessionTurnTokens(session.id, totalTokens);
+          void writeUsageIfCurrent(recordSessionTurnTokens, session.id, totalTokens);
           void (async () => {
             let turnModel = 'unknown';
             try {
@@ -5823,7 +5840,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             const modelUsageKey = isSubscriptionValue
               ? piSubscriptionUsageModelKey(pricingModel)
               : pricingModel;
-            await recordModelTurnUsage({
+            await writeUsageIfCurrent(recordModelTurnUsage, {
               agentKind: 'pi',
               model: modelUsageKey,
               inputTokensDelta: tokens.inputTokens,
@@ -5831,7 +5848,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               cacheReadTokensDelta: tokens.cacheReadTokens,
               cacheCreateTokensDelta: tokens.cacheCreateTokens,
             });
-            void rebroadcastTodaySpend();
+            void writeUsageIfCurrent(rebroadcastTodaySpend);
 
             try {
               // 自定义(source:'user')provider——本地 Ollama / 用户自付费兼容端点——即便
@@ -5861,7 +5878,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 if (!isSubscriptionValue) {
                   // token 已在上方入库；这里只补真实 API/gateway 费用，
                   // 避免重复累加 token。订阅价值则由 #billing=subscription 读时估算。
-                  await recordModelTurnUsage({
+                  await writeUsageIfCurrent(recordModelTurnUsage, {
                     agentKind: 'pi',
                     model: modelUsageKey,
                     money,
@@ -5870,19 +5887,19 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                     cacheReadTokensDelta: 0,
                     cacheCreateTokensDelta: 0,
                   });
-                  void recordTurnSpend(money);
-                  void recordSessionTurnSpend(session.id, money);
+                  void writeUsageIfCurrent(recordTurnSpend, money);
+                  void writeUsageIfCurrent(recordSessionTurnSpend, session.id, money);
                 }
-                const changedScheduleId = await recordSchedulerTurnCost({
+                const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   money,
                   turnUsageDetails,
                   turnOrigin: event.turnOrigin,
                 });
-                if (changedScheduleId) broadcastSchedulerChanged(changedScheduleId);
+                if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
               } else if (turnAssistantPersistId && turnUsageDetails) {
-                await recordTurnUsageOnMessage({
+                await writeUsageIfCurrent(recordTurnUsageOnMessage, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   turnUsageDetails,
@@ -5891,7 +5908,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             } catch {
               // 价格读取失败不能连带丢失 token/cache 事实。
               if (turnAssistantPersistId && turnUsageDetails) {
-                await recordTurnUsageOnMessage({
+                await writeUsageIfCurrent(recordTurnUsageOnMessage, {
                   sessionId: session.id,
                   clientId: turnAssistantPersistId,
                   turnUsageDetails,
@@ -5900,11 +5917,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             }
 
             if (effectiveProvider === 'openai') {
-              triggerCodexAccountUsageRefresh();
+              writeUsageIfCurrent(triggerCodexAccountUsageRefresh);
             } else if (effectiveProvider === 'anthropic') {
-              triggerClaudeSubscriptionUsageRefresh();
+              writeUsageIfCurrent(triggerClaudeSubscriptionUsageRefresh);
             } else if (effectiveProvider === 'xd' || effectiveProvider == null) {
-              void triggerClaudeAccountUsageRefresh();
+              void writeUsageIfCurrent(triggerClaudeAccountUsageRefresh);
             }
             // xAI 没有独立订阅窗口端点；Responses bridge 从响应 headers 实时更新
             // useXaiRateLimit 消费的快照，无需额外网络请求。
@@ -7597,7 +7614,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     markPhase('providerModels');
     await applyPersistedReviewMode(o);
     await assertCurrent?.();
-    const didInjectOrcaInstructions = o.reviewMode === true ? false : applyOrcaInstructions(o);
+    const didInjectOrcaInstructions = o.reviewMode === true ? false : await applyOrcaInstructions(o);
     const didInjectProjectContext =
       o.reviewMode === true ? false : await applyProjectContextInjection(o);
     await assertCurrent?.();
@@ -9672,7 +9689,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const scopeId = await scheduledModelScope.begin(sessionId);
     return scopeId ? restoreAtRunEnd(sessionId, scopeId) : async () => {};
   };
-  pendingAgentSwitchApplyHolder = async (sessionId, signal, selection, scheduledModelOverride) => {
+  hasPendingAgentSwitchForScheduling = (sessionId) => Boolean(agentSwitchDeps.pendingSwitches?.get(sessionId));
+  pendingAgentSwitchApplyHolder = async (sessionId, signal, selection, scheduledModelOverride, requireSettled) => {
     const release = await acquireSendToSessionLock(sessionId);
     try {
       // An automation with a model override goes straight to its own route. Restoring
@@ -9682,6 +9700,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         bootstrapAfterSwitch: true,
         signal,
       });
+      if (requireSettled && !selection && !scheduledModelOverride && agentSwitchDeps.pendingSwitches?.get(sessionId)) {
+        throw new ScheduledModelSelectionBusyError('The task’s model switch has not settled');
+      }
       let resolvedSelection: ScheduledModelSelection | undefined;
       let scheduledScopeId: string | undefined;
       if (selection) {
@@ -12739,7 +12760,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           .where(and(eq(messages.sessionId, sessionId), eq(messages.clientId, clientId),
             eq(messages.role, 'user'), isNull(messages.rewindAt))).limit(1);
         // Hidden coordination/routine inputs must not leak a visible model boundary.
-        if (!input || input.content.startsWith(UI_ACTION_TRIGGER_PREFIX)) return;
+        if (!input || syntheticTriggerKindFromContent(input.content)) return;
         await recordTurnModelChange(current, {
           readPrevious: async () => {
             const [previous] = await db.select({ meta: messages.agentMeta }).from(messages)

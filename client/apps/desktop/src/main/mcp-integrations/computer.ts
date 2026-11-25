@@ -3034,12 +3034,16 @@ export function resetComputerDriverUpdateStateForTests(): void {
   driverUpdateCheckLastFetchAt = 0;
 }
 
+type DriverUpdateProbe = Omit<ComputerDriverUpdateCheck, 'updating'> & {
+  unavailableVerifiedTarget?: string;
+};
+
 /** 真正执行一次「本地版本 + 上游 releases」的检查,无缓存语义。 */
 async function fetchDriverUpdateCheck(
   fetchImpl: typeof fetch,
   excludedVersions: ReadonlySet<string> = new Set(),
   knownVerifiedTarget: string | null = null,
-): Promise<Omit<ComputerDriverUpdateCheck, 'updating'>> {
+): Promise<DriverUpdateProbe> {
   let currentVersion: string | null = null;
   try {
     currentVersion = extractDriverSemver(await readDriverVersion());
@@ -3051,6 +3055,7 @@ async function fetchDriverUpdateCheck(
     return { currentVersion: null, latestVersion: null, updateAvailable: false };
   }
 
+  let unavailableVerifiedTarget: string | undefined;
   try {
     const headers = getCuaDriverGithubHeaders();
     // 全量 driver tag(matching-refs 按前缀过滤,常规单页拿全;分页仅防御
@@ -3081,7 +3086,13 @@ async function fetchDriverUpdateCheck(
         .filter((version): version is string => version !== null),
     )].sort((a, b) => compareSemver(b, a));
     const latestTagVersion = versions[0] ?? null;
-    const newerCandidates = versions.filter((version) =>
+    // The tag listing and the release by tag can disagree while publishing or
+    // withdrawing an asset. Check a cached offer against its own release before
+    // discarding it, even when that tag is absent from the listing.
+    const candidates = knownVerifiedTarget && !versions.includes(knownVerifiedTarget)
+      ? [...versions, knownVerifiedTarget].sort((a, b) => compareSemver(b, a))
+      : versions;
+    const newerCandidates = candidates.filter((version) =>
       compareSemver(currentVersion, version) < 0 && !excludedVersions.has(version));
 
     if (newerCandidates.length === 0) {
@@ -3109,7 +3120,12 @@ async function fetchDriverUpdateCheck(
         }
         throw err;
       }
-      if (!release) continue;
+      if (!release) {
+        if (candidateVersion === knownVerifiedTarget) {
+          unavailableVerifiedTarget = candidateVersion;
+        }
+        continue;
+      }
 
       // 后台刷新若无法重新核实已知目标,不能用更旧候选覆盖它;首次检查仍可回退。
       if (
@@ -3124,7 +3140,12 @@ async function fetchDriverUpdateCheck(
     }
 
     if (hadTransientProbeFailure) {
-      return { currentVersion, latestVersion: null, updateAvailable: false };
+      return {
+        currentVersion,
+        latestVersion: null,
+        updateAvailable: false,
+        ...(unavailableVerifiedTarget && { unavailableVerifiedTarget }),
+      };
     }
 
     // API 请求均成功但没有可安装的新版本:用当前已安装版本覆盖旧缓存。
@@ -3143,6 +3164,7 @@ async function fetchDriverUpdateCheck(
         latestVersion: null,
         updateAvailable: false,
         checkError: { kind: 'rate_limited' },
+        ...(unavailableVerifiedTarget && { unavailableVerifiedTarget }),
       };
     }
     logger.debug('cua-driver update check failed', {
@@ -3153,6 +3175,7 @@ async function fetchDriverUpdateCheck(
       latestVersion: null,
       updateAvailable: false,
       checkError: { kind: 'network' },
+      ...(unavailableVerifiedTarget && { unavailableVerifiedTarget }),
     };
   }
 }
@@ -3164,8 +3187,12 @@ async function fetchDriverUpdateCheck(
  */
 function commitDriverUpdateCheck(
   result: Omit<ComputerDriverUpdateCheck, 'updating'>,
+  unavailableVerifiedTarget?: string,
 ): void {
-  if (result.latestVersion !== null || result.currentVersion === null || !cachedDriverUpdateCheck) {
+  if (unavailableVerifiedTarget && cachedDriverUpdateCheck?.latestVersion === unavailableVerifiedTarget) {
+    cachedDriverReleaseAssets = [];
+    cachedDriverUpdateCheck = result;
+  } else if (result.latestVersion !== null || result.currentVersion === null || !cachedDriverUpdateCheck) {
     cachedDriverUpdateCheck = result;
   } else {
     cachedDriverUpdateCheck = {
@@ -3196,11 +3223,11 @@ function startDriverUpdateCheck(fetchImpl: typeof fetch): Promise<Omit<ComputerD
       ? cachedDriverUpdateCheck.latestVersion
       : null;
     const pending: Promise<Omit<ComputerDriverUpdateCheck, 'updating'>> = fetchDriverUpdateCheck(fetchImpl, new Set(), knownVerifiedTarget)
-      .then((result) => {
+      .then(({ unavailableVerifiedTarget, ...result }) => {
         const completed = completedDriverUpdateCheck(result);
         // An installation can invalidate a check that started against the old binary.
         if (driverUpdateCheckInFlight === pending) {
-          commitDriverUpdateCheck(completed);
+          commitDriverUpdateCheck(completed, unavailableVerifiedTarget);
           return cachedDriverUpdateCheck!;
         }
         // Existing callers must also receive the post-install state, not only

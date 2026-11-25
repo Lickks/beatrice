@@ -708,6 +708,36 @@ def test_runtime_recovery_resumes_once_then_retires_a_session_that_breaks_again(
         assert x.runs._prior_session(s, manual)["session_id"] is None
 
 
+def test_codex_connection_failure_retries_only_before_dispatch_and_keeps_original_session() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).engine = "codex"
+    finish(h, enqueue(h, x)["run_id"], "codex-thread-1")
+    run_id = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    assert poll(h)[0]["run"]["resume"]["session_id"] == "codex-thread-1"
+    node(h, f"runs/{run_id}/start", {"work_dir": "/w"})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "runtime_offline", "session_id": "codex-thread-1",
+                                     "error": "codex unavailable before dispatch"})
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).retired_session_id is None
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).one()
+        retry_id = retry.id
+        retry.fire_at = None
+        retry.status = "queued"
+
+    resumed = poll(h)[0]["run"]
+    assert resumed["run_id"] == retry_id and resumed["resume"]["session_id"] == "codex-thread-1"
+    node(h, f"runs/{retry_id}/start", {"work_dir": "/w"})
+    node(h, f"runs/{retry_id}/fail", {"failure_reason": "codex_dispatch_unconfirmed",
+                                       "session_id": "codex-thread-1", "error": "codex disconnected after send"})
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, retry_id).status == "failed"
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == retry_id).count() == 0
+    assert not poll(h)
+
+
 def test_dispatch_carries_a_fresh_prompt_for_when_the_node_cannot_resume() -> None:
     """有可续接的会话时同时下发不带续接的完整提示词（含「上下文没带过来」的说明），节点在目录对不上时改用它；没有会话时两份一样。"""
     h = TeamHarness()

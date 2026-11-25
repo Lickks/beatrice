@@ -2,8 +2,9 @@
 // entries, so it is node:test (not vitest) and opens Electron; it is not part of test:unit.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -55,6 +56,25 @@ before(async () => {
 });
 after(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+test('scratch sweep removes an exited owner and preserves legacy and live previews', async () => {
+  const { sweepUiCheckScratch } = await import('./run.mjs');
+  const scratchRoot = path.join(dir, 'scratch-sweep');
+  const exited = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  const { pid } = exited;
+  await once(exited, 'exit');
+  assert.ok(pid);
+  const stale = path.join(scratchRoot, `cindy-ui-check-${pid}-abcdef`);
+  const live = path.join(scratchRoot, `cindy-ui-check-${process.pid}-abcdef`);
+  const legacy = path.join(scratchRoot, 'cindy-ui-check-abcdef');
+  const unrelated = path.join(scratchRoot, `unrelated-${pid}-abcdef`);
+  await Promise.all([stale, live, legacy, unrelated].map(folder => mkdir(folder, { recursive: true })));
+
+  await sweepUiCheckScratch(scratchRoot);
+
+  assert.equal(existsSync(stale), false);
+  assert.ok([live, legacy, unrelated].every(existsSync));
 });
 
 test('one run reports each failure kind on its own variant', async () => {

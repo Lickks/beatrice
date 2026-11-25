@@ -116,12 +116,16 @@ function catalogModelFor(
 export async function restoreSessionForGoal(
   sessionId: string,
   deps: RestoreGoalSessionDeps,
+  requireNativeResume = false,
 ): Promise<SessionLike | undefined> {
   const live = deps.maker.getSession(sessionId);
   // A failed close leaves the Session in Maker's live map with status=error.
   // Do not hand that poisoned object back to Goal: Maker.createSession owns the
   // retry-close-then-rebuild boundary for this exact state.
-  if (live && live.getStatus?.() !== 'error') {
+  if (live?.isRuntimeRetired?.()) {
+    requireNativeResume = true;
+    await withRehydrateCloseSuppressed(sessionId, () => deps.maker.closeSession(sessionId));
+  } else if (live && live.getStatus?.() !== 'error') {
     if (!(await goalLiveModelIsStale(sessionId, live, deps))) return live;
     // 与普通发送同一条对账（awb/sessionModelStale.ts）：用户在目标运行中切了模型、或模型已下架，
     // 活会话还拿着旧模型。关掉它，落到下面按表里模型重建（resume 从 Server 恢复历史）。
@@ -156,6 +160,7 @@ export async function restoreSessionForGoal(
           providerId: providerId ?? 'awb-server',
           // meta 缺失时模型只能从会话行取;行里没有就按引擎用 Server 的建库默认。
           model: catalogModelFor(agentKind, workingDir, row?.model?.trim() || defaultModelFor(agentKind), deps),
+          ...(requireNativeResume && agentKind === 'codex' ? { requireNativeResume: true } : {}),
           resumeSessionId: await resolveAwbResumeIdForEngine(
             agentKind,
             sessionId,
@@ -199,6 +204,7 @@ export async function restoreSessionForGoal(
       permissionMode: meta.permissionMode,
       fastMode: meta.fastMode,
       resumeSessionId,
+      ...(requireNativeResume && meta.agentKind === 'codex' ? { requireNativeResume: true } : {}),
       remoteHostId: meta.remoteHostId,
       // A persisted null explicitly selects the Beatrice default route for Pi;
       // only a missing row has no route value to pass through. Do not use

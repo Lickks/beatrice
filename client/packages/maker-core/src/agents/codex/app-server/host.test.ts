@@ -1503,3 +1503,44 @@ describe('AppServerHost account rate limit fan-out', () => {
   });
 });
 
+
+describe('replacement Codex thread subscriptions', () => {
+  it.each([true, false])('fences the old unsubscribe only when the replacement takes ownership (%s)', async (accepted) => {
+    const transport = new NotificationTransport();
+    const host = new AppServerHost({
+      createTransport: () => transport,
+      logger,
+      clientInfo: { name: 'beatrice-test', version: '0.0.0' },
+    });
+    await host.ensureStarted();
+    const old = host.subscribeThread('thread-id', {});
+    const originalWrite = transport.writeLine.bind(transport);
+    let resumeId: number | undefined;
+    transport.writeLine = async (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'thread/resume') {
+        transport.lines.push(line);
+        resumeId = msg.id;
+        return;
+      }
+      await originalWrite(line);
+    };
+    const replacement = host.request('thread/resume', { threadId: 'thread-id' },
+      { timeoutMs: 1_000, replacesThreadSubscription: true });
+    const result = accepted ? expect(replacement).resolves.toBeDefined()
+      : expect(replacement).rejects.toThrow('native resume rejected');
+    await vi.waitFor(() => expect(resumeId).toBeDefined());
+    const released = old.release({ guardResume: true });
+    const unsubscribeCount = () => transport.lines.filter(
+      (line) => JSON.parse(line).method === 'thread/unsubscribe',
+    ).length;
+    expect(unsubscribeCount()).toBe(0);
+    transport.emit(accepted
+      ? { id: resumeId, result: { thread: { id: 'thread-id' } } }
+      : { id: resumeId, error: { code: -32000, message: 'native resume rejected' } });
+    await result;
+    await released;
+    expect(unsubscribeCount()).toBe(accepted ? 0 : 1);
+    await host.shutdown();
+  });
+});
