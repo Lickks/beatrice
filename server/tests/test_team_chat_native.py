@@ -1103,3 +1103,33 @@ def test_fork_explicitly_shares_only_the_selected_inline_media_blobs():
             .where(tm.TeamChatMessage.chat_id == target)).all()
         assert [(binding.blob_id, binding.embedded) for binding in bindings] == [(visible_id, True)]
         assert unreferenced_id not in {binding.blob_id for binding in bindings}
+
+
+@pytest.mark.parametrize("source_project", [None, "tpj"])
+def test_legacy_control_dispatch_uses_selected_run_provenance(source_project):
+    h, x, chat, rid, dispatch = native_setup()
+    cwd = "/data/operators/employee/workspaces/team-chat-legacy"
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "legacy-sdk", "work_dir": cwd})
+    seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, rid)
+        context = dict(run.context_json or {})
+        context.pop("runtime_project_id")
+        dispatch = context["chat_dispatch"]
+        context["chat_dispatch"] = {**dispatch, "workspace": {**dispatch["workspace"], "project_id": source_project}}
+        run.context_json = context
+    receipt = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "request_id": "legacy-control", "expected_revision": 1, "type": "rollback",
+        "legacy_native_history": {"run_id": "unrelated", "work_dir": "/unrelated"},
+        "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "legacy-sdk", "run_id": rid,
+                   "seq": seqs[0], "assistant_uuid": "a1"},
+    })
+    dispatched = [item["command"] for item in poll(h, [rid]) if item["type"] == "chat_command"]
+    if source_project:
+        assert not dispatched
+        status = api(h, "GET", f"/v1/chats/{chat['id']}/commands/{receipt['command_id']}", x.alice)
+        assert status["status"] == "failed"
+        return
+    assert dispatched[0]["legacy_native_history"] == {
+        "run_id": rid, "session_id": "legacy-sdk", "work_dir": cwd, "project_id": None,
+    }

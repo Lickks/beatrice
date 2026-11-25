@@ -568,8 +568,8 @@ def _publish_command_result(session, chat, row):
                                                    "result": row.result_json, "error": row.error})
 
 
-def _withdraw_project_command(session, chat, row):
-    row.status, row.error, row.completed_at = "failed", _COMMAND_PROJECT_DENIED, iso()
+def _withdraw_project_command(session, chat, row, reason=_COMMAND_PROJECT_DENIED):
+    row.status, row.error, row.completed_at = "failed", reason, iso()
     _publish_command_result(session, chat, row)
 
 
@@ -769,7 +769,8 @@ class NativeChatService:
             if not _command_projects_allowed(session, chat, run):
                 _withdraw_project_command(session, chat, row)
                 continue
-            command = {key: value for key, value in row.body_json.items() if key != "_desktop_host"}
+            command = {key: value for key, value in row.body_json.items()
+                       if key not in ("_desktop_host", "legacy_native_history")}
             command["run"] = {**(run.context_json or {})["chat_dispatch"],
                               "generation": row.generation, "chat_revision": row.revision}
             if row.type != "reply":
@@ -780,6 +781,23 @@ class NativeChatService:
                 _, command["record"] = resolve_turn_change(session, chat, history, row.body_json)
             elif row.type != "reply":
                 command["anchor"] = resolve_anchor(session, history, row.body_json)
+                context = run.context_json or {}
+                workspace = command["run"].get("workspace") or {}
+                if "runtime_project_id" in context:
+                    source_projects = {context["runtime_project_id"]} - {None}
+                elif workspace.get("project_id"):
+                    source_projects = {workspace["project_id"]}
+                else:
+                    source_projects = set(context.get("access_project_ids") or ())
+                if source_projects != ({chat.project_id} if chat.project_id else set()):
+                    _withdraw_project_command(session, chat, row, "the anchor belongs to a different project")
+                    continue
+                if ("runtime_project_id" not in context
+                        and command["anchor"]["session_id"] == run.session_id and run.work_dir):
+                    command["legacy_native_history"] = {"run_id": run.id, "session_id": run.session_id,
+                                                        "work_dir": run.work_dir, "project_id": chat.project_id}
+                    if chat.project_id and not workspace.get("project_id"):
+                        command["run"]["workspace"] = {**workspace, "project_id": chat.project_id}
             if row.type == "reply":
                 interaction = session.get(tm.TeamChatInteraction, command["interaction_id"])
                 command["engine_request_id"] = interaction.request_id_json
