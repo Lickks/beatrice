@@ -498,6 +498,9 @@ def test_subscriber_tools() -> None:
     ident = RunIdentity(run_id="r", employee_id=emp, space_id=e.space, issue_id=issue["id"], chat_id=None,
                         originator_user_id=e.alice["id"])
     with e.h.ctx.session() as s:
+        s.add(tm.TeamRun(id=ident.run_id, employee_id=emp, space_id=e.space, issue_id=issue["id"],
+                         status="running", engine="claude", originator_user_id=e.alice["id"], created_at=iso()))
+        s.flush()
         e.h.ctx.tools.get("issue_subscriber_add").handler(s, e.h.ctx, ident, {"issue_id": issue["identifier"]})
         e.h.ctx.tools.get("issue_subscriber_add").handler(s, e.h.ctx, ident, {"issue_id": issue["id"],
                                                                                "user": "carol"})

@@ -109,7 +109,7 @@ def test_duplicate_mark_unmark_and_rules() -> None:
     assert e.ok("GET", f"/issues/{orig['id']}/duplicates")["duplicates"][0]["id"] == dup["id"]
     assert e.ok("GET", f"/issues/{dup['id']}/duplicates")["duplicate_of"]["id"] == orig["id"]
     acts = e.actions(dup["id"])
-    assert ("duplicate_marked", {"original_id": orig["id"], "original_identifier": "ACM-1"}) in acts
+    assert ("duplicate_marked", {"original_id": orig["id"], "original_identifier": "ACM-1", "from": "todo"}) in acts
     assert not [a for a, _ in acts if a == "status_changed"]  # 重复动态替代状态动态
     assert ("duplicate_added", {"duplicate_id": dup["id"], "duplicate_identifier": "ACM-2"}) in e.actions(orig["id"])
 
@@ -129,7 +129,7 @@ def test_duplicate_mark_unmark_and_rules() -> None:
     # 改离 cancelled = 取消标记
     reopened = e.ok("PATCH", f"/issues/{dup['id']}", json={"status": "todo"})
     assert reopened["duplicate_of"] is None and reopened["duplicate_of_issue_id"] is None
-    assert ("duplicate_unmarked", {"original_id": orig["id"], "original_identifier": "ACM-1", "to": "todo"}) \
+    assert ("duplicate_unmarked", {"original_id": orig["id"], "original_identifier": "ACM-1", "from": "cancelled", "to": "todo"}) \
         in e.actions(dup["id"])
     assert ("duplicate_removed", {"duplicate_id": dup["id"], "duplicate_identifier": "ACM-2"}) in e.actions(orig["id"])
     assert e.ok("GET", f"/issues/{orig['id']}/duplicates")["duplicates"] == []

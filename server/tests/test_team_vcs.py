@@ -403,10 +403,14 @@ def test_outsider_and_tool(env: Env) -> None:
     carol = env.h.add_user("carol")
     assert env.raw("GET", f"/issues/{issue['id']}/pull-requests", carol).status_code == 404
     assert env.raw("GET", f"/spaces/{env.space}/vcs/connections", carol).status_code == 404
+    employee = env.call("POST", f"/spaces/{env.space}/employees", json={"name": "Reviewer", "engine": "claude", "model": "m1"})
     spec = env.h.ctx.tools.get("issue_pull_requests")
-    ident = RunIdentity(run_id="r", employee_id="e", space_id=env.space, issue_id=None, chat_id=None,
-                        originator_user_id=None)
+    ident = RunIdentity(run_id="r", employee_id=employee["id"], space_id=env.space, issue_id=issue["id"], chat_id=None,
+                        originator_user_id=env.alice["id"])
     with env.h.ctx.session() as s:
+        s.add(tm.TeamRun(id=ident.run_id, employee_id=ident.employee_id, space_id=env.space, issue_id=issue["id"],
+                         status="running", engine="claude", originator_user_id=env.alice["id"], created_at=iso()))
+        s.flush()
         out = spec.handler(s, env.h.ctx, ident, {"issue_id": f"ACM-{issue['number']}"})
     assert [p["number"] for p in out["pull_requests"]] == [5]
     assert out["auto_complete"]["summary"].startswith("Waiting for !5")
