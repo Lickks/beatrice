@@ -258,7 +258,7 @@ export function AgentIslandSection() {
           <p className="text-13 font-medium text-[var(--settings-section-sublabel)]">
             {t('settings.agentIsland.enableLabel')}
           </p>
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)]">
             {t('settings.agentIsland.enableHint')}
           </p>
         </div>
@@ -277,7 +277,7 @@ export function AgentIslandSection() {
               <p className="text-13 font-medium text-[var(--settings-section-sublabel)]">
                 {t('settings.agentIsland.displayLabel')}
               </p>
-              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)]">
                 {t('settings.agentIsland.displayHint')}
               </p>
             </div>
@@ -311,7 +311,7 @@ export function AgentIslandSection() {
               </select>
               <ChevronDown
                 size={15}
-                className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--settings-input-text)] opacity-75"
+                className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--settings-input-text)]"
                 aria-hidden="true"
               />
             </div>
@@ -322,7 +322,7 @@ export function AgentIslandSection() {
               <p className="text-13 font-medium text-[var(--settings-section-sublabel)]">
                 {t('settings.agentIsland.skinLabel')}
               </p>
-              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)]">
                 {t('settings.agentIsland.skinHint')}
               </p>
             </div>
@@ -347,7 +347,7 @@ export function AgentIslandSection() {
                 <p className="text-13 font-medium text-[var(--settings-section-sublabel)]">
                   {t('settings.agentIsland.soundLabel')}
                 </p>
-                <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+                <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)]">
                   {t('settings.agentIsland.soundHint')}
                 </p>
               </div>
@@ -464,7 +464,7 @@ function AgentIslandSkinRow({
         <p className="truncate text-13 font-medium text-[var(--settings-section-sublabel)]">
           {skinName}
         </p>
-        <p className="mt-1 line-clamp-2 text-12 leading-[1.35] text-[var(--settings-section-sublabel)] opacity-65">
+        <p className="mt-1 line-clamp-2 text-12 leading-[1.35] text-[var(--settings-section-sublabel)]">
           {t(`settings.agentIsland.skins.${skin}.description`)}
         </p>
       </div>
@@ -698,7 +698,7 @@ function AgentIslandSoundRow({
   return (
     <div className="grid grid-cols-[minmax(88px,1fr)_minmax(150px,220px)_32px] items-center gap-2">
       <label
-        className="truncate text-12 text-[var(--settings-section-sublabel)] opacity-80"
+        className="truncate text-12 text-[var(--settings-section-sublabel)]"
         htmlFor={`agent-island-sound-${event}`}
       >
         {t(`settings.agentIsland.soundEvents.${event}`)}
@@ -738,7 +738,7 @@ function AgentIslandSoundRow({
         </select>
         <ChevronDown
           size={14}
-          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--settings-input-text)] opacity-75"
+          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--settings-input-text)]"
           aria-hidden="true"
         />
       </div>
