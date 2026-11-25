@@ -24,6 +24,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
+from awb_common import json_codec
+
 from awb_node.session.runtime_scope import TeamRuntimeScope
 
 log = logging.getLogger("awb.team.engines")
@@ -391,7 +393,7 @@ class ClaudeTurn(NativeConversation):
     # -- wire --
 
     def _send(self, payload: dict[str, Any]) -> None:
-        data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+        data = json_codec.dump_bytes(payload) + b"\n"
         with self._send_lock:
             assert self._conn is not None
             self._conn.sendall(data)
@@ -428,7 +430,7 @@ class ClaudeTurn(NativeConversation):
                     line, buf = buf.split(b"\n", 1)
                     if line.strip():
                         try:
-                            self._on_message(json.loads(line))
+                            self._on_message(json_codec.loads(line))
                         except Exception:  # noqa: BLE001 - 一帧坏了不拖垮整轮
                             log.exception("cc-mgr frame handling failed")
         except OSError:
@@ -872,33 +874,61 @@ class CodexTurn(NativeConversation):
         self._plan_wake = threading.Event()
         self._stopping = threading.Event()
         self._connection_closed = threading.Event()
+        self._turn_start_attempted = False
         #: initialize 回包里的 userAgent（带 Codex 版本），只用于失败诊断
         self._user_agent = ""
 
     def _send(self, payload: dict[str, Any]) -> None:
+        from websockets.exceptions import ConnectionClosed
+
         with self._send_lock:
-            if payload.get("method") == "turn/start" and self._stopping.is_set():
+            if self._connection_closed.is_set():
+                raise self._connection_error()
+            is_turn_start = payload.get("method") == "turn/start"
+            if is_turn_start and self._stopping.is_set():
                 raise EngineError("stopped", "cancelled")
-            self._ws.send(json.dumps(payload, ensure_ascii=False))
+            wire = json_codec.dump_text(payload)
+            if is_turn_start:
+                # A write error can arrive after the peer has received the request.
+                # Keep this set for the whole run, including plan follow-ups.
+                self._turn_start_attempted = True
+            try:
+                self._ws.send(wire)
+            except (OSError, ConnectionClosed) as error:
+                raise self._connection_error() from error
         if "method" not in payload and payload.get("id") in self._native_server_requests:
             self._native_server_requests.discard(payload["id"])
             self._raw(payload, "outbound")
 
+    def _connection_error(self) -> EngineError:
+        if self._turn_start_attempted:
+            return EngineError("Codex 运行结果未确认，请检查已有产出后再决定是否重试。", "codex_dispatch_unconfirmed")
+        return EngineError("codex connection closed", "runtime_offline")
+
     def _call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
-        with self._send_lock:
-            self._next_id += 1
-            req_id = self._next_id
         event = threading.Event()
         box: dict[str, Any] = {}
-        self._pending[req_id] = (event, box)
+        with self._send_lock:
+            if self._connection_closed.is_set():
+                raise self._connection_error()
+            self._next_id += 1
+            req_id = self._next_id
+            self._pending[req_id] = (event, box)
         frame = {"id": req_id, "method": method, "params": params}
-        if method.startswith(("thread/", "turn/")) and method != "thread/unarchive":
-            self._raw_calls[req_id] = method
-            self._raw(_conversation_frame(frame), "outbound")
-        self._send(frame)
-        if not event.wait(timeout):
-            self._pending.pop(req_id, None)
-            raise EngineError(f"codex {method} timed out", "timeout")
+        try:
+            if method.startswith(("thread/", "turn/")) and method != "thread/unarchive":
+                self._raw_calls[req_id] = method
+                self._raw(_conversation_frame(frame), "outbound")
+            self._send(frame)
+            if not event.wait(timeout):
+                if method == "turn/start" and self._turn_start_attempted:
+                    raise self._connection_error()
+                raise EngineError(f"codex {method} timed out", "timeout")
+        finally:
+            with self._send_lock:
+                self._pending.pop(req_id, None)
+        if box.get("disconnected"):
+            raise self._connection_error()
         if box.get("error"):
             err = box["error"]
             raise EngineError(str(err.get("message") or method), classify_error(str(err.get("message") or "")))
@@ -909,7 +939,7 @@ class CodexTurn(NativeConversation):
             while True:
                 raw = self._ws.recv()
                 try:
-                    msg = json.loads(raw)
+                    msg = json_codec.loads(raw)
                 except (TypeError, ValueError):
                     continue
                 if isinstance(msg, dict):
@@ -921,10 +951,17 @@ class CodexTurn(NativeConversation):
             pass
         with self._send_lock:
             self._connection_closed.set()
-            if self._stopping.is_set():
-                self._finish_stopped()
-            else:
-                self._fail("codex connection closed", "runtime_recovery")
+            try:
+                if self._stopping.is_set():
+                    self._finish_stopped()
+                else:
+                    error = self._connection_error()
+                    self._fail(str(error), error.reason)
+            finally:
+                for event, box in self._pending.values():
+                    box["disconnected"] = True
+                    event.set()
+                self._pending.clear()
         with self._descendant_changed:
             self._descendant_changed.notify_all()
 
@@ -968,10 +1005,11 @@ class CodexTurn(NativeConversation):
                     self._raw(_conversation_frame(msg))
             finally:
                 # 回包要先唤醒等它的 _call；转发给会话的旁路出错（只记日志）不能让请求白等到超时
-                entry = self._pending.pop(msg.get("id"), None)
-                if entry is not None:
-                    entry[1].update(msg)
-                    entry[0].set()
+                with self._send_lock:
+                    entry = self._pending.pop(msg.get("id"), None)
+                    if entry is not None:
+                        entry[1].update(msg)
+                        entry[0].set()
             return
         method = msg.get("method")
         params = msg.get("params") or {}
@@ -1289,7 +1327,7 @@ class CodexTurn(NativeConversation):
                 values = value.get("answers")
             elif isinstance(value, str):
                 try:
-                    parsed = json.loads(value)
+                    parsed = json_codec.loads(value)
                 except ValueError:
                     parsed = None
                 values = [v for v in parsed if isinstance(v, str)] if isinstance(parsed, list) else (
@@ -1453,15 +1491,23 @@ class CodexTurn(NativeConversation):
     def run(self) -> TurnResult:
         from websockets.sync.client import unix_connect
 
-        control = self._ensure_daemon()
+        from awb_node.session.codex_host import CodexError
+
+        try:
+            control = self._ensure_daemon()
+        except CodexError as error:
+            if error.code not in {"codex_timeout", "codex_spawn_failed", "engine_updating"}:
+                raise
+            self._fail(f"Codex 暂时无法启动（{error.code}）", "runtime_offline")
+            return self._result
         if control is None:
-            self._fail("codex control socket unavailable", "runtime_recovery")
+            self._fail("codex control socket unavailable", "runtime_offline")
             return self._result
         try:
             conn = unix_connect(str(control), uri="ws://localhost/", compression=None, ping_interval=None,
                                 max_size=_CODEX_WS_MAX_SIZE, open_timeout=30, close_timeout=2)
         except Exception as error:  # noqa: BLE001
-            self._fail(f"codex unavailable: {error}", "runtime_recovery")
+            self._fail(f"codex unavailable: {error}", "runtime_offline")
             return self._result
         with conn as ws:
             self._ws = ws

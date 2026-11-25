@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.store.types import Operator
 
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
@@ -24,7 +24,7 @@ def _settled_in_transcript(agent: str, content: str) -> bool | None:
     """Read the last native turn boundary, ignoring unrelated and partial lines."""
     for line in reversed(content.splitlines()):
         try:
-            row = json.loads(line)
+            row = json_codec.loads(line)
         except ValueError:
             continue
         if not isinstance(row, dict):

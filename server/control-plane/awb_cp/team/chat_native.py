@@ -13,7 +13,8 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm, project_access as access
+from awb_common import json_codec
+from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.usage import TOKEN_FIELDS
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, after_commit,
                               authenticate_node, iso, iso_after, new_id, ok, user_dependency)
@@ -108,7 +109,7 @@ def _write_batch(ctx, session, chat, run, envelopes):
     for seq, envelope in enumerate(envelopes, first):
         envelope["seq"] = seq
     key = f"team/chat-events/{chat.id}/{first}-{uuid.uuid4().hex}.json"
-    ctx.objects.put_bytes(key, json.dumps(envelopes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+    ctx.objects.put_bytes(key, json_codec.dump_bytes(envelopes),
                           content_type="application/json")
     chain, transaction = [], session.get_nested_transaction() or session.get_transaction()
     while transaction is not None:
@@ -141,7 +142,7 @@ def _chunks(envelopes):
     """按「同一轮连续、不超过条数和编码后字节数」切成一个个对象；单条超大的事件独占一个对象，不丢。"""
     batch, size = [], 2
     for envelope in envelopes:
-        encoded_size = len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        encoded_size = len(json_codec.dump_bytes(envelope))
         if batch and (batch[-1]["run_id"] != envelope["run_id"] or
                       len(batch) >= _FORK_BATCH_MAX_EVENTS or
                       size + 1 + encoded_size > _FORK_BATCH_MAX_BYTES):
@@ -240,7 +241,7 @@ def all_events(ctx, session, chat_id):
 def _read_batch(ctx, row):
     """一批事件；对象存储里丢了就跳过这一批（记错误日志），其余记录照常能看。"""
     try:
-        return json.loads(ctx.objects.get_bytes(row.object_key))
+        return json_codec.loads(ctx.objects.get_bytes(row.object_key))
     except ObjectNotFound:
         log.error("chat %s lost event object %s (seq %s-%s)", row.chat_id, row.object_key, row.first_seq, row.last_seq)
         return []
@@ -657,13 +658,16 @@ class NativeChatService:
                     "revision": chat.revision}
 
     def enqueue(self, session, chat, body):
+        if "_desktop_host" in body:
+            raise TeamError("reserved chat command field")
         request_id = body.get("request_id")
         if not isinstance(request_id, str) or not request_id or len(request_id) > 256:
             raise TeamError("request_id must be a nonempty client idempotency key")
         prior = session.scalar(select(tm.TeamChatCommand).where(
             tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.request_id == request_id))
         if prior is not None:
-            if prior.body_json != body:
+            previous = {key: value for key, value in prior.body_json.items() if key != "_desktop_host"}
+            if previous != body:
                 raise TeamConflict("request_id was used for a different command", "team_chat_command_conflict")
             return command_view(prior, chat)
         if type(body.get("expected_revision")) is not int or body["expected_revision"] != chat.revision:
@@ -739,9 +743,12 @@ class NativeChatService:
             target_id_for_node = target.id
         else:
             target_id_for_node = None
+        stored_body = dict(body)
+        if kind == "edit_resend" and (device := desktop_host.device_for(chat.user_id)):
+            stored_body["_desktop_host"] = device
         row = tm.TeamChatCommand(id=new_id("tcc"), chat_id=chat.id, run_id=run.id, node_id=run.node_id,
             request_id=request_id, generation=chat.generation, revision=chat.revision, type=kind,
-            body_json=dict(body), status="pending", created_at=iso())
+            body_json=stored_body, status="pending", created_at=iso())
         if target_id_for_node:
             row.result_json = {"target_chat_id": target_id_for_node}
         session.add(row)
@@ -761,7 +768,7 @@ class NativeChatService:
             if not _command_projects_allowed(session, chat, run):
                 _withdraw_project_command(session, chat, row)
                 continue
-            command = dict(row.body_json)
+            command = {key: value for key, value in row.body_json.items() if key != "_desktop_host"}
             command["run"] = {**(run.context_json or {})["chat_dispatch"],
                               "generation": row.generation, "chat_revision": row.revision}
             if row.type != "reply":
@@ -1045,8 +1052,9 @@ class NativeChatService:
                            "session_provenance": provenance}
         session.flush()
         if row.type == "edit_resend":
-            self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"],
-                                           _turn_attachments(session, chat, run), member_input=True)
+            with desktop_host.restore_device(chat.user_id, row.body_json.get("_desktop_host")):
+                self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"],
+                                               _turn_attachments(session, chat, run), member_input=True)
         chat.updated_at = iso()
         _publish_chat(session, chat, "chat:session_updated")
 
@@ -1132,7 +1140,7 @@ def compact_chat(ctx, chat_id):
             if len(group) < 2 or group[0][0] not in done:
                 continue
             try:
-                events = [e for row in group for e in json.loads(store.get_bytes(row[3]))]
+                events = [e for row in group for e in json_codec.loads(store.get_bytes(row[3]))]
             except ObjectNotFound:
                 log.warning("chat %s has a missing event object; leaving its batches as they are", chat_id)
                 continue
@@ -1142,7 +1150,7 @@ def compact_chat(ctx, chat_id):
             written = []
             for chunk in chunks:
                 key = f"team/chat-events/{chat_id}/{chunk[0]['seq']}-{uuid.uuid4().hex}.json"
-                store.put_bytes(key, json.dumps(chunk, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                store.put_bytes(key, json_codec.dump_bytes(chunk),
                                 content_type="application/json")
                 written.append((key, chunk))
             plans.append((group, written))

@@ -668,7 +668,8 @@ export class Maker {
           void Promise.resolve()
             .then(() => this.lifecycleHooks.onClose!(meta.id, {
               session,
-              preserveResources: this.transientCloses.has(session),
+              preserveResources: this.transientCloses.has(session)
+                || (session.wasClosedByRuntime() && session.wasRuntimeRetiredBeforeDispatch()),
             }))
             .catch((err) => {
               this.logger.warn('lifecycleHooks.onClose threw', { sessionId: meta.id, error: String(err) });

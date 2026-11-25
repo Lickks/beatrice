@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from awb_common import json_codec
 from awb_common.git_url import same_git_repository
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
@@ -109,7 +110,7 @@ class CPClient:
                 "Content-Type": "application/json"}
 
     def post(self, path: str, body: dict[str, Any], *, timeout: float = 30.0) -> Any:
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        data = json_codec.dump_bytes(body)
         return self._json(self._call("POST", path, data, self._headers(), timeout))
 
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
@@ -124,7 +125,7 @@ class CPClient:
 
     @staticmethod
     def _json(raw: bytes) -> Any:
-        payload = json.loads(raw or b"{}")
+        payload = json_codec.loads(raw or b"{}")
         return payload.get("result") if isinstance(payload, dict) else payload
 
     def put_stream(self, path: str, body: Any, size: int, *, timeout: float = 300.0) -> Any:
@@ -157,7 +158,7 @@ class CPClient:
             yield
         except urllib.error.HTTPError as error:
             try:
-                payload = json.loads(error.read() or b"{}")
+                payload = json_codec.loads(error.read() or b"{}")
             except ValueError:
                 payload = {}
             raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""),
@@ -297,7 +298,7 @@ class _SpoolQueue:
 
     @staticmethod
     def _encode(item: dict[str, Any]) -> bytes:
-        return json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return json_codec.dump_bytes(item)
 
     def append(self, item: dict[str, Any]) -> None:
         self.extend([item])
@@ -365,7 +366,7 @@ class _SpoolQueue:
                         return None
                     end = fh.tell()
                     try:
-                        item = json.loads(line)
+                        item = json_codec.loads(line)
                     except ValueError:
                         self._spool_offset = end  # 坏行丢掉，继续看下一行
                         continue
@@ -935,6 +936,15 @@ class RunExecution(threading.Thread):
         self.op: Any = None
         self.prepared: dict[str, Any] | None = None
         self._checkout_lock = threading.Lock()
+        self._host_file_tokens: set[str] = set()
+        self._host_file_lock = threading.Lock()
+
+    def consume_host_file_token(self, call_id: str) -> bool:
+        with self._host_file_lock:
+            if call_id in self._host_file_tokens:
+                return False
+            self._host_file_tokens.add(call_id)
+            return True
 
     # -- 外部命令 --
 
@@ -1335,7 +1345,7 @@ class TeamRunner:
         self._command_results: dict[str, dict[str, Any]] = {}
         self._command_path = Path(getattr(settings, "data_dir", ".")) / "team-command-results.json"
         if self._command_path.exists():
-            self._command_results = json.loads(self._command_path.read_text(encoding="utf-8"))
+            self._command_results = json_codec.loads(self._command_path.read_text(encoding="utf-8"))
             # 旧回执没有完成时间：以启动时刻起算 24 小时，之后随轮询清掉。
             now = time.time()
             for ack in self._command_results.values():
@@ -1458,7 +1468,7 @@ class TeamRunner:
     def _save_command_results(self) -> None:
         self._command_path.parent.mkdir(parents=True, exist_ok=True)
         temp = self._command_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(self._command_results, ensure_ascii=False), encoding="utf-8")
+        temp.write_text(json_codec.dump_text(self._command_results), encoding="utf-8")
         temp.chmod(0o600)
         os.replace(temp, self._command_path)
 
@@ -1865,7 +1875,7 @@ class TeamRunner:
         try:
             raw = read_operator_file(dir_fd, path.name)
             try:
-                data = json.loads(raw) if raw else {}
+                data = json_codec.loads(raw) if raw else {}
             except ValueError:
                 data = {}
             if not isinstance(data, dict):
@@ -2018,6 +2028,11 @@ class TeamRunner:
                         "BEATRICE_TEAM_TOKEN": str(payload.get("run_token") or "")},
             },
         }
+        if builtin.get("host"):
+            mcp["beatrice_host"] = {
+                "command": python, "args": [MCP_TEAM_SCRIPT, "--desktop-host"],
+                "env": dict(mcp["beatrice_team"]["env"]),
+            }
         if builtin["ssh"]:
             mcp["beatrice_ssh"] = {
                 "command": "node", "args": [MCP_SSH_BUNDLE, "--team-proxy"],
@@ -2030,6 +2045,13 @@ class TeamRunner:
             mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
                                                                 "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
+        if builtin.get("host"):
+            brief_parts.append(
+                "## Local computer tools\n"
+                "beatrice_host runs on the desktop that initiated this run. Its owner must confirm each operation. "
+                "Host paths refer to that computer. For host_upload and host_download, Server paths refer to "
+                "your current workspace and are accessed as this digital employee."
+            )
         memory = payload.get("memory") or {}
         if memory.get("enabled") and memory.get("scope_key"):
             mcp["beatrice_memory"] = {"command": "node",

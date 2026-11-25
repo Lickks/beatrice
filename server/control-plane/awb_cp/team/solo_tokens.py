@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import desktop_host, models as tm
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     GUEST_TOOLS,
@@ -74,6 +74,8 @@ def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
         revoke(session, user_id, session_id)
         return None
     token = new_token("tst")
+    if device := desktop_host.device_for(user_id):
+        token = f"{token}.{device}"
     row = session.scalar(select(tm.TeamSoloToken).where(tm.TeamSoloToken.user_id == user_id,
                                                        tm.TeamSoloToken.session_id == session_id)
                          .with_for_update().execution_options(populate_existing=True))
@@ -148,7 +150,9 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
     if spec is None or not ctx.tools.is_visible(spec, session, ident):
         raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
                            data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
-    return spec.handler(session, ctx, ident, args)
+    # resolve() authenticated the complete token, including its optional device suffix.
+    with desktop_host.restore_device(user_id, token.partition(".")[2]):
+        return spec.handler(session, ctx, ident, args)
 
 
 def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]]:

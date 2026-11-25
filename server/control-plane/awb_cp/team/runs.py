@@ -65,6 +65,7 @@ from awb_cp.team.core import (
     wake_job,
 )
 from awb_cp.team.mcp import employee_mcp_servers
+from awb_cp.team import desktop_host
 from awb_cp.team.pricing import run_usage_view
 from awb_cp.team import solo_tokens
 from awb_cp.team.solo_tokens import SOLO_TOKEN_PREFIX
@@ -525,6 +526,7 @@ class RunService:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
         context.pop("usage_squad_id", None)
+        device = desktop_host.attach_to_context(context, originator_user_id)
         usage_squad = squad_id
         source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
@@ -588,7 +590,8 @@ class RunService:
             if handoff_revision := context.get("workflow_handoff_revision"):
                 query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
             pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
-            if pending is not None and str((pending.context_json or {}).get("head_sha") or "") != head_sha:
+            if pending is not None and (str((pending.context_json or {}).get("head_sha") or "") != head_sha
+                                        or desktop_host.bound_device(pending) != device):
                 pending = None
             if pending is not None:
                 if is_leader and squad_id:
@@ -981,14 +984,15 @@ class RunService:
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
                         tm.TeamChatCommand.type != "reply")):
                     continue
-                if failure := self.access_failure(session, run):
-                    self.fail(session, run, *failure)
-                    continue
                 if run.chat_id:
                     wakeups = self.ctx.services.get("chat_wakeups")
                     if wakeups is not None and not wakeups.can_claim(session, run):
                         self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
                         continue
+                if failure := self.access_failure(session, run):
+                    self.fail(session, run, *failure)
+                    continue
+                if run.chat_id:
                     from awb_cp.team.chat import has_open_guidance
                     if has_open_guidance(session, run.chat_id):
                         continue
@@ -1124,7 +1128,8 @@ class RunService:
             "coauthor": co_author_trailer(session, run),
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
-            "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled)},
+            "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled),
+                              "host": desktop_host.bound_device(run) is not None},
             "ssh_machines": [
                 {k: v for k, v in m.items() if k in ("host_id", "label", "dir")}
                 for m in machines if m["kind"] == "ssh"

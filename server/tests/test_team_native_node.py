@@ -994,8 +994,8 @@ def codex_plan_run(monkeypatch):
         server.eager_frames = eager_frames
         monkeypatch.setattr(client, 'unix_connect', lambda *a, **kw: server)
         obj = CodexTurn(codex=SimpleNamespace(ensure_daemon=lambda _: None, control_socket=lambda _: '/socket',
-                                            retry_notice_reader=lambda _op, _thread, turn: SimpleNamespace(
-                                                turn=turn, read=lambda: None)),
+                                              retry_notice_reader=lambda _op, _thread, turn: SimpleNamespace(
+                                                  turn=turn, read=lambda: None)),
                         operator=SimpleNamespace(id='op'), req=req, sink=sink, shell_env={})
         results = []
         worker = threading.Thread(target=lambda: results.append(obj.run()), daemon=True)

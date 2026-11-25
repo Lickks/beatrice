@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { toast } from '@/lib/toast';
+import { toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
 
 import { teamDeepLinkPath } from './nav';
 import { useJoinByShareLink } from './spaces/shareLinkJoin';
@@ -62,6 +63,10 @@ export function TeamDeepLinkHost() {
     [flushIssue, join, navigate],
   );
   useEffect(() => window.electronAPI.onDeepLinkNavigate(handle), [handle]);
+  useEffect(() => window.electronAPI?.onApplicationMenuCommand?.((command) => {
+    if (command === 'open-agent-island-settings') navigate('/settings?tab=agent-island');
+    else if (command === 'toggle-agent-island-sound') toggleAgentIslandSoundEnabled();
+  }), [navigate]);
   // 冷启动缓存的那条：Solo、Team 哪个外壳先挂谁取（同 MainLayout 的 pull-on-mount，ref 防严格模式取两次）
   const pulled = useRef(false);
   useEffect(() => {

@@ -72,6 +72,7 @@
   "failure": {
     "runtime_offline": "節點離線",
     "runtime_recovery": "節點重啟",
+    "codex_dispatch_unconfirmed": "執行結果未確認",
     "timeout": "超時",
     "codex_semantic_inactivity": "長時間沒有輸出",
     "resume_invalid": "會話續接失效",
@@ -146,6 +147,7 @@
     "environment_prepare_failed": "準備工位時出錯，多半是執行節點異常；展開錯誤詳情看原文。",
     "runtime_offline": "執行節點離線，等它恢復後重試。",
     "runtime_recovery": "執行節點重啟打斷了運行，重試即可。",
+    "codex_dispatch_unconfirmed": "Codex 送出請求後，平台無法確認執行結果。請先檢查已有的產出，再決定是否重試。",
     "timeout": "運行太久被停下，拆小任務後重試。",
     "codex_semantic_inactivity": "長時間沒有新進展被停下；會自動換新會話重試，反覆出現就把任務拆小。",
     "resume_invalid": "原本的會話找不到了（換過引擎或專案）；會自動用完整上下文開新會話重試。",

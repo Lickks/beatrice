@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Callable
 # resolve). Production AWB Server runs on Linux/Docker.
 
 
+from awb_common import json_codec
 from awb_common.config import Settings
 from awb_node.workspace.fs import FsError, assert_not_operator_state
 from awb_common.isolation import (
@@ -167,7 +168,7 @@ def _is_control_json(text: str) -> dict[str, Any] | None:
     if not s.startswith("{"):
         return None
     try:
-        obj = json.loads(s)
+        obj = json_codec.loads(s)
     except json.JSONDecodeError:
         return None
     if isinstance(obj, dict) and isinstance(obj.get("type"), str):

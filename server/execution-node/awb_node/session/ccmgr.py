@@ -30,6 +30,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from awb_common import json_codec
 from awb_common import daemon_probe
 from awb_common.config import Settings
 from awb_common.fs_identity import root_only
@@ -190,7 +191,7 @@ def scan_refusals(block: bytes) -> list[dict[str, str]]:
         if _REFUSAL_MARK not in line:
             continue
         try:
-            msg = json.loads(line)
+            msg = json_codec.loads(line)
         except (ValueError, UnicodeDecodeError):
             continue
         if not isinstance(msg, dict) or msg.get("method") != "query/event":
@@ -911,7 +912,7 @@ class CcMgrHost:
         deadline: float,
     ) -> Any:
         payload = {"type": "request", "id": request_id, "method": method, "params": params}
-        conn.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
+        conn.sendall(json_codec.dump_bytes(payload) + b"\n")
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -920,7 +921,7 @@ class CcMgrHost:
             line = reader.readline()
             if not line:
                 raise CcMgrError("cc-mgr closed request connection", "ccmgr_disconnected")
-            message = json.loads(line)
+            message = json_codec.loads(line)
             if message.get("type") != "response" or message.get("id") != request_id:
                 continue
             error = message.get("error")
@@ -989,10 +990,10 @@ class CcMgrHost:
                 try:
                     line = await _with_operator_path(line)
                 except ValueError as error:
-                    msg = json.loads(line)
+                    msg = json_codec.loads(line)
                     reply = {"type": "response", "id": msg.get("id"), "error": {
                         "code": "INVALID_PARAMS", "message": str(error)}}
-                    await websocket.send_bytes((json.dumps(reply) + "\n").encode())
+                    await websocket.send_bytes(json_codec.dump_bytes(reply) + b"\n")
                     continue
                 writer.write(line)
                 await writer.drain()
@@ -1024,7 +1025,7 @@ class CcMgrHost:
             if msg.get("method") == "query/start":
                 params["env"] = {**env, "PATH": resolved}
             def encode() -> bytes:
-                return json.dumps(msg, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+                return json_codec.dump_bytes(msg) + b"\n"
 
             return await _bridge_work(len(line), encode)
 
@@ -1036,7 +1037,7 @@ class CcMgrHost:
             时回不了 error，只能抛出去让 app.py 带原因关连接。
             """
             try:
-                msg = json.loads(line)
+                msg = json_codec.loads(line)
             except (ValueError, UnicodeDecodeError):
                 return None
             if not isinstance(msg, dict):
@@ -1056,7 +1057,7 @@ class CcMgrHost:
                     "id": request_id,
                     "error": {"code": _WORKDIR_ERROR_CODE, "message": str(error)},
                 }
-                return (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+                return json_codec.dump_bytes(reply) + b"\n"
             return None
 
         async def _gate_reject(line: bytes) -> bytes | None:
@@ -1089,7 +1090,7 @@ class CcMgrHost:
                 "id": request_id,
                 "error": {"code": _QUOTA_ERROR_CODE, "message": reason},
             }
-            return (json.dumps(error, ensure_ascii=False) + "\n").encode("utf-8")
+            return json_codec.dump_bytes(error) + b"\n"
 
         up_buf = NdjsonBuffer()
 

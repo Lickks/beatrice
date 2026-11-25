@@ -36,13 +36,13 @@ headers codex itself uses — no node-side forwarding layer.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 import urllib.error
 import urllib.request
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES, engine_auth
 from awb_common.engine import codex_auth, subscription_pool
@@ -278,7 +278,7 @@ def _parse_sse(raw: bytes) -> dict[str, Any]:
         if not line.startswith("data:"):
             continue
         try:
-            event = json.loads(line[5:])
+            event = json_codec.loads(line[5:])
         except ValueError:
             continue
         if not isinstance(event, dict):
@@ -289,7 +289,7 @@ def _parse_sse(raw: bytes) -> dict[str, Any]:
         elif kind == "response.completed":
             usage = (event.get("response") or {}).get("usage")
         elif kind in ("response.failed", "error"):
-            log.warning("oneshot chatgpt stream failed: %s", json.dumps(event)[:512])
+            log.warning("oneshot chatgpt stream failed: %s", json_codec.dump_text(event)[:512])
             raise OneShotError("model request failed", "upstream_failed", 502)
     return {
         "output": [{"type": "message", "content": [{"type": "output_text", "text": "".join(text)}]}],
@@ -366,7 +366,7 @@ def _dispatch(
         if wire == WIRE_MESSAGES:
             body["thinking"] = THINKING_DISABLED
     request = urllib.request.Request(
-        url, data=json.dumps(body, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST"
+        url, data=json_codec.dump_bytes(body), headers=headers, method="POST"
     )
     if "User-Agent" in headers:
         request.add_unredirected_header("User-Agent", headers["User-Agent"])
@@ -405,7 +405,7 @@ def _dispatch(
     if wire == WIRE_CHATGPT:
         return _parse_sse(raw)
     try:
-        return json.loads(raw.decode("utf-8", errors="replace"))
+        return json_codec.loads(raw.decode("utf-8", errors="replace"))
     except ValueError as exc:
         raise OneShotError("model returned invalid JSON", "upstream_failed", 502) from exc
 

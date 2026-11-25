@@ -309,7 +309,8 @@ def test_preview_and_install_only_offer_accessible_target_projects(env: Env) -> 
     project = env.req("POST", f"/spaces/{env.dst}/projects",
                       json={"title": "Site", "visibility": "private"})
     helper = env.req("POST", f"/spaces/{env.dst}/employees",
-                     json={"name": "Helper", "engine": "claude", "model": "m1"})
+                     json={"name": "Helper", "engine": "claude", "model": "m1",
+                           "access": "members", "access_members": [env.carol["id"]]})
     env.req("POST", f"/spaces/{env.dst}/autopilots", json={
         "title": "Nightly", "execution_mode": "create_issue", "project_id": project["id"],
         "assignee_type": "employee", "assignee_id": helper["id"],
@@ -482,6 +483,8 @@ def test_install_history_and_undo_follow_current_project_access(env: Env) -> Non
     env.req("PATCH", f"/autopilots/{out['created']['autopilots'][0]['id']}", json={"project_id": project_id})
     autopilot_id = out["created"]["autopilots"][0]["id"]
     lead_id = out["created"]["employees"][0]["id"]
+    env.req("PATCH", f"/employees/{lead_id}",
+            json={"access": "members", "access_members": [env.carol["id"]]})
     env.req("PATCH", f"/projects/{project_id}", json={"visibility": "private", "title": "Internal project"})
     env.req("PATCH", f"/autopilots/{autopilot_id}", json={"title": "Internal automation"})
     history_url = f"/spaces/{env.dst}/template-installs"

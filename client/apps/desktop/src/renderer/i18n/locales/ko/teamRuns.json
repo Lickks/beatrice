@@ -72,6 +72,7 @@
   "failure": {
     "runtime_offline": "노드 오프라인",
     "runtime_recovery": "노드 재시작",
+    "codex_dispatch_unconfirmed": "실행 결과 미확인",
     "timeout": "시간 초과",
     "codex_semantic_inactivity": "오랫동안 출력 없음",
     "resume_invalid": "세션 재개 불가",
@@ -146,6 +147,7 @@
     "environment_prepare_failed": "작업 공간을 준비하는 중 오류가 발생했습니다. 대개 실행 노드 이상입니다. 오류 상세에서 원문을 확인하세요.",
     "runtime_offline": "실행 노드가 오프라인입니다. 복구된 후 다시 시도하세요.",
     "runtime_recovery": "실행 노드 재시작으로 실행이 중단되었습니다. 다시 시도하면 됩니다.",
+    "codex_dispatch_unconfirmed": "요청 전송을 시도한 후 실행 결과를 확인하지 못했습니다. 다시 시도하기 전에 이미 수행된 작업을 확인하세요.",
     "timeout": "실행 시간이 너무 길어 중지되었습니다. 이슈를 나눈 후 다시 시도하세요.",
     "codex_semantic_inactivity": "오랫동안 진행이 없어 중지되었습니다. 새 세션으로 자동 재시도됩니다. 반복되면 작업을 나누세요.",
     "resume_invalid": "이전 세션을 찾을 수 없습니다(엔진이나 프로젝트를 바꾼 경우 등). 전체 컨텍스트로 새 세션을 자동 재시도합니다.",

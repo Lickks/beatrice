@@ -36,6 +36,44 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
   const appPath = path.join(packagedDir, `${appName}.app`);
   const contents = path.join(appPath, 'Contents');
   const resourcesDir = path.join(contents, 'Resources');
+  const plist = path.join(contents, 'Info.plist');
+  const plistBuddy = '/usr/libexec/PlistBuddy';
+  try {
+    run(plistBuddy, ['-c', 'Set :CFBundleDisplayName Beatrice', plist]);
+  } catch {
+    run(plistBuddy, ['-c', 'Add :CFBundleDisplayName string Beatrice', plist]);
+  }
+  const localNetworkCopy = {
+    en: 'Beatrice connects to your company server to sign in and check for updates.',
+    'zh-Hans': 'Beatrice 需要连接公司服务器才能登录和检查更新。',
+    'zh-Hant': 'Beatrice 需要連線至公司伺服器才能登入和檢查更新。',
+    ja: 'Beatrice はログインと更新の確認のために社内サーバーへ接続します。',
+    ko: 'Beatrice는 로그인 및 업데이트 확인을 위해 회사 서버에 연결합니다.',
+  };
+  for (const [language, description] of Object.entries(localNetworkCopy)) {
+    const localeDir = path.join(resourcesDir, `${language}.lproj`);
+    const localizedMetadata = path.join(localeDir, 'InfoPlist.strings');
+    fs.mkdirSync(localeDir, { recursive: true });
+    const existing = fs.existsSync(localizedMetadata) ? fs.readFileSync(localizedMetadata) : Buffer.alloc(0);
+    const bigEndian = existing[0] === 0xfe && existing[1] === 0xff;
+    const utf16 = bigEndian || (existing[0] === 0xff && existing[1] === 0xfe);
+    const contents = (bigEndian ? Buffer.from(existing).swap16() : existing)
+      .toString(utf16 ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
+    const copy = { CFBundleDisplayName: 'Beatrice', NSLocalNetworkUsageDescription: description };
+    if (contents.startsWith('bplist') || /^\s*(?:<\?xml|<plist)/.test(contents)) {
+      const options = JSON.parse(execFileSync('/usr/bin/plutil', [
+        '-convert', 'json', '-o', '-', localizedMetadata,
+      ], { encoding: 'utf8' }));
+      fs.writeFileSync(localizedMetadata, JSON.stringify({ ...options, ...copy }));
+      run('/usr/bin/plutil', ['-convert', 'binary1', localizedMetadata]);
+    } else {
+      const retained = contents.replace(/^\s*"(?:CFBundleDisplayName|NSLocalNetworkUsageDescription)"\s*=.*?;[ \t]*$/gm, '');
+      const lines = Object.entries(copy).map(([key, value]) =>
+        `${JSON.stringify(key)} = ${JSON.stringify(value)};`,
+      );
+      fs.writeFileSync(localizedMetadata, `${retained}\n${lines.join('\n')}\n`);
+    }
+  }
   run(process.execPath, [
     fileURLToPath(new URL('../../../../scripts/generate-third-party-notices.mjs', import.meta.url)),
     '--macos-arm64', resourcesDir,
@@ -72,6 +110,18 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
     run('/usr/bin/ditto', ['-x', '-k', archivePath, extracted]);
     const extractedApp = path.join(extracted, path.basename(appPath));
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', extractedApp]);
+    const extractedResources = path.join(extractedApp, 'Contents', 'Resources');
+    for (const file of [
+      'cli/beatrice',
+      'tools/agent-island/xdt-macos-agent-island-helper',
+      'tools/computer-permission-guide/xdt-macos-computer-permission-guide-helper',
+      'tools/session-drag-release/xdt-macos-session-drag-release-helper',
+      'tools/region-gif/xdt-macos-region-gif-helper',
+    ]) {
+      fs.accessSync(path.join(extractedResources, file), fs.constants.X_OK);
+    }
+    fs.accessSync(path.join(extractedResources, 'tools/login-item/cindy-login-item.node'));
+    fs.accessSync(path.join(extractedResources, 'THIRD-PARTY-SBOM.spdx.json'));
     run('/usr/bin/lipo', [path.join(extractedApp, 'Contents', 'MacOS', appName), '-verify_arch', arch]);
     run(process.execPath, [
       fileURLToPath(new URL('../smoke-packaged.mjs', import.meta.url)),

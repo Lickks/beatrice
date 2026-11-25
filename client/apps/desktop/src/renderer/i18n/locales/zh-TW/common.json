@@ -634,6 +634,91 @@
     "refreshFromSource": "從來源更新"
   },
   "settings": {
+    "agentIsland": {
+      "title": "靈動島",
+      "enableLabel": "顯示靈動島",
+      "enableHint": "在螢幕頂部顯示正在執行、待互動和未讀完成的任務。啟用後會抑制同類系統通知，避免重複打擾。",
+      "enableAria": "切換靈動島",
+      "displayLabel": "顯示位置",
+      "displayHint": "選擇靈動島顯示在哪個顯示器上；選擇全部時，每個顯示器都會顯示一份。",
+      "displaySelectAria": "選擇靈動島顯示器",
+      "displayAll": "全部顯示器",
+      "displayOption": "{{name}} · {{resolution}}",
+      "displayNameFallback": "顯示器 {{index}}",
+      "displayPrimary": "主顯示器",
+      "displayInternal": "內建",
+      "displayMissing": "已斷開的顯示器 {{id}}",
+      "skinLabel": "圖示皮膚",
+      "skinHint": "選擇靈動島裡用於執行狀態的角色皮膚。",
+      "soundLabel": "事件音效",
+      "soundHint": "為每類靈動島事件選擇 8-bit 音效。",
+      "soundAria": "切換靈動島音效",
+      "soundSelectAria": "{{event}}的音效",
+      "soundPreviewAria": "預覽{{event}}音效",
+      "skinAnimationAria": "切換{{skin}}的預覽動畫",
+      "skins": {
+        "cindy": {
+          "name": "Beatrice",
+          "description": "Beatrice 本人出鏡，陪你盯著每一次執行。"
+        },
+        "blackcat": {
+          "name": "黑貓",
+          "description": "沉穩的黑貓，黃色眼睛在暗色劉海裡格外醒目，適合長時間盯任務。"
+        },
+        "pululu": {
+          "name": "噗嚕嚕",
+          "description": "TapFamily 裡的理性守護擔當：圓腦袋負責擋雨，也負責把跑偏的任務穩住。"
+        },
+        "tarara": {
+          "name": "嗒啦啦",
+          "description": "TapFamily 的頭號肝帝探險家，好奇心拉滿，適合陪任務一路衝進未知區。"
+        },
+        "boli": {
+          "name": "波利",
+          "description": "粉色波利，輕快地在鍵盤邊蹦躂；想讓靈動島更軟萌一點就選它。"
+        },
+        "whitesnow": {
+          "name": "蘋果妹",
+          "description": "《派對之星》的蘋果頭女高中生，把格鬥派對裡的活力帶到每個執行任務上。"
+        },
+        "annie": {
+          "name": "安妮",
+          "description": "《心動小鎮》最暖嚮導，小鎮裡的安心港灣，讓完成提示也變得溫柔。"
+        },
+        "chaku": {
+          "name": "Chaku",
+          "description": "伊瑟帶來的靈動夥伴，明亮的黃色眼睛適合盯住每一次需要關注的動作。"
+        },
+        "muffin": {
+          "name": "麥芬",
+          "description": "新來的麥芬角色，帶著柔和的藍灰色調，讓執行中的任務更輕巧可愛。"
+        },
+        "erika": {
+          "name": "Erika",
+          "description": "戴月牙髮飾的 Erika，暖棕色眼神安靜又專注，適合陪長任務慢慢跑。"
+        }
+      },
+      "soundEvents": {
+        "start": "任務開始",
+        "attention": "需要輸入",
+        "complete": "任務完成",
+        "error": "任務失敗",
+        "select": "點選操作"
+      },
+      "soundOptions": {
+        "none": "無",
+        "startup-chime": "啟動音",
+        "ring-chime": "圓環音",
+        "item-found": "發現道具",
+        "gem-collect": "收集寶石",
+        "item-fanfare": "道具號角",
+        "victory-fanfare": "勝利號角",
+        "error-buzz": "錯誤提示音",
+        "secret-chime": "秘密音",
+        "custom": "本地檔案…",
+        "customSelected": "本地檔案：{{name}}"
+      }
+    },
     "mcp": {
       "dialog": {
         "editTitle": "編輯 MCP 伺服器",
@@ -698,6 +783,18 @@
       "sseClaudeOnly": "SSE 僅支援 Claude。Codex 請使用服務提供的 Streamable HTTP 端點。"
     },
     "appearance": {
+      "macMaterial": {
+        "label": "桌面背景材質",
+        "standard": "標準霧面",
+        "soft": "柔和霧面",
+        "opaque": "不透明"
+      },
+      "dockIcon": {
+        "label": "Dock 圖示",
+        "rounded": "圓角",
+        "classic": "經典",
+        "failed": "無法更換 Dock 圖示。"
+      },
       "conversationWidth": "對話寬度",
       "conversationWidthOptions": {
         "default": "預設",
@@ -1528,6 +1625,7 @@
       "empty": "還沒有安裝任何插件"
     },
     "sections": {
+      "agentIsland": "靈動島",
       "logout": "退出登入",
       "remote": "遠端機器",
       "help": "幫助",
@@ -4610,6 +4708,7 @@
         "detail": "收起到系統匣後，任務會繼續執行；右鍵系統匣圖示可以退出。你可以稍後在設定中修改。"
       },
       "loginItem": {
+        "requiresApproval": "前往「系統設定 → 一般 → 登入項目與延伸功能」批准 Beatrice。",
         "hint": "登入系統後自動開啟 {{appName}}，預設關閉",
         "saveFailed": "無法儲存啟動設定，請重試或檢查系統啟動項目",
         "loadFailed": "無法讀取啟動設定，請重新開啟此設定頁重試",
@@ -4639,6 +4738,7 @@
       "swallowActivationClickHint": "開啟後，從後臺切回視窗時的第一下左鍵點選只把視窗帶到前臺，不觸發頁面按鈕或選中文字(避免誤觸)。\n關閉後即可一次點選繼續操作，雙屏使用時更順手，但可能誤觸按鈕。"
     },
     "tabs": {
+      "agentIsland": "靈動島",
       "computerUse": "自動操作",
       "import": "任務匯入",
       "voiceInput": "語音輸入",
@@ -10024,6 +10124,7 @@
       "passwordPlaceholder": "密碼",
       "offlineSubtitle": "伺服器暫時連不上。可以先進去，或等恢復後重試。",
       "serverUrlPlaceholder": "伺服器位址",
+      "localNetworkSettings": "開啟區域網路權限設定",
       "invalidCredentials": "帳號或密碼錯誤",
       "notProvisioned": "帳號尚未開通，請聯絡管理員開通",
       "ldapUnavailable": "網域認證服務暫時連不上，請稍後再試或聯絡管理員",
@@ -10918,6 +11019,7 @@
       "error": "錯誤",
       "updatingTasks": "正在更新任務",
       "muteSound": "關閉靈動島聲音",
+      "markRead": "標為已讀",
       "newConversationTitle": "新建任務",
       "completed": "已完成",
       "awaitingQuestion": "等待你的回覆",

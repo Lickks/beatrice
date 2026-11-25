@@ -33,6 +33,7 @@ export type AwbImportLocalResult =
  */
 export async function importLocalProjectToAwb(
   t: (key: string, opts?: { defaultValue?: string; [k: string]: unknown }) => string,
+  localPath?: string,
 ): Promise<AwbImportLocalResult> {
   const awbApi = window.electronAPI?.awb;
   if (!awbApi) {
@@ -61,7 +62,7 @@ export async function importLocalProjectToAwb(
     };
   }
 
-  const result = await window.electronAPI.showOpenDirectoryDialog();
+  const result = localPath ? { canceled: false, path: localPath } : await window.electronAPI.showOpenDirectoryDialog();
   if (result.canceled || !result.path) {
     return { ok: false, reason: 'canceled' };
   }

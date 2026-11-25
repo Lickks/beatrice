@@ -11,9 +11,11 @@ handoff.escalation_details、delegation.recovery_details / exhaustion_details）
 from __future__ import annotations
 
 import functools
-import json
 import re
 from typing import Any
+
+from awb_common import json_codec
+
 
 #: 目标时间线里带 details 的系统记录（kind = system）
 GOAL_EVENTS = ("paused", "question", "escalated", "ladder", "merge_review_failed")
@@ -96,7 +98,7 @@ def legacy_comment_details(content: str) -> dict[str, Any] | None:
     m = _DELEGATION_RECOVERY.fullmatch(content)
     if m is not None:
         return {"text": "delegationRecovery", "failed_run_id": m[1], "reason": m[2],
-                "error": json.loads(m[3]) if m[3] else "", "source_run_id": m[4]}
+                "error": json_codec.loads(m[3]) if m[3] else "", "source_run_id": m[4]}
     m = _DELEGATION_EXHAUSTED.fullmatch(content)
     if m is not None:
         return {"text": "delegationExhausted", "failed_run_id": m[1], "max_attempts": int(m[2]),

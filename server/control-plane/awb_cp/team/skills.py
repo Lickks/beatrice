@@ -36,7 +36,6 @@ from __future__ import annotations
 import base64
 import binascii
 import io
-import json
 import os
 import posixpath
 import re
@@ -52,6 +51,7 @@ from fastapi import APIRouter, Body, Depends
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
 from awb_common.skill_md import ensure_frontmatter, parse_frontmatter
 from awb_cp.team import project_access
 from awb_cp.team import models as tm
@@ -273,7 +273,7 @@ class _Fetcher:
 
     def json(self, url: str) -> Any:
         try:
-            return json.loads(self.get(url, limit=MAX_ARCHIVE_BYTES))
+            return json_codec.loads(self.get(url, limit=MAX_ARCHIVE_BYTES))
         except ValueError as error:
             raise TeamError(f"unexpected response from {url}", "team_skill_import_unavailable", status=502) from error
 
@@ -416,7 +416,7 @@ def bundle_zip(bundle: Bundle) -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(RESERVED_PATH, ensure_frontmatter(bundle.content, bundle.name, bundle.description))
         if bundle.origin:
-            zf.writestr(ORIGIN_FILE, json.dumps(bundle.origin, ensure_ascii=False))
+            zf.writestr(ORIGIN_FILE, json_codec.dump_text(bundle.origin))
         for path, content in bundle.files.items():
             zf.writestr(path, content)
     return buf.getvalue()
@@ -475,11 +475,11 @@ def fetch_plugin_url(url: str, agent: str) -> tuple[str, bytes]:
             zf.writestr(rel, body)
             if rel == manifest:
                 try:
-                    name = str(json.loads(body).get("name") or "").strip()
+                    name = str(json_codec.loads(body).get("name") or "").strip()
                 except (ValueError, AttributeError):
                     name = ""
-        zf.writestr(ORIGIN_FILE, json.dumps({"type": "github", "source_url": normalized, "owner": owner, "repo": repo,
-                                             "ref": ref, "path": plugin_dir}, ensure_ascii=False))
+        zf.writestr(ORIGIN_FILE, json_codec.dump_text({"type": "github", "source_url": normalized, "owner": owner, "repo": repo,
+                                             "ref": ref, "path": plugin_dir}))
     return name or posixpath.basename(plugin_dir) or repo, buf.getvalue()
 
 

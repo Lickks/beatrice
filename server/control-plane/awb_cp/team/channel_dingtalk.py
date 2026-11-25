@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect as ws_connect
 
+from awb_common import json_codec
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso
@@ -80,7 +81,7 @@ def _budget(timeout: float) -> float:
 
 
 def _http_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
-    req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
+    req = urllib.request.Request(url, data=json_codec.dump_bytes(body), method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json", **headers})
     try:
         with urllib.request.urlopen(req, timeout=_budget(HTTP_TIMEOUT_SEC)) as resp:
@@ -88,7 +89,7 @@ def _http_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read(1 << 20)
     try:
-        data = json.loads(raw) if raw else {}
+        data = json_codec.loads(raw) if raw else {}
     except ValueError:
         data = {}
     return status, data if isinstance(data, dict) else {}
@@ -195,7 +196,7 @@ def open_stream(app_key: str, app_secret: str) -> str:
 
 
 def _frame_response(message_id: str, data: str = "", message: str = "") -> str:
-    return json.dumps({"code": 200, "headers": {"messageId": message_id, "contentType": "application/json"},
+    return json_codec.dump_text({"code": 200, "headers": {"messageId": message_id, "contentType": "application/json"},
                        "message": message, "data": data})
 
 
@@ -324,7 +325,7 @@ def render_quoted_card(data: Any) -> str:
     """被引用的互动卡片：只投影看到过的 RICHTEXT 子节点（TEXT / LINK / IMAGE），UNKNOWN 跳过，别的标成看不了。"""
     if isinstance(data, str):
         try:
-            data = json.loads(data)
+            data = json_codec.loads(data)
         except ValueError:
             return QUOTED_UNAVAILABLE
     if not isinstance(data, list) or not data:
@@ -1074,7 +1075,7 @@ def chunk_markdown(body: str, first_budget: int = MARKDOWN_BYTE_BUDGET,
 
 
 def _param(title: str, text: str) -> str:
-    return json.dumps({"title": title, "text": text}, ensure_ascii=False)
+    return json_codec.dump_text({"title": title, "text": text})
 
 
 def reply_markdown_chunks(text: str, quote: str) -> list[tuple[str, str]]:
@@ -1291,7 +1292,7 @@ class DingTalkChannel:
     def _frame(self, ws: Any, raw: Any) -> bool:
         """处理一帧；返回 True = 钉钉要求断开（换节点），由 Supervisor 立刻重连。"""
         try:
-            frame = json.loads(raw)
+            frame = json_codec.loads(raw)
         except (TypeError, ValueError) as error:
             log.warning("dingtalk stream: malformed frame: %s", error)
             return False
@@ -1303,7 +1304,7 @@ class DingTalkChannel:
             return True
         elif kind == "CALLBACK" and topic == BOT_TOPIC:
             try:
-                data = json.loads(frame.get("data") or "{}")
+                data = json_codec.loads(frame.get("data") or "{}")
             except ValueError as error:
                 log.warning("dingtalk stream: decode callback: %s", error)
                 data = None

@@ -1,3 +1,4 @@
+import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * SidebarWindowLayout —— 右侧栏独立子窗口的根组件(路由 `/sidebar-window`)。
  *
@@ -69,6 +70,7 @@ function WholeSidebarWindowLayout() {
   ensureGhostPanelsRegistered();
   useGhostPanelsSync();
   const isMac = window.electronAPI?.platform === 'darwin';
+  const isFullscreen = useMacFullscreen();
   const [ctx, setCtx] = useState<RsbWindowContext | null>(null);
 
   // mount:拉一次 context + 订阅跟随推送 + ready 握手。
@@ -170,7 +172,7 @@ function WholeSidebarWindowLayout() {
         className="relative flex h-[46px] shrink-0 items-center border-b border-[var(--border-default)] bg-[var(--panel-bg)]"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        <div className={isMac ? 'w-20 shrink-0' : 'w-3 shrink-0'} />
+        <div className={isMac && !isFullscreen ? 'w-20 shrink-0' : 'w-3 shrink-0'} />
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <PanelRight size={14} className="shrink-0 text-[var(--text-tertiary)]" />
           <span className="truncate text-13 text-[var(--text-secondary)]">

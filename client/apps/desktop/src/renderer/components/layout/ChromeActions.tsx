@@ -1,3 +1,4 @@
+import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * ChromeActions — 浮动 chrome 按钮簇（折叠/展开 Sidebar + 菜单）
  * ---------------------------------------------------------------------------
@@ -60,7 +61,8 @@ export function ChromeActions({
   const isMac = window.electronAPI?.platform === 'darwin';
 
   // 钉死左上角:mac 非全屏让位红绿灯(78),其余 8。不随侧栏状态变化。
-  const x = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const isFullscreen = useMacFullscreen();
+  const x = isMac && !isFullscreen ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
 
   return (
     <div

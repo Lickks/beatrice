@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import time
 from collections import defaultdict
@@ -13,6 +12,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import event, inspect
 
+from awb_common import json_codec
 from awb_cp.team.core import EventHub
 
 Change = tuple[str, str | None]
@@ -173,7 +173,7 @@ class AdminEvents:
                         yield b": ping\n\n"
                     else:
                         data = {key: frame[key] for key in ("type", "topic", "id")}
-                        yield f"data: {json.dumps(data, separators=(',', ':'))}\n\n".encode()
+                        yield b"data: " + json_codec.dump_bytes(data) + b"\n\n"
             finally:
                 self.hub.unsubscribe(sub)
 

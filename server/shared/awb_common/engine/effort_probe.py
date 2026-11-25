@@ -41,6 +41,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.engine.models import effort_ids_for_engine
 from awb_common.admin import platform_settings as platset
@@ -116,7 +117,7 @@ def _parse_self_reported_levels(detail: str) -> list[str] | None:
 
 def _request(url: str, headers: dict[str, str], payload: dict[str, Any], *, timeout: float) -> tuple[int | None, Any, str]:
     """发一次请求，返回 (status, parsed_json|None, raw_text)。网络异常 status=None。"""
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    body = json_codec.dump_bytes(payload)
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -135,7 +136,7 @@ def _request(url: str, headers: dict[str, str], payload: dict[str, Any], *, time
     except Exception as exc:  # noqa: BLE001 — 探测绝不因单次异常炸掉整轮
         return None, None, _sanitize(exc)
     try:
-        return status, json.loads(raw), raw
+        return status, json_codec.loads(raw), raw
     except json.JSONDecodeError:
         return status, None, raw
 

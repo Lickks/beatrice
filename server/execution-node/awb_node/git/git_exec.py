@@ -27,7 +27,6 @@ diff/patch bytes and the desktop feeds them straight back into ``git apply``.
 from __future__ import annotations
 
 import base64
-import json
 import subprocess
 import sys
 import threading
@@ -35,6 +34,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_node.workspace import fs as fsmod
 from awb_common.config import Settings
 from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
@@ -663,7 +663,7 @@ def _run_batch(
         [sys.executable, "-c", _BATCH_RUNNER],
         cwd=workspace_root,
         env=env,
-        stdin_bytes=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        stdin_bytes=json_codec.dump_bytes(payload),
         timeout=outer_timeout,
         stdout_cap=outer_cap,
     )
@@ -677,7 +677,7 @@ def _run_batch(
             "git_exec_spawn_failed",
         )
     try:
-        parsed = json.loads(out_b.decode("utf-8"))
+        parsed = json_codec.loads(out_b.decode("utf-8"))
         rows = parsed["results"]
     except (ValueError, KeyError, TypeError) as e:
         raise GitExecError("git batch returned malformed output", "git_exec_failed") from e

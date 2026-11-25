@@ -39,6 +39,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
+from awb_common import json_codec
+
+
 log = logging.getLogger("awb.gateway_proxy")
 
 # Opaque token operators see; never the real key/access. Only the proxy accepts it.
@@ -72,7 +75,7 @@ def _upstream_request_body(method: str, path: str, content_type: str, body: byte
 def _strip_anthropic_context_hint(body: bytes) -> bytes:
     """Remove Claude Code's context hint at the Anthropic gateway boundary."""
     try:
-        payload = json.loads(body)
+        payload = json_codec.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return body
     if not isinstance(payload, dict):
@@ -81,7 +84,7 @@ def _strip_anthropic_context_hint(body: bytes) -> bytes:
     if not isinstance(model, str) or not model.endswith("[1m]"):
         return body
     payload["model"] = model[:-4]
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return json_codec.dump_bytes(payload)
 
 
 def _fold_codex_agent_messages(body: bytes) -> bytes:
@@ -100,7 +103,7 @@ def _fold_codex_agent_messages(body: bytes) -> bytes:
     agent_message 都没有）都原样返回原始 bytes，不做无谓的重新序列化。
     """
     try:
-        payload = json.loads(body)
+        payload = json_codec.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return body
     if not isinstance(payload, dict):
@@ -121,7 +124,7 @@ def _fold_codex_agent_messages(body: bytes) -> bytes:
         return body
 
     payload["input"] = rewritten
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return json_codec.dump_bytes(payload)
 
 
 def _agent_message_as_message(item: dict[str, Any]) -> dict[str, Any]:

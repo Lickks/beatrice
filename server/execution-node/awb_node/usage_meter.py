@@ -27,7 +27,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import stat
@@ -38,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from awb_common import json_codec
 from awb_common.store.types import _TZ, Operator
 
 log = logging.getLogger("awb.usage_meter")
@@ -149,7 +149,7 @@ def _complete_lines(data: bytes) -> tuple[list[bytes], int]:
 def _json_lines(lines: Iterable[bytes]) -> Iterable[dict[str, Any]]:
     for ln in lines:
         try:
-            obj = json.loads(ln)
+            obj = json_codec.loads(ln)
         except ValueError:
             continue
         if isinstance(obj, dict):
@@ -362,7 +362,7 @@ class UsageMeter:
         root = Path(op.personal_root)
         checkpoint = Path(self._store.operators_root) / ".usage-meter" / f"{op.id}.json"
         try:
-            saved = json.loads(checkpoint.read_bytes())
+            saved = json_codec.loads(checkpoint.read_bytes())
         except FileNotFoundError:
             saved = {}
         self._bootstrap = not saved
@@ -516,11 +516,11 @@ class UsageMeter:
         # 规则把「比回溯窗口旧」的 rollout 直接跳过，刚入账的用量就丢了。
         if not self._dirty and path.exists():
             return
-        data = json.dumps({
+        data = json_codec.dump_bytes({
             "pending": [asdict(r) for rows in groups.values() for r in rows],
             "rollouts": {k: asdict(v) for k, v in self._rollouts.items()},
             "ledgers": offsets,
-        }).encode()
+        })
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
         try:

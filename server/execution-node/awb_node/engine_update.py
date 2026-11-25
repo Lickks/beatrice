@@ -18,6 +18,9 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
 
+from awb_common import json_codec
+
+
 log = logging.getLogger("awb.engine-update")
 
 ENGINE_CLAUDE = "claude"
@@ -145,7 +148,7 @@ class EngineRuntimeManager:
 
     def _load_state(self) -> dict[str, Any]:
         try:
-            value = json.loads(self._state_path.read_text(encoding="utf-8"))
+            value = json_codec.loads(self._state_path.read_text(encoding="utf-8"))
         except (FileNotFoundError, OSError, ValueError):
             return {"engines": {}}
         return value if isinstance(value, dict) else {"engines": {}}
@@ -241,7 +244,7 @@ class EngineRuntimeManager:
             url = f"{registry}/{package.replace('/', '%2f')}/{version}"
             try:
                 with self._urlopen(url, timeout=30) as response:
-                    value = json.loads(response.read())
+                    value = json_codec.loads(response.read())
             except Exception as error:  # noqa: BLE001
                 failures.append(f"{registry}: {error}")
                 continue

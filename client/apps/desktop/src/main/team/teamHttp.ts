@@ -33,6 +33,13 @@ export class TeamHttpError extends Error {
 export const TEAM_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type TeamMethod = (typeof TEAM_METHODS)[number];
 
+const DESKTOP_HOST_PATH = '/team/v1/desktop-host/';
+let desktopHostDeviceKey: string | undefined;
+
+export function setDesktopHostDeviceKey(key: string): void {
+  desktopHostDeviceKey = key;
+}
+
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 //: Team 附件 / 项目 zip 的上传、下载上限，与服务端 awb_cp.team.blobs.MAX_BLOB_BYTES 对齐。
@@ -145,18 +152,41 @@ async function withRefresh<T>(send: (endpoint: TeamEndpoint) => Promise<T>, sign
 }
 
 export function assertTeamPath(path: unknown): string {
-  if (typeof path !== 'string' || !path.startsWith('/team/v1/') || path.includes('..')) {
+  if (typeof path !== 'string' || !path.startsWith('/team/v1/') || path.includes('..')
+    || isDesktopHostPath(path)) {
     throw new TeamHttpError('invalid team path', 'invalid_path', 400);
   }
   return path;
 }
 
+function isDesktopHostPath(path: string): boolean {
+  try {
+    const decoded = decodeURIComponent(new URL(path, 'http://localhost').pathname)
+      .replaceAll('\\', '/').replace(/\/{2,}/g, '/');
+    return decoded === DESKTOP_HOST_PATH.slice(0, -1) || decoded.startsWith(DESKTOP_HOST_PATH);
+  } catch {
+    return true;
+  }
+}
+
+export function teamDesktopHostRequest<T>(action: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  if (!/^(poll|hcr_[A-Za-z0-9_-]+\/(authorize|result))$/.test(action) || !desktopHostDeviceKey) {
+    throw new TeamHttpError('本机工具未配置。', 'host_device_required');
+  }
+  return requestTeamJson<T>('POST', DESKTOP_HOST_PATH + action, body, signal);
+}
+
 /** JSON 请求，返回服务端 `{result}` 里的值。 */
 export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   assertTeamPath(path);
+  return requestTeamJson<T>(method, path, body, signal);
+}
+
+function requestTeamJson<T>(method: TeamMethod, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
   return withRefresh(async ({ baseUrl, token }) => {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'gzip' };
+    if (desktopHostDeviceKey && method !== 'GET') headers['X-Beatrice-Host-Device'] = desktopHostDeviceKey;
     if (payload) {
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = String(payload.length);

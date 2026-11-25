@@ -116,6 +116,27 @@ describe('Goal dormant session restore', () => {
     expect(deps.wireSession).toHaveBeenCalledWith(replacement);
   });
 
+  it.each(['awb://workspace', 'ssh://host/workspace'])(
+    'closes a retired binding and requires the original Codex thread (%s)',
+    async (workDir) => {
+      const retired = Object.assign(fakeSession(), { isRuntimeRetired: () => true, workDir });
+      const replacement = fakeSession();
+      const deps = baseDeps({
+        maker: {
+          getSession: vi.fn().mockReturnValue(retired),
+          getSessionMeta: vi.fn().mockResolvedValue({ ...META, workDir, remoteHostId: 'awb' }),
+          createSession: vi.fn().mockResolvedValue(replacement),
+        },
+      });
+
+      await expect(restoreSessionForGoal('session-1', deps)).resolves.toBe(replacement);
+      expect(deps.maker.closeSession).toHaveBeenCalledExactlyOnceWith('session-1');
+      expect(deps.maker.createSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        workingDir: workDir, resumeSessionId: 'thread-1', requireNativeResume: true,
+      }));
+    },
+  );
+
   it('preserves a persisted null provider route when restoring a Pi session', async () => {
     const deps = baseDeps({
       maker: {

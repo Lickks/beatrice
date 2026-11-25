@@ -1,3 +1,5 @@
+import { MACOS_UPDATE_RELAUNCH_ARG } from './updateRelaunchSafety';
+
 /**
  * Adapted from Cindy v0.1.140. The detached updater waits for the old app,
  * validates and swaps the bundle, then checks that the new process started.
@@ -110,7 +112,7 @@ done
 CANDIDATE_INSTALLED=1
 /bin/rm -f "$LOCK"
 OPEN_STATUS=0
-/usr/bin/open "$APP" || OPEN_STATUS=$?
+/usr/bin/open "$APP" --args ${MACOS_UPDATE_RELAUNCH_ARG} || OPEN_STATUS=$?
 for ((waited=0; waited<30; waited++)); do
   if /usr/bin/pgrep -f ${executablePattern} >/dev/null; then
     VERIFIED=1
@@ -119,7 +121,7 @@ for ((waited=0; waited<30; waited++)); do
     exit 0
   fi
   if [ "$waited" -eq 15 ] && [ "$OPEN_STATUS" -ne 0 ]; then
-    /usr/bin/open "$APP" || true
+    /usr/bin/open "$APP" --args ${MACOS_UPDATE_RELAUNCH_ARG} || true
   fi
   sleep 1
 done

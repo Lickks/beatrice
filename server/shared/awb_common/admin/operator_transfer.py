@@ -60,6 +60,7 @@ import uuid
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator
 
+from awb_common import json_codec
 from awb_common.ownership import chown_fd_to_operator, chown_path_to_operator
 from awb_common.store.transfer import TransferError
 from awb_common.team_runtime import employee_published_root, employee_runtime_root
@@ -273,7 +274,7 @@ def _read_header(stream: BinaryIO) -> dict[str, Any] | None:
     if not line.endswith(b"\n"):
         raise TransferError("transfer stream truncated or header too long", "transfer_truncated")
     try:
-        header = json.loads(line)
+        header = json_codec.loads(line)
     except ValueError as error:
         raise TransferError(f"bad frame header: {error}", "transfer_bad_stream") from error
     if not isinstance(header, dict):
@@ -357,7 +358,7 @@ class OperatorTransfer:
         for line in need_lines:
             if not line.strip():
                 continue
-            rel = _safe_rel(json.loads(line)[0])
+            rel = _safe_rel(json_codec.loads(line)[0])
             try:
                 if rel.startswith(("team-runtime/", "team-git-published/")):
                     top, remainder = rel.split("/", 1)
@@ -438,7 +439,7 @@ class OperatorTransfer:
                 if not line.endswith(b"\n"):
                     raise TransferError("manifest truncated", "transfer_truncated")
                 try:
-                    item = json.loads(line)
+                    item = json_codec.loads(line)
                     if isinstance(item, dict):
                         if item.get("end") and int(item.get("count", -1)) == len(seen):
                             ended = True
@@ -541,7 +542,7 @@ class OperatorTransfer:
             def next_need(rel: str) -> list[Any]:
                 # 源节点按 need 顺序发，跳过的只会是期间消失的文件。
                 for line in need:
-                    entry = json.loads(line)
+                    entry = json_codec.loads(line)
                     if entry[0] == rel:
                         return entry
                 raise TransferError(f"file not in transfer plan: {rel}", "transfer_bad_stream")
@@ -604,8 +605,8 @@ class OperatorTransfer:
         if not tree.is_dir() or not rows_file.is_file():
             raise TransferError("staging incomplete: no final sync", "transfer_no_plan")
         with rows_file.open("rb") as handle:
-            meta = json.loads(handle.readline())
-            rows = json.loads(handle.read())
+            meta = json_codec.loads(handle.readline())
+            rows = json_codec.loads(handle.read())
         source_root = str(meta.get("root") or "").strip()
         if not source_root:
             raise TransferError("staging has no source root", "transfer_bad_manifest")
@@ -619,7 +620,7 @@ class OperatorTransfer:
         if dirmodes.is_file():
             # 子先于父：父目录先变只读也不挡住子目录改权限（root 本就不受限，这里是保险）。
             for line in reversed(dirmodes.read_bytes().splitlines()):
-                rel, mode = json.loads(line)
+                rel, mode = json_codec.loads(line)
                 os.chmod(tree / _safe_rel(rel), int(mode) & 0o777)
         target_root = Path(operator.personal_root).resolve()
         replaced = self.store.replace_operator_rows(

@@ -2614,3 +2614,196 @@ html[data-wallpaper-blur='true'] .app-wallpaper-video video {
   max-width: none;
   filter: blur(var(--app-wallpaper-blur));
 }
+
+[data-app-hidden='true'] .agent-island-mascot-character,
+[data-app-hidden='true'] .agent-island-mascot-keyboard,
+[data-app-hidden='true'] .agent-island-mascot-key,
+[data-app-hidden='true'] .agent-island-mascot-eyes,
+[data-app-hidden='true'] .agent-island-mascot-sparkle,
+/* Agent Island settings — compact mascot animation previews.
+   These are renderer-only previews for choosing a skin; the native helper keeps
+   its own AppKit/SwiftUI animation timing. */
+.agent-island-mascot-stage {
+  isolation: isolate;
+}
+
+.agent-island-mascot-character {
+  --agent-island-mascot-scale: 1;
+  transform-origin: 50% 62%;
+  transform: translate3d(0, 0, 0) scale(var(--agent-island-mascot-scale));
+  will-change: transform;
+}
+
+.agent-island-mascot-keyboard {
+  transform-origin: 50% 92%;
+  will-change: transform;
+}
+
+.agent-island-mascot-eyes {
+  transform-origin: center;
+  will-change: transform;
+}
+
+/* 键帽不设常驻 will-change:12 键 x 6 皮肤会造出 72 个常驻合成层,
+   而 opacity/transform keyframe 动画激活时 Chromium 会自动按需提层。 */
+
+.agent-island-mascot-sparkle {
+  position: absolute;
+  z-index: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: var(--settings-section-sublabel);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.6);
+  will-change: opacity, transform;
+}
+
+.agent-island-mascot-sparkle:nth-child(1) {
+  left: 10px;
+  top: 9px;
+}
+
+.agent-island-mascot-sparkle:nth-child(2) {
+  right: 12px;
+  top: 11px;
+}
+
+.agent-island-mascot-sparkle:nth-child(3) {
+  right: 18px;
+  bottom: 11px;
+}
+
+.agent-island-mascot-stage[data-motion='idle'] .agent-island-mascot-character {
+  animation: agent-island-mascot-float 1.7s ease-in-out infinite;
+}
+
+.agent-island-mascot-stage[data-motion='working'] .agent-island-mascot-character {
+  animation: agent-island-mascot-type 520ms ease-in-out infinite;
+}
+
+.agent-island-mascot-stage[data-motion='working'] .agent-island-mascot-keyboard {
+  animation: agent-island-mascot-keyboard-tap 520ms ease-in-out infinite;
+}
+
+.agent-island-mascot-stage[data-motion='working'] .agent-island-mascot-key {
+  animation: agent-island-mascot-key-flash 720ms ease-in-out infinite;
+  animation-delay: var(--agent-island-key-delay);
+}
+
+.agent-island-mascot-stage[data-motion='waitingApproval'] .agent-island-mascot-character {
+  animation: agent-island-mascot-focus 1.15s ease-in-out infinite;
+}
+
+.agent-island-mascot-stage[data-motion='waitingApproval'] .agent-island-mascot-eyes {
+  animation: agent-island-mascot-eye-focus 1.15s ease-in-out infinite;
+}
+
+.agent-island-mascot-stage[data-motion='completed'] .agent-island-mascot-character {
+  animation: agent-island-mascot-hop 720ms cubic-bezier(0.2, 0.9, 0.2, 1) infinite;
+}
+
+.agent-island-mascot-stage[data-motion='completed'] .agent-island-mascot-sparkle {
+  animation: agent-island-mascot-sparkle 720ms ease-out infinite;
+  animation-delay: var(--agent-island-sparkle-delay);
+}
+
+@keyframes agent-island-mascot-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(var(--agent-island-mascot-scale));
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(var(--agent-island-mascot-scale));
+  }
+}
+
+@keyframes agent-island-mascot-type {
+  0%,
+  100% {
+    transform: translate3d(-1px, 0, 0) rotate(-1deg) scale(var(--agent-island-mascot-scale));
+  }
+  50% {
+    transform: translate3d(1px, 1px, 0) rotate(1deg) scale(var(--agent-island-mascot-scale));
+  }
+}
+
+@keyframes agent-island-mascot-keyboard-tap {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 0.7px, 0);
+  }
+}
+
+@keyframes agent-island-mascot-key-flash {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: translate3d(0, 0, 0);
+  }
+  45% {
+    opacity: 1;
+    transform: translate3d(0, 0.35px, 0);
+  }
+}
+
+@keyframes agent-island-mascot-focus {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-1deg) scale(var(--agent-island-mascot-scale));
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) rotate(1deg) scale(var(--agent-island-mascot-scale));
+  }
+}
+
+@keyframes agent-island-mascot-eye-focus {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.58);
+  }
+}
+
+@keyframes agent-island-mascot-hop {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(var(--agent-island-mascot-scale));
+  }
+  35% {
+    transform: translate3d(0, -5px, 0) scale(var(--agent-island-mascot-scale));
+  }
+  65% {
+    transform: translate3d(0, 1px, 0) scale(var(--agent-island-mascot-scale));
+  }
+}
+
+@keyframes agent-island-mascot-sparkle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.45);
+  }
+  35% {
+    opacity: 0.55;
+    transform: translate3d(0, -1px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(0.55);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-island-mascot-stage .agent-island-mascot-character,
+  .agent-island-mascot-stage .agent-island-mascot-keyboard,
+  .agent-island-mascot-stage .agent-island-mascot-key,
+  .agent-island-mascot-stage .agent-island-mascot-eyes,
+  .agent-island-mascot-stage .agent-island-mascot-sparkle {
+    animation: none !important;
+  }
+}

@@ -1,3 +1,4 @@
+import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * Sidebar Shell（纯外壳层）
  * ---------------------------------------------------------------------------
@@ -97,7 +98,8 @@ export function Sidebar({
   // 按钮簇钉死左上角(mac 非全屏 78 让位红绿灯,其余 8),不随侧栏状态移动,
   // 洞跟随同一坐标(见 ChromeActions 的 x 计算)。
   const isMac = window.electronAPI?.platform === 'darwin';
-  const chromeClusterX = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const isFullscreen = useMacFullscreen();
+  const chromeClusterX = isMac && !isFullscreen ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
 
   // peek 抽屉态(fixed overlay,不占流内布局)。矩形与正常展开态逐像素一致,
   // 因此 pin 时(pinning → idle)fixed↔static 的交换帧不产生视觉跳变。

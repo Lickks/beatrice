@@ -660,7 +660,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertIsNone(store.get_user(user["id"]))
 
     def test_global_model_ops_use_applied_runtime_node(self) -> None:
-        import json
+        from threading import Event
 
         class NodeResponse:
             def __init__(self, payload: dict) -> None:
@@ -677,11 +677,14 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         store = sqlite_control_store()
         requests: list[dict] = []
+        finish_refresh = Event()
+        self.addCleanup(finish_refresh.set)
 
         def urlopen(request, timeout=0):
             body = json.loads(request.data)
             requests.append(body)
             if body["method"] == "model_catalog_refresh":
+                assert finish_refresh.wait(10), "catalog refresh was never released"
                 return NodeResponse({
                     "result": {
                         "catalog": {
@@ -748,6 +751,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             # C1 新契约：刷新立即返回 pending，收敛在后台。轮询终态后 catalog
             # 才带 source=gateway。
             self.assertTrue(refreshed.json()["result"]["catalog_meta"]["pending"])
+            finish_refresh.set()
             client.app.state.model_catalog_snapshots.wait_for_idle(10)
             settled = client.post(
                 "/rpc", headers=headers,

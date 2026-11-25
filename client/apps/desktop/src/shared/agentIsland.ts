@@ -382,6 +382,8 @@ export function createEmptyAgentIslandPillSnapshot(): AgentIslandPillSnapshot {
  * so the Swift helper can stay renderer-agnostic.
  */
 export interface AgentIslandStrings {
+  markRead?: string;
+  archive?: string;
   appName: string;
   newConversationTitle: string;
   newConversationHint: string;

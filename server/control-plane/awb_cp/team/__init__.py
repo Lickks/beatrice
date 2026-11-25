@@ -13,7 +13,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 
 from awb_cp.team.core import TeamContext, TeamError, error_response
 
@@ -32,6 +32,7 @@ MODULES = (
     "source_context",
     "issue_extras",
     "events",
+    "desktop_host",
     "runs",
     "prompts",
     "tools",
@@ -67,7 +68,9 @@ MODULES = (
 
 
 def mount_team(app: FastAPI, ctx: TeamContext, *, start_jobs: bool | None = None) -> TeamContext:
-    router = APIRouter(prefix="/team")
+    from awb_cp.team.desktop_host import bind_request
+
+    router = APIRouter(prefix="/team", dependencies=[Depends(bind_request)])
     for name in MODULES:
         importlib.import_module(f"awb_cp.team.{name}").register(router, ctx)
     from awb_cp import feedback_updates

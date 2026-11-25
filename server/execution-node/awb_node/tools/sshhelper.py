@@ -18,7 +18,6 @@ no ``ANTHROPIC_*`` / OAuth material is passed through.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import socket
@@ -31,6 +30,7 @@ from pathlib import Path
 from select import POLLOUT, poll
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.config import Settings
 from awb_common.fs_identity import root_only
 from awb_common.isolation import Operator, ensure_os_tree, spawn_as_operator
@@ -141,7 +141,7 @@ class _ProjectFilesWorker:
                 self._pending.pop(request_id, None)
 
     def _send(self, frame: dict[str, Any], deadline: float) -> None:
-        data = memoryview(json.dumps(frame).encode() + b"\n")
+        data = memoryview(json_codec.dump_bytes(frame) + b"\n")
         writable = poll()
         writable.register(self.channel, POLLOUT)
         while data:
@@ -160,7 +160,7 @@ class _ProjectFilesWorker:
         try:
             with self.channel.makefile("rb") as reader:
                 for line in reader:
-                    frame = json.loads(line)
+                    frame = json_codec.loads(line)
                     if (not isinstance(frame, dict) or not isinstance(frame.get("id"), int)
                             or not isinstance(frame.get("result"), dict)):
                         break
@@ -252,7 +252,7 @@ class SshHelperHost:
         except (OSError, ValueError):
             return False
         try:
-            reply = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+            reply = json_codec.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
         except ValueError:
             return False
         return isinstance(reply, dict) and bool(reply.get("ok"))
@@ -345,14 +345,14 @@ class SshHelperHost:
         # Form browsing can try unsaved logins. Its connection lives for one request.
         proc = self._spawn_project_files(op, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            result, _ = proc.communicate(json.dumps({"id": 0, **args}).encode() + b"\n",
+            result, _ = proc.communicate(json_codec.dump_bytes({"id": 0, **args}) + b"\n",
                                          timeout=PROJECT_FILES_TIMEOUT_SEC)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
             return {"error": "unavailable"}
         try:
-            payload = json.loads(result)["result"]
+            payload = json_codec.loads(result)["result"]
         except (ValueError, KeyError, TypeError):
             return {"error": "unavailable"}
         return payload if proc.returncode == 0 and isinstance(payload, dict) else {"error": "unavailable"}
@@ -559,7 +559,7 @@ class SshHelperHost:
             "timeout_ms": int(budget * 1000),
             "args": args or {},
         }
-        payload = (json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8")
+        payload = json_codec.dump_bytes(req) + b"\n"
 
         started = time.monotonic()
         try:
@@ -586,7 +586,7 @@ class SshHelperHost:
 
         line = buf.split(b"\n", 1)[0]
         try:
-            res = json.loads(line.decode("utf-8"))
+            res = json_codec.loads(line.decode("utf-8"))
         except ValueError as e:
             raise SshHelperError("ssh helper returned malformed output", "ssh_helper_failed") from e
 
@@ -622,7 +622,7 @@ async def bridge_terminal_websocket(
     reader, writer = await asyncio.open_unix_connection(str(sock_path))
 
     def send(payload: dict[str, Any]) -> None:
-        writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        writer.write(json_codec.dump_bytes(payload) + b"\n")
 
     await websocket.accept()
     send({"id": 1, "op": "shell_open", "args": {"host": host, "cwd": cwd, "cols": cols, "rows": rows}})
@@ -635,7 +635,7 @@ async def bridge_terminal_websocket(
             if not line:
                 return
             try:
-                msg = json.loads(line.decode("utf-8"))
+                msg = json_codec.loads(line.decode("utf-8"))
             except ValueError:
                 continue
             if msg.get("push") == "shell_data":
@@ -667,7 +667,7 @@ async def bridge_terminal_websocket(
             if (text := message.get("text")) is not None:
                 # Control frames (resize) are JSON; anything else is keystrokes.
                 try:
-                    ctrl = json.loads(text)
+                    ctrl = json_codec.loads(text)
                 except ValueError:
                     ctrl = None
                 if isinstance(ctrl, dict) and ctrl.get("type") == "resize":
@@ -740,7 +740,7 @@ async def bridge_ssh_fs_websocket(
     reader, writer = await asyncio.open_unix_connection(str(sock_path))
 
     def send(payload: dict[str, Any]) -> None:
-        writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        writer.write(json_codec.dump_bytes(payload) + b"\n")
 
     await websocket.accept()
 
@@ -750,7 +750,7 @@ async def bridge_ssh_fs_websocket(
             if not line:
                 return
             try:
-                msg = json.loads(line.decode("utf-8"))
+                msg = json_codec.loads(line.decode("utf-8"))
             except ValueError:
                 continue
             if msg.get("push") == "fs_event":
@@ -790,7 +790,7 @@ async def bridge_ssh_fs_websocket(
             if text is None:
                 continue
             try:
-                ctrl = json.loads(text)
+                ctrl = json_codec.loads(text)
             except ValueError:
                 continue
             if not isinstance(ctrl, dict):

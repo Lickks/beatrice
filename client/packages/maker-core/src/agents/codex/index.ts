@@ -29,6 +29,7 @@ import { createCodexTurnDiffProjector } from './turn-diff.js';
 import {
   BaseAgent,
   CodexResumePreparationBlockedError,
+  SessionRuntimeRetiredError,
   OneShotError,
   AgentNotAuthenticatedError,
   TurnPermissionPolicyUnsupportedError,
@@ -3980,6 +3981,7 @@ export class CodexAgent extends BaseAgent {
     }
     let subscriptionInvalidatedByTransport = false;
     let sessionHostForceRetired = false;
+    let retiredWithoutActiveTurn = false;
     let subscription: ThreadSubscription | null = null;
     let interactionResolver: InteractionResolver | null = null;
     // Kept across the internal plan implementation/revision turns. A later
@@ -4453,6 +4455,9 @@ export class CodexAgent extends BaseAgent {
         hostKey: currentHostKey,
         credentialMode: credentialMode ?? 'fallback',
       });
+      if (operation === 'turn/start') {
+        throw new SessionRuntimeRetiredError(staleHostError(operation).message);
+      }
       throw staleHostError(operation);
     };
     const skipIfStaleHost = (operation: string): boolean => {
@@ -11081,7 +11086,7 @@ export class CodexAgent extends BaseAgent {
 
         const hadPendingWork =
           isTurnInFlight
-          || isTurnStartPending
+          || inFlightStarts.size > 0
           || overloadRetryPending()
           || yieldContinuationInFlight
           || activeYieldContinuationClaim() != null;
@@ -11093,6 +11098,7 @@ export class CodexAgent extends BaseAgent {
           pendingToolCount: pendingToolItemIds.size,
         });
         if (!hadPendingWork) {
+          retiredWithoutActiveTurn = true;
           log.info('idle Codex session invalidated by forced host retirement', { threadId });
           eventQueue.end();
           return;
@@ -12335,6 +12341,8 @@ export class CodexAgent extends BaseAgent {
     const handle: AgentSessionHandle = {
       get id() { return sdkSessionId ?? '<pending>'; },
       agentKind: 'codex',
+      isRuntimeRetired: () => !isCurrentHost(),
+      retiredWithoutActiveTurn: () => retiredWithoutActiveTurn,
       get model() { return mutableModel; },
       get codexProxyActive() { return hostUsesCodexProxy; },
       get codexThreadModelProviderId() { return codexThreadModelProviderId; },
@@ -12359,6 +12367,7 @@ export class CodexAgent extends BaseAgent {
       async send(message: UserMessage, sendOpts?: SendOptions) {
         if (disconnectedTurn) throw new Error('Reconnect to the current Codex turn before sending');
         if (manualCompact) throw new Error('Cannot send while Codex is compacting');
+        assertCurrentHost('turn/start');
         if (rejectClosedOrCancelledSend(sendOpts, 'before start')) {
           return;
         }
@@ -12376,7 +12385,6 @@ export class CodexAgent extends BaseAgent {
           (sendOpts as CodexInternalSendOptions | undefined)?.[
             CODEX_INHERITED_CAPABILITY_SELECTION
           ] ?? userMessageText(message.content);
-        assertCurrentHost('turn/start');
         resubscribeAfterTransportErrorIfNeeded();
         // 新 turn 总是携带当前 (可能已收紧的) 策略, 上一轮残留的延迟中断标记
         // 不得误伤本 turn (典型: 上次 turn/start 终失败, 标记未被 id 到达点消费)。
@@ -12416,15 +12424,6 @@ export class CodexAgent extends BaseAgent {
         lastStatusText = turnStartPick.text;
         lastUsageRefreshAt = Date.now();
         publishedLiveRate = false;
-        eventQueue.push({
-          type: 'status',
-          data: {
-            status: turnStartPick.text,
-            ...liveUsageSnapshot(),
-            isRunning: true,
-          },
-          source: 'codex',
-        });
 
         // Phase 3: 把 mutable 配置每 turn 透传 — server 接受 per-turn 覆盖。
         // **关键**: 无引用目录时用 sandboxPolicy: SandboxPolicy；有引用目录时继承
@@ -12451,6 +12450,7 @@ export class CodexAgent extends BaseAgent {
           isTurnStartPending = false;
           endPlanCycleAfterPreStartFailure('read-only reference profile refresh failed');
           flushDeferredTerminalTurnCompletionsIfIdle();
+          assertCurrentHost('turn/start');
           rejectIfCancelled(sendOpts, 'send');
           const message = `Failed to restore Codex read-only reference permissions: ${String(e)}`;
           log.error('read-only reference profile refresh failed', { error: String(e), threadId });
@@ -12488,8 +12488,10 @@ export class CodexAgent extends BaseAgent {
         } catch (e) {
           isTurnStartPending = false;
           flushDeferredTerminalTurnCompletionsIfIdle();
+          assertCurrentHost('turn/start');
           throw e;
         }
+        assertCurrentHost('turn/start');
         if (rejectClosedOrCancelledSend(sendOpts, 'after input preparation')) {
           isTurnStartPending = false;
           abandonBufferedTurns('send cancelled after input preparation');
@@ -12505,7 +12507,6 @@ export class CodexAgent extends BaseAgent {
         if (autoReviewIntent !== currentAutoReviewIntent) {
           setAutoReviewIntent(autoReviewIntent ?? appendAutoReviewUserIntent(currentAutoReviewIntent, message.content, sendOpts));
         }
-        assertCurrentHost('turn/start');
         // 本条消息的计划意图:sendOpts.planMode 是点击发送瞬间的快照(排队行透传),
         // 权威于 agent 当前武装态;undefined 走旧语义(消耗武装态)。一次性语义:
         // 消耗时 emit plan_mode_changed 让 UI 勾选熄灭;显式 false(排队普通消息后
@@ -12891,6 +12892,15 @@ export class CodexAgent extends BaseAgent {
         let finalErr: unknown = null;
         // 初始 RPC 在飞期间到达的空 id 容量拒绝只会被"延后"(不排计时器), 由下面的
         // finally 在响应处理完之后补排 —— 保证任一时刻只有一个 turn/start 在飞。
+        eventQueue.push({
+          type: 'status',
+          data: {
+            status: turnStartPick.text,
+            ...liveUsageSnapshot(),
+            isRunning: true,
+          },
+          source: 'codex',
+        });
         const initialStartSeq = beginTurnStart(
           mySendGen,
           capabilitySelectionText,

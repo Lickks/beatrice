@@ -34,7 +34,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -49,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from awb_common import json_codec
 from awb_node.team import repos
 
 log = logging.getLogger("awb.team.gc")
@@ -243,7 +243,7 @@ class TeamGC:
                 return
             file = self._meta_file(str(op.id), rel)
             try:
-                old = json.loads(file.read_text(encoding="utf-8"))
+                old = json_codec.loads(file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 old = {}
             meta = {
@@ -267,7 +267,7 @@ class TeamGC:
             self.meta_root.mkdir(mode=0o700, exist_ok=True)
             file.parent.mkdir(mode=0o700, exist_ok=True)
             tmp = file.with_suffix(f".{secrets.token_hex(4)}.tmp")
-            tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json_codec.dump_text(meta), encoding="utf-8")
             os.replace(tmp, file)
         except Exception:  # noqa: BLE001 - 元数据写不上不挡运行；没有元数据的目录走孤儿 TTL
             log.exception("team gc: write meta failed for %s", path)
@@ -277,7 +277,7 @@ class TeamGC:
         assert self.meta_root is not None
         for file in (self.meta_root / op_id).glob("*.json"):
             try:
-                meta = json.loads(file.read_text(encoding="utf-8"))
+                meta = json_codec.loads(file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             if isinstance(meta, dict) and isinstance(meta.get("path"), str):

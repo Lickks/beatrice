@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from typing import Any
 
@@ -22,6 +21,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from awb_common import json_codec
 from awb_cp.models import User, UserNodeAssignment
 from awb_cp.team.core import (
     TeamContext, TeamError, authenticate_node, authenticate_user, error_response, iso, ok, user_space_ids,
@@ -38,7 +38,7 @@ def load_spaces(ctx: TeamContext, user_id: str) -> set[str]:
 
 
 def _frame(data: dict[str, Any]) -> bytes:
-    return f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
+    return b"data: " + json_codec.dump_bytes(data) + b"\n\n"
 
 
 class MeteredUsers(BaseModel):

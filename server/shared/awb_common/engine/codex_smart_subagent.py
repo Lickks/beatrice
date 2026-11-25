@@ -34,6 +34,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
+
+
 log = logging.getLogger("awb.codex.smart_subagent")
 
 #: 扩展目录在 ``$CODEX_HOME`` 下的文件名(ro-bind 目标)。命名与桌面版同源,便于对账。
@@ -91,7 +94,7 @@ def read_bundled_codex_catalog(
         )
         return None
     try:
-        parsed = json.loads(proc.stdout.decode("utf-8", errors="replace"))
+        parsed = json_codec.loads(proc.stdout.decode("utf-8", errors="replace"))
     except ValueError as e:
         log.warning("codex bundled catalog is not JSON: %s", e)
         return None
@@ -382,7 +385,7 @@ def smart_settings_path(personal_root: Path | str) -> Path:
 def read_smart_routing_enabled(personal_root: Path | str) -> bool:
     """默认关闭 = 完全保留 Codex 原生 Sol/Terra 调配。读不到/损坏都按关闭。"""
     try:
-        raw = json.loads(smart_settings_path(personal_root).read_text(encoding="utf-8"))
+        raw = json_codec.loads(smart_settings_path(personal_root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return bool(isinstance(raw, dict) and raw.get("enabled") is True)
@@ -409,7 +412,7 @@ def write_smart_routing_enabled(
         except OSError as e:  # pragma: no cover - host dependent
             log.warning("smart-subagent state dir chown failed: %s", e)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"enabled": bool(enabled)}, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(json_codec.dump_text({"enabled": bool(enabled)}) + "\n", encoding="utf-8")
     if hasattr(os, "chown"):
         try:
             os.chown(tmp, uid, gid)

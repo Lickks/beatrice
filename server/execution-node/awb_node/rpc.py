@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import stat
@@ -9,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from awb_common import json_codec
 from awb_node.workspace import fs as fsmod
 from awb_common.store.types import is_team_chat_workspace
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
@@ -2361,7 +2361,7 @@ class RpcRouter:
         payload = _params(params)
         target_path = self._ssh_target_path(ctx, str(payload.get("session_id") or "").strip())
         try:
-            data = json.loads(target_path.read_text(encoding="utf-8"))
+            data = json_codec.loads(target_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {"target": None}
         host = str(data.get("host") or "").strip() if isinstance(data, dict) else ""
@@ -2399,7 +2399,7 @@ class RpcRouter:
         try:
             os.fchmod(dir_fd, 0o700)
             chown_fd_to_operator(dir_fd, uid=owner["uid"], gid=owner["gid"])
-            write_operator_file(dir_fd, target_path.name, json.dumps(target, ensure_ascii=False).encode("utf-8"),
+            write_operator_file(dir_fd, target_path.name, json_codec.dump_bytes(target),
                                 uid=owner["uid"], gid=owner["gid"], mode=0o600)
         finally:
             os.close(dir_fd)
@@ -2443,8 +2443,8 @@ class RpcRouter:
             os.fchmod(dir_fd, 0o700)
             chown_fd_to_operator(dir_fd, uid=owner["uid"], gid=owner["gid"])
             tmp = path.name + ".tmp"
-            write_operator_file(dir_fd, tmp, json.dumps({"url": f"http://127.0.0.1:{port}/internal/team",
-                                                         "token": token}).encode("utf-8"),
+            write_operator_file(dir_fd, tmp, json_codec.dump_bytes({"url": f"http://127.0.0.1:{port}/internal/team",
+                                                         "token": token}),
                                 uid=owner["uid"], gid=owner["gid"], mode=0o600)
             os.replace(tmp, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         finally:

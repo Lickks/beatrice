@@ -72,7 +72,7 @@ def rollout_has_pending_yield(path: Path) -> bool:
     桌面在场时它会马上发一轮续跑（thread 变回 active，轮不到这里）；桌面不在时 thread
     停在空闲，cell 还在跑。收掉 thread 就把 cell 一起丢了，用户回来再问也接不上。
     """
-    import json
+    from awb_common import json_codec
     import os
 
     from awb_node.usage_meter import _complete_lines, _read_regular
@@ -91,7 +91,7 @@ def rollout_has_pending_yield(path: Path) -> bool:
     pending = False
     for raw in lines:
         try:
-            obj = json.loads(raw)
+            obj = json_codec.loads(raw)
         except ValueError:
             continue
         payload = obj.get("payload") if isinstance(obj, dict) and isinstance(obj.get("payload"), dict) else {}

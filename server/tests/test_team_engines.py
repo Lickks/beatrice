@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
+from awb_node.team.engines import ClaudeTurn, CodexTurn, EngineError, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
 
 
 class Sink:
@@ -242,6 +242,68 @@ def test_codex_turn_drives_app_server() -> None:
     assert received[-1]["params"] == {"threadId": "th-1"}
 
 
+@pytest.mark.parametrize("code", ["codex_timeout", "codex_spawn_failed", "engine_updating"])
+def test_codex_temporary_daemon_start_failure_can_retry(code: str) -> None:
+    from awb_node.session.codex_host import CodexError
+
+    def unavailable(_operator):
+        raise CodexError("temporary daemon startup failure", code)
+
+    turn = CodexTurn(codex=SimpleNamespace(ensure_daemon=unavailable), operator=SimpleNamespace(id="op"),
+                     req=req(resume_id="old-thread"), sink=Sink(), shell_env={})
+    result = turn.run()
+    assert result.failure_reason == "runtime_offline"
+    assert result.session_id == "old-thread"
+
+
+@pytest.mark.parametrize("announce_start", [False, True])
+def test_codex_does_not_replay_work_when_socket_closes_after_peer_receives_turn(tmp_path, announce_start) -> None:
+    from awb_cp.team.runs import retry_wanted
+    from websockets.sync.server import unix_serve
+
+    path = tmp_path / "codex.sock"
+    work_log = tmp_path / "work.log"
+
+    def handler(ws):
+        for raw in ws:
+            msg = json.loads(raw)
+            if "id" not in msg:
+                continue
+            method = msg["method"]
+            if method == "turn/start":
+                if announce_start:
+                    ws.send(json.dumps({"id": msg["id"], "result": {"turn": {"id": "turn-1"}}}))
+                    ws.send(json.dumps({"method": "turn/started", "params": {
+                        "threadId": "th-1", "turn": {"id": "turn-1"}}}))
+                with work_log.open("a") as log:
+                    log.write("executed\n")
+                ws.close()
+                return
+            result = {"thread": {"id": "th-1"}} if method == "thread/start" else {}
+            ws.send(json.dumps({"id": msg["id"], "result": result}))
+
+    codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: path)
+
+    def run_once():
+        return CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(),
+                         sink=Sink(), shell_env={}).run()
+
+    with unix_serve(handler, str(path), compression=None) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            result = run_once()
+            run = SimpleNamespace(issue_id="task-1", chat_id=None, kind="task", attempt=1, max_attempts=2)
+            if retry_wanted(run, result.failure_reason):
+                run_once()
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+
+    assert work_log.read_text().splitlines() == ["executed"]
+    assert result.failure_reason == "codex_dispatch_unconfirmed"
+
+
 def test_codex_empty_final_answer_is_not_commentary() -> None:
     """照 Multica #9521：最终回答为空、中途只有 phase 为 commentary 的解说时，交付物给空，解说照常进对话；
     没有 phase 的旧协议仍取最后一条正文。"""
@@ -271,6 +333,21 @@ def test_codex_empty_final_answer_is_not_commentary() -> None:
     assert turn._result.output == ""
 
 
+def test_codex_disconnect_wakes_turn_start_request(monkeypatch) -> None:
+    def closed() -> None:
+        raise ConnectionError("connection closed")
+
+    turn = CodexTurn(codex=SimpleNamespace(), operator=SimpleNamespace(id="op"),
+                     req=req(), sink=Sink(), shell_env={})
+    monkeypatch.setattr(turn, "_ws", SimpleNamespace(recv=closed))
+    # The peer drops the connection after the request is registered, before any reply.
+    monkeypatch.setattr(turn, "_send", lambda payload: turn._reader())
+    with pytest.raises(EngineError, match="codex connection closed") as caught:
+        turn._call("turn/start", {"threadId": "th"}, timeout=0)
+    assert caught.value.reason == "runtime_offline"
+    assert not turn._pending
+
+
 def test_codex_stop_wins_over_transport_closing_during_interrupt(monkeypatch) -> None:
     def closed() -> None:
         raise ConnectionError("connection closed")
@@ -287,7 +364,7 @@ def test_codex_stop_wins_over_transport_closing_during_interrupt(monkeypatch) ->
         else:
             turn._reader()
         assert turn._result.interrupted is user_stopped
-        assert turn._result.failure_reason == ("cancelled" if user_stopped else "runtime_recovery")
+        assert turn._result.failure_reason == ("cancelled" if user_stopped else "runtime_offline")
         assert [m["content"] for m in sink.messages if m["type"] == "error"] == (
             [] if user_stopped else ["codex connection closed"])
 

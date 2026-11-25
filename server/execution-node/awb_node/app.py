@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from awb_common.json_response import JSONResponse
 from awb_common import fs_identity
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from awb_node.workspace import fs as fsmod
@@ -1012,6 +1013,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 return JSONResponse(status_code=error.http_status, content={"error": error.message, "code": error.code})
         if action == "tools/list" or action == "list":
             body["list"] = True
+        elif action == "desktop-host":
+            try:
+                result = await asyncio.to_thread(runner.cp.post, "/node/v1/desktop-host", body, timeout=585)
+                return {"result": result}
+            except CPError as error:
+                return JSONResponse(status_code=error.status or 502,
+                                    content={"error": str(error), "code": error.code})
         elif action not in {"tool", "ssh"}:
             raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
         try:
@@ -1352,6 +1360,46 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
         except operator_fs.OperatorFsError as e:
             return JSONResponse(status_code=e.http_status, content={"error": e.message, "code": e.code})
+
+    def _desktop_host_file(authorization: str | None, mode: str) -> tuple[str, bool, AuthContext]:
+        runner = getattr(app.state, "team_runner", None)
+        if verifier is None or runner is None:
+            raise HTTPException(status_code=503, detail="本次运行的执行节点已不可用。")
+        from awb_common.node_tokens import NodeTokenError
+
+        scheme, _, token = (authorization or "").partition(" ")
+        try:
+            if scheme.lower() != "bearer":
+                raise NodeTokenError("missing file permission")
+            claims = verifier.verify_desktop_host_file_token(token, node_id=node_id, mode=mode)
+        except NodeTokenError as error:
+            raise HTTPException(status_code=403, detail="本次文件传输授权无效。") from error
+        with runner._lock:
+            execution = runner.executions.get(claims["run_id"])
+        if (execution is None or execution.status != "running" or execution.cancelled.is_set()
+                or execution.payload["employee"]["user_id"] != claims["sub"]
+                or not execution.op or not execution.prepared):
+            raise HTTPException(status_code=403, detail="数字员工运行已结束。")
+        if not execution.consume_host_file_token(claims["call_id"]):
+            raise HTTPException(status_code=403, detail="本次文件传输授权已使用。")
+        path = operator_fs.resolve_target(claims["path"], Path(execution.prepared["cwd"]), execution.op.personal_root)
+        return path, claims.get("overwrite") is True, AuthContext(kind="operator", operator=execution.op)
+
+    @app.get("/fs/desktop-host/file")
+    async def desktop_host_file_read(authorization: str | None = Header(None)) -> Any:
+        try:
+            path, _, ctx = await asyncio.to_thread(_desktop_host_file, authorization, "read")
+        except fsmod.FsError as error:
+            return JSONResponse(status_code=400, content={"error": error.message, "code": error.code})
+        return await fs_operator_get(path=path, workspace=None, ctx=ctx)
+
+    @app.post("/fs/desktop-host/file")
+    async def desktop_host_file_write(request: Request, authorization: str | None = Header(None)) -> Any:
+        try:
+            path, overwrite, ctx = await asyncio.to_thread(_desktop_host_file, authorization, "write")
+        except fsmod.FsError as error:
+            return JSONResponse(status_code=400, content={"error": error.message, "code": error.code})
+        return await fs_operator_put(request, path=path, workspace=None, overwrite=overwrite, ctx=ctx)
 
     async def _ws_auth(websocket: WebSocket, *, allow_workspace: bool = False) -> AuthContext | None:
         header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)

@@ -133,12 +133,14 @@ def test_chat_dispatch_and_employee_history_with_large_run_context(chat_history_
 
     def node_handler(node_id, method, params):
         if method == "user_workspace_list":
-            return {"workspaces": [{"exists": True, "name": "work", "path": "/w"}]}
+            return {"workspaces": [{"exists": True, "name": "work", "path": "/w"},
+                                   {"exists": True, "name": "task", "path": "/task"}]}
         return h.default_node_handler(node_id, method, params)
 
     h.node_handler = node_handler
     workspace = api(h, "POST", f"/v1/employees/{x.emp}/workspace-access", x.alice, {"run_id": first})
-    assert workspace["focus"] == {"workspace": "work", "path": ""}
+    # 私聊运行的目录不向员工工位暴露。
+    assert workspace["focus"] is None
     rows = api(h, "GET", f"/v1/spaces/tsp/runs?employee_id={x.emp}&include_chats=true", x.alice)
     assert [row["id"] for row in rows] == [third, second, first]
     response = h.client.post("/team/node/v1/tool", headers=h.default_node["headers"], json={
@@ -146,3 +148,12 @@ def test_chat_dispatch_and_employee_history_with_large_run_context(chat_history_
     })
     assert response.status_code == 200, response.text
     assert [row["id"] for row in response.json()["result"]["runs"]] == [second, first]
+
+    # 普通运行携带同样大小的上下文时，工位仍能定位到对应目录。
+    with h.ctx.session() as session:
+        chat_run = session.get(tm.TeamRun, first)
+        session.add(tm.TeamRun(id="regular", space_id=chat_run.space_id, employee_id=x.emp,
+                               kind="issue", status="completed", work_dir="/task", engine=chat_run.engine,
+                               created_at=chat_run.created_at, context_json=chat_run.context_json))
+    workspace = api(h, "POST", f"/v1/employees/{x.emp}/workspace-access", x.alice, {"run_id": "regular"})
+    assert workspace["focus"] == {"workspace": "task", "path": ""}

@@ -2,7 +2,7 @@
  * WindowBehaviorSection — 「应用行为」section:本机相关的应用级开关。
  *
  * 四项设置:
- *  0. 「登录电脑后自动启动」(loginItem):仅 Windows 显示,读写系统登录启动项,默认不注册;
+ *  0. 「登录电脑后自动启动」(loginItem):在 Windows 与 macOS 显示,读写系统登录启动项,默认不注册;
  *     本机应用级设置,产品模式照留。
  *  1. 「保持电脑唤醒」(keepAwake):main 用 powerSaveBlocker 防系统休眠、放行锁屏。
  *     **AWB 产品模式不渲染这一行**:keepAwake 的读写通道住在 device-link,而产品模式
@@ -156,7 +156,7 @@ export function WindowBehaviorSection() {
           id="settings-search-login-item"
           label={t('settings.windowBehavior.loginItem.label')}
           hint={t('settings.windowBehavior.loginItem.hint')}
-          checked={Boolean(loginItem.state?.enabled)}
+          checked={Boolean(loginItem.state?.enabled || loginItem.state?.requiresApproval)}
           disabled={!loginItem.state?.available || loginItem.busy}
           onCheckedChange={(enabled) => void loginItem.setEnabled(enabled)}
           ariaLabel={t('settings.windowBehavior.loginItem.label')}
@@ -167,6 +167,8 @@ export function WindowBehaviorSection() {
             >
               {loginItem.error ? (
                 <p role="alert">{t(`settings.windowBehavior.loginItem.${loginItem.error}`)}</p>
+              ) : loginItem.state?.requiresApproval ? (
+                <p>{t('settings.windowBehavior.loginItem.requiresApproval')}</p>
               ) : loginItem.busy ? (
                 <p>{t('settings.windowBehavior.loginItem.loading')}</p>
               ) : null}

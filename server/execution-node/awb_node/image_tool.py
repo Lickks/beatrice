@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 import urllib.error
@@ -23,6 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth, subscription_pool
 from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 from awb_common.quota import token as token_quota
@@ -79,8 +79,8 @@ def verify_token(store: Store, settings: Any, token: Any) -> Operator:
 def write_access(settings: Any, operator: Operator) -> None:
     """写下 MCP 要读的回环地址和令牌：``state/image/access.json``，归 operator、0600。"""
     port = int(getattr(settings, "port", 8788) or 8788)
-    data = json.dumps({"url": f"http://127.0.0.1:{port}/internal/image",
-                       "token": f"{operator.id}.{_mac(settings, operator.id)}"}).encode("utf-8")
+    data = json_codec.dump_bytes({"url": f"http://127.0.0.1:{port}/internal/image",
+                       "token": f"{operator.id}.{_mac(settings, operator.id)}"})
     uid, gid = operator.unix_uid, operator.unix_gid
     # state/ 归 operator：逐级不跟软链打开，先写临时名再在同一目录 fd 上换名
     dir_fd = open_operator_dir(Path(operator.home_dir).parent, ("state", "image"), uid=uid, gid=gid, mode=0o700)
@@ -116,7 +116,7 @@ def _post(url: str, login: dict[str, Any], body: bytes) -> tuple[int, bytes]:
 def _upstream_error(status: int, raw: bytes) -> ImageToolError:
     detail = raw[:500].decode("utf-8", errors="replace")
     try:
-        message = json.loads(raw).get("error", {}).get("message")
+        message = json_codec.loads(raw).get("error", {}).get("message")
         if isinstance(message, str):
             detail = message[:500]
     except (ValueError, AttributeError):
@@ -131,7 +131,7 @@ def _images(raw: bytes) -> list[str]:
     if len(raw) > MAX_RESPONSE_BYTES:
         raise ImageToolError("image response too large", "upstream_failed", 502)
     try:
-        data = json.loads(raw).get("data")
+        data = json_codec.loads(raw).get("data")
     except (ValueError, AttributeError):
         data = None
     images = [item.get("b64_json") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
@@ -205,7 +205,7 @@ def generate_for_operator(store: Store, operator: Operator, *, session_id: str, 
         **({"quality": str(quality)} if quality else {}),
         **({"images": [{"image_url": url} for url in images]} if images else {}),
     }
-    results = _dispatch(current, "edits" if images else "generations", json.dumps(body).encode("utf-8"))
+    results = _dispatch(current, "edits" if images else "generations", json_codec.dump_bytes(body))
 
     tokens = QUOTA_TOKENS_PER_IMAGE * len(results)
     try:

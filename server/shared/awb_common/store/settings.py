@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import delete, distinct, func, select, text
 
+from awb_common import json_codec
 from awb_common.db import upsert
 from awb_common.store.models import (
     OperatorRow,
@@ -90,7 +91,7 @@ class PlatformSettingMixin:
         if isinstance(raw, (dict, list)):
             return raw
         try:
-            return json.loads(raw)
+            return json_codec.loads(raw)
         except (TypeError, json.JSONDecodeError):
             return raw
 
@@ -104,7 +105,7 @@ class PlatformSettingMixin:
         key = str(key or "").strip()
         if not key:
             raise ValueError("setting key required")
-        payload = json.dumps(value, ensure_ascii=False)
+        payload = json_codec.dump_text(value)
         with self._session() as s:
             upsert(
                 s,
