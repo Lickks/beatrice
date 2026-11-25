@@ -15,11 +15,14 @@ let seconds = asset.duration.seconds
 guard seconds.isFinite, seconds > 0,
       let track = asset.tracks(withMediaType: .video).first else { exit(1) }
 let size = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform).size
-let matchesRegion = [1.0, scale].contains { factor in
-  abs(Double(abs(size.width)) - width * factor) <= 2 &&
-  abs(Double(abs(size.height)) - height * factor) <= 2
+let actualWidth: Double = Swift.abs(Double(size.width))
+let actualHeight: Double = Swift.abs(Double(size.height))
+func matchesRegion(scale factor: Double) -> Bool {
+  let widthDifference = Swift.abs(actualWidth - width * factor)
+  let heightDifference = Swift.abs(actualHeight - height * factor)
+  return widthDifference <= 2.0 && heightDifference <= 2.0
 }
-guard matchesRegion else { exit(1) }
+guard matchesRegion(scale: 1.0) || matchesRegion(scale: scale) else { exit(1) }
 if args[5] == "-" { exit(0) }
 let output = URL(fileURLWithPath: args[5])
 
